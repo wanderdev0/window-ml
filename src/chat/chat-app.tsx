@@ -15,7 +15,7 @@ import { hiddenFor, onWindowDrained } from "../sidebar/transcript/transcript-win
 import { Composer } from "../sidebar/transcript/composer";
 import { RUN_LOG_ABOUT } from "../log/run-log";
 import { useDismissAt } from "../sidebar/use-dismiss";
-import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
+import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
 import { ContextMenu, CursorTipLayer } from "../sidebar/ui-kit";
 import { Hash } from "../sidebar/copy-hash";
 import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
@@ -44,10 +44,11 @@ import { SearchPage } from "./search-page";
 import { SettingsPage, settingsAnchor, settingsPlace, settingsTab } from "./settings-page";
 import { formatRoute, parseRoute } from "./route";
 import { DockFrame, type DockPanel } from "./dock";
+import { categoryOf } from "./dock-layout";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
 import { PageChip, PagePick } from "./page-chip";
-import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen } from "./files-panel";
+import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { useNarrow } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
@@ -507,17 +508,14 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
     // ON A WIDE PAGE THE MODEL SITS IN THE COMPOSER, beside send: it is what the NEXT message goes to, so it belongs
     // where that message is written, and a pill in a header read as a stray control. A phone keeps it in its bar
     // (there is no room in a 390px box), and so does a session with no composer, where it is only information.
-    // The files panel: closed until opened, and only for a session whose runtime has said it lists files. The phone's own
-    // app draws none yet (`native`).
-    const filesShown = !native && filesOpen.value && store.filesCount.value.has(sessionKey);
     const modelBelow = !narrow && !native && !!summary?.model && !!rt && canDrive && !canResume;
     // WHAT SHARES THE TOP-RIGHT CORNER, as classes on this element rather than `:has()` rules on it: a `:has` anchored
     // here is re-matched on every insert under it and restyles the whole transcript (docs/dev/chat-page.md, Traps).
     const corner = bare && !native;
-    const cornerFiles = corner && filesButtonShown(store, sessionKey);
+    const cornerFiles = corner && categoryOf("user").calmOpener === true && filesButtonShown(store, sessionKey);
     const waitingBar = !native && waiting && (gateAway || !calm.value);
     return (
-        <main class={`chat-main${filesShown ? " files-open" : ""}${corner ? " has-corner" : ""}${cornerFiles ? " has-corner-files" : ""}${waitingBar ? " has-waiting" : ""}`} data-rev={r} data-session={sessionKey}>
+        <main class={`chat-main${corner ? " has-corner" : ""}${cornerFiles ? " has-corner-files" : ""}${waitingBar ? " has-waiting" : ""}`} data-rev={r} data-session={sessionKey}>
             {/* WIDE CALM HAS NO HEADER BAND to hang this off, and that is deliberate — but the session's own options
                 still need a door, or the calm view (the default) is the one with no way to export what is in it. A
                 single ⋮ in the corner is the least the page can put back and still answer "and this session?". */}
@@ -592,7 +590,6 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
                 tools={composerTools(store, rt, summary, sessionKey, modelBelow, () => setAttaching(true))} />
                 : s && rt && !(noTab && canDrive) ? <div class="chat-readonly">{!rt.online ? `${rt.name} is offline. You can read this session, and send to it once it is back.` : `This device may watch sessions on ${rt.name}, not drive them.`}</div>
                     : null}
-            {filesShown ? <FilesPanel store={store} sessionKey={sessionKey} narrow={narrow} /> : null}
         </main>
     );
 }
@@ -798,6 +795,11 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
         tip: <>What {logRt!.name}'s machinery did under the run you are reading<span class="tt-note">{RUN_LOG_ABOUT}</span></> });
     if (runState) panels.push({ id: "state", title: "Run state", icon: <IconRows />, body: runState, close: () => setStateOpen(false),
         tip: <>What the run you are reading holds right now on {stateRt!.name}<span class="tt-note">Its pointers, approvals, grants and context, as the worker has them. Hover a name for what it is, who sees it and what loses it.</span></> });
+    // The files panel: closed until opened, and only for the open session when its runtime has said it lists files. It is a dock
+    // panel like the rest, on the right edge until it is moved. The phone's own app draws none yet (it embeds `SessionPane`).
+    const filesKey = key && !mainView.value && !starting && filesOpen.value && store.filesCount.value.has(key) ? key : null;
+    if (filesKey) panels.push({ id: "files", title: "Files", icon: <IconFile />, body: <FilesPanel key={filesKey} store={store} sessionKey={filesKey} />, close: () => setFilesOpen(false), kind: "user",
+        tip: "The files this session holds: attached, made by the agent, and mounted" });
     // The runtime whose settings this device may edit: one that reports `localSettings` and this device can draw.
     // Not gated on `online`: these read and write this browser's own storage, which needs no worker, and the browser
     // stops an idle worker every half minute, which took the Extension tab away with it.
