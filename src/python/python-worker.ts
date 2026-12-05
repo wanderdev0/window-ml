@@ -24,6 +24,7 @@ import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
 import { shownText } from "./pkg-card";
+import { sharePackages, type SharedPackages } from "./shared-packages";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
 // in this file goes through `post`, never `self.postMessage` — which is gone once `lockdownReadonly` runs
@@ -44,7 +45,8 @@ let cellSeq = 0;   // state: plumbing — counts cells of this worker's one prin
 // The wheels this worker has unpacked, by sha256: a run's installs reach its worker at each cell, and only the missing ones
 // are unpacked. Dies with the worker, whose site-packages dies with it; the next worker is given them again.
 const installedWheels = new Set<string>();   // state: plumbing — the sha256s unpacked into this worker's site-packages
-let sitePackages = "";   // state: plumbing — read once at boot, before the lockdown
+/** `/shared/packages` and its one writer, made once at boot before the lockdown (shared-packages.ts). */
+let packages: SharedPackages | null = null;   // state: plumbing — made once at boot, before the lockdown
 // The interrupt buffer the offscreen document sent (a bench Stop writes 2 into it), installed at boot. A stop written
 // while C code ran stays pending and fires on the NEXT bytecode, which would be the next script's: `clearInterrupt`
 // runs before a run touches the interpreter and again when it ends (docs/dev/python-sandbox.md, "Stopping a bench script").
@@ -162,10 +164,12 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
         // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
         if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+        // The installed packages move to `/shared/packages` before anything imports from them, so every module names
+        // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
+        packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);
         // Before ANY run and before the lockdown: a package that needs the `js` bridge to import (pyarrow's
         // timezone helper) is imported here, where the bridge exists. See python-env.ts `prepare`.
         if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
-        sitePackages = String(py.runPython("import site\nsite.getsitepackages()[0]"));
         if (READONLY) {
             // The readonly worker's security model: ses `lockdown()` + the allow-list strip + the harness's
             // captured refs, once at boot, never undone. `harden()`/`unharden()` no longer gate anything —
@@ -496,7 +500,8 @@ async function installWheels(wheels: WheelBytes[]): Promise<string | null> {
     const py = await getPyodide();
     for (const w of wheels) {
         if (installedWheels.has(w.sha256)) continue;
-        try { py.unpackArchive(new Uint8Array(w.bytes), "wheel", { extractDir: sitePackages }); }
+        // Inside the writer window, which opens and closes within this synchronous call; what it adds is marked.
+        try { packages!.writing(() => py.unpackArchive(new Uint8Array(w.bytes), "wheel", { extractDir: packages!.root })); }
         catch (e) { return shownText(`${w.filename} could not be unpacked (${String((e as Error)?.message ?? e).trim().split("\n").pop()})`).text; }
         installedWheels.add(w.sha256);
     }
