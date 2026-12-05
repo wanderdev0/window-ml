@@ -189,7 +189,7 @@ export function ModeToggle({ mode, onMode }: { mode: FilesMode; onMode?: (m: Fil
         <div class="fp-modes" role="radiogroup" aria-label="View">
             {FILES_MODES.map((m) => (
                 <button key={m} class={`fp-mode hbtn${m === mode ? " on" : ""}`} role="radio" aria-checked={m === mode} aria-label={`${MODE_NAME[m]} view`}
-                    {...cursorTipOn(`${MODE_NAME[m]} view`)} onClick={() => onMode?.(m)}>
+                    {...cursorTipOn(<>{MODE_NAME[m]} view</>)} onClick={() => onMode?.(m)}>
                     <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{modeIcon[m]}</svg>
                 </button>
             ))}
