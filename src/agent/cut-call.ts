@@ -7,7 +7,7 @@ import type { NeutralMessage, ToolCall } from "../contract";
  *  so "check before repeating it" is something it can do. Model-facing: no tool name, no run detail. */
 export const CUT_RESULT = "[no result: this call was in flight when the run stopped and may or may not have taken effect: check before repeating it]";
 
-/** The call a run's snapshot names as in flight: written at the call's START, cleared once its result is in the history. */
+/** The call a run's snapshot names as in flight: written as the call starts to run (past its gate), cleared once its result is in the history. */
 export interface InFlightCall {
     /** The tool's name. Never its arguments. */
     tool: string;

@@ -169,10 +169,12 @@ A worker-hosted run is snapshotted to `ml_bgrun_<runId>` as it goes (`persistRun
 call, while a call runs, between two calls. The rule the resume keeps: **what the model is sent never holds a tool call
 without a result after it**, and the model is never told a call ran when it may not have.
 
-- **When the snapshot is written** (`checkpoint`, agent-host.ts): at the turn's start, at a step's thought, at each
-  call's START with `inFlight` (the call's tool name, never its arguments, and the step and seq its START was emitted
-  under), and after each result is in the history (`pushToolResult`). Not on a DONE or a stream delta: the result is not
-  in the history yet at either. The START write is the snapshot alone (the saved session's history does not change); the
+- **When the snapshot is written** (`checkpoint`, agent-host.ts): at the turn's start, at a step's thought, as each
+  call starts to run with `inFlight` (the call's tool name, never its arguments, and the step and seq its START was
+  emitted under), and after each result is in the history (`pushToolResult`). The mark is written in `runTool`, past the
+  gate: a call waiting at its approval card, refused there, or answered by the read-only try (which changes nothing)
+  cannot have taken effect, so a cut there leaves it out as never started. Not on a START, a DONE or a stream delta: the
+  result is not in the history yet at any of them. The in-flight write is the snapshot alone (the saved session's history does not change); the
   others also write the saved session's history (`saveRunHistory`). Before, every emit that was not pending checkpointed
   both, the DONE (which lacked the result) and each streamed-output chunk included. A step with text and one call now
   writes three snapshots and two histories, against two and two plus two per streamed chunk.

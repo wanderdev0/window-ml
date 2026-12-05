@@ -2395,7 +2395,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     } catch { return false; }
                 },
                 checkpoint: (messages, inFlight) => {
-                    // At a call's START: the snapshot names the call the run is on (its tool's name, never its arguments) and
+                    // As a call starts to run, past its gate: the snapshot names the call the run is on (its tool's name, never its arguments) and
                     // nothing else changes, so the saved session's history is not written again. The name is the one the
                     // history's call carries, unscrubbed as the snapshot's messages are, since the resume matches the two.
                     if (inFlight) {

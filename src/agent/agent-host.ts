@@ -150,8 +150,8 @@ export interface RunAgentHostDeps {
     emitTurn?: AgentLoopDeps["emitTurn"];
     // Durable resume: called with the run's live message array at the step's thought and after each tool result is in it,
     // so the background can snapshot it to storage: a re-spawned SW (MV3 evicts ~30s idle) can then rehydrate an in-flight
-    // run. Also at each call's START with `inFlight`, the call the run is on (cut-call.ts): a resume after a cut there
-    // writes that call a result saying it may or may not have taken effect.
+    // run. Also with `inFlight` as each call starts to run, past its gate (cut-call.ts): a resume after a cut there writes
+    // that call a result saying it may or may not have taken effect.
     checkpoint?(messages: NeutralMessage[], inFlight?: InFlightCall): void;
     // Mid-run steering (a.say() → INJECT_MESSAGE): the run's SW-side inbox, drained at each step boundary.
     drainInbox?: AgentLoopDeps["drainInbox"];
@@ -214,7 +214,12 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         callModel: (messages, o) => deps.callModel(messages as NeutralMessage[], { tools: o.tools, model: cfg.model, think: cfg.think, step: o.step, ...(o.after ? { after: o.after } : {}) }),
         // Live tool output on the background path: `onStream` rides to the PAGE tool as its ctx.stream
         // (RUN_TOOL_IN_PAGE `stream` → the page posts PAGE_TOOL_STREAM chunks back, correlated by runId).
-        runTool: (name, args, onStream, call) => deps.delegateTool(name, args, onStream, call),
+        // The call is in flight from here: past its gate, about to run. A call at its gate, refused there, or answered by
+        // the read-only try (which changes nothing) is never named, so a cut there leaves it out as never started.
+        runTool: (name, args, onStream, call) => {
+            if (call) deps.checkpoint?.(built, { tool: name, step: call.step, seq: call.seq });
+            return deps.delegateTool(name, args, onStream, call);
+        },
         tryReadonly: deps.tryReadonly,
         forModel: deps.forModel,
         scrubText: deps.scrubText,
@@ -308,14 +313,12 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         // Mid-run steering: drain the SW-side inbox (a.say() → INJECT_MESSAGE) and inject as user turns.
         drainInbox: deps.drainInbox,
         pushUser: (messages, text, images) => (messages as NeutralMessage[]).push({ role: "user", content: text, ...(images?.length ? { images } : {}) }),
-        // Wrap emit to checkpoint the live history at the step's thought (an emit with no seq: the reply is not pushed yet)
-        // and at each call's START, naming it in flight. A result's checkpoint is `pushToolResult`'s; the DONE and a stream
-        // delta (both carry a seq) write nothing, since the result is not in `built` yet at either.
+        // Wrap emit to checkpoint the live history at the step's thought (an emit with no seq: the reply is not pushed yet).
+        // The call in flight is named by `runTool`, once the call runs; a result's checkpoint is `pushToolResult`'s. The
+        // START, the DONE and a stream delta (all carry a seq) write nothing.
         emit: (deps.emit || deps.checkpoint) ? ((ev) => {
             deps.emit?.(ev);
-            if (!deps.checkpoint || ev.step == null) return;
-            if (ev.seq == null && !ev.pending) deps.checkpoint(built);
-            else if (ev.pending && ev.seq != null && ev.tool) deps.checkpoint(built, { tool: ev.tool, step: ev.step, seq: ev.seq });
+            if (deps.checkpoint && ev.step != null && ev.seq == null && !ev.pending) deps.checkpoint(built);
         }) : undefined,
         emitTurn: deps.emitTurn,
         chatMeta: deps.chatMeta,   // resolve model/caps/window SW-side (background provides the caches)

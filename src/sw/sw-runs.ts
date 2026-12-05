@@ -267,7 +267,7 @@ export function withoutWorkerSession<T extends { hint?: { session?: unknown } | 
 // ~30s idle) can rehydrate an in-flight run instead of losing it. Storage holds ONLY running runs — deleted
 // the moment a run settles; the in-memory bgRuns above additionally keeps COMPLETED runs for a follow-up
 // RESUME (still eviction-bound, as before). Snapshot shape == a bgRuns entry.
-// `inFlight`: the call the run was on when this snapshot was written (cut-call.ts), set at its START and gone from the next
+// `inFlight`: the call the run was on when this snapshot was written (cut-call.ts), set as it starts to run (past its gate) and gone from the next
 // write, which comes once its result is in `messages`. Read once, by the resume that repairs the history after a cut.
 type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall };
 
