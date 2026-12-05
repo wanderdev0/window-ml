@@ -5,7 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 
-const { isBlockedFetchTarget, localHostOf } = await import("../src/local-address.ts");
+const { isBlockedFetchTarget, localHostOf, SPECIAL_BLOCKS, EMBEDS_V4 } = await import("../src/local-address.ts");
+const { boundaryPoints, referenceLocal, referenceBlocks, registryRows, urlOf, tlds, specialUseNames, EXTRA_BLOCKS, EMBEDDING } = await import("./fixtures/iana-blocks.mjs");
 
 // --- the classifier, over every address class ---
 
@@ -80,6 +81,96 @@ test("a URL that is not http(s), or does not parse, gets no line, and the image 
         assert.equal(localHostOf(url), null, url);
         assert.equal(isBlockedFetchTarget(url), true, url);
     }
+});
+
+// --- the address table against IANA's special-purpose registries (tests/fixtures/iana/, 2026-12-05) ---
+
+test("both sides of every registry block's boundary answer as the registry's Globally Reachable column says", () => {
+    // The classifier is piecewise constant on addresses, so its answer can change only at a block's edge: each block's
+    // first and last address and the ones just outside them, for every registry row (N/A and blank too), multicast,
+    // fec0::/10 and the three embedding blocks.
+    const points = boundaryPoints();
+    assert.ok(points.length > 150, `setup: ${points.length} points`);
+    const wrong = points.filter((p) => isBlockedFetchTarget(urlOf(p)) !== referenceLocal(p.v, p.bits)).map((p) => p.address);
+    assert.deepEqual(wrong, []);
+});
+
+test("the table lists exactly the registry's decided blocks and the extras, and embeds exactly the three", () => {
+    // A block in the registry the table leaves out, or one the table adds, shows here even where its boundary points
+    // happen to agree. The three embedding blocks answer for the IPv4 address inside, so they are not in the table.
+    const ref = referenceBlocks().filter((b) => !EMBEDDING.includes(b.cidr)).map((b) => `${b.cidr} ${b.local}`);
+    assert.deepEqual(SPECIAL_BLOCKS.map(([c, l]) => `${c} ${l}`).sort(), ref.sort());
+    assert.deepEqual([...EMBEDS_V4].sort(), [...EMBEDDING].sort());
+    assert.deepEqual(EXTRA_BLOCKS.map(([c]) => c), ["224.0.0.0/4", "ff00::/8", "fec0::/10"]);
+});
+
+test("the registries do not list multicast or fec0::/10, which is why they are added", () => {
+    const listed = registryRows().map((r) => r.cidr);
+    for (const [c] of EXTRA_BLOCKS) assert.ok(!listed.includes(c), `${c} is in the registry now: drop it from the extras`);
+});
+
+test("a block the registry marks N/A or leaves blank takes the answer of the block around it: Teredo local, 6to4 public", () => {
+    const undecided = registryRows().filter((r) => r.reachable !== "True" && r.reachable !== "False").map((r) => `${r.cidr} ${r.reachable || "blank"}`);
+    assert.deepEqual(undecided, ["192.88.99.0/24 blank", "2001::/32 N/A", "2001:10::/28 blank", "2002::/16 N/A"]);
+    assert.equal(localHostOf("http://192.88.99.1/"), null, "6to4 relay anycast, deprecated: no block around it");
+    assert.equal(localHostOf("http://[2001::1]/"), "[2001::1]", "Teredo: inside 2001::/23");
+    assert.equal(localHostOf("http://[2001:10::1]/"), "[2001:10::1]", "ORCHID, deprecated: inside 2001::/23");
+    assert.equal(localHostOf("http://[2002:c0a8:101::1]/"), null, "6to4: no block around it");
+});
+
+// --- what the classifier is handed: spellings of one address ---
+
+test("each spelling is judged as the URL parser hands it over", () => {
+    // [URL as written, what URL.hostname hands the classifier, the card's host or null].
+    const rows = [
+        ["http://2130706433/", "127.0.0.1", "127.0.0.1"],
+        ["http://0x7f.1/", "127.0.0.1", "127.0.0.1"],
+        ["http://017700000001/", "127.0.0.1", "127.0.0.1"],
+        ["http://[::ffff:127.0.0.1]/", "[::ffff:7f00:1]", "[::ffff:7f00:1]"],
+        ["http://[::ffff:8.8.8.8]/", "[::ffff:808:808]", null],
+        ["http://[::127.0.0.1]/", "[::7f00:1]", "[::7f00:1]"],
+        ["http://[::2]/", "[::2]", "[::2]"],
+        ["http://[64:ff9b::127.0.0.1]/", "[64:ff9b::7f00:1]", "[64:ff9b::7f00:1]"],
+        ["http://[64:ff9b::1]/", "[64:ff9b::1]", "[64:ff9b::1]"],
+        ["http://[64:ff9b::8.8.8.8]/", "[64:ff9b::808:808]", null],
+        ["http://[2002:7f00:1::]/", "[2002:7f00:1::]", null],
+        ["http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/", "[2001:0:4136:e378:8000:63bf:3fff:fdd2]", "[2001:0:4136:e378:8000:63bf:3fff:fdd2]"],
+    ];
+    for (const [url, handed, host] of rows) {
+        assert.equal(new URL(url).hostname, handed, `${url} is handed over as ${handed}`);
+        assert.equal(localHostOf(url), host, url);
+    }
+});
+
+test("a public name that resolves to a private address is judged by its name: public (a stated limit)", () => {
+    // A worker cannot resolve DNS (local-address.ts, isBlockedFetchTarget).
+    for (const url of ["http://127.0.0.1.nip.io/", "http://10.0.0.1.sslip.io/"]) assert.equal(localHostOf(url), null, url);
+});
+
+// --- names: a suffix on a label boundary, every TLD, every special-use name ---
+
+test("a local suffix counts only on a label boundary; the bare suffix as the whole name stays local", () => {
+    for (const [url, host] of [
+        ["http://example.milan/", null], ["http://example.xlocal/", null], ["http://a.notinternal/", null], ["http://a.myhome.arpa/", null],
+        ["http://example.lan/", "example.lan"], ["http://lan/", "lan"], ["http://local/", "local"], ["http://home.arpa/", "home.arpa"],
+    ]) assert.equal(localHostOf(url), host, url);
+});
+
+test("no name under a delegated TLD reads as local (IANA's TLD list, 2026-12-05)", () => {
+    const list = tlds();
+    assert.ok(list.length > 1000, `setup: ${list.length} TLDs`);
+    assert.deepEqual(list.filter((t) => localHostOf(`http://a.${t}/`) !== null), []);
+});
+
+test("each IANA special-use name reads as it did before this table: x.local, x.localhost and x.home.arpa local, the rest public", () => {
+    const names = specialUseNames();
+    assert.ok(names.includes("local") && names.includes("home.arpa"), "setup: the registry read");
+    const local = ["home.arpa", "local", "localhost"];
+    for (const n of names) assert.equal(localHostOf(`http://x.${n}/`) !== null, local.includes(n), n);
+    // `.lan`, `.home` and `.corp` are not IANA's: `.lan` is our own list's, the other two are not on it.
+    assert.equal(localHostOf("http://x.lan/"), "x.lan");
+    assert.equal(localHostOf("http://x.home/"), null);
+    assert.equal(localHostOf("http://x.corp/"), null);
 });
 
 // --- the self-approval grant's words ---
