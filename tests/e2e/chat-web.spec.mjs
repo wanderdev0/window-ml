@@ -1632,16 +1632,17 @@ test("Summary opens the session's summary page from a row's menu and from the op
     await p.close();
 });
 
-test("a thing that cannot be done stays on the menu and says why, in words, not a tooltip", async () => {
-    // Dropping the row taught nothing and made the menu a different shape every time; a greyed row with a tooltip
-    // would be worse again, since a disabled control is not hoverable and a phone has no hover at all. So the reason
-    // is a second line, and `aria-disabled` keeps the row in the tab order to be read.
+test("a thing that cannot be done stays on the menu and says why: a tooltip with a pointer, a second line without hover", async () => {
+    // Dropping the row taught nothing and made the menu a different shape every time. `aria-disabled` (not `disabled`)
+    // keeps the row hoverable, focusable and read; its reason is the panel's tooltip on a pointer surface and stays a
+    // visible second line under `(hover: none)`. Either way it is the row's description (this is the pointer case).
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CHAT)}`);
     const dots = page.locator(".chat-row-more");
     await dots.nth((await dots.count()) - 1).click();
     const look = page.locator(".chat-row-menu .chat-menu-item", { hasText: "Look at the page" });
     await expect(look).toHaveAttribute("aria-disabled", "true");
     await expect(look.locator(".chat-menu-note")).toHaveText(/not on a tab/);
+    await expect(look.locator(".chat-menu-note")).toHaveClass(/\btip\b/);
     // And it does nothing when pressed, rather than being merely painted grey. FORCED, because Playwright honours
     // `aria-disabled` and will not click it otherwise — which is itself the evidence that the row is properly
     // marked rather than just dimmed. The menu staying open is what says no handler ran.
