@@ -12,15 +12,24 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { IconBack, IconCheck, IconChevron } from "../sidebar/icons";
 import { useDismiss } from "../sidebar/use-dismiss";
-import { useNarrow } from "./narrow";
+import { useNarrow, useNoHover } from "./narrow";
+import { cursorTipPlain } from "../sidebar/ui-kit";
+
+let noteSeq = 0;
 
 /** One row. A toggle (`on` given) says its state with a tick rather than by changing its words. `detail` is a quiet
  *  word at the right — WHICH thing the row acts on, where the label alone would not say. It is the slot the theme
  *  row already used for its current choice (`.chat-menu-val`), so a row that must name a device says it the same
- *  way rather than growing the label into a sentence. */
+ *  way rather than growing the label into a sentence.
+ *
+ * @gallery plain {"label": "Copy session id", "icon": null}
+ * @gallery cannot be used {"label": "Look at the page", "icon": null, "off": true, "note": "This run is not on a tab — there is no page to look at."}
+ */
 export function MenuItem({ icon, label, detail, note, on, radio, sub, off, onPick }: { icon: ComponentChildren; label: string; detail?: string;
-    /** a dim second LINE under the label. Where `off` is set this is the reason, which is the whole point of showing
-     *  a row that cannot be used: a tooltip would be pointer-only, and a disabled control is not hoverable anyway. */
+    /** the reason, where `off` is set. On a surface with a pointer it is the row's TOOLTIP (`cursorTipPlain`: it is
+     *  words from the runtime, drawn as text) and the row stays one line; where there is no hover (`(hover: none)`,
+     *  the phone) nothing could show a tip, so it stays a dim second line under the label. Either way it is the row's
+     *  `aria-describedby`, so a reader hears it. */
     note?: string; on?: boolean;
     /** one of several exclusive choices: `menuitemradio`, ticked while `on` (a theme, say) */
     radio?: { on: boolean };
@@ -29,14 +38,19 @@ export function MenuItem({ icon, label, detail, note, on, radio, sub, off, onPic
     /** cannot be used from here. `aria-disabled` rather than `disabled`, so it keeps its place in the tab order and
      *  a reader still hears the row and its reason instead of meeting a hole where an option used to be. */
     off?: boolean; onPick: () => void }) {
+    const noHover = useNoHover();
+    const id = useRef<string>();
+    if (!id.current) id.current = `chat-menu-note-${++noteSeq}`;
+    const tip = !!note && !noHover;
     return (
         <button class={`chat-menu-item${sub ? " chat-menu-sub" : ""}${off ? " off" : ""}`} role={radio ? "menuitemradio" : on === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={radio ? radio.on : on}
             {...(sub ? { style: `--i:${sub.i}`, tabIndex: sub.open ? 0 : -1 } : {})} aria-disabled={off || undefined}
-            aria-label={detail ? `${label} — ${detail}` : undefined} onClick={off ? undefined : onPick}>
+            aria-label={detail ? `${label} — ${detail}` : undefined} aria-describedby={note ? id.current : undefined}
+            {...(tip ? cursorTipPlain(note) : {})} onClick={off ? undefined : onPick}>
             {/* A child row carries no glyph: its group's own row above it already said what these are, and an icon
                 there pushed the label 30px past every other child's. */}
             {icon ? <span class="chat-menu-ico" aria-hidden="true">{icon}</span> : null}
-            <span class="chat-menu-label">{label}{note ? <span class="chat-menu-note">{note}</span> : null}</span>
+            <span class="chat-menu-label">{label}{note ? <span id={id.current} class={`chat-menu-note${tip ? " tip" : ""}`}>{note}</span> : null}</span>
             {detail ? <span class="chat-menu-val">{detail}</span> : null}
             {on || radio?.on ? <span class="chat-menu-on" aria-hidden="true"><IconCheck /></span> : null}
         </button>

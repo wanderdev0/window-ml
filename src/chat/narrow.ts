@@ -21,3 +21,18 @@ export function useNarrow(): boolean {
     }, []);
     return narrow;
 }
+
+/** Does this screen have NO hover (a phone, a tablet), so a tip that needs the pointer to rest on something would never
+ *  show? Read once and followed, the way `useNarrow` is. A reason a control cannot be used stays on screen as text there. */
+export function useNoHover(): boolean {
+    const query = "(hover: none)";
+    const [none, setNone] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
+    useEffect(() => {
+        if (typeof matchMedia !== "function") return;
+        const mq = matchMedia(query);
+        const on = () => setNone(mq.matches);
+        mq.addEventListener("change", on);
+        return () => mq.removeEventListener("change", on);
+    }, []);
+    return none;
+}
