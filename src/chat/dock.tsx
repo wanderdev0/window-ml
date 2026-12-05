@@ -29,9 +29,10 @@ import {
 } from "./dock-layout";
 import { useDismiss } from "../sidebar/use-dismiss";
 
-/** One panel the page has open, as the dock draws it. */
-export interface DockPanel {
-    id: DockPanelId;
+/** One tab of a tab group, as {@link TabGroup} draws it: the dock's panels and the calm panel's tabs (calm-panel.tsx)
+ *  are this shape, so a second tab of the calm panel is one more entry. */
+export interface TabPanel {
+    id: string;
     /** the tab's name */
     title: string;
     icon: ComponentChildren;
@@ -41,6 +42,9 @@ export interface DockPanel {
     body: ComponentChildren;
     close(): void;
 }
+
+/** One panel the page has open, as the dock draws it. */
+export interface DockPanel extends TabPanel { id: DockPanelId }
 
 /** The panel zoomed over the whole column, if any. Not stored: a zoom is a glance, and a reload that came back
  *  zoomed would hide the conversation behind it. */
@@ -191,31 +195,46 @@ export function DockFrame({ panels, narrow, children }: { panels: readonly DockP
 /** What every part of the dock needs to know: the layout drawn, the open panels, and the frame drops are measured in. */
 interface DockCtx { layout: DockLayout; open: readonly DockPanelId[]; byId: Map<DockPanelId, DockPanel>; frame: { current: HTMLDivElement | null }; narrow: boolean }
 
+/**
+ * The strip over a region's inner border that resizes it by dragging, DevTools' way: the dock's regions and the calm
+ * panel both draw their edge with it, so the gesture, its clamp and its look exist once.
+ *
+ * @param side the edge the region sits on; dragging towards the column grows it
+ * @param size the region's size now, px (a width for left and right)
+ * @param cap the most it may take, px; null when that cannot be measured now (the drag does nothing)
+ * @param onLive every size during the drag; @param onCommit the final size, once
+ */
+export function ResizeEdge({ side, label, size, min, cap, onLive, onCommit }: { side: DockSide; label: string; size: number; min: number; cap: () => number | null; onLive: (size: number) => void; onCommit: (size: number) => void }) {
+    const horizontal = side === "left" || side === "right";
+    const onDown = (e: PointerEvent) => {
+        const max = cap();
+        if (max == null) return;
+        const x0 = e.clientX, y0 = e.clientY;
+        // Dragging TOWARDS the column grows the region: rightwards for the left edge, upwards for the bottom one.
+        const sign = side === "left" || side === "top" ? 1 : -1;
+        let now = size;
+        followDrag(e, (ev) => {
+            const d = horizontal ? ev.clientX - x0 : ev.clientY - y0;
+            now = Math.round(Math.max(min, Math.min(max, size + sign * d)));
+            onLive(now);
+        }, () => onCommit(now));
+    };
+    return <div class="dock-edge" role="separator" aria-orientation={horizontal ? "vertical" : "horizontal"} aria-label={label} onPointerDown={onDown} />;
+}
+
 /** One edge's region: its resize edge and its tree. Zoomed, only the zoomed panel's group is drawn. */
 function DockRegion({ ctx, side, node, zoomPath }: { ctx: DockCtx; side: DockSide; node: DockNode; zoomPath: DockPath | null }) {
     const layout = ctx.layout;
     const zoomed = zoomPath != null;
     const horizontal = side === "left" || side === "right";
-    const onResize = (e: PointerEvent) => {
-        const box = ctx.frame.current?.getBoundingClientRect();
-        if (!box) return;
-        const start = layout.size[side], x0 = e.clientX, y0 = e.clientY;
-        const cap = (horizontal ? box.width : box.height) * MAX_FRAC;
-        // Dragging TOWARDS the column grows the region: rightwards for the left edge, upwards for the bottom one.
-        const sign = side === "left" || side === "top" ? 1 : -1;
-        let size = start;
-        followDrag(e, (ev) => {
-            const d = horizontal ? ev.clientX - x0 : ev.clientY - y0;
-            size = Math.round(Math.max(MIN_SIZE, Math.min(cap, start + sign * d)));
-            dockLayout.value = { ...dockLayout.value, size: { ...dockLayout.value.size, [side]: size } };
-        }, () => setDockLayout({ ...dockLayout.value, size: { ...dockLayout.value.size, [side]: size } }));
-    };
     const style = zoomed ? undefined : horizontal ? { width: `${layout.size[side]}px` } : { height: `${layout.size[side]}px` };
     return (
         <section class={`chat-dock chat-dock-${side}${zoomed ? " max" : ""}`} style={style} aria-label={`Panels, ${SIDE_NAME[side]}`}>
             {zoomed ? null : (
-                <div class="dock-edge" role="separator" aria-orientation={horizontal ? "vertical" : "horizontal"}
-                    aria-label={`Drag to resize the ${SIDE_NAME[side]} panels`} onPointerDown={onResize} />
+                <ResizeEdge side={side} label={`Drag to resize the ${SIDE_NAME[side]} panels`} size={layout.size[side]} min={MIN_SIZE}
+                    cap={() => { const box = ctx.frame.current?.getBoundingClientRect(); return box ? (horizontal ? box.width : box.height) * MAX_FRAC : null; }}
+                    onLive={(size) => { dockLayout.value = { ...dockLayout.value, size: { ...dockLayout.value.size, [side]: size } }; }}
+                    onCommit={(size) => setDockLayout({ ...dockLayout.value, size: { ...dockLayout.value.size, [side]: size } })} />
             )}
             <NodeView ctx={ctx} side={side} node={node} path={zoomPath ?? []} />
         </section>
@@ -260,12 +279,6 @@ function NodeView({ ctx, side, node, path }: { ctx: DockCtx; side: DockSide; nod
 function GroupView({ ctx, side, path, group, full }: { ctx: DockCtx; side: DockSide; path: DockPath; group: DockGroup; full?: boolean }) {
     const panels = group.tabs.map((id) => ctx.byId.get(id)).filter((p): p is DockPanel => !!p);
     const active = panels.find((p) => p.id === activeOf(group)) ?? panels[0];
-    // Each panel's slot in the bar, as elements: a panel's header row renders into its own, and only the visible
-    // tab's slot is shown. State rather than refs so the panels re-render into the slots once they exist.
-    const [slots, setSlots] = useState<Partial<Record<DockPanelId, HTMLElement>>>({});
-    const slotRef = (id: DockPanelId) => (el: HTMLElement | null) => {
-        if (el && slots[id] !== el) setSlots((s) => ({ ...s, [id]: el }));
-    };
     // A press that turned into a drag still ends in a click on the tab it started on; that click is not a pick.
     const dragged = useRef(false);
     if (!active) return null;
@@ -298,25 +311,53 @@ function GroupView({ ctx, side, path, group, full }: { ctx: DockCtx; side: DockS
     };
     const zoomed = maximized.value === active.id;
     return (
-        <div class="dock-group" data-dock-group={path.join(".")} data-dock-side={side}>
+        <TabGroup panels={panels} active={active} onPick={pick} onTabDown={onTabDown} draggingId={dockDrag.value?.id}
+            attrs={{ "data-dock-group": path.join("."), "data-dock-side": side }}
+            onClose={(p) => { if (maximized.value === p.id) maximized.value = null; p.close(); }}
+            menu={<DockMenu ctx={ctx} panel={active} side={side} zoomed={zoomed} full={full} />} />
+    );
+}
+
+/**
+ * One group of tabs, drawn: the tab bar (a tab per panel, each with its own close), the slot the visible panel puts its
+ * own controls into (`PanelHead`), an optional menu at the bar's end, and every panel's body, all kept mounted so
+ * switching tabs loses nothing. It holds no layout and no drag: the dock's `GroupView` adds those on top, and the calm
+ * panel (calm-panel.tsx) draws its tabs with it as they are.
+ *
+ * @group chat
+ * @gallery none draws the panels it is given; see the files panel and the dock
+ */
+export function TabGroup<P extends TabPanel>({ panels, active, onPick, onClose, onTabDown, draggingId, menu, attrs }: {
+    panels: readonly P[]; active: P; onPick: (id: P["id"]) => void; onClose: (p: P) => void;
+    /** a pointerdown on a tab, for a drag; absent, tabs only click */
+    onTabDown?: (id: P["id"]) => (e: PointerEvent) => void;
+    draggingId?: string; menu?: ComponentChildren; attrs?: Record<string, string>;
+}) {
+    // Each panel's slot in the bar, as elements: a panel's header row renders into its own, and only the visible
+    // tab's slot is shown. State rather than refs so the panels re-render into the slots once they exist.
+    const [slots, setSlots] = useState<Record<string, HTMLElement>>({});
+    const slotRef = (id: string) => (el: HTMLElement | null) => {
+        if (el && slots[id] !== el) setSlots((s) => ({ ...s, [id]: el }));
+    };
+    return (
+        <div class="dock-group" {...attrs}>
             <div class="dock-bar">
                 <div class="dock-tabs" role="tablist">
                     {/* Each tab closes from itself, with an ✕ that arrives with the pointer: the group's menu does
                         the same, but a panel you are done with should go where you are already looking. */}
                     {panels.map((p) => (
-                        <span key={p.id} class={`dock-tabwrap${p === active ? " on" : ""}${dockDrag.value?.id === p.id ? " dragging" : ""}`}>
+                        <span key={p.id} class={`dock-tabwrap${p === active ? " on" : ""}${draggingId === p.id ? " dragging" : ""}`}>
                             <button role="tab" aria-selected={p === active} class={`dock-tab${p === active ? " on" : ""}${p.tip ? " tt" : ""}`}
-                                onPointerDown={onTabDown(p.id)} onClick={() => pick(p.id)}>
+                                onPointerDown={onTabDown?.(p.id)} onClick={() => onPick(p.id)}>
                                 {p.icon}<span>{p.title}</span>
                                 {p.tip ? <span class="tt-pop" role="tooltip">{p.tip}</span> : null}
                             </button>
-                            <button class="dock-tab-x" aria-label={`Close ${p.title}`}
-                                onClick={() => { if (maximized.value === p.id) maximized.value = null; p.close(); }}><IconClose /></button>
+                            <button class="dock-tab-x" aria-label={`Close ${p.title}`} onClick={() => onClose(p)}><IconClose /></button>
                         </span>
                     ))}
                 </div>
                 {panels.map((p) => <div key={p.id} class="dock-slot" hidden={p !== active} ref={slotRef(p.id)} />)}
-                <DockMenu ctx={ctx} panel={active} side={side} zoomed={zoomed} full={full} />
+                {menu}
             </div>
             <div class="dock-body">
                 {panels.map((p) => (
