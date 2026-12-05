@@ -52,6 +52,36 @@ test("the snapshot names the call in flight from its START, under the session's 
     assert.equal(atNext.p.seqBase, 6, "and its seq base past the seqs");
 });
 
+test("a call waiting at its approval gate is not in flight: the mark is written once the gate lets it run", async () => {
+    // Cut while the card shows, the call cannot have taken effect: a resume leaves it out as never started, and never
+    // tells the model it may have run.
+    const GATED = { ...NOOP, name: "poke", requiresApproval: true };
+    let n = 0, atTool;
+    const bg = loadBackground({
+        config: config(),
+        onFetch: () => (++n === 1 ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [toolCall("c1", "poke")] } }] }) : jsonResponse({ choices: [{ message: { content: "done" } }] })),
+        onTabMessage: (_t, msg) => {
+            if (pageTool(msg)) { atTool = structuredClone(bg.localStore.ml_bgrun_gate1); return { result: "ok" }; }
+            return undefined;
+        },
+    });
+    const done = bg.send({ type: "START_RUN", payload: {
+        runId: "gate1", task: "go", systemPrompt: "S", tools: [GATED], model: "m", think: null, maxSteps: 5,
+        autoApprovePython: false, autoApproveReadonly: false, surface: "devtools", approvalRouting: "external",
+    } }, { tab: { id: 3 } });
+    await settle(() => bg.context.__mlApprovals.list().length > 0, 400);
+    const gates = bg.context.__mlApprovals.list();
+    assert.equal(gates.length, 1, "the call waits at its gate");
+    const atGate = structuredClone(bg.localStore.ml_bgrun_gate1);
+    assert.equal(atGate.inFlight, undefined, "no mark while the gate is open");
+    // Nothing is written between the step's thought and the call's run, so the snapshot is from before the reply: a
+    // resume from it asks the model again, as on main.
+    assert.ok(!atGate.messages.some((m) => m.tool_calls?.some((c) => c.id === "c1")), "the reply is not in it yet");
+    bg.context.__mlApprovals.resolve(gates[0].key, true);
+    await done;
+    assert.equal(atTool?.inFlight?.tool, "poke", "the mark once the call runs");
+});
+
 test("storage writes of the run's snapshot per step: turn start, the call's START, its result", async () => {
     let n = 0, log;
     const bg = loadBackground({
