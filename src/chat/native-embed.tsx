@@ -37,6 +37,7 @@ import { ChatStore } from "./chat-store";
 import { hostServices } from "./host-services";
 import { clientUi, webPlatform, type ClientPlatform } from "./platform";
 import { calm, installViewPrefs } from "./view-mode";
+import { bytesToB64 } from "../bytes-b64";
 
 /** Post a message to the app. Outside the app (a desktop test page) it goes to `__nativeOut`, for the specs to read. */
 function post(msg: ToNative): void {
@@ -113,9 +114,7 @@ function showGate(tries = 60): void {
 /** A Blob as base64, for handing a file to the app's share sheet. */
 async function base64Of(blob: Blob): Promise<string> {
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    let s = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(s);
+    return bytesToB64(bytes);
 }
 
 /** An image the app's viewer can draw. React Native's `Image` cannot draw SVG, so an SVG is rasterized here, at twice

@@ -6,6 +6,8 @@
 // `Raster` (defaulting to `pageRaster`) and goes through it for those three things, so one drawing body serves both.
 // The PNG BYTES the two encoders produce differ; the decoded pixels do not (tests/e2e/raster.spec.mjs).
 
+import { bytesToB64 } from "./bytes-b64";
+
 /** The drawing calls a helper may make, which a page canvas's 2D context and an OffscreenCanvas's both provide. */
 export type Raster2D = CanvasState & CanvasDrawImage & CanvasImageData & CanvasRect & CanvasText & CanvasTextDrawingStyles
     & CanvasFillStrokeStyles & CanvasPathDrawingStyles & CanvasDrawPath & CanvasPath;
@@ -54,13 +56,6 @@ export const pageRaster: Raster = {
     encode: async (c, opts) => (c as unknown as HTMLCanvasElement).toDataURL(opts?.type ?? "image/png", opts?.quality),
 };
 
-/** Base64 of bytes, in chunks: a screenshot is too large for one spread into `String.fromCharCode`. */
-function bytesToBase64(bytes: Uint8Array): string {
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-}
-
 /** The service worker's raster: `createImageBitmap` over the data URL's bytes, an `OffscreenCanvas`, `convertToBlob`. */
 export const workerRaster: Raster = {
     decode: async (dataUrl) => {
@@ -71,7 +66,7 @@ export const workerRaster: Raster = {
     encode: async (c, opts) => {
         const type = opts?.type ?? "image/png";
         const blob = await (c as unknown as OffscreenCanvas).convertToBlob({ type, quality: opts?.quality });
-        return `data:${type};base64,${bytesToBase64(new Uint8Array(await blob.arrayBuffer()))}`;
+        return `data:${type};base64,${bytesToB64(new Uint8Array(await blob.arrayBuffer()))}`;
     },
 };
 

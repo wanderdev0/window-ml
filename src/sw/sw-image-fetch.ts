@@ -19,6 +19,7 @@
 import { isBlockedFetchTarget } from "../local-address";
 import { readCapped, imageMime } from "./body-read";
 import { judgedFetch } from "./sw-redirects";
+import { bytesToB64 } from "../bytes-b64";
 
 /** The most bytes an image read keeps; a longer body is refused, not cut (a prefix of an image is not an image). */
 export const IMAGE_FETCH_MAX = 16_000_000;
@@ -35,19 +36,6 @@ function imageContentType(ct: string): boolean {
     const t = ct.split(";")[0].trim().toLowerCase();
     if (t === "" || t === "application/octet-stream" || t === "binary/octet-stream") return true;
     return t.startsWith("image/") && t !== "image/svg+xml";
-}
-
-/** Base64 of bytes, in chunks a multiple of 3 long so each chunk's encoding joins without padding in the middle. */
-function toBase64(bytes: Uint8Array): string {
-    const CHUNK = 3 * 8192;
-    let out = "";
-    for (let i = 0; i < bytes.length; i += CHUNK) {
-        const part = bytes.subarray(i, i + CHUNK);
-        let bin = "";
-        for (let j = 0; j < part.length; j++) bin += String.fromCharCode(part[j]);
-        out += btoa(bin);
-    }
-    return out;
 }
 
 /** Drop a response's body unread, so a refused one is not downloaded on our behalf. */
@@ -74,7 +62,7 @@ export async function fetchImageDataUrl(url: string): Promise<{ data: string } |
         if (!imageContentType(header("content-type")) || declared > IMAGE_FETCH_MAX) { discard(res); return { error: IMAGE_FAILED }; }
         const { bytes, truncated } = await readCapped(res, IMAGE_FETCH_MAX);
         const mime = truncated ? null : imageMime(bytes);
-        return mime ? { data: `data:${mime};base64,${toBase64(bytes)}` } : { error: IMAGE_FAILED };
+        return mime ? { data: `data:${mime};base64,${bytesToB64(bytes)}` } : { error: IMAGE_FAILED };
     } catch {
         return { error: IMAGE_FAILED };
     }

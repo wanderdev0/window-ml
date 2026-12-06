@@ -22,7 +22,7 @@ import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
 import { judgeCall, askWhyOf, askedByPolicy, revealsAskWhy, BROKEN_POLICY_CAUSE } from "./sw-policies";
 import { getConfig } from "./sw-llm";
-import { base64Of, parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
+import { parseShPut, putFacts, putRefusalText, putTooLargeText, type PutFacts } from "../shell/sh-put";
 import { readStoredBytes, storeText } from "./sw-values";
 import { noteAskOutcome, raiseAsk } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
@@ -36,6 +36,7 @@ import { hideRuleWords, spawnBound } from "./sw-spawn";
 import { manifestsReady, storedManifests } from "./sw-manifests";
 import { flavourOf, revealingName, type ProgramManifest } from "../shell/program-manifest";
 import { operandArgs, operandChanges, type RanCall } from "../shell/manifest-proposal";
+import { bytesToB64 } from "../bytes-b64";
 
 /** The step a call is made from, as the worker knows it: never anything the script said. */
 export interface ShCallContext {
@@ -745,7 +746,7 @@ export async function shRead(ctx: ShCallContext, args: readonly unknown[]): Prom
             noteInnerCuts(ctx, sc.counts);
             const n = Object.values(sc.counts).reduce((a, b) => a + b, 0) + sc.tokens;
             const out = Uint8Array.from(sc.text, (c) => c.charCodeAt(0));
-            return { ok: { ...base, bytes: { $bytes: base64Of(out) }, ...(n ? { scrubbed: n } : {}) } };
+            return { ok: { ...base, bytes: { $bytes: bytesToB64(out) }, ...(n ? { scrubbed: n } : {}) } };
         }
         const dec = (b: Uint8Array): string => new TextDecoder("utf-8", { fatal: false }).decode(b);
         // Both ends are taken to a character boundary of the ONE decoded window (the start back, the end forward): a
@@ -809,7 +810,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
             try {
                 for (let at = 0; at < bytes.length; at += READ_CHUNK) {
                     if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh.put: the run was cancelled; nothing was written"); }
-                    await h.client.write(facts.id, at, { $bytes: base64Of(bytes.subarray(at, at + READ_CHUNK)) });
+                    await h.client.write(facts.id, at, { $bytes: bytesToB64(bytes.subarray(at, at + READ_CHUNK)) });
                 }
                 if (ctx.signal.aborted) { await discard(); return refuse("Denied", "ml.sh.put: the run was cancelled; nothing was written"); }
             } catch (e) { await discard(); return failure(e); }

@@ -6,17 +6,12 @@
 // Pure over `fetch`, so the rules are tested without a browser: http(s) icons only, images only, small ones only,
 // one fetch per icon URL for the worker's life, and a time budget so one slow site cannot hold the tab list.
 
+import { bytesToB64 } from "../bytes-b64";
+
 /** The largest icon passed on. A 32px PNG is a few hundred bytes; anything near this is not a tab icon. */
 export const FAVICON_MAX_BYTES = 16 * 1024;
 /** How many icon URLs are remembered, whatever they answered. */
 const CACHE_MAX = 500;
-
-/** Base64 of bytes, in chunks. */
-function base64(bytes: Uint8Array): string {
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-}
 
 /** Icons by the URL the tab reports, fetched once. */
 export class FaviconCache {
@@ -52,7 +47,7 @@ export class FaviconCache {
             if (!type.startsWith("image/")) return null;
             const bytes = new Uint8Array(await res.arrayBuffer());
             if (!bytes.length || bytes.length > FAVICON_MAX_BYTES) return null;
-            return `data:${type};base64,${base64(bytes)}`;
+            return `data:${type};base64,${bytesToB64(bytes)}`;
         } catch { return null; }
     }
 

@@ -7,7 +7,7 @@
 // from the host's `stat`, is kept here, and is sent back with the operation, never taken from the cell.
 
 import { bytesOf, HostError, READ_CHUNK, type HostBasis, type HostClient, type HostMountFacts } from "./host-protocol";
-import { base64Of } from "./sh-put";
+import { bytesToB64 } from "../bytes-b64";
 
 /** What a cell asks of a mounted path. */
 export type MountOp = "read" | "write" | "delete" | "rename";
@@ -126,7 +126,7 @@ export async function storeWhole(host: HostClient, at: MountPath, bytes: Uint8Ar
     const s = await host.store({ ...at, size: bytes.length, cap, ...(basis ? { basis } : {}) });
     try {
         for (let off = 0; off < bytes.length; off += READ_CHUNK) {
-            await host.write(s.id, off, { $bytes: base64Of(bytes.subarray(off, off + READ_CHUNK)) });
+            await host.write(s.id, off, { $bytes: bytesToB64(bytes.subarray(off, off + READ_CHUNK)) });
         }
     } catch (e) {
         await host.discard(s.id).catch(() => { /* gone already: the TTL or the port */ });

@@ -7,6 +7,7 @@
 
 import type { MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
 import { STEP_BUDGET } from "../readonly-exec/limits";
+import { bytesToB64 } from "../bytes-b64";
 
 /** A per-call decision on a gated member: run it, refuse it, or ask the person and wait for `decided`. */
 export type WireGateDecision = { allow: true } | { deny: string } | { ask: string; decided: Promise<boolean> };
@@ -111,9 +112,7 @@ export function toWire(v: unknown, depth = 0, seen: Set<object> = new Set(), wra
     const tag = Object.prototype.toString.call(v);
     if (tag === "[object ArrayBuffer]" || ArrayBuffer.isView(v)) {
         const bytes = ArrayBuffer.isView(v) ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : new Uint8Array(v as ArrayBuffer);
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        return { $bytes: btoa(bin) };
+        return { $bytes: bytesToB64(bytes) };
     }
     seen.add(v);
     try {
