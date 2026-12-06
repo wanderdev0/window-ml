@@ -38,7 +38,7 @@ import { displaySource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
 import { Dialog } from "../dialog";
-import { copyText } from "../copy-hash";
+import { copyText } from "../clipboard";
 import { PkgCardRender } from "../card/pkg-card-view";
 import { SettingCardRender } from "../card/setting-card-view";
 import { FilesRuleCardRender } from "../card/files-rule-card-view";
