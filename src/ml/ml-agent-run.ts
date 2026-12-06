@@ -35,7 +35,7 @@ import { columnsViaBackground } from "../tools/deref-read";
 import { expandPointers } from "../pointers/pointer-macro";
 import { evalReadonly, ResourceStop } from "../readonly-exec";
 import { descriptorFor } from "../tools/render-descriptor";
-import { parseInfo } from "../resource/resource-capacity";
+import { resolveChatMeta } from "../agent/chat-meta";
 import { registerRun, endRun, runAnswer } from "../agent/run-delegation";
 import { isSelfSourceUrl } from "../agent/self-source";
 import { toolContext, executeTool, withRunDeref } from "../tools/tool-exec";
@@ -578,28 +578,14 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
         subcallTokens: () => subcallUsage(),
         // chat_metadata: resolve the run's model FACTS (the loop supplies the live token/message
         // counts). Each lookup degrades to null — the tool still reports the rest.
-        chatMeta: async () => {
-            let capabilities: string[] | null = null, contextWindow: number | null = null, vramBytes: number | null = null;
-            if (runModel) {
-                try { capabilities = await mlApi.capabilities(runModel); } catch { /* unknown */ }
-                try { const lm = (await mlApi.ps()).find(m => m.model === runModel); contextWindow = lm?.contextLength ?? null; vramBytes = lm?.vramBytes ?? null; } catch { /* no ps */ }
-            }
-            // Resident in Ollama (caps came back) → local; else cloud/remote (or unknown w/o a model).
-            const local = capabilities !== null ? true : runModel ? false : null;
-            const fmt = (agentCfg as { apiFormat?: string } | null)?.apiFormat;
-            const backend = fmt === "ollama" ? "Ollama (native)" : fmt === "openai" ? "OpenAI-compatible (e.g. OpenWebUI — server-side tools available)" : null;
-            const est = (s: string) => (s ? Math.round(s.length / 4) : 0);   // ~chars/4, no real tokenizer
-            let toolJson = "";
-            try { toolJson = JSON.stringify(toolset.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }))); } catch { /* skip */ }
-            // The machine: devices and memory, from /api/info (null on a server that does not serve it).
-            // Asked only for a LOCAL model: a cloud model's hardware is not this box's.
-            let capacity: import("../resource/resource-capacity").Capacity | null | undefined;
-            if (local === true) { try { const raw = await mlApi.info(); capacity = raw ? parseInfo(raw) : null; } catch { capacity = null; } }
+        chatMeta: () => resolveChatMeta({
+            model: runModel, apiFormat: (agentCfg as { apiFormat?: string } | null)?.apiFormat, systemPrompt, tools: toolset,
+            capabilities: (m) => mlApi.capabilities(m),
+            resident: () => mlApi.ps(),
+            info: () => mlApi.info(),
             // Where the user is, from the worker (only it sees the browser's focus), relative to THIS tab.
-            let userFocus: string | null = null;
-            try { userFocus = await makeBackgroundTaskPromise("USER_FOCUS_REQUEST", "USER_FOCUS_RESPONSE", { hash: runHash }); } catch { /* not said */ }
-            return { model: runModel, contextWindow, capabilities, vramBytes, local, backend, systemTokens: est(systemPrompt), toolTokens: est(toolJson), capacity, userFocus };
-        },
+            userFocus: () => makeBackgroundTaskPromise("USER_FOCUS_REQUEST", "USER_FOCUS_RESPONSE", { hash: runHash }),
+        }),
     };
 
     // One turn of the run. `t` is appended to control.messages (empty → run over prior say()s);

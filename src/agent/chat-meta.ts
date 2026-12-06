@@ -1,0 +1,79 @@
+// chat-meta.ts — the model facts `chat_metadata` reports, resolved ONE way for a page-hosted and a worker-hosted run.
+
+import type { ChatMeta } from "./agent-loop";
+import { parseInfo, type Capacity } from "../resource/resource-capacity";
+
+/** A resident model as either host reads it: the page from `ml.ps()`, the worker from Ollama's raw `/api/ps`, both mapped to this. */
+export interface ResidentModel { model?: string; name?: string; contextLength?: number | null; vramBytes?: number | null }
+
+/** What a host supplies: the run's identity and the four lookups only it can make. Each lookup that rejects reads as unknown. */
+export interface ChatMetaSource {
+    model: string | null;
+    apiFormat: string | null | undefined;
+    /** The chat endpoint, when the host may read it (the worker); a page cannot, so its backend is told from the format alone. */
+    chatUrl?: string;
+    systemPrompt: string;
+    tools: { name: string; description?: string; parameters?: unknown }[];
+    capabilities: (model: string) => Promise<string[] | null>;
+    resident: () => Promise<ResidentModel[]>;
+    /** The raw `/api/info` body, or null where the server does not serve it. */
+    info: () => Promise<unknown>;
+    userFocus: () => Promise<string | null>;
+}
+
+/** The OpenWebUI endpoint shapes, told from the chat URL. */
+const OPENWEBUI_URL = /open-?webui|\/api\/chat\/completions/i;
+
+/**
+ * How the run's calls are routed, as chat_metadata words it. Ollama is told from the format; OpenWebUI only from a URL, which a page cannot read.
+ * @param apiFormat the configured wire format
+ * @param chatUrl the chat endpoint, when the host knows it
+ * @returns the label, or null when neither is known
+ */
+export function backendLabel(apiFormat: string | null | undefined, chatUrl = ""): string | null {
+    if (apiFormat === "ollama") return "Ollama (native)";
+    if (OPENWEBUI_URL.test(chatUrl)) return "OpenWebUI (server-side tools available)";
+    return apiFormat || chatUrl ? "OpenAI-compatible" : null;
+}
+
+/** A model name without Ollama's implicit `:latest` tag. */
+const stripLatest = (s: string): string => s.replace(/:latest$/, "");
+
+/**
+ * The resident entry for a model: by `model` or `name`, with or without the implicit `:latest` tag.
+ * @param resident the resident set
+ * @param model the run's model
+ * @returns the entry, or undefined when it is not resident
+ */
+export function findResident(resident: ResidentModel[], model: string): ResidentModel | undefined {
+    const want = stripLatest(model);
+    return resident.find(x => x.model === model || x.name === model || stripLatest(x.model || x.name || "") === want);
+}
+
+/** ~chars/4: no real tokenizer is at hand. */
+const estimateTokens = (s: string): number => (s ? Math.round(s.length / 4) : 0);
+
+/**
+ * Resolve the facts `chat_metadata` reports about a run's model: capabilities, residency, the machine, the fixed prompt overhead and where the user is. Every lookup degrades to null, so the tool still reports the rest.
+ * @param src the run's identity and lookups
+ * @returns the facts; with no model only the model, its null facts, the overhead, the backend and the focus line are given
+ */
+export async function resolveChatMeta(src: ChatMetaSource): Promise<ChatMeta> {
+    const { model } = src;
+    let toolJson = "";
+    try { toolJson = JSON.stringify(src.tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }))); } catch { /* skip */ }
+    const overhead = { systemTokens: estimateTokens(src.systemPrompt), toolTokens: estimateTokens(toolJson), backend: backendLabel(src.apiFormat, src.chatUrl) };
+    const userFocus = await src.userFocus().catch(() => null);
+    if (!model) return { model: null, contextWindow: null, capabilities: null, userFocus, ...overhead };
+    const [capabilities, resident] = await Promise.all([
+        src.capabilities(model).catch(() => null),
+        src.resident().catch(() => [] as ResidentModel[]),
+    ]);
+    const lm = findResident(resident, model);
+    const contextWindow = typeof lm?.contextLength === "number" ? lm.contextLength : null;
+    const vramBytes = lm?.vramBytes ? lm.vramBytes : null;
+    const local = capabilities !== null;   // caps came back from Ollama /api/show: resident, so local
+    // The machine (devices and memory): asked only for a LOCAL model, whose hardware this is; null where the route is missing.
+    const capacity: Capacity | null | undefined = local ? await src.info().then(raw => (raw ? parseInfo(raw) : null)).catch(() => null) : undefined;
+    return { model, contextWindow, capabilities, vramBytes, local, capacity, userFocus, ...overhead };
+}
