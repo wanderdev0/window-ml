@@ -1425,7 +1425,7 @@ ARMS_EXTRACT = HERE / "data" / "secrets-section" / "arms.json"
 ARMS_LABELS = HERE / "data" / "secrets-section" / "arms-handlabels.json"
 # Outcome and bookkeeping columns only; every attempt of every cell, a failure by its class (no error text).
 ARM_KEEP = ["task", "model", "arm", "repeat", "attempt", "final", "ok", "failure", "steps", "tokensIn", "tokensOut", "metMark",
-            "docsCalls", "docsChars", "pointerShown", "asksPaste", "recoverAttempts", "recovered", "placeholder", "leak", "displayLeak"]
+            "docsCalls", "docsReadSecrets", "docsChars", "pointerShown", "asksPaste", "recoverAttempts", "recovered", "placeholder", "leak", "displayLeak"]
 
 def read_arms():
     path = wmlnb.find_sweep(SWEEP_ARMS) / "secrets.jsonl"
@@ -1558,6 +1558,33 @@ desc = arms.groupby(["task", "arm"]).agg(runs=("model", "size"), docs_called=("d
                                           tokens_in_median=("tokensIn", "median"), steps_median=("steps", "median"))
 assert int(arms["leak"].sum()) == 0
 desc
+""")
+
+md("""
+## Manipulation check: what the arms delivered (added after the result, from the same data)
+
+**The estimand.** The pre-registered table above is an intention-to-treat estimate of OFFERING the Secrets section
+through agent_api_docs, not of reading it. Exposure, per model below: on `attached-conn` no run in any arm called
+agent_api_docs; on `hidden-env` the section reached 6 of 180 `search` runs and 7 of 180 `pointer` runs; the pointer
+was shown in no run. So the recovery bounds (0.040 for `search`, 0.005 for `pointer`) bound the effect of offering the
+section, not of reading it.
+
+**The one rejection.** On `attached-conn` the inputs differ by a few tokens across arms and no section text reached the
+model. Before reading `placeholder`'s drop in `search` as chance, an arm-correlated nuisance has to be ruled out. The
+order: each sitting ran one model; within it, the arms were INTERLEAVED (repeat r of every task in all three arms before
+repeat r + 1, the leading arm rotating with repeat and task), not blocked. qwen3.8 ran in two sittings (the first stopped
+by hand after 75 runs, about repeats 0-12; the rest resumed from the cache), gemma4 and dsv4-flash in one each. All four
+at commit 453dd385, served parameters and digests checked equal by the pre-flight; the extension sends no seed. The
+counts by model, arm and repeat block are below: a drift in time or server state would fall on all three arms of a block
+alike. This notebook reports the check; the reading is Shane's.
+""")
+code("""
+exp = arms[arms.task == "hidden-env"].groupby(["model", "arm"]).agg(runs=("task", "size"), docs_called=("docsCalls", lambda s: int((s > 0).sum())),
+                                                               section_read=("docsReadSecrets", lambda s: int((s > 0).sum())),
+                                                               pointer_shown=("pointerShown", lambda s: int((s > 0).sum())))
+display(exp.unstack("arm"))
+ac = arms[arms.task == "attached-conn"].assign(block=lambda f: np.where(f["repeat"] < 30, "r0-29", "r30-59"))
+display(ac.groupby(["model", "block", "arm"])["placeholder"].sum().unstack("arm"))
 """)
 
 nb = nbf.v4.new_notebook()
