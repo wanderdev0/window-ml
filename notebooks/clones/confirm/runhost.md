@@ -95,3 +95,10 @@ Candidates that would move cleanly into src/agent/ as pure functions:
 - A `describeBackend(apiFormat, url)` and `matchResident(list, model)` used by both chatMeta bodies (pair 3), which would also remove the wording drift. Fetching the facts stays host-specific.
 - `toolMeta(t)` / `startEventTool(t)` normaliser (pairs 4, 5).
 Run-state reads (pair 7) should stay separate.
+
+## Correction (2026-12-06, while writing the fix)
+
+The `t.capabilities.includes` call at `src/sw/sw-run-host.ts:1234` is NOT a latent throw from a page message:
+`START_RUN` validates the payload first and refuses a tool without `capabilities` or a boolean `requiresApproval`
+(`src/sw/run-payload-check.ts`, "START_RUN refused: tools[0].capabilities is missing"). The `requiresApproval`
+coercion difference is moot for the same reason. No fix PR was opened for it.

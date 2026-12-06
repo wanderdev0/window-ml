@@ -194,13 +194,15 @@ saying the difference is meant.
 | 4 | Clipboard copy three times (`sidebar/shell.ts`, `sidebar/copy-hash.tsx`, inline in `sidebar/transcript/agent-detail.tsx`): void vs Promise, swallowed vs rejected errors; `agent-detail.tsx` shows "copied" even when `execCommand` returns false | drift, small bug | read ([helpers.md](confirm/helpers.md)); `copy-hash.tsx` imports preact, so a shared copy needs a preact-free leaf module |
 | 5 | `needsPerson` (`step-streak.tsx:176`) and `asks` (`step-settle.ts:27`) are byte-identical; three more predicates answer "does this step need a person?" differently (`isPendingGate`, `agent-detail.tsx` `askWaiting`, `ask-card.tsx` `isWaiting`). The card and the transcript disagree in five constructed states; the main one (a decision taken here: card gone, step unfolded until the worker's event) is intended per `step-streak.tsx:170-174` | copy + undocumented divergence | [sidebar-needs-person.probe.mjs](confirm/sidebar-needs-person.probe.mjs); nothing tests `isPendingGate` |
 | 6 | `normal` (`shell/manifest-proposal.ts:73`) and `normalPath` (`shell/sh-call.ts:68`) are the same path normaliser: 0 differences over 31 adversarial inputs and 200,000 fuzzed paths, so no security consequence. Neither has a direct test; root clamping, trailing slashes and NUL are pinned nowhere | copy | [paths.probe.mjs](confirm/paths.probe.mjs) |
-| 7 | `sw/sw-run-host.ts:1234` calls `t.capabilities.includes` unguarded: a tool payload without `capabilities` throws there | latent bug, found while confirming | read ([runhost.md](confirm/runhost.md)) |
 
 Not duplicates, or different on purpose: the two scroll-parent finders (`scrollerY` falls back to the document
 because the find reveal needs somewhere to scroll; `scrollerOf` returns null because an IntersectionObserver root and
 `holdPosition` need null); the run-state `read` pairs (realm-specific lookups whose ids match by design, per the file
 header); `subcallUsage`/`snapSub` (the same shape from different state; no consumer can tell). The `requiresApproval`
-coercion difference between the hosts is real but harmless: its one consumer tests truthiness.
+coercion difference between the hosts is real but harmless: its one consumer tests truthiness. Withdrawn after
+confirmation: an unguarded `t.capabilities.includes` at `sw/sw-run-host.ts:1234` looked like a latent throw, but
+`START_RUN` already refuses a tool without `capabilities` (`sw/run-payload-check.ts`), so no page message reaches
+it without one.
 
 **How the judge did on the pairs that were settled.** Twenty judged pairs fall in these clusters, and the judge
 called all twenty "same" or "overlap". Fifteen are duplicates; five should not be merged (the scroll finders, two
