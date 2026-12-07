@@ -3,7 +3,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseShPut, putFacts, putCardLines, putSubject, putRefusalText, putTooLargeText, base64Of, PUT_PATH_MAX } from "../src/shell/sh-put.ts";
+import { bytesToB64 } from "../src/contract/bytes-b64.ts";
+import { parseShPut, putFacts, putCardLines, putSubject, putRefusalText, putTooLargeText, PUT_PATH_MAX } from "../src/shell/sh-put.ts";
 import { ShRefused } from "../src/shell/sh-call.ts";
 import { free, boundFor } from "../src/effects.ts";
 import { evalPolicy } from "../src/readonly-exec/policy-realm.ts";
@@ -145,9 +146,9 @@ test("putSubject names the file and where it goes; facts of another shape give t
 
 // --- base64 ---
 
-test("base64Of round-trips 0 bytes, 1 byte, the chunk edge and past it", () => {
+test("bytesToB64 round-trips 0 bytes, 1 byte, the chunk edge and past it", () => {
     for (const n of [0, 1, 2, 3, 0x8000 - 1, 0x8000, 0x8000 + 1, 0x8000 * 2 + 3]) {
         const b = new Uint8Array(n).map((_, i) => (i * 131 + 7) & 255);
-        assert.equal(base64Of(b), Buffer.from(b).toString("base64"), `${n} bytes`);
+        assert.equal(bytesToB64(b), Buffer.from(b).toString("base64"), `${n} bytes`);
     }
 });

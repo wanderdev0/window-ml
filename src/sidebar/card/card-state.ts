@@ -10,6 +10,7 @@ import type { AgentStep, Session } from "../store";
 import { decidedSteps, stepKey, askKey } from "../ui-kit";
 import type { StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
+import { ownGateWaiting } from "../step-needs-person";
 import { utilitySummariesOn } from "../transcript/summaries";
 import { genTitle } from "../debug-reducer";
 
@@ -143,13 +144,14 @@ export const orbHover = signal(false);              // hovering the working orb 
 /** Runs whose card title we have already asked the utility model for — one attempt each, success or not. */
 export const cardTitleTried = new Set<string>();
 
-/** The first nested ask inside a running step still waiting for an answer from this surface, if any. */
+/** The first nested ask inside a running step still waiting for an answer from this surface, if any: not external (answered elsewhere), with an id the answer can carry (`ASK_ID`), and not already answered here. */
 export const pendingAskOf = (hash: string, st: AgentStep): StepAsk | undefined =>
     st.pending && st.seq != null ? st.asks?.find((a) => a.state === "pending" && !a.external && typeof a.id === "string" && ASK_ID.test(a.id) && !decidedSteps.has(askKey(hash, st.seq!, a.id))) : undefined;
 
-// A live, not-yet-decided approval gate (mirrors PendingNote's blocked check): the step's own, or a nested ask inside it.
+// A live, not-yet-decided approval gate (mirrors PendingNote's blocked check): the step's own, or a nested ask inside it. Narrower than
+// `stepNeedsPerson` ON PURPOSE: a gate already decided on this surface shows no card while the transcript still holds the step open for the worker's event.
 export const isPendingGate = (hash: string, st: AgentStep): boolean =>
-    !!(st.pending && st.awaitingApproval && !(st.seq != null && decidedSteps.has(stepKey(hash, st.seq)))) || !!pendingAskOf(hash, st);
+    (ownGateWaiting(st) && !(st.seq != null && decidedSteps.has(stepKey(hash, st.seq)))) || !!pendingAskOf(hash, st);
 
 // --- Multi-run card selection ---------------------------------------------------------------------
 // A run is TERMINAL once its turn settled (not mid-turn): a follow-up run() keeps the prior summary, so

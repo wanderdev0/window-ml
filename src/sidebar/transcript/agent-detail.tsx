@@ -3,6 +3,7 @@
 // approval / grant / host-access chrome, the JSON-tree tool-def viewer, the agent-options block, nav
 // dividers, and the run container (AgentRunView / LiveStream / PendingNote). Extracted from app.tsx; it
 // sits above ./reply (uses ReplyBubble) and the ui-kit / answer-render / render-panel / debug-reducer layers.
+import { pythonResumeParts } from "../../python/ns-reset";
 import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentImages, UserActions, UserText } from "./user-text";
 import type { ComponentChildren } from "preact";
 import { services } from "../services";
@@ -30,7 +31,7 @@ import {
     decideGate, decidedSteps, stepKey, grantHostPattern, inlineJson, inlineText, cursorTipOn, cursorTipPlain, PointerChip, TipText,
 } from "../ui-kit";
 import { Disclosure } from "../disclosure";
-import { Hash } from "../copy-hash";
+import { Hash, useCopy } from "../copy-hash";
 import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
@@ -335,33 +336,16 @@ export function GrantCard({ grants }: { grants: PersistGrant[] }) {
 /** A step's pointer, click-to-copy. Copies the full `@tool:<id>` rather than the bare hex: that is the form
  *  that resolves everywhere — in the composer, in `ml.dereference`, in a `@tool:` macro inside `exec` — and
  *  making someone add the prefix by hand is how you get a fault instead of a read. */
-function TokenChip({ token }: { token: string }) {
-    const [done, setDone] = useState(false);
+export function TokenChip({ token }: { token: string }) {
+    const { copied: done, copy } = useCopy();
     const ref = `@tool:${token}`;
-    const copy = () => {
-        // `navigator.clipboard` needs a secure context and can reject; the textarea fallback is what makes
-        // this work in an extension iframe where it sometimes does not.
-        const ok = () => { setDone(true); setTimeout(() => setDone(false), 1200); };
-        try {
-            navigator.clipboard?.writeText(ref).then(ok, () => fallback());
-            if (!navigator.clipboard) fallback();
-        } catch { fallback(); }
-        function fallback() {
-            try {
-                const ta = document.createElement("textarea");
-                ta.value = ref; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
-                document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
-                ok();
-            } catch { /* nothing else to try; the text is on screen to read */ }
-        }
-    };
     return (
         <div class="astep-token">
             {/* The trailing GLYPH is a glyph, not a word. A hover-only label changes the chip's width, and
                 the chip is right-aligned, so the pointer text jumped sideways every time the cursor
                 arrived. Two icons of the same box mean the affordance is always visible and the
                 confirmation costs no layout either. */}
-            <PointerChip label={ref} onClick={copy}
+            <PointerChip label={ref} onClick={() => copy(ref)}
                 trailing={<span class="tok-chip-icon">{done ? <IconCheck /> : <IconCopy />}</span>}
                 tip={<>This step's output kept as a pointer. Copy it and paste it into the composer to ask about this exact output, or read it in `exec` as {ref}.</>} />
         </div>
@@ -978,9 +962,16 @@ export function CapDivider({ stoppedAt, granted, text }: {
  * having STOPPED and been continued somewhere else, possibly days later, and the difference matters to a reader:
  * everything above it describes a page that is no longer there, and the model was told so too. What did not
  * survive is in the tip rather than the line, because it is a list and the line is a seam.
+ * @group sidebar/transcript
+ * @gallery kept {"r":{"id":"a-r1","ts":1800000000000,"afterMs":5400000,"dropped":["the page's state object"],"python":{"kept":{"count":12}}}}
+ * @gallery reset {"r":{"id":"a-r2","ts":1800000000000,"fromUrl":"https://shop.example.com/pricing","afterMs":93600000,"dropped":["the page's state object"],"python":{"reset":{"at":1799990000000,"reason":"tab-closed","names":["df","prices","model","totals"],"total":12}}}}
+ * @gallery gone {"r":{"id":"a-r3","ts":1800000000000,"url":"https://docs.example.net/changelog","afterMs":600000,"dropped":["the page's state object"],"python":{"gone":true}}}
  */
 export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number] }) {
+    // What the run's Python kept, under the seam (TABLESS_RUN.md, "As built, part 6"): text nodes only, a name is the cell's own text.
+    const py = r.python ? pythonResumeParts(r.python) : null;
     return (
+        <>
         <div class="nav-divider resume-divider">
             <span class="nav-rule" aria-hidden="true" />
             <span
@@ -999,6 +990,8 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
             </span>
             <span class="nav-rule" aria-hidden="true" />
         </div>
+        {py ? <div class="resume-python">{py.lead}{py.at !== undefined ? <Stamp ts={py.at} /> : null}{py.tail}</div> : null}
+        </>
     );
 }
 

@@ -10,6 +10,7 @@
 
 import { FILES_CHUNK, type FilesChannel } from "../python/files-reader";
 import { FS_READ_OPS, FS_WRITE_OPS, type FsOp } from "../ml/ml-fs";
+import { b64ToBytes, bytesToB64 } from "../contract/bytes-b64";
 
 /** How long an exec's channel may sit unused before it is closed: an exec whose `FS_END` never came (a worker evicted). */
 export const FS_IDLE_MS = 10 * 60 * 1000;
@@ -19,21 +20,6 @@ export const FS_CHANNELS_MAX = 32;
 
 /** An answer: the reader's data, or its errno code alone. */
 export type FsServeAnswer = { ok: unknown } | { code: string };
-
-/** Bytes as base64: the message channel is JSON. */
-function toB64(b: Uint8Array): string {
-    let s = "";
-    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-    return btoa(s);
-}
-
-/** Base64 as bytes. */
-function fromB64(s: string): Uint8Array {
-    const t = atob(s);
-    const b = new Uint8Array(t.length);
-    for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i);
-    return b;
-}
 
 /** Every op this server answers. */
 const OPS: readonly unknown[] = [...FS_READ_OPS, ...FS_WRITE_OPS];
@@ -92,13 +78,13 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                     case "read": {
                         const dest = new Uint8Array(Math.min(Math.max(0, Number(a[2]) || 0), FILES_CHUNK));
                         const n = await ch.read(a[0], a[1], dest.length, dest);
-                        return { ok: { n, b64: toB64(dest.subarray(0, n)) } };
+                        return { ok: { n, b64: bytesToB64(dest.subarray(0, n)) } };
                     }
                     case "begin": return { ok: await ch.begin() };
                     case "openWrite": return { ok: await ch.openWrite(a[0], a[1], a[2]) };
                     case "write": {
-                        const bytes = fromB64(String(a[2]));
-                        if (bytes.length > FILES_CHUNK) return { code: "EINVAL" };
+                        const bytes = b64ToBytes(String(a[2]));
+                        if (!bytes || bytes.length > FILES_CHUNK) return { code: "EINVAL" };
                         await ch.write(a[0], a[1], bytes);
                         return { ok: null };
                     }
