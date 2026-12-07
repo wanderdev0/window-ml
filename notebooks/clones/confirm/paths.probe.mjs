@@ -1,7 +1,7 @@
 // paths.probe.mjs — the differential test behind paths.md: manifest-proposal's `normal` against sh-call's `normalPath`.
 // A RECORD of the 2026-12-06 confirmation, not a guard: both bodies below are pasted copies from before #2282, which
 // deleted `normal` and made manifest-proposal call `normalPath`. It tests nothing in src/ now; the live tests are in
-// tests/manifest-proposal.test.mjs and tests/sh-call.test.mjs.
+// tests/sh-call.test.mjs (`normalPath`, the one copy left).
 import test from "node:test";
 import assert from "node:assert/strict";
 // Module-private: bodies copied VERBATIM.
