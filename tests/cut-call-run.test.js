@@ -82,6 +82,33 @@ test("a call waiting at its approval gate is not in flight: the mark is written 
     assert.equal(atTool?.inFlight?.tool, "poke", "the mark once the call runs");
 });
 
+test("a call the read-only try answers is never in flight: no snapshot write names it", async () => {
+    // The dialect's answer is read-only by construction, so a cut while it runs leaves nothing that may have taken effect:
+    // a resume leaves the call out as never started.
+    const EXEC = { name: "exec", requiresApproval: true, description: "", parameters: {}, capabilities: [] };
+    let n = 0, full = 0, tried = 0;
+    const bg = loadBackground({
+        config: config(),
+        onFetch: () => (++n === 1
+            ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: "document.title" }) } }] } }] })
+            : jsonResponse({ choices: [{ message: { content: "done" } }] })),
+        onTabMessage: (_t, msg) => {
+            if (msg?.type === "RUN_TOOL_IN_PAGE" && msg.payload?.readonlyTry) { tried++; return { readonly: true, result: "a title" }; }
+            if (pageTool(msg)) { full++; return { result: "ran" }; }
+            return undefined;
+        },
+    });
+    const log = countWrites(bg.localStore, "ml_bgrun_ro1");
+    await bg.send({ type: "START_RUN", payload: {
+        runId: "ro1", task: "go", systemPrompt: "S", tools: [EXEC], model: "m", think: null, maxSteps: 5,
+        autoApprovePython: false, autoApproveReadonly: true, surface: "devtools",
+    } }, { tab: { id: 3 } });
+    assert.equal(tried, 1, "the read-only try ran");
+    assert.equal(full, 0, "and answered the call: it never ran in the page");
+    assert.ok(log.some((s) => s.messages.some((m) => m.role === "tool" && m.tool_call_id === "c1")), "its result was checkpointed");
+    assert.deepEqual(log.filter((s) => s.inFlight).map((s) => s.inFlight), [], "no write names the call");
+});
+
 test("storage writes of the run's snapshot per step: turn start, the call's START, its result", async () => {
     let n = 0, log;
     const bg = loadBackground({
