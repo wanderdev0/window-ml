@@ -61,8 +61,9 @@ export default defineBench({
     preflight: {
         files: ["src/tools/secrets-docs-arm.ts", "tests/e2e/bench/secrets-arm-texts.md", "notebooks/bench/data/secrets-section/prereg-secrets-exposure-2026-12-07.md"],
         texts: { body: secretsSection(), gloss: SECRETS_GLOSS, pointer: SECRETS_POINTER, atmark: SECRETS_ATMARK_LINE },
-        // The commit that holds the pre-registration's text (the file above, verbatim).
-        preregSha: "909e1a3ecf1e8c9a86920d12ab7e5d96c849829a",
+        // The pre-registration's text (the file above, verbatim), by its sha256: a squash merge drops the commit that
+        // added it, so the text is pinned by content; the sitting's `commit` is the main commit that holds it.
+        preregSha: "c4ef3713057315b174d6490edb2200eda60cc69dc409bc4152670bbfb0b7a4d4",
     },
 
     tasks: TASKS,

@@ -539,7 +539,7 @@ async function preflight(spec, cells, sweepDir, fingerprint, dirty, seed) {
         models: Object.fromEntries(await Promise.all(models.map(async (m) => [m, await servedModel(backend, m)]))),
         files: await fileShas(ROOT, spec.preflight.files ?? []),
         texts: Object.fromEntries(Object.entries(spec.preflight.texts ?? {}).map(([k, v]) => [k, sha256(v)])),
-        // The pre-registration's commit and the order's seed: recorded BEFORE the first run, never changed by a later sitting (preregSha).
+        // The pre-registration's sha256 and the order's seed: recorded BEFORE the first run, never changed by a later sitting (preregSha).
         ...(spec.preflight.preregSha ? { preregSha: spec.preflight.preregSha } : {}),
         ...(seed !== undefined ? { seed, interleave: spec.interleave } : {}),
     };

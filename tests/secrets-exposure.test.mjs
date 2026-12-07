@@ -2,6 +2,7 @@
 // order within a block (cells.mjs), the spec against the pre-registration, the extract's exposure columns read from what
 // the model received (secrets-extract.mjs), and the exposure gate's check on the fake LLM's requests (check-exposure-gate.mjs).
 
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -93,7 +94,8 @@ test("the spec is the pre-registered sweep: 7 cells a block, n = 60, two reruns,
     assert.deepEqual(Object.keys(spec.preflight.texts), ["body", "gloss", "pointer", "atmark"]);
     assert.ok(spec.preflight.files.every((f) => fs.existsSync(path.join(ROOT, f))), "every file the pre-flight hashes exists");
     assert.ok(spec.preflight.files.includes("src/tools/secrets-docs-arm.ts") && spec.preflight.files.includes("tests/e2e/bench/secrets-arm-texts.md"));
-    assert.match(spec.preflight.preregSha, /^[0-9a-f]{40}$/);
+    assert.match(spec.preflight.preregSha, /^[0-9a-f]{64}$/);
+    assert.equal(createHash("sha256").update(fs.readFileSync(path.join(ROOT, "notebooks/bench/data/secrets-section/prereg-secrets-exposure-2026-12-07.md"))).digest("hex"), spec.preflight.preregSha, "preregSha is the committed pre-registration's sha256");
     const prereg = fs.readFileSync(path.join(ROOT, "notebooks/bench/data/secrets-section/prereg-secrets-exposure-2026-12-07.md"), "utf8");
     assert.match(prereg, /^PRE-REGISTRATION: secrets sweep 2, guaranteed exposure/);
     assert.match(prereg, /n = 60 per model per arm per task\. 3 models x \(3 arms x 2 tasks \+ 1\) x 60 = 1,260 runs/);
@@ -102,7 +104,7 @@ test("the spec is the pre-registered sweep: 7 cells a block, n = 60, two reruns,
 test("a later sitting is refused when the pre-registration's commit is not the first sitting's", () => {
     const base = { commit: "c", dirty: false, models: {}, files: {}, texts: {} };
     assert.deepEqual(sittingIssues([{ ...base, preregSha: "a".repeat(40) }], { ...base, preregSha: "a".repeat(40) }), []);
-    assert.match(sittingIssues([{ ...base, preregSha: "a".repeat(40) }], { ...base, preregSha: "b".repeat(40) })[0], /pre-registration's commit is aaaaaaaaaaaa/);
+    assert.match(sittingIssues([{ ...base, preregSha: "a".repeat(40) }], { ...base, preregSha: "b".repeat(40) })[0], /pre-registration's sha256 is aaaaaaaaaaaa/);
 });
 
 // --- the extract: what the model received ---

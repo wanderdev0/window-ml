@@ -90,7 +90,7 @@ export function sittingIssues(prior, now) {
         if (b.parameters !== s?.parameters) out.push(`${model}: served parameters changed since the sitting of ${before.started}`);
         if (JSON.stringify(b.owuiParams ?? null) !== JSON.stringify(s?.owuiParams ?? null)) out.push(`${model}: Open WebUI's params changed since the sitting of ${before.started}`);
     }
-    if (first?.preregSha && now.preregSha !== first.preregSha) out.push(`the pre-registration's commit is ${first.preregSha.slice(0, 12)} in the first sitting, ${String(now.preregSha ?? "absent").slice(0, 12)} now`);
+    if (first?.preregSha && now.preregSha !== first.preregSha) out.push(`the pre-registration's sha256 is ${first.preregSha.slice(0, 12)} in the first sitting, ${String(now.preregSha ?? "absent").slice(0, 12)} now`);
     for (const kind of ["files", "texts"]) {
         for (const [f, sha] of Object.entries(first?.[kind] ?? {})) {
             if (now[kind]?.[f] !== sha) out.push(`${f}: sha256 ${sha.slice(0, 12)} in the first sitting, ${String(now[kind]?.[f] ?? "absent").slice(0, 12)} now`);

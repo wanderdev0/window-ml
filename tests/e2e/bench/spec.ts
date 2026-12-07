@@ -314,7 +314,7 @@ export interface BenchSpec<D extends Dimensions = Dimensions> {
      * of each named text must match the earlier sittings'; else the sweep refuses to start. Each sitting's record goes to
      * the sweep's sittings.jsonl.
      */
-    preflight?: { files?: string[]; texts?: Record<string, string>; preregSha?: string };
+    preflight?: { files?: string[]; texts?: Record<string, string>; /** sha256 of the pre-registration file, recorded in sittings.jsonl before the first run; a later sitting must match. */ preregSha?: string };
     /** the axes of the matrix */
     dimensions: D;
     /** the tasks each combination is run against */
