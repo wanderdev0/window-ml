@@ -1599,3 +1599,37 @@ test("routes (tasks): #/tasks and one status preset round-trip; an unknown statu
     assert.equal(formatRoute({ main: "tasks", status: "nope" }), "#/tasks");
     assert.equal(formatRoute({ main: "tasks", session: "laptop:x", summary: "tasks" }), "#/tasks", "the page drawn over a session is what is on screen");
 });
+
+// --- the address writer: what it writes for the view on screen, and an address that moved on is left to the reader ---
+
+test("address writer: an address that moved on since it was read is never written over, whatever the view on screen", async () => {
+    const { addressWrite } = await import("../src/chat/route.ts");
+    // Back, then a link, faster than a render: the bar holds the link's address, the page last read back's.
+    assert.equal(addressWrite("#/search", "", {}), null, "the list's state does not clear the link's #/search");
+    const wants = [{}, { main: "search" }, { main: "settings", tab: "devices" }, { main: "tasks" }, { session: "laptop:3f9a0c21" }, { session: "laptop:3f9a0c21", summary: "tasks" }];
+    for (const [hash, seen] of [["#/search", ""], ["", "#/settings/devices"], ["#/settings/runtimes", "#/settings/devices"], ["#/s/laptop%3A3f9a0c21", "#/search"]])
+        for (const want of wants) assert.equal(addressWrite(hash, seen, want), null, `${JSON.stringify(want)} over ${hash || "(none)"} read as ${seen || "(none)"}`);
+});
+
+test("address writer: once read, the address follows the view: nothing when it already says it, push a step, replace the same place, clear for the list", async () => {
+    const { addressWrite } = await import("../src/chat/route.ts");
+    const at = (hash, want) => addressWrite(hash, hash, want);
+    // The link already read: the bar and the view agree.
+    assert.equal(at("#/search", { main: "search" }), null);
+    assert.equal(at("", {}), null, "no hash and the list: nothing to write");
+    // No link: opening a view is a step Back undoes.
+    assert.deepEqual(at("", { main: "settings", tab: "devices" }), { how: "push", hash: "#/settings/devices" });
+    assert.deepEqual(at("", { session: "laptop:3f9a0c21" }), { how: "push", hash: "#/s/laptop%3A3f9a0c21" });
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21", { session: "laptop:3f9a0c21", summary: "tasks" }), { how: "push", hash: "#/s/laptop%3A3f9a0c21/summary/tasks" }, "opening the summary is a step");
+    // The same place rewritten: another settings tab, one setting's row opened in Settings, the old #s= form, closing the summary or switching its tab.
+    assert.deepEqual(at("#/settings/devices", { main: "settings", tab: "runtimes" }), { how: "replace", hash: "#/settings/runtimes" });
+    assert.deepEqual(at("#/setting/autoApproveReadonly", { main: "settings", tab: "extension" }), { how: "replace", hash: "#/settings/extension" });
+    assert.deepEqual(at("#s=laptop%3A3f9a0c21", { session: "laptop:3f9a0c21" }), { how: "replace", hash: "#/s/laptop%3A3f9a0c21" });
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "laptop:3f9a0c21" }), { how: "replace", hash: "#/s/laptop%3A3f9a0c21" }, "closing the summary replaces");
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "laptop:3f9a0c21", summary: "files" }), { how: "replace", hash: "#/s/laptop%3A3f9a0c21/summary/files" });
+    // A summary of ANOTHER session is a different place.
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "desk:00aa11bb" }), { how: "push", hash: "#/s/desk%3A00aa11bb" });
+    // Back to the list: the hash is cleared.
+    assert.deepEqual(at("#/search", {}), { how: "clear" });
+    assert.deepEqual(at("#/settings/devices", {}), { how: "clear" });
+});
