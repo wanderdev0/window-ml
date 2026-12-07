@@ -5,6 +5,7 @@
 
 import { notePageBuilt } from "./page-route";
 import { runBackgroundAgent } from "../agent/agent-host";
+import { resolveChatMeta, residentFromPs } from "../agent/chat-meta";
 import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
@@ -15,7 +16,7 @@ import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
 import { forModel, forModelHistory, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
-import { withSecretsPointer } from "../tools/secrets-docs-arm";
+import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
 import { execCodeIn, expandPointers } from "../pointers/pointer-macro";
@@ -36,7 +37,6 @@ import { type RequestHint, hintSession } from "../contract/contract-run";
 import { externalSheetIds, clipOut, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
-import { parseInfo } from "../resource/resource-capacity";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingFacts, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
@@ -891,6 +891,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         const shown = p.builtBy === "worker" && offerWorld ? workerFacing(runId, p) : p.tools;
         const modelTools = offerWorld ? withExecLease(withExecWorld(shown)) : shown;
         const toolDefs = modelTools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+        // A bench variant's turn note also carries the pointer to the Secrets section (`atmark`); the same text as `modelTask` in what ships.
+        const turnTask = inputNote ? `${framedTask}${withSecretsAtTurn(inputNote, modelTools)}` : framedTask;
         const approvedSheets = new Set<string>();   // external sheets approved this run (isSheetApproved)
         // state: plumbing — why this run's python_exec cell was not run inside the dialect, by its exact source: written by the
         // read-only try, read once by the gate's why-asks line. A cell with no entry (edited, or never tried) is outside.
@@ -1234,7 +1236,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         const startEvent = {
             kind: "agent", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0, ...(p.forkOf && !resurrected && !resumeMessages ? { forkOf: p.forkOf } : {}) },
             // A fresh run's task as the model got it, the page context in front (`firstUserTurn`); the bubble shows the task.
-            task: resurrected ? (resumeOriginalTask ?? p.task) : firstUserTurn(modelTask, resumeMessages ? undefined : p.pageContext), model: p.model, maxSteps: p.maxSteps,
+            task: resurrected ? (resumeOriginalTask ?? p.task) : firstUserTurn(turnTask, resumeMessages ? undefined : p.pageContext), model: p.model, maxSteps: p.maxSteps,
             ...(p.display && !resurrected && p.builtBy === "worker" ? { display: p.display }
                 : !resurrected && !resumeMessages && (p.pageContext || modelTask !== p.task) ? { display: { typed: p.task, context: [] } } : {}),
             pageUrl: p.pageUrl, pageTitle: p.pageTitle,
@@ -1334,7 +1336,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             return { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}) };
         };
         hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }).then(() => { openTaskTable(); return runBackgroundAgent(
-            { task: modelTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
+            { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
               // worker was evicted, where nobody was waited on.
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
@@ -1419,7 +1421,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // A scrub inside the tool cut first (`inner`, SECRET_HANDLES.md "Cuts made inside a tool"): this one steps
                     // over its markers, and its cuts are carried into this text beside this scrub's own.
                     // A bench variant's count line names the Secrets section (secrets-docs-arm.ts); unchanged in what ships.
-                    return { text: r.text + withSecretsPointer(redactedNote(r.counts), modelTools), redactions: carryCuts(inner, result, r.text, r.cuts) };
+                    return { text: r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(r.counts), modelTools), modelTools, name), redactions: carryCuts(inner, result, r.text, r.cuts) };
                 },
                 scrubText: (text, live) => live ? forLive(text) : forPerson(text),
                 scrubStored: forStored,
@@ -2414,30 +2416,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // chat_metadata: the run's model FACTS from the SW's caches (the loop supplies the live
                 // token/message counts). The SW can also read the URL → name the backend. Degrades to null.
                 chatMeta: async () => {
-                    const model = modelNow() || null;
-                    const est = (s: unknown) => (s ? Math.round(String(s).length / 4) : 0);   // ~chars/4, no tokenizer
-                    let toolJson = ""; try { toolJson = JSON.stringify(p.tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }))); } catch { /* skip */ }
                     const config = await getConfig();
-                    const fmt = config.apiFormat, url = config.chatUrl || "";
-                    const backend = fmt === "ollama" ? "Ollama (native)"
-                        : /open-?webui|\/api\/chat\/completions/i.test(url) ? "OpenWebUI (server-side tools available)"
-                        : "OpenAI-compatible";
-                    const overhead = { systemTokens: est(p.systemPrompt), toolTokens: est(toolJson), backend };
-                    if (!model) return { model, contextWindow: null, capabilities: null, userFocus: await focusLineFor(runId, tabId, "coarse").catch(() => null), ...overhead };
-                    const [capabilities, resident] = await Promise.all([
-                        modelCapabilities(config, model).catch(() => null),
-                        residentModels(config).catch(() => [] as { model?: string; name?: string; context_length?: number; size_vram?: number }[]),
-                    ]);
-                    const norm = (s: string) => s.replace(/:latest$/, "");
-                    const lm = resident.find(x => x.model === model || x.name === model || norm(x.model || x.name || "") === norm(model));
-                    const contextWindow = lm && typeof lm.context_length === "number" ? lm.context_length : null;
-                    const vramBytes = lm && lm.size_vram ? lm.size_vram : null;
-                    const local = capabilities !== null;   // caps came back from Ollama /api/show → resident/local
-                    // The machine (devices and memory, /api/info) — asked only for a LOCAL model; null where the route is missing.
-                    const capacity = local ? await fetchOllamaInfo().then((raw) => (raw ? parseInfo(raw) : null)).catch(() => null) : undefined;
-                    // Coarse: the run executes through this tab's page, which reads what the tool answers.
-                    const userFocus = await focusLineFor(runId, tabId, "coarse").catch(() => null);
-                    return { model, contextWindow, capabilities, vramBytes, local, capacity, userFocus, ...overhead };
+                    return resolveChatMeta({
+                        model: modelNow() || null, apiFormat: config.apiFormat, chatUrl: config.chatUrl || "", systemPrompt: p.systemPrompt, tools: p.tools,
+                        capabilities: (m) => modelCapabilities(config, m),
+                        resident: async () => (await residentModels(config)).map(residentFromPs),
+                        info: () => fetchOllamaInfo(),
+                        // Coarse: the run executes through this tab's page, which reads what the tool answers.
+                        userFocus: () => focusLineFor(runId, tabId, "coarse"),
+                    });
                 },
             },
         ); })

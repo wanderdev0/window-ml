@@ -4454,3 +4454,19 @@ test("ml.fetch: a CSV whose text is a prefix of a body the worker read whole rep
     const cut = await world.ml.fetch("https://x.test/cut.csv");
     assert.deepEqual(cut.table.shape, [2, 2], "no whole body read: the prefix is all that is known");
 });
+
+// --- a re-adopted background run's follow-up that fails reaches the card, as a first turn's does ---
+
+test("a RESUME_RUN of a re-adopted run that is refused emits an error agent-result for that run, and rejects", async () => {
+    const world = loadPageWorld({ onRuntimeMessage: (m) => m.type === "RESUME_RUN" ? { error: "the run is gone" } : undefined });
+    const events = [];
+    world.fromInjected((e) => { if (e.data && e.data.__mlDebug) events.push(e.data.__mlDebug); });
+    world.asContent({ __mlSidebar: "ready" });
+    await new Promise(r => setTimeout(r, 0));
+    world.ml._adoptRun("adopted-run-1", { toolNames: [], model: "m" });
+    await assert.rejects(() => world.ml.agent("and then?", { resume: "adopted-run-1" }), /the run is gone/);
+    await new Promise(r => setTimeout(r, 0));
+    const res = events.find(e => e.kind === "agent-result" && e.id === "adopted-run-1");
+    assert.ok(res, "the card is told the turn ended");
+    assert.match(res.error, /the run is gone/);
+});

@@ -101,6 +101,12 @@ State lives in `~/.cache/window-ml/test-queue/` (`TEST_SLOT_DIR` overrides): `qu
 relative, so `scripts/test.mjs core` is one shape in every clone, and past 200 characters whole arguments ending `…+<n> #<hash>`;
 `class`, read from the whole command at submit; `perWorker` is still written, for comparison).
 
+A finished record and its log are pruned by when they ENDED, never by submit order: the newest `KEEP_DONE` (20) by
+`endedAt`, and nothing that ended within the last hour, whatever the count. Before 2026-12-07 the prune took the oldest
+in submission order, so a long suite submitted before twenty short batch jobs was deleted in the pass that marked it
+done, and nine `wait`s found "no ticket". A `wait` on a record that IS pruned reads the ticket's footprint and names its
+ending in the error instead.
+
 The price is measured (rule of 2026-11-18): a run costs `base + slope × workers`, from `priceFor`. The sample is the
 last 40 footprints of the same shape when there are 3 or more, else of the same CLASS (`classOf`: `suite` or
 `suite:<genre>` for the runner and `npm test`, `files` for `--test tests/…` paths, recorded as `class`), else, for a `files`

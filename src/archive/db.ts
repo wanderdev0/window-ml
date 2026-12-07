@@ -13,7 +13,8 @@ import type { MlDebugEvent } from "../contract/contract-debug";
 import type { SessionSummary } from "../session/session-host";
 import type { SessionHistory } from "../session/session-store";
 import type { SessionBytes } from "../session/session-storage-stats";
-import { folderRecordFits, type SessionFolder } from "../shell/session-folder";
+import { folderRecordFits, type SessionFolder } from "./folder-record";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** A value SQLite will store or hand back. */
 export type SqlValue = string | number | null | Uint8Array;
@@ -337,13 +338,6 @@ export function listArchived(db: ArchiveDb, o: { before?: number; limit?: number
     }));
 }
 
-/** Base64 of bytes, in chunks: a screenshot is too large for one spread into `String.fromCharCode`. */
-function toBase64(data: Uint8Array): string {
-    let bin = "";
-    for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000));
-    return btoa(bin);
-}
-
 /**
  * An archived session read back: its row, its events with images restored, what it would be continued from, and its
  * own folder on disk. The folder is handed back only when {@link folderRecordFits} takes it for this session and no
@@ -355,7 +349,7 @@ export function readArchived(db: ArchiveDb, hash: string): { summary: SessionSum
     if (!row) return null;
     const images = new Map<string, string>();
     for (const img of db.selectObjects("SELECT i.sha, i.mime, i.data FROM image_refs r JOIN images i ON i.sha = r.sha WHERE r.hash = ?", [hash])) {
-        images.set(String(img.sha), `data:${img.mime};base64,${toBase64(img.data as Uint8Array)}`);
+        images.set(String(img.sha), `data:${img.mime};base64,${bytesToB64(img.data as Uint8Array)}`);
     }
     const rows = db.selectObjects("SELECT pos, body FROM events WHERE hash = ? ORDER BY pos", [hash]);
     const events = rows.map((r) =>
@@ -458,7 +452,7 @@ export function pngPending(db: ArchiveDb): number {
 export function pngBatch(db: ArchiveDb, limit: number): { sha: string; url: string }[] {
     ensureKept(db);
     return db.selectObjects("SELECT sha, data FROM images WHERE mime = 'image/png' AND sha NOT IN (SELECT sha FROM image_kept) ORDER BY length(data), sha LIMIT ?", [limit])
-        .map((r) => ({ sha: String(r.sha), url: `data:image/png;base64,${toBase64(r.data as Uint8Array)}` }));
+        .map((r) => ({ sha: String(r.sha), url: `data:image/png;base64,${bytesToB64(r.data as Uint8Array)}` }));
 }
 
 /**

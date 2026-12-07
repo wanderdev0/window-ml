@@ -31,7 +31,7 @@ import {
     decideGate, decidedSteps, stepKey, grantHostPattern, inlineJson, inlineText, cursorTipOn, cursorTipPlain, PointerChip, TipText,
 } from "../ui-kit";
 import { Disclosure } from "../disclosure";
-import { Hash } from "../copy-hash";
+import { Hash, useCopy } from "../copy-hash";
 import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
@@ -336,33 +336,16 @@ export function GrantCard({ grants }: { grants: PersistGrant[] }) {
 /** A step's pointer, click-to-copy. Copies the full `@tool:<id>` rather than the bare hex: that is the form
  *  that resolves everywhere — in the composer, in `ml.dereference`, in a `@tool:` macro inside `exec` — and
  *  making someone add the prefix by hand is how you get a fault instead of a read. */
-function TokenChip({ token }: { token: string }) {
-    const [done, setDone] = useState(false);
+export function TokenChip({ token }: { token: string }) {
+    const { copied: done, copy } = useCopy();
     const ref = `@tool:${token}`;
-    const copy = () => {
-        // `navigator.clipboard` needs a secure context and can reject; the textarea fallback is what makes
-        // this work in an extension iframe where it sometimes does not.
-        const ok = () => { setDone(true); setTimeout(() => setDone(false), 1200); };
-        try {
-            navigator.clipboard?.writeText(ref).then(ok, () => fallback());
-            if (!navigator.clipboard) fallback();
-        } catch { fallback(); }
-        function fallback() {
-            try {
-                const ta = document.createElement("textarea");
-                ta.value = ref; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
-                document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
-                ok();
-            } catch { /* nothing else to try; the text is on screen to read */ }
-        }
-    };
     return (
         <div class="astep-token">
             {/* The trailing GLYPH is a glyph, not a word. A hover-only label changes the chip's width, and
                 the chip is right-aligned, so the pointer text jumped sideways every time the cursor
                 arrived. Two icons of the same box mean the affordance is always visible and the
                 confirmation costs no layout either. */}
-            <PointerChip label={ref} onClick={copy}
+            <PointerChip label={ref} onClick={() => copy(ref)}
                 trailing={<span class="tok-chip-icon">{done ? <IconCheck /> : <IconCopy />}</span>}
                 tip={<>This step's output kept as a pointer. Copy it and paste it into the composer to ask about this exact output, or read it in `exec` as {ref}.</>} />
         </div>
@@ -1171,7 +1154,7 @@ export function AgentRunView({ s }: { s: Session }) {
             <AgentOptionsBlock s={s} />
             <EarlierInThread sessionKey={s.hash} hidden={hidden} />
             {drawn.map(it => it.el)}
-            {runLive ? <HeldLive ls={s.liveStream} landed={(step) => callsLanded(s, step)} render={(ls, rest, leaving) => <LiveStream ls={ls} s={s} rest={rest} leaving={leaving} />} /> : null}
+            {runLive ? <HeldLive ls={s.liveStream} final={s.liveLast} landed={(step) => callsLanded(s, step)} render={(ls, rest, leaving) => <LiveStream ls={ls} s={s} rest={rest} leaving={leaving} />} /> : null}
             <StartAskCard s={s} />
             <SiteWaitPrompt s={s} />
             {/* THE RUN SAYS HOW IT ENDED, or the transcript simply stops. A run that died without a terminal event
