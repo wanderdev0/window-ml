@@ -9,7 +9,7 @@
 
 import type { HostFacts, HostPathArg, HostPathFact } from "./host-protocol";
 import { revealingName, shippedOnlyRefusal, validateManifest, type CommandSpec, type ProgramManifest } from "./program-manifest";
-import { effectsText, manifestFor, quoteArg, revealsText, type ShFacts } from "./sh-call";
+import { effectsText, manifestFor, normalPath, quoteArg, revealsText, type ShFacts } from "./sh-call";
 import { manifestKey, type ManifestOrigin, type ManifestRequest } from "./stored-manifests";
 
 /** The longest draft the tool takes, as JSON. */
@@ -69,13 +69,6 @@ export interface ManifestDraft {
 
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
 
-/** `a/./b/../c` → `/a/c`, textual: the host resolves symlinks. */
-const normal = (p: string): string => {
-    const out: string[] = [];
-    for (const c of p.split("/")) { if (!c || c === ".") continue; if (c === "..") out.pop(); else out.push(c); }
-    return "/" + out.join("/");
-};
-
 /**
  * The tool's arguments as a draft, or the error the model reads. Checks the shape only: whether the manifest is valid
  * is decided once the host's pin is in it (`draftRequest`).
@@ -129,7 +122,7 @@ export function draftRequest(d: ManifestDraft, facts: HostFacts, root: string, r
     if (e) {
         const p = facts.paths.find((x) => x.arg === 1);
         if (!p?.exists) return { error: `Error: ${e.path} is not a file under ${roots.join(" or ")}.` };
-        if (normal(p.path) !== normal(`${root}/${e.path}`)) return { error: `Error: ${e.path} resolves to ${p.path}, outside ${root} (a symlink is not pinned).` };
+        if (normalPath(p.path) !== normalPath(`${root}/${e.path}`)) return { error: `Error: ${e.path} resolves to ${p.path}, outside ${root} (a symlink is not pinned).` };
         if (!p.sha256) return { error: `Error: the host could not read ${p.path} to hash it.` };
         manifest.entrypoint = { path: e.path, sha256: p.sha256 };
         if (scope !== "workspace") forced = `${e.path} arrived with the repository, so its manifest belongs to that workspace`;
@@ -138,7 +131,7 @@ export function draftRequest(d: ManifestDraft, facts: HostFacts, root: string, r
         if (!facts.program.fingerprint) return { error: `Error: the host reported no fingerprint for ${facts.program.path}, so there is nothing to pin the manifest to.` };
         pin = { path: facts.program.path, fingerprint: facts.program.fingerprint, inRoot: facts.program.inRoot };
         if (facts.program.inRoot) {
-            where = roots.find((r) => facts.program.path.startsWith(normal(r) + "/")) ?? root;
+            where = roots.find((r) => facts.program.path.startsWith(normalPath(r) + "/")) ?? root;
             if (scope !== "workspace") forced = `${facts.program.path} is inside the workspace ${where}, so only that workspace may describe it`;
             scope = "workspace";
         }
@@ -162,7 +155,7 @@ export function draftRequest(d: ManifestDraft, facts: HostFacts, root: string, r
  * @param roots the configured roots
  */
 export function callsOfDraft<C extends HostFacts>(r: ManifestRequest, calls: readonly C[], roots: readonly string[]): C[] {
-    const own = r.root !== undefined ? roots.filter((x) => normal(x) === normal(r.root!)) : roots;
+    const own = r.root !== undefined ? roots.filter((x) => normalPath(x) === normalPath(r.root!)) : roots;
     const hit = (c: C) => r.manifest.entrypoint
         ? manifestFor(c.argv, { cwd: c.cwd.path, roots: own }, [r.manifest]) === r.manifest
         : c.program.path === r.pin?.path;
