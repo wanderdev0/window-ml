@@ -682,6 +682,14 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 listeners[0](message, sender, resolve);
             });
         },
+        /** `send`, and what the listener RETURNED: `kept` is true when it holds the response channel open (`return true`), which a
+         *  handler that answers later must, or Chrome closes the channel and the asker gets nothing. */
+        sendKept: (message, sender = {}) => {
+            if (!siteGate) approveSender(sender);
+            let kept;
+            const answered = new Promise((resolve) => { kept = listeners[0](message, sender, resolve); });
+            return { kept, answered };
+        },
         /** Simulates the user closing a tab (chrome.tabs.onRemoved). */
         closeTab: (tabId) => { badges.delete(tabId); for (const fn of tabRemovedListeners) fn(tabId, {}); },   // a tab's badge goes with it
         /** Simulates the user switching to a tab: it becomes its window's `active` one in `openTabs`, and
