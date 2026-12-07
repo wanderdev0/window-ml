@@ -596,7 +596,7 @@ function CodeTools({ ctx, lang, src }: { ctx: CodeCtx; lang: string; src: string
                    two words in a row over a code block read as a menu. The tooltip says the same sentence it
                    always did, and it is the same glyph the raw view's copy uses — one copy affordance, one
                    shape, wherever it turns up. */
-                : <button class="tt code-tool" aria-label="Copy this code" onClick={() => { void copyText(src); say("copied"); }}>
+                : <button class="tt code-tool" aria-label="Copy this code" onClick={() => { copyText(src).then(() => say("copied")).catch(() => { /* neither path copied: say nothing */ }); }}>
                     <IconCopy />
                     <span class="tt-pop wrap left" role="tooltip">Copy the source exactly as shown here — reflowed for reading, with the same tokens that ran.</span>
                 </button>}

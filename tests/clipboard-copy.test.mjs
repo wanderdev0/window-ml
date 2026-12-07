@@ -19,12 +19,14 @@ before(async () => {
     ({ TokenChip } = await import("../src/sidebar/transcript/agent-detail.tsx"));
 });
 
-let copied;
+let copied, focused;
 /** Make the page's clipboard: `api` is the async API (absent, resolving or rejecting), `exec` what `execCommand("copy")` answers. */
 function clipboard({ api, exec }) {
     copied = [];
-    Object.defineProperty(globalThis, "navigator", { configurable: true, value: api === "absent" ? {} : { clipboard: { writeText: (t) => (api === "reject" ? Promise.reject(new Error("blocked")) : (copied.push(t), Promise.resolve())) } } });
-    doc.execCommand = (cmd) => { assert.equal(cmd, "copy"); const ta = doc.querySelector("textarea"); if (exec) copied.push(ta.value); return exec; };
+    focused = null;
+    const writeText = (t) => { if (api === "throw") throw new Error("blocked synchronously"); return api === "reject" ? Promise.reject(new Error("blocked")) : (copied.push(t), Promise.resolve()); };
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: api === "absent" ? {} : { clipboard: { writeText } } });
+    doc.execCommand = (cmd) => { assert.equal(cmd, "copy"); focused = doc.activeElement; const ta = doc.querySelector("textarea"); if (exec) copied.push(ta.value); return exec; };
 }
 beforeEach(() => render(null, doc.getElementById("root")));
 
@@ -45,6 +47,19 @@ test("copyText falls back to the textarea when the API is absent or rejects, and
         await assert.rejects(copyText("x"), /execCommand copy failed/, api);
         assert.equal(doc.querySelector("textarea"), null, "the textarea is removed either way");
     }
+});
+
+test("copyText falls back to the textarea when writeText THROWS synchronously", async () => {
+    clipboard({ api: "throw", exec: true });
+    await copyText("sync");
+    assert.deepEqual(copied, ["sync"], "the text reached the clipboard through execCommand");
+});
+
+test("the textarea is the focused element when execCommand copies (a copy acts on the focused selection)", async () => {
+    clipboard({ api: "absent", exec: true });
+    await copyText("focus me");
+    assert.equal(focused?.tagName, "TEXTAREA");
+    assert.equal(focused.value, "focus me");
 });
 
 // --- the step's pointer chip ---
