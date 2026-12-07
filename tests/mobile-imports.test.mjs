@@ -90,7 +90,8 @@ function valueImports(text) {
         out.push(spec ?? bareSideEffect);
     }
     // Comments name modules in prose (`import("./contract").X` in a JSDoc), so they are blanked before the dynamic scan.
-    const code = text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+    // Strings are matched first and kept, in the same pass, so a "a//b" or "/api/*" inside one starts no comment.
+    const code = text.replace(/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m, str) => str ?? " ");
     for (const m of code.matchAll(/(typeof\s+)?(?<![\w$.])import\(\s*["'`]([^"'`]+)["'`]\s*\)(\s*\.\s*([A-Za-z_$][\w$]*))?/g)) {
         const [, typeofKw, spec, , member] = m;
         if (typeofKw) continue;
@@ -140,6 +141,15 @@ test("a dynamic import in a type position is erased, so the walk does not follow
         "",
     ].join("\n");
     assert.deepEqual(valueImports(text), []);
+});
+
+test("a string holding \"//\" does not hide a dynamic import after it on the same line", () => {
+    assert.deepEqual(valueImports('const s = "a//b"; const l2 = () => import("../shell/session-folder");\n'), ["../shell/session-folder"]);
+});
+
+test("a string holding \"/*\" does not hide a dynamic import between it and a later doc comment", () => {
+    const text = 'const pat = "/api/*";\nconst l = () => import("../shell/session-folder");\n/** doc */\nexport const x = 1;\n';
+    assert.deepEqual(valueImports(text), ["../shell/session-folder"]);
 });
 
 test("an export type with no semicolon does not swallow the value import on the next line", () => {
