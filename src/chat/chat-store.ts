@@ -423,12 +423,13 @@ export class ChatStore {
     /**
      * One page of one directory under a session's `/files/`. A failure is the caller's to show (it is quiet here: a
      * panel says "could not list" where the rows would have been), and the ROOT's answer also keeps the count.
+     * `mount` names another mount than the `/files/` shelf (absent is the shelf); only the shelf's root keeps the count.
      */
-    async listFiles(key: SessionKey, path: string, cursor?: string): Promise<CommandResult<"files.list">> {
+    async listFiles(key: SessionKey, path: string, cursor?: string, mount?: string): Promise<CommandResult<"files.list">> {
         const id = parseSessionKey(key);
         if (!id) return { ok: false, error: { code: "not-found", message: "no such session" } };
-        const r = await this.send({ type: "files.list", session: id, path, ...(cursor ? { cursor } : {}) }, { quiet: true });
-        if (path === "" && !cursor) this.takeCount(key, r);
+        const r = await this.send({ type: "files.list", session: id, path, ...(cursor ? { cursor } : {}), ...(mount ? { mount } : {}) }, { quiet: true });
+        if (path === "" && !cursor && !mount) this.takeCount(key, r);
         return r;
     }
 

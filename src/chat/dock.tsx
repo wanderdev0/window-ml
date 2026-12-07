@@ -1,5 +1,6 @@
-// dock.tsx — the chat page's PANELS around the reading column: the box's resource panel and the Python bench, each
-// docked to an edge the person picks, DevTools' way.
+// dock.tsx — the chat page's PANELS around the reading column: the box's resource panel, the Python bench, the run's log and
+// state, and the calm view's side panels (the session's files today; pinned messages and the like later), each docked to
+// an edge the person picks, DevTools' way.
 //
 // - Four regions: left and right run the full height, top and bottom sit between them (VS Code's arrangement), all
 //   inside the column to the right of the session list, so the list and its rail keep their whole height.
@@ -24,8 +25,8 @@ import { DockBarSlot } from "../sidebar/panel-head";
 import { MenuItem } from "./menu";
 import { dockLayout, setDockLayout } from "./view-mode";
 import {
-    activeOf, canDrop, findPanel, groupsOf, moveTo, reconcile, setActive, setFracs, SIDES,
-    type DockGroup, type DockLayout, type DockNode, type DockPanelId, type DockPath, type DockSide, type DockTarget,
+    activeOf, canDrop, categoryOf, findPanel, groupsOf, moveTo, reconcile, setActive, setFracs, SIDES,
+    type DockGroup, type DockLayout, type PanelKind, type PanelKinds, type DockNode, type DockPanelId, type DockPath, type DockSide, type DockTarget,
 } from "./dock-layout";
 import { useDismiss } from "../sidebar/use-dismiss";
 
@@ -40,6 +41,8 @@ export interface DockPanel {
     tip?: ComponentChildren;
     body: ComponentChildren;
     close(): void;
+    /** the panel's category (`categoryOf`, dock-layout.ts); absent is `dev` */
+    kind?: PanelKind;
 }
 
 /** The panel zoomed over the whole column, if any. Not stored: a zoom is a glance, and a reload that came back
@@ -66,11 +69,11 @@ const SPLIT_ZONE = 0.25;
 const EDGE_ZONE = 48;
 
 /** The layout drawn now (`reconcile`d with the open panels), so every operation starts from what is on screen. */
-const current = (open: readonly DockPanelId[]) => reconcile(dockLayout.value, open);
+const current = (open: readonly DockPanelId[], kinds?: PanelKinds) => reconcile(dockLayout.value, open, kinds);
 
 /** Move a panel to an edge, and make it that edge's visible tab. */
-export function dockTo(id: DockPanelId, side: DockSide, open: readonly DockPanelId[] = [id]): void {
-    setDockLayout(moveTo(current(open), id, { kind: "edge", side }));
+export function dockTo(id: DockPanelId, side: DockSide, open: readonly DockPanelId[] = [id], kinds?: PanelKinds): void {
+    setDockLayout(moveTo(current(open, kinds), id, { kind: "edge", side }, undefined, kinds));
 }
 
 /** Where a drop at (x, y) would land, and the block that shows it: a group's bar or middle is a tab there, its outer
@@ -126,7 +129,8 @@ export function dropAt(x: number, y: number, frame: HTMLElement, l: DockLayout, 
 export function DockFrame({ panels, narrow, children }: { panels: readonly DockPanel[]; narrow: boolean; children: ComponentChildren }) {
     const frame = useRef<HTMLDivElement>(null);
     const open = panels.map((p) => p.id);
-    const layout = current(open);
+    const kinds: PanelKinds = Object.fromEntries(panels.filter((p) => p.kind).map((p) => [p.id, p.kind]));
+    const layout = current(open, kinds);
     // What is drawn is what is stored: a panel that closed leaves the tree (its edge remembered) and one that opened
     // joins its edge, written back so the next operation and the next reload start from the same layout.
     useEffect(() => { if (layout !== dockLayout.value) setDockLayout(layout); }, [layout]);
@@ -150,11 +154,11 @@ export function DockFrame({ panels, narrow, children }: { panels: readonly DockP
         return () => document.removeEventListener("keydown", onKey);
     }, []);
     const byId = new Map(panels.map((p) => [p.id, p]));
-    const ctx: DockCtx = { layout, open, byId, frame, narrow };
+    const ctx: DockCtx = { layout, open, kinds, byId, frame, narrow };
     // A phone lays the page out one pane at a time, the list included, so there is no column to frame: the panels
     // cover the whole page as one region instead, with nothing to drag them to.
     if (narrow) {
-        const all: DockGroup = { kind: "group", tabs: [...open], active: open.find((id) => findPanel(layout, id) && activeOf(findPanel(layout, id)!.group) === id) };
+        const all: DockGroup = { kind: "group", tabs: [...open].sort((a, b) => categoryOf(kinds[a]).rank - categoryOf(kinds[b]).rank), active: open.find((id) => findPanel(layout, id) && activeOf(findPanel(layout, id)!.group) === id) };
         return (
             <>
                 {children}
@@ -189,7 +193,7 @@ export function DockFrame({ panels, narrow, children }: { panels: readonly DockP
 }
 
 /** What every part of the dock needs to know: the layout drawn, the open panels, and the frame drops are measured in. */
-interface DockCtx { layout: DockLayout; open: readonly DockPanelId[]; byId: Map<DockPanelId, DockPanel>; frame: { current: HTMLDivElement | null }; narrow: boolean }
+interface DockCtx { layout: DockLayout; open: readonly DockPanelId[]; kinds: PanelKinds; byId: Map<DockPanelId, DockPanel>; frame: { current: HTMLDivElement | null }; narrow: boolean }
 
 /** One edge's region: its resize edge and its tree. Zoomed, only the zoomed panel's group is drawn. */
 function DockRegion({ ctx, side, node, zoomPath }: { ctx: DockCtx; side: DockSide; node: DockNode; zoomPath: DockPath | null }) {
@@ -293,7 +297,7 @@ function GroupView({ ctx, side, path, group, full }: { ctx: DockCtx; side: DockS
             document.documentElement.toggleAttribute("data-dock-drag", false);
             const t = dockDrag.value?.target;
             dockDrag.value = null;
-            if (t) { maximized.value = null; setDockLayout(moveTo(ctx.layout, id, t)); }
+            if (t) { maximized.value = null; setDockLayout(moveTo(ctx.layout, id, t, undefined, ctx.kinds)); }
         });
     };
     const zoomed = maximized.value === active.id;
@@ -345,7 +349,7 @@ function DockMenu({ ctx, panel, side, zoomed, full }: { ctx: DockCtx; panel: Doc
         return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
     }, [open]);
     const act = (run: () => void) => () => { setOpen(false); run(); };
-    const move = (t: DockTarget) => act(() => { maximized.value = null; setDockLayout(moveTo(ctx.layout, panel.id, t)); });
+    const move = (t: DockTarget) => act(() => { maximized.value = null; setDockLayout(moveTo(ctx.layout, panel.id, t, undefined, ctx.kinds)); });
     const { show, closing } = useDismiss(open);
     // Every group a panel could be moved next to, and what each allows: as a tab, or split on one of four sides.
     const targets = full ? [] : SIDES.flatMap((s) => groupsOf(ctx.layout.regions[s]).map((g) => {
@@ -389,7 +393,7 @@ function DockMenu({ ctx, panel, side, zoomed, full }: { ctx: DockCtx; panel: Doc
                             <span class="dock-sides-label">Dock side</span>
                             {(["left", "top", "bottom", "right"] as const).map((s) => (
                                 <button key={s} role="menuitemradio" aria-checked={s === side} aria-label={`Dock to the ${s}`}
-                                    class={`tt hbtn${s === side ? " on" : ""}`} onClick={act(() => { maximized.value = null; dockTo(panel.id, s, ctx.open); })}>
+                                    class={`tt hbtn${s === side ? " on" : ""}`} onClick={act(() => { maximized.value = null; dockTo(panel.id, s, ctx.open, ctx.kinds); })}>
                                     <IconDock side={s} /><span class="tt-pop" role="tooltip">{`Dock to the ${s}`}</span>
                                 </button>
                             ))}
