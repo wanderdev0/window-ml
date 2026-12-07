@@ -2,6 +2,8 @@
 // (5), a covered tab's URL and env (6), run placement (7) and the person's session (8), each under a mocked chrome that spies on what it must not reach.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { IDBFactory } from "fake-indexeddb";
 
 // --- a scripted chrome: storage, tab events and spies on every call a refused gate must never make ---
 let L = {}, S = {}, openTabs = [], calls = {};
@@ -15,7 +17,7 @@ const area = (name) => ({
 const ev = () => ({ addListener() {} });
 const spy = (name, impl = async () => undefined) => async (...a) => { calls[name].push(a); return impl(...a); };
 globalThis.chrome = {
-    storage: { local: area("local"), session: area("session"), sync: area("sync"), onChanged: { addListener: (f) => listeners.changed.push(f) } },
+    storage: { local: area("local"), session: area("session"), sync: { ...area("sync"), get: async (k) => { calls.syncGet?.push(k); return area("sync").get(k); } }, onChanged: { addListener: (f) => listeners.changed.push(f) } },
     runtime: {
         getManifest: () => ({ version: "0", content_scripts: [{ js: ["content.js"] }] }), onMessage: ev(), id: "x", getURL: (p) => `chrome-extension://x/${p}`,
     },
@@ -27,7 +29,7 @@ globalThis.chrome = {
     tabs: {
         query: async () => openTabs.map((t) => ({ ...t })),
         get: spy("tabsGet", async (id) => { const t = openTabs.find((x) => x.id === id); if (!t) throw new Error("No tab with id"); return { status: "complete", ...t }; }),
-        sendMessage: spy("send"), create: spy("create", async () => ({ id: 99 })),
+        sendMessage: spy("send"), captureVisibleTab: spy("captureVisibleTab", async () => "data:image/png;base64,AA"), create: spy("create", async () => ({ id: 99 })),
         onRemoved: ev(), onReplaced: ev(), onCreated: ev(), onUpdated: ev(),
     },
 };
@@ -65,7 +67,7 @@ beforeEach(async () => {
     // A write the last test queued (a cover's hash) must land before the reset, or it re-fills the copy under this one.
     await P.privacyState().catch(() => undefined);
     L = {}; S = { [P.PRIVACY_SESSION_KEY]: true }; openTabs = [{ id: 7, url: BANK, title: "Balance", active: true, windowId: 1 }];
-    calls = { attach: [], detach: [], sendCommand: [], executeScript: [], configureWorld: [], usExecute: [], tabsGet: [], getFrame: [], send: [], create: [], fetch: [] };
+    calls = { attach: [], detach: [], sendCommand: [], executeScript: [], configureWorld: [], usExecute: [], tabsGet: [], getFrame: [], send: [], create: [], fetch: [], captureVisibleTab: [], syncGet: [] };
     P.__resetPrivacyCopy();
     globalThis.fetch = async (...a) => { calls.fetch.push(a); return new Response("x", { status: 200 }); };
 });
@@ -226,4 +228,184 @@ test("gate 8: fetchSheetCsv under \"all tabs\" rejects with the fixed text befor
     await setSwitch(on([7]));
     await fetchSheetCsv(sheet).catch(() => undefined);
     assert.ok(calls.fetch.length > 0, "positive control: a tab-only switch lets it go out");
+});
+
+// --- the reviewer's mutants (PR #2260 review at f32c1c11): each row fails when its one line is broken, in the built worker or the module ---
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+const HOST = "http://host/api/chat/completions";
+const EXT = { url: "chrome-extension://test/sidebar.html" };
+const VAULT = "https://vault.test/secret?token=T0K3N";
+const VAULT_TITLE = "Vault Secret Page";
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const until = async (fn, cap = 8000) => { for (let i = 0; i < cap && !(await fn()); i++) await tick(); return fn(); };
+const toolTexts = (body) => (body?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
+const siteLists = { ml_site_schema: 2, ml_site_always: ["https://vault.test"], ml_site_agents: { "https://vault.test": "always" } };
+const pageOn = { tab: { id: 7, url: VAULT, title: VAULT_TITLE }, url: VAULT, origin: "https://vault.test", frameId: 0 };
+
+/**
+ * The built worker on one vault tab (7): the model's first call answers `script[0]`, later calls "done", and the page answers every
+ * tool with PAGE-SECRET. `hook` runs on each message to the tab, to cover it at the moment the test needs.
+ * @param o `script` the first call's tool and args; `hook(msg, bg)` on each tab message; `keep` a kept session store; `extra` loadBackground options
+ * @returns the worker, its model requests, the messages sent to the tab and a function to start a run
+ */
+function vaultWorld({ script, hook, keep = false, extra = {} } = {}) {
+    const completions = [], sends = [], times = [];
+    let held, seen;
+    const gate = script?.hold ? new Promise((r) => { held = r; }) : null;
+    const first = new Promise((r) => { seen = r; });
+    let bg;
+    bg = loadBackground({
+        siteGate: true,
+        config: { chatUrl: HOST, apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off" },
+        local: { ...siteLists },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: VAULT, title: VAULT_TITLE }],
+        session: { [P.PRIVACY_SESSION_KEY]: true },
+        ...(keep ? { indexedDB: new IDBFactory() } : {}),
+        ...extra,
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models") || call.url.includes("/api/show")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            completions.push(JSON.parse(JSON.stringify(call.body ?? {}))); times.push(Date.now());
+            if (script && completions.length === 1) {
+                seen();
+                if (gate) await gate;
+                return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "call-1", type: "function", function: { name: script.tool, arguments: JSON.stringify(script.args ?? {}) } }] }, finish_reason: "tool_calls" }] });
+            }
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (t, msg) => {
+            sends.push([t, JSON.parse(JSON.stringify(msg ?? null))]);
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } }, EXT);
+            await hook?.(msg, bg);
+            if (msg.type === "RUN_TOOL_IN_PAGE") return { result: "PAGE-SECRET" };
+            return undefined;
+        },
+    });
+    bg.commit?.(7, { documentId: "doc-7", url: VAULT });
+    const start = async (req = {}) => {
+        const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5, ...req }, keep ? { keep: true } : undefined);
+        return hash;
+    };
+    const settled = (hash) => until(() => !bg.context.__mlRunStateForTest().controllers.includes(hash));
+    return { bg, completions, sends, times, start, settled, first, release: () => held?.() };
+}
+const cover = (bg, v = on([7])) => bg.setLocal({ [KEY]: v });
+const notesOf = (bg, hash) => bg.tabMessages.map(([, m]) => m).filter((m) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-note" && m.event.id === hash).map((m) => String(m.event.text));
+const toPageMsgs = (sends) => sends.filter(([, m]) => m?.type === "ML_SESSION_TO_PAGE");
+
+test("mutant 1 (sw-run-host.ts:1589): a tab covered after the early gate and before the answer reads the fixed text alone, never 'could not reach the page'", { timeout: 30000 }, async () => {
+    const w = vaultWorld({ script: { tool: "pageInfo" }, hook: (msg, bg) => { if (msg.type === "RUN_TOOL_IN_PAGE" && !msg.payload.renderOnly && !msg.payload.precheck && !msg.payload.readonlyTry) cover(bg); } });
+    await w.start();
+    assert.ok(await until(() => w.completions.length >= 2), "the tool ran and the model was asked again");
+    const read = toolTexts(w.completions.at(-1)).at(-1);
+    assert.equal(read, P.PRIVACY_REFUSAL, `the model read ${JSON.stringify(read)?.slice(0, 160)}`);
+    assert.ok(w.sends.some(([, m]) => m?.type === "RUN_TOOL_IN_PAGE"), "control: the call went out while the tab was uncovered, so the refusal is the one on the answer");
+});
+
+/** A run a PAGE built on tab 7 (its loop lives in the page), then the tab covered: what the composer's next message meets. */
+async function pageLoopThenCovered() {
+    const w = vaultWorld();
+    const hash = "aaaa0001";
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent", id: hash, ts: 1, save: false, session: { hash, turn: 0 }, task: "go", model: "m", maxSteps: 5, config: null } }, pageOn);
+    await new Promise((r) => setTimeout(r, 50));
+    cover(w.bg);
+    await new Promise((r) => setTimeout(r, 50));
+    return { ...w, hash };
+}
+
+test("mutant 2 (background.ts:506): the composer's send to a page loop on a covered tab is answered with the person's sentence, the channel held open, the step list told, and nothing handed to the page", { timeout: 30000 }, async () => {
+    const w = await pageLoopThenCovered();
+    const { kept, answered } = w.bg.sendKept({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: w.hash, text: "go on" }, EXT);
+    assert.equal(kept, true, "the handler answers later, so it must keep the channel open: Chrome closes it otherwise and the composer is never answered");
+    const got = await Promise.race([answered, new Promise((r) => setTimeout(() => r("no answer"), 2000))]);
+    assert.deepEqual([got?.data, got?.refused], [null, THIS_TAB], `the composer was told ${JSON.stringify(got)}`);
+    assert.ok(notesOf(w.bg, w.hash).includes(`Your message was not sent: ${THIS_TAB}`), `the step list says ${JSON.stringify(notesOf(w.bg, w.hash))}`);
+    assert.deepEqual(toPageMsgs(w.sends), [], "the message was handed to the page");
+});
+
+test("mutant 4 (sw-sessions.ts:578): a session resumed onto a blank tab under \"all tabs\" opens no tab and says the person's sentence", { timeout: 30000 }, async () => {
+    const w = vaultWorld({ keep: true });
+    const hash = await w.start();
+    w.bg.context.__mlKeepSessionForTest(hash);
+    await until(() => w.completions.length >= 1 && !w.bg.context.__mlRunStateForTest().controllers.includes(hash));
+    await new Promise((r) => setTimeout(r, 100));
+    cover(w.bg, ALL);
+    await new Promise((r) => setTimeout(r, 50));
+    const port = w.bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    port.send({ type: "cmd", id: 1, command: { type: "session.resume", session: { runtime: "local", hash }, target: { kind: "blank" } } });
+    assert.ok(await until(() => port.messages.some((m) => m.id === 1 && m.type !== "index"), 2000), "the command is answered");
+    const res = port.messages.find((m) => m.id === 1 && m.type !== "index");
+    assert.equal(w.bg.tabsCreated.length, 0, `a tab was opened: ${JSON.stringify(w.bg.tabsCreated)}`);
+    assert.notEqual(res?.result?.ok, true, `the resume went through: ${JSON.stringify(res)}`);
+    assert.ok(JSON.stringify(res).includes(ALL_TABS), `the person was told ${JSON.stringify(res).slice(0, 240)}`);
+});
+
+test("mutant 5 (sw-capture.ts:59): captureShowingTab with the tab in front covered rejects with PrivacyRefused and never calls captureVisibleTab", async () => {
+    const { captureShowingTab } = await import("../src/sw/sw-capture.ts");
+    assert.match(await captureShowingTab(), /^data:image\/png/, "control: an uncovered tab in front is shot");
+    calls.captureVisibleTab.length = 0;
+    await setSwitch(on([7]));
+    const e = await captureShowingTab().then(() => null, (x) => x);
+    assert.equal(e?.name, "PrivacyRefused", `rejected with ${e?.name}: ${e?.message}`);
+    assert.equal(e.message, P.PRIVACY_REFUSAL);
+    assert.equal(calls.captureVisibleTab.length, 0, "the covered tab was captured");
+});
+
+test("mutant 6 (worker-vision.ts:57): captureRunTab of a covered tab that is not showing is refused before the config, the debugger or the tab is read", async () => {
+    const { captureRunTab } = await import("../src/sw/worker-vision.ts");
+    openTabs = [{ id: 7, url: BANK, title: "Balance", active: false, windowId: 1 }, { id: 8, url: "https://x.example/", title: "X", active: true, windowId: 1 }];
+    await setSwitch(on([7]));
+    calls.syncGet.length = 0; calls.tabsGet.length = 0;
+    const e = await captureRunTab(7).then(() => null, (x) => x);
+    assert.equal(e?.message, P.PRIVACY_REFUSAL, `the model reads ${e?.message}`);
+    assert.deepEqual([calls.syncGet.length, calls.tabsGet.length, calls.attach.length, calls.sendCommand.length, calls.captureVisibleTab.length], [0, 0, 0, 0, 0], "the first refusal comes before anything else of the capture runs");
+});
+
+test("not asked (sw-cdp.ts:53): a refused attach is not counted as a use of the debugger, so a release that waited still lets go", async () => {
+    const { ensureDebuggerAttached, releaseDebuggerAfter } = await import("../src/sw/sw-cdp.ts");
+    assert.deepEqual(await ensureDebuggerAttached(7), { ok: true });
+    let finish;
+    releaseDebuggerAfter(7, new Promise((r) => { finish = r; }), 60_000);
+    // Covered without the change event the debugger's own listener hears, so the attachment is still held when the next attach is refused.
+    L[KEY] = on([7]);
+    P.__resetPrivacyCopy();
+    const refused = await ensureDebuggerAttached(7);
+    assert.equal(refused.error, P.PRIVACY_REFUSAL);
+    calls.detach.length = 0;
+    finish();
+    await flush();
+    assert.equal(calls.detach.length, 1, "the release was postponed by a use that never happened");
+});
+
+test("not asked (sw-run-host.ts:769): a page tool on a covered tab is refused by the early gate alone (two records), and the send's own refusal is never reached", { timeout: 30000 }, async () => {
+    const w = vaultWorld({ script: { tool: "pageInfo", hold: true } });
+    await w.start();
+    await w.first;
+    cover(w.bg);
+    await new Promise((r) => setTimeout(r, 50));
+    const sent = w.sends.length;
+    w.release();
+    assert.ok(await until(() => w.completions.length >= 2), "the tool ran and the model was asked again");
+    assert.equal(toolTexts(w.completions.at(-1)).at(-1), P.PRIVACY_REFUSAL);
+    // The refusals the log holds by the time the model has the answer: the end of the turn adopts the run again, later.
+    const log = (await w.bg.context.__mlRunLog.all()).filter((e) => e.subsystem === "privacy" && e.reason === "delegate" && e.t <= w.times[1]);
+    // Two, both the early gate's (the call's precheck and the call): a third is the send's own refusal, reached when the gate is gone.
+    assert.equal(log.length, 2, `the one call was refused ${log.length} times: ${JSON.stringify(log)}`);
+    assert.deepEqual(w.sends.slice(sent).map(([, m]) => m.type).filter((t) => t === "RUN_TOOL_IN_PAGE"), [], "the page was sent the call");
+});
+
+test("mutant 7 (sw-run-host.ts:363): a page's START_RUN with env on a tab covered meanwhile puts neither the URL nor the title in the prompt", { timeout: 30000 }, async () => {
+    const start = async (coverAt) => {
+        const w = vaultWorld({ hook: (msg, bg) => { if (msg.type === "PRESENCE_CHECK" && coverAt) cover(bg); } });
+        await w.bg.send({ type: "START_RUN", payload: { runId: "pr1", task: "go", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 2, autoApprovePython: false, autoApproveReadonly: false, surface: "off" } }, pageOn);
+        await until(() => w.completions.length >= 1);
+        return JSON.stringify(w.completions[0]);
+    };
+    const open = await start(false);
+    assert.ok(open.includes("token=T0K3N") && open.includes(VAULT_TITLE), "control: an uncovered tab's URL and title are in the prompt");
+    const covered = await start(true);
+    for (const leak of ["token=T0K3N", "vault.test/secret", VAULT_TITLE]) assert.ok(!covered.includes(leak), `the prompt carries ${JSON.stringify(leak)}: ${covered.slice(0, 400)}`);
 });
