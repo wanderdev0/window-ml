@@ -1173,6 +1173,79 @@ test("the restore touches only a lost: a done record with a live pid and no dura
     assert.equal(look("held", { dir }).job.state, "done");
 });
 
+// --- pruning: a finished record and its log survive by AGE and by END order, not submission order ---
+
+/** A record of a job that ended at `at`, in the shape `finish` keeps, so a pass's prune can be watched. */
+const finishedRec = (ticket, at, extra = {}) => ({ ticket, mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: `k-${ticket}`, clone: "/c", state: "done", exit: 0, endedAt: new Date(at).toISOString(), durationMs: 60_000, jobs: 1, ...extra });
+/** Give `rec` a log file on disk, so a surviving record can be seen to keep it. */
+const logOf = (dir, rec) => { rec.log = path.join(dir, `${rec.ticket}.log`); fs.writeFileSync(rec.log, "x"); return rec; };
+
+// On 2026-12-07 the queue dropped seven to nine finished tickets from `wait`: `reap` pruned every non-live record beyond
+// the newest KEEP_DONE (20) in SUBMISSION order, and a long suite submitted before a batch of short ones is the OLDEST
+// in that order while being the NEWEST end. Its own finish runs the pass that deletes it, so `wait` found no record at
+// all. End order decides which 20, and an hour on the clock decides whether any may go.
+test("a job submitted before twenty short ones that finishes LAST keeps its record and its log", () => {
+    const dir = tmpDir(), now = Date.now();
+    // The shorts ended 2h..1h41m ago (past the hour, so the oldest of them may go); the long job just now.
+    const shorts = Array.from({ length: 20 }, (_, i) => finishedRec(`s${String(i + 1).padStart(2, "0")}`, now - 120 * 60_000 + i * 60_000));
+    const long = finishedRec("long", now - 30_000);
+    for (const r of [long, ...shorts]) logOf(dir, r);
+    writeQueue(dir, [long, ...shorts]);
+    assert.equal(look("long", { dir }).job?.state, "done", "the long job's record survives the pass that ends it");
+    assert.ok(fs.existsSync(long.log), "and so does its log");
+    assert.equal(look("s01", { dir }).job, null, "the earliest ENDED record is the one beyond the newest 20");
+    assert.equal(fs.existsSync(shorts[0].log), false, "its log goes with it");
+    assert.equal(look("s20", { dir }).job?.state, "done", "the newest stays");
+});
+
+test("a finished record younger than an hour is never pruned, however many finished after it", () => {
+    const dir = tmpDir(), now = Date.now();
+    // 25 records, all ended between 59 and 35 minutes ago: five beyond the count, none old enough to go.
+    const recs = Array.from({ length: 25 }, (_, i) => finishedRec(`t${String(i).padStart(2, "0")}`, now - 59 * 60_000 + i * 60_000));
+    for (const r of recs) logOf(dir, r);
+    writeQueue(dir, recs);
+    for (const r of recs) {
+        assert.equal(look(r.ticket, { dir }).job?.ticket, r.ticket, `${r.ticket} ended ${Math.round((now - Date.parse(r.endedAt)) / 60_000)} min ago: kept`);
+        assert.ok(fs.existsSync(r.log), `and its log, ${r.ticket}`);
+    }
+});
+
+test("a record past the hour AND beyond the newest twenty is pruned; inside either bound, kept", () => {
+    const dir = tmpDir(), now = Date.now();
+    const old = logOf(dir, finishedRec("old", now - 2 * 60 * 60_000));
+    const fresh = Array.from({ length: 20 }, (_, i) => logOf(dir, finishedRec(`f${String(i).padStart(2, "0")}`, now - 30 * 60_000 + i * 60_000)));
+    writeQueue(dir, [old, ...fresh]);
+    assert.equal(look("old", { dir }).job, null, "two hours old and beyond the count: pruned");
+    assert.equal(fs.existsSync(old.log), false, "its log too");
+    for (const r of fresh) assert.equal(look(r.ticket, { dir }).job?.ticket, r.ticket, `${r.ticket} is within the count and the hour`);
+    // Age alone never prunes: twenty records all older than an hour are the newest twenty, and stay.
+    const dir2 = tmpDir(), olds = Array.from({ length: 20 }, (_, i) => logOf(dir2, finishedRec(`o${i}`, now - 3 * 60 * 60_000 + i * 1000)));
+    writeQueue(dir2, olds);
+    assert.equal(look("o0", { dir: dir2 }).job?.ticket, "o0", "the oldest of the newest 20 is kept whatever its age");
+});
+
+// The pass that MARKS an ending is the pass that used to prune it: a running job whose process is gone is reaped to
+// `lost` with `endedAt` now, and while it is beyond the count in submission order the same `reap` deleted it before
+// anyone could read the verdict. Ended-just-now is inside the hour, so the age rule covers it — and the wrong-`lost`
+// restore path too, which needs the record to still exist on a later read.
+test("a run a reap marks lost this pass is not pruned by the same pass", () => {
+    const dir = tmpDir(), now = Date.now(), dead = deadPid();
+    const shorts = Array.from({ length: 20 }, (_, i) => finishedRec(`f${String(i).padStart(2, "0")}`, now - 20 * 60_000 + i * 60_000));
+    writeQueue(dir, [holder(dead, "Sat Nov  7 00:00:00 2026"), ...shorts]);
+    const q = look("held", { dir });
+    assert.equal(q.reaped.length, 1, "the dead holder is reaped");
+    assert.equal(q.job?.state, "lost", "and its record survives the pass that marked it");
+    assert.equal(q.job.reapedBy.pid, process.pid, "so the verdict can be read at all");
+});
+
+test("wait names the ending of a ticket whose record was pruned, from its footprint", async () => {
+    const dir = tmpDir(), at = new Date(Date.now() - 150 * 60_000).toISOString();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at, kind: "unit", jobs: 2, peakRss: 2 * GB, perWorker: GB, runs: 1, durationMs: 45 * 60_000, ticket: "pruned" })}\n`);
+    await assert.rejects(waitFor("pruned", { dir }), /no ticket pruned: it finished 150m\d+s ago after 45 min.*pruned/);
+    await assert.rejects(waitFor("never", { dir }), /no ticket never \(finished jobs are kept for the last 20\)/);
+});
+
 // --- after a run dies by a signal: one run, not a wave ---
 
 /** A reading with room for three 2-worker runs (4 GB each) above the reserve, and a price that takes 4 GB a run. */

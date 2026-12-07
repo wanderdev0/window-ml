@@ -495,7 +495,10 @@ job, one at a time, all N workers or none (both caps hold even alone: a submit t
 2026-11-12): the longer of 50 minutes and 5× its kind's p90 duration, or `--max-time`. Past it, the queue stops the job's
 process group and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
 test.mjs's watchdog, hung for 19.6 hours and held the queue. `--jobs N` still fixes the workers; CI, `TEST_SLOT=off` and a runner
-nested in a job skip it. `submit` and `wait` start a run without blocking the session. Commands, the opt-outs, where
+nested in a job skip it. `submit` and `wait` start a run without blocking the session. A finished record and its log are
+kept by when they ENDED — the newest 20, and anything that ended within the hour, whatever else finished — so a long
+suite submitted before a batch of short ones is still there for its waiter; `wait` on a pruned ticket names its ending
+from the footprints (2026-12-07: pruning by submit order dropped nine finished tickets). Commands, the opt-outs, where
 the state lives and the environment a detached job gets: the `test-slot` skill. A granted run joins the bench's memory
 ledger as kind `tests`, and each sizes itself from free memory less what the other has admitted and not yet started, so a
 sweep and a suite starting together do not count the same room. The limit: it covers only those runners, in clones that
