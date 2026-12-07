@@ -114,6 +114,15 @@ export function resumeSeed(prior, models) {
 }
 
 /**
+ * The models a sitting runs, as its pre-flight records them and as a resume matches them: each cell's own model, else the
+ * backend's, with none dropped. One function, so a resumed sitting finds the record its pre-flight wrote.
+ * @param {Array<{ effects: { backend?: { model?: string } } }>} cells the sitting's cells
+ * @param {string|undefined} fallback the backend's model, for a cell that names none
+ * @returns {string[]}
+ */
+export const sittingModels = (cells, fallback) => [...new Set(cells.map((c) => c.effects.backend?.model ?? fallback).filter(Boolean))];
+
+/**
  * Whether a variant build cached on disk may be used. A spec with `preflight` (a confirmatory sweep) runs from a clean
  * tree at one commit, so a build whose meta says it was built from a dirty tree, or has no meta (built before this was
  * recorded), is not reused: the commit12-hash directory name does not tell a clean build from a dirty one at the same HEAD.

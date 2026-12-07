@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { expandCells, interleave, interleaveRandom, positionsOf, cellPath, cellKey, prng } from "./e2e/bench/cells.mjs";
-import { sittingIssues, resumeSeed, variantReusable, startSitting, SITTINGS_FILE } from "./e2e/bench/sitting.mjs";
+import { sittingIssues, resumeSeed, sittingModels, variantReusable, startSitting, SITTINGS_FILE } from "./e2e/bench/sitting.mjs";
 import { recordOf, receivedOf } from "./e2e/bench/secrets-extract.mjs";
 import { gateProblems } from "./e2e/bench/check-exposure-gate.mjs";
 import { SECRETS_ATMARK_LINE, secretsSection } from "../src/tools/secrets-docs-arm.ts";
@@ -126,6 +126,20 @@ test("a resumed sitting reuses the seed recorded for its models and continues th
     assert.deepEqual(again.map(label), first.map(label));
     const run = fs.readFileSync(path.join(ROOT, "tests/e2e/bench/run.mjs"), "utf8");
     assert.match(run, /args\.seed \?\? resumed \?\? drawSeed\(\)/, "--seed overrides, then the recorded seed, then a draw");
+    assert.match(run, /resumed = spec\.interleave === "random" && args\.seed === undefined \? resumeSeed\(/, "a random-order spec without --seed looks for its sitting");
+});
+
+test("a resume matches models as the pre-flight records them: the cell's model, else the backend's, none dropped", () => {
+    const c = (model) => ({ effects: model === undefined ? {} : { backend: { model } } });
+    assert.deepEqual(sittingModels([c("a"), c(undefined), c("a")], "b"), ["a", "b"]);
+    assert.deepEqual(sittingModels([c(undefined)], undefined), [], "no model anywhere: none recorded, none matched");
+    assert.deepEqual(sittingModels([c("")], "b"), [], "an empty model is dropped, not matched as a model");
+    // A sitting whose cells name no model: the pre-flight's record is found by the resume.
+    const prior = [{ seed: 7, models: Object.fromEntries(sittingModels([c(undefined)], "b").map((m) => [m, {}])) }];
+    assert.equal(resumeSeed(prior, sittingModels([c(undefined), c(undefined)], "b")), 7);
+    const run = fs.readFileSync(path.join(ROOT, "tests/e2e/bench/run.mjs"), "utf8");
+    assert.match(run, /const models = sittingModels\(cells, backend\.model\)/, "the pre-flight records through it");
+    assert.match(run, /resumeSeed\(await readSittings\(sweepDirEarly\), sittingModels\(expanded, \(await resolveBackendFromEnv\(\)\)\?\.model\)\)/, "the resume matches through it");
 });
 
 test("a confirmatory sweep (preflight) reuses a variant build only when it was built from a clean tree; any other spec reuses any", () => {
@@ -136,7 +150,8 @@ test("a confirmatory sweep (preflight) reuses a variant build only when it was b
     assert.equal(variantReusable(null, false), true);
     const run = fs.readFileSync(path.join(ROOT, "tests/e2e/bench/run.mjs"), "utf8");
     assert.match(run, /buildVariant\(g, fingerprint, \(s\) => console\.log\(s\), !!spec\.preflight, dirty\)/);
-    assert.match(run, /build\.mjs", "--outdir", dir[^\n]*\n\s*await writeFile\(path\.join\(dir, BUILD_META\)/, "every variant build records its tree's state");
+    assert.match(run, /build\.mjs", "--outdir", dir[^\n]*\n\s*await writeFile\(path\.join\(dir, BUILD_META\), JSON\.stringify\(\{[^}]*\bdirty,/, "every variant build records its tree's state, as it is");
+    assert.match(run, /if \(variantReusable\(await metaOf\(\), strict\)\) return dir;\n[^\n]*\n\s*await rm\(dir, \{ recursive: true, force: true \}\);\n\s*\}\n\s*log\(`  building variant/, "buildVariant passes its own strictness, and removes a build it may not reuse before it rebuilds");
 });
 
 // --- the extract: what the model received ---

@@ -97,7 +97,7 @@ import { statusWriter } from "./status.mjs";
 import { startBudget, tooSmall, limitWhence, fmtBytes, parseSize, register, update, unregister, openFootprints, logFootprint, ledger, PAUSED_EXIT, pausesAt } from "./memory-budget.mjs";
 import { failureShape, menuText, groupHeld, groupCommands, freeingCommands, duplicatesToRelease, shellLine, inDir, HOLD_HINTS } from "./hold-menu.mjs";
 import { fitRasch } from "./rasch.mjs";
-import { servedModel, startSitting, readSittings, resumeSeed, variantReusable, BUILD_META, SITTINGS_FILE } from "./sitting.mjs";
+import { servedModel, startSitting, readSittings, resumeSeed, sittingModels, variantReusable, BUILD_META, SITTINGS_FILE } from "./sitting.mjs";
 import { watch as watchFs } from "node:fs";
 // The sweep's timeline: each run's events as the resource panel derives them; the page draws them with its lane.
 const { eventsFrom } = await import("../../../src/sidebar/resource/model-stats.ts");
@@ -541,7 +541,7 @@ async function keepOrRelease(held, { want, measurement, run, cell, label, dir, c
 async function preflight(spec, cells, sweepDir, fingerprint, dirty, seed) {
     const backend = await resolveBackendFromEnv();
     if (!backend) throw new Error(`${spec.name} runs in sittings against a real backend (USE_ENV=1 with .env, or E2E_BACKEND)`);
-    const models = [...new Set(cells.map((c) => c.effects.backend?.model ?? backend.model).filter(Boolean))];
+    const models = sittingModels(cells, backend.model);
     const served = Object.fromEntries(await Promise.all(models.map(async (m) => [m, await servedModel(backend, m)])));
     const { now, prior } = await startSitting({ spec, sweepDir, root: ROOT, commit: String(fingerprint).split("+")[0], dirty, cells: cells.length, seed, served });
     console.log(`  sitting ${prior.length + 1} of ${spec.name}: commit ${now.commit.slice(0, 12)}; ${models.map((m) => `${m} ${String(now.models[m].digest).slice(0, 12)}`).join(", ")}; recorded in ${SITTINGS_FILE}\n`);
@@ -646,7 +646,7 @@ const main = async () => {
     // A sitting resumed in a later invocation (the same models) reuses the seed its sitting recorded and so continues the order
     // already drawn; `--seed N` overrides, and a first invocation draws.
     const sweepDirEarly = path.join(ARTROOT, slug(spec.name));
-    const resumed = spec.interleave === "random" && args.seed === undefined ? resumeSeed(await readSittings(sweepDirEarly), expanded.map((c) => c.effects.backend?.model ?? "")) : null;
+    const resumed = spec.interleave === "random" && args.seed === undefined ? resumeSeed(await readSittings(sweepDirEarly), sittingModels(expanded, (await resolveBackendFromEnv())?.model)) : null;
     const seed = spec.interleave === "random" ? (args.seed ?? resumed ?? drawSeed()) : undefined;
     if (resumed !== null) console.log(`  resuming the sitting's order: seed ${seed} (recorded in ${SITTINGS_FILE})`);
     const cells = spec.interleave ? interleave(expanded, spec.interleave, seed) : expanded;
