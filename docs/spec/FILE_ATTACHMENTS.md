@@ -1024,7 +1024,7 @@ preview, like any other exec value.
   scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07 and SWITCHED OFF:
   the file writes (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`,
   `writeFile` and `truncate`), each a transaction of one on the reader. Two switches hold them off until the red-team
-  pass, the worker's (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`,
+  pass over #2299 and the name-change PR together, the worker's (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`,
   `src/ml/ml-fs.ts`); with either off, `ml.fs` only reads. Not built: the name changes (`mkdir`, `rmdir`, `rm`,
   `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`).
   (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
@@ -2532,9 +2532,11 @@ anyone acts on it. Listed, not ruled, except where a ruling is named.
 - `ml.fs`'s `stat` carries no `mode`, and `chmod` is a missing member ("the session's files have no modes",
   `src/ml/ml-fs.ts`), so a script cannot see read-only by looking. Its `access(p, W_OK)` answers `EROFS` for every path,
   `agent/` included, while the write members are not built: true of a write today, untrue once they land.
-  BUILT 2026-12-07: `stat` carries a `mode` and `access(p, W_OK)` follows it, `0644`/`0755` under `agent/` and
-  `0444`/`0555` elsewhere, with the write members switched on. agent/ is read-only in ml.fs until PR 3: mode 0555,
-  every write and attribute change EROFS. A Python cell writes there meanwhile.
+  BUILT 2026-12-07: `stat` carries a `mode`, and `access(p, W_OK)` follows it. With both switches off, as the build
+  ships ("Writes", "Deferred"), `agent/` is read-only in `ml.fs`: mode `0555` (its files `0444`), every write and
+  attribute change `EROFS`; a Python cell writes there meanwhile. With both on, `agent/` reads `0644`/`0755` and
+  takes writes, and the root, `attached/` and `/` read `0444`/`0555`. The red-team pass over #2299 and the
+  name-change PR together turns both on.
 - A hidden file's read is refused with `EACCES` and the message `EACCES: '<path>' is hidden` (`hiddenRefusal`,
   `src/session/ranged-reader.ts`), and a listing carries `hidden: true`. The errno is a file system's; the word "hidden"
   and the listing field are ours.
