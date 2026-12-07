@@ -2443,6 +2443,32 @@ test("chat_metadata: reports a PER-MODEL breakdown of delegated vision sub-calls
     assert.ok(joined.indexOf("qwen3-vl:30b") < joined.indexOf("gemma4:31b"), "ordered by spend, descending");
 });
 
+test("chat_metadata (worker host): the run model's context window and VRAM come from Ollama's /api/ps entry", async () => {
+    // The worker maps the raw /api/ps entry (context_length, size_vram) to chat-meta's names (residentFromPs); a mapping
+    // that drops or renames either leaves the model told "no context window" for a model that is resident.
+    let metaMessages = null;
+    let chats = 0;
+    const bg = loadBackground({
+        config: baseConfig(),
+        onFetch: (call) => {
+            if (call.url.includes("/api/ps")) return jsonResponse({ models: [{ name: "qwen3:8b", model: "qwen3:8b", context_length: 40960, size_vram: 6_000_000_000 }] });
+            if (call.url.includes("/api/show")) return jsonResponse({ capabilities: ["completion", "tools"] });
+            chats++;
+            if (chats === 1) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "chat_metadata", arguments: "{}" } }] }, finish_reason: "tool_calls" }] });
+            metaMessages = call.body.messages;
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+    });
+    await bg.send({ type: "START_RUN", payload: {
+        runId: "metaps", task: "report", systemPrompt: "sys",
+        tools: [{ name: "chat_metadata", description: "run metadata", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: ["meta"] }],
+        model: "qwen3:8b", think: null, maxSteps: 4, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 12 } });
+    const joined = (metaMessages || []).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+    assert.match(joined, /context window: 40960 tokens/, `the resident context length did not reach the model: ${joined}`);
+    assert.match(joined, /VRAM resident: /, `the resident VRAM did not reach the model: ${joined}`);
+});
+
 test("answer element visuals ride the run result + agent-result (HUD completion media)", async () => {
     // A background-hosted run's `answer` returns serialized element crops on its envelope → the background
     // accumulates them → they ride BOTH the run's result (res.answerMedia, for a createAgent handle) and the
