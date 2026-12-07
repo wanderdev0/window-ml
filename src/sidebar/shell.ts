@@ -30,6 +30,7 @@ import { gateOpen, whenOpen, whenEverOpen, whenVisible } from "../page-gate";
 import { markOwnHost } from "../page-gesture";
 import { toPage, onPage, offPage, type ChannelMessage } from "../page-channel";
 import { afterOwnAnimations } from "./after-animations";
+import { copyText } from "./clipboard";
 
 const WIDTH_KEY = "ml_debug_width";
 const CARD_W_KEY = "ml_card_width";   // the corner card's dragged width
@@ -578,24 +579,6 @@ function onCornerMenuOutside(e: Event): void {
 }
 function onCornerMenuKey(e: KeyboardEvent): void { if (e.key === "Escape") hideCornerMenu(); }
 
-// Copy text to the clipboard from the content-script world. Try the async Clipboard API (needs the
-// page's clipboard-write permission + this click's transient activation); fall back to a hidden
-// textarea + execCommand("copy"), which works even when the page's Permissions-Policy blocks the API.
-function copyText(text: string): void {
-    try {
-        if (navigator.clipboard?.writeText) { void navigator.clipboard.writeText(text).catch(() => execCopy(text)); return; }
-    } catch { /* fall through */ }
-    execCopy(text);
-}
-function execCopy(text: string): void {
-    try {
-        const ta = document.createElement("textarea");
-        ta.value = text; ta.style.cssText = "position:fixed;top:-1000px;left:-1000px;opacity:0;";
-        document.body.append(ta); ta.select();
-        document.execCommand("copy"); ta.remove();
-    } catch { /* best-effort */ }
-}
-
 function showCornerMenu(px: number, py: number, hash?: string, live?: boolean): void {
     if (!cardHost || !cardRoot) return;
     hideCornerMenu();
@@ -624,7 +607,7 @@ function showCornerMenu(px: number, py: number, hash?: string, live?: boolean): 
         // This is the compact HUD's twin of the full panel's always-there composer — the one surface that,
         // mid-run, otherwise has no way to add a message (it's just the wobbling orb).
         if (live) menu.append(item("Steer this run…", () => toApp({ __mlSteerRun: { hash } })));
-        menu.append(item("Copy run id", () => copyText(hash)));
+        menu.append(item("Copy run id", () => { copyText(hash).catch(() => { /* best-effort */ }); }));
         if (live) menu.append(item("Cancel agent run", () => {
             try { void chrome.runtime.sendMessage({ type: "CANCEL_RUN", payload: { runId: hash } }).catch(() => {}); } catch { /* context gone */ }
         }, false, true));
