@@ -35,6 +35,13 @@ test("findResident: by model or name, with or without the implicit :latest tag",
     assert.equal(findResident([{ model: "llama3:8b" }], "llama3"), undefined, "a different tag is a different model");
 });
 
+test("residentFromPs keeps `name`: an /api/ps entry whose name differs from its model is still found by the name", () => {
+    const entry = { name: "qwen3:8b", model: "qwen3:8b-q4", context_length: 8192, size_vram: 5 };
+    assert.equal(residentFromPs(entry).name, "qwen3:8b");
+    const found = findResident([entry].map(residentFromPs), "qwen3:8b");
+    assert.equal(found?.contextLength, 8192, "matched by `name`, since no entry's `model` is the run's model");
+});
+
 // --- the merged facts ---
 
 test("resolveChatMeta: a resident local model reports context, VRAM, capabilities and the machine", async () => {
