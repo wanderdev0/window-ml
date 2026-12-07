@@ -5,6 +5,7 @@
 
 import { notePageBuilt } from "./page-route";
 import { runBackgroundAgent } from "../agent/agent-host";
+import { resolveChatMeta, residentFromPs } from "../agent/chat-meta";
 import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
@@ -36,7 +37,6 @@ import { type RequestHint, hintSession } from "../contract/contract-run";
 import { externalSheetIds, clipOut, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
-import { parseInfo } from "../resource/resource-capacity";
 import { cdpClick, cdpShadowResolve, cdpKeyType, cdpEval, hasDebuggerPermission, releaseDebugger, releaseDebuggerAfter } from "./sw-cdp";
 import { grantsFor, dropCallGrants, serverToolKey, pendingApprovals, grantCredFetch, grantOnceFetch, consentFetch, fetchConsent, resolveApproval } from "./sw-consent";
 import { settingBeforeCard, settingCard, settingFacts, settingMeasureDeps, holdSettingChange, releaseSettingChange, noteSettingDeclined, watchSetting, settingEntries, settingChangedElsewhere, type SettingChange } from "./sw-change-setting";
@@ -2400,30 +2400,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // chat_metadata: the run's model FACTS from the SW's caches (the loop supplies the live
                 // token/message counts). The SW can also read the URL → name the backend. Degrades to null.
                 chatMeta: async () => {
-                    const model = modelNow() || null;
-                    const est = (s: unknown) => (s ? Math.round(String(s).length / 4) : 0);   // ~chars/4, no tokenizer
-                    let toolJson = ""; try { toolJson = JSON.stringify(p.tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }))); } catch { /* skip */ }
                     const config = await getConfig();
-                    const fmt = config.apiFormat, url = config.chatUrl || "";
-                    const backend = fmt === "ollama" ? "Ollama (native)"
-                        : /open-?webui|\/api\/chat\/completions/i.test(url) ? "OpenWebUI (server-side tools available)"
-                        : "OpenAI-compatible";
-                    const overhead = { systemTokens: est(p.systemPrompt), toolTokens: est(toolJson), backend };
-                    if (!model) return { model, contextWindow: null, capabilities: null, userFocus: await focusLineFor(runId, tabId, "coarse").catch(() => null), ...overhead };
-                    const [capabilities, resident] = await Promise.all([
-                        modelCapabilities(config, model).catch(() => null),
-                        residentModels(config).catch(() => [] as { model?: string; name?: string; context_length?: number; size_vram?: number }[]),
-                    ]);
-                    const norm = (s: string) => s.replace(/:latest$/, "");
-                    const lm = resident.find(x => x.model === model || x.name === model || norm(x.model || x.name || "") === norm(model));
-                    const contextWindow = lm && typeof lm.context_length === "number" ? lm.context_length : null;
-                    const vramBytes = lm && lm.size_vram ? lm.size_vram : null;
-                    const local = capabilities !== null;   // caps came back from Ollama /api/show → resident/local
-                    // The machine (devices and memory, /api/info) — asked only for a LOCAL model; null where the route is missing.
-                    const capacity = local ? await fetchOllamaInfo().then((raw) => (raw ? parseInfo(raw) : null)).catch(() => null) : undefined;
-                    // Coarse: the run executes through this tab's page, which reads what the tool answers.
-                    const userFocus = await focusLineFor(runId, tabId, "coarse").catch(() => null);
-                    return { model, contextWindow, capabilities, vramBytes, local, capacity, userFocus, ...overhead };
+                    return resolveChatMeta({
+                        model: modelNow() || null, apiFormat: config.apiFormat, chatUrl: config.chatUrl || "", systemPrompt: p.systemPrompt, tools: p.tools,
+                        capabilities: (m) => modelCapabilities(config, m),
+                        resident: async () => (await residentModels(config)).map(residentFromPs),
+                        info: () => fetchOllamaInfo(),
+                        // Coarse: the run executes through this tab's page, which reads what the tool answers.
+                        userFocus: () => focusLineFor(runId, tabId, "coarse"),
+                    });
                 },
             },
         ); })
