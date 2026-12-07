@@ -495,7 +495,16 @@ export async function userRunAction(hash: string, action: "send" | "continue", b
         try {
             try {
                 // A run with no tab (no-tab.ts) has no page to adopt or judge: its turn starts with none.
-                if (!stored.p.rebuild || (!isNoTab(tabId) && !await holdStands(tabId, hash) && (await adoptOnTab(tabId, hash, stored.p.rebuild)).error)) { endStart(hash, starting); return takeBack("none"); }
+                let unadopted = false;
+                if (!stored.p.rebuild || (!isNoTab(tabId) && !await holdStands(tabId, hash) && (unadopted = !!(await adoptOnTab(tabId, hash, stored.p.rebuild)).error))) {
+                    // Privacy mode (gate 7): a tab covered since the run settled refuses the adopt. The person is told
+                    // why with their own sentence (the catch below ends the start, the outer one takes the message
+                    // back), never a bare "none" that leaves their message unanswered. Asked only once the adopt failed,
+                    // so an uncovered resume meets no extra turn.
+                    const covered = unadopted ? await placementRefusal(tabId) : null;
+                    if (covered) throw new PlacementRefused(covered);
+                    endStart(hash, starting); return takeBack("none");
+                }
                 if (starting.signal.aborted) { endStart(hash, starting); return takeBack("none"); }
             } catch (e) {
                 endStart(hash, starting);

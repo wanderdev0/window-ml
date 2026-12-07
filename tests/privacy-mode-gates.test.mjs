@@ -326,6 +326,41 @@ test("mutant 2 (background.ts:506): the composer's send to a page loop on a cove
     assert.deepEqual(toPageMsgs(w.sends), [], "the message was handed to the page");
 });
 
+/** A run the worker built on tab 7, its turn over and kept, and the tab covered afterwards: what a person's next message meets. */
+async function settledThenCovered() {
+    const w = vaultWorld({ keep: true });
+    const hash = await w.start();
+    w.bg.context.__mlKeepSessionForTest(hash);
+    await until(() => w.completions.length >= 1 && !w.bg.context.__mlRunStateForTest().controllers.includes(hash));
+    await new Promise((r) => setTimeout(r, 100));
+    cover(w.bg);
+    await new Promise((r) => setTimeout(r, 50));
+    return { ...w, hash, sendsBefore: w.sends.length, completionsBefore: w.completions.length };
+}
+/** What a refused turn on the settled, covered worker run must leave: the person's sentence in the step list, nothing to the page, no model call. */
+function assertRefusedQuietly(w) {
+    assert.ok(notesOf(w.bg, w.hash).includes(`Your message was not sent: ${THIS_TAB}`), `the step list says ${JSON.stringify(notesOf(w.bg, w.hash))}`);
+    const after = w.sends.slice(w.sendsBefore).map(([, m]) => m?.type);
+    assert.deepEqual(after.filter((t) => t === "ML_SESSION_TO_PAGE" || t === "ADOPT_RUN_NOW" || t === "RUN_TOOL_IN_PAGE"), [], `the covered tab was sent ${JSON.stringify(after)}`);
+    assert.equal(w.completions.length, w.completionsBefore, "the model was called");
+}
+
+test("mutant 2a (background.ts:503): the composer's send to a settled worker run on a covered tab is answered with the person's sentence, noted, and reaches neither the page nor the model", { timeout: 30000 }, async () => {
+    const w = await settledThenCovered();
+    const { answered } = w.bg.sendKept({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: w.hash, text: "go on" }, EXT);
+    const got = await Promise.race([answered, new Promise((r) => setTimeout(() => r("no answer"), 2000))]);
+    assert.deepEqual([got?.data, got?.refused], [null, THIS_TAB], `the composer was told ${JSON.stringify(got)}`);
+    assertRefusedQuietly(w);
+});
+
+test("mutant 3 (background.ts:1052): the shell's follow-up to a settled worker run on a covered tab is answered { data: null, refused } with the person's sentence, noted, and reaches neither the page nor the model", { timeout: 30000 }, async () => {
+    const w = await settledThenCovered();
+    const { answered } = w.bg.sendKept({ type: "USER_RUN_ACTION", payload: { hash: w.hash, action: "send", text: "go on" } }, pageOn);
+    const got = await Promise.race([answered, new Promise((r) => setTimeout(() => r("no answer"), 2000))]);
+    assert.deepEqual([got?.data, got?.refused], [null, THIS_TAB], `the shell was told ${JSON.stringify(got)}`);
+    assertRefusedQuietly(w);
+});
+
 test("mutant 4 (sw-sessions.ts:578): a session resumed onto a blank tab under \"all tabs\" opens no tab and says the person's sentence", { timeout: 30000 }, async () => {
     const w = vaultWorld({ keep: true });
     const hash = await w.start();
