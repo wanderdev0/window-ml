@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { credentialFor, factsFlavour, flavourReplan, manifestSha256, parseShRun, planSpawn, shFacts, shCardLines, headText, utf8CutTail, shOut, shResult, wireCodeOf, manifestFor, SHIPPED_MANIFESTS, ShRefused, SH_LIMITS, envelopeFor, envelopeMismatch, envelopeText, protectedChangesText, shOutcome, shOutcomeLines, SH_CHANGES_SHOWN, unaskedCalls, unaskedLines, isTildeArg, tildeLines, hiddenSecretsLines, SH_HIDDEN_SHOWN } from "../src/shell/sh-call.ts";
+import { credentialFor, factsFlavour, flavourReplan, manifestSha256, parseShRun, planSpawn, shFacts, shCardLines, headText, utf8CutTail, shOut, shResult, wireCodeOf, manifestFor, normalPath, SHIPPED_MANIFESTS, ShRefused, SH_LIMITS, envelopeFor, envelopeMismatch, envelopeText, protectedChangesText, shOutcome, shOutcomeLines, SH_CHANGES_SHOWN, unaskedCalls, unaskedLines, isTildeArg, tildeLines, hiddenSecretsLines, SH_HIDDEN_SHOWN } from "../src/shell/sh-call.ts";
 import { HostClient, HostError, hostTakesEnvelope, READ_CHUNK, bytesOf } from "../src/shell/host-protocol.ts";
 
 const S = { cwd: "/w" };
@@ -1132,4 +1132,27 @@ test("a read asks for at most one chunk, from a non-negative whole offset; bytes
     void c.read("out:1", -5.5, 10 * READ_CHUNK);
     assert.deepEqual(f.sent[0].args, { ptr: "out:1", offset: 0, length: READ_CHUNK });
     assert.deepEqual([...bytesOf({ $bytes: "aGk=" })], [104, 105]);
+});
+
+// --- one textual path normaliser, shared by the manifest choice, the roots and the manifest proposal ---
+
+test("normalPath: clamps .. at the root, drops empty and . segments, and leaves every other character alone", () => {
+    const cases = [
+        ["", "/"], ["/", "/"], [".", "/"], ["..", "/"], ["a/../..", "/"], ["/../../etc", "/etc"],
+        ["/a/./b", "/a/b"], ["//a//b/", "/a/b"], ["/a/b/", "/a/b"], ["a/", "/a"],
+        ["a/b/../../../c", "/c"], ["/a/b/../../../../c", "/c"],
+        ["~", "/~"], ["~/x", "/~/x"], ["/~/x", "/~/x"],
+        ["a\\..\\b", "/a\\..\\b"], ["/a\\b/..", "/"],
+        ["%2e%2e/", "/%2e%2e"], ["/a/%2e%2e/b", "/a/%2e%2e/b"],
+        ["/a/.../b", "/a/.../b"], ["/a/..b/c", "/a/..b/c"],
+        ["‥/x", "/‥/x"], ["/a/．．/b", "/a/．．/b"], ["/a/..​/b", "/a/..​/b"],
+        ["/a\0/../b", "/b"], ["/a/b\0", "/a/b\0"], ["\0", "/\0"],
+    ];
+    for (const [given, want] of cases) assert.equal(normalPath(given), want, JSON.stringify(given));
+});
+
+test("normalPath: a deep path is normalised in one pass, and it is idempotent", () => {
+    assert.equal(normalPath("/" + "a/".repeat(50000) + "../x"), "/" + "a/".repeat(49999) + "x");
+    assert.equal(normalPath("../".repeat(10000) + "x"), "/x");
+    for (const p of ["/a/./b/../c", "//x//", "a/../..", "/a/b/"]) assert.equal(normalPath(normalPath(p)), normalPath(p));
 });

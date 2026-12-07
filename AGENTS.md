@@ -205,8 +205,9 @@ what the MODEL reads. `node scripts/check-jsdoc.mjs`; a stranded block is folded
 **Size.** A file past ~800 lines gets a REMINDER (`check-file-size.mjs`, `--cost` to decide where to refactor); a huge
 TEST file gets split. AGENTS.md is held under 35k characters (`node scripts/check-agents-size.mjs`).
 
-**Refactoring tools:** `imports.mjs`, `extract-function.mjs`, `move-files.mjs`. **RULE — move code between files with
-`node scripts/move-symbols.mjs`, never by copy and paste** (`--dry-run --diff` first). Each has a skill.
+**Refactoring tools:** `imports.mjs`, `extract-function.mjs`, `move-files.mjs`; duplicated code: `find-clones.mjs`
+(+ `semantic-clones/` for the same idea written twice). **RULE — move code between files with `node
+scripts/move-symbols.mjs`, never by copy and paste** (`--dry-run --diff` first). Each has a skill.
 
 **Vitals** (`node scripts/vitals.mjs`) about once a month, committed; keep `feat:`/`fix:` subject prefixes. **Ecosystem
 totals** (`node scripts/ecosystem.mjs`) for any claim about how much is agent-written.

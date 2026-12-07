@@ -36,7 +36,7 @@ import { expandPointers } from "../pointers/pointer-macro";
 import { evalReadonly, ResourceStop } from "../readonly-exec";
 import { descriptorFor } from "../tools/render-descriptor";
 import { parseInfo } from "../resource/resource-capacity";
-import { registerRun, endRun, runAnswer } from "../agent/run-delegation";
+import { registerRun, finishDelegatedRun, failDelegatedRun } from "../agent/run-delegation";
 import { isSelfSourceUrl } from "../agent/self-source";
 import { toolContext, executeTool, withRunDeref } from "../tools/tool-exec";
 import { pageContext } from "../util";
@@ -262,23 +262,9 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 enterAgentRun();
                 try {
                     const res = await makeBackgroundTaskPromise<AgentResult>("RESUME_RUN_REQUEST", "RESUME_RUN_RESPONSE", { runId: runHash, task: t, ...(steps ? { maxSteps: steps } : {}) }, undefined, signal);
-                    const run = endRun(runHash);
-                    const { tokenRenders, ...resClean } = res;   // loop-internal — don't leak to the caller
-                    const a = run ? runAnswer(run, res.summary) : { elements: [], media: [], answer: "" };
-            const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data → res.outputs (headless)
-                    emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
-                    return { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runHash };
+                    return finishDelegatedRun(runHash, res);
                 } catch (e) {
-                    // Mirror the START path: an aborted resume resolves as a clean cancel; any other failure
-                    // (e.g. the background was evicted and can't rehydrate the run) surfaces to the card as a
-                    // Run-failed result rather than an unhandled rejection with no UI.
-                    const run = endRun(runHash);
-                    if (signal?.aborted) {
-                        emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "Cancelled by the caller.", steps: 0, hitCap: false, cancelled: true });
-                        return { summary: "Cancelled by the caller.", steps: 0, transcript: [], elements: run ? runAnswer(run).elements : [], cancelled: true, hash: runHash };
-                    }
-                    emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
-                    throw e;
+                    return failDelegatedRun(runHash, e, signal);
                 } finally { exitAgentRun(); }
             },
         });
@@ -318,28 +304,11 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 if (data && typeof data.seqCount === "number") control.seqBase += data.seqCount;
                 return result as AgentResult;
             }, signal);
-            // The real DOM nodes an answer-capable tool returned stayed page-side (they can't cross
-            // the bus) — assemble AgentResult.elements from the page-side run record here.
-            const run = endRun(runHash);
-            const { tokenRenders, ...resClean } = res;   // loop-internal — don't leak to the caller
-            const a = run ? runAnswer(run, res.summary) : { elements: [], media: [], answer: "" };
-            const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data → res.outputs (headless)
-            const full: AgentResult = { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runHash };
-            emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
-            return full;
+            // The real DOM nodes an answer-capable tool returned stayed page-side (they can't cross the bus): assembled here.
+            return finishDelegatedRun(runHash, res);
         } catch (e) {
-            const run = endRun(runHash);
-            // A caller abort rejects the round-trip; mirror the page loop's clean cancel (resolve,
-            // not throw) with the partial run. (The background fetch isn't killed yet — v1 caveat.)
-            if (signal?.aborted) {
-                emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "Cancelled by the caller.", steps: 0, hitCap: false, cancelled: true });
-                return { summary: "Cancelled by the caller.", steps: 0, transcript: [], elements: run ? runAnswer(run).elements : [], cancelled: true, hash: runHash };
-            }
-            // A FATAL error (e.g. the model call failed) — surface it so the sidebar/card don't hang
-            // as "running", then re-throw so ml.agent() still rejects. (No-op in off mode, where the
-            // bus is dormant; the BACKGROUND emits the error result for the card there.)
-            emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
-            throw e;
+            // A caller abort resolves as a clean cancel (the background fetch isn't killed yet, a v1 caveat); a fatal error is surfaced to the card, then rethrown.
+            return failDelegatedRun(runHash, e, signal);
         } finally { exitAgentRun(); }
     }
 
