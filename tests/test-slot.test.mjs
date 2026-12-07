@@ -1008,7 +1008,7 @@ test("procLive reads a local key under the inherited zone, and a pinned key neve
     assert.equal(procLive(1, local, { alive: () => true, startTime: () => utc }, startKey(local)), false, "no inherited read to take: the pinned mismatch stands");
 });
 
-test("a submit records both start reads parsed, and the grant copies them onto the running job", () => {
+test("a submit records the local read as `started` and both reads parsed, and the grant copies all three", () => {
     const utc = "Tue Dec  1 20:25:13 2026", local = "Wed Dec  2 05:25:13 2026", dir = tmpDir();
     // The probe answers the pinned instant: submit's own reap consults it before the grant, so a fake pid time alone
     // would abandon the ticket on the way in.
@@ -1016,8 +1016,8 @@ test("a submit records both start reads parsed, and the grant copies them onto t
     const { ticket } = submit({ cmd: ["x"], mode: "attached", dir, deps, tree: tree() });
     const q = look(ticket, { dir, deps });
     assert.equal(q.job.state, "running");
-    assert.deepEqual([q.job.by.started, q.job.by.startedKey, q.job.by.startedUtcKey], [utc, startKey(local), startKey(utc)], "the local key is the one a pre-pin copy compares; the pinned one rides beside it");
-    assert.deepEqual([q.job.started, q.job.startedKey, q.job.startedUtcKey], [utc, startKey(local), startKey(utc)], "the grant copies both onto the running job");
+    assert.deepEqual([q.job.by.started, q.job.by.startedKey, q.job.by.startedUtcKey], [local, startKey(local), startKey(utc)], "`started` and the local key are what a copy without the pin reads; the pinned key rides beside them");
+    assert.deepEqual([q.job.started, q.job.startedKey, q.job.startedUtcKey], [local, startKey(local), startKey(utc)], "the grant copies all three onto the running job");
 });
 
 // THE UPGRADE IS TWO-WAY. A queue is shared by clones on both copies at once, so a record this copy writes must still
@@ -1031,6 +1031,47 @@ test("a record this copy writes still reads live to a copy from before it", () =
     const mainLive = (seen) => (j.startedKey != null && startKey(seen) != null ? startKey(seen) === j.startedKey : sameStart(seen, j.started));
     assert.equal(mainLive(local), true, "the inherited zone's read agrees with the key main compares");
     assert.equal(mainLive(utc), false, "and the pin's key does not stand in for it: those copies read local");
+    // The copy from before #2207 has no key at all: the 11-22 one compares `started` through sameStart, the 11-18 one
+    // compares it as text against its own unpinned `ps` read. Both need the record's `started` in the writer's zone.
+    const before2207 = (seen) => j.started == null || sameStart(seen, j.started);
+    assert.equal(before2207(local), true, "a pre-#2207 copy's unpinned read is the record's `started`");
+    assert.equal(before2207(utc), false, "the pin's text is hours off from it, and would reap a live ticket");
+    assert.equal(j.started, local, "the 11-18 copy compares the text exactly: an unpinned read of this pid is the same string");
+});
+
+// THE OTHER DIRECTION OF THE SAME REPAIR, OVER RECORDS THE REPAIRED WRITER ITSELF WROTE. It records `started` and its
+// key in the zone it inherited, and `startedUtcKey` under the pin; a current copy reading in ANOTHER zone compares the
+// pinned key, so neither the writer's offset nor the reader's can free a live slot. Real submits under a real zone
+// change, so a writer that fills `startedUtcKey` from the local read fails here (the fixture version of this row could
+// not: it hand-wrote the field).
+test("a record the repaired writer wrote under one zone stays live when a copy in another zone reads it", () => {
+    const before = process.env.TZ, dir = tmpDir();
+    try {
+        process.env.TZ = "Asia/Tokyo";
+        // An attached submit: its granted record holds the one slot, so the second waits with its own `by` record.
+        const first = submit({ cmd: ["x"], mode: "attached", dir, deps: { memory } }).ticket;
+        const second = submit({ cmd: ["x"], mode: "attached", dir, deps: { memory } }).ticket;
+        const tokyo = look(first, { dir, deps: { memory } }).job;
+        assert.equal(tokyo.state, "running", "the first submit is granted");
+        assert.equal(tokyo.started, startTimeLocal(process.pid), "it was written in the writer's zone");
+        process.env.TZ = "America/New_York";
+        assert.notEqual(startTimeLocal(process.pid), tokyo.started, "the reader is in another zone: its own read differs");
+        assert.equal(look(first, { dir, deps: { memory } }).job.state, "running", "the pinned key names the live process from the reader's zone");
+        assert.equal(look(second, { dir, deps: { memory } }).job.state, "queued", "and a waiting ticket keeps its place");
+    } finally {
+        if (before == null) delete process.env.TZ; else process.env.TZ = before;
+    }
+});
+
+test("a reap names itself in the record it ends: the reaper's pid and script copy", () => {
+    const dir = tmpDir(), dead = deadPid();
+    const waiting = { ticket: "wait", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k-wait", clone: "/c", by: { pid: dead, started: "Sat 29 Nov 14:07:28 2026" }, state: "queued", jobs: 2 };
+    writeQueue(dir, [holder(dead, "Sat 29 Nov 14:07:28 2026"), waiting]);
+    for (const j of [look("held", { dir }).job, look("wait", { dir }).job]) {
+        assert.equal(j.reapedBy.pid, process.pid, "the record names the process whose reap ended it");
+        assert.equal(j.reapedBy.script, SLOT, "and the copy it ran, so a stale clone's verdict can be traced to it");
+        assert.ok(!Number.isNaN(Date.parse(j.reapedBy.at)), `with when: ${JSON.stringify(j.reapedBy)}`);
+    }
 });
 
 test("the queue names a stale writer once per folder, and reaps the folder as ever", () => {
@@ -1130,6 +1171,79 @@ test("the restore touches only a lost: a done record with a live pid and no dura
     const dir = tmpDir();
     writeQueue(dir, [holder(process.pid, startTime(process.pid), { state: "done", exit: 0, endedAt: new Date().toISOString() })]);
     assert.equal(look("held", { dir }).job.state, "done");
+});
+
+// --- pruning: a finished record and its log survive by AGE and by END order, not submission order ---
+
+/** A record of a job that ended at `at`, in the shape `finish` keeps, so a pass's prune can be watched. */
+const finishedRec = (ticket, at, extra = {}) => ({ ticket, mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: `k-${ticket}`, clone: "/c", state: "done", exit: 0, endedAt: new Date(at).toISOString(), durationMs: 60_000, jobs: 1, ...extra });
+/** Give `rec` a log file on disk, so a surviving record can be seen to keep it. */
+const logOf = (dir, rec) => { rec.log = path.join(dir, `${rec.ticket}.log`); fs.writeFileSync(rec.log, "x"); return rec; };
+
+// On 2026-12-07 the queue dropped seven to nine finished tickets from `wait`: `reap` pruned every non-live record beyond
+// the newest KEEP_DONE (20) in SUBMISSION order, and a long suite submitted before a batch of short ones is the OLDEST
+// in that order while being the NEWEST end. Its own finish runs the pass that deletes it, so `wait` found no record at
+// all. End order decides which 20, and an hour on the clock decides whether any may go.
+test("a job submitted before twenty short ones that finishes LAST keeps its record and its log", () => {
+    const dir = tmpDir(), now = Date.now();
+    // The shorts ended 2h..1h41m ago (past the hour, so the oldest of them may go); the long job just now.
+    const shorts = Array.from({ length: 20 }, (_, i) => finishedRec(`s${String(i + 1).padStart(2, "0")}`, now - 120 * 60_000 + i * 60_000));
+    const long = finishedRec("long", now - 30_000);
+    for (const r of [long, ...shorts]) logOf(dir, r);
+    writeQueue(dir, [long, ...shorts]);
+    assert.equal(look("long", { dir }).job?.state, "done", "the long job's record survives the pass that ends it");
+    assert.ok(fs.existsSync(long.log), "and so does its log");
+    assert.equal(look("s01", { dir }).job, null, "the earliest ENDED record is the one beyond the newest 20");
+    assert.equal(fs.existsSync(shorts[0].log), false, "its log goes with it");
+    assert.equal(look("s20", { dir }).job?.state, "done", "the newest stays");
+});
+
+test("a finished record younger than an hour is never pruned, however many finished after it", () => {
+    const dir = tmpDir(), now = Date.now();
+    // 25 records, all ended between 59 and 35 minutes ago: five beyond the count, none old enough to go.
+    const recs = Array.from({ length: 25 }, (_, i) => finishedRec(`t${String(i).padStart(2, "0")}`, now - 59 * 60_000 + i * 60_000));
+    for (const r of recs) logOf(dir, r);
+    writeQueue(dir, recs);
+    for (const r of recs) {
+        assert.equal(look(r.ticket, { dir }).job?.ticket, r.ticket, `${r.ticket} ended ${Math.round((now - Date.parse(r.endedAt)) / 60_000)} min ago: kept`);
+        assert.ok(fs.existsSync(r.log), `and its log, ${r.ticket}`);
+    }
+});
+
+test("a record past the hour AND beyond the newest twenty is pruned; inside either bound, kept", () => {
+    const dir = tmpDir(), now = Date.now();
+    const old = logOf(dir, finishedRec("old", now - 2 * 60 * 60_000));
+    const fresh = Array.from({ length: 20 }, (_, i) => logOf(dir, finishedRec(`f${String(i).padStart(2, "0")}`, now - 30 * 60_000 + i * 60_000)));
+    writeQueue(dir, [old, ...fresh]);
+    assert.equal(look("old", { dir }).job, null, "two hours old and beyond the count: pruned");
+    assert.equal(fs.existsSync(old.log), false, "its log too");
+    for (const r of fresh) assert.equal(look(r.ticket, { dir }).job?.ticket, r.ticket, `${r.ticket} is within the count and the hour`);
+    // Age alone never prunes: twenty records all older than an hour are the newest twenty, and stay.
+    const dir2 = tmpDir(), olds = Array.from({ length: 20 }, (_, i) => logOf(dir2, finishedRec(`o${i}`, now - 3 * 60 * 60_000 + i * 1000)));
+    writeQueue(dir2, olds);
+    assert.equal(look("o0", { dir: dir2 }).job?.ticket, "o0", "the oldest of the newest 20 is kept whatever its age");
+});
+
+// The pass that MARKS an ending is the pass that used to prune it: a running job whose process is gone is reaped to
+// `lost` with `endedAt` now, and while it is beyond the count in submission order the same `reap` deleted it before
+// anyone could read the verdict. Ended-just-now is inside the hour, so the age rule covers it — and the wrong-`lost`
+// restore path too, which needs the record to still exist on a later read.
+test("a run a reap marks lost this pass is not pruned by the same pass", () => {
+    const dir = tmpDir(), now = Date.now(), dead = deadPid();
+    const shorts = Array.from({ length: 20 }, (_, i) => finishedRec(`f${String(i).padStart(2, "0")}`, now - 20 * 60_000 + i * 60_000));
+    writeQueue(dir, [holder(dead, "Sat Nov  7 00:00:00 2026"), ...shorts]);
+    const q = look("held", { dir });
+    assert.equal(q.reaped.length, 1, "the dead holder is reaped");
+    assert.equal(q.job?.state, "lost", "and its record survives the pass that marked it");
+    assert.equal(q.job.reapedBy.pid, process.pid, "so the verdict can be read at all");
+});
+
+test("wait names the ending of a ticket whose record was pruned, from its footprint", async () => {
+    const dir = tmpDir(), at = new Date(Date.now() - 150 * 60_000).toISOString();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at, kind: "unit", jobs: 2, peakRss: 2 * GB, perWorker: GB, runs: 1, durationMs: 45 * 60_000, ticket: "pruned" })}\n`);
+    await assert.rejects(waitFor("pruned", { dir }), /no ticket pruned: it finished 150m\d+s ago after 45 min.*pruned/);
+    await assert.rejects(waitFor("never", { dir }), /no ticket never \(finished jobs are kept for the last 20\)/);
 });
 
 // --- after a run dies by a signal: one run, not a wave ---
@@ -1282,11 +1396,11 @@ test("submit returns before the job runs; jobs run one at a time in order and re
     assert.equal(jb.head.length, 40, "the record names the head it ran at");
 });
 
-// A DETACHED JOB'S RECORD IS WRITTEN BY `spawnJob`, NOT BY `submit`, AND IT MUST CARRY THE SAME TWO KEYS. Every row that
-// reaches a grant stubs `spawnJob`, so a `startedKey` taken from the UTC read there passes all of them — and an unpulled
-// clone in another zone would then compare its local read with a UTC key and reap every detached job this copy starts.
-// A real child under a zone other than UTC, because with the local read the two keys name the same instant.
-test("a detached job records the local read as its startedKey and the pinned one beside it", async () => {
+// A DETACHED JOB'S RECORD IS WRITTEN BY `spawnJob`, NOT BY `submit`, AND IT MUST CARRY THE SAME CLOCKS. Every row that
+// reaches a grant stubs `spawnJob`, so a `started` or `startedKey` taken from the UTC read there passes all of them —
+// and an unpulled clone in another zone would then compare its local read with a UTC text and reap every detached job
+// this copy starts. A real child under a zone other than UTC, because with the local read the keys can differ.
+test("a detached job records the local read, as its started and its key, and the pinned key beside them", async () => {
     const before = process.env.TZ, dir = tmpDir(), never = path.join(dir, "never");
     let ticket = null;
     try {
@@ -1295,6 +1409,7 @@ test("a detached job records the local read as its startedKey and the pinned one
         await until(() => look(ticket, { dir }).job.pid, 5000, "the detached job to start");
         const j = look(ticket, { dir }).job;
         assert.notEqual(startTime(j.pid), startTimeLocal(j.pid), "the two zones disagree for this pid, so the keys can");
+        assert.equal(j.started, startTimeLocal(j.pid), "`started` is the owner's own `ps` text, which a copy without a key compares as it stands");
         assert.deepEqual([j.startedKey, j.startedUtcKey], [startKey(startTimeLocal(j.pid)), startKey(startTime(j.pid))], "the key an unpulled copy compares is the local read; the pin's rides beside it");
     } finally {
         if (ticket) cancel(ticket, { dir });

@@ -174,6 +174,38 @@ test("python offers the bench, javascript offers a copy", async () => {
     assert.doesNotMatch(js.querySelector(".code-tools").textContent, /bench/);
 });
 
+// --- the copy button says "copied" only when something was copied ---
+
+/** Mount a JS code block with `navigator.clipboard.writeText` and `execCommand` stubbed; resolves the click's outcome. */
+async function clickCopy({ api, exec }) {
+    const written = [];
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: (t) => (api ? (written.push(t), Promise.resolve()) : Promise.reject(new Error("blocked"))) } } });
+    doc.execCommand = () => exec;
+    reset();
+    const host = await mount({ type: "code", text: "const x = 1;\nreturn x;", lang: "javascript" });
+    host.querySelector('.code-tool[aria-label="Copy this code"]').click();
+    await tick();
+    return { flash: host.querySelector(".code-tools-flash")?.textContent ?? null, written };
+}
+
+test("the code block's copy button says copied when the copy worked, and copies the source", async () => {
+    const r = await clickCopy({ api: true, exec: false });
+    assert.equal(r.flash, "copied");
+    assert.deepEqual(r.written, ["const x = 1;\nreturn x;"]);
+});
+
+test("the code block's copy button does NOT say copied when both copy paths fail, and nothing is left unhandled", async () => {
+    const unhandled = [];
+    const on = (e) => unhandled.push(e);
+    process.on("unhandledRejection", on);
+    try {
+        const r = await clickCopy({ api: false, exec: false });
+        await tick();
+        assert.equal(r.flash, null);
+        assert.deepEqual(unhandled, []);
+    } finally { process.off("unhandledRejection", on); }
+});
+
 test("the bench button hands over the script and opens the DRAWER, keeping you where you are", async () => {
     // NOT the full page. You press this FROM a step, to compare against that step — sending you to a view
     // that replaces the transcript is exactly the trip the drawer exists to stop, and it is what this did

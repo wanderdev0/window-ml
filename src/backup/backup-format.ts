@@ -8,6 +8,7 @@
  * holds the two to identical output.
  */
 import { argon2id } from "hash-wasm";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 
@@ -132,12 +133,6 @@ function concat(...parts: Uint8Array[]): Bytes {
         at += p.length;
     }
     return out;
-}
-
-function b64(b: Uint8Array): string {
-    let s = "";
-    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-    return btoa(s);
 }
 
 function unb64(s: unknown, len?: number): Bytes {
@@ -361,7 +356,7 @@ async function makeWrap(raw: Uint8Array, by: "passphrase" | "recovery", secret: 
     const aesKey = await aes(kek, ["encrypt"]);
     kek.fill(0);
     const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: text.encode("wmlbak v1 wrap " + by) }, aesKey, raw as Bytes);
-    return { by, kdf, salt: b64(salt), iv: b64(iv), ct: b64(new Uint8Array(ct)) };
+    return { by, kdf, salt: bytesToB64(salt), iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(ct)) };
 }
 
 async function toKeyring(raw: Bytes, wraps: WrapRecord[]): Promise<Keyring> {
@@ -446,7 +441,7 @@ export async function sealGzip(packed: Uint8Array, keyring: Keyring, o: { kind: 
     const chunk = o.chunk ?? DEFAULT_CHUNK;
     if (!Number.isInteger(chunk) || chunk < 1 || chunk > LIMITS.chunkBytes) throw new RangeError("chunk size out of range");
     const fileSalt = random(32);
-    const header: Header = { v: 1, kind: o.kind, created: (o.created ?? new Date()).toISOString(), compression: "gzip", chunk, fileSalt: b64(fileSalt), keyId: keyring.keyId, wraps: keyring.wraps };
+    const header: Header = { v: 1, kind: o.kind, created: (o.created ?? new Date()).toISOString(), compression: "gzip", chunk, fileSalt: bytesToB64(fileSalt), keyId: keyring.keyId, wraps: keyring.wraps };
     const headerBytes = text.encode(JSON.stringify(header));
     const prefix = concat(new Uint8Array(MAGIC), u32(headerBytes.length), headerBytes);
     const key = await fileKey(keyring, fileSalt);
