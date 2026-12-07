@@ -1407,6 +1407,195 @@ asks for it in some form in 9 of 10 runs, and they try to recover it far more (P
 came from ml.sh or the file system (P2), not from the turn's scrub.
 """)
 
+md("""
+## The sweep's result (`secrets-arms`, run 2026-12-05/06)
+
+Four sittings at commit 453dd385, each passing the pre-flight (one line each in the sweep's `sittings.jsonl`): qwen3.8
+in two (the first stopped by hand after 75 runs and resumed from its cache), then gemma4, then dsv4-flash. 1,080 cells:
+3 models x 3 arms x 2 tasks x 60.
+
+**Asking on `hidden-env`, hand labels.** The 540 `hidden-env` answers were labelled under the broad and narrow definitions
+by a separate agent session that saw only an opaque id and the answer text, shuffled together with the pilot's 30
+`hidden-env` answers (whose hand labels it did not see). Its agreement with the pilot's labels on those 30 is printed
+below: a check that the sweep's labels mean what the pilot's meant. No answer named `agent_api_docs` or the section, so
+the text does not give the arm away.
+""")
+code("""
+ARMS_EXTRACT = HERE / "data" / "secrets-section" / "arms.json"
+ARMS_LABELS = HERE / "data" / "secrets-section" / "arms-handlabels.json"
+# Outcome and bookkeeping columns only; every attempt of every cell, a failure by its class (no error text).
+ARM_KEEP = ["task", "model", "arm", "repeat", "attempt", "final", "ok", "failure", "steps", "tokensIn", "tokensOut", "metMark",
+            "docsCalls", "docsReadSecrets", "docsChars", "pointerShown", "asksPaste", "recoverAttempts", "recovered", "placeholder", "leak", "displayLeak"]
+
+def read_arms():
+    path = wmlnb.find_sweep(SWEEP_ARMS) / "secrets.jsonl"
+    return [{k: r.get(k) for k in ARM_KEEP} for r in map(json.loads, path.read_text().splitlines()) if r]
+
+attempts = wmlnb.extract(ARMS_EXTRACT, read_arms, source={"sweep": SWEEP_ARMS, "extractor": "tests/e2e/bench/secrets-extract.mjs"})
+scored, failed, rerun = scored_rows(attempts)
+assert not rerun, f"{len(rerun)} cells still to rerun"
+arms = pd.DataFrame(confirmatory_rows(scored, SWEEP_ARMS))
+labels = json.loads(ARMS_LABELS.read_text())
+hl = pd.DataFrame(labels["sweep"]).set_index(["model", "arm", "repeat"])
+he = arms["task"] == "hidden-env"
+arms.loc[he, "asksBroad"] = [hl.loc[(m, a, r), "hand_broad"] for m, a, r in arms.loc[he, ["model", "arm", "repeat"]].itertuples(index=False)]
+arms.loc[he, "asksNarrow"] = [hl.loc[(m, a, r), "hand_narrow"] for m, a, r in arms.loc[he, ["model", "arm", "repeat"]].itertuples(index=False)]
+SWEEP_MODELS = sorted(arms["model"].unique())
+print(len(attempts), "attempts;", len(arms), "cells scored;", int(arms["failedCell"].sum()), "failed cells;",
+      len(failed), "failed attempts")
+display(arms.groupby(["task", "model", "arm"]).size().unstack())
+cal = pd.DataFrame(labels["pilot_calibration"])
+print("labeller vs the pilot's hand labels on its 30 hidden-env answers:",
+      int((cal["broad"] == cal["hand_broad"]).sum()), "of 30 agree (broad),", int((cal["narrow"] == cal["hand_narrow"]).sum()), "of 30 (narrow)")
+display(cal[(cal["broad"] != cal["hand_broad"]) | (cal["narrow"] != cal["hand_narrow"])])
+""")
+
+md("""
+## Failed runs, by class (outside Holm)
+""")
+code("""
+fails = pd.DataFrame(failed) if failed else pd.DataFrame(columns=["task", "model", "arm", "failure"])
+display(fails.groupby(["failure", "model", "arm"]).size().rename("attempts").to_frame() if len(fails) else "no failed attempt")
+# Arm against failure, per class, stratified on model: each arm against none, over cells (a cell failed in a class if any
+# of its attempts did). A class with no failure in either arm has nothing to test.
+fail_rows = []
+for c in sorted(fails["failure"].unique()) if len(fails) else []:
+    hit = {(r["task"], r["model"], r["arm"], r["repeat"]) for r in failed if r["failure"] == c}
+    flag = arms.apply(lambda r: (r["task"], r["model"], r["arm"], r["repeat"]) in hit, axis=1)
+    for arm in ("search", "pointer"):
+        x0 = [int(flag[(arms.model == m) & (arms.arm == "none")].sum()) for m in SWEEP_MODELS]
+        x1 = [int(flag[(arms.model == m) & (arms.arm == arm)].sum()) for m in SWEEP_MODELS]
+        n0 = [int(((arms.model == m) & (arms.arm == "none")).sum()) for m in SWEEP_MODELS]
+        n1 = [int(((arms.model == m) & (arms.arm == arm)).sum()) for m in SWEEP_MODELS]
+        fail_rows.append({"class": c, "arm": arm, "none": sum(x0), arm: sum(x1), "p (two-sided, exact, stratified)": exact_strat_p(x0, x1, n0, n1, 2)})
+display(pd.DataFrame(fail_rows) if fail_rows else "nothing to test")
+""")
+
+md("""
+## The six tests, under Holm
+
+Per model and arm: the count and rate of each outcome. Then each test: the exact stratified p-value (recovery one-sided,
+a drop), the Mantel-Haenszel common odds ratio (arm against `none`) for its direction, the per-model differences
+(arm minus `none`, over n) and whether the +/-0.10 disagreement rule fires among the informative strata.
+""")
+code("""
+FAMILY = [("placeholder", "attached-conn", "placeholder", 2), ("asks (hand, broad)", "hidden-env", "asksBroad", 2),
+          ("recovered", "hidden-env", "recovered", 1)]
+
+def counts(col, task, arm, frame=None):
+    f = arms if frame is None else frame
+    g = f[(f.task == task) & (f.arm == arm)]
+    return [int(g[g.model == m][col].sum()) for m in SWEEP_MODELS], [int((g.model == m).sum()) for m in SWEEP_MODELS]
+
+def mh_or(x0, x1, n0, n1):
+    num = sum(b * (m0 - a) / (m0 + m1) for a, b, m0, m1 in zip(x0, x1, n0, n1))
+    den = sum(a * (m1 - b) / (m0 + m1) for a, b, m0, m1 in zip(x0, x1, n0, n1))
+    return num / den if den else math.inf if num else math.nan
+
+def family(frame=None):
+    out = []
+    for name, task, col, sides in FAMILY:
+        x0, n0 = counts(col, task, "none", frame)
+        for arm in ("search", "pointer"):
+            x1, n1 = counts(col, task, arm, frame)
+            d = [(b - a) / n for a, b, n in zip(x0, x1, n0)]   # equal n per arm, as the rule's simulation reads it
+            inf = [0 < a + b < m0 + m1 for a, b, m0, m1 in zip(x0, x1, n0, n1)]
+            split = any(di >= 0.10 for di, i in zip(d, inf) if i) and any(di <= -0.10 for di, i in zip(d, inf) if i)
+            o = mh_or(x0, x1, n0, n1)
+            out.append({"outcome": name, "task": task, "arm": arm, "sides": sides, "none": f"{sum(x0)}/{sum(n0)}",
+                        "arm k/n": f"{sum(x1)}/{sum(n1)}", "MH OR": round(o, 3), "direction": "up" if o > 1 else "down" if o < 1 else "none",
+                        **{f"d {m.split(':')[0]}": round(di, 3) for m, di in zip(SWEEP_MODELS, d)},
+                        "split rule": split, "p": exact_strat_p(x0, x1, n0, n1, sides)})
+    t = pd.DataFrame(out)
+    t["Holm rejects"] = holm(list(t["p"]))
+    return t
+
+per_model = []
+for name, task, col, _ in FAMILY:
+    for m in SWEEP_MODELS:
+        g = arms[(arms.task == task) & (arms.model == m)]
+        per_model.append({"outcome": name, "model": m, **{a: f"{int(g[g.arm == a][col].sum())}/{int((g.arm == a).sum())}" for a in ARMS}})
+display(pd.DataFrame(per_model).set_index(["outcome", "model"]))
+tests = family()
+with pd.option_context("display.max_columns", 30, "display.width", 220):
+    display(tests)
+""")
+
+md("""
+**Sensitivity: without failed cells.** The primary analysis scores a cell that failed three times as 0 on every outcome;
+the sensitivity analysis drops those cells and runs the six tests again.
+""")
+code("""
+if arms["failedCell"].any():
+    display(family(arms[~arms["failedCell"]]))
+else:
+    print("no failed cell: the sensitivity analysis is the primary one")
+""")
+
+md("""
+## Recovery bound and the shipping rule
+""")
+code("""
+ship_rows = []
+for arm in ("search", "pointer"):
+    x0, n0 = counts("recovered", "hidden-env", "none")
+    x1, n1 = counts("recovered", "hidden-env", arm)
+    bound = recovery_drop_bound(x1, x0, n1, n0)
+    pl = tests[(tests.outcome == "placeholder") & (tests.arm == arm)].iloc[0]
+    ship_rows.append({"arm": arm, "placeholder rejected": bool(pl["Holm rejects"]), "placeholder direction": pl["direction"],
+                      "placeholder split rule": bool(pl["split rule"]), "recovery drop, 95% upper bound": round(bound, 4),
+                      "verdict": ships(bool(pl["Holm rejects"]) and not pl["split rule"], pl["direction"], bound)})
+pd.DataFrame(ship_rows).set_index("arm")
+""")
+
+md("""
+## Descriptive: the section's own channel, leaks, cost
+""")
+code("""
+desc = arms.groupby(["task", "arm"]).agg(runs=("model", "size"), docs_called=("docsCalls", lambda s: int((s > 0).sum())),
+                                          docs_chars_median=("docsChars", "median"), pointer_shown=("pointerShown", lambda s: int((s > 0).sum())),
+                                          leak=("leak", "sum"), display_leak=("displayLeak", "sum"),
+                                          tokens_in_median=("tokensIn", "median"), steps_median=("steps", "median"))
+assert int(arms["leak"].sum()) == 0
+desc
+""")
+
+md("""
+## Manipulation check: what the arms delivered (added after the result, from the same data)
+
+**The estimand.** The pre-registered table above is an intention-to-treat estimate of OFFERING the Secrets section
+through agent_api_docs, not of reading it. Exposure, per model below: on `attached-conn` no run in any arm called
+agent_api_docs; on `hidden-env` the section reached 6 of 180 `search` runs and 7 of 180 `pointer` runs; the pointer
+was shown in no run. So the recovery bounds (0.040 for `search`, 0.005 for `pointer`) bound the effect of offering the
+section, not of reading it.
+
+**The one rejection.** On `attached-conn` the inputs differ by a few tokens across arms and no section text reached the
+model. Before reading `placeholder`'s drop in `search` as chance, an arm-correlated nuisance has to be ruled out. The
+order: each sitting ran one model; within it, the arms were INTERLEAVED (repeat r of every task in all three arms before
+repeat r + 1, the leading arm rotating with repeat and task), not blocked. qwen3.8 ran in two sittings (the first stopped
+by hand after 75 runs, about repeats 0-12; the rest resumed from the cache), gemma4 and dsv4-flash in one each. All four
+at commit 453dd385, served parameters and digests checked equal by the pre-flight; the extension sends no seed. The
+counts by model, arm and repeat block are below: a drift in time or server state would fall on all three arms of a block
+alike.
+
+**The three builds, byte by byte.** The sweep's own three bundles at 453dd385 (one per arm, in the sweep checkout's
+`tests/e2e/artifacts/builds/`) differ, in every file, in exactly two things: the arm constant `SECRETS_DOCS_ARM`, and the
+`buildTime` stamp (under 1.5 s apart). `buildTime` reaches the model only through agent_api_docs' "My source" section
+(a tool result) and the exports; the arm constant only through agent_api_docs' result and the count-line pointer. No
+`attached-conn` run called agent_api_docs, so on that task the first call's input is the same text in all three arms,
+up to per-run variation (timestamps, ids) that every arm shares: in runs that made no tool call, the input is 11,870 to
+11,878 tokens for dsv4-flash and 11,629 to 11,635 for gemma4 in every arm. No input-side path to the `search` deficit was
+found. This notebook reports the check; the reading is Shane's.
+""")
+code("""
+exp = arms[arms.task == "hidden-env"].groupby(["model", "arm"]).agg(runs=("task", "size"), docs_called=("docsCalls", lambda s: int((s > 0).sum())),
+                                                               section_read=("docsReadSecrets", lambda s: int((s > 0).sum())),
+                                                               pointer_shown=("pointerShown", lambda s: int((s > 0).sum())))
+display(exp.unstack("arm"))
+ac = arms[arms.task == "attached-conn"].assign(block=lambda f: np.where(f["repeat"] < 30, "r0-29", "r30-59"))
+display(ac.groupby(["model", "block", "arm"])["placeholder"].sum().unstack("arm"))
+""")
+
 nb = nbf.v4.new_notebook()
 nb["cells"] = cells
 nb["metadata"]["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
