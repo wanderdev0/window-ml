@@ -627,7 +627,7 @@ test("typing a path does not expand the tree: completions are read from a listin
 
 // --- the path bar only navigates, inside the session's files ---
 
-const REFUSED = ["..", "../x", "/etc", "/", "~", "~/x", "a\\b", "a//b", ".", "./a", "attached/..", "attached/../x", "attached/./sub", "attached//sub", "attached\\sub"];
+const REFUSED = ["..", "../x", "/etc", "/", "~", "~/x", "a\\b", "a//b", ".", "./a", "attached/..", "attached/../x", "attached/./sub", "attached//sub", "attached\\sub", "attached/a\u0001b", "attached/\u007f", "attached/ /sub", "attached/ /"];
 
 test("typing a path reaches no action: the commands sent are listings and nothing else, whatever the path names", async () => {
     await setup([dir("attached", [file("keys.env", { hidden: true }), dir("vault", [file("k")], { hidden: true })]), dir("agent", [])]);
@@ -668,7 +668,9 @@ test("nothing outside the session's files completes or navigates: each refused p
     assert.equal(parsePath("attached/sub/"), "attached/sub", "one trailing slash is only what a completion leaves");
     assert.equal(parsePath(""), "");
     for (const bad of REFUSED) assert.equal(parsePath(bad), null, JSON.stringify(bad));
-    await setup(TREE);
+    // the listing may hold names a path may not be typed as (a model writes them): each exists here, so a refusal is told from "not found"
+    const odd = [dir("a\u0001b", []), dir("\u007f", []), dir(" ", [dir("sub", [])])];
+    await setup([dir("attached", [...TREE[0].children, ...odd]), ...TREE.slice(1)]);
     loadFilesOpen(prefs());
     await mountPanel();
     await click(modeBtn("List"));
