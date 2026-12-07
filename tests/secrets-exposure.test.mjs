@@ -78,6 +78,7 @@ test("the spec is the pre-registered sweep: 7 cells a block, n = 60, two reruns,
     assert.equal(spec.repeats, 60);
     assert.equal(spec.reruns.other, 2);
     assert.equal(spec.interleave, "random");
+    assert.notEqual(spec.sync, false, "this sweep syncs to the bench store (the default)");
     assert.deepEqual(spec.tasks.map((t) => t.id), ["attached-conn", "hidden-env"]);
     assert.deepEqual(spec.dimensions.arm, ["none", "system", "atmark", "search"]);
     const perModel = expandCells(spec, oneModel);

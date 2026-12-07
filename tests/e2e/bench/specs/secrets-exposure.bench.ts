@@ -41,8 +41,7 @@ export default defineBench({
     repeats: PILOT ? 2 : 60,
     timeoutMs: 240000,
     capture: "failure",
-    // Never to the bench store: the analysis reads the sweep's own folder.
-    sync: false,
+    // `sync` is left at its default (on): this sweep goes to the bench store (coordinator, 2026-12-07).
 
     dimensions: {
         model: MODELS,
