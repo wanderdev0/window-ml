@@ -24,6 +24,7 @@ import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
 import { shownText } from "./pkg-card";
+import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
@@ -501,9 +502,11 @@ async function complete(code: string, line: number, column: number, bench?: "rea
 }
 
 /**
- * Unpack the wheels this worker lacks into site-packages, after its lockdown, from JS: no cell runs and no `fetch` is
- * needed (measured: notebooks/python-packages/probe-install.mjs). A wheel that fails to unpack may leave part of itself;
- * the next cell is handed it again and unpacks it over that part.
+ * Put the wheels this worker lacks into `/shared/packages`, after its lockdown, from JS: no `fetch` is needed (measured:
+ * notebooks/python-packages/probe-install.mjs). Each wheel is unpacked in memory first (`unpackWheel`: every entry read,
+ * checked and inflated, so a refused wheel writes nothing), then written by `packages.put`, whose window runs no Python
+ * (shared-packages.ts). A write that fails partway leaves part of the wheel, marked; the next cell is handed it again and
+ * writes it over that part. A compiled library is loaded when it is first imported, not here.
  * @param wheels the run's installs, in the order they were installed
  * @returns null when every one is in place, else which one failed and why
  */
@@ -512,11 +515,13 @@ async function installWheels(wheels: WheelBytes[]): Promise<string | null> {
     const py = await getPyodide();
     for (const w of wheels) {
         if (installedWheels.has(w.sha256)) continue;
-        // Inside the writer window, which opens and closes within this synchronous call; what it adds is marked.
-        try { packages!.writing(() => py.unpackArchive(new Uint8Array(w.bytes), "wheel", { extractDir: packages!.root })); }
+        const unpacked = await unpackWheel(new Uint8Array(w.bytes));
+        if (!unpacked.ok) return shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text;
+        try { packages!.put(unpacked.files); }
         catch (e) { return shownText(`${w.filename} could not be unpacked (${String((e as Error)?.message ?? e).trim().split("\n").pop()})`).text; }
         installedWheels.add(w.sha256);
     }
+    py.runPython("import importlib\nimportlib.invalidate_caches()");
     return null;
 }
 

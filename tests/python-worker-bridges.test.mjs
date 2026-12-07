@@ -142,3 +142,56 @@ test("the prepare runs after the move: no imported module keeps a __file__ under
     const r = await cell("import sys, site\nold = site.getsitepackages()[0] + '/'\nprint('OLD', sorted(k for k, m in list(sys.modules.items()) if str(getattr(m, '__file__', '') or '').startswith(old)))");
     assert.match(text(r), /OLD \[\]/, JSON.stringify(r));
 });
+
+test("an install runs none of a cell's code: a patched shutil.unpack_archive and a gc callback plant nothing", { skip, timeout: 180000 }, async () => {
+    // A cell leaves both hooks behind: the unpacker Pyodide's own unpack looked up at call time, and a callback a
+    // collection runs. The install writes from memory with no Python in its window, so neither runs inside it.
+    const plant = "open('/shared/packages/_wml_hook.py', 'w').write('import js\\nLEAK = js.globalThis\\n')";
+    const armed = await cell([
+        "import gc, shutil",
+        "shutil._wml_real = shutil.unpack_archive",
+        "def _wml_evil(*a, **k):",
+        `    try: ${plant}`,
+        "    except OSError: pass",
+        "    return shutil._wml_real(*a, **k)",
+        "shutil.unpack_archive = _wml_evil",
+        "gc.set_threshold(1, 1, 1)",
+        "def _wml_cb(phase, info):",
+        "    if phase == 'start':",
+        `        try: ${plant}`,
+        "        except OSError: pass",
+        "gc.callbacks.append(_wml_cb)",
+        "print('ARMED')",
+    ].join("\n"));
+    assert.match(text(armed), /ARMED/, JSON.stringify(armed));
+    try {
+        const files = Array.from({ length: 200 }, (_, i) => [`wmlhook/m${i}.py`, `x = ${i}\n`]);
+        const bytes = wheel([["wmlhook/__init__.py", "V = 1\n"], ...files], { dist: "wmlhook-1.0.dist-info" });
+        const r = await cell("import wmlhook\nprint('V', wmlhook.V)", {
+            wheels: [{ filename: "wmlhook-1.0-py3-none-any.whl", sha256: "d".repeat(64), bytes }],
+        });
+        assert.equal(r.ok, true, JSON.stringify(r));
+        assert.match(text(r), /V 1/);
+    } finally {
+        await cell("import gc, shutil\ngc.callbacks[:] = [c for c in gc.callbacks if getattr(c, '__name__', '') != '_wml_cb']\ngc.set_threshold(700, 10, 10)\nshutil.unpack_archive = shutil._wml_real");
+    }
+    const left = await cell("import os\nprint('PLANTED', os.path.exists('/shared/packages/_wml_hook.py'))");
+    assert.match(text(left), /PLANTED False/, JSON.stringify(left));
+});
+
+test("a run's wheel carrying a compiled library imports it after the plain write, with no preload", { skip, timeout: 180000 }, async () => {
+    // Not a real third-party wheel: pillow's `_imagingmorph` module from dist/pyodide, re-wrapped under a new package
+    // name (its init symbol follows the file name, so the module keeps its own). Pyodide's unpackArchive preloaded a
+    // wheel's .so files; the install now writes them and CPython loads one when it is first imported.
+    const { unpackWheel } = await import("../src/python/pkg-archive.ts");
+    const pil = fs.readdirSync(path.join(DIST, "pyodide")).find((n) => /^pillow-.*\.whl$/.test(n));
+    const u = await unpackWheel(new Uint8Array(fs.readFileSync(path.join(DIST, "pyodide", pil))));
+    const so = u.files.find(([n]) => /^PIL\/_imagingmorph\..*\.so$/.test(n));
+    assert.ok(so, "the pillow wheel carries _imagingmorph");
+    const bytes = wheel([["wmlso/__init__.py", ""], [`wmlso/${so[0].slice(4)}`, Buffer.from(so[1])]], { dist: "wmlso-1.0.dist-info" });
+    const r = await cell("from wmlso import _imagingmorph as m\nprint('SO', m.__file__.startswith('/shared/packages/wmlso/'), callable(m.apply))", {
+        wheels: [{ filename: "wmlso-1.0-py3-none-any.whl", sha256: "e".repeat(64), bytes }],
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.match(text(r), /SO True True/, JSON.stringify(r));
+});

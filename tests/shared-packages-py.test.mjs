@@ -14,6 +14,7 @@ import { wrapUserCode, injectInputs } from "../src/python/python-runtime.ts";
 import { lockdownReadonly } from "../src/python/lockdown.ts";
 import { PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_STARTUP_PREPARE } from "../src/python/python-env.ts";
 import { sharePackages, SHARED_PACKAGES } from "../src/python/shared-packages.ts";
+import { unpackWheel } from "../src/python/pkg-archive.ts";
 
 const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
 const hasPyodide = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs"));
@@ -187,52 +188,99 @@ test("upgrade: the old path still reads the same file, so a stored cell that rea
 
 // --- the one writer: an install lands, is marked and imports ---------------------------------------------------------
 
-/** A one-module wheel, built in the interpreter: its bytes. */
-function wheel(name) {
-    return py.runPython(`import io, zipfile\nb = io.BytesIO()\nwith zipfile.ZipFile(b, "w") as z:\n    z.writestr("${name}.py", "X = 1\\n")\n    z.writestr("${name}-1.0.dist-info/METADATA", "Name: ${name}\\nVersion: 1.0\\n")\n    z.writestr("${name}-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\\n")\n    z.writestr("${name}-1.0.dist-info/RECORD", "")\nb.getvalue()`).toJs();
+/** A wheel built in the interpreter: `<name>.py` (or `files`), and its dist-info. Its bytes. */
+function wheel(name, files = { [`${name}.py`]: "X = 1\n" }, version = "1.0") {
+    const body = Object.entries(files).map(([f, c]) => `z.writestr(${q(f)}, ${q(c)})`).join("\n    ");
+    return py.runPython(`import io, zipfile\nb = io.BytesIO()\nwith zipfile.ZipFile(b, "w") as z:\n    ${body}\n    z.writestr("${name}-${version}.dist-info/METADATA", "Name: ${name}\\nVersion: ${version}\\n")\n    z.writestr("${name}-${version}.dist-info/WHEEL", "Wheel-Version: 1.0\\n")\n    z.writestr("${name}-${version}.dist-info/RECORD", "")\nb.getvalue()`).toJs();
 }
 
-test("an install unpacks through the writer window, is marked read-only, and imports", { skip }, async () => {
-    const bytes = wheel("wmlpkg");
-    shared.writing(() => py.unpackArchive(bytes, "wheel", { extractDir: shared.root }));
+/** Install a wheel the way installWheels does: unpacked in memory, then `put`. */
+async function install(bytes) {
+    const u = await unpackWheel(bytes);
+    assert.equal(u.ok, true, JSON.stringify(u));
+    shared.put(u.files);
+}
+
+test("an install unpacks in memory, is put through the window, is marked read-only, and imports", { skip }, async () => {
+    await install(wheel("wmlpkg"));
     const r = await cell(`import wmlpkg\nwmlpkg.__file__, wmlpkg.X`);
     assert.deepEqual(r.value, [`${SHARED_PACKAGES}/wmlpkg.py`, 1]);
     await refused(`open(${q(`${SHARED_PACKAGES}/wmlpkg.py`)}, "w")`, `${SHARED_PACKAGES}/wmlpkg.py`, "the new file is marked");
     await refused(`import os\nos.rmdir(${q(`${SHARED_PACKAGES}/wmlpkg-1.0.dist-info`)})`, `${SHARED_PACKAGES}/wmlpkg-1.0.dist-info`, "the new directory is marked");
 });
 
-test("a cell suspended at an await while an install runs cannot write when it resumes", { skip }, async () => {
-    // The window opens and closes inside one synchronous call; the cell resumes only from the event loop, after it.
+test("a cell suspended at an await while an install is put cannot write when it resumes", { skip }, async () => {
+    // `put` opens and closes the window inside one synchronous call; the cell resumes only from the event loop, after it.
+    const u = await unpackWheel(wheel("wmlmid"));
     injectInputs(py.globals, null, harness);
     const running = py.runPythonAsync(wrapUserCode(attempt(`import asyncio\nawait asyncio.sleep(0.05)\nopen(${q(`${SHARED_PACKAGES}/_wml_mid.py`)}, "w")`), true));
     await new Promise((r) => setTimeout(r, 10));
-    shared.writing(() => py.unpackArchive(wheel("wmlmid"), "wheel", { extractDir: shared.root }));
+    shared.put(u.files);
     await running;
     assert.equal(String(py.globals.get("_json_result")), q(`EROFS:${SHARED_PACKAGES}/_wml_mid.py`));
 });
 
-test("a writer that throws closes the window: the next cell still cannot write", { skip }, async () => {
-    assert.throws(() => shared.writing(() => { throw new Error("x"); }), /x/);
-    await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_throw.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_throw.py`, "after a writer threw");
+test("a put that throws partway leaves what it wrote, marked, and closes the window", { skip }, async () => {
+    // The second path runs through the first, a file: the FS call throws ENOTDIR after `wmlhalf/a.py` is written.
+    const data = new TextEncoder().encode("A = 1\n");
+    assert.throws(() => shared.put([["wmlhalf/a.py", data], ["wmlhalf/a.py/b.py", data]]));
+    const r = await cell(`import wmlhalf.a\nwmlhalf.a.A`);
+    assert.equal(r.value, 1, "the file written before the throw is in place");
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmlhalf/a.py`)}, "w")`, `${SHARED_PACKAGES}/wmlhalf/a.py`, "the half-written wheel is marked");
+    await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_throw.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_throw.py`, "after a put threw");
 });
 
-test("the same wheel unpacked twice lands over itself inside the window, imports, and is marked", { skip }, async () => {
-    // The recovery installWheels' comment names: a wheel half put in place is unpacked over that part by the next cell,
-    // which truncates the files already there (a setattr) inside the window.
+test("the same wheel put twice lands over itself inside the window, imports, and is marked", { skip }, async () => {
+    // The recovery installWheels' comment names: a wheel half put in place is written over by the next cell, which
+    // truncates the files already there (a setattr) inside the window.
     const bytes = wheel("wmltwice");
-    shared.writing(() => py.unpackArchive(bytes, "wheel", { extractDir: shared.root }));
-    shared.writing(() => py.unpackArchive(bytes, "wheel", { extractDir: shared.root }));
+    await install(bytes);
+    await install(bytes);
     const r = await cell(`import wmltwice\nwmltwice.__file__, wmltwice.X`);
     assert.deepEqual(r.value, [`${SHARED_PACKAGES}/wmltwice.py`, 1]);
-    await refused(`open(${q(`${SHARED_PACKAGES}/wmltwice.py`)}, "w")`, `${SHARED_PACKAGES}/wmltwice.py`, "the file unpacked twice");
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmltwice.py`)}, "w")`, `${SHARED_PACKAGES}/wmltwice.py`, "the file put twice");
 });
 
-test("the window covers a delete: a writer removes an installed file, a cell cannot", { skip }, async () => {
-    shared.writing(() => py.unpackArchive(wheel("wmldel"), "wheel", { extractDir: shared.root }));
-    await refused(`import os\nos.remove(${q(`${SHARED_PACKAGES}/wmldel.py`)})`, `${SHARED_PACKAGES}/wmldel.py`, "a cell's delete");
-    shared.writing(() => py.runPython(`import os\nos.remove(${q(`${SHARED_PACKAGES}/wmldel.py`)})`));
-    const r = await cell(`import os\nos.path.exists(${q(`${SHARED_PACKAGES}/wmldel.py`)})`);
-    assert.equal(r.value, false, JSON.stringify(r));
+test("a reinstall at another version deletes nothing: the old version's files stay, as Pyodide's unpackArchive left them", { skip }, async () => {
+    const v1 = wheel("wmlver", { "wmlver/__init__.py": "V = 1\n", "wmlver/old.py": "" }, "1.0");
+    const v2 = wheel("wmlver", { "wmlver/__init__.py": "V = 2\n" }, "2.0");
+    await install(v1);
+    await install(v2);
+    const left = (root) => py.runPython(`import os\nsorted(os.path.relpath(os.path.join(d, f), ${q(root)}) for d, _, fs in os.walk(${q(root)}) for f in fs if "wmlver" in d)`).toJs();
+    // The same two wheels through Pyodide's own unpack, into a folder outside the tree: the files it leaves.
+    py.FS.mkdirTree("/tmp/wmlver-ref");
+    py.unpackArchive(v1, "wheel", { extractDir: "/tmp/wmlver-ref" });
+    py.unpackArchive(v2, "wheel", { extractDir: "/tmp/wmlver-ref" });
+    const ours = left(SHARED_PACKAGES);
+    assert.deepEqual(ours, left("/tmp/wmlver-ref"));
+    assert.ok(ours.includes("wmlver/old.py") && ours.includes("wmlver-1.0.dist-info/METADATA"), JSON.stringify(ours));
+    assert.equal((await cell(`import wmlver\nwmlver.V`)).value, 2);
+    await refused(`import os\nos.remove(${q(`${SHARED_PACKAGES}/wmlver/old.py`)})`, `${SHARED_PACKAGES}/wmlver/old.py`, "a cell's delete of a stale file");
+});
+
+// --- the window runs no Python: what can open it, and what its body is ----------------------------------------------
+
+test("no export opens the window with a function: put takes files and never calls what it is handed", { skip }, async () => {
+    const mod = await import("../src/python/shared-packages.ts");
+    assert.deepEqual(Object.keys(mod).sort(), ["SHARED_PACKAGES", "sharePackages"]);
+    assert.deepEqual(Object.keys(shared).sort(), ["put", "root"]);
+    let called = false;
+    assert.throws(() => shared.put(() => { called = true; }));
+    assert.equal(called, false);
+    await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_fn.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_fn.py`, "after put was handed a function");
+});
+
+test("source pin: put's body holds no await, runs no Python, and calls only the FS and the mark", { skip }, () => {
+    const src = fs.readFileSync(path.resolve(import.meta.dirname, "../src/python/shared-packages.ts"), "utf8");
+    const at = src.indexOf("        put(files) {");
+    assert.ok(at > 0, "put is where this pin reads it");
+    const body = src.slice(at, src.indexOf("\n        },", at));
+    assert.doesNotMatch(body, /\bawait\b|\basync\b|runPython|\bpy\.|\.then\(/);
+    const calls = [...body.matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["put", "for", "if"].includes(c));
+    assert.deepEqual([...new Set(calls)].sort(), ["FS.mkdirTree", "FS.writeFile", "at.lastIndexOf", "at.slice", "mark", "readOnlyState"]);
+    // `mark` walks the FS's nodes only.
+    const markBody = src.slice(src.indexOf("    const mark = () => {"), src.indexOf("    mark();\n"));
+    assert.doesNotMatch(markBody, /\bawait\b|runPython|\bpy\./);
 });
 
 test("the completer's load writes nothing after boot: its packages are in place already", { skip }, async () => {

@@ -3,9 +3,11 @@
 // FILE_ATTACHMENTS.md, "`/shared/packages/`": site-packages becomes `/shared/packages`, with the old path a link to it,
 // so a traceback names the path `ml.fs` and the viewer open. In the readonly worker the tree, `/shared` and the link
 // are then MARKED: a write, create, rename, delete, mode change, time change or truncate there fails with EROFS, and
-// `stat` reports 0444 files in 0555 directories, so the listing and the refusal agree. The one writer is JavaScript,
-// inside `writing`, a window that opens and closes within ONE synchronous call: a cell runs as a coroutine and resumes
-// only from the event loop, so no cell's code can run while it is open.
+// `stat` reports 0444 files in 0555 directories, so the listing and the refusal agree. The one writer is `put`, which
+// opens a window, writes files a wheel was already unpacked to in memory (pkg-archive.ts `unpackWheel`), and closes it.
+// The window runs no Python: its body is Emscripten FS calls only, with no await, so no cell, gc callback, audit hook
+// or patched module can run while it is open, and it holds no fd when it closes. It takes bytes, never a function, so
+// no caller can put Python inside it.
 
 /** Where the installed packages live once `sharePackages` has run. */
 export const SHARED_PACKAGES = "/shared/packages";
@@ -15,7 +17,7 @@ type ReadOnlyState = { marked: WeakSet<object>; writing: number };
 
 /**
  * Wrap the FS's permission checks once: a write on a marked node is EROFS, a marked node cannot be removed or renamed
- * from its directory, and inside the writer window a marked node is writable whatever its mode.
+ * from its directory, and inside the writer window a marked node may be written, created in and truncated.
  * @param FS Emscripten's FS
  * @param EROFS the errno to answer
  * @returns the state the wrappers read
@@ -32,14 +34,13 @@ function readOnlyState(FS: any, EROFS: number): ReadOnlyState {
         return nodePermissions.call(this, node, perms);
     };
     // A rename within one directory, and the removal of a directory's entry, check only the directory: `/shared` and the
-    // old path's link sit in directories that are not marked, so the entry itself is pinned here.
+    // old path's link sit in directories that are not marked, so the entry itself is pinned here. `put` deletes nothing,
+    // so a marked node is never removed, inside the window or out of it.
     const mayDelete = FS.mayDelete;
     FS.mayDelete = function (dir: any, name: string, isdir: boolean) {
-        if (!state.writing) {
-            let node: any = null;
-            try { node = FS.lookupNode(dir, name); } catch { /* its own errno comes from the real check */ }
-            if (node && state.marked.has(node)) return EROFS;
-        }
+        let node: any = null;
+        try { node = FS.lookupNode(dir, name); } catch { /* its own errno comes from the real check */ }
+        if (node && state.marked.has(node)) return EROFS;
         return mayDelete.call(this, dir, name, isdir);
     };
     return state;
@@ -112,8 +113,12 @@ function aliasLoadedLibraries(mod: any, sitePackages: string): void {
 export type SharedPackages = {
     /** Where the packages are now: `/shared/packages`. */
     root: string;
-    /** Run `fn`, the one writer, with the tree writable, then mark what it added. Synchronous: see the header. */
-    writing<T>(fn: () => T): T;
+    /**
+     * Write `files` (paths relative to `root`, as `unpackWheel` gives them) with the tree writable, then mark what was
+     * added; a file already there is written over. The window's only body: see the header. A throw from an FS call
+     * leaves the files written before it in place, and they are marked as the window closes.
+     */
+    put(files: ReadonlyArray<readonly [string, Uint8Array]>): void;
 };
 
 /**
@@ -124,7 +129,7 @@ export type SharedPackages = {
  * @param sitePackages `site.getsitepackages()[0]`
  * @param readOnly mark it (the readonly worker); a full worker's cells hold `js` and with it the FS, so its marks would
  *   claim nothing
- * @returns the new root and the writer window
+ * @returns the new root and the one writer
  */
 export function sharePackages(py: any, sitePackages: string, readOnly: boolean): SharedPackages {
     const FS = py.FS;
@@ -142,13 +147,17 @@ export function sharePackages(py: any, sitePackages: string, readOnly: boolean):
     mark();
     return {
         root: SHARED_PACKAGES,
-        writing<T>(fn: () => T): T {
-            if (!readOnly) return fn();
-            const state = readOnlyState(FS, EROFS);
-            state.writing++;
-            try { return fn(); } finally {
-                state.writing--;
-                mark();
+        put(files) {
+            const state = readOnly ? readOnlyState(FS, EROFS) : null;
+            if (state) state.writing++;
+            try {
+                for (const [rel, data] of files) {
+                    const at = `${SHARED_PACKAGES}/${rel}`;
+                    FS.mkdirTree(at.slice(0, at.lastIndexOf("/")));
+                    FS.writeFile(at, data);
+                }
+            } finally {
+                if (state) { state.writing--; mark(); }
             }
         },
     };
