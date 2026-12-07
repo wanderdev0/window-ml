@@ -562,10 +562,11 @@ del _ml_seal
  * The Python half of refusing `REFUSED_BRIDGES` to a cell. Each module is replaced, in `sys.modules`, on its parent
  * package and behind a first `sys.meta_path` finder, by a guard module that holds none of its names: a lookup through
  * it is answered from the real module only when no frame on the stack is the cell's. A frame is the LIBRARY's when its
- * code was compiled from a file under the stdlib's directory or zip, or under `/shared/packages` (the installed packages,
- * read-only to cells: shared-packages.ts); anything else (the cell, the harness's `<exec>`, a string the cell compiled)
- * counts as the cell's. One exception: a library module running its own import (`<module>`) is answered, so pyarrow's
- * `unix_timezones` (`import js` at import time) loads from a cell. The caller unregisters `js` from Pyodide's finder first, so popping the guard does not bring the real one back.
+ * code was compiled from a file under the stdlib's directory or zip, or under `/shared/packages` (where the installed
+ * packages live: shared-packages.ts); anything else (the cell, the harness's `<exec>`, a string the cell compiled) counts
+ * as the cell's. One exception: a library module running its own import (`<module>`) is answered, so pyarrow's
+ * `unix_timezones` (`import js` at import time) loads from a cell. The caller unregisters `js` from Pyodide's finder
+ * first, so popping the guard does not bring the real one back.
  * `_ml_bridge_gate` returns the LIFT: a setter only the worker's JavaScript holds, for the one cell whose approval card
  * said it reaches the browser's JavaScript, cleared when that cell ends (lockdownReadonly's `bridges`).
  *
