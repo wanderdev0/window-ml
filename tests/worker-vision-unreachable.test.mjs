@@ -1,0 +1,52 @@
+// worker-vision-unreachable.test.mjs — a worker vision call (look, locate) on a page that cannot be reached: the page's
+// layout question fails with delegateSend's PageUnreachable, and the call ends with THAT error, so the run host words it
+// as it words a page builtin's (sw-run-host.ts, "could not reach the page to run"). Any other failure of the question is
+// still the host's fixed layout sentence. worker-vision-host.ts imports the worker's state, so a minimal `chrome` is
+// stood up before it is loaded, as delegate-send-crash.test.mjs does.
+import { test } from "node:test";
+import assert from "node:assert";
+
+// --- a scripted chrome: the tab is awake on one document, and every send runs `onSend` ---
+const area = () => { const m = {}; return { get: async (k) => (typeof k === "string" ? { [k]: m[k] } : { ...m }), set: async (o) => { Object.assign(m, o); }, remove: async () => {} }; };
+const ev = () => ({ addListener() {}, removeListener() {} });
+let onSend = async () => ({});
+globalThis.chrome = {
+    storage: { session: area(), local: area(), sync: area() },
+    runtime: { getManifest: () => ({ version: "0" }), onMessage: ev(), id: "x" },
+    tabs: { get: async () => ({ status: "complete", discarded: false }), sendMessage: (...a) => onSend(...a), reload: async () => {} },
+    webNavigation: { onCommitted: ev(), onHistoryStateUpdated: ev(), onReferenceFragmentUpdated: ev(), getFrame: async () => ({ documentId: "doc-1" }) },
+};
+
+const { workerVisionHost, onWorkerHost } = await import("../src/sw/worker-vision-host.ts");
+const { PageUnreachable, reachabilityNote } = await import("../src/sw/page-reachable.ts");
+const { GEOMETRY_UNREACHABLE, GEOMETRY_MOVED } = await import("../src/sw/geometry-check.ts");
+
+/** One vision call whose first layout question is answered by `send`: what `onWorkerHost` gives back, or what it throws. */
+async function oneCall(send) {
+    onSend = send;
+    const host = workerVisionHost("run-x", 5, "doc-1", { opMs: 500 });
+    return onWorkerHost(host, () => host.geo.view()).then((r) => ({ r }), (e) => ({ e }));
+}
+
+// --- the page cannot be reached: its own error, every state ---
+
+// `asleep` is left out: delegateSend reloads a discarded tab and sends again, so the question is answered or fails as
+// one of these.
+for (const state of ["crashed", "gone", "busy", "silent", "unadopted"]) {
+    test(`a layout question that meets PageUnreachable("${state}") ends the call with that error, its text reachabilityNote's`, async () => {
+        const thrown = new PageUnreachable(state, 7000);
+        const { r, e } = await oneCall(async () => { throw thrown; });
+        assert.equal(r, undefined, `no refusal sentence: ${r}`);
+        assert.equal(e, thrown, "the same error, for the run host to word as a page builtin's");
+        assert.equal(e.message, reachabilityNote(state, 7000));
+    });
+}
+
+// --- any other failure: the host's fixed sentence, as before ---
+
+test("a layout question that fails another way is still refused with the fixed sentence, never the error's own words", async () => {
+    const { r, e } = await oneCall(async () => { throw new Error("SECRET page words"); });
+    assert.equal(e, undefined);
+    assert.ok(r === GEOMETRY_UNREACHABLE || r === GEOMETRY_MOVED, String(r));
+    assert.doesNotMatch(String(r), /SECRET/);
+});
