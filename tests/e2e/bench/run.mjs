@@ -97,7 +97,7 @@ import { statusWriter } from "./status.mjs";
 import { startBudget, tooSmall, limitWhence, fmtBytes, parseSize, register, update, unregister, openFootprints, logFootprint, ledger, PAUSED_EXIT, pausesAt } from "./memory-budget.mjs";
 import { failureShape, menuText, groupHeld, groupCommands, freeingCommands, duplicatesToRelease, shellLine, inDir, HOLD_HINTS } from "./hold-menu.mjs";
 import { fitRasch } from "./rasch.mjs";
-import { servedModel, fileShas, sha256, readSittings, recordSitting, sittingIssues, resumeSeed, variantReusable, BUILD_META, SITTINGS_FILE } from "./sitting.mjs";
+import { servedModel, startSitting, readSittings, resumeSeed, variantReusable, BUILD_META, SITTINGS_FILE } from "./sitting.mjs";
 import { watch as watchFs } from "node:fs";
 // The sweep's timeline: each run's events as the resource panel derives them; the page draws them with its lane.
 const { eventsFrom } = await import("../../../src/sidebar/resource/model-stats.ts");
@@ -542,20 +542,8 @@ async function preflight(spec, cells, sweepDir, fingerprint, dirty, seed) {
     const backend = await resolveBackendFromEnv();
     if (!backend) throw new Error(`${spec.name} runs in sittings against a real backend (USE_ENV=1 with .env, or E2E_BACKEND)`);
     const models = [...new Set(cells.map((c) => c.effects.backend?.model ?? backend.model).filter(Boolean))];
-    const now = {
-        started: new Date().toISOString(), commit: String(fingerprint).split("+")[0], dirty, cells: cells.length,
-        models: Object.fromEntries(await Promise.all(models.map(async (m) => [m, await servedModel(backend, m)]))),
-        files: await fileShas(ROOT, spec.preflight.files ?? []),
-        texts: Object.fromEntries(Object.entries(spec.preflight.texts ?? {}).map(([k, v]) => [k, sha256(v)])),
-        // The pre-registration's sha256 and the order's seed: recorded BEFORE the first run, never changed by a later sitting (preregSha).
-        ...(spec.preflight.preregSha ? { preregSha: spec.preflight.preregSha } : {}),
-        ...(seed !== undefined ? { seed, interleave: spec.interleave } : {}),
-    };
-    const prior = await readSittings(sweepDir);
-    const issues = sittingIssues(prior, now);
-    if (issues.length) throw new Error(`${spec.name}: this sitting may not start:\n${issues.map((s) => `  - ${s}`).join("\n")}`);
-    await mkdir(sweepDir, { recursive: true });
-    await recordSitting(sweepDir, now);
+    const served = Object.fromEntries(await Promise.all(models.map(async (m) => [m, await servedModel(backend, m)])));
+    const { now, prior } = await startSitting({ spec, sweepDir, root: ROOT, commit: String(fingerprint).split("+")[0], dirty, cells: cells.length, seed, served });
     console.log(`  sitting ${prior.length + 1} of ${spec.name}: commit ${now.commit.slice(0, 12)}; ${models.map((m) => `${m} ${String(now.models[m].digest).slice(0, 12)}`).join(", ")}; recorded in ${SITTINGS_FILE}\n`);
 }
 

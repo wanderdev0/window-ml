@@ -8,7 +8,7 @@
 // an earlier one ran is compared with the earlier record. Nothing here holds the server's address.
 
 import { createHash } from "node:crypto";
-import { readFile, appendFile } from "node:fs/promises";
+import { readFile, appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 /** The sittings file of a sweep. */
@@ -125,3 +125,30 @@ export const variantReusable = (meta, strict) => !strict || (!!meta && meta.dirt
 
 /** The file beside a variant build that says what tree it was built from. */
 export const BUILD_META = "build-meta.json";
+
+/**
+ * The pre-flight of a sitting, as run.mjs starts it: the record of what this sitting runs against (the commit, the tree's
+ * state, each model as served, the sha256 of the spec's files and texts, the pre-registration's sha256 and the order's
+ * seed), checked against the sweep's earlier sittings and, if nothing has moved, APPENDED to sittings.jsonl. Called before a
+ * build or a run, so a sitting's seed and pre-registration are on disk before its first run.
+ * @param {{ spec: { name: string, interleave?: string, preflight: { files?: string[], texts?: Record<string, string>, preregSha?: string } }, sweepDir: string, root: string, commit: string, dirty: boolean, cells: number, seed?: number, served: Record<string, any> }} o
+ * @returns {Promise<{ now: object, prior: object[] }>}
+ * @throws when the sitting may not start
+ */
+export async function startSitting({ spec, sweepDir, root, commit, dirty, cells, seed, served }) {
+    const now = {
+        started: new Date().toISOString(), commit, dirty, cells,
+        models: served,
+        files: await fileShas(root, spec.preflight.files ?? []),
+        texts: Object.fromEntries(Object.entries(spec.preflight.texts ?? {}).map(([k, v]) => [k, sha256(v)])),
+        // The pre-registration's sha256 and the order's seed: recorded BEFORE the first run, never changed by a later sitting (preregSha).
+        ...(spec.preflight.preregSha ? { preregSha: spec.preflight.preregSha } : {}),
+        ...(seed !== undefined ? { seed, interleave: spec.interleave } : {}),
+    };
+    const prior = await readSittings(sweepDir);
+    const issues = sittingIssues(prior, now);
+    if (issues.length) throw new Error(`${spec.name}: this sitting may not start:\n${issues.map((s) => `  - ${s}`).join("\n")}`);
+    await mkdir(sweepDir, { recursive: true });
+    await recordSitting(sweepDir, now);
+    return { now, prior };
+}

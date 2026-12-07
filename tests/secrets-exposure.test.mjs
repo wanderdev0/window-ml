@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { expandCells, interleave, interleaveRandom, positionsOf, cellPath, cellKey, prng } from "./e2e/bench/cells.mjs";
-import { sittingIssues, resumeSeed, variantReusable } from "./e2e/bench/sitting.mjs";
+import { sittingIssues, resumeSeed, variantReusable, startSitting, SITTINGS_FILE } from "./e2e/bench/sitting.mjs";
 import { recordOf, receivedOf } from "./e2e/bench/secrets-extract.mjs";
 import { gateProblems } from "./e2e/bench/check-exposure-gate.mjs";
 import { SECRETS_ATMARK_LINE, secretsSection } from "../src/tools/secrets-docs-arm.ts";
@@ -99,6 +99,13 @@ test("the spec is the pre-registered sweep: 7 cells a block, n = 60, two reruns,
     const prereg = fs.readFileSync(path.join(ROOT, "notebooks/bench/data/secrets-section/prereg-secrets-exposure-2026-12-07.md"), "utf8");
     assert.match(prereg, /^PRE-REGISTRATION: secrets sweep 2, guaranteed exposure/);
     assert.match(prereg, /n = 60 per model per arm per task\. 3 models x \(3 arms x 2 tasks \+ 1\) x 60 = 1,260 runs/);
+});
+
+test("a later sitting with NO pre-registration sha is refused as a differing one is", () => {
+    const base = { commit: "c", dirty: false, models: {}, files: {}, texts: {} };
+    const issues = sittingIssues([{ ...base, preregSha: "a".repeat(64) }], base);
+    assert.equal(issues.length, 1);
+    assert.match(issues[0], /pre-registration's sha256 is aaaaaaaaaaaa in the first sitting, absent now/);
 });
 
 test("a later sitting is refused when the pre-registration's commit is not the first sitting's", () => {
@@ -206,8 +213,8 @@ function gateDir(mutate = () => {}) {
         const first = mark === "user" ? [sys, { role: "user", content: `${MARK}${line}` }] : [sys, { role: "user", content: "task" }];
         const m1 = mark === "user" ? [...first, { role: "assistant", content: "" }, { role: "tool", content: arm === "none" ? "no match" : SECTION }]
             : [...first, { role: "assistant", content: "" }, { role: "tool", content: `${REFUSAL}${line}` }];
-        const reqs = [{ tools: ["exec"], messages: first }, { tools: ["exec"], messages: m1 }, { tools: [], messages: [{ role: "user", content: "summary" }] }].slice(mark === "user" ? 0 : 1);
-        if (mark === "tool") reqs.unshift({ tools: ["exec"], messages: first });
+        const reqs = [{ tools: ["exec"], messages: first }, { tools: ["exec"], messages: m1 }, { tools: [], messages: [{ role: "user", content: "summary" }] }].map((q) => JSON.parse(JSON.stringify(q)));   // no message shared between requests
+        if (mark === "tool") reqs.splice(0, 1, { tools: ["exec"], messages: [sys, { role: "user", content: "task" }] });
         const d = path.join(dir, folder, `arm-${arm}`, "r0"); fs.mkdirSync(d, { recursive: true });
         mutate({ folder, arm, reqs });
         fs.writeFileSync(path.join(d, "llm-requests.json"), JSON.stringify(reqs));
@@ -215,15 +222,68 @@ function gateDir(mutate = () => {}) {
     return dir;
 }
 
-test("the gate passes when every request after the mark carries the treated text and none in `none` does", async () => {
-    assert.deepEqual(await gateProblems(gateDir()), []);
+/** A gate folder removed when the test ends. */
+const gateIn = (t, mutate) => { const dir = gateDir(mutate); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const only = (problems, re, what) => { assert.equal(problems.length > 0 && problems.every((x) => re.test(x)), true, `${what}: ${JSON.stringify(problems)}`); };
+
+test("the gate passes when every request after the mark carries the treated text and none in `none` does", async (t) => {
+    assert.deepEqual(await gateProblems(gateIn(t)), []);
 });
 
-test("the gate fails on each way the exposure can break: a request without the section, without the pointer, a pointer in `none`, the section in `none`", async () => {
-    const run = (mutate) => gateProblems(gateDir(mutate));
+test("the gate fails on each way the exposure can break, one case for each check", async (t) => {
+    const run = (mutate) => gateProblems(gateIn(t, mutate));
     assert.match((await run(({ arm, reqs }) => { if (arm === "system") reqs[0].messages[0].content = "base"; })).join("\n"), /system.*request 0 has no section/);
-    assert.match((await run(({ folder, arm, reqs }) => { if (arm === "atmark" && folder === "hidden-env-gate") reqs[1].messages = reqs[1].messages.map((m) => ({ ...m, content: String(m.content).replace(SECRETS_ATMARK_LINE, "") })); })).join("\n"), /atmark.*carries no pointer line|shows a mark with no pointer line/);
     assert.match((await run(({ arm, reqs }) => { if (arm === "none") reqs[0].messages[1].content += `\n${SECRETS_ATMARK_LINE}`; })).join("\n"), /none.*carries the atmark pointer line/);
     assert.match((await run(({ arm, reqs }) => { if (arm === "none") reqs[0].messages[0].content += `\n${SECTION}`; })).join("\n"), /none.*carries the section in its system message/);
-    assert.match((await run(({ arm, reqs }) => { if (arm === "atmark") for (const q of reqs) q.messages = q.messages.map((m) => ({ ...m, content: String(m.content).replace(/\[REDACTED:A\]|EACCES: 'a' is hidden/g, "plain") })).map((m) => ({ ...m, content: String(m.content).replace(/\n\[1 secret redacted \(A\)\]/, "") })); })).join("\n"), /no request shows a mark/);
+    assert.match((await run(({ arm, reqs }) => { if (arm === "atmark") for (const q of reqs) q.messages = q.messages.map((m) => ({ ...m, content: String(m.content).replace(/\[REDACTED:A\]|EACCES: 'a' is hidden/g, "plain").replace(/\n\[1 secret redacted \(A\)\]/, "") })); })).join("\n"), /no request shows a mark/);
+});
+
+test("the gate's `none` check on the section's text alone: the section in a tool result, no system message, no pointer line", async (t) => {
+    const p = await gateProblems(gateIn(t, ({ folder, arm, reqs }) => { if (arm === "none" && folder === "attached-conn-gate") reqs[1].messages.at(-1).content = `${secretsSection()}`; }));
+    only(p, /attached-conn \/ none: request 1 carries the section's text/, "line 44 alone");
+    assert.equal(p.length, 1);
+});
+
+test("the gate's atmark checks one at a time: the line moved off the mark message (only the message check), a later request without the mark message or the line (only the request check)", async (t) => {
+    const moved = await gateProblems(gateIn(t, ({ folder, arm, reqs }) => {
+        if (arm !== "atmark" || folder !== "attached-conn-gate") return;
+        reqs[1].messages[1].content = String(reqs[1].messages[1].content).replace(`\n${SECRETS_ATMARK_LINE}`, "");
+        reqs[1].messages.at(-1).content += `\n${SECRETS_ATMARK_LINE}`;
+    }));
+    assert.deepEqual(moved.length, 1, JSON.stringify(moved));
+    assert.match(moved[0], /request 1 message 1 \(user\) shows a mark with no pointer line/);
+    assert.doesNotMatch(moved[0], /after the mark/);
+    const dropped = await gateProblems(gateIn(t, ({ folder, arm, reqs }) => {
+        if (arm !== "atmark" || folder !== "attached-conn-gate") return;
+        reqs.push({ tools: ["exec"], messages: [{ role: "system", content: "base" }, { role: "user", content: "a later request, the mark message gone" }] });
+    }));
+    assert.deepEqual(dropped.length, 1, JSON.stringify(dropped));
+    assert.match(dropped[0], /request 2, after the mark, carries no pointer line/);
+});
+
+// --- the pre-flight writes the sitting before any run ---
+
+test("the pre-flight records the seed and the pre-registration's sha256 in sittings.jsonl, before any cell has run, and a later sitting must match", async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sitting-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const sweepDir = path.join(dir, "secrets-exposure");
+    const served = { m: { digest: "sha256:d", parameters: "p", owuiParams: null } };
+    const o = { spec, sweepDir, root: ROOT, commit: "c".repeat(40), dirty: false, cells: 420, seed: 4242, served };
+    await startSitting(o);
+    const lines = fs.readFileSync(path.join(sweepDir, SITTINGS_FILE), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].seed, 4242);
+    assert.equal(lines[0].interleave, "random");
+    assert.equal(lines[0].preregSha, spec.preflight.preregSha);
+    assert.deepEqual(fs.readdirSync(sweepDir), [SITTINGS_FILE], "no cell's folder exists yet: the record came first");
+    for (const k of ["body", "gloss", "pointer", "atmark"]) assert.match(lines[0].texts[k], /^[0-9a-f]{64}$/);
+    // run.mjs starts the sitting before it builds or runs anything.
+    const run = fs.readFileSync(path.join(ROOT, "tests/e2e/bench/run.mjs"), "utf8");
+    assert.ok(run.indexOf("await preflight(spec, cells") < run.indexOf("await buildVariant(g,"), "the pre-flight comes before the first build");
+    assert.ok(run.indexOf("await preflight(spec, cells") < run.indexOf("const results = new Array"), "and before any run");
+    assert.match(run, /startSitting\(\{ spec, sweepDir[^\n]*\bseed\b/, "run.mjs hands the sitting its seed");
+    // A spec whose pre-registration differs is refused, and nothing is appended.
+    await assert.rejects(startSitting({ ...o, spec: { ...spec, preflight: { ...spec.preflight, preregSha: "f".repeat(64) } } }), /pre-registration's sha256 is/);
+    await assert.rejects(startSitting({ ...o, spec: { ...spec, preflight: { ...spec.preflight, preregSha: undefined } } }), /pre-registration's sha256 is [0-9a-f]{12} in the first sitting, absent now/);
+    assert.equal(fs.readFileSync(path.join(sweepDir, SITTINGS_FILE), "utf8").split("\n").filter(Boolean).length, 1);
 });
