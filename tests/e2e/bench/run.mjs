@@ -70,7 +70,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runOnce, resolveBackendFromEnv, renderRun, FAKE_MODEL, lookNote } from "../run-once.mjs";
 import { measureRun, aggregate, isRateLimit, failureClass } from "./metrics.mjs";
-import { expandCells, cellKey, cellPath, comboLabel, buildGroups, parseSelector, slug, cellStream, runConfig, interleave, rerunDecision, transportWaitMs } from "./cells.mjs";
+import { expandCells, cellKey, cellPath, comboLabel, buildGroups, parseSelector, slug, cellStream, runConfig, interleave, drawSeed, positionsOf, rerunDecision, transportWaitMs } from "./cells.mjs";
 import { holdMode, loadSpec, startHeld, heldWindow, HOLD_IDLE_MIN } from "./hold.mjs";
 import { writeReport, mdSink, terminalSink, doneSummary, doneLine } from "./sinks.mjs";
 import { startDashboard, staticPage, servedSweep, handOffPage, finishSweepFiles } from "./serve.mjs";
@@ -115,7 +115,7 @@ const WHEN_FULL = ["pause", "stop-holding", "release-duplicates"];
 const ENERGY_MS = 30_000;
 
 function parseArgv(argv) {
-    const args = { specPath: null, models: (process.env.PANEL_MODELS || "").split(",").map((m) => m.trim()).filter(Boolean), surface: undefined, turnMinutes: 15, jobs: 1, jobsSet: false, lanes: false, only: [], skip: [], repeats: undefined, dry: false, cache: true, pdf: false, serve: false, open: false, port: undefined, capture: undefined, hold: [], holdIdle: undefined, memoryLimit: undefined, whenFull: "pause" };
+    const args = { specPath: null, models: (process.env.PANEL_MODELS || "").split(",").map((m) => m.trim()).filter(Boolean), surface: undefined, turnMinutes: 15, jobs: 1, jobsSet: false, lanes: false, only: [], skip: [], repeats: undefined, seed: undefined, dry: false, cache: true, pdf: false, serve: false, open: false, port: undefined, capture: undefined, hold: [], holdIdle: undefined, memoryLimit: undefined, whenFull: "pause" };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === "--jobs") { args.jobs = Math.max(1, Number(argv[++i]) || 1); args.jobsSet = true; }
@@ -137,6 +137,10 @@ function parseArgv(argv) {
         }
         else if (a === "--hold-headless") args.holdWindow = false;   // the default now; kept so an old command line still parses
         else if (a === "--repeats") args.repeats = Math.max(1, Number(argv[++i]) || 1);
+        else if (a === "--seed") {
+            args.seed = Number(argv[++i]);
+            if (!Number.isInteger(args.seed) || args.seed < 0) throw new Error("--seed takes a non-negative integer (a sitting's `interleave: \"random\"` order)");
+        }
         else if (a === "--dry") args.dry = true;
         else if (a === "--no-cache") args.cache = false;
         else if (a === "--pdf") args.pdf = true;
@@ -390,6 +394,8 @@ async function runCell(cell, ctx, index) {
     // names (`# Agent run · model · <hash>`). Saved with the cell rather than derived at report
     // time, because a cached cell has no session to ask.
     const saved = { key, combo: cell.combo, taskId: t.id, repeat: cell.repeat, measurement,
+        // Where this run sat in its sitting's seeded order (`interleave: "random"`): the seed, its block (the repeat), its place in the block and in the sitting.
+        ...(ctx.placeOf?.get(cell) ? { order: ctx.placeOf.get(cell) } : {}),
         hash: run.session?.hash ?? null,
         // What the model was SHOWN (system prompt and tool schemas): part of the task's item on the scoreboard, saved
         // with the cell so a cached one keeps it.
@@ -523,7 +529,7 @@ async function keepOrRelease(held, { want, measurement, run, cell, label, dir, c
  * sittings; any difference, or a dirty tree, refuses the sitting before a build or a run. A sitting that passes is
  * appended to sittings.jsonl.
  */
-async function preflight(spec, cells, sweepDir, fingerprint, dirty) {
+async function preflight(spec, cells, sweepDir, fingerprint, dirty, seed) {
     const backend = await resolveBackendFromEnv();
     if (!backend) throw new Error(`${spec.name} runs in sittings against a real backend (USE_ENV=1 with .env, or E2E_BACKEND)`);
     const models = [...new Set(cells.map((c) => c.effects.backend?.model ?? backend.model).filter(Boolean))];
@@ -532,6 +538,9 @@ async function preflight(spec, cells, sweepDir, fingerprint, dirty) {
         models: Object.fromEntries(await Promise.all(models.map(async (m) => [m, await servedModel(backend, m)]))),
         files: await fileShas(ROOT, spec.preflight.files ?? []),
         texts: Object.fromEntries(Object.entries(spec.preflight.texts ?? {}).map(([k, v]) => [k, sha256(v)])),
+        // The pre-registration's commit and the order's seed: recorded BEFORE the first run, never changed by a later sitting (preregSha).
+        ...(spec.preflight.preregSha ? { preregSha: spec.preflight.preregSha } : {}),
+        ...(seed !== undefined ? { seed, interleave: spec.interleave } : {}),
     };
     const prior = await readSittings(sweepDir);
     const issues = sittingIssues(prior, now);
@@ -634,7 +643,13 @@ const main = async () => {
     const { fingerprint, dirty } = buildFingerprint();
     const expanded = expandCells(spec, { only: parseSelector(args.only), skip: parseSelector(args.skip), repeats: args.repeats });
     // A confirmatory sweep's arms side by side (cells.mjs `interleave`), so a drift over a sitting falls on every arm.
-    const cells = spec.interleave ? interleave(expanded, spec.interleave) : expanded;
+    // `random`: within each block the cells in an order drawn from the SITTING's seed, drawn here once (`--seed` names one
+    // to reproduce an order) and written to sittings.jsonl by the pre-flight before the first run.
+    if (spec.interleave === "random" && !spec.preflight) throw new Error(`${spec.name}: interleave "random" records its seed in sittings.jsonl, which needs \`preflight\``);
+    const seed = spec.interleave === "random" ? (args.seed ?? drawSeed()) : undefined;
+    const cells = spec.interleave ? interleave(expanded, spec.interleave, seed) : expanded;
+    // Where each cell sits in this sitting's order, saved with the cell (`order`) so a run's place is read from its own record.
+    const placeOf = seed === undefined ? null : new Map(positionsOf(cells).map((p, i) => [cells[i], { seed, ...p }]));
     if (!cells.length) throw new Error("no cells selected — check --only/--skip");
     const sweepDir = path.join(ARTROOT, slug(spec.name));
     // The rest of the sweep already on disk: what an earlier `--only`/`--models` ran of the same spec and build goes into
@@ -654,6 +669,7 @@ const main = async () => {
         const models = new Set(cells.map((c) => c.effects.backend?.model ?? "")).size;
         args.jobs = args.jobsSet ? Math.min(args.jobs, models) : models;
     }
+    if (seed !== undefined) console.log(`\n  order seed ${seed} (interleave: random)`);
     console.log(`\n  ${spec.name}\n  ${cells.length} runs · ${groups.length} build${groups.length > 1 ? "s" : ""} · ${args.lanes ? `lanes ${args.jobs} (one per model, as the box has room)` : `jobs ${args.jobs}`}${dirty ? " · DIRTY TREE" : ""}${alsoSame.length ? ` · ${alsoSame.length} more already on disk` : ""}${older.length ? ` · ${older.length} on disk from an earlier version` : ""}\n`);
     if (args.dry) {
         for (const c of cells) console.log(`  ${comboLabel(c.combo)} · ${c.task.id} · r${c.repeat}  [${cellKey(c, fingerprint)}]`);
@@ -677,7 +693,7 @@ const main = async () => {
     }
 
     // A sweep run in sittings (spec `preflight`, sitting.mjs) checks what it is about to run against before anything runs.
-    if (spec.preflight) await preflight(spec, cells, sweepDir, fingerprint, dirty);
+    if (spec.preflight) await preflight(spec, cells, sweepDir, fingerprint, dirty, seed);
 
     // Build every variant up front: a build failure should stop the sweep before it spends an hour, not
     // half way through, and a shared build must not be raced by parallel jobs.
@@ -745,7 +761,7 @@ const main = async () => {
     }
     const scoreSweep = { name: spec.name, spec: specRel, specHash: provenance?.specHash ?? null, fingerprint, dirty, backend, info, by: defaultBy(), suite: spec.suite ?? null };
     const ctx = {
-        spec, fingerprint, sweepDir, backend, buildDirs, cache: args.cache, scores, scoreSweep, logged: 0,
+        spec, fingerprint, sweepDir, backend, buildDirs, placeOf, cache: args.cache, scores, scoreSweep, logged: 0,
         // The models the server says are its own (Ollama's), whose agent steps get BENCH_STEP_MAX_TOKENS (cells.mjs).
         localModels: [...info].filter(([, v]) => v.local === true).map(([k]) => k),
         // Warming is a VRAM concern for a local model, and pointless against a hosted API or the fake.
