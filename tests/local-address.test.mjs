@@ -3,9 +3,11 @@
 // grant's words name what such a site can reach.
 import { test } from "node:test";
 import assert from "node:assert";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
-const { isBlockedFetchTarget, localHostOf, SPECIAL_BLOCKS, EMBEDS_V4 } = await import("../src/local-address.ts");
+const { isBlockedFetchTarget, localHostOf, addressValue, SPECIAL_BLOCKS, EMBEDS_V4 } = await import("../src/local-address.ts");
 const { boundaryPoints, referenceLocal, referenceBlocks, registryRows, urlOf, tlds, specialUseNames, EXTRA_BLOCKS, EMBEDDING } = await import("./fixtures/iana-blocks.mjs");
 
 // --- the classifier, over every address class ---
@@ -77,7 +79,7 @@ test("isBlockedFetchTarget agrees with localHostOf on every http(s) URL in the t
 });
 
 test("a URL that is not http(s), or does not parse, gets no line, and the image read still refuses it", () => {
-    for (const url of ["file:///etc/passwd", "ftp://127.0.0.1/", "not a url", ""]) {
+    for (const url of ["file:///etc/passwd", "ftp://127.0.0.1/", "ftp://example.com/", "ws://example.com/", "not a url", ""]) {
         assert.equal(localHostOf(url), null, url);
         assert.equal(isBlockedFetchTarget(url), true, url);
     }
@@ -118,6 +120,32 @@ test("a block the registry marks N/A or leaves blank takes the answer of the blo
     assert.equal(localHostOf("http://[2001:10::1]/"), "[2001:10::1]", "ORCHID, deprecated: inside 2001::/23");
     assert.equal(localHostOf("http://[2002:c0a8:101::1]/"), "[2002:c0a8:101::1]", "6to4: added as local");
     assert.equal(localHostOf("http://[2002:808:808::1]/"), "[2002:808:808::1]", "6to4 wrapping a public IPv4: local, by the block");
+});
+
+test("the longest block decides whatever order the table is in: a copy with the table reversed answers the same", async () => {
+    // A classifier that let the first or the last holding block decide would pass on one order of the table and fail on
+    // the other; the boundary rows see only the order the source has.
+    const src = readFileSync(path.resolve(import.meta.dirname, "../src/local-address.ts"), "utf8");
+    const m = src.match(/(export const SPECIAL_BLOCKS[^=]*= )(\[[\s\S]*?\n\]);/);
+    assert.ok(m && !/^import /m.test(src), "setup: the table is one literal and the module imports nothing");
+    const rows = JSON.parse(m[2].replace(/,\s*\]$/, "]"));
+    assert.deepEqual(rows, SPECIAL_BLOCKS.map((r) => [...r]), "setup: the literal parsed is the exported table");
+    const dir = mkdtempSync(path.join(os.tmpdir(), "local-address-reversed-"));
+    try {
+        const copy = path.join(dir, "local-address-reversed.ts");
+        writeFileSync(copy, src.replace(m[0], `${m[1]}${JSON.stringify(rows.reverse())};`));
+        const reversed = await import(copy);
+        assert.deepEqual(reversed.SPECIAL_BLOCKS.map((r) => r[0]), SPECIAL_BLOCKS.map((r) => r[0]).reverse());
+        const differ = boundaryPoints().filter((p) => reversed.isBlockedFetchTarget(urlOf(p)) !== isBlockedFetchTarget(urlOf(p))).map((p) => p.address);
+        assert.deepEqual(differ, []);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("addressValue reads a dotted quad or a canonical IPv6 address, and nothing malformed", () => {
+    assert.deepEqual(addressValue("127.0.0.1"), { v: 0x7f000001n, bits: 32 });
+    for (const a of ["256.0.0.1", "1:2:3:4:5:6:7::8:9", "1:2:3", "12345::1", "::g"]) assert.equal(addressValue(a), null, a);
 });
 
 // --- what the classifier is handed: spellings of one address ---
