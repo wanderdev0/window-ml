@@ -262,6 +262,8 @@ test(".map: placement, the callee, the callback and the body, each refused form 
     refused("({ data }) => <Stack><Image src={data.p}>{data.a.map(i => <Text>{i}</Text>)}</Image></Stack>", /map-placement|image-children/);
     refused("({ data }) => <List>{data.a?.map(i => <Li>{i}</Li>)}</List>", "optional-map");
     refused("({ data }) => <List>{data.x?.a.map(i => <Li>{i}</Li>)}</List>", "optional-map");
+    refused("({ data }) => <List>{data?.items.map(i => <Li>{i}</Li>)}</List>", "optional-map");
+    refused("({ data }) => <List>{data.items.map?.(i => <Li>{i}</Li>)}</List>", "optional-map");
     refused("({ data }) => <List>{data.a.map(render)}</List>", "map-callback");
     refused("({ data }) => <List>{data.a.map(function (i) { return <Li>{i}</Li> })}</List>", "syntax");
     refused("({ data }) => <List>{data.a.map((i, j, all) => <Li>{i}</Li>)}</List>", "map-callback");

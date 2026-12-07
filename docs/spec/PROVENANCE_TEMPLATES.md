@@ -331,7 +331,7 @@ with its row in the proof-obligation table and its adversarial rows.
 | 6 | `JSXAttribute` with a `JSXExpressionContainer` | `href` on `Link` or `a`, `src` on `Image` or `img`, holding kind 10; or `key` on any element, holding kind 10 or the index parameter | VERBATIM (rules 3, 4); nothing for `key` |
 | 7 | `JSXExpressionContainer` holding `JSXEmptyExpression` | a JSX comment | nothing |
 | 8 | `JSXExpressionContainer` holding kind 10 | a child of a text-bearing component | VERBATIM (rules 1, 2), or ABSENT |
-| 9 | `JSXExpressionContainer` holding a `CallExpression` | the callee is kind 10 followed by `.map`; one argument, an `ArrowFunctionExpression` of one or two `Identifier` parameters whose body is one JSX element | iteration |
+| 9 | `JSXExpressionContainer` holding a `CallExpression` | the callee is kind 10 with no optional link anywhere in it, followed by a plain `.map` (`data.items?.map(...)`, `data?.items.map(...)` and `data.items.map?.(...)` are refused: under TSX each draws nothing when a key is missing); one argument, an `ArrowFunctionExpression` of one or two `Identifier` parameters whose body is one JSX element | iteration |
 | 10 | A member chain | an `Identifier` that is `data` or an in-scope `.map` parameter, then any number of `MemberExpression`s: non-computed with an identifier, or computed with a non-negative integer or string `Literal`; any of them optional (inside a `ChainExpression`) | a path |
 | 11 | A `ParenthesizedExpression` | around kind 1's body, kind 9's body, or kind 10 | structure |
 | 12 | `JSXExpressionContainer` holding a string `Literal` | a child of a text-bearing component; single or double quoted, its escapes decoded | LITERAL, the same node as JSX text |
@@ -376,7 +376,6 @@ construct, the error says so in a few words, and the last column says what it th
 | `dangerouslySetInnerHTML` | | a view draws text only | no |
 | HTML elements outside the admitted list | `<script>`, `<svg>`, `<form>`, `<mark>`, `<title>` | names the reason class ([HTML elements](#html-elements)) and, where there is one, the admitted element to use | no |
 | HTML attributes outside an element's list | `<td dir="rtl">`, `<p hidden>`, `<img alt={data.x}>` | names the attribute; a slot stands only where text is drawn | no |
-
 | A `Link` inside `Text` or `Li` | `<Text>See <Link href={data.u}>here</Link></Text>` | put the `Link` beside the `Text` in a `Row` or `Stack` | counted by the bench (`link-in-text`); the count decides whether a later slice admits an inline link (the coordinator's ruling C, 2026-12-05) |
 
 Model-facing error lines are short and unpadded, for example:
@@ -386,6 +385,33 @@ L4:43 .toFixed is not in the view language; slots draw the value as stored (slic
 L6:5 <script> is not in the view language; a view runs and loads nothing
 L3:12 a ternary is not in the view language; a view does not branch on data (slice 6 draws it as COMPUTED)
 ```
+
+### Slice 1's level 1, as built
+
+What the level-1 check decides where this spec was silent, each the narrower reading (fail closed), built in slice 1's
+PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refusals.test.mjs`.
+
+- Slice 1's vocabulary is `Stack`, `Row`, `Text`, `List`, `Li`, `Link` and `Image`. A component of a later slice is
+  refused naming its slice; an HTML element of slice 2a is refused, naming the slice-1 component that draws the same
+  where there is one (`<a>`: write `<Link>`); an element excluded by rows a to d is refused with its row's reason in
+  every slice.
+- `Text`, `Li` and `Link` hold text and slots only, as the declaration file's `children?: Cells` says (ruling C).
+  `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack` and
+  `List`; in `Row` it comes with slice 3.
+- A `.map` whose callee has an optional link anywhere (`data.items?.map(...)`, `data?.items.map(...)`,
+  `data.items.map?.(...)`) is refused: under TSX it draws nothing when a key is missing, which is neither ABSENT nor a value. A `.map` body is one element, not a fragment.
+- A bidi control character (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) in LITERAL text, in a string
+  in braces or in an attribute string is refused, raw or as a character reference: it would reorder the drawn text
+  around it (row d).
+- A named character reference outside the list in `src/view/view-parse.ts` (`VIEW_ENTITIES`) is refused rather than
+  drawn as written, since TSX would decode it; `>` and `}` in JSX text are refused, as TSX refuses them.
+- Whitespace-only JSX text between blocks draws nothing; a number in braces, an attribute written twice, and an
+  element in braces (`{<Text>a</Text>}`) are refused.
+- A path the template reads two incompatible ways (`{data.a}` and `{data.a.b}`) is a level-1 error, so the `requires`
+  line never states a shape no value has.
+- The outline's form: `Name[...]` for an element, children joined by `; ` in a block and by `, ` in a text-bearing
+  component, `lit` for LITERAL text, `Link(<href>)` and `Image(<src>)` with the chain or `lit`, and `<El> per <chain>:
+  ...` for an iteration, with the item count after the chain once level 2 knows it.
 
 ### What the prior costs
 
@@ -1595,33 +1621,6 @@ frame whose evaluator is escaped can at most name a real span id, which shows a 
 
 Its own late slice, after artifacts exist: ARTIFACTS.md's phase 1 (its "Order", item 2), and this spec's slices 1 to 4.
 Clicking (slice 7) and the per-field verdict (slice 8) apply inside a nested view when they exist.
-
-### Slice 1's level 1, as built
-
-What the level-1 check decides where this spec was silent, each the narrower reading (fail closed), built in slice 1's
-PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refusals.test.mjs`.
-
-- Slice 1's vocabulary is `Stack`, `Row`, `Text`, `List`, `Li`, `Link` and `Image`. A component of a later slice is
-  refused naming its slice; an HTML element of slice 2a is refused, naming the slice-1 component that draws the same
-  where there is one (`<a>`: write `<Link>`); an element excluded by rows a to d is refused with its row's reason in
-  every slice.
-- `Text`, `Li` and `Link` hold text and slots only, as the declaration file's `children?: Cells` says (ruling C).
-  `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack` and
-  `List`; in `Row` it comes with slice 3.
-- A `.map` over an optional chain (`data.items?.map(...)`) is refused: under TSX it draws nothing when the key is
-  missing, which is neither ABSENT nor a value. A `.map` body is one element, not a fragment.
-- A bidi control character (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) in LITERAL text, in a string
-  in braces or in an attribute string is refused, raw or as a character reference: it would reorder the drawn text
-  around it (row d).
-- A named character reference outside the list in `src/view/view-parse.ts` (`VIEW_ENTITIES`) is refused rather than
-  drawn as written, since TSX would decode it; `>` and `}` in JSX text are refused, as TSX refuses them.
-- Whitespace-only JSX text between blocks draws nothing; a number in braces, an attribute written twice, and an
-  element in braces (`{<Text>a</Text>}`) are refused.
-- A path the template reads two incompatible ways (`{data.a}` and `{data.a.b}`) is a level-1 error, so the `requires`
-  line never states a shape no value has.
-- The outline's form: `Name[...]` for an element, children joined by `; ` in a block and by `, ` in a text-bearing
-  component, `lit` for LITERAL text, `Link(<href>)` and `Image(<src>)` with the chain or `lit`, and `<El> per <chain>:
-  ...` for an iteration, with the item count after the chain once level 2 knows it.
 
 ## Slices
 
