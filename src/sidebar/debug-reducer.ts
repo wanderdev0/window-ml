@@ -293,6 +293,9 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // run already ended), which used to flip the finished run back to "running" forever — the "task's done
         // but the sidebar still says running" bug. A real resumed turn always follows with a DONE that unseals.
         if (!s.ended || (!ev.pending && (ev.step || 0) > (s.endedStep ?? -1))) { s.status = "pending"; s.ended = false; }
+        // The stream as it was last WRITTEN, for the hold that keeps it on screen: its last piece and this step can be reduced
+        // before the page draws again, and the hold would otherwise keep the stream it last drew.
+        if (s.liveStream?.calls?.length) s.liveLast = s.liveStream;
         s.liveStream = undefined; s.liveTurn = undefined;   // a real step landed → the live preview + in-flight turn are superseded by it
         s.lastTs = ev.ts; rev.value++; return;
     }
@@ -390,6 +393,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     if (ev.kind === "agent-stream") {
         const s = sessionMap.get(key);
         if (!s) return;
+        s.liveLast = undefined;
         s.liveStream = { step: ev.step, localStep: ev.localStep, reasoning: ev.reasoning, content: ev.content, ...(ev.tokens != null ? { tokens: ev.tokens } : {}), ...(ev.reasoningTokens != null ? { reasoningTokens: ev.reasoningTokens } : {}), ...(ev.elided ? { elided: ev.elided } : {}), ...(ev.calls?.length ? { calls: ev.calls } : {}) };
         s.status = "pending"; s.ended = false; s.lastTs = ev.ts; rev.value++;
         return;

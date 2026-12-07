@@ -901,6 +901,10 @@ export async function runOnce(cfg = {}) {
         if (artDir && agentFilesAfter) await writeFile(path.join(artDir, "agent-files-after.json"), JSON.stringify(agentFilesAfter, null, 2));
 
         transcript.push({ kind: "result", task, finalUrl, steps: stepCount, runMs, error: error || null, result: result ?? null });
+        // A scripted run (the fake LLM) keeps what the box RECEIVED: every chat request's messages and tool names, in
+        // arrival order, so a check can assert on the requests themselves (the secrets exposure gate). A real backend's
+        // requests are not ours to see: its runs are read from the events.
+        if (artDir && fake) await writeFile(path.join(artDir, "llm-requests.json"), JSON.stringify(fake.calls().map((b) => ({ model: b.model, tools: (b.tools ?? []).map((t) => t?.function?.name ?? t?.name), messages: b.messages ?? [] })), null, 2));
         if (artDir) {
             await writeFile(path.join(artDir, "transcript.txt"),
                 transcript.map((t) => t.kind === "step" ? `STEP ${t.n} @ ${t.url}\n  ${t.tool ? `tool ${t.tool}(${JSON.stringify(t.args)})` : `thought: ${t.thought}`}${t.result ? `\n  → ${t.result}` : ""}`

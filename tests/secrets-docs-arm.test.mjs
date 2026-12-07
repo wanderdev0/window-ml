@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const arm = await import("../src/tools/secrets-docs-arm.ts");
@@ -70,7 +71,7 @@ test("the worker passes the run's own toolset, so a `pointer` run without agent_
 test("the build refuses an arm it does not know, before building anything", () => {
     const r = spawnSync(process.execPath, ["build.mjs", "--outdir", "dist-never", "--define", '__SECRETS_DOCS__="pointers"'], { cwd: ROOT, encoding: "utf8" });
     assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /__SECRETS_DOCS__ must be "none", "search" or "pointer", got "pointers"/);
+    assert.match(r.stderr, /__SECRETS_DOCS__ must be "none", "search", "pointer", "system" or "atmark", got "pointers"/);
     assert.ok(!fs.existsSync(path.join(ROOT, "dist-never")) && !fs.existsSync(path.join(ROOT, "dist-never.stage")));
 });
 
@@ -96,5 +97,89 @@ test("a `search` or `pointer` build names the section by its gloss in the defaul
         assert.ok(out.search.includes(out.body), "the search returns the whole section");
         assert.equal(out.pointed.withoutDocs, "\n[1 secret redacted (PLUG_PASSWORD)]", `${which} build: no agent_api_docs, no pointer`);
         assert.equal(out.pointed.withDocs.includes(arm.SECRETS_POINTER), which === "pointer", `${which} build: the pointer with agent_api_docs`);
+    }
+});
+
+// --- the `system` and `atmark` arms (the secrets-exposure sweep) ---
+
+const GOLDEN_PROMPTS = [
+    "61f5b9929f329f2caca14d1c4caf9c7dda52bb84d94d679cab053f80ebc83c78", "9d88f17f37dd5f4db8668b38290296d1b9a9af24f02dfd4e3531116102b3a56b",
+    "94f77b1a7904f9df3b35ac21193583dc6481436738479616f60b20243b9ce860", "17b5a5eed8b66d9de9d291cf37a260c8cae717dab42e8338da361e28c6f0c9bf",
+];
+const NAMES = ["exec", "python_exec", "agent_api_docs", "findByText", "fetch_url"];
+const FACTS = [
+    { names: NAMES }, { names: NAMES, vision: true, toolTokens: true, answer: true, pipe: true, current: true, shell: true, systemAppend: "Task-specific." },
+    { names: ["exec"], unattended: true, navigate: false }, { names: NAMES, system: "custom system" },
+];
+const sha = (t) => createHash("sha256").update(t).digest("hex");
+
+test("shipped build, define off: the system prompt is byte for byte what origin/main (100cd44f) composed, in four compositions", async () => {
+    // The hashes were computed on a checkout of main before the arms existed (the same facts, the same function).
+    const { composeSystemPrompt } = await import("../src/agent/run-assembly.ts");
+    assert.equal(arm.SECRETS_DOCS_ARM, "none");
+    assert.equal(arm.secretsSystemSection(), "");
+    assert.deepEqual(FACTS.map((f) => sha(composeSystemPrompt(f))), GOLDEN_PROMPTS);
+});
+
+test("shipped build, define off: a tool result and the person's turn end as they did, and the hidden-file refusal's wording is the reader's own", () => {
+    const refusal = "PermissionError: [Errno 2] EACCES: 'agent/app/.env' is hidden: '/files/agent/app/.env'";
+    const note = "\n[1 secret redacted (DB_PASSWORD)]";
+    assert.equal(arm.withSecretsAtMark(refusal, "", WITH_DOCS, "python_exec"), "");
+    assert.equal(arm.withSecretsAtMark("password: [REDACTED:DB_PASSWORD]", note, WITH_DOCS, "exec"), note);
+    assert.equal(arm.withSecretsAtTurn(note, WITH_DOCS), note);
+    const reader = fs.readFileSync(path.join(ROOT, "src/session/ranged-reader.ts"), "utf8");
+    assert.ok(reader.includes("`EACCES: '${p}' is hidden`"), "the refusal's text is built where it was, and nothing in the arms edits it");
+    for (const f of ["src/python/files-mount.ts", "src/python/table-answer.ts", "src/files-hide.ts", "src/session/ranged-reader.ts", "src/ml/ml-fs.ts"]) {
+        assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), "utf8"), /secrets-docs-arm|SECRETS_ATMARK/, `${f} is not touched by an arm: the line is added where the result crosses into the model`);
+    }
+});
+
+test("`system` appends the section's own bytes as its own section, to every composition; the other arms leave the prompt alone", () => {
+    assert.equal(arm.secretsSystemSection("system"), `\n\n${arm.secretsSection()}`);
+    for (const a of ["none", "search", "pointer", "atmark"]) assert.equal(arm.secretsSystemSection(a), "", a);
+    assert.equal(sha(arm.secretsSection()), "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc", "sweep 1's section, byte for byte");
+});
+
+test("`atmark`: the pointer line at a mark, a GitHub token, a count line or either hidden-file refusal, once, and nowhere else", () => {
+    const L = arm.SECRETS_ATMARK_LINE, a = "atmark";
+    assert.equal(L, '[what this means: agent_api_docs({search: "Secrets"})]');
+    const note = "\n[1 secret redacted (DB_PASSWORD)]";
+    assert.equal(arm.withSecretsAtMark("x", note, WITH_DOCS, "exec", a), `${note}\n${L}`, "after the count line");
+    assert.equal(arm.withSecretsAtMark("x: [REDACTED:A]", "", WITH_DOCS, "exec", a), `\n${L}`);
+    assert.equal(arm.withSecretsAtMark("t [a GitHub token]", "", WITH_DOCS, "exec", a), `\n${L}`);
+    assert.equal(arm.withSecretsAtMark("EACCES: 'agent/app/.env' is hidden: '/files/agent/app/.env'", "", WITH_DOCS, "python_exec", a), `\n${L}`, "python's refusal");
+    assert.equal(arm.withSecretsAtMark("Error: EACCES: permission denied, open '/files/agent/app/.env'", "", WITH_DOCS, "exec", a), `\n${L}`, "ml.fs's wording of the same refusal");
+    assert.equal(arm.withSecretsAtMark("a plain result", "", WITH_DOCS, "exec", a), "", "no mark, no line");
+    assert.equal(arm.withSecretsAtMark("EACCES: permission denied, open '/etc/passwd'", "", WITH_DOCS, "exec", a), "", "not under /files");
+    assert.equal(arm.withSecretsAtMark(arm.secretsSection(), "", WITH_DOCS, "agent_api_docs", a), "", "the section's own text names every mark and is never pointed at");
+    assert.equal(arm.withSecretsAtMark("x", note, WITHOUT_DOCS, "exec", a), note, "no agent_api_docs in the toolset, nothing to name");
+    assert.equal(arm.withSecretsAtTurn(note, WITH_DOCS, a), `${note}\n${L}`);
+    assert.equal(arm.withSecretsAtTurn("", WITH_DOCS, a), "", "a turn nothing was cut from");
+    assert.equal(arm.withSecretsAtTurn(note, WITHOUT_DOCS, a), note);
+    for (const other of ["none", "search", "pointer", "system"]) assert.equal(arm.withSecretsAtMark("EACCES: 'x' is hidden", note, WITH_DOCS, "exec", other), note, other);
+});
+
+test("`atmark` and `system` builds: the system prompt, the docs and the pointer as each arm says (a build per arm)", () => {
+    const script = `
+        globalThis.__SECRETS_DOCS__ = process.env.ARM;
+        const { apiDocsTool } = await import(${JSON.stringify(path.join(ROOT, "src/tools/api-docs-tool.ts"))});
+        const { composeSystemPrompt } = await import(${JSON.stringify(path.join(ROOT, "src/agent/run-assembly.ts"))});
+        const a = await import(${JSON.stringify(path.join(ROOT, "src/tools/secrets-docs-arm.ts"))});
+        const t = apiDocsTool((d) => d, { invocation: async () => null, config: async () => null });
+        console.log(JSON.stringify({ arm: a.SECRETS_DOCS_ARM, search: await t.run({ search: "Secrets" }), prompt: composeSystemPrompt({ names: ["exec", "agent_api_docs"] }), body: a.secretsSection() }));`;
+    const base = JSON.parse(spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { cwd: ROOT, encoding: "utf8", env: { ...process.env, ARM: "none" } }).stdout.trim().split("\n").at(-1));
+    for (const which of ["system", "atmark"]) {
+        const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { cwd: ROOT, encoding: "utf8", env: { ...process.env, ARM: which } });
+        assert.equal(r.status, 0, r.stderr);
+        const out = JSON.parse(r.stdout.trim().split("\n").at(-1));
+        assert.equal(out.arm, which);
+        if (which === "system") {
+            assert.equal(out.prompt, `${base.prompt}\n\n${out.body}`, "the only difference from none is the section at the end of the system prompt");
+            assert.ok(!out.search.includes(out.body), "agent_api_docs is as in none");
+            assert.equal(out.search, base.search);
+        } else {
+            assert.equal(out.prompt, base.prompt, "atmark leaves the system prompt alone");
+            assert.ok(out.search.includes(out.body), "the pointer's call returns the section");
+        }
     }
 });
