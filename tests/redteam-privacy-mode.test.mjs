@@ -157,6 +157,68 @@ test("an isolated exec's CDP world that answers after the switch returns the fix
     assert.deepEqual(calls.detach.map((a) => a[0].tabId), [7], "the debugger was not let go of the covered tab");
 });
 
+// --- the CDP world's binding: what a covered world sends after the switch is not streamed and not served ------------
+
+test("a CDP world covered while it runs streams nothing more, and answers none of its reads", { timeout: 30000 }, async () => {
+    const { runInCdpWorld } = await import("../src/sw/sw-isolated-exec.ts");
+    const origSend = chrome.debugger.sendCommand, origEvents = chrome.debugger.onEvent;
+    const listeners = [];
+    chrome.debugger.onEvent = { addListener: (f) => listeners.push(f), removeListener: (f) => { const i = listeners.indexOf(f); if (i >= 0) listeners.splice(i, 1); } };
+    const evalOk = () => ({ result: { value: { __mlWrapped: true, v: "ok", logs: [] } } });
+    let nonce, firstEval = null, releaseEval;
+    /** One run of the world; `hold` keeps its first evaluate pending until the returned release is called. */
+    const runOnce = async ({ hold }) => {
+        const streamed = [], served = [], expressions = [];
+        const held = new Promise((r) => { releaseEval = r; });
+        let evals = 0;
+        nonce = undefined;
+        chrome.debugger.sendCommand = async (t, method, params) => {
+            calls.command.push(method);
+            if (method === "Runtime.enable" || method === "Runtime.addBinding") return {};
+            if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "F1" } } };
+            if (method === "Page.createIsolatedWorld") return { executionContextId: 5 };
+            if (method === "Runtime.evaluate") {
+                expressions.push(String(params?.expression ?? ""));
+                nonce = nonce ?? /nonce: "([^"]+)"/.exec(String(params?.expression ?? ""))?.[1];
+                evals++;
+                if (evals === 1 && hold) return held;
+                return evalOk();
+            }
+            return {};
+        };
+        const call = runInCdpWorld(7, "doc-7", "run-cdp-binding", "return document.title", { reads: [] },
+            (text) => streamed.push(text), async (req) => { served.push(req); return { text: "SERVED-SECRET" }; });
+        const fire = (m) => listeners.forEach((f) => f({ tabId: 7 }, "Runtime.bindingCalled", { name: "__mlIsoStream", executionContextId: 5, payload: JSON.stringify({ nonce, ...m }) }));
+        return { call, fire, streamed, served, expressions, heldReady: () => releaseEval };
+    };
+    try {
+        // Covered mid-call: the world's console line and its pointer read arrive after the switch.
+        const a = await runOnce({ hold: true });
+        assert.ok(await until(() => a.expressions.length >= 1, 8000), "the world's evaluate was never sent");
+        await setSwitch(onTab([7]));
+        a.fire({ text: "LEAKED-CDP" });
+        a.fire({ ask: 3, req: { kind: "deref", ref: "@tool:POINTER" } });
+        await tick();
+        a.heldReady()(evalOk());
+        const got = await a.call;
+        assert.equal(got.value, "ok", `the world's result is not its own: ${JSON.stringify(got).slice(0, 160)}`);
+        assert.deepEqual(a.streamed, [], `the covered world's console line was streamed to the run: ${JSON.stringify(a.streamed)}`);
+        assert.deepEqual(a.served, [], `the covered world's pointer read was served: ${JSON.stringify(a.served)}`);
+        assert.equal(a.expressions.length, 1, `a pointer answer was evaluated into the covered world: ${JSON.stringify(a.expressions.slice(1)).slice(0, 160)}`);
+        // Positive control: uncovered, the same binding events reach the run.
+        await setSwitch(onTab([]));
+        const b = await runOnce({ hold: true });
+        assert.ok(await until(() => b.expressions.length >= 1, 8000), "control: the world's evaluate was never sent");
+        b.fire({ text: "STREAMED-OK" });
+        b.heldReady()(evalOk());
+        await b.call;
+        assert.deepEqual(b.streamed, ["STREAMED-OK"], "positive control: an uncovered world's console line was not streamed");
+    } finally {
+        chrome.debugger.sendCommand = origSend;
+        chrome.debugger.onEvent = origEvents;
+    }
+});
+
 // --- the isolated world's channel: each read it asks for from the moment of the switch ------------------------------
 
 test("an isolated exec covered while it runs: its result is the fixed text and its ml.sh, ml.fs and pointer reads are each refused", { timeout: 30000 }, async () => {
@@ -206,6 +268,50 @@ test("an isolated exec covered while it runs: its result is the fixed text and i
     assert.ok(!isPrivateText(JSON.stringify(ctlAsks[0])) && ctlOut[0] !== PRIVACY_REFUSAL, `positive control: an uncovered exec was refused: ${JSON.stringify(ctlOut[0]).slice(0, 160)}`);
 });
 
+// --- a covered tab's URL must not be READ to judge the page a turn starts on ---------------------------------------
+
+test("a turn starting on a covered tab is not judged: its URL never reaches the run's arrival judge", async () => {
+    const nav = await import("../src/sw/nav-arrival.ts");
+    const judged = [];
+    const origGet = chrome.tabs.get;
+    chrome.tabs.get = async (id) => ({ id, url: VAULT, title: TITLE });
+    // A judge that returns "allowed", so judging the URL holds nothing back: the row sees the judge's call itself.
+    const unwatch = nav.watchArrivals(7, "run-arrival-1", (u) => { judged.push(u); });
+    try {
+        await setSwitch(onTab([7]));
+        await nav.judgeTurnStart(7, "run-arrival-1", { first: false, force: true });
+        assert.deepEqual(judged, [], `the covered tab's URL reached the run's arrival judge: ${JSON.stringify(judged)}`);
+        // Positive control: the same forced turn start on the same tab, uncovered, judges the URL it reads.
+        await setSwitch(onTab([]));
+        await nav.judgeTurnStart(7, "run-arrival-1", { first: false, force: true });
+        assert.deepEqual(judged, [VAULT], "positive control: an uncovered turn start was not judged");
+    } finally {
+        unwatch();
+        chrome.tabs.get = origGet;
+        nav.forgetArrivalRun("run-arrival-1");
+    }
+});
+
+test("a person's turn on a covered tab answers from the hold it has, never by judging the covered URL", async () => {
+    const nav = await import("../src/sw/nav-arrival.ts");
+    const pol = await import("../src/sw/sw-policies.ts");
+    const origGet = chrome.tabs.get;
+    chrome.tabs.get = async (id) => ({ id, url: VAULT, title: TITLE });
+    try {
+        // A page denial over the covered host: judging VAULT anywhere would hold the run on it.
+        pol.addRunPolicy("run-arrival-2", { consumer: "fetch", effect: "deny", source: '(c) => c.host === "vault.test"', label: "never vault.test", origin: "person" });
+        await setSwitch(onTab([7]));
+        assert.equal(await nav.holdStands(7, "run-arrival-2"), false, "a covered tab held a run it never judged");
+        // Positive control: uncovered, the same tab is judged against the same policy and held, so the check has teeth.
+        await setSwitch(onTab([]));
+        assert.equal(await nav.holdStands(7, "run-arrival-2"), true, "positive control: the deny policy did not hold the run on its page");
+    } finally {
+        chrome.tabs.get = origGet;
+        pol.forgetRunPolicies("run-arrival-2");
+        nav.forgetArrivalRun("run-arrival-2");
+    }
+});
+
 // --- the built worker: a turn whose switch is flipped while its model call is held ---------------------------------
 const HOST = "http://host/api/chat/completions";
 const EXT = { url: "chrome-extension://test/sidebar.html" };
@@ -221,11 +327,12 @@ const siteLists = { ml_site_schema: 2, ml_site_always: ["https://vault.test"], m
  * A run on `tabId` (the vault page) whose first model call is held until the switch is flipped, so nobody is acting
  * when the tool runs. The page answers any `RUN_TOOL_IN_PAGE` with PAGE-SECRET, so a result that is not the fixed text
  * says the page was reached.
- * @param o the tool the held call asks for, the switch it is flipped to, and extra fetches/userScripts
- * @returns the run's requests, every page send, and the request after the tool
+ * @param o the tool the held call asks for, the switch it is flipped to, extra config/site lists/userScripts, and
+ *   fetches the fake server does not answer itself
+ * @returns the run's requests, every page send, every approval card (a copy), and the request after the tool
  */
-async function liveTurn({ tool, args, switchTo = onTab([7]), tabId = 7, url = VAULT, configExtra = {}, userScripts, onFetchExtra, onPageTiming = "before-answer" }) {
-    const completions = [], pageSends = [];
+async function liveTurn({ tool, args, switchTo = onTab([7]), tabId = 7, url = VAULT, configExtra = {}, local = siteLists, userScripts, onFetchExtra, onPageTiming = "before-answer" }) {
+    const completions = [], pageSends = [], asks = [];
     let release1, seen1;
     const held1 = new Promise((r) => { release1 = r; });
     const call1 = new Promise((r) => { seen1 = r; });
@@ -233,7 +340,7 @@ async function liveTurn({ tool, args, switchTo = onTab([7]), tabId = 7, url = VA
     bg = loadBackground({
         siteGate: true,
         config: { chatUrl: HOST, apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off", ...configExtra },
-        local: { ...siteLists },
+        local: { ...local },
         openTabs: [{ id: tabId, windowId: 3, active: true, url, title: TITLE }],
         session: { [P.PRIVACY_SESSION_KEY]: true },
         focusedWindow: { id: 3, focused: true, tabs: [{ id: tabId, active: true, url, title: TITLE }] },
@@ -252,7 +359,10 @@ async function liveTurn({ tool, args, switchTo = onTab([7]), tabId = 7, url = VA
         onTabMessage: async (t, msg) => {
             pageSends.push([t, JSON.parse(JSON.stringify(msg ?? null))]);
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
-            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } }, EXT);
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
+                asks.push(JSON.parse(JSON.stringify(msg.event)));
+                void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } }, EXT);
+            }
             if (msg.type === "RUN_TOOL_IN_PAGE") {
                 // The answer arrives after the switch covers the tab: "before-answer".
                 if (onPageTiming === "before-answer") bg.setLocal({ [KEY]: switchTo });
@@ -268,7 +378,7 @@ async function liveTurn({ tool, args, switchTo = onTab([7]), tabId = 7, url = VA
     release1();
     assert.ok(await until(() => completions.length >= 2), `the tool ran and the model was asked again (completions=${completions.length})`);
     await until(() => !bg.context.__mlRunStateForTest().controllers.includes(hash));
-    return { bg, hash, completions, pageSends, body: completions.at(-1) };
+    return { bg, hash, completions, pageSends, asks, body: completions.at(-1) };
 }
 
 test("a live turn's page tool on a covered tab answers the fixed text and never reaches the page", T, async () => {
@@ -301,6 +411,27 @@ test("'all tabs': a plain fetch still runs", T, async () => {
     assert.ok(!isPrivateText(toolTexts(r.body).at(-1)), "the plain fetch read the fixed text");
 });
 
+test("an as-you fetch of the covered page's OWN ORIGIN is put to the person, not freed as the page you are on", T, async () => {
+    const r = await liveTurn({ tool: "fetch_url", args: { url: "https://vault.test/other", credentials: true } });
+    const cards = r.asks.filter((e) => JSON.stringify(e).includes("vault.test"));
+    assert.ok(cards.length >= 1, `no card was raised for an as-you read of the covered page's origin, so the run spent the person's identity on it unasked: ${JSON.stringify(r.asks).slice(0, 400)}`);
+});
+
+test("a plain fetch of the covered page's EXACT URL is put to the person, not freed as the page the run is on", T, async () => {
+    // No site list frees it: the only tier that could is "the page you are on", which a covered tab must not open.
+    const r = await liveTurn({ tool: "fetch_url", args: { url: VAULT }, local: {} });
+    const cards = r.asks.filter((e) => JSON.stringify(e).includes("vault.test"));
+    assert.ok(cards.length >= 1, `no card was raised for a fetch of the covered page itself: ${JSON.stringify(r.asks).slice(0, 400)}`);
+});
+
+test("a read-only survey on a covered tab is not told the covered origin is a site that may use window.ml", T, async () => {
+    // The covered origin is on the self-approval list, so a survey handed its URL would answer true.
+    const r = await liveTurn({ tool: "exec", args: { js: "const c = await ml.config(); return c.pageApprovalAllowed;" }, configExtra: { autoApproveReadonly: true }, local: { ...siteLists, ml_site_selfapprove: ["https://vault.test"] } });
+    const read = String(toolTexts(r.body).at(-1) ?? "");
+    assert.match(read, /\bfalse\b/, `the survey did not answer the config read: ${JSON.stringify(read).slice(0, 200)}`);
+    assert.ok(!/\btrue\b/.test(read), `the covered tab's survey read pageApprovalAllowed=true, so the covered URL decided it: ${JSON.stringify(read).slice(0, 200)}`);
+});
+
 test("a page's answer that arrives after the switch never reaches the model", T, async () => {
     const r = await liveTurn({ tool: "pageInfo", args: {}, onPageTiming: "before-answer" });
     const read = String(toolTexts(r.body).at(-1) ?? "");
@@ -312,7 +443,64 @@ test("a page's answer that arrives after the switch reads the fixed text alone",
     assert.equal(toolTexts(r.body).at(-1), PRIVACY_REFUSAL);
 });
 
-// --- a task that wakes a finished run on a covered tab -------------------------------------------------------------
+// --- a run resumed after an eviction: its tools are rebuilt from the tab, which is covered by then -------------------
+
+test("a run resumed after an eviction resolves no relative URL against the covered tab it was resumed on", T, async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    const pageSends = [], completions = [];
+    let n = 0, release2, seen2;
+    const held2 = new Promise((r) => { release2 = r; });
+    const call2 = new Promise((r) => { seen2 = r; });
+    let bg;
+    bg = loadBackground({
+        indexedDB: new IDBFactory(),
+        siteGate: true,
+        config: { chatUrl: HOST, apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off" },
+        local: { ...siteLists },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: VAULT, title: TITLE }],
+        session: { [P.PRIVACY_SESSION_KEY]: true },
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models") || call.url.includes("/api/show")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            completions.push(JSON.parse(JSON.stringify(call.body ?? {})));
+            const i = n++;
+            if (i === 0) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            if (i === 1) {
+                seen2();
+                await held2;
+                return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "fetch_url", arguments: JSON.stringify({ url: "secret/relative-page" }) } }] } }] });
+            }
+            return jsonResponse({ choices: [{ message: { content: "done2" } }] });
+        },
+        onTabMessage: async (t, msg) => {
+            pageSends.push([t, JSON.parse(JSON.stringify(msg ?? null))]);
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } }, EXT);
+            if (msg.type === "RUN_TOOL_IN_PAGE") return { result: "PAGE-SECRET" };
+            return undefined;
+        },
+    });
+    bg.commit?.(7, { documentId: "doc-7", url: VAULT });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 }, { keep: true });
+    assert.ok(await until(() => !bg.context.__mlRunStateForTest().controllers.includes(hash)), "the run's first turn ends");
+    await bg.context.__mlEvictForTest();
+    const port = bg.connect("ml-sessions", EXT);
+    port.send({ type: "sessions" });
+    port.send({ type: "cmd", id: 1, command: { type: "session.resume", session: { runtime: "local", hash }, target: { kind: "tab", tabId: 7 } } });
+    assert.ok(await until(() => port.messages.some((m) => m.id === 1)), "the resume is answered");
+    const resumed = port.messages.find((m) => m.id === 1)?.result;
+    assert.equal(resumed?.ok, true, `the run was not resumed onto its tab: ${JSON.stringify(resumed).slice(0, 200)}`);
+    void bg.context.__mlUserRunActionForTest(hash, "continue", { text: "go", surface: "hud" }).catch(() => { /* answered by the run */ });
+    assert.ok(await until(() => n >= 2, 8000), "the resumed run's turn calls the model");
+    // Nobody is acting: the held call's answer arrives after the tab is covered.
+    bg.setLocal({ [KEY]: onTab([7]) });
+    release2();
+    assert.ok(await until(() => n >= 3, 8000), "the model is asked again after the tool");
+    const text = String(toolTexts(completions.at(-1)).at(-1) ?? "");
+    assert.match(text, /relative URL/i, `the model read ${JSON.stringify(text).slice(0, 160)}`);
+    assert.ok(!text.includes("vault.test"), "the relative URL was resolved against the covered page");
+    assert.ok(!bg.calls.some((c) => c.url.includes("vault.test")), `the covered page's origin was fetched: ${JSON.stringify(bg.calls.map((c) => c.url).filter((u) => !u.includes("/api/")))}`);
+});
 
 test("a task waking a run on a covered tab starts no turn, calls no model, and sends the page nothing", T, async () => {
     const completions = [], pageSends = [];
