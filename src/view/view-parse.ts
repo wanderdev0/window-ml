@@ -24,7 +24,7 @@ const LINE_BREAK = /[\n\r\u2028\u2029]/;
 
 /** The named character references JSX text and attribute strings may use, by name; any other `&name;` is refused. */
 export const VIEW_ENTITIES: Readonly<Record<string, number>> = Object.freeze({
-    amp: 38, lt: 60, gt: 62, quot: 34, nbsp: 160, copy: 169, reg: 174, trade: 8482, hellip: 8230, mdash: 8212,
+    amp: 38, lt: 60, gt: 62, quot: 34, apos: 39, nbsp: 160, copy: 169, reg: 174, trade: 8482, hellip: 8230, mdash: 8212,
     ndash: 8211, lsquo: 8216, rsquo: 8217, ldquo: 8220, rdquo: 8221, laquo: 171, raquo: 187, middot: 183, bull: 8226,
     deg: 176, plusmn: 177, times: 215, divide: 247, euro: 8364, pound: 163, yen: 165, cent: 162, sect: 167, para: 182,
     frac12: 189, frac14: 188, frac34: 190, sup2: 178, sup3: 179, micro: 181, larr: 8592, rarr: 8594, uarr: 8593,
@@ -48,16 +48,23 @@ export const VIEW_PARSED_ASSIGN_OPS: readonly string[] = Object.freeze([...ASSIG
 export const VIEW_STATEMENT_WORDS: ReadonlySet<string> = new Set(["import", "export", "const", "let", "var", "function", "class", "if", "for", "while", "do",
     "return", "switch", "try", "throw", "type", "interface", "enum", "declare", "namespace"]);
 
-/** Decode the character references of JSX text or an attribute string, as TSX does; an unknown named one is refused. */
-export function decodeEntities(raw: string, at: (offset: number) => never): string {
-    return raw.replace(/&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/g, (m, body: string, off: number) => {
+/** Decode the character references of JSX text or an attribute string, as TSX does. A named one outside
+ *  `VIEW_ENTITIES` (`&constructor;` included: the list's own keys only) and a numeric one naming a lone surrogate
+ *  (U+D800 to U+DFFF) or past U+10FFFF are refused, the second because a view draws well-formed text. A name is `\w+`, as TypeScript
+ *  reads one (`&a_b;` is a reference, so it is refused). */
+export function decodeEntities(raw: string, at: (offset: number, why: string) => never): string {
+    return raw.replace(/&(#[0-9]+|#[xX][0-9a-fA-F]+|\w+);/g, (_m, body: string, off: number) => {
         if (body[0] === "#") {
-            const cp = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-            return cp <= 0x10FFFF ? String.fromCodePoint(cp) : m;
+            // TSX decodes `&#x41;` but leaves `&#X41;` as written; refused rather than drawn either way
+            if (body[1] === "X") at(off, "an unknown character reference; write the character itself");
+            const cp = body[1] === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+            if (cp >= 0xD800 && cp <= 0xDFFF) at(off, "a character reference to a lone surrogate is not in the view language; a view draws well-formed text");
+            // tsc draws U+FFFD for one past U+10FFFF, or leaves a longer one as written: refused rather than either
+            if (cp > 0x10FFFF) at(off, "a character reference past U+10FFFF is not in the view language; write the character itself");
+            return String.fromCodePoint(cp);
         }
-        const cp = VIEW_ENTITIES[body];
-        if (cp === undefined) at(off);
-        return String.fromCodePoint(cp);
+        if (!Object.hasOwn(VIEW_ENTITIES, body)) at(off, "an unknown character reference; write the character itself");
+        return String.fromCodePoint(VIEW_ENTITIES[body]);
     });
 }
 
@@ -241,6 +248,14 @@ class Parser {
 
     // --- types (TypeScript), skipped and recorded ---
 
+    /** A type annotation as a `Type` node holding its text, which the check holds to `typeRefusal`'s closed form. */
+    typeNode(stops: string, arrow = false): PNode {
+        this.ws();
+        const from = this.i;
+        this.skipType(stops, arrow);
+        return this.node("Type", from, { text: this.src.slice(from, this.i).trimEnd() });
+    }
+
     /** Skip a type annotation up to one of `stops` at depth 0 (or `=>` when `arrow`), balancing brackets. */
     skipType(stops: string, arrow = false): void {
         let depth = 0;
@@ -250,6 +265,8 @@ class Parser {
             const c = this.peek();
             if (depth === 0 && arrow && this.at("=>")) return;
             if (depth === 0 && stops.includes(c)) return;
+            // `x as A as B`: a second `as` or a `satisfies` ends the type, as TypeScript reads it
+            if (depth === 0 && !arrow && (this.word("as") || this.word("satisfies")) && /\s/.test(this.src[this.i - 1] ?? "")) return;
             if (c === "=" && this.peek(1) === ">") { this.i += 2; continue; }
             if ("([{<".includes(c)) depth++;
             else if (")]}>".includes(c)) { if (depth === 0) return; depth--; }
@@ -305,7 +322,7 @@ class Parser {
         if (this.isIdentStart()) {
             const save = this.i;
             const id = this.ident();
-            if (this.take("=>")) return this.arrowBody(start, [id], isAsync, false);
+            if (this.take("=>")) return this.arrowBody(start, [id], isAsync, null, false);
             this.i = isAsync ? start : save;
             return null;
         }
@@ -315,23 +332,23 @@ class Parser {
         const save = this.i;
         this.i = close + 1;
         this.ws();
-        let returnType = false;
-        if (this.peek() === ":") { this.i++; this.skipType("", true); returnType = true; this.ws(); }
+        let rtype: PNode | null = null;
+        if (this.peek() === ":") { this.i++; rtype = this.typeNode("", true); this.ws(); }
         if (!this.at("=>")) { this.i = isAsync ? start : save; return null; }
         const afterArrow = this.i + 2;
         this.i = save + 1;
         const params: PNode[] = [];
-        let typed = returnType;
+        let optParam = false;
         while (!this.take(")")) {
             const p = this.pattern();
-            if (this.take("?")) typed = true;
-            if (this.take(":")) { this.skipType(",)"); typed = true; }
+            if (this.take("?")) optParam = true;
+            if (this.take(":")) p.ptype = this.typeNode(",)");
             if (this.take("=")) p.dflt = this.assign();
             params.push(p);
             if (!this.take(",")) { this.expect(")"); break; }
         }
         this.i = afterArrow;
-        return this.arrowBody(start, params, isAsync, typed);
+        return this.arrowBody(start, params, isAsync, rtype, optParam);
     }
 
     /** The offset of the `)` matching the `(` at `open`, skipping strings, templates and comments; -1 if none. */
@@ -351,15 +368,15 @@ class Parser {
         return -1;
     }
 
-    arrowBody(start: number, params: PNode[], isAsync: boolean, typed: boolean): PNode {
+    arrowBody(start: number, params: PNode[], isAsync: boolean, rtype: PNode | null, optParam: boolean): PNode {
         this.ws();
         if (this.peek() === "{") {
             const close = this.matchBrace(this.i);
             const bodyAt = this.i;
             this.i = close < 0 ? this.src.length : close + 1;
-            return this.node("Arrow", start, { params, isAsync, typed, block: true, body: this.node("Block", bodyAt) });
+            return this.node("Arrow", start, { params, isAsync, rtype, optParam, block: true, body: this.node("Block", bodyAt) });
         }
-        return this.node("Arrow", start, { params, isAsync, typed, block: false, body: this.assign() });
+        return this.node("Arrow", start, { params, isAsync, rtype, optParam, block: false, body: this.assign() });
     }
 
     /** The offset of the `}` matching the `{` at `open`; -1 if none. A block body is not parsed, only skipped. */
@@ -421,8 +438,8 @@ class Parser {
             if (this.word("as") || this.word("satisfies")) {
                 const kw = this.word("as") ? "as" : "satisfies";
                 this.i += kw.length;
-                this.skipType(",;)]}:?", false);
-                left = this.node("TSAs", start, { expr: left, kw });
+                const ty = this.typeNode(",;)]}:?", false);
+                left = this.node("TSAs", start, { expr: left, kw, ty });
                 continue;
             }
             // Longest operator first, so `===` wins over `==` and `<=` over `<`; one that is the head of a compound
@@ -638,7 +655,7 @@ class Parser {
             if (end < 0) this.stop(vs, "an unclosed attribute string");
             const raw = this.src.slice(this.i + 1, end);
             this.i = end + 1;
-            const value = decodeEntities(raw, off => this.stop(vs + 1 + off, "an unknown character reference; write the character itself"));
+            const value = decodeEntities(raw, (off, why) => this.stop(vs + 1 + off, why));
             return this.node("JSXAttr", start, { name, value: this.node("JSXStr", vs, { value }) });
         }
         if (q === "{") return this.node("JSXAttr", start, { name, value: this.jsxContainer() });
@@ -682,7 +699,7 @@ class Parser {
                 this.i++;
             }
             const raw = this.src.slice(s, this.i);
-            const value = cleanJsxText(raw, (part, base) => decodeEntities(part, off => this.stop(s + base + off, "an unknown character reference; write the character itself")));
+            const value = cleanJsxText(raw, (part, base) => decodeEntities(part, (off, why) => this.stop(s + base + off, why)));
             out.push(this.node("JSXText", s, { raw, value }));
         }
     }

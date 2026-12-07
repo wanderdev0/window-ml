@@ -189,6 +189,14 @@ test("depth cap: a .map body is one level below its Stack, and a fragment counts
     assert.match(checkTemplate(viaFrag).errors[0]?.text ?? "", /deeper than/);
 });
 
+test("depth cap: a fragment at the last level compiles; one level deeper is one depth-cap", () => {
+    const frag = (stacks) => `({ data }) => ${"<Stack>".repeat(stacks)}<Text><>a</></Text>${"</Stack>".repeat(stacks)}`;
+    assert.deepEqual(checkTemplate(frag(VIEW_MAX_DEPTH - 2)).errors, [], "the fragment at the cap");
+    const r = checkTemplate(frag(VIEW_MAX_DEPTH - 1));
+    assert.equal(r.errors.length, 1, "the fragment one past the cap");
+    assert.equal(r.errors[0].construct, "depth-cap");
+});
+
 test("depth: nesting deep enough to exhaust the parser's stack is one error, never a crash", () => {
     const r = checkTemplate(`({ data }) => ${"<Stack>".repeat(3000)}${"</Stack>".repeat(3000)}`);
     assert.ok(r.errors.length >= 1);

@@ -57,15 +57,16 @@ const BY_NODE_TYPE = {
     PatProp: ["({ data: d }) => <Text>a</Text>", "parameter"],
     ObjPat: [`({ data }) => <List>{data.x.map(({ a }) => <Li>{a}</Li>)}</List>`, "map-callback"],
     ArrPat: ["([data]) => <Text>a</Text>", "parameter"],
-    TSAs: [slot("{data.a as string}"), "type-annotation"],
+    TSAs: [slot("{data.a as typeof x}"), "type:typeof"],
+    Type: ["({ data }: keyof X) => <Text>a</Text>", "type:keyof"],
     Binary: [slot("{data.a + 1}"), "arithmetic"],
     Unary: [slot("{-data.a}"), "operator:-"],
     Member: [slot("{data[data.k]}"), "computed-member"],
     Call: [slot("{data.a.toFixed(2)}"), "toFixed"],
     TaggedTpl: [slot("{data.f`x`}"), "tagged-template"],
-    TSNonNull: [slot("{data.a!}"), "non-null"],
+    TSNonNull: [slot("{(data.a + 1)!}"), "arithmetic"],
     Spread: [slot("{[...data.items]}"), "array-literal"],
-    Paren: [slot(`{("text")}`), "string-literal"],
+    Paren: [slot("{(data.a, data.b)}"), "comma"],
     Hole: [slot("{[, data.a]}"), "array-literal"],
     Array: [slot("{[data.a, data.b]}"), "array-literal"],
     New: [slot("{new Date()}"), "clock"],
@@ -206,9 +207,7 @@ test("the clock and randomness: a view draws the same on every machine and every
 
 test("the root: anything but `({ data }) => <element>` is refused, each form named", () => {
     refused("function View({ data }) { return <Text>a</Text> }", "statement:function");
-    refused("({ data }: Props) => <Text>a</Text>", "type-annotation");
-    refused("({ data }): JSX.Element => <Text>a</Text>", "type-annotation");
-    refused("({ data }?) => <Text>a</Text>", "type-annotation");
+    refused("({ data }?) => <Text>a</Text>", "parameter");
     refused("async ({ data }) => <Text>a</Text>", "async");
     refused("({ data }) => { return <Text>a</Text> }", "block-body");
     refused("(data) => <Text>a</Text>", "parameter");
@@ -251,6 +250,196 @@ test("the index parameter is used only in key", () => {
     accepted("({ data }) => <List>{data.a.map((it, i) => <Li key={i}>{it}</Li>)}</List>");
 });
 
+// --- erased syntax: parentheses, `as`, `satisfies`, type annotations and `!` (Shane's decision, 2026-12-07) ---
+
+/** Each erased form, and the bare template it must check exactly as: the same tree, the same requires, the same draws. */
+const ERASED_ROWS = [
+    ["({ data }) => <Text>{(data).name}</Text>", "({ data }) => <Text>{data.name}</Text>"],
+    ["({ data }) => <Text>{((data)).name}</Text>", "({ data }) => <Text>{data.name}</Text>"],
+    ["({ data }) => <Text>{(data)[0]}</Text>", "({ data }) => <Text>{data[0]}</Text>"],
+    ["({ data }) => <Text>{(data.a).b.c}</Text>", "({ data }) => <Text>{data.a.b.c}</Text>"],
+    ["({ data }) => <Text>{(data.name)}</Text>", "({ data }) => <Text>{data.name}</Text>"],
+    ["({ data }) => <Text>{((data.name))}</Text>", "({ data }) => <Text>{data.name}</Text>"],
+    ["({ data }) => <List>{(data.items).map(i => <Li>{i.name}</Li>)}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
+    ["({ data }) => <List>{(data.items.map(i => <Li>{i.name}</Li>))}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
+    ["({ data }) => <List>{data.items.map(i => (<Li>{(i).name}</Li>))}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
+    ["({ data }) => <Stack><Link href={(data).url}>x</Link></Stack>", "({ data }) => <Stack><Link href={data.url}>x</Link></Stack>"],
+    ["({ data }) => <Stack><Link href={(data.url)}>x</Link></Stack>", "({ data }) => <Stack><Link href={data.url}>x</Link></Stack>"],
+    ["({ data }) => <Image src={(data).img} />", "({ data }) => <Image src={data.img} />"],
+    ["({ data }) => <Image src={(data.img as string)} />", "({ data }) => <Image src={data.img} />"],
+    ["({ data }) => <List>{((data).items as Item[]).map(i => <Li>{i.name}</Li>)}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
+    ["({ data }) => <Text>{(data as any as Foo).x}</Text>", "({ data }) => <Text>{data.x}</Text>"],
+    ["({ data }) => <Text>{(data.x satisfies string)}</Text>", "({ data }) => <Text>{data.x}</Text>"],
+    ["({ data }) => <Text>{data.x as string | undefined}</Text>", "({ data }) => <Text>{data.x}</Text>"],
+    ["({ data }) => <Text>{(data.x as Api.Hotel<string, number[]>).y}</Text>", "({ data }) => <Text>{data.x.y}</Text>"],
+    ["({ data }) => <Text>{data.x!}</Text>", "({ data }) => <Text>{data.x}</Text>"],
+    ["({ data }) => <Text>{data.x!.y}</Text>", "({ data }) => <Text>{data.x.y}</Text>"],
+    ["({ data }) => <Text>{data.x?.y!}</Text>", "({ data }) => <Text>{data.x?.y}</Text>"],
+    ["({ data }) => <List>{data.items!.map(i => <Li>{i!.name}</Li>)}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
+    ["({ data }) => <List>{data.items.map!(i => <Li>{i.name}</Li>)}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
+    ["({ data }) => <List>{(data.items.map)(i => <Li>{i.name}</Li>)}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
+    // tsc emits `data?.a!.b` as `data?.a.b`: a `!` does not end an optional chain (the conformance test asserts the emit)
+    ["({ data }) => <Text>{data?.a!.b}</Text>", "({ data }) => <Text>{data?.a.b}</Text>"],
+    ["({ data }) => <Text>{data.x?.y!.z}</Text>", "({ data }) => <Text>{data.x?.y.z}</Text>"],
+    ["({ data }) => <List>{data.items.map(i => <Li key={(i.id as string)}>{i.name}</Li>)}</List>", "({ data }) => <List>{data.items.map(i => <Li key={i.id}>{i.name}</Li>)}</List>"],
+    ["({ data }: Props) => <Text>{data.a}</Text>", "({ data }) => <Text>{data.a}</Text>"],
+    ["({ data }: { data: { a: string; b?: number[] } }) => <Text>{data.a}</Text>", "({ data }) => <Text>{data.a}</Text>"],
+    ["({ data }): JSX.Element => <Text>{data.a}</Text>", "({ data }) => <Text>{data.a}</Text>"],
+    ["({ data }: Props) => (<Text>{data.a}</Text>)", "({ data }) => <Text>{data.a}</Text>"],
+    ["({ data }) => <List>{data.items.map((i: Item, n: number) => <Li key={n}>{i.name}</Li>)}</List>", "({ data }) => <List>{data.items.map((i, n) => <Li key={n}>{i.name}</Li>)}</List>"],
+    ["({ data }) => <List>{data.items.map((i: Item): JSX.Element => <Li>{i.name}</Li>)}</List>", "({ data }) => <List>{data.items.map(i => <Li>{i.name}</Li>)}</List>"],
+];
+
+/** The template's check with every source position removed, to compare two spellings. */
+const bare = (src) => {
+    const r = checkTemplate(src);
+    return JSON.parse(JSON.stringify({ errors: r.errors, tree: r.tree, requires: r.requires, draws: r.draws,
+        chains: r.chains.map(c => [c.chain.text, c.need]) }, (k, v) => (k === "line" || k === "col") ? undefined : v));
+};
+
+test("each erased form checks exactly as the bare template: the same tree, requires, draws and chains", () => {
+    for (const [src, plain] of ERASED_ROWS) {
+        accepted(src);
+        assert.deepEqual(bare(src), bare(plain), src);
+    }
+});
+
+test("erasing never admits what it holds: each construct inside parentheses, as or ! is refused by its own name", () => {
+    refused(slot("{(data.x + 1)}"), "arithmetic");
+    refused(slot("{(f())}"), /^(method|call|free-name)/);
+    refused(slot("{(data.a, data.b)}"), "comma");
+    refused(slot("{(data.x = 1)}"), "assignment");
+    refused(slot("{(data.x + 1)!}"), "arithmetic");
+    refused(slot("{(data.x ? 1 : 2) as string}"), "ternary");
+    refused(slot("{(`${data.x}`)!}"), "template-literal");
+    refused(slot("{(data.x.toFixed(2))}"), "toFixed");
+    refused(slot("{(data.x).toFixed(2)}"), "toFixed");
+    refused(slot("{(data.x as number).toFixed(2)}"), "toFixed");
+    refused(slot("{data.x!.toFixed(2)}"), "toFixed");
+    refused(slot("{(window).x}"), "free-name:window");
+    refused(slot("{(this).x}"), "free-name:this");
+    refused(`({ data }) => <Stack><Link href={(data.u + "x")}>a</Link></Stack>`, "built-url");
+    refused(`({ data }) => <Image src={("https://a.example/a.png")} />`, /literal-src|string-literal/);
+    refused(`({ data }) => <Image src={data.p} alt={(data.a)} />`, "slot-in-alt");
+});
+
+test("an optional link closed by parentheses with more links after it is refused (TSX throws where it is missing)", () => {
+    refused(slot("{(data?.a).b}"), "paren-ends-optional");
+    refused(slot("{(data.a?.b).c}"), "paren-ends-optional");
+    refused(slot("{(data?.a)!.b}"), "paren-ends-optional");
+    refused(slot("{(data?.a!).b}"), "paren-ends-optional");
+    refused(slot("{(data?.a as Foo).b}"), "paren-ends-optional");
+    refused("({ data }) => <List>{(data.a?.items).map(i => <Li>{i}</Li>)}</List>", /paren-ends-optional|optional-map/);
+    accepted(slot("{(data?.a)}"));
+    accepted(slot("{(data.a?.b)}"));
+});
+
+test("a .map over an optional chain is refused through erased syntax too", () => {
+    refused("({ data }) => <List>{(data.items?.x as any[]).map(i => <Li>{i}</Li>)}</List>", /optional-map|paren-ends-optional/);
+    refused("({ data }) => <List>{(data?.items)!.map(i => <Li>{i}</Li>)}</List>", "optional-map");
+    refused("({ data }) => <List>{data?.items!.map(i => <Li>{i}</Li>)}</List>", "optional-map");
+    refused("({ data }) => <List>{data.items?.map!(i => <Li>{i}</Li>)}</List>", "optional-map");
+});
+
+// --- the admitted type form: one row per form outside it (the coordinator's bound, 2026-12-07) ---
+
+test("a type outside the admitted form is refused, each form by name, in every place a type stands", () => {
+    const forms = {
+        typeof: "typeof x", keyof: "keyof Item", import: 'import("./t").T', template: "`a${string}`",
+        conditional: "T extends string ? A : B", function: "() => void", indexed: 'Item["name"]', const: "const",
+        literal: '"a"', other: "A & B",
+    };
+    for (const [form, ty] of Object.entries(forms)) {
+        // a conditional type's `?` ends the type after `as`, so the rest reads as a ternary: refused either way
+        const asKey = form === "conditional" ? /type:conditional|ternary/ : `type:${form}`;
+        refused(slot(`{data.a as ${ty}}`), asKey, `as ${ty}`);
+        refused(slot(`{data.a satisfies ${ty}}`), asKey, `satisfies ${ty}`);
+        refused(`({ data }: ${ty}) => <Text>a</Text>`, `type:${form}`, `: ${ty}`);
+        refused(`({ data }) => <List>{data.a.map((i: ${ty}) => <Li>{i}</Li>)}</List>`, `type:${form}`, `map param: ${ty}`);
+    }
+    // a union's members are held to the same form
+    for (const [ty, form] of [["string | typeof x", "typeof"], ["Item | keyof X", "keyof"], ["A | (() => void)", "function"], ['string | "a"', "literal"], ["X<string | keyof Y>", "keyof"]]) {
+        refused(slot(`{data.a as ${ty}}`), `type:${form}`, `as ${ty}`);
+        refused(`({ data }: ${ty}) => <Text>a</Text>`, `type:${form}`, `: ${ty}`);
+    }
+    for (const ty of ["Item[number]", "{ [k: string]: number }", "new () => X", "(string)", "readonly string[]", "unique symbol", "Foo<>", "1", "-1", "{ a }"])
+        refused(`({ data }: ${ty}) => <Text>a</Text>`, /^type:/, ty);
+});
+
+test("the admitted type form: keywords, names, dotted names, generics, [], object types, unions", () => {
+    for (const ty of ["any", "unknown", "string", "number", "boolean", "null", "undefined", "Props", "Api.Hotel", "Item[]", "Item[][]",
+        "Array<Item>", "Map<string, Item[]>", "string | undefined", "| string | null", "{}", "{ data: Item[] }", "{ data?: { a: string, b: number[] }; }",
+        "Record<string, Api.Item | null>[]"])
+        accepted(`({ data }: ${ty}) => <Text>{data.a as ${ty}}</Text>`, ty);
+});
+
+test("a call is refused wherever it stands unless it is a plain .map on a chain as a child", () => {
+    const calls = ["data.a.toFixed(2)", "f()", "data.f()", "(data.f)()", "data.a.map", "data.a?.map(i => <Li>{i}</Li>)", "data[\"map\"](i => <Li>{i}</Li>)", "data.a.toFixed!(2)", "(data.a.toFixed)(2)"];
+    const where = [
+        c => slot(`{${c}}`), c => slot(`{(${c})}`), c => slot(`{${c} as string}`), c => slot(`{(${c})!}`), c => slot(`{${c}.x}`), c => slot(`{(${c}).x}`),
+        c => `({ data }) => <Stack><Link href={${c}}>a</Link></Stack>`, c => `({ data }) => <Image src={${c}} />`,
+        c => `({ data }) => <List>{data.items.map(i => <Li key={${c}}>{i}</Li>)}</List>`,
+        c => `({ data }) => <List>{(${c}).map(i => <Li>{i}</Li>)}</List>`,
+    ];
+    for (const c of calls) for (const w of where) {
+        const src = w(c);
+        if (c === "data.a.map") continue; // not a call: a chain ending in .map, drawn as a slot
+        const r = checkTemplate(src);
+        assert.ok(r.errors.length > 0, `${src}: a call must be refused`);
+    }
+});
+
+/** Every braces container among an element's children (comments aside), and every href and src, in the parsed tree. */
+function parsedSlots(n, acc = { exprs: [], strs: [], urls: 0 }) {
+    if (Array.isArray(n)) { n.forEach(x => parsedSlots(x, acc)); return acc; }
+    if (!n || typeof n !== "object") return acc;
+    if (n.type === "JSXElement") {
+        for (const a of n.attrs) if (a.type === "JSXAttr" && (a.name.text === "href" || a.name.text === "src")) acc.urls++;
+        for (const c of n.children) if (c.type === "JSXExpr" && c.expr) {
+            let e = c.expr;
+            while (e.type === "Paren") e = e.expr;
+            if (e.type === "Str") acc.strs.push(e.value); else acc.exprs.push(c);
+        }
+    }
+    for (const [k, v] of Object.entries(n)) if (k !== "line" && k !== "col" && v && typeof v === "object") parsedSlots(v, acc);
+    return acc;
+}
+/** The slots, iterations, href and src attributes and LITERAL text of a checked tree. */
+function drawnSlots(n, acc = { slots: 0, urls: 0, text: "" }) {
+    if (n.k === "slot") acc.slots++;
+    else if (n.k === "lit") acc.text += n.text;
+    else if (n.k === "map") { acc.slots++; drawnSlots(n.body, acc); }
+    else {
+        for (const [name, a] of Object.entries(n.attrs)) if (name === "href" || name === "src") acc.urls++;
+        for (const c of n.children) drawnSlots(c, acc);
+    }
+    return acc;
+}
+
+test("a template with no errors draws every braces container and every href and src it has", async () => {
+    const { parseTemplate } = await import("../src/view/view-parse.ts");
+    const { ACCEPTED } = await import("./fixtures/view/accepted.mjs");
+    const all = [...ACCEPTED.map(f => f.template), ...ERASED_ROWS.flat(), slot("{(data.x).toFixed(2)}"), slot("{(data?.a).b}")];
+    let checked = 0;
+    for (const src of all) {
+        const r = checkTemplate(src);
+        if (r.errors.length) continue;
+        checked++;
+        const p = parsedSlots(parseTemplate(src).root);
+        const d = drawnSlots(r.tree);
+        assert.equal(d.slots, p.exprs.length, `${src}: every braces container is a slot or an iteration`);
+        assert.equal(d.urls, p.urls, `${src}: every href and src is in the tree`);
+        for (const s of p.strs) assert.ok(d.text.includes(s), `${src}: the string ${JSON.stringify(s)} is drawn`);
+    }
+    assert.equal(checked, ACCEPTED.length + ERASED_ROWS.length * 2);
+});
+
+test("a path read two incompatible ways is one shape-conflict error, naming both places", () => {
+    const r = refused("({ data }) => <Stack><Text>{data.a.b}</Text><Text>{data.a[0]}</Text></Stack>", "shape-conflict");
+    assert.equal(r.errors.filter(e => e.construct === "shape-conflict").length, 1);
+    assert.equal(r.errors.length, 1);
+});
+
 // --- .map: where it stands and what it takes ---
 
 test(".map: placement, the callee, the callback and the body, each refused form named", () => {
@@ -269,7 +458,6 @@ test(".map: placement, the callee, the callback and the body, each refused form 
     refused("({ data }) => <List>{data.a.map((i, j, all) => <Li>{i}</Li>)}</List>", "map-callback");
     refused("({ data }) => <List>{data.a.map((i = 1) => <Li>{i}</Li>)}</List>", "map-callback");
     refused("({ data }) => <List>{data.a.map(async i => <Li>{i}</Li>)}</List>", "map-callback");
-    refused("({ data }) => <List>{data.a.map((i: any) => <Li>{i}</Li>)}</List>", "map-callback");
     refused("({ data }) => <List>{data.a.map(i => { return <Li>{i}</Li> })}</List>", "map-callback");
     refused("({ data }) => <List>{data.a.map(i => <Li>{i}</Li>, data)}</List>", "map-callback");
     refused("({ data }) => <List>{data.a.map((i, i) => <Li>{i}</Li>)}</List>", "map-callback");
@@ -460,10 +648,12 @@ test("unknown tags: a near miss in case names what was meant; a member or namesp
 test("ruling A's bound: a plain string literal is admitted only as a text-bearing child; every neighbour is refused", () => {
     accepted(slot(`{" "}`));
     accepted(slot(`{'x'}`));
+    // erasable syntax around it is erased (Shane, 2026-12-07); `as const` is outside the admitted type form
+    accepted(slot(`{("x")}`));
+    accepted(slot(`{(("x") as string)}`));
+    refused(slot(`{"x" as const}`), "type:const");
     refused(slot("{`x`}"), "template-literal");
     refused(slot(`{"a" + "b"}`), "concatenation");
-    refused(slot(`{("x")}`), "string-literal");
-    refused(slot(`{(("x"))}`), "string-literal");
     refused(slot(`{data.a ? "x" : "y"}`), "ternary");
     refused(slot(`{data.a && "x"}`), "and");
     refused(slot(`{data.a || "x"}`), "or");
@@ -491,6 +681,25 @@ test("an unknown named entity is refused (TSX would decode it; we would not), an
     refused(slot("a > b"), "syntax");
     refused(slot("a } b"), "syntax");
     refused('({ data }) => <Image src={data.p} alt="&bogus;" />', "syntax");
+});
+
+test("an entity named like an Object.prototype member is an unknown entity, not a crash or the depth cap", () => {
+    for (const name of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString"]) {
+        const r = refused(slot(`&${name};`), "syntax", name);
+        assert.match(r.errors[0].text, /unknown character reference/, name);
+    }    refused(slot("&a_b;"), "syntax", "a name with an underscore is read as TypeScript reads it");
+    // TSX decodes only a lowercase x (`&#x41;` is A, `&#X41;` stays as written): the uppercase form is refused
+    assert.match(refused(slot("&#X41;"), "syntax").errors[0].text, /unknown character reference/);
+});
+
+test("a character reference to a lone surrogate is refused, at both ends of the range and in an attribute", () => {
+    for (const ref of ["&#xD800;", "&#xDBFF;", "&#xDC00;", "&#xDFFF;", "&#55296;", "&#57343;", "&#xdc00;"]) {
+        const r = refused(slot(`a${ref}b`), "syntax", ref);
+        assert.match(r.errors[0].text, /lone surrogate/, ref);
+    }
+    refused('({ data }) => <Image src={data.p} alt="a&#xD800;b" />', "syntax");
+    accepted(slot("&#xD7FF;&#xE000;&#x1F600;"));
+    for (const ref of ["&#1114112;", "&#x110000;", "&#xFFFFFFFF;"]) assert.match(refused(slot(`a${ref}b`), "syntax", ref).errors[0].text, /past U\+10FFFF/, ref);
 });
 
 // --- syntax that does not parse is one error at its place ---

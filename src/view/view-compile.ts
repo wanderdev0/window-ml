@@ -7,6 +7,7 @@
 
 import { parseTemplate, ViewParseStop, type PNode } from "./view-parse";
 import { requiresOf, outlineOf } from "./view-outline";
+import { typeRefusal } from "./view-type";
 import {
     VIEW_COMPONENTS, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_EXCLUDED_REASON, VIEW_REFUSED_ATTRS,
     VIEW_MAX_CHARS, VIEW_MAX_DEPTH,
@@ -41,15 +42,15 @@ class Checker {
         while (root.type === "Paren") root = root.expr;
         if (root.type !== "Arrow") { this.err(root, `a view is one arrow function; ${SHAPE}`, "not-an-arrow"); this.collectAll(root, []); return; }
         if (root.isAsync) this.err(root, `an async function is not in the view language; ${SHAPE}`, "async");
-        if (root.typed) this.err(root, `type annotations are not in the view language; ${SHAPE}`, "type-annotation");
+        if (root.optParam) this.err(root, `an optional parameter is not in the view language; ${SHAPE}`, "parameter");
+        this.arrowTypes(root);
         const p = root.params;
         const ok = p.length === 1 && p[0].type === "ObjPat" && p[0].props.length === 1 && p[0].props[0].type === "PatProp"
             && p[0].props[0].shorthand && !p[0].props[0].computed && !p[0].props[0].dflt
             && p[0].props[0].key.type === "Ident" && p[0].props[0].key.name === "data" && !p[0].props[0].key.escaped;
         if (!ok) this.err(p[0] ?? root, `the one parameter is \`{ data }\`; ${SHAPE}`, "parameter");
         if (root.block) { this.err(root.body, `a block body is not in the view language; a view is one expression with no state; ${SHAPE}`, "block-body"); return; }
-        let body = root.body;
-        while (body.type === "Paren") body = body.expr;
+        const body = this.erase(root.body);
         if (body.type !== "JSXElement" && body.type !== "JSXFragment") {
             this.err(body, `the body of a view is one JSX element; ${SHAPE}`, "body-not-jsx");
             this.collectAll(body, []);
@@ -147,8 +148,7 @@ class Checker {
         const v = a.value;
         if (v?.type === "JSXStr") return;
         if (v?.type === "JSXExpr" && v.expr) {
-            let e = v.expr;
-            while (e.type === "Paren") e = e.expr;
+            const e = this.erase(v.expr);
             if (e.type === "Ident" && !e.escaped && scope.some(s => s.index === e.name)) return;
             if (this.isChainShape(e)) { this.chain(e, scope, "any"); return; }
         }
@@ -173,8 +173,7 @@ class Checker {
         }
         // a JSXExpr
         if (!v.expr) { this.err(v, `${an} needs a value`, `missing:${an}`); return null; }
-        let e = v.expr;
-        while (e.type === "Paren") e = e.expr;
+        const e = this.erase(v.expr);
         if (kind === "literal") {
             this.err(v, `${an} holds a LITERAL only; a slot stands only where text is drawn: write ${an}="..."`, `slot-in-${an}`);
             this.collectAll(e, scope);
@@ -242,8 +241,8 @@ class Checker {
             }
             // a JSXExpr
             if (!c.expr) continue; // a comment: nothing drawn
-            let e = c.expr;
-            while (e.type === "Paren" && this.isChainShape(e.expr)) e = e.expr;
+            // value-neutral syntax around what stands here is erased (Shane, 2026-12-07); what it holds is checked as written
+            const e = this.erase(c.expr);
             if (isMapCall(e)) {
                 if (spec && !spec.iterates) {
                     this.err(e.callee.prop, tag === "Row"
@@ -274,7 +273,7 @@ class Checker {
 
     /** A `.map` iteration: the callee chain, the callback's parameters, and its body checked as a child. */
     map(e: PNode, scope: Scope[], depth: number, parentRule: "blocks" | "items" | null): ViewNode | null {
-        const callee = e.callee;
+        const callee = this.erase(e.callee);
         let ok = true;
         if (e.optional || callee.optional || chainHasOptional(callee.object)) {
             this.err(callee.prop, "a .map over an optional chain is not in the view language; make the chain required", "optional-map");
@@ -282,17 +281,17 @@ class Checker {
         }
         const over = this.isChainShape(callee.object) ? this.chain(callee.object, scope, "array") : (this.refuse(callee.object, scope, "array"), null);
         const fn = e.args[0];
-        if (e.args.length !== 1 || !fn || fn.type !== "Arrow" || fn.isAsync || fn.typed || fn.block
+        if (e.args.length !== 1 || !fn || fn.type !== "Arrow" || fn.isAsync || fn.optParam || fn.block
             || fn.params.length < 1 || fn.params.length > 2 || fn.params.some((p: PNode) => p.type !== "Ident" || p.escaped || p.dflt)) {
             this.err(fn ?? callee.prop, "the .map callback is `item => <El>...</El>` or `(item, i) => <El>...</El>`", "map-callback");
             for (const a of e.args) this.collectAll(a, scope);
             return null;
         }
+        this.arrowTypes(fn);
         const [p, ix] = fn.params;
         if (p.name === "data" || ix?.name === "data") { this.err(p.name === "data" ? p : ix, "a .map parameter named data hides the view's data; name it item", "shadow-data"); ok = false; }
         if (ix && ix.name === p.name) { this.err(ix, "the .map parameters need two names", "map-callback"); ok = false; }
-        let body = fn.body;
-        while (body.type === "Paren") body = body.expr;
+        const body = this.erase(fn.body);
         if (body.type !== "JSXElement") {
             this.err(body, "the .map body is one JSX element", "map-body");
             this.collectAll(body, scope);
@@ -306,18 +305,53 @@ class Checker {
 
     // --- chains ---
 
-    /** Is `e` a member chain's shape (a name, then members)? Whether it is admitted is `chain`'s to say. */
+    /** Is `e` a member chain's shape (a name, then members, with erasable syntax anywhere)? Whether it is admitted is
+     *  `chain`'s to say. */
     isChainShape(e: PNode): boolean {
-        while (e.type === "Member") e = e.object;
-        return e.type === "Ident";
+        for (;;) {
+            e = strip(e);
+            if (e.type !== "Member") return e.type === "Ident";
+            e = e.object;
+        }
+    }
+
+    /** `e` with the value-neutral syntax around it erased: parentheses, `as` and `satisfies` with a type of the admitted
+     *  form (a type outside it is reported), and the non-null `!` (Shane's decision, 2026-12-07). What it holds is not
+     *  admitted by the erasing: the caller checks it as written. */
+    erase(e: PNode): PNode {
+        for (;;) {
+            if (e.type === "Paren" || e.type === "TSNonNull") e = e.expr;
+            else if (e.type === "TSAs") { this.checkType(e.ty, e.kw); e = e.expr; }
+            else return e;
+        }
+    }
+
+    /** Report a type written outside the admitted form (`typeRefusal`), at its place. */
+    checkType(ty: PNode | null | undefined, kw = ":"): void {
+        if (!ty) return;
+        const r = typeRefusal(ty.text);
+        if (!r) return;
+        const where = kw === ":" ? "a :" : kw;
+        this.err(ty, `this type is not in the view language: ${r.text}; after ${where}, write a name, a keyword, an object type or a union of them`, `type:${r.form}`);
+    }
+
+    /** The parameter and return types of an arrow, each held to the admitted form and erased. */
+    arrowTypes(fn: PNode): void {
+        for (const p of fn.params) this.checkType(p.ptype);
+        this.checkType(fn.rtype);
     }
 
     /** Check a member chain (kind 10) and record its use; returns null after reporting why it is not admitted. */
     chain(e: PNode, scope: Scope[], need: ChainNeed): Chain | null {
         const parts: ChainPart[] = [];
-        let n = e, ok = true;
+        let n = this.erase(e), ok = true, closed = false;
         while (n.type === "Member") {
             const prop = n.prop;
+            if (n.optional && closed) {
+                // `(data?.a).b`: the parentheses end the optional chain, so TSX throws where `a` is missing
+                this.err(n, "an optional link inside parentheses with more links after them is not in the view language; write data?.a.b without the parentheses", "paren-ends-optional");
+                ok = false;
+            }
             if (!n.computed) {
                 if (prop.escaped) { this.err(prop, "a name written with an escape is not in the view language; names are plain", "escaped-name"); ok = false; }
                 parts.unshift({ key: prop.name, optional: n.optional });
@@ -332,7 +366,10 @@ class Checker {
                     ok = false;
                 }
             }
-            n = n.object;
+            // parentheses anywhere between two links end an optional chain (`(data?.a)!.b`); a `!` alone does not
+            // (`data?.a!.b` is `data?.a.b`, as tsc emits it)
+            for (let w = n.object; w.type === "Paren" || w.type === "TSAs" || w.type === "TSNonNull"; w = w.expr) if (w.type === "Paren") closed = true;
+            n = this.erase(n.object);
         }
         const root = n;
         if (root.type === "This") { this.err(root, "this is not in the view language; a chain starts at data or a .map parameter", "free-name:this"); return null; }
@@ -355,6 +392,14 @@ class Checker {
 
     /** Report a construct that is not admitted where a value is drawn, naming it; collect the chains inside it. */
     refuse(e: PNode, scope: Scope[], need: ChainNeed): void {
+        const before = this.errors.length;
+        this.refuseOnce(e, scope, need);
+        // A refused construct always says so: a slot that compiles with no error and draws nothing is the worst outcome.
+        if (this.errors.length === before) this.err(e, "this construct is not in the view language", `other:${e.type}`);
+    }
+
+    /** `refuse`'s cases, by the construct's type. */
+    refuseOnce(e: PNode, scope: Scope[], need: ChainNeed): void {
         const say = (n: PNode, text: string, key: string) => this.err(n, text, key);
         switch (e.type) {
             case "Binary": {
@@ -388,16 +433,9 @@ class Checker {
             case "Num": say(e, "a number in braces is not in the view language; write it as JSX text", "number-literal"); return;
             case "Str": say(e, "a string here is not in the view language; write the text as JSX text", "string-literal"); return;
             case "Regex": say(e, "a regular expression is not in the view language", "regex"); return;
-            case "TSAs": say(e, `type syntax (${e.kw}) is not in the view language; ${SHAPE}`, "type-annotation"); this.collectAll(e, scope); return;
-            case "TSNonNull": say(e, "the non-null ! is not in the view language; write data.x?.y for an optional value", "non-null"); this.collectAll(e, scope); return;
             case "This": say(e, "this is not in the view language; a chain starts at data or a .map parameter", "free-name:this"); return;
-            case "Paren": {
-                let inner = e.expr;
-                while (inner.type === "Paren") inner = inner.expr;
-                if (inner.type === "Str") { say(e, "parentheses around text are not in the view language; write the text as JSX text", "string-literal"); return; }
-                this.refuse(inner, scope, need);
-                return;
-            }
+            // erased syntax never admits what it holds: the construct inside is refused by its own name
+            case "Paren": case "TSAs": case "TSNonNull": this.refuse(this.erase(e), scope, need); return;
             case "JSXElement": case "JSXFragment":
                 say(e, "an element in braces is not in the view language; write it without braces", "element-in-braces");
                 this.collectAll(e, scope);
@@ -409,10 +447,10 @@ class Checker {
 
     /** A call where a value is drawn: name the method or function, and record what its receiver needs. */
     refuseCall(e: PNode, scope: Scope[]): void {
-        const callee = e.callee;
+        const callee = this.erase(e.callee);
         if (callee.type === "Member" && !callee.computed) {
             const m: string = callee.prop.name;
-            const obj = callee.object;
+            const obj = this.erase(callee.object);
             const recv = (need: ChainNeed) => { if (this.isChainShape(obj)) this.chain(obj, scope, need); else this.collectAll(obj, scope); };
             const args = () => { for (const a of e.args) this.collectAll(a, scope); };
             // A method on something that is not a chain (`new Date().getFullYear()`): the receiver's construct is the
@@ -457,7 +495,7 @@ class Checker {
         if (!e || typeof e !== "object") return;
         if (e.type === "Member" || e.type === "Ident") {
             let r = e;
-            while (r.type === "Member") r = r.object;
+            while (r.type === "Member") r = strip(r.object);
             if (r.type === "Ident" && (r.name === "data" || scope.some(s => s.param === r.name)) && this.chainQuiet(e)) {
                 const c = this.chainQuiet(e)!;
                 this.chains.push({ chain: c, need: "any", scope: scopeFor(c.root, scope) });
@@ -474,14 +512,14 @@ class Checker {
     /** A chain without reporting anything: null when it is not one the check admits. */
     chainQuiet(e: PNode): Chain | null {
         const parts: ChainPart[] = [];
-        let n = e;
+        let n = strip(e);
         while (n.type === "Member") {
             const p = n.prop;
             if (!n.computed) { if (p.escaped) return null; parts.unshift({ key: p.name, optional: n.optional }); }
             else if (p.type === "Num" && INDEX.test(p.raw)) parts.unshift({ key: Number(p.raw), optional: n.optional });
             else if (p.type === "Str") parts.unshift({ key: p.value, optional: n.optional });
             else return null;
-            n = n.object;
+            n = strip(n.object);
         }
         if (n.type !== "Ident" || n.escaped) return null;
         return { root: n.name, parts, text: chainText(n.name, parts), line: n.line, col: n.col };
@@ -512,12 +550,20 @@ function scopeFor(root: string, scope: Scope[]): { param: string; over: Chain }[
 }
 
 function chainHasOptional(e: PNode): boolean {
-    for (let n = e; n.type === "Member"; n = n.object) if (n.optional) return true;
+    for (let n = strip(e); n.type === "Member"; n = strip(n.object)) if (n.optional) return true;
     return false;
 }
 
+/** `e` without the value-neutral syntax around it, nothing reported: parentheses, `as`/`satisfies`, `!`. */
+function strip(e: PNode): PNode {
+    while (e.type === "Paren" || e.type === "TSAs" || e.type === "TSNonNull") e = e.expr;
+    return e;
+}
+
 function isMapCall(e: PNode): boolean {
-    return e.type === "Call" && e.callee.type === "Member" && !e.callee.computed && e.callee.prop.name === "map";
+    if (e.type !== "Call") return false;
+    const c = strip(e.callee);
+    return c.type === "Member" && !c.computed && c.prop.name === "map";
 }
 
 function isText(e: PNode): boolean { return e.type === "Str" || e.type === "Tpl"; }

@@ -147,4 +147,18 @@ export const ACCEPTED = [
         requires: "{ name: scalar }[]",
         draws: "List[Li per data: row.name]",
     },
+    {
+        name: "the erased syntax a TypeScript React prior writes: annotations, as, satisfies, parentheses and !",
+        template: `({ data }: { data: { name: string; tags: string[]; site?: string } }) => (
+  <Stack>
+    <Text>{(data.name as string)}</Text>
+    <List>{(data.tags)!.map((t: string) => <Li>{(t)}</Li>)}</List>
+    <Link href={data.site!}>{(data).name satisfies string}</Link>
+  </Stack>
+)`,
+        value: { name: "a", tags: ["x", "y"], site: "https://a.example/" },
+        type: "{ name: string; tags: string[]; site?: string }",
+        requires: "{ name: scalar, tags: scalar[], site: url }",
+        draws: "Stack[Text[data.name]; List[Li per data.tags: t]; Link(data.site)[data.name]]",
+    },
 ];

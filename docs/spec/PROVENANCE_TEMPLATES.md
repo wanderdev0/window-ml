@@ -323,7 +323,7 @@ with its row in the proof-obligation table and its adversarial rows.
 
 | # | Node kind | Constraint | Produces |
 | --- | --- | --- | --- |
-| 1 | `ArrowFunctionExpression`, the root only | one parameter, an `ObjectPattern` with the one shorthand property `data`; no type annotation; the body is a JSX node | structure |
+| 1 | `ArrowFunctionExpression`, the root only | one parameter, an `ObjectPattern` with the one shorthand property `data`; a parameter or return type of kind 13's form is erased; the body is a JSX node | structure |
 | 2 | `JSXElement` | the name is a `JSXIdentifier` in the vocabulary, a component or an admitted HTML element (no `JSXMemberExpression`, no `JSXNamespacedName`); its children fit that element | the element |
 | 3 | `JSXFragment` | its children fit where the fragment stands | structure |
 | 4 | `JSXText` | after JSX's whitespace and entity rules | LITERAL |
@@ -331,17 +331,26 @@ with its row in the proof-obligation table and its adversarial rows.
 | 6 | `JSXAttribute` with a `JSXExpressionContainer` | `href` on `Link` or `a`, `src` on `Image` or `img`, holding kind 10; or `key` on any element, holding kind 10 or the index parameter | VERBATIM (rules 3, 4); nothing for `key` |
 | 7 | `JSXExpressionContainer` holding `JSXEmptyExpression` | a JSX comment | nothing |
 | 8 | `JSXExpressionContainer` holding kind 10 | a child of a text-bearing component | VERBATIM (rules 1, 2), or ABSENT |
-| 9 | `JSXExpressionContainer` holding a `CallExpression` | the callee is kind 10 with no optional link anywhere in it, followed by a plain `.map` (`data.items?.map(...)`, `data?.items.map(...)` and `data.items.map?.(...)` are refused: under TSX each draws nothing when a key is missing); one argument, an `ArrowFunctionExpression` of one or two `Identifier` parameters whose body is one JSX element | iteration |
+| 9 | `JSXExpressionContainer` holding a `CallExpression` | the callee is kind 10 with no optional link anywhere in it, followed by a plain `.map` (`data.items?.map(...)`, `data?.items.map(...)` and `data.items.map?.(...)` are refused: under TSX each draws nothing when a key is missing); one argument, an `ArrowFunctionExpression` of one or two `Identifier` parameters (types of kind 13's form erased) whose body is one JSX element | iteration |
 | 10 | A member chain | an `Identifier` that is `data` or an in-scope `.map` parameter, then any number of `MemberExpression`s: non-computed with an identifier, or computed with a non-negative integer or string `Literal`; any of them optional (inside a `ChainExpression`) | a path |
-| 11 | A `ParenthesizedExpression` | around kind 1's body, kind 9's body, or kind 10 | structure |
+| 11 | A `ParenthesizedExpression` | anywhere around or inside kinds 1, 8, 9, 10 and 12: erased (`(data).name`, `(data.items).map(...)` and `{(data.name)}` check exactly as `data.name`, `data.items.map(...)` and `{data.name}`); it never admits what it holds (`{(data.x + 1)}` is refused as arithmetic); parentheses that close an optional link with more links after them (`(data?.a).b`, `(data?.a)!.b`) are refused: it is the one place parentheses change the value, since they end the optional chain and TSX throws where `a` is missing | structure, erased |
 | 12 | `JSXExpressionContainer` holding a string `Literal` | a child of a text-bearing component; single or double quoted, its escapes decoded | LITERAL, the same node as JSX text |
+| 13 | `TSAsExpression`, `TSSatisfiesExpression`, `TSNonNullExpression`, a parameter's or the arrow's type annotation | around or inside kinds 8 to 12, on a `.map` callee (`data.items.map!(...)`), and on kind 1's and kind 9's parameters and return: erased. A `!` does not end an optional chain (`data?.a!.b` is `data?.a.b`, as `tsc` emits it; the conformance test asserts the emit). The type is a closed form: a keyword (`any`, `unknown`, `string`, `number`, `boolean`, `null`, `undefined`), a name or dotted name with generic arguments of the same form, an object type of `name: type` and `name?: type` pairs, a union of these, each member held to the same form, any of them followed by `[]` (`src/view/view-type.ts`). Every other type is refused, naming its form: `typeof`, `keyof`, an import type, a template literal type, a conditional type, a function type, an indexed access, a literal type, and `as const`, which TypeScript allows only on a literal | structure, erased |
 
 Kind 12 is the coordinator's ruling of 2026-12-05, surfaced to Shane: `{" "}` is what a formatter writes for every
 space across a line break, and refusing it costs a retry on a template that is otherwise right; it means exactly what
 JSX text means, so it draws nothing a template could not already draw. The bound is strict, and each neighbour is a
 refusal row (`tests/view-refusals.test.mjs`, "ruling A's bound"): a template literal, even one with no substitution,
-a concatenation, a parenthesised or conditional expression holding a string, a string in braces in `href` or `src`,
-and a string in braces outside a text-bearing component stay refused with their existing reasons.
+a concatenation, a conditional expression holding a string, a string in braces in `href` or `src`, and a string in
+braces outside a text-bearing component stay refused with their existing reasons. Parentheses around it are erased
+(kind 11), so `{("x")}` is the same LITERAL.
+
+Kinds 11 and 13 are Shane's decision, 2026-12-07, overruling the coordinator's ruling of that day that refused
+parentheses inside a chain: a model writes TSX from a prior of TypeScript React code, so it writes parentheses, type
+annotations, `as` and `!` without meaning anything by them, and refusing syntax that changes no drawn value costs a
+retry for nothing. Erased syntax changes no drawn value: `data.x!.y` is required where `data.x.y` is, and a required
+chain that is missing is a compile error, as it throws under TSX. The bench counts each erased form, so a form models
+misuse can be refused again with evidence.
 
 The parser never compiles or evaluates a string. The text is tokenised and parsed to a syntax tree, and the tree is
 walked against this list: the read-only dialect's rule, and its habit of a parser that is itself the whitelist and
@@ -370,7 +379,7 @@ construct, the error says so in a few words, and the last column says what it th
 | The clock, randomness | `{new Date().getFullYear()}`, `{Math.random()}` | a view draws the same on every machine and every redraw | refused |
 | Object and array literals, spread | `{...data}`, `{[data.a, data.b]}` | name each value in its own slot | no |
 | Hooks, imports, exports, statements | `useState`, `import ...` | a view is one expression with no state | no |
-| A `function` component, type annotations, `as`, generics | `({ data }: Props) =>` | write `({ data }) => ( ... )` | no |
+| A `function` component, generics, a type outside kind 13's form | `function View({ data })`, `<T,>({ data }) =>`, `data.x as keyof T` | write `({ data }) => ( ... )`; a type names a keyword, a name or an object type | no |
 | `className`, `class`, `style`, `id` | `<Text style={...}>`, `<td class="x">` | a view controls arrangement, not look; the look is the person's stylesheet | no |
 | Event handlers | `onClick` | a view has no behaviour | no |
 | `dangerouslySetInnerHTML` | | a view draws text only | no |
@@ -404,9 +413,22 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
   in braces or in an attribute string is refused, raw or as a character reference: it would reorder the drawn text
   around it (row d).
 - A named character reference outside the list in `src/view/view-parse.ts` (`VIEW_ENTITIES`) is refused rather than
-  drawn as written, since TSX would decode it; `>` and `}` in JSX text are refused, as TSX refuses them.
+  drawn as written, since TSX would decode it; a name is read as TypeScript reads one (`\w+`), and only the list's own
+  keys are names (`&constructor;` is refused like any unknown one). `&#X41;` is refused, since TSX decodes only a
+  lowercase `x`. A numeric reference to a lone surrogate (U+D800 to U+DFFF) or past U+10FFFF is refused: a view
+  draws well-formed text, and `tsc` draws U+FFFD for some of these and leaves others as written. Whatever the check
+  accepts as LITERAL text draws what `tsc`'s emit draws, case by case: every name in the list, numeric references at
+  the edges, the whitespace rule and string escapes (`tests/view-tsx-parity.test.mjs`, which found `&apos;` missing
+  from the list and the past-U+10FFFF divergence).
+  `>` and `}` in JSX text are refused, as TSX refuses them.
 - Whitespace-only JSX text between blocks draws nothing; a number in braces, an attribute written twice, and an
   element in braces (`{<Text>a</Text>}`) are refused.
+- Erased syntax (kinds 11 and 13) is erased wherever a chain stands: a slot, `href`, `src`, `key`, a `.map`'s callee,
+  a method's receiver, and inside the chain itself; each erased form checks to the same tree, `requires` and `draws`
+  as the bare template (a row each). What it wraps is checked as written, so `{(data.x).toFixed(2)}` is refused as
+  `.toFixed`. A refused construct always reports an error, and a template with no errors draws every braces container
+  and every `href` and `src` it has (an enumerated test over the accepted fixtures and the erasure rows): a slot that
+  compiled with no error and drew nothing would be the worst outcome the grammar can have.
 - A path the template reads two incompatible ways (`{data.a}` and `{data.a.b}`) is a level-1 error, so the `requires`
   line never states a shape no value has.
 - The outline's form: `Name[...]` for an element, children joined by `; ` in a block and by `, ` in a text-bearing

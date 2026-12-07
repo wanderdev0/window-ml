@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -67,4 +67,28 @@ test("the conformance harness reports a template that is not valid TSX for its d
     const bad = { name: "object in a slot", template: "({ data }) => <Text>{data.o}</Text>", value: { o: { a: 1 } } };
     const diags = typecheck({ "bad.tsx": asModule(bad) });
     assert.ok(diags["bad.tsx"]?.length, `tsc must reject it, got ${JSON.stringify(diags)}`);
+});
+
+// --- what erasing a `!` means is what tsc emits (Shane's decision, 2026-12-07) ---
+
+test("tsc erases a ! inside an optional chain without ending it, and parentheses end it: the check reads both so", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "view-nonnull-"));
+    try {
+        const rows = [
+            ["data?.a!.b", "data?.a.b"],
+            ["data.x?.y!.z", "data.x?.y.z"],
+            ["(data?.a)!.b", "(data?.a).b"],
+            ["(data?.a!).b", "(data?.a).b"],
+            ["data.items.map!((i: any) => i)", "data.items.map((i) => i)"],
+        ];
+        writeFileSync(path.join(dir, "n.ts"), "declare const data: any;\n" + rows.map(([src], i) => `export const v${i} = ${src};\n`).join(""));
+        execFileSync(TSC, [path.join(dir, "n.ts"), "--target", "es2022", "--module", "es2022", "--outDir", dir], { encoding: "utf8", stdio: "pipe", cwd: dir });
+        const out = readFileSync(path.join(dir, "n.js"), "utf8");
+        rows.forEach(([src, emitted], i) => assert.ok(out.includes(`v${i} = ${emitted};`), `tsc emits ${src} as ${emitted}; got ${out}`));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+    // the check agrees: a ! alone keeps the chain optional; parentheses between links end it, so they are refused
+    assert.deepEqual(checkTemplate("({ data }) => <Text>{data?.a!.b}</Text>").errors, []);
+    assert.equal(checkTemplate("({ data }) => <Text>{data?.a!.b}</Text>").chains[0].chain.text, "data?.a.b");
+    for (const src of ["(data?.a)!.b", "(data?.a!).b"])
+        assert.equal(checkTemplate(`({ data }) => <Text>{${src}}</Text>`).errors[0]?.construct, "paren-ends-optional", src);
 });
