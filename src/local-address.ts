@@ -7,10 +7,11 @@ const LOCAL_SUFFIXES = ["localhost", "local", "internal", "lan", "home.arpa"];
 /**
  * The special-purpose address blocks and what each answers, from IANA's IPv4 and IPv6 Special-Purpose Address Registries
  * (the "Globally Reachable" column, read 2026-12-05; tests/fixtures/iana/ holds the copy the test checks this against),
- * plus multicast (224.0.0.0/4, ff00::/8) and the deprecated site-local fec0::/10, which the registries do not list.
- * `true` is local, `false` public; a block the registry marks N/A or leaves blank is not listed, so it takes the answer of
- * the block around it. The longest prefix that holds an address decides; an address in none is public. Three blocks
- * answer for the IPv4 address inside them instead (`EMBEDS_V4`).
+ * plus multicast (224.0.0.0/4, ff00::/8) and the deprecated site-local fec0::/10, which the registries do not list,
+ * and the deprecated 6to4 (2002::/16), which they mark N/A: it can wrap a private IPv4 address, so it is local. `true`
+ * is local, `false` public; any other block the registry marks N/A or leaves blank is not listed, so it takes the
+ * answer of the block around it. The longest prefix that holds an address decides; an address in none is public.
+ * Three blocks answer for the IPv4 address inside them instead (`EMBEDS_V4`).
  */
 export const SPECIAL_BLOCKS: readonly (readonly [string, boolean])[] = [
     ["0.0.0.0/8", true], ["0.0.0.0/32", true], ["10.0.0.0/8", true], ["100.64.0.0/10", true], ["127.0.0.0/8", true],
@@ -22,9 +23,9 @@ export const SPECIAL_BLOCKS: readonly (readonly [string, boolean])[] = [
     ["255.255.255.255/32", true], ["::/128", true], ["::1/128", true], ["64:ff9b:1::/48", true], ["100::/64", true],
     ["100:0:0:1::/64", true], ["2001::/23", true], ["2001:1::1/128", false], ["2001:1::2/128", false],
     ["2001:1::3/128", false], ["2001:2::/48", true], ["2001:3::/32", false], ["2001:4:112::/48", false],
-    ["2001:20::/28", false], ["2001:30::/28", false], ["2001:db8::/32", true], ["2620:4f:8000::/48", false],
-    ["3fff::/20", true], ["5f00::/16", true], ["fc00::/7", true], ["fe80::/10", true], ["fec0::/10", true],
-    ["ff00::/8", true],
+    ["2001:20::/28", false], ["2001:30::/28", false], ["2001:db8::/32", true], ["2002::/16", true],
+    ["2620:4f:8000::/48", false], ["3fff::/20", true], ["5f00::/16", true], ["fc00::/7", true], ["fe80::/10", true],
+    ["fec0::/10", true], ["ff00::/8", true],
 ];
 
 /** The IPv6 blocks whose low 32 bits are an IPv4 address that decides: IPv4-mapped, IPv4-compatible (`::` and `::1`

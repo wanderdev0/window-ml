@@ -101,21 +101,23 @@ test("the table lists exactly the registry's decided blocks and the extras, and 
     const ref = referenceBlocks().filter((b) => !EMBEDDING.includes(b.cidr)).map((b) => `${b.cidr} ${b.local}`);
     assert.deepEqual(SPECIAL_BLOCKS.map(([c, l]) => `${c} ${l}`).sort(), ref.sort());
     assert.deepEqual([...EMBEDS_V4].sort(), [...EMBEDDING].sort());
-    assert.deepEqual(EXTRA_BLOCKS.map(([c]) => c), ["224.0.0.0/4", "ff00::/8", "fec0::/10"]);
+    assert.deepEqual(EXTRA_BLOCKS.map(([c]) => c), ["224.0.0.0/4", "ff00::/8", "fec0::/10", "2002::/16"]);
 });
 
-test("the registries do not list multicast or fec0::/10, which is why they are added", () => {
-    const listed = registryRows().map((r) => r.cidr);
-    for (const [c] of EXTRA_BLOCKS) assert.ok(!listed.includes(c), `${c} is in the registry now: drop it from the extras`);
+test("the registries do not list multicast or fec0::/10, and mark 6to4 N/A, which is why they are added", () => {
+    const decided = registryRows().filter((r) => r.reachable === "True" || r.reachable === "False").map((r) => r.cidr);
+    for (const [c] of EXTRA_BLOCKS) assert.ok(!decided.includes(c), `${c} is decided in the registry now: drop it from the extras`);
+    assert.deepEqual(registryRows().filter((r) => r.cidr === "2002::/16").map((r) => r.reachable), ["N/A"]);
 });
 
-test("a block the registry marks N/A or leaves blank takes the answer of the block around it: Teredo local, 6to4 public", () => {
+test("a block the registry marks N/A or leaves blank takes the answer of the block around it: Teredo local; 6to4 is an extra", () => {
     const undecided = registryRows().filter((r) => r.reachable !== "True" && r.reachable !== "False").map((r) => `${r.cidr} ${r.reachable || "blank"}`);
     assert.deepEqual(undecided, ["192.88.99.0/24 blank", "2001::/32 N/A", "2001:10::/28 blank", "2002::/16 N/A"]);
     assert.equal(localHostOf("http://192.88.99.1/"), null, "6to4 relay anycast, deprecated: no block around it");
     assert.equal(localHostOf("http://[2001::1]/"), "[2001::1]", "Teredo: inside 2001::/23");
     assert.equal(localHostOf("http://[2001:10::1]/"), "[2001:10::1]", "ORCHID, deprecated: inside 2001::/23");
-    assert.equal(localHostOf("http://[2002:c0a8:101::1]/"), null, "6to4: no block around it");
+    assert.equal(localHostOf("http://[2002:c0a8:101::1]/"), "[2002:c0a8:101::1]", "6to4: added as local");
+    assert.equal(localHostOf("http://[2002:808:808::1]/"), "[2002:808:808::1]", "6to4 wrapping a public IPv4: local, by the block");
 });
 
 // --- what the classifier is handed: spellings of one address ---
@@ -133,7 +135,7 @@ test("each spelling is judged as the URL parser hands it over", () => {
         ["http://[64:ff9b::127.0.0.1]/", "[64:ff9b::7f00:1]", "[64:ff9b::7f00:1]"],
         ["http://[64:ff9b::1]/", "[64:ff9b::1]", "[64:ff9b::1]"],
         ["http://[64:ff9b::8.8.8.8]/", "[64:ff9b::808:808]", null],
-        ["http://[2002:7f00:1::]/", "[2002:7f00:1::]", null],
+        ["http://[2002:7f00:1::]/", "[2002:7f00:1::]", "[2002:7f00:1::]"],
         ["http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/", "[2001:0:4136:e378:8000:63bf:3fff:fdd2]", "[2001:0:4136:e378:8000:63bf:3fff:fdd2]"],
     ];
     for (const [url, handed, host] of rows) {

@@ -3,8 +3,9 @@
 //
 // The reference: a block whose "Globally Reachable" is False is local, True is public, and N/A or blank takes the answer
 // of the block around it (none: public). Multicast (224.0.0.0/4, ff00::/8) and fec0::/10 are added because the
-// registries do not list them. The longest block holding an address decides. IPv4-mapped (::ffff:0:0/96),
-// IPv4-compatible (::/96) and NAT64 (64:ff9b::/96) answer for the IPv4 address in their low 32 bits.
+// registries do not list them; 6to4 (2002::/16, N/A there) is added as local. The longest block holding an address
+// decides. IPv4-mapped (::ffff:0:0/96), IPv4-compatible (::/96) and NAT64 (64:ff9b::/96) answer for the IPv4 address
+// in their low 32 bits.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -15,6 +16,7 @@ export const EXTRA_BLOCKS = [
     ["224.0.0.0/4", true, "multicast: not in the IPv4 special-purpose registry (it has its own)"],
     ["ff00::/8", true, "multicast: not in the IPv6 special-purpose registry"],
     ["fec0::/10", true, "deprecated site-local (RFC 3879): in no registry"],
+    ["2002::/16", true, "6to4, deprecated (RFC 7526): N/A in the registry, and it can wrap a private IPv4 address"],
 ];
 
 /** The blocks that answer for the IPv4 address inside them. */

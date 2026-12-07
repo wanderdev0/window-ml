@@ -25,7 +25,6 @@ const KNOWN = [
     ["64:ff9b::/96", true, "NAT64: the classifier reads the IPv4 address its traffic goes to; ipaddress does not"],
     ["100:0:0:1::/64", true, "IANA's dummy IPv6 prefix, not globally reachable; ipaddress does not list it"],
     ["2001:1::3/128", false, "IANA marks the DNS-SD SRP anycast address globally reachable; ipaddress keeps 2001::/23's answer"],
-    ["2002::/16", false, "6to4 is N/A in the registry, so it takes the answer around it (public); ipaddress calls it private"],
     ["5f00::/16", true, "IANA's segment-routing SIDs, not globally reachable; ipaddress does not list them"],
     ["fec0::/10", true, "deprecated site-local: the classifier adds it as local; ipaddress calls it global"],
     ["ff00::/8", true, "multicast: ipaddress calls it global; the classifier adds it as local (no registry lists it)"],
