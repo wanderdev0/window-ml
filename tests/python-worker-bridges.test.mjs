@@ -114,3 +114,31 @@ test("RED TEAM: a wheel that fails to unpack is named in the error with no chara
     assert.equal(r.installFailed, true, `the unpack failure is the one reported: ${JSON.stringify(r)}`);
     assert.ok(!HIDDEN.test(String(r.error)), `the error carries a character from the filename: ${JSON.stringify(r.error)}`);
 });
+
+// --- the shipped worker's /shared/packages: marked, installed into, a library frame, moved before the prepare ---
+
+// shared-packages-py.test.mjs boots its own Pyodide and calls `sharePackages` itself; these rows are the same claims
+// on the worker as it ships: the mark it passes, the window its install opens, the gate root, and its boot order.
+const { wheel } = await import("./fixtures/wheel-zip.mjs");
+
+test("the shipped readonly worker marks the tree: a cell's write to an installed file is EROFS naming the path", { skip, timeout: 180000 }, async () => {
+    const r = await cell("import errno\ntry:\n    open('/shared/packages/six.py', 'w')\n    print('WROTE')\nexcept OSError as e:\n    print(errno.errorcode[e.errno], e.filename)");
+    assert.match(text(r), /EROFS \/shared\/packages\/six\.py/, JSON.stringify(r));
+});
+
+test("a run's wheel installs through the writer window, imports from /shared/packages, and its module may use js", { skip, timeout: 180000 }, async () => {
+    // A library's own `import js` at import time (the pyarrow exception in the gate's header) needs its frame under the
+    // gate's root; installed packages live at /shared/packages now, outside the stdlib's directory.
+    const bytes = wheel([["wmljs.py", "import js\nOBJ = js.Object\n"]], { dist: "wmljs-1.0.dist-info" });
+    const r = await cell("import wmljs\nprint(wmljs.__file__, wmljs.OBJ is not None)", {
+        wheels: [{ filename: "wmljs-1.0-py3-none-any.whl", sha256: "c".repeat(64), bytes }],
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.match(text(r), /\/shared\/packages\/wmljs\.py True/, JSON.stringify(r));
+    assert.match(text(await cell("import js\n_o = js.Object")), REFUSED, "a cell's own import js is still refused");
+});
+
+test("the prepare runs after the move: no imported module keeps a __file__ under the old site-packages path", { skip, timeout: 180000 }, async () => {
+    const r = await cell("import sys, site\nold = site.getsitepackages()[0] + '/'\nprint('OLD', sorted(k for k, m in list(sys.modules.items()) if str(getattr(m, '__file__', '') or '').startswith(old)))");
+    assert.match(text(r), /OLD \[\]/, JSON.stringify(r));
+});

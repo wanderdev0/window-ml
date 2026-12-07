@@ -211,6 +211,30 @@ test("a cell suspended at an await while an install runs cannot write when it re
     assert.equal(String(py.globals.get("_json_result")), q(`EROFS:${SHARED_PACKAGES}/_wml_mid.py`));
 });
 
+test("a writer that throws closes the window: the next cell still cannot write", { skip }, async () => {
+    assert.throws(() => shared.writing(() => { throw new Error("x"); }), /x/);
+    await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_throw.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_throw.py`, "after a writer threw");
+});
+
+test("the same wheel unpacked twice lands over itself inside the window, imports, and is marked", { skip }, async () => {
+    // The recovery installWheels' comment names: a wheel half put in place is unpacked over that part by the next cell,
+    // which truncates the files already there (a setattr) inside the window.
+    const bytes = wheel("wmltwice");
+    shared.writing(() => py.unpackArchive(bytes, "wheel", { extractDir: shared.root }));
+    shared.writing(() => py.unpackArchive(bytes, "wheel", { extractDir: shared.root }));
+    const r = await cell(`import wmltwice\nwmltwice.__file__, wmltwice.X`);
+    assert.deepEqual(r.value, [`${SHARED_PACKAGES}/wmltwice.py`, 1]);
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmltwice.py`)}, "w")`, `${SHARED_PACKAGES}/wmltwice.py`, "the file unpacked twice");
+});
+
+test("the window covers a delete: a writer removes an installed file, a cell cannot", { skip }, async () => {
+    shared.writing(() => py.unpackArchive(wheel("wmldel"), "wheel", { extractDir: shared.root }));
+    await refused(`import os\nos.remove(${q(`${SHARED_PACKAGES}/wmldel.py`)})`, `${SHARED_PACKAGES}/wmldel.py`, "a cell's delete");
+    shared.writing(() => py.runPython(`import os\nos.remove(${q(`${SHARED_PACKAGES}/wmldel.py`)})`));
+    const r = await cell(`import os\nos.path.exists(${q(`${SHARED_PACKAGES}/wmldel.py`)})`);
+    assert.equal(r.value, false, JSON.stringify(r));
+});
+
 test("the completer's load writes nothing after boot: its packages are in place already", { skip }, async () => {
     await py.loadPackage(PY_LAZY_LOADS);
     const r = await cell(`import jedi\njedi.__file__`);
