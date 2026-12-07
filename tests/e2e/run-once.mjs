@@ -38,12 +38,14 @@ import { launchExtension, configureExtension, waitForMl, watchRunEvents, tapPage
 import { startFakeLlm } from "./fake-llm.mjs";
 import { wmlhostBinary, registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
 import { shLeaseDecide } from "./bench/sh-lease-approver.mjs";
+import { crashWatcher, crashRefusal } from "./bench/crash-arm.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 import { renderMarkdownPage, lanePrelude } from "./viewer.mjs";
 import { readDotenv } from "../../scripts/dotenv.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { priceHashes } from "./bench/spend.mjs";
 
 /** The default fake-LLM script: read the code off the page, then answer with it. */
@@ -489,6 +491,13 @@ export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"]
  *   Secrets stores them: the worker reads the key through `storage.onChanged`, so every crossing scrubs them from the start.
  * @param {{ width: number, height: number, dpr?: number } | null} [cfg.display] the page's viewport and device pixel ratio
  *   (Playwright's 1280 x 720 at 1 otherwise): what a screenshot measurement varies.
+ * @param {number | null} [cfg.crashAt] crash the run's tab (CDP `Page.crash`) when its Nth PAGE tool call starts
+ *   (bench/crash-arm.mjs `PAGE_TOOLS`), so that call is in flight when the renderer dies (notebooks/move-run/crash-arms).
+ *   Needs a UI `surface` (a console run's loop dies with the page) and `crashHint`; refused when the build is not that
+ *   arm. The result's `crash` says whether and where it fired, and `crash.json` in `artDir` keeps it.
+ * @param {boolean | null} [cfg.crashHint] the arm `crashAt` runs as: true when the build carries arm B's sentence
+ * @param {number | null} [cfg.maxSteps] a UI run's step budget (the start request's `maxSteps`); a console run takes it
+ *   from `agentOptions`. Needs a UI `surface`.
  * @param {Record<string, string> | null} [cfg.agentFiles] files at rest in the run's `/files/agent/` before its first model
  *   call (`__mlStartUserRunForTest`'s TEST-ONLY `agentFiles`, keys `agent/<path>`). Needs a UI `surface`.
  * @returns {Promise<{events, session, runMd, runJson, images, result, error, runMs, stepCount, approvals, transcript, finalUrl, startUrl, backendLabel, models, seedBoundaryStep, seedMs, captured, stream}>}
@@ -503,8 +512,16 @@ export async function runOnce(cfg = {}) {
         dist = null, artDir = null, approve = "auto", capture = "failure",
         focusSidebar = true, hold = false, synthetic = true, sharedWatches = [], watchNotes = {}, nextTurn = null, decide = null, surface = null, keep = null, window: windowMode = null, havePrice = null,
         timeoutMs = followup ? 240000 : 120000, shell = null, files = null, secrets = null, agentFiles = null, display = null,
+        crashAt = null, crashHint = null, maxSteps = null,
         log = () => {}, onEvent = null,
     } = cfg;
+    // Refused before anything starts, never run without: a cell measured with no crash, or as the wrong arm, would be
+    // scored as if it had been.
+    if (crashAt != null) {
+        const why = crashRefusal({ crashAt, crashHint, surface, dist: dist ? path.resolve(dist) : process.env.E2E_DIST ? path.resolve(process.env.E2E_DIST) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../dist") });
+        if (why) throw new Error(`runOnce: ${why}`);
+    }
+    if (maxSteps != null && !surface) throw new Error("runOnce: `maxSteps` is a UI run's budget; a console run takes `agentOptions.maxSteps`");
 
     if (artDir) await mkdir(artDir, { recursive: true });
     const { dump, settle } = makeDumper(artDir);
@@ -531,7 +548,9 @@ export async function runOnce(cfg = {}) {
     /** Set once a run has timed out and been cancelled: the cancel's own events are not the run's (a "cancelled" answer
      *  would be scored as the model's), so the record stops where the deadline found it. */
     let frozen = false;
-    const record = (ev) => { if (frozen) return; events.push(ev); onEvent?.(ev); dump(events); };
+    /** The `crashAt` watcher, once the run's page exists: it sees every event as it is recorded. */
+    let crashWatch = null;
+    const record = (ev) => { if (frozen) return; events.push(ev); onEvent?.(ev); crashWatch?.see(ev); dump(events); };
     let stepCount = 0;
 
     try {
@@ -622,6 +641,12 @@ export async function runOnce(cfg = {}) {
         // reaches the page's window), re-tapped on EVERY document so it survives a cross-page navigation. Dump on EVERY
         // event so a hung/interrupted run still leaves a readable partial transcript.
         await tapPageChannel(page, record);
+        // The crash, fired from the event that says the Nth page call started. Not awaited: the event path never waits on
+        // the browser. A UI run's loop is the worker's, so it goes on and reads the crash error from that call.
+        if (crashAt != null) crashWatch = crashWatcher(crashAt, (at) => {
+            log(`  crashing the run's tab at page call ${crashAt} (${at.tool}, step ${at.step})`);
+            page.context().newCDPSession(page).then((cdp) => cdp.send("Page.crash")).catch(() => {});
+        });
 
         await page.exposeFunction("__obsStep", async (step) => {
             stepCount += 1;
@@ -762,7 +787,7 @@ export async function runOnce(cfg = {}) {
                     // approvalRouting "both": the gates stay in the UI and are ALSO ruled on through __mlApprovals, as a
                     // console run's are here. Only the SW-realm test hook can ask for it.
                     ({ hash: uiHash } = await ext.sw.evaluate(({ tabId, req, agentFiles }) => globalThis.__mlStartUserRunForTest(tabId, req, { approvalRouting: "both", ...(agentFiles ? { agentFiles } : {}) }),
-                        { tabId, agentFiles, req: { task: t, surface, hud: "quiet", ...(stream ? { stream: true } : {}), ...(files ? { files } : {}) } }));
+                        { tabId, agentFiles, req: { task: t, surface, hud: "quiet", ...(maxSteps != null ? { maxSteps } : {}), ...(stream ? { stream: true } : {}), ...(files ? { files } : {}) } }));
                 } else {
                     const outcome = await ext.sw.evaluate(({ h, t, surface }) => globalThis.__mlUserRunActionForTest(h, "send", { text: t, surface }), { h: uiHash, t, surface });
                     if (outcome !== "turn") log(`  (the message started no new turn: ${outcome})`);
@@ -898,6 +923,8 @@ export async function runOnce(cfg = {}) {
                 all.onerror = () => res(null);
             };
         }), uiHash).catch(() => null) : null;
+        const crash = crashAt != null ? { at: crashAt, hint: crashHint, fired: crashWatch?.fired() ?? null, pageCalls: crashWatch?.count() ?? 0 } : null;
+        if (artDir && crash) await writeFile(path.join(artDir, "crash.json"), JSON.stringify(crash, null, 2));
         if (artDir && agentFilesAfter) await writeFile(path.join(artDir, "agent-files-after.json"), JSON.stringify(agentFilesAfter, null, 2));
 
         transcript.push({ kind: "result", task, finalUrl, steps: stepCount, runMs, error: error || null, result: result ?? null });
@@ -909,7 +936,7 @@ export async function runOnce(cfg = {}) {
         }
 
         const out = { events, session, runMd: md, runJson: json, images, result, error, runMs, stepCount, approvals, transcript, finalUrl, startUrl, backendLabel, models, look: lookRoute(session), seedBoundaryStep, seedMs, captured, priceBodies,
-            stream: stream ?? (surface ? false : agentOptions.stream === true), ...(shellInfo ? { shell: shellInfo } : {}), ...(agentFilesAfter ? { agentFilesAfter } : {}) };
+            stream: stream ?? (surface ? false : agentOptions.stream === true), ...(shellInfo ? { shell: shellInfo } : {}), ...(agentFilesAfter ? { agentFilesAfter } : {}), ...(crash ? { crash } : {}) };
         if (keep) {
             // The run is over and measured; the browser, the session and its gates stay live for as long as `keep` says.
             // Each `talk` is one more turn in the same session, with its own deadline.

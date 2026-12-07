@@ -111,6 +111,16 @@ export interface BenchTask {
      * the task's hash when set.
      */
     display?: { width: number; height: number; dpr?: number };
+    /**
+     * Crash the run's tab (CDP `Page.crash`) when its Nth PAGE tool call starts (bench/crash-arm.mjs `PAGE_TOOLS`), so the
+     * call is in flight when the renderer dies: the crash measurement (notebooks/move-run/crash-arms). The arm is the
+     * cell's `__CRASH_ERROR_HINT__` define; a build that is not that arm is refused. Needs a UI `surface`. Part of the
+     * task's hash when set.
+     */
+    crashAt?: number;
+    /** a UI run's step budget (the start request's `maxSteps`; a console run uses `agentOptions`). Needs a UI `surface`.
+     *  Part of the task's hash when set. */
+    maxSteps?: number;
     /** a SECOND measured turn in the same session */
     followup?: string;
     /**
