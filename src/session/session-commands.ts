@@ -12,7 +12,7 @@ import type { MlDebugEvent, SessionResumedPython } from "../contract/contract-de
 import { imagesRefusal, type PromptOrigin, type SentFile } from "../contract/contract-run";
 import { FilesRefused, checkFilesField, type FileTarget } from "../attached-files";
 import { TurnUnreadable } from "../secret-registry";
-import { bytesToB64 } from "../pdf/pdf-wire";
+import { bytesToB64 } from "../contract/bytes-b64";
 import { clientUiOf } from "../agent/current-client";
 import type { SessionHistory } from "./session-store";
 import type { Command, CommandError, CommandFrom, CommandResult, CommandType, FilesListing, ListedSession, ModelChoice, SessionId, SessionSummary, StorageReport, TabGroupInfo, TabInfo } from "./session-host";
