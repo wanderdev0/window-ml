@@ -9,6 +9,7 @@
  */
 import { Certificate, CertificateBody, Role } from "../proto/wmlhub/v1/identity.gen";
 import { Bytes, bytes, concat, sameBytes } from "./hpke";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 const text = new TextEncoder();
 
@@ -359,9 +360,7 @@ async function renewalOf(root: Bytes, body: CertificateBody, index: number, nowM
 export function encodeChain(chain: readonly Certificate[]): string[] {
     return chain.map((c) => {
         const encoded = Certificate.encode(c).finish();
-        let bin = "";
-        for (const b of encoded) bin += String.fromCharCode(b);
-        return btoa(bin);
+        return bytesToB64(encoded);
     });
 }
 
