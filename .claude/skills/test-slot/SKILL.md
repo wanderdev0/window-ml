@@ -105,7 +105,9 @@ A finished record and its log are pruned by when they ENDED, never by submit ord
 `endedAt`, and nothing that ended within the last hour, whatever the count. Before 2026-12-07 the prune took the oldest
 in submission order, so a long suite submitted before twenty short batch jobs was deleted in the pass that marked it
 done, and nine `wait`s found "no ticket". A `wait` on a record that IS pruned reads the ticket's footprint and names its
-ending in the error instead.
+ending in the error instead — the end time and duration, and the exit code when the footprint has one (`exit` was added
+to the line on 2026-12-07; a footprint from before says it records none). The log goes only with its record, so a
+record inside either bound keeps its log.
 
 The price is measured (rule of 2026-11-18): a run costs `base + slope × workers`, from `priceFor`. The sample is the
 last 40 footprints of the same shape when there are 3 or more, else of the same CLASS (`classOf`: `suite` or
