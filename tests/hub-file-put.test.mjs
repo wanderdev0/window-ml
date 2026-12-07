@@ -16,7 +16,7 @@ const { HubRuntime } = await import("../src/hub/runtime/hub-runtime.ts");
 const { FileChunks } = await import("../src/hub/runtime/file-chunks.ts");
 const { frameChunk, sha256Hex, uploadFraction } = await import("../src/hub/file-frame.ts");
 const { checkedFiles } = await import("../src/session/session-commands.ts");
-const { bytesToB64 } = await import("../src/pdf/pdf-wire.ts");
+const { bytesToB64 } = await import("../src/contract/bytes-b64.ts");
 
 /** A PDF of `n` bytes: the header, then bytes no compressor would shrink. */
 function pdf(n, seed = 7) {

@@ -129,13 +129,3 @@ export function putRefusalText(code: string, message: string, path: string): str
  */
 export const putTooLargeText = (size: number, max: number): string =>
     `ml.sh.put: TooLarge: the file is ${size} bytes, and the process host takes at most ${max} bytes in one put; nothing was sent`;
-
-/**
- * Base64 of bytes, in pieces small enough for `String.fromCharCode`'s argument limit.
- * @param bytes the bytes
- */
-export function base64Of(bytes: Uint8Array): string {
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(bin);
-}

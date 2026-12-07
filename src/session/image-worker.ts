@@ -11,6 +11,7 @@
 import encode, { init } from "@jsquash/webp/encode.js";
 import { simd } from "wasm-feature-detect";
 import { isOpaque, PNG_DATA_URL, samePixels, WEBP_LOSSLESS } from "./image-compact";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 let ready: Promise<unknown> | null = null;   // state: plumbing
 
@@ -49,9 +50,7 @@ async function toWebp(url: string): Promise<string | null> {
     if (webp.size >= png.size) return null;
     if (!samePixels((await pixels(webp)).data, img.data)) return null;
     const bytes = new Uint8Array(await webp.arrayBuffer());
-    let bin = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return `data:image/webp;base64,${btoa(bin)}`;
+    return `data:image/webp;base64,${bytesToB64(bytes)}`;
 }
 
 // One at a time: an encode holds a few hundred MB for a large screenshot, and nothing waits on the answer.
