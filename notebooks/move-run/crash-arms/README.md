@@ -59,8 +59,9 @@ fixed rule and were confirmed by Shane (2026-12-07):
    model, and arm B clearly fails for some model, not necessarily the same one. This matches rev 2's next bullet:
    the full run follows only for an arm that did not clearly fail.
 
-A full run of one arm (the pilot clearly failed the other) is checked with `--pilot-failed A`. The failed arm reads
-CLEAR FAIL for every model instead of incomplete.
+A full run of one arm (the pilot clearly failed the other) is checked with `--pilot-failed A`. The report prints that arm
+as "not run: clearly failed at the pilot", with no per-model verdict, since the pilot failed it for some model and the
+full run measured none. The decision counts it as not passing and not incomplete.
 
 ### How few page calls each task can be finished in
 

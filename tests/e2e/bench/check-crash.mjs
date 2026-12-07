@@ -6,7 +6,7 @@
 //   node tests/e2e/bench/check-crash.mjs <sweep dir> --full           (m = 15: does an arm PASS?)
 //   [--seed N]  the draw of the 20 non-F runs to hand-check (default 1)
 //   [--pilot-failed A]  (--full only) an arm the pilot CLEARLY FAILED and the full run therefore left out: it reads
-//                        CLEAR FAIL for every model, so the decision is not held up waiting for runs that were never due
+//                        "not run: clearly failed at the pilot", with no per-model verdict, and does not hold up the decision
 //
 // Writes <sweep dir>/crash-handcheck.md: every F and 20 runs that were not F, drawn at random, for a person to open.
 // Exit 0 once the rule could be applied, 2 when a cell is incomplete, 1 on a usage error.
@@ -23,6 +23,8 @@ export const RULE = {
     pilot: { m: 5, clearFailGoodAtMost: 2, clearFailFAtLeast: 2 },
 };
 export const HANDCHECK_NON_F = 20;
+/** The full run's mark for an arm the pilot clearly failed and the full run left out (`--pilot-failed`). */
+export const NOT_RUN = "NOT RUN";
 
 /** Wilson 95% interval for k of n, the spread shown beside a count (not part of the rule). */
 export function wilson(k, n) {
@@ -177,8 +179,10 @@ export function report(recs, mode, { seed = 1, failed = [] } = {}) {
         lines.push("");
     }
     for (const a of failed) {
-        byArm[a] = Object.fromEntries(models.map((m) => [m, "CLEAR FAIL"]));
-        lines.push(`arm ${a}: CLEAR FAIL for every model in the pilot, so not run here (--pilot-failed)`, "");
+        // No per-model verdict: the pilot failed the arm for SOME model, and the full run measured none. It is neither a
+        // pass nor incomplete to the decision.
+        byArm[a] = Object.fromEntries(models.map((m) => [m, NOT_RUN]));
+        lines.push(`arm ${a}: not run: clearly failed at the pilot (--pilot-failed)`, "");
     }
     const rate = noCrashRate(recs, RULE[mode].m);
     lines.push(`Runs that did not measure the crash, per arm (the same run until the crash: a gap is a harness fault): ${Object.keys(rate).sort().map((a) => `${a} ${rate[a].noCrash} of ${rate[a].runs} (${rate[a].runs ? pct(rate[a].noCrash / rate[a].runs) : "none"})`).join(", ")}`, "");

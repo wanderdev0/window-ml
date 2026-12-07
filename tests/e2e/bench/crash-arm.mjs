@@ -56,8 +56,12 @@ export function crashWatcher(crashAt, fire) {
 }
 
 /**
- * Whether the build in `dist` carries arm B's sentence, read from the worker bundle that holds the crash error. Null
- * when the bundle is not there or does not hold the crash error at all (a build this check cannot judge).
+ * Whether the build in `dist` is arm B, read from the worker bundle that holds the crash error. Null when the bundle is
+ * not there, does not hold the crash error, or does not show the folded flag (a build this check cannot judge).
+ *
+ * The sentence's own text is no sign of the arm: the core bundle is not minified, so `CRASH_HINT` stays in an arm A
+ * build as an unused constant. What differs is the flag esbuild folds from the define, `var CRASH_HINT_ON = true;` or
+ * `false;` (page-reachable.ts). A renamed or minified flag reads null, so the run is refused, never run as the wrong arm.
  * @param {string} dist
  * @returns {boolean | null}
  */
@@ -66,7 +70,10 @@ export function bundleHasHint(dist) {
     if (!existsSync(file)) return null;
     const js = readFileSync(file, "utf8");
     if (!js.includes("its renderer died")) return null;
-    return js.includes(CRASH_HINT.trim());
+    // A line of its own: a dirty tree's build carries its diff as one escaped string (BUILD_DIFF), which can name the flag.
+    const flags = [...js.matchAll(/^\s*var CRASH_HINT_ON = (true|false);$/gm)].map((m) => m[1]);
+    if (flags.length !== 1) return null;
+    return flags[0] === "true";
 }
 
 /**

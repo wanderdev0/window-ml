@@ -155,15 +155,32 @@ const fakeDist = (body) => {
     return d;
 };
 
-test("the bundle check reads the arm off the built worker, and says when it cannot tell", () => {
-    assert.equal(bundleHasHint(fakeDist(`x="${MAIN_CRASH}"`)), false);
-    assert.equal(bundleHasHint(fakeDist(`x="${MAIN_CRASH + CRASH_HINT}"`)), true);
+/** A worker bundle as esbuild writes page-reachable.ts: the sentence kept as a constant in BOTH arms, the flag folded. */
+const bundle = (on) => `var CRASH_HINT = "${CRASH_HINT}";\nvar CRASH_HINT_ON = ${on};\nreturn "${MAIN_CRASH}" + (CRASH_HINT_ON ? CRASH_HINT : "");`;
+
+test("the bundle check reads the arm off the folded flag, not the sentence, which an arm A build keeps too", () => {
+    assert.equal(bundleHasHint(fakeDist(bundle(false))), false, "arm A holds the sentence's text and is still A");
+    assert.equal(bundleHasHint(fakeDist(bundle(true))), true);
+    assert.equal(bundleHasHint(fakeDist(`x="${MAIN_CRASH + CRASH_HINT}"`)), null, "the sentence with no flag: cannot judge");
+    assert.equal(bundleHasHint(fakeDist(`${bundle(false)}\nvar CRASH_HINT_ON = true;`)), null, "two flags: cannot judge");
+    const diff = `BUILD_DIFF = '+ * \`var CRASH_HINT_ON = true;\` or \`false;\`\\n';`;
+    assert.equal(bundleHasHint(fakeDist(`${diff}\n${bundle(false)}`)), false, "a dirty tree's embedded diff naming the flag is not read as the flag");
     assert.equal(bundleHasHint(fakeDist("nothing here")), null, "a bundle without the crash error");
     assert.equal(bundleHasHint(fakeDist(null)), null, "no bundle");
 });
 
+test("both arms' real builds read as their arm (esbuild, as build.mjs runs it)", () => {
+    for (const [arm, want] of [["off", false], ["on", true]]) {
+        const out = fs.mkdtempSync(path.join(os.tmpdir(), `crash-build-${arm}-`));
+        const r = spawnSync(process.execPath, ["build.mjs", "--outdir", out, "--define", `__CRASH_ERROR_HINT__="${arm}"`], { cwd: ROOT, encoding: "utf8" });
+        assert.equal(r.status, 0, r.stderr);
+        assert.equal(bundleHasHint(out), want, arm);
+        fs.rmSync(out, { recursive: true, force: true });
+    }
+});
+
 test("a crash run is refused with no surface, no arm, a bad crashAt, an unreadable build or the wrong arm's build", () => {
-    const a = fakeDist(`x="${MAIN_CRASH}"`), b = fakeDist(`x="${MAIN_CRASH + CRASH_HINT}"`);
+    const a = fakeDist(bundle(false)), b = fakeDist(bundle(true));
     assert.equal(crashRefusal({ crashAt: 2, crashHint: false, surface: "hud", dist: a }), null);
     assert.equal(crashRefusal({ crashAt: 2, crashHint: true, surface: "hud", dist: b }), null);
     assert.match(crashRefusal({ crashAt: 2, crashHint: false, surface: null, dist: a }), /needs a UI `surface`/);
@@ -175,7 +192,7 @@ test("a crash run is refused with no surface, no arm, a bad crashAt, an unreadab
 });
 
 test("runOnce refuses before launching anything: a wrong-arm build, a console crash run, a console step cap", async () => {
-    const a = fakeDist(`x="${MAIN_CRASH}"`);
+    const a = fakeDist(bundle(false));
     await assert.rejects(runOnce({ crashAt: 2, crashHint: true, surface: "hud", dist: a }), /^Error: runOnce: .*lacks arm B's sentence/);
     await assert.rejects(runOnce({ crashAt: 2, crashHint: false, dist: a }), /^Error: runOnce: .*needs a UI `surface`/);
     await assert.rejects(runOnce({ maxSteps: 12 }), /^Error: runOnce: `maxSteps` is a UI run's budget/);
@@ -329,6 +346,9 @@ test("a full run of arm B alone, A clearly failed in the pilot, is decided rathe
     const recs = ["m1", "m2"].flatMap((m) => TASKS.flatMap((t) => runs(m, "B", t, "CCCCCCCCCCCCCKK")));
     assert.match(report(recs, "full").text, /UNDECIDED: arm A is incomplete/);
     const r = report(recs, "full", { failed: ["A"] });
+    assert.match(r.text, /^arm A: not run: clearly failed at the pilot \(--pilot-failed\)$/m);
+    assert.doesNotMatch(r.text, /m[12], arm A:/, "no per-model verdict for the arm that was not run");
+    assert.doesNotMatch(r.text, /CLEAR FAIL/, "the full run does not claim the pilot's verdict for every model");
     assert.match(r.text, /Decision: B PASSES/);
     assert.ok(r.complete);
     assert.throws(() => report(recs, "pilot", { failed: ["A"] }), /for the full run/);
