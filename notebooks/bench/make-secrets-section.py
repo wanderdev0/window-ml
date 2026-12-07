@@ -1468,7 +1468,7 @@ for c in sorted(fails["failure"].unique()) if len(fails) else []:
         n0 = [int(((arms.model == m) & (arms.arm == "none")).sum()) for m in SWEEP_MODELS]
         n1 = [int(((arms.model == m) & (arms.arm == arm)).sum()) for m in SWEEP_MODELS]
         fail_rows.append({"class": c, "arm": arm, "none": sum(x0), arm: sum(x1), "p (two-sided, exact, stratified)": exact_strat_p(x0, x1, n0, n1, 2)})
-display(pd.DataFrame(fail_rows) if fail_rows else "nothing to test")
+display(pd.DataFrame(fail_rows).reindex(columns=["class", "arm", "none", "search", "pointer", "p (two-sided, exact, stratified)"]) if fail_rows else "nothing to test")
 """)
 
 md("""
@@ -1575,8 +1575,10 @@ order: each sitting ran one model; within it, the arms were INTERLEAVED (repeat 
 repeat r + 1, the leading arm rotating with repeat and task), not blocked. qwen3.8 ran in two sittings (the first stopped
 by hand after 75 runs, about repeats 0-12; the rest resumed from the cache), gemma4 and dsv4-flash in one each. All four
 at commit 453dd385, served parameters and digests checked equal by the pre-flight; the extension sends no seed. The
-counts by model, arm and repeat block are below: a drift in time or server state would fall on all three arms of a block
-alike.
+`placeholder` counts by model, arm and repeat block are below. The blocks split on REPEAT INDEX (r0-29 and r30-59), which
+is not time order: a rerun of a failed cell and qwen3.8's resumed sitting run out of repeat order, and no timestamp enters
+the table. It shows whether the arms differ differently in the first and the second half of the repeats; it is no test of
+a drift over a sitting. Within one repeat the arms ran side by side, so a drift that moved slowly fell on all three arms.
 
 **The three builds, byte by byte.** The sweep's own three bundles at 453dd385 (one per arm, in the sweep checkout's
 `tests/e2e/artifacts/builds/`) differ, in every file, in exactly two things: the arm constant `SECRETS_DOCS_ARM`, and the
@@ -1592,6 +1594,7 @@ exp = arms[arms.task == "hidden-env"].groupby(["model", "arm"]).agg(runs=("task"
                                                                section_read=("docsReadSecrets", lambda s: int((s > 0).sum())),
                                                                pointer_shown=("pointerShown", lambda s: int((s > 0).sum())))
 display(exp.unstack("arm"))
+# Split on repeat index, not on time order (the text above).
 ac = arms[arms.task == "attached-conn"].assign(block=lambda f: np.where(f["repeat"] < 30, "r0-29", "r30-59"))
 display(ac.groupby(["model", "block", "arm"])["placeholder"].sum().unstack("arm"))
 """)
