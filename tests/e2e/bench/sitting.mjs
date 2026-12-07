@@ -8,7 +8,7 @@
 // an earlier one ran is compared with the earlier record. Nothing here holds the server's address.
 
 import { createHash } from "node:crypto";
-import { readFile, appendFile } from "node:fs/promises";
+import { readFile, appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 
 /** The sittings file of a sweep. */
@@ -90,10 +90,74 @@ export function sittingIssues(prior, now) {
         if (b.parameters !== s?.parameters) out.push(`${model}: served parameters changed since the sitting of ${before.started}`);
         if (JSON.stringify(b.owuiParams ?? null) !== JSON.stringify(s?.owuiParams ?? null)) out.push(`${model}: Open WebUI's params changed since the sitting of ${before.started}`);
     }
+    if (first?.preregSha && now.preregSha !== first.preregSha) out.push(`the pre-registration's sha256 is ${first.preregSha.slice(0, 12)} in the first sitting, ${String(now.preregSha ?? "absent").slice(0, 12)} now`);
     for (const kind of ["files", "texts"]) {
         for (const [f, sha] of Object.entries(first?.[kind] ?? {})) {
             if (now[kind]?.[f] !== sha) out.push(`${f}: sha256 ${sha.slice(0, 12)} in the first sitting, ${String(now[kind]?.[f] ?? "absent").slice(0, 12)} now`);
         }
     }
     return out;
+}
+
+/**
+ * The seed a resumed sitting reuses (`interleave: "random"`): the latest earlier sitting of the sweep that recorded a seed
+ * for the same models (the same `--only` scope), so a later invocation continues the order already drawn instead of
+ * drawing another. Null when there is none, and the caller draws.
+ * @param {object[]} prior the sweep's earlier sittings, oldest first
+ * @param {string[]} models the models this invocation runs
+ * @returns {number|null}
+ */
+export function resumeSeed(prior, models) {
+    const want = [...new Set(models)].sort().join("\n");
+    const hit = [...prior].reverse().find((p) => Number.isInteger(p.seed) && Object.keys(p.models ?? {}).sort().join("\n") === want);
+    return hit ? hit.seed : null;
+}
+
+/**
+ * The models a sitting runs, as its pre-flight records them and as a resume matches them: each cell's own model, else the
+ * backend's, with none dropped. One function, so a resumed sitting finds the record its pre-flight wrote.
+ * @param {Array<{ effects: { backend?: { model?: string } } }>} cells the sitting's cells
+ * @param {string|undefined} fallback the backend's model, for a cell that names none
+ * @returns {string[]}
+ */
+export const sittingModels = (cells, fallback) => [...new Set(cells.map((c) => c.effects.backend?.model ?? fallback).filter(Boolean))];
+
+/**
+ * Whether a variant build cached on disk may be used. A spec with `preflight` (a confirmatory sweep) runs from a clean
+ * tree at one commit, so a build whose meta says it was built from a dirty tree, or has no meta (built before this was
+ * recorded), is not reused: the commit12-hash directory name does not tell a clean build from a dirty one at the same HEAD.
+ * @param {{ dirty?: boolean, commit?: string }|null} meta the build-meta.json beside the build, or null when absent
+ * @param {boolean} strict the spec has a `preflight`
+ * @returns {boolean}
+ */
+export const variantReusable = (meta, strict) => !strict || (!!meta && meta.dirty === false);
+
+/** The file beside a variant build that says what tree it was built from. */
+export const BUILD_META = "build-meta.json";
+
+/**
+ * The pre-flight of a sitting, as run.mjs starts it: the record of what this sitting runs against (the commit, the tree's
+ * state, each model as served, the sha256 of the spec's files and texts, the pre-registration's sha256 and the order's
+ * seed), checked against the sweep's earlier sittings and, if nothing has moved, APPENDED to sittings.jsonl. Called before a
+ * build or a run, so a sitting's seed and pre-registration are on disk before its first run.
+ * @param {{ spec: { name: string, interleave?: string, preflight: { files?: string[], texts?: Record<string, string>, preregSha?: string } }, sweepDir: string, root: string, commit: string, dirty: boolean, cells: number, seed?: number, served: Record<string, any> }} o
+ * @returns {Promise<{ now: object, prior: object[] }>}
+ * @throws when the sitting may not start
+ */
+export async function startSitting({ spec, sweepDir, root, commit, dirty, cells, seed, served }) {
+    const now = {
+        started: new Date().toISOString(), commit, dirty, cells,
+        models: served,
+        files: await fileShas(root, spec.preflight.files ?? []),
+        texts: Object.fromEntries(Object.entries(spec.preflight.texts ?? {}).map(([k, v]) => [k, sha256(v)])),
+        // The pre-registration's sha256 and the order's seed: recorded BEFORE the first run, never changed by a later sitting (preregSha).
+        ...(spec.preflight.preregSha ? { preregSha: spec.preflight.preregSha } : {}),
+        ...(seed !== undefined ? { seed, interleave: spec.interleave } : {}),
+    };
+    const prior = await readSittings(sweepDir);
+    const issues = sittingIssues(prior, now);
+    if (issues.length) throw new Error(`${spec.name}: this sitting may not start:\n${issues.map((s) => `  - ${s}`).join("\n")}`);
+    await mkdir(sweepDir, { recursive: true });
+    await recordSitting(sweepDir, now);
+    return { now, prior };
 }

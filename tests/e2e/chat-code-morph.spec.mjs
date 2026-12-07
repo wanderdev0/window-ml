@@ -67,8 +67,9 @@ test("a call written in fragments FASTER than the live view is drawn still flies
     // 13 fragments 5 ms apart arrive inside one 90 ms throttle window of the live stream (sw-run-host.ts STREAM_EMIT_MS), then the
     // writer stalls and sends the last one, then stalls again: the page draws the live call twice, the second time with all 14
     // pieces counted and 400 ms to draw it before the step lands. Counted by renders, that read as a call sent whole and nothing
-    // flew. The stalls keep the count off the race between the stream's final flush and the step: with no gap, a loaded runner
-    // drew both in one frame and the page only ever saw the first piece's count.
+    // flew. The row tells a render-counting build apart only while the throttle draws the 13 quick pieces as ONE render; a
+    // leading-edge emit in STREAM_EMIT_MS would make that three, enough to pass by renders. The stalls keep this row off the race
+    // between the stream's final flush and the step reaching the page in one frame, which live-hold.test.mjs pins at the unit.
     const emit = [...Array.from({ length: 13 }, () => ({ kind: "call" })), { kind: "pause", ms: 400 }, { kind: "call" }, { kind: "pause", ms: 400 }];
     expect(await flew({ call: "fragments", stream: true, delay: 5, emit }), "the characters flew though the page drew the call only twice").toBe(true);
 });
