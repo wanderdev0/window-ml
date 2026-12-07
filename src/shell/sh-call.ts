@@ -64,8 +64,8 @@ export function manifestsFor(stored: readonly StoredManifest[] | undefined, root
     };
 }
 
-/** `a/./b/../c` → `a/c`, for an absolute path; textual only (symlinks are the host's to resolve). */
-const normalPath = (p: string): string => {
+/** `a/./b/../c` → `/a/c`: the one textual normaliser for a shell path, so a path compares the same wherever it is checked (symlinks are the host's to resolve). `..` at the top stays at `/`; a backslash or a NUL is an ordinary character. */
+export const normalPath = (p: string): string => {
     const out: string[] = [];
     for (const c of p.split("/")) {
         if (c === "" || c === ".") continue;
