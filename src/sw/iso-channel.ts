@@ -12,7 +12,7 @@ import type { PreRead } from "../pointers/named-reads";
 import type { DerefRead, DerefMeta } from "../contract/contract-pointers";
 import type { TableLike } from "../contract/contract-fetch";
 import { pipeStages } from "../pointers/token-pipe";
-import { FS_READ_OPS, type FsReadOp } from "../ml/ml-fs";
+import { FS_READ_OPS, FS_WRITE_OPS, type FsOp } from "../ml/ml-fs";
 import { checkReadPlan, type StoredReadPlan } from "../table/table-plan";
 
 /** How many requests one isolated exec may send. Past it every request is refused without any work. */
@@ -26,10 +26,10 @@ const MAX_NAMES = 4096;
 /** How many `ml.fs` reads one isolated exec may send, counted apart from the pointer reads: 4 GiB of 512 KiB chunks. */
 export const ISO_FS_ASK_MAX = 8192;
 
-/** The reader ops an `ml.fs` request may name: its reads. A write op is never forwarded. */
-export const ISO_FS_OPS = FS_READ_OPS;
-/** The read op an isolated exec's `ml.fs` request names, as the call's server checks it. */
-export type IsoFsOp = FsReadOp;
+/** The reader ops an `ml.fs` request may name: its reads, and its writes when the server was built with `fsWrites`. */
+export const ISO_FS_OPS = [...FS_READ_OPS, ...FS_WRITE_OPS] as const;
+/** The op an isolated exec's `ml.fs` request names, as the call's server checks it. */
+export type IsoFsOp = FsOp;
 
 /** What a request is answered with: the data, or the error the world throws (with the reader's errno code, for `ml.fs`). */
 export type IsoAnswer = { ok: unknown } | { error: string; code?: string };
@@ -46,9 +46,12 @@ export interface IsoDeps {
     /** `ml.sh`'s calls, bound by the worker to the run and the step the exec runs in (sw-shell-call.ts); absent for a
      *  script that does not name `ml.sh`, which then has no `ml.sh` to call. */
     sh?: (call: "run" | "read" | "put", args: unknown[]) => Promise<IsoAnswer>;
-    /** `ml.fs`'s reads, bound by the worker to the run's session (sw-fs-call.ts); absent for a script that does not name
+    /** `ml.fs`'s calls, bound by the worker to the run's session (sw-fs-call.ts); absent for a script that does not name
      *  `ml.fs`. The op and its arguments are checked here first (`fsArgsOk`). */
     fs?: (op: IsoFsOp, args: unknown[]) => Promise<IsoAnswer>;
+    /** Whether `fs` takes the write ops. Absent or false, each is answered EROFS here and never sent: the worker's own
+     *  construction decides, never anything the request says (FILE_ATTACHMENTS.md, "Writes"). */
+    fsWrites?: boolean;
 }
 
 /** The sentence a refused request throws in the world. */
@@ -63,10 +66,17 @@ export const ISO_REFUSED = {
     noSh: "ml.sh is not available in this exec: the approved script did not name it.",
     noFs: "ml.fs is not available in this exec: the approved script did not name it.",
     fsBudget: `This exec read the session's files more than ${ISO_FS_ASK_MAX} times through ml.fs, so the rest are refused. Read larger ranges, or fewer files in one exec.`,
+    fsReadOnly: "ml.fs: the session's files are read-only in this exec.",
 } as const;
 
-/** The reader's chunk: the most one `read` request may ask for (files-reader.ts `FILES_CHUNK`). */
+/** The reader's chunk: the most one `read` or `write` request may carry (files-reader.ts `FILES_CHUNK`). */
 const FS_READ_MAX = 512 * 1024;
+
+/** The longest base64 text one `write` request may carry: one chunk's bytes. */
+const FS_WRITE_B64_MAX = Math.ceil(FS_READ_MAX / 3) * 4;
+
+/** The flags the reader's `openWrite` takes (files-reader.ts `WriteFlags`). */
+const WRITE_FLAGS = ["w", "a", "r+", "x"];
 
 /** A descriptor, a position or a length: a whole number the reader can take. */
 const whole = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
@@ -86,6 +96,11 @@ export function fsArgsOk(op: IsoFsOp, a: unknown[]): boolean {
         }
         case "read": return a.length === 3 && whole(a[0]) && whole(a[1]) && whole(a[2]) && (a[2] as number) <= FS_READ_MAX;
         case "fstat": case "close": return a.length === 1 && whole(a[0]);
+        case "begin": return a.length === 0;
+        case "openWrite": return a.length === 3 && typeof a[0] === "string" && WRITE_FLAGS.includes(a[1] as string) && whole(a[2]);
+        case "write": return a.length === 3 && whole(a[0]) && whole(a[1]) && typeof a[2] === "string" && a[2].length <= FS_WRITE_B64_MAX && /^[A-Za-z0-9+/]*={0,2}$/.test(a[2]);
+        case "truncate": return a.length === 2 && whole(a[0]) && whole(a[1]);
+        case "closeWrite": case "commitTx": case "abortTx": return a.length === 1 && whole(a[0]);
     }
 }
 
@@ -114,6 +129,7 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
             const c = (q as { call?: unknown }).call, a = (q as { args?: unknown }).args;
             if (!deps.fs) return { error: ISO_REFUSED.noFs };
             if (!(ISO_FS_OPS as readonly unknown[]).includes(c) || !Array.isArray(a) || !fsArgsOk(c as IsoFsOp, a)) return { error: ISO_REFUSED.malformed };
+            if ((FS_WRITE_OPS as readonly unknown[]).includes(c) && deps.fsWrites !== true) return { error: ISO_REFUSED.fsReadOnly, code: "EROFS" };
             try { return await deps.fs(c as IsoFsOp, a); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
         }
         if (left <= 0) return { error: ISO_REFUSED.budget };

@@ -357,7 +357,8 @@ test("members ml.fs does not have throw ERR_ML_FS_UNSUPPORTED at the call; the f
     // A file system with no modes and no links (FILE_ATTACHMENTS.md, "Narrower than Node"): an errno with the path.
     await assert.rejects(mine.chmod(f, 0o600), { code: "EROFS", syscall: "chmod", path: f });
     await assert.rejects(mine.chown(f, 1, 1), { code: "EROFS", syscall: "chown", path: f });
-    await assert.rejects(mine.symlink(f, ML_P("agent/link")), { code: "EPERM", syscall: "symlink", path: f, dest: ML_P("agent/link") });
+    // While writes are off every folder is read-only, agent/ too: EROFS (with writes on, EPERM: ml-fs-writes.test.mjs).
+    await assert.rejects(mine.symlink(f, ML_P("agent/link")), { code: "EROFS", syscall: "symlink", path: f, dest: ML_P("agent/link") });
     await assert.rejects(mine.readlink(f), { code: "EINVAL", syscall: "readlink", path: f });
     refusedAtTheCall(() => mine.statfs(ML_P("")), "statfs");
 });
