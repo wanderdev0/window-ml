@@ -1,6 +1,6 @@
 {
-  "commit": "6a229bbca378861426064b58dffa2f8c2687c69c",
-  "extracted_at": "2026-12-06T10:25:22+00:00",
+  "commit": "043f2e34a7a5f8af3d6ace3db37a14b5e57acb26",
+  "extracted_at": "2026-12-07T12:12:06+00:00",
   "rows": [
     {
       "at": [
@@ -7984,6 +7984,7 @@
     },
     {
       "files": 679,
+      "redundant": 27515,
       "row": "meta",
       "tokens": 1332258
     }

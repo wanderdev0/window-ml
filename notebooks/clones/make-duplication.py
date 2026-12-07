@@ -47,7 +47,7 @@ DATA = wmlnb.ROOT / "notebooks" / "clones" / "data" / "duplication"
 
 def rows_token():
     t = json.load(open(SRC / "token-clones.json"))
-    return [{"row": "group", **g} for g in t["groups"]] + [{"row": "near", **p} for p in t["near"]] + [{"row": "meta", "files": t["files"], "tokens": t["tokens"]}]
+    return [{"row": "group", **g} for g in t["groups"]] + [{"row": "near", **p} for p in t["near"]] + [{"row": "meta", "files": t["files"], "tokens": t["tokens"], "redundant": t["redundant"]}]
 def rows_pairs():
     keep = ["cos", "jac", "tier", "drop", "token", "at_a", "at_b", "name_a", "name_b", "tokens_a", "tokens_b", "tests_a", "tests_b"]
     return [{k: p[k] for k in keep} for p in json.load(open(SRC / "pairs.json"))]
@@ -71,14 +71,16 @@ pd.DataFrame(wmlnb.provenance(DATA / "token-clones.json", DATA / "pairs.json", D
 md("""
 ## 1. Copies (the token detector)
 
-How much of `src/` is redundant copy: for each exact-shape group, the tokens of every instance but one.
+How much of `src/` is redundant copy: the token positions covered by every group's instances but its first, counted
+once (a union). A sum of (instances − 1) · tokens over the groups would count a position twice where kept groups
+overlap, a run group beside the statement groups inside it; on `src/` that sum reads 0.4 points higher.
 """)
 
 code("""
 meta = next(r for r in tok if r["row"] == "meta")
 groups = pd.DataFrame([r for r in tok if r["row"] == "group"])
 near = pd.DataFrame([r for r in tok if r["row"] == "near"])
-redundant = int(((groups.instances - 1) * groups.tokens).sum())
+redundant = meta["redundant"]
 print(f'{meta["files"]} files, {meta["tokens"]:,} tokens; {len(groups)} groups (≥50 tokens), {len(near)} near-miss function pairs')
 print(f'redundant tokens: {redundant:,} = {100 * redundant / meta["tokens"]:.1f}% of src/')
 print("groups by kind:", dict(Counter(groups.kind)))
@@ -179,7 +181,7 @@ md("""
 Four clusters from the lists above were handed to separate agents to CONFIRM, not fix: read both sides and their
 callers, then feed both implementations the same adversarial inputs (a differential test) or, where reading could
 not settle it, a characterization test of each. Their reports and probes are in [confirm/](confirm/); the probes
-(`*.probe.mjs`, 20 tests, outside the suite) run with
+(`*.probe.mjs`, 42 tests, outside the suite) run with
 `node scripts/test-slot.mjs run -- node --import tsx --test notebooks/clones/confirm/*.probe.mjs`. Module-private
 functions are copied into the probes verbatim with a file:line citation, so a probe goes stale when its source moves.
 

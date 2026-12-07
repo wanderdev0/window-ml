@@ -225,8 +225,8 @@ token sequences of syntactic units (identifiers and literals abstracted) and kee
 What makes the ranking usable is the PARAMETER count: the positions where the copies differ, collapsed by consistent
 renaming. Extracting a copy costs a function signature, so a group needing a parameter for every second token is a
 shape coincidence, not a copy, and the score `(n−1)·tokens·max(0, 1 − 4·params/tokens)` sinks it. On `src/` this
-finds 2.5% of tokens redundant at a 50-token minimum: little, and mostly UI markup and a few re-declared helpers. Most
-of the repo's copy is in `tests/` (about 12%): shared preambles and harness functions copied between a red-team test
+finds 2.1% of tokens redundant at a 50-token minimum: little, and mostly UI markup and a few re-declared helpers. Most
+of the repo's copy is in `tests/` (about 10%): shared preambles and harness functions copied between a red-team test
 and its positive twin.
 
 **jscpd finds a different set.** It matches identical token WINDOWS: it does not abstract names (so it misses

@@ -398,12 +398,18 @@ function main() {
     groups.sort((x, y) => y.score - x.score);
     const near = o.near ? nearMisses(fns, files, o.sim) : [];
     const totalTokens = files.reduce((s, F) => s + F.ids.length, 0);
+    // The headline figure: token positions a merge would remove, as a UNION over every group's instances but its first.
+    // A sum of (instances − 1) · tokens counts a position twice when kept groups overlap (a run group beside the statement
+    // groups inside it); the union counts it once.
+    const extra = files.map((F) => new Uint8Array(F.ids.length));
+    for (const g of groups) for (const c of g.inst.slice(1)) extra[c.fi].fill(1, c.a, c.b);
+    const redundant = extra.reduce((s, u) => s + u.reduce((t, x) => t + x, 0), 0);
 
     const loc = (c) => { const F = files[c.fi]; const [l1, l2] = lines(F, c.a, c.b); return { file: F.file, from: l1, to: l2 }; };
 
     if (o.json) {
         console.log(JSON.stringify({
-            files: files.length, tokens: totalTokens,
+            files: files.length, tokens: totalTokens, redundant,
             groups: groups.slice(0, o.top).map((g) => ({ score: g.score, tokens: g.tokens, instances: g.inst.length, params: g.params, kind: g.kind, label: g.inst[0].label, at: g.inst.map(loc) })),
             near: near.slice(0, o.topNear).map((p) => ({ score: p.score, jaccard: +p.jac.toFixed(3), a: { name: p.f.name, ...loc(p.f) }, b: { name: p.g.name, ...loc(p.g) } })),
         }, null, 2));
@@ -415,10 +421,9 @@ function main() {
     files.forEach((F, i) => { covered[i] = new Uint8Array(F.ids.length); });
     for (const g of groups) for (const c of g.inst) covered[c.fi].fill(1, c.a, c.b);
     const cov = covered.map((u) => u.reduce((s, x) => s + x, 0));
-    const redundant = groups.reduce((s, g) => s + (g.inst.length - 1) * g.tokens, 0);
 
     console.log(`${files.length} files, ${totalTokens.toLocaleString()} tokens, ${groups.length} clone groups (min ${o.minTokens} tokens), ${near.length} near-miss function pairs (Jaccard ≥ ${o.sim}) — ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-    console.log(`redundant tokens in exact-shape groups (instances − 1): ${redundant.toLocaleString()} (${((100 * redundant) / totalTokens).toFixed(1)}% of all tokens)\n`);
+    console.log(`redundant tokens (every instance but the first, union over groups): ${redundant.toLocaleString()} (${((100 * redundant) / totalTokens).toFixed(1)}% of all tokens)\n`);
 
     if (o.files) {
         const rows = files.map((F, i) => ({ file: F.file, tokens: F.ids.length, cov: cov[i] })).filter((r) => r.cov > 0).sort((x, y) => y.cov - x.cov).slice(0, o.top);
