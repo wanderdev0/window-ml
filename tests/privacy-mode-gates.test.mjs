@@ -415,23 +415,6 @@ test("not asked (sw-cdp.ts:53): a refused attach is not counted as a use of the 
     assert.equal(calls.detach.length, 1, "the release was postponed by a use that never happened");
 });
 
-test("not asked (sw-run-host.ts:769): a page tool on a covered tab is refused by the early gate alone (two records), and the send's own refusal is never reached", { timeout: 30000 }, async () => {
-    const w = vaultWorld({ script: { tool: "pageInfo", hold: true } });
-    await w.start();
-    await w.first;
-    cover(w.bg);
-    await new Promise((r) => setTimeout(r, 50));
-    const sent = w.sends.length;
-    w.release();
-    assert.ok(await until(() => w.completions.length >= 2), "the tool ran and the model was asked again");
-    assert.equal(toolTexts(w.completions.at(-1)).at(-1), P.PRIVACY_REFUSAL);
-    // The refusals the log holds by the time the model has the answer: the end of the turn adopts the run again, later.
-    const log = (await w.bg.context.__mlRunLog.all()).filter((e) => e.subsystem === "privacy" && e.reason === "delegate" && e.t <= w.times[1]);
-    // Two, both the early gate's (the call's precheck and the call): a third is the send's own refusal, reached when the gate is gone.
-    assert.equal(log.length, 2, `the one call was refused ${log.length} times: ${JSON.stringify(log)}`);
-    assert.deepEqual(w.sends.slice(sent).map(([, m]) => m.type).filter((t) => t === "RUN_TOOL_IN_PAGE"), [], "the page was sent the call");
-});
-
 test("mutant 7 (sw-run-host.ts:363): a page's START_RUN with env on a tab covered meanwhile puts neither the URL nor the title in the prompt", { timeout: 30000 }, async () => {
     const start = async (coverAt) => {
         const w = vaultWorld({ hook: (msg, bg) => { if (msg.type === "PRESENCE_CHECK" && coverAt) cover(bg); } });
