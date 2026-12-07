@@ -173,6 +173,20 @@ test("session.continue only for a run stopped at its cap, through the page that 
     }
 });
 
+test("session.continue after a FAILED run is its Retry, through the page; a finished or cancelled run still has nothing to continue", async () => {
+    const w = world();
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.ingest(ev("aaaa0001", "agent-result", { summary: "", steps: 0, hitCap: false, error: "The connection to the server was cut mid-answer (network error), after 40 bytes of it had arrived." }), { tabId: TAB, trusted: true });
+    assert.equal(w.index.get("aaaa0001").status, "error");
+    w.deps.toPage = async (_t, action, body) => { assert.deepEqual([action, body], ["continue", { hash: "aaaa0001" }]); return "continued"; };
+    assert.equal(code(await createCommandHandler(w.deps)({ type: "session.continue", session: sid("aaaa0001") })), "ok");
+    for (const [hash, result] of [["bbbb0002", { summary: "done", steps: 1, hitCap: false }], ["cccc0003", { summary: "", steps: 1, hitCap: false, cancelled: true }]]) {
+        w.index.ingest(start(hash), { tabId: TAB, trusted: true });
+        w.index.ingest(ev(hash, "agent-result", result), { tabId: TAB, trusted: true });
+        assert.equal(code(await createCommandHandler(w.deps)({ type: "session.continue", session: sid(hash) })), "conflict", hash);
+    }
+});
+
 test("session.continue carries a chosen step budget, and refuses one that is not a budget", async () => {
     const w = world();
     w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });

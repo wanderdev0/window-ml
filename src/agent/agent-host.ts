@@ -315,5 +315,31 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         subcallTokens: deps.subcallTokens,   // this turn's delegated vision sub-call tally (background-accumulated)
     };
     return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, renderPages: deps.renderPages }, loopDeps)
-        .then(result => ({ result, messages: built }));
+        .then(result => ({ result, messages: built }), (err) => { throw withTurnHistory(err, built); });
+}
+
+/** The history a failed turn reached, carried on its error: every finished step is in it (a tool's result included)
+ *  and the call that failed is not, so storing it makes Retry ask that call again without running a step twice. */
+export interface TurnFailure extends Error { turnHistory?: NeutralMessage[] }
+
+/** A failed turn's history when a resume may start from it, else undefined. It may when it ends where a model call
+ *  was next: on the person's message or a tool's result. A history ending on a tool call whose result is missing (a
+ *  throw while a tool ran) is not resumable: the server would refuse a call with no answer. */
+export function resumableHistory(messages: NeutralMessage[] | undefined): NeutralMessage[] | undefined {
+    const last = messages?.[messages.length - 1];
+    if (!messages || !last || (last.role !== "user" && last.role !== "tool")) return undefined;
+    // Every call of the last step answered: as many tool results after it as it made calls.
+    let i = messages.length - 1, results = 0;
+    while (i >= 0 && messages[i].role === "tool") { results++; i--; }
+    const calls = results ? messages[i]?.tool_calls?.length ?? 0 : 0;
+    if (results && calls !== results) return undefined;
+    return messages.slice();
+}
+
+/** Put the history a turn reached on the error it failed with, so the host can keep the run resumable. A non-Error is
+ *  wrapped; an error that cannot take a property is returned as is. */
+export function withTurnHistory(err: unknown, messages: NeutralMessage[]): unknown {
+    const e = err instanceof Error ? err : new Error(String(err));
+    try { Object.defineProperty(e, "turnHistory", { value: messages, enumerable: false, configurable: true }); } catch { return err; }
+    return e;
 }
