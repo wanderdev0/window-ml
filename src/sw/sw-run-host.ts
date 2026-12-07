@@ -5,7 +5,7 @@
 
 import { notePageBuilt } from "./page-route";
 import { runBackgroundAgent } from "../agent/agent-host";
-import { resolveChatMeta } from "../agent/chat-meta";
+import { resolveChatMeta, residentFromPs } from "../agent/chat-meta";
 import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
 import { evalReadonlyInWorker } from "./sw-readonly";
@@ -2404,7 +2404,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     return resolveChatMeta({
                         model: modelNow() || null, apiFormat: config.apiFormat, chatUrl: config.chatUrl || "", systemPrompt: p.systemPrompt, tools: p.tools,
                         capabilities: (m) => modelCapabilities(config, m),
-                        resident: async () => (await residentModels(config)).map((x: { model?: string; name?: string; context_length?: number; size_vram?: number }) => ({ model: x.model, name: x.name, contextLength: x.context_length, vramBytes: x.size_vram })),
+                        resident: async () => (await residentModels(config)).map(residentFromPs),
                         info: () => fetchOllamaInfo(),
                         // Coarse: the run executes through this tab's page, which reads what the tool answers.
                         userFocus: () => focusLineFor(runId, tabId, "coarse"),

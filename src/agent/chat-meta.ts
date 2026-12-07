@@ -6,6 +6,18 @@ import { parseInfo, type Capacity } from "../resource/resource-capacity";
 /** A resident model as either host reads it: the page from `ml.ps()`, the worker from Ollama's raw `/api/ps`, both mapped to this. */
 export interface ResidentModel { model?: string; name?: string; contextLength?: number | null; vramBytes?: number | null }
 
+/** One entry of Ollama's raw `/api/ps` body, as the worker reads it. */
+export interface PsEntry { model?: string; name?: string; context_length?: number; size_vram?: number }
+
+/**
+ * A raw `/api/ps` entry as a `ResidentModel`: the worker's half of the mapping the page gets from `ml.ps()`.
+ * @param x the raw entry
+ * @returns the entry with its context length and VRAM bytes under their `ResidentModel` names
+ */
+export function residentFromPs(x: PsEntry): ResidentModel {
+    return { model: x.model, name: x.name, contextLength: x.context_length, vramBytes: x.size_vram };
+}
+
 /** What a host supplies: the run's identity and the four lookups only it can make. Each lookup that rejects reads as unknown. */
 export interface ChatMetaSource {
     model: string | null;

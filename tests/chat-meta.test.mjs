@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 
-const { backendLabel, findResident, resolveChatMeta } = await import("../src/agent/chat-meta.ts");
+const { backendLabel, findResident, resolveChatMeta, residentFromPs } = await import("../src/agent/chat-meta.ts");
 
 const src = (over = {}) => ({
     model: "qwen3:8b", apiFormat: "ollama", systemPrompt: "x".repeat(400), tools: [{ name: "t", description: "d", parameters: { type: "object" } }],
@@ -82,7 +82,7 @@ test("resolveChatMeta: no model reports the overhead, the backend and the focus 
 
 test("resolveChatMeta: the page's inputs and the worker's, for the same run, give the same facts", async () => {
     const page = await resolveChatMeta(src({ apiFormat: "openai", resident: async () => [{ model: "qwen3:8b:latest", contextLength: 8192, vramBytes: 5 }] }));
-    const worker = await resolveChatMeta(src({ apiFormat: "openai", chatUrl: "https://api.example/v1/chat/completions", resident: async () => [{ model: "qwen3:8b:latest", name: "qwen3:8b:latest", contextLength: 8192, vramBytes: 5 }] }));
+    const worker = await resolveChatMeta(src({ apiFormat: "openai", chatUrl: "https://api.example/v1/chat/completions", resident: async () => [residentFromPs({ model: "qwen3:8b:latest", name: "qwen3:8b:latest", context_length: 8192, size_vram: 5 })] }));
     assert.deepEqual(page, worker);
 });
 
