@@ -102,7 +102,7 @@ it was learned by shipping the wrong version first.
 | agent tools, locate/vision, `verify`, cross-page runs, approvals over IPC, how a run renders in the sidebar | `docs/dev/agent-tools.md` (+ `docs/LOCATE-VISION.md` for locate) |
 | the read-only `exec` dialect: the pointer macro, the parser, the mediated evaluator, halting | `docs/dev/readonly-exec.md` |
 | policies: the policy store, what a remembered URL does, judging a call | `docs/dev/policies.md` (+ `docs/spec/POLICIES.md`, `docs/spec/EFFECTS.md`) |
-| `python_exec`, the sandbox modes, the Python bench and its editor | `docs/dev/python-sandbox.md` |
+| `python_exec`, the sandbox modes, the Python bench and its editor | `docs/dev/python-sandbox.md` (+ `docs/spec/MEMORY_LIMITS.md`) |
 | the Pyodide core built from the restricted-mode fork: the pin, the recipe, `fetch-pyodide`, the release | `docs/dev/pyodide-build.md` (+ the `pyodide-build` skill) |
 | `ml.sh` from the extension's side: the native port to the process host, its Settings, the shell capabilities | `docs/dev/shell.md` (+ `docs/spec/SHELL.md`) |
 | streamed tool output, the output cell, line maps, tracebacks, code-block buttons, retry diffs | `docs/dev/output-and-code.md` |
