@@ -10,7 +10,7 @@
 // stay page-side, accumulated in the run record so ml.agent can assemble AgentResult.elements once the
 // background reports the run finished. This is the transport half of design A; the loop that drives it
 // is `runAgentLoop` (agent-loop.ts), assembled background-side in a later slice.
-import type { MlTool } from "../contract/contract-agent";
+import type { MlTool, AgentResult } from "../contract/contract-agent";
 import type { AnswerMedia } from "../contract/contract-render";
 import type { PageReadRequest, PageToolEnvelope } from "../contract/contract-messages";
 import { pageTable } from "../ml/ml-python";
@@ -26,14 +26,14 @@ import { actElement, captureVerify, captureVerifyElement, clickHref, verifyInWor
 import { pageVisionHost, pageGeometry, answerGeometry, type PageGeometry, type GeometryRequest } from "../dom/page-geometry";
 import { htmlToMarkdown } from "../dom/html-to-md";
 import { clipOut, elLine, errText } from "../dom/dom";
-import { makeAnswerFacade, finalizeAnswer, AnswerLog, type AnswerShapeItem, type AnswerArgs, type AnswerSelection } from "../pointers/answer-set";
+import { resolveOutputs, makeAnswerFacade, finalizeAnswer, AnswerLog, type AnswerShapeItem, type AnswerArgs, type AnswerSelection } from "../pointers/answer-set";
 import { hiddenMlMembers } from "../ml/ml-member-tools";
 import { runPipe, pipeHint } from "../pointers/text-pipe";
 import { descriptorFor } from "../tools/render-descriptor";
 import { evalReadonly, Denied } from "../readonly-exec";
 import { makeStreamSender } from "./stream-sender";
 import { formatReadonlyExec, readonlyRefused } from "./approval";
-import { subcallUsage } from "../bus";
+import { subcallUsage, emitDebug } from "../bus";
 import { defineState, readState, readableMembers } from "../state-registry";
 import { pageHostedAnswer } from "./page-run-state";
 import { type ChannelMessage, onIsolated, toIsolated } from "../page-channel";
@@ -104,6 +104,38 @@ export function endRun(runId: string): PageRun | undefined {
     const run = runs.get(runId);
     runs.delete(runId);
     return run;
+}
+
+/**
+ * Close a BACKGROUND-hosted turn on the page that started or resumed it: end the run's page record, assemble `elements`, `answer` and `outputs` from it, announce the `agent-result` the card shows, and return the caller's result.
+ * @param runId the run's id (its session hash)
+ * @param res what the worker answered
+ * @returns the worker's result plus the page-side parts, with the loop-internal `tokenRenders` removed
+ */
+export function finishDelegatedRun(runId: string, res: AgentResult & { tokenRenders?: import("../contract/contract-render").TokenRender[] }): AgentResult {
+    const run = endRun(runId);
+    const { tokenRenders, ...resClean } = res;   // loop-internal: don't leak to the caller
+    const a = run ? runAnswer(run, res.summary) : { elements: [] as Node[], media: [] as AnswerMedia[], answer: "" };
+    const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data to res.outputs (headless)
+    emitDebug({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
+    return { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runId };
+}
+
+/**
+ * Close a BACKGROUND-hosted turn whose round trip rejected. A caller abort resolves as a clean cancel carrying the partial run; any other failure (the worker was evicted and cannot rehydrate the run, the model call failed) is announced as an error `agent-result`, so the card does not hang as "running", and rethrown so the caller's promise still rejects.
+ * @param runId the run's id
+ * @param e what the round trip rejected with
+ * @param signal the caller's abort signal, if any
+ * @returns the cancelled result when `signal` aborted; otherwise it throws
+ */
+export function failDelegatedRun(runId: string, e: unknown, signal?: AbortSignal | null): AgentResult {
+    const run = endRun(runId);
+    if (signal?.aborted) {
+        emitDebug({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, summary: "Cancelled by the caller.", steps: 0, hitCap: false, cancelled: true });
+        return { summary: "Cancelled by the caller.", steps: 0, transcript: [], elements: run ? runAnswer(run).elements : [], cancelled: true, hash: runId };
+    }
+    emitDebug({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
+    throw e;
 }
 
 export function getRun(runId: string): PageRun | undefined { return runs.get(runId); }
