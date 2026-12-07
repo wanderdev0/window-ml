@@ -8,6 +8,7 @@
 //                         the next fits beside what is loaded (/api/fits); a cloud model always goes. `--jobs N` caps
 //                         the lanes running at once. An interview runs this way unless --jobs is given
 //   … --only idFormat=label --only task=two-tables      re-measure a subset
+//   … --seed 7 --dry      the order seed of a spec with `interleave: "random"` (a sitting draws its own and records it)
 //   … --repeats 2 --dry   print the matrix, and against a real backend what it would cost, and stop
 //   … --skip task=csv     leave cells out (the inverse of --only; both repeatable, ANDed)
 //   … --regression        run the regression suite (specs/regression.bench.ts) in place of a spec path
