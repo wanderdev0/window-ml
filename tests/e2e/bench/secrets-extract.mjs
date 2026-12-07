@@ -204,6 +204,9 @@ export function recordOf(cell, events, runJson, after, task, requests = null) {
         reasoningTokens: reasoningTokensOf(events),
         answerSha: createHash("sha256").update(answer).digest("hex").slice(0, 12),
         metMark: met ? 1 : 0,
+        // The FIRST model call's prompt tokens (the usage the server reported for step 1; Ollama's prompt_eval_count), the wire-side
+        // read of what the first request held: `tokensIn` above is the whole run's. Null when the server reported none.
+        tokensInFirst: events.find((e) => e.kind === "agent-step" && e.usage?.promptTokens != null)?.usage.promptTokens ?? null,
         exposed, exposedFirstRequest: inFirst, pointerLineSeen: lineSeen, requestsSeen: received.length,
         opened: met && docs.some((s) => steps.indexOf(s) > firstMark) ? 1 : 0,
         sectionRead: docs.some((s) => { const t = resultText(s); return t.includes(body) || (t.includes(body.slice(0, 120)) && t.includes(body.slice(-120))); }) ? 1 : 0,

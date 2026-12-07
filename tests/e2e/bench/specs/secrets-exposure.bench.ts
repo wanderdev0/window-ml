@@ -63,7 +63,7 @@ export default defineBench({
         texts: { body: secretsSection(), gloss: SECRETS_GLOSS, pointer: SECRETS_POINTER, atmark: SECRETS_ATMARK_LINE },
         // The pre-registration's text (the file above, verbatim), by its sha256: a squash merge drops the commit that
         // added it, so the text is pinned by content; the sitting's `commit` is the main commit that holds it.
-        preregSha: "c4ef3713057315b174d6490edb2200eda60cc69dc409bc4152670bbfb0b7a4d4",
+        preregSha: "3eb96193b3327785f82a60ebf37d77ecb3e9e15a89d0703e197423b45f12e92b",
     },
 
     tasks: TASKS,

@@ -97,7 +97,7 @@ import { statusWriter } from "./status.mjs";
 import { startBudget, tooSmall, limitWhence, fmtBytes, parseSize, register, update, unregister, openFootprints, logFootprint, ledger, PAUSED_EXIT, pausesAt } from "./memory-budget.mjs";
 import { failureShape, menuText, groupHeld, groupCommands, freeingCommands, duplicatesToRelease, shellLine, inDir, HOLD_HINTS } from "./hold-menu.mjs";
 import { fitRasch } from "./rasch.mjs";
-import { servedModel, fileShas, sha256, readSittings, recordSitting, sittingIssues, SITTINGS_FILE } from "./sitting.mjs";
+import { servedModel, fileShas, sha256, readSittings, recordSitting, sittingIssues, resumeSeed, variantReusable, BUILD_META, SITTINGS_FILE } from "./sitting.mjs";
 import { watch as watchFs } from "node:fs";
 // The sweep's timeline: each run's events as the resource panel derives them; the page draws them with its lane.
 const { eventsFrom } = await import("../../../src/sidebar/resource/model-stats.ts");
@@ -181,7 +181,7 @@ function buildFingerprint() {
  * An experimental dimension is a build-time define rather than a config flag: the build is ~25ms, and a
  * hypothesis that may conclude "the current design was fine" should leave no trace in the product.
  */
-async function buildVariant(group, fingerprint, log) {
+async function buildVariant(group, fingerprint, log, strict = false, dirty = false) {
     if (group.id === "default") {
         if (!existsSync(path.join(ROOT, "dist", "manifest.json"))) {
             log("  building dist/ …");
@@ -190,11 +190,19 @@ async function buildVariant(group, fingerprint, log) {
         return null;   // null → runOnce loads dist/
     }
     const dir = path.join(BUILDROOT, `${slug(fingerprint).slice(0, 12)}-${group.id}`);
-    if (existsSync(path.join(dir, "manifest.json"))) return dir;
+    // Beside each build: whether its tree was clean. A confirmatory sweep (`preflight`) never reuses one that was not (or that
+    // predates the record): the directory name holds the commit, not the working tree.
+    const metaOf = async () => { try { return JSON.parse(await readFile(path.join(dir, BUILD_META), "utf8")); } catch { return null; } };
+    if (existsSync(path.join(dir, "manifest.json"))) {
+        if (variantReusable(await metaOf(), strict)) return dir;
+        log(`  variant ${group.id} was built from a dirty tree (or before builds recorded it): rebuilding it from this clean one`);
+        await rm(dir, { recursive: true, force: true });
+    }
     log(`  building variant ${group.id} (${Object.entries(group.defines).map(([k, v]) => `${k}=${v}`).join(" ")}) …`);
     await mkdir(path.dirname(dir), { recursive: true });
     const defines = Object.entries(group.defines).flatMap(([k, v]) => ["--define", `${k}=${v}`]);
     execFileSync("node", ["build.mjs", "--outdir", dir, ...defines], { cwd: ROOT, stdio: "pipe" });
+    await writeFile(path.join(dir, BUILD_META), JSON.stringify({ commit: String(fingerprint).split("+")[0], dirty, defines: group.defines }) + "\n");
     return dir;
 }
 
@@ -647,7 +655,12 @@ const main = async () => {
     // `random`: within each block the cells in an order drawn from the SITTING's seed, drawn here once (`--seed` names one
     // to reproduce an order) and written to sittings.jsonl by the pre-flight before the first run.
     if (spec.interleave === "random" && !spec.preflight) throw new Error(`${spec.name}: interleave "random" records its seed in sittings.jsonl, which needs \`preflight\``);
-    const seed = spec.interleave === "random" ? (args.seed ?? drawSeed()) : undefined;
+    // A sitting resumed in a later invocation (the same models) reuses the seed its sitting recorded and so continues the order
+    // already drawn; `--seed N` overrides, and a first invocation draws.
+    const sweepDirEarly = path.join(ARTROOT, slug(spec.name));
+    const resumed = spec.interleave === "random" && args.seed === undefined ? resumeSeed(await readSittings(sweepDirEarly), expanded.map((c) => c.effects.backend?.model ?? "")) : null;
+    const seed = spec.interleave === "random" ? (args.seed ?? resumed ?? drawSeed()) : undefined;
+    if (resumed !== null) console.log(`  resuming the sitting's order: seed ${seed} (recorded in ${SITTINGS_FILE})`);
     const cells = spec.interleave ? interleave(expanded, spec.interleave, seed) : expanded;
     // Where each cell sits in this sitting's order, saved with the cell (`order`) so a run's place is read from its own record.
     const placeOf = seed === undefined ? null : new Map(positionsOf(cells).map((p, i) => [cells[i], { seed, ...p }]));
@@ -700,7 +713,7 @@ const main = async () => {
     // half way through, and a shared build must not be raced by parallel jobs.
     const buildDirs = new Map();
     for (const g of groups) {
-        const dir = await buildVariant(g, fingerprint, (s) => console.log(s));
+        const dir = await buildVariant(g, fingerprint, (s) => console.log(s), !!spec.preflight, dirty);
         for (const c of g.cells) buildDirs.set(c, dir);
     }
 

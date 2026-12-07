@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { expandCells, interleave, interleaveRandom, positionsOf, cellPath, cellKey, prng } from "./e2e/bench/cells.mjs";
-import { sittingIssues } from "./e2e/bench/sitting.mjs";
+import { sittingIssues, resumeSeed, variantReusable } from "./e2e/bench/sitting.mjs";
 import { recordOf, receivedOf } from "./e2e/bench/secrets-extract.mjs";
 import { gateProblems } from "./e2e/bench/check-exposure-gate.mjs";
 import { SECRETS_ATMARK_LINE, secretsSection } from "../src/tools/secrets-docs-arm.ts";
@@ -107,6 +107,31 @@ test("a later sitting is refused when the pre-registration's commit is not the f
     assert.match(sittingIssues([{ ...base, preregSha: "a".repeat(40) }], { ...base, preregSha: "b".repeat(40) })[0], /pre-registration's sha256 is aaaaaaaaaaaa/);
 });
 
+test("a resumed sitting reuses the seed recorded for its models and continues the order; another model set, or none recorded, draws", () => {
+    const prior = [{ seed: 11, models: { a: {} } }, { seed: 22, models: { b: {} } }, { seed: 33, models: { a: {} } }, { models: { a: {} } }];
+    assert.equal(resumeSeed(prior, ["a", "a"]), 33, "the latest sitting of the same models");
+    assert.equal(resumeSeed(prior, ["b"]), 22);
+    assert.equal(resumeSeed(prior, ["a", "b"]), null, "a different scope is a different sitting");
+    assert.equal(resumeSeed([], ["a"]), null);
+    // The order a resume continues: the same seed puts every block in the same order, the cached cells in their places.
+    const cells = expandCells(spec, { repeats: 3, ...oneModel });
+    const first = interleave(cells, "random", 33), again = interleave(cells, "random", resumeSeed(prior, ["a"]));
+    assert.deepEqual(again.map(label), first.map(label));
+    const run = fs.readFileSync(path.join(ROOT, "tests/e2e/bench/run.mjs"), "utf8");
+    assert.match(run, /args\.seed \?\? resumed \?\? drawSeed\(\)/, "--seed overrides, then the recorded seed, then a draw");
+});
+
+test("a confirmatory sweep (preflight) reuses a variant build only when it was built from a clean tree; any other spec reuses any", () => {
+    assert.equal(variantReusable({ dirty: false, commit: "c" }, true), true);
+    assert.equal(variantReusable({ dirty: true, commit: "c" }, true), false, "built from a dirty tree at the same HEAD");
+    assert.equal(variantReusable(null, true), false, "built before the record existed");
+    assert.equal(variantReusable({ dirty: true }, false), true);
+    assert.equal(variantReusable(null, false), true);
+    const run = fs.readFileSync(path.join(ROOT, "tests/e2e/bench/run.mjs"), "utf8");
+    assert.match(run, /buildVariant\(g, fingerprint, \(s\) => console\.log\(s\), !!spec\.preflight, dirty\)/);
+    assert.match(run, /build\.mjs", "--outdir", dir[^\n]*\n\s*await writeFile\(path\.join\(dir, BUILD_META\)/, "every variant build records its tree's state");
+});
+
 // --- the extract: what the model received ---
 
 const SECTION = secretsSection();
@@ -154,6 +179,13 @@ test("the run's place in the seeded order is a column of the record, read from c
     assert.deepEqual([r.seed, r.block, r.posInBlock, r.posInSitting], [77, 3, 4, 25]);
     const plain = recordOf(cellOf("none"), events("b", "t", []), null, null, TASK);
     assert.deepEqual([plain.seed, plain.block, plain.posInBlock, plain.posInSitting], [null, 3, null, null]);
+});
+
+test("tokensInFirst is the first call's prompt tokens, not the run's total", () => {
+    const usage = (n) => ({ kind: "agent-step", step: n, usage: { promptTokens: n * 1000 } });
+    const r = recordOf({ ...cellOf("none"), measurement: { ok: true, tokens: { prompt: 9999 } } }, events("b", "t", [usage(2), usage(3)]), null, null, TASK);
+    assert.deepEqual([r.tokensInFirst, r.tokensIn], [2000, 9999]);
+    assert.equal(recordOf(cellOf("none"), events("b", "t", []), null, null, TASK).tokensInFirst, null);
 });
 
 test("receivedOf: a scripted run's requests as the fake kept them (the agent's own calls), else rebuilt from the events", () => {

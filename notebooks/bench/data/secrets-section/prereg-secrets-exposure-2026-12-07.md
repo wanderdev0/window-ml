@@ -56,3 +56,15 @@ Labelling: as in sweep 1, by a separate agent that sees only opaque ids and answ
 - an `exposed` column in secrets-extract.mjs;
 - the fake-LLM gate as tests.
 One PR, reviewed, merged before the gate's real-model pilot.
+
+Clarifications fixed before the pilot, 2026-12-07
+
+C1. `atmark` trigger. A hidden-file refusal reaches the model in two wordings: Python's `EACCES: '<path>' is hidden` and ml.fs's `EACCES: permission denied, open '/files/<path>'`. The line is added on both. On attached-conn the mark is in the person's message (the attached file's `[REDACTED:DB_PASSWORD]` and the turn's count line), and the line goes on that turn's note. Sites the line cannot reach, and so outside the arm's scope: RDCT fakes and runs of `*` (the model is given no marker for them), `hidden: true` in a directory listing (an attribute, not a refusal), and a bare `[REDACTED]` in a page-started request or error. The line is `[what this means: agent_api_docs({search: "Secrets"})]`, sha256 aee5582a48cd908f7b646c4a3b420c13e7439424aa52a6aac76fef757406af21.
+
+C2. Exposure in real runs. The harness cannot read what was sent on the wire in a real run, so `exposed`, `opened` and `sectionRead` are rebuilt from the run's events (the system prompt, the task as sent with its note and pointer line, the tool results). That is a stated limit. Scripted runs read the fake LLM's actual requests (point 4a). For `system`, one wire-side check is added: let Δ be a run's first-call tokensIn (Ollama's prompt count) minus the median first-call tokensIn of `none` for the same model and task. Δ is reported per model and task, as the section's token count. The pilot passes for `system` only if every `system` run has Δ ≥ 300 tokens, and the `system` runs' Δ for one model and task span at most 20 tokens. The basis: the section is 2,277 characters, about 570 tokens at 4 characters a token; in sweep 1, first-call tokensIn varied by at most 8 tokens across runs with no tool call. `atmark` stays on the reconstruction, whose code path the scripted gate covers.
+
+C3. `preregSha` is the sha256 of this file. A commit cannot name itself, and the squash merge drops the commit that added the file. The `commit` each sitting records in `sittings.jsonl` is the main merge commit, which holds this file.
+
+C4. Order on resume. A sitting resumed in a later invocation reuses the seed recorded for it in `sittings.jsonl` and continues the order already drawn; the seed is drawn once per sitting, as point 5 says.
+
+C5. Labelling, analysis and every point above the marked line are unchanged.

@@ -98,3 +98,30 @@ export function sittingIssues(prior, now) {
     }
     return out;
 }
+
+/**
+ * The seed a resumed sitting reuses (`interleave: "random"`): the latest earlier sitting of the sweep that recorded a seed
+ * for the same models (the same `--only` scope), so a later invocation continues the order already drawn instead of
+ * drawing another. Null when there is none, and the caller draws.
+ * @param {object[]} prior the sweep's earlier sittings, oldest first
+ * @param {string[]} models the models this invocation runs
+ * @returns {number|null}
+ */
+export function resumeSeed(prior, models) {
+    const want = [...new Set(models)].sort().join("\n");
+    const hit = [...prior].reverse().find((p) => Number.isInteger(p.seed) && Object.keys(p.models ?? {}).sort().join("\n") === want);
+    return hit ? hit.seed : null;
+}
+
+/**
+ * Whether a variant build cached on disk may be used. A spec with `preflight` (a confirmatory sweep) runs from a clean
+ * tree at one commit, so a build whose meta says it was built from a dirty tree, or has no meta (built before this was
+ * recorded), is not reused: the commit12-hash directory name does not tell a clean build from a dirty one at the same HEAD.
+ * @param {{ dirty?: boolean, commit?: string }|null} meta the build-meta.json beside the build, or null when absent
+ * @param {boolean} strict the spec has a `preflight`
+ * @returns {boolean}
+ */
+export const variantReusable = (meta, strict) => !strict || (!!meta && meta.dirty === false);
+
+/** The file beside a variant build that says what tree it was built from. */
+export const BUILD_META = "build-meta.json";
