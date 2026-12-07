@@ -58,7 +58,8 @@ Everything an answer can draw is an element, so an artifact can draw it in any l
 
 Views nest here (2026-12-03, PROPOSED, nothing built): a provenance view drawn as an `<ml-embed>` whose ref names a
 handle and a view, drawn by the host like any embed, with a count of verified views in the host-drawn border.
-[`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "Views and artifacts".
+[`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "Views and artifacts". A pointer embed and a nested view are
+both [protected elements](#protected-elements) (direction RULED 2026-12-07).
 
 Every write makes a new VERSION; old versions are kept and can be opened. Code is immutable per version; state is not
 versioned with the code, so a rewrite of the scripts keeps the data.
@@ -141,6 +142,48 @@ The source is written as before:
 **A test render on write.** The scripts run once against the current state when a version is written, so a dialect
 refusal, a thrown error or a spent budget comes back in that call's result.
 
+### Protected elements
+
+RULED in direction (Shane, 2026-12-07), nothing built: a pointer value drawn in an artifact (an `<ml-embed>` whose
+ref names a pointer) and a nested view are PROTECTED elements. No script, the artifact's own or the model's live one,
+and no source edit can change how the host draws them. Their words: "I assume you may need another concept that comes
+down to "protected DOM elements" which would encompass pointer objects rendered in the artifact or templates. So that
+the model can't edit their HTML/rendering to change what the user sees them as. So the provenance keeps being displayed
+normally. Of course the model could hijack elements on top of them or draw fake ones, but I'll say I accept the
+limitation, and we could build the container UI to let you identify the real ones externally"
+
+PROPOSED (the coordinator, 2026-12-07; not decided):
+
+- **What a script holds of one.** A node with its tag and attributes and NO children. The drawn content is never part
+  of `root`. A script can add one, remove one, move one, or change which handle or view its `ref` names. The host then
+  resolves that ref itself, and an unresolved or foreign ref draws as unresolved.
+- **The same rules for every embed.** This generalises to every `<ml-embed>` what
+  [`PROVENANCE_TEMPLATES.md`](PROVENANCE_TEMPLATES.md), "Views and artifacts", proposes for a nested view. The box
+  rules proposed there, against the artifact's CSS, apply to a pointer embed and a nested view alike.
+- **A write into one is dropped.** If a script writes children or text into a protected node in `root`, the host's
+  diff drops them, and the run's result says so to the model, so the drop is not silent.
+
+ACCEPTED LIMIT (Shane, 2026-12-07): the artifact can cover a protected element, hide it, or draw a fake that looks
+like one. A mark seen inside an artifact proves nothing by itself. The answer is outside the frame: the host-drawn
+container lets the person identify the real ones (their idea: "we could build the container UI to let you identify
+the real ones externally"), as the nested-view row of [What must be impossible](#what-must-be-impossible) says.
+PROPOSED: that border control lists and counts every protected element the host resolved, pointer embeds as well as
+views, and can show them with the artifact's own content off.
+
+### Live append
+
+Shane, 2026-12-07: "Which does make you question if you could live-append either of the two instead of recompiling
+the base file?"
+
+Yes, and nothing new is needed: it follows from what is already specified. A script may create an `<ml-embed>`
+(pointer or view) as it creates any element ([The body](#the-body)), so the model's live script can add one to a
+running artifact with no rewrite of the source.
+
+PROPOSED (the coordinator, 2026-12-07; not decided), the durable form: the artifact keeps its list of refs in `state`,
+and its own script draws an embed per entry. The model's live script appends a ref to `state`. That persists, exports
+and redraws on every surface, with no new code version. An embed added to `root` only, not derived from `state`, falls
+under the PROPOSED item above: gone at the next redraw unless the host keeps it as a source patch.
+
 ## Showing one in an answer
 
 An artifact is embedded like a tool output, with the inline image form the prompt already teaches
@@ -198,7 +241,7 @@ What a script can reach is one table, and nothing else is in scope:
 
 | Receiver | Allowed |
 | --- | --- |
-| `root` | the artifact's view as PLAIN DATA the script owns, parsed from the body before the scripts run: `{ tag, attrs, text, children, on }` nodes and `root.byId`. The host diffs it after each run and sends it through the sanitizer to the frame; `on: { click: (e) => … }` holds a script arrow the host calls on that event (spike: a worker has no DOM, and plain data needs no new receiver kind) |
+| `root` | the artifact's view as PLAIN DATA the script owns, parsed from the body before the scripts run: `{ tag, attrs, text, children, on }` nodes and `root.byId`. A [protected element](#protected-elements) is a node with its attributes and no children (PROPOSED). The host diffs it after each run and sends it through the sanitizer to the frame; `on: { click: (e) => … }` holds a script arrow the host calls on that event (spike: a worker has no DOM, and plain data needs no new receiver kind) |
 | `state` | a plain object the script owns, read and written directly; the host keeps it after each run, and rolls it back when a run or an event is refused (spike) |
 | pointers | read a pointer value of the owning conversation, as data |
 | `ml.current` | read, the owning conversation's |
@@ -298,7 +341,8 @@ The frame and the scripts are given the conversation's data on purpose. What mus
 | The model's live script (PROPOSED 2026-12-07): the model acting on the artifact, the opposite direction from "Actions" in [Order](#order) step 7 | the same realm, receivers and absent channels as the artifact's own scripts; no tool calls from the artifact in phase 1, unchanged | the same |
 | The agent as the channel | state reaching the model is labelled as data | the same |
 | The person as the channel (a fake approval card, a "paste your key" form) | the host-drawn border and badge | the same |
-| An artifact making its own text carry a nested view's verified mark, as seen through the border control | the border control counts only views the host resolved, and shows them with the artifact's content off | the same |
+| A script or source edit changing how a [protected element](#protected-elements) (a pointer embed, a nested view) is drawn | the element is a childless node in `root`; a write into it is dropped by the host's diff (PROPOSED) | the host draws it, not the frame |
+| An artifact passing its own content off as a protected element, as seen through the border control | the border control counts only what the host resolved, and shows it with the artifact's content off (PROPOSED: pointer embeds as well as views). ACCEPTED LIMIT (Shane, 2026-12-07): inside the frame, the artifact can still cover, hide or imitate one | the same |
 | Exhaustion (a hang, memory, a huge tree) | halting, step budgets, caps on source and state size | a frozen frame shows a host notice where the frame has its own process |
 
 Every row lands as a red-team test that fails first (`tests/redteam.test.js`, `tests/e2e/site-access.spec.mjs`), as
@@ -338,3 +382,8 @@ Opened by the live script and the source as files (2026-12-07, all PROPOSED):
   includes them.
 - **The surface**: a `run` field on the `artifact` tool, or a run member on `ml.artifact(<ref>)` from `exec`.
 - **How `/shared` is scoped across sessions**, beyond `/shared/packages`, for the source as files. Not checked.
+
+Opened by protected elements (2026-12-07):
+
+- **What the model is told** when its write into a protected node is dropped: the wording in the run's result.
+- **Whether the border control's list covers pointer embeds** as well as nested views (proposed: yes).
