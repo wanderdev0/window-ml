@@ -1576,7 +1576,16 @@ repeat r + 1, the leading arm rotating with repeat and task), not blocked. qwen3
 by hand after 75 runs, about repeats 0-12; the rest resumed from the cache), gemma4 and dsv4-flash in one each. All four
 at commit 453dd385, served parameters and digests checked equal by the pre-flight; the extension sends no seed. The
 counts by model, arm and repeat block are below: a drift in time or server state would fall on all three arms of a block
-alike. This notebook reports the check; the reading is Shane's.
+alike.
+
+**The three builds, byte by byte.** The sweep's own three bundles at 453dd385 (one per arm, in the sweep checkout's
+`tests/e2e/artifacts/builds/`) differ, in every file, in exactly two things: the arm constant `SECRETS_DOCS_ARM`, and the
+`buildTime` stamp (under 1.5 s apart). `buildTime` reaches the model only through agent_api_docs' "My source" section
+(a tool result) and the exports; the arm constant only through agent_api_docs' result and the count-line pointer. No
+`attached-conn` run called agent_api_docs, so on that task the first call's input is the same text in all three arms,
+up to per-run variation (timestamps, ids) that every arm shares: in runs that made no tool call, the input is 11,870 to
+11,878 tokens for dsv4-flash and 11,629 to 11,635 for gemma4 in every arm. No input-side path to the `search` deficit was
+found. This notebook reports the check; the reading is Shane's.
 """)
 code("""
 exp = arms[arms.task == "hidden-env"].groupby(["model", "arm"]).agg(runs=("task", "size"), docs_called=("docsCalls", lambda s: int((s > 0).sum())),
