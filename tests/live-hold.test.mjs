@@ -185,6 +185,33 @@ test("the calls that have no step yet stay where they are drawn, while the first
     render(null, host);
 });
 
+// --- what a hold keeps: the stream as it was last written, not as it was last drawn ---
+test("a held call shows all it was written with when its last piece and its step reach the page in one render", async () => {
+    reset();
+    const { onDebug, forgetSessionReduced } = await import("../src/sidebar/debug-reducer.ts");
+    const hash = "lhstale1";
+    forgetSessionReduced(hash);
+    const ev = (kind, f) => ({ kind, id: hash, ts: Date.now(), save: false, session: { hash, turn: 1 }, ...f });
+    onDebug({ kind: "agent", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, task: "t", model: "m", maxSteps: 10, config: null });
+    const code = '{"code": "print(1)\\nprint(2)"}';
+    const piece = (n, args) => ev("agent-stream", { step: 1, localStep: 1, calls: [{ index: 0, name: "python_exec", args, chars: args.length, fragments: n }] });
+    const s = () => store.sessionMap.get(hash);
+    const view = () => h(hold.HeldLive, { ls: s().liveStream, final: s().liveLast, landed: () => 1, render: (x) => h("i", { id: "live", "data-fragments": x.calls[0].fragments }, x.calls[0].args) });
+    hold.liveMounted(0, Date.now());                              // just shown: the whole minimum is owed
+    onDebug(piece(1, code.slice(0, 3)));
+    render(view(), host); await wait(20);
+    assert.equal(host.querySelector("#live")?.textContent, code.slice(0, 3));
+    // The throttle's last flush and the parsed step, reduced before the page draws again (a fast model, a busy page).
+    onDebug(piece(14, code));
+    onDebug(ev("agent-step", { step: 1, tool: "python_exec", arguments: { code: "print(1)\nprint(2)" }, pending: true }));
+    assert.equal(s().liveStream, undefined, "the step cleared the stream");
+    render(view(), host); await wait(20);
+    assert.equal(host.querySelector("#live")?.textContent, code, "held as it was last written: the step's characters fly from all of it");
+    assert.equal(host.querySelector("#live")?.dataset.fragments, "14", "and it counts the pieces it came in, so it reads as streamed");
+    hold.liveUnmounted(0);
+    render(null, host);
+});
+
 // --- the wiring, pinned at the source ---
 test("a code step holds itself open for a command waiting on the person, and the dot and its tip say whose turn it is", () => {
     const rd = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
