@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 
-const { bytesToB64, b64ToBytes } = await import("../src/bytes-b64.ts");
+const { bytesToB64, b64ToBytes } = await import("../src/contract/bytes-b64.ts");
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const { Keyring } = await import("../src/hub/keyring.ts");
 

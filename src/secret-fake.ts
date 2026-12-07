@@ -3,7 +3,7 @@
 import { API_KEY_SLUG, githubTokenSpans, type SecretField } from "./secret-scrub";
 import { valueForms } from "./secret-registry";
 import { byteString, foldAscii } from "./secret-mask";
-import { bytesToB64 } from "./bytes-b64";
+import { bytesToB64 } from "./contract/bytes-b64";
 
 /** One form of one secret, in the stable order fakes are derived in: the config's fields in a fixed order, then the
  *  registry's entries in their stored order, each name's forms in their own order. `name` is the registry name or the

@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bytesToB64 } from "../src/bytes-b64.ts";
+import { bytesToB64 } from "../src/contract/bytes-b64.ts";
 import { parseShPut, putFacts, putCardLines, putSubject, putRefusalText, putTooLargeText, PUT_PATH_MAX } from "../src/shell/sh-put.ts";
 import { ShRefused } from "../src/shell/sh-call.ts";
 import { free, boundFor } from "../src/effects.ts";

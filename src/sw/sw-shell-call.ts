@@ -36,7 +36,7 @@ import { hideRuleWords, spawnBound } from "./sw-spawn";
 import { manifestsReady, storedManifests } from "./sw-manifests";
 import { flavourOf, revealingName, type ProgramManifest } from "../shell/program-manifest";
 import { operandArgs, operandChanges, type RanCall } from "../shell/manifest-proposal";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** The step a call is made from, as the worker knows it: never anything the script said. */
 export interface ShCallContext {

@@ -10,7 +10,7 @@ import { recordHousekeeping } from "./sw-housekeeping";
 import { defineJob } from "../job-registry";
 import type { PriceRef, TokenUsage } from "../contract/contract-chat";
 import { priceBook, callCost, type PriceOf, type CallCost, type CallToPrice, isOffPeak } from "../spend/price-book";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** How old the snapshot may get before a call asks the service again (it refreshes hourly). */
 const STALE_MS = 60 * 60 * 1000;

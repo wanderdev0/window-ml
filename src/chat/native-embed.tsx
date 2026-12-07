@@ -37,7 +37,7 @@ import { ChatStore } from "./chat-store";
 import { hostServices } from "./host-services";
 import { clientUi, webPlatform, type ClientPlatform } from "./platform";
 import { calm, installViewPrefs } from "./view-mode";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** Post a message to the app. Outside the app (a desktop test page) it goes to `__nativeOut`, for the specs to read. */
 function post(msg: ToNative): void {

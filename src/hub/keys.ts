@@ -9,7 +9,7 @@
  */
 import { Certificate, CertificateBody, Role } from "../proto/wmlhub/v1/identity.gen";
 import { Bytes, bytes, concat, sameBytes } from "./hpke";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 const text = new TextEncoder();
 

@@ -19,7 +19,7 @@
 import { isBlockedFetchTarget } from "../local-address";
 import { readCapped, imageMime } from "./body-read";
 import { judgedFetch } from "./sw-redirects";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** The most bytes an image read keeps; a longer body is refused, not cut (a prefix of an image is not an image). */
 export const IMAGE_FETCH_MAX = 16_000_000;

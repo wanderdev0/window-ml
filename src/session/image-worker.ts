@@ -11,7 +11,7 @@
 import encode, { init } from "@jsquash/webp/encode.js";
 import { simd } from "wasm-feature-detect";
 import { isOpaque, PNG_DATA_URL, samePixels, WEBP_LOSSLESS } from "./image-compact";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 let ready: Promise<unknown> | null = null;   // state: plumbing
 

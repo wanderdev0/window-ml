@@ -8,7 +8,7 @@
  * holds the two to identical output.
  */
 import { argon2id } from "hash-wasm";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 

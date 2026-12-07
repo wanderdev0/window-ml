@@ -6,7 +6,7 @@
 // Pure over `fetch`, so the rules are tested without a browser: http(s) icons only, images only, small ones only,
 // one fetch per icon URL for the worker's life, and a time budget so one slow site cannot hold the tab list.
 
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** The largest icon passed on. A 32px PNG is a few hundred bytes; anything near this is not a tab icon. */
 export const FAVICON_MAX_BYTES = 16 * 1024;

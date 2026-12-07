@@ -7,7 +7,7 @@
 
 import type { MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
 import { STEP_BUDGET } from "../readonly-exec/limits";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** A per-call decision on a gated member: run it, refuse it, or ask the person and wait for `decided`. */
 export type WireGateDecision = { allow: true } | { deny: string } | { ask: string; decided: Promise<boolean> };

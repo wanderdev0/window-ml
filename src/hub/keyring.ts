@@ -26,7 +26,7 @@
 import { Certificate } from "../proto/wmlhub/v1/identity.gen";
 import { AgreementKey, Bytes, generateAgreementKey, importAgreementKey } from "./hpke";
 import { Identity, generateIdentity, identityFromSeed } from "./keys";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /**
  * Where a platform keeps secrets outside the page's storage: the iOS Keychain, or Android's Keystore-backed storage,

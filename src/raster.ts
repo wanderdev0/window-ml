@@ -6,7 +6,7 @@
 // `Raster` (defaulting to `pageRaster`) and goes through it for those three things, so one drawing body serves both.
 // The PNG BYTES the two encoders produce differ; the decoded pixels do not (tests/e2e/raster.spec.mjs).
 
-import { bytesToB64 } from "./bytes-b64";
+import { bytesToB64 } from "./contract/bytes-b64";
 
 /** The drawing calls a helper may make, which a page canvas's 2D context and an OffscreenCanvas's both provide. */
 export type Raster2D = CanvasState & CanvasDrawImage & CanvasImageData & CanvasRect & CanvasText & CanvasTextDrawingStyles

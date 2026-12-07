@@ -7,7 +7,7 @@
 // from the host's `stat`, is kept here, and is sent back with the operation, never taken from the cell.
 
 import { bytesOf, HostError, READ_CHUNK, type HostBasis, type HostClient, type HostMountFacts } from "./host-protocol";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** What a cell asks of a mounted path. */
 export type MountOp = "read" | "write" | "delete" | "rename";

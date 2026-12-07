@@ -50,7 +50,7 @@ import { mirroredWheel } from "./python/pkg-mirror-db";
 import { reapDelay, longTimeout, DEFAULT_REAP_BETWEEN_MS } from "./python/py-reap";
 import { createPdfHost } from "./pdf/pdf-host";
 import { type PdfMessage, type PdfReadReply, type PdfRenderReply } from "./pdf/pdf-wire";
-import { b64ToBytes, bytesToB64 } from "./bytes-b64";
+import { b64ToBytes, bytesToB64 } from "./contract/bytes-b64";
 import { importTestCode } from "./python/pkg-install-test";
 import { attachFiles, detachFiles, filesMessage, readWholeFile, setFilesReader } from "./python/files-host";
 import { ML_TABLE_FILE_MAX, tableAnswerBytes } from "./python/table-answer";

@@ -7,7 +7,7 @@
 
 import { FILES_CHUNK, type FilesChannel } from "../python/files-reader";
 import { FS_READ_OPS, type FsReadOp } from "../ml/ml-fs";
-import { bytesToB64 } from "../bytes-b64";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** How long an exec's channel may sit unused before it is closed: an exec whose `FS_END` never came (a worker evicted). */
 export const FS_IDLE_MS = 10 * 60 * 1000;

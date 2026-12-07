@@ -25,7 +25,7 @@ import { ImagesRefused, namedNote, readerNote, type ImagePlan } from "../image-g
 import { fitPages, pageSections, planPages, wantsImage, type PageAim, type PageOutcome } from "../pdf/pdf-frame";
 import type { PdfDoc } from "../pdf/pdf-read";
 import { type PdfReadReply, type PdfRenderReply } from "../pdf/pdf-wire";
-import { b64ToBytes } from "../bytes-b64";
+import { b64ToBytes } from "../contract/bytes-b64";
 import { type LlmResult, type NeutralMessage, type TokenUsage, type ToolCall } from "../contract/contract-chat";
 import { type ChatHeldFile, type StoredSession } from "../contract/contract-messages";
 import { type MlDebugEvent } from "../contract/contract-debug";
