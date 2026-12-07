@@ -349,8 +349,9 @@ Kinds 11 and 13 are Shane's decision, 2026-12-07, overruling the coordinator's r
 parentheses inside a chain: a model writes TSX from a prior of TypeScript React code, so it writes parentheses, type
 annotations, `as` and `!` without meaning anything by them, and refusing syntax that changes no drawn value costs a
 retry for nothing. Erased syntax changes no drawn value: `data.x!.y` is required where `data.x.y` is, and a required
-chain that is missing is a compile error, as it throws under TSX. The bench counts each erased form, so a form models
-misuse can be refused again with evidence.
+chain that is missing is a compile error, as it throws under TSX. From slice 1's PR 2 the check will record each erased
+form by key beside the refusal keys, and the bench will count them, so a form models misuse can be refused again
+with evidence; at PR 1 nothing records an erased form.
 
 The parser never compiles or evaluates a string. The text is tokenised and parsed to a syntax tree, and the tree is
 walked against this list: the read-only dialect's rule, and its habit of a parser that is itself the whitelist and
