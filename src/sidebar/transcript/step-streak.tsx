@@ -167,15 +167,6 @@ function foldableAll(t: AgentTurnGroup, settling?: (st: AgentStep) => boolean): 
 }
 
 /**
- * Is a person needed for this call RIGHT NOW: its own gate is waiting, or a call it is making raised an ask that is.
- *
- * The second half is the one that was missed. A step's own gate clears when it is approved, and the step then runs;
- * the `ml.sh` call inside it asks again, on the step's `asks`, with the step no longer `awaitingApproval`. Looking only
- * at the gate folded the step the moment it was approved, and the card the person had to answer next was inside a
- * closed group. A decision is never hidden, so it stays out until it is answered.
- */
-
-/**
  * Which SEGMENT of the transcript a turn is in — how many boundaries sit before it.
  *
  * A fold may not span one. Answers and the reader's own messages are interleaved with the turns BY POSITION
