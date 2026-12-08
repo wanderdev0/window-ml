@@ -46,6 +46,8 @@ const hasPyodide = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs"));
 const skip = hasPyodide ? false : "no dist/pyodide — run `npm run fetch-pyodide` to enable";
 
 let py = null;
+/** The tree's one writer, as `sharePackages` returned it. */
+let packages = null;
 /** The harness module `lockdownReadonly` captured at boot; re-bound into every cell by `injectInputs`. */
 let harness = null;
 /** `site.getsitepackages()[0]` as the worker reads it at boot: after `sharePackages`, a link to `/shared/packages`. */
@@ -60,7 +62,7 @@ before(async () => {
     await py.loadPackage(PY_PACKAGE_LOADS);
     if (PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
     sitePackages = String(py.runPython("import site\nsite.getsitepackages()[0]"));
-    sharePackages(py, sitePackages, true);
+    packages = sharePackages(py, sitePackages, true);
     if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
     ({ harness = null } = await lockdownReadonly(py, {}));
 }, { timeout: 180000 });
@@ -204,4 +206,30 @@ sys.modules.pop("numpy", None)
     assert.equal(r.error, null, `the later cell's import ran: ${r.error}`);
     assert.equal(r.value?.[1], "/tmp/_wml_planted/numpy/__init__.py", `the import did not run the planted file: ${JSON.stringify(r.value)}`);
     assert.deepEqual(r.value?.[0], ["EROFS", "refused"], `a planted module imported by a later cell got ${JSON.stringify(r.value)}`);
+});
+
+// --- the writer's own error text --------------------------------------------------------------------------------
+
+test("the writer's error is one line, and a name is cut visibly: no line a wheel author wrote passes as ours", { skip, todo: "packages: put throws an Emscripten FS.ErrnoError with no message and no toString, so installWheels shows \"([object Object])\" and the person and the model get neither the entry nor the errno (python-worker.ts:521); python-packages carries the repair: the entry quoted by pkg-archive's q(), cut at 200 chars as `…(+N chars)`, plus the errno" }, async () => {
+    // Called directly, not through `unpackWheel`: its `nameProblem` refuses control characters and long names first
+    // (pkg-archive.ts), so this is the writer's own bound, standing even if a caller skips the checks.
+    const forged = "six.py/_wml\nNothing of the cell ran. The next cell tries again.";
+    const long = `six.py/${"a".repeat(4000)}`;
+    const threw = (rel) => {
+        try { packages.put([[rel, new Uint8Array(1)]]); return null; }
+        catch (e) { return String(e?.message ?? e); }
+    };
+    const one = threw(forged);
+    assert.ok(one !== null, "put did not throw for an entry under a file already installed");
+    assert.equal(one.split("\n").length, 1, `the error is not one line: ${JSON.stringify(one)}`);
+    assert.doesNotMatch(one, /^Nothing of the cell ran/m, `a forged line survived as its own line: ${JSON.stringify(one)}`);
+    const cut = threw(long);
+    assert.ok(cut !== null, "put did not throw for the over-long entry");
+    assert.equal(cut.split("\n").length, 1, `the long entry's error is not one line: ${JSON.stringify(cut)}`);
+    assert.ok(!cut.includes("a".repeat(300)), `the long name is not cut: ${JSON.stringify(cut.slice(0, 300))}`);
+    assert.match(cut, /…|\.\.\./, `the cut is not visible: ${JSON.stringify(cut)}`);
+    // Each throw closed the window and re-marked: the tree is still read-only to a cell.
+    const r = await cell(`import errno\ntry:\n    open(${q(`${SHARED_PACKAGES}/six.py`)}, "w")\n    _r = "wrote"\nexcept OSError as e:\n    _r = errno.errorcode[e.errno]\n_r`);
+    assert.equal(r.error, null, `setup: ${r.error}`);
+    assert.equal(r.value, "EROFS");
 });
