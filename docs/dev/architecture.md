@@ -126,7 +126,7 @@ way but via `ABORT_TASK` → the `inflight` `FETCH_LLM` controller (no port). Bo
 Each wire has an end marker: SSE a `finish_reason` or `data: [DONE]` (either one, since a proxy may drop the sentinel),
 Ollama's NDJSON `done: true`, protobuf the `End` frame. NDJSON and protobuf define their end, so a body that closes
 without it, after at least one byte, fails as `StreamEndedEarly`. SSE is held to its marker only for a `chatUrl` that has
-ended a stream with one before (`llmStreamEndSeen` in `chrome.storage.local`, at most 32 URLs, declared as
+ended a stream with one before (`ml_stream_end_seen` in `chrome.storage.local`, at most 32 URLs, declared as
 `llm.streamEndSeen`), so a server that never sends either is never failed. The limit: the first answer an unseen server
 closes early is accepted as before. `StreamEndedEarly` is a `StreamCut`: a run fails, stores and retries it exactly as
 a connection cut mid-answer. A cancel is never judged, a body with no bytes keeps its own handling, and the

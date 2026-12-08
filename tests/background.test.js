@@ -4299,7 +4299,7 @@ const endWorld = (bodies, { config = {}, local = {} } = {}) => {
 test("SSE, a server not yet seen to send an end marker (old state has none stored): a clean close mid-answer is accepted as the answer, as before", async () => {
     const bg = endWorld([() => streamResponse([sseText("Hel"), sseText("lo")])]);
     assert.deepEqual(await streamOnce(bg), { content: "Hello" });
-    assert.equal(bg.localStore.llmStreamEndSeen, undefined, "a close with no marker teaches nothing");
+    assert.equal(bg.localStore.ml_stream_end_seen, undefined, "a close with no marker teaches nothing");
 });
 
 test("SSE, a server seen to end with its marker: a later clean close mid-answer is StreamEndedEarly, never the partial text", async () => {
@@ -4337,17 +4337,17 @@ test("SSE: the memory is per server, stored, and read by the next worker (an evi
     const bg = endWorld([() => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]), () => streamResponse([sseText("Hel")])]);
     assert.deepEqual(await streamOnce(bg), { content: "one" });
     await settle();
-    assert.deepEqual(bg.localStore.llmStreamEndSeen, ["http://host/api/chat/completions"]);
+    assert.deepEqual(bg.localStore.ml_stream_end_seen, ["http://host/api/chat/completions"]);
     // Another server is not held to it.
-    const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://other/v1/chat/completions" }, local: { llmStreamEndSeen: bg.localStore.llmStreamEndSeen } });
+    const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://other/v1/chat/completions" }, local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
     assert.deepEqual(await streamOnce(other), { content: "Hel" });
     // A new worker over the same storage holds the same server to it at once.
-    const next = endWorld([() => streamResponse([sseText("Hel")])], { local: { llmStreamEndSeen: bg.localStore.llmStreamEndSeen } });
+    const next = endWorld([() => streamResponse([sseText("Hel")])], { local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
     assert.match((await streamOnce(next)).error || "", EARLY);
 });
 
 test("SSE: a body with no bytes at all keeps its own handling, even from a server seen to end", async () => {
-    const bg = endWorld([() => streamResponse([])], { local: { llmStreamEndSeen: ["http://host/api/chat/completions"] } });
+    const bg = endWorld([() => streamResponse([])], { local: { ml_stream_end_seen: ["http://host/api/chat/completions"] } });
     const r = await streamOnce(bg);
     assert.doesNotMatch(r.error || "", EARLY);
 });
@@ -4359,7 +4359,7 @@ test("NDJSON (Ollama's own route) defines its end: a clean close before `done: t
     assert.deepEqual(await streamOnce(whole), { content: "Hello" });
     const cut = endWorld([() => streamResponse([line({ message: { content: "Hel" } })])], { config: ollama });
     assert.match((await streamOnce(cut)).error || "", EARLY);
-    assert.equal(cut.localStore.llmStreamEndSeen, undefined, "only SSE is remembered");
+    assert.equal(cut.localStore.ml_stream_end_seen, undefined, "only SSE is remembered");
 });
 
 test("protobuf defines its end: whole frames with no `End` fail even from a server never seen", async () => {
@@ -4373,7 +4373,7 @@ test("a run's streamed turn closed before its marker fails like a cut, and Retry
     const bodies = [];
     const bg = loadBackground({
         config: baseConfig(),
-        local: { llmStreamEndSeen: ["http://host/api/chat/completions"] },
+        local: { ml_stream_end_seen: ["http://host/api/chat/completions"] },
         onFetch: (c) => {
             bodies.push(c.body);
             return bodies.length === 1 ? streamResponse([sseText("PARTIAL")]) : streamResponse([sseText("RESUMED"), SSE_FINISH, SSE_DONE]);

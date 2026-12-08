@@ -157,7 +157,7 @@ export class StreamEndedEarly extends StreamCut {
 /** Which way a streamed answer came: OpenAI-shaped SSE, Ollama's NDJSON, or our forks' protobuf. */
 export type StreamWire = "sse" | "ndjson" | "proto";
 
-const STREAM_END_SEEN_KEY = "llmStreamEndSeen";
+const STREAM_END_SEEN_KEY = "ml_stream_end_seen";
 /** How many endpoints the memory keeps, oldest dropped first: one per server a person has pointed the extension at. */
 const STREAM_END_SEEN_MAX = 32;
 /** Endpoints (chat URLs) that have ended an SSE stream with its marker at least once in this profile. Stored, so an
