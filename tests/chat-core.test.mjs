@@ -1629,6 +1629,9 @@ test("address writer: once read, the address follows the view: nothing when it a
     assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "laptop:3f9a0c21", summary: "files" }), { how: "replace", hash: "#/s/laptop%3A3f9a0c21/summary/files" });
     // A summary of ANOTHER session is a different place.
     assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "desk:00aa11bb" }), { how: "push", hash: "#/s/desk%3A00aa11bb" });
+    // Leaving for another view is a step, so Back returns to it: settings to Search, and Search over an open summary.
+    assert.deepEqual(at("#/settings/devices", { main: "search" }), { how: "push", hash: "#/search" }, "leaving settings for Search pushes");
+    assert.deepEqual(at("#/s/laptop%3A3f9a0c21/summary/tasks", { session: "laptop:3f9a0c21", summary: "tasks", main: "search" }), { how: "push", hash: "#/search" }, "Search over a summary pushes");
     // Back to the list: the hash is cleared.
     assert.deepEqual(at("#/search", {}), { how: "clear" });
     assert.deepEqual(at("#/settings/devices", {}), { how: "clear" });
