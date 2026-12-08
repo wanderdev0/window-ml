@@ -4,7 +4,7 @@
 // over and keeps the channel open until the run finishes.
 
 import { notePageBuilt } from "./page-route";
-import { runBackgroundAgent } from "../agent/agent-host";
+import { runBackgroundAgent, resumableHistory, type TurnFailure } from "../agent/agent-host";
 import { resolveChatMeta, residentFromPs } from "../agent/chat-meta";
 import { pythonCellInDialect, pythonOutsideWhy } from "../agent/python-dialect";
 import { namesJsBridge } from "../python/bridge-names";
@@ -2506,6 +2506,16 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 sendResponse({ data: { ...res, answerMedia }, messages, stepCount: runMaxStep, seqCount: runMaxSeq });
             })
             .catch((err) => {
+                // Kept resumable as a turn that ended is, from the history the failed turn reached: without it a first turn
+                // that failed was in no `bgRuns`, and its Retry was refused as a page that is gone. That history holds every
+                // finished step and not the call that failed, so Retry asks that call again and runs no tool twice.
+                const reached = resumableHistory((err as TurnFailure | undefined)?.turnHistory);
+                if (reached) {
+                    const resumeP = { ...storedP(), stepBase: stepBase + runMaxStep, seqBase: seqBase + runMaxSeq };
+                    bgRuns.set(runId, { p: resumeP, tabId, messages: reached, sub: snapSub(), ...keptOnRebuild(runId) });
+                    firstTurnLeftTabs.delete(runId);
+                    saveRunHistory(runId, { messages: reached, payload: resumeP, sub: snapSub() });
+                }
                 // A fatal loop error — surface it to the off-mode card (the page's bus is dormant there,
                 // so injected can't), then reject the round-trip (injected re-throws → ml.agent rejects).
                 emitLifecycle({

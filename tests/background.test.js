@@ -2795,6 +2795,50 @@ test("RESUME_RUN continues a stored background run with its accumulated history 
     assert.match(ghost.error, /No resumable run/);
 });
 
+test("a first turn whose loop threw with one of a step's two calls unanswered keeps nothing to resume: Retry is refused, and the call that ran ran once", async () => {
+    // A tool's own throw is its result, so the only way a step's calls stay unanswered is the loop itself throwing
+    // between them. Here the START of the second call cannot be sent (a synchronous throw from tabs.sendMessage, after
+    // the first call's result is in): the history the turn reached ends on that result with the second call open, which
+    // no model call may be sent from, so the catch keeps no `bgRuns` entry for it.
+    const SITE = ["pick_a", "pick_b"].map((name) => ({ name, description: "", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }));
+    const ran = [];
+    const requests = [];
+    let call = 0;
+    const bg = loadBackground({
+        config: baseConfig(),
+        onFetch: (c) => {
+            requests.push(c.body.messages);
+            return jsonResponse({ choices: [{ message: ++call === 1
+                ? { content: "", tool_calls: SITE.map((t, i) => ({ id: `c${i}`, type: "function", function: { name: t.name, arguments: "{}" } })) }
+                : { content: "resumed" } }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg?.type === "RUN_TOOL_IN_PAGE" && SITE.some((t) => t.name === msg.payload?.name) && !msg.payload.renderOnly && !msg.payload.precheck) { ran.push(msg.payload.name); return { result: `${msg.payload.name} done` }; }
+            return undefined;
+        },
+    });
+    const tabs = bg.context.chrome.tabs;
+    const send = tabs.sendMessage;
+    let thrown = false;
+    tabs.sendMessage = (...args) => {
+        const e = args[1]?.event;
+        if (!thrown && args[1]?.type === "ML_DEBUG_TO_PAGE" && e?.kind === "agent-step" && e.pending && e.tool === "pick_b") { thrown = true; throw new Error("Error in invocation of tabs.sendMessage"); }
+        return send(...args);
+    };
+    const first = await bg.send({ type: "START_RUN", payload: {
+        runId: "rq1", task: "pick both", systemPrompt: "SYS", env: false, tools: SITE, model: "m", think: null,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+    assert.ok(thrown, "the loop threw between the two calls");
+    assert.match(first.error || "", /Error in invocation/);
+    assert.deepEqual(ran, ["pick_a"], "the first call ran; the second never started");
+
+    const retry = await bg.send({ type: "RESUME_RUN", payload: { runId: "rq1", task: "" } }, { tab: { id: 9 } });
+    assert.match(retry.error || "", /No resumable run/, "Retry is refused: there is no history a model call may be sent from");
+    assert.equal(requests.length, 1, "no request went out ending on the reply with pick_b unanswered");
+    assert.deepEqual(ran, ["pick_a"], "pick_a ran once");
+});
+
 test("RESUME_RUN takes a step budget, keeps it for later turns, and bounds what it is given", async () => {
     // Continue offers a budget, and the worker is the last thing between that number and a loop. It must apply it
     // (or the chooser is decoration), keep it (being stopped after 2 steps again, having just granted 50, is the
