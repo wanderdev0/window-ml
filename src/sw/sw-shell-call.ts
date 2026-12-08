@@ -54,6 +54,8 @@ export interface ShCallContext {
     /** Where the run's turn was started, read when a call needs it (`ml.sh.put` refuses a remote one); absent or null
      *  means unknown, which `put` refuses too. */
     origin?: () => { remote?: boolean } | null | undefined;
+    /** When the code making the call is killed: its ask ends before then (sw-asks.ts `AskRequest.deadline`). */
+    deadline?: { at: number; limitMs: number };
 }
 
 /** What a call answers the script: its value, or the error it throws, with the `ml` wire's code. */
@@ -509,7 +511,7 @@ async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; pol
     // A call that asks only because its program reveals other processes says so, and its card offers "Always allow".
     const why = askWhyOf(j) ?? revealsAskWhy(j, ctx.runId, "sh", asPolicyFacts(f), f.placement);
     if (why) recordRunLog(ctx.runId, { subsystem: "policy", kind: why.cause === BROKEN_POLICY_CAUSE ? BROKEN_POLICY_CAUSE : askedByPolicy(why) ? "ask" : why.cause === REVEALS_CAUSE ? "reveals" : "lapsed", reason: why.cause, detail: { tool: "sh", policy: why.policy ?? "" } });
-    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}) });
+    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "sh", consumer: "sh", facts: asPolicyFacts(f), placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}) });
     if (!o.allowed) return { refused: `ml.sh: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}${why ? `. ${why.detail}` : ""}` };
     return { by: "person", waitedMs: o.waitedMs, ...(o.askId ? { askId: o.askId } : {}) };
 }
@@ -850,7 +852,7 @@ async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: string;
         return { by: `policy "${policy}"`, policy };
     }
     const why = askWhyOf(j);
-    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}) });
+    const o = await raiseAsk(ctx.runId, ctx.seq, { kind: "put", consumer: "sh", facts: c, placement: f.placement, ...(why ? { why } : {}), ...(ctx.deadline ? { deadline: ctx.deadline } : {}) });
     if (!o.allowed) return { refused: `ml.sh.put: ${o.state === "denied" ? "the person declined" : o.note || o.state}${o.state === "denied" && o.note ? ` (${o.note})` : ""}; nothing was written` };
     // Judged again: a deny saved while the card waited still holds.
     const again = judgeCall(ctx.runId, "sh", c, f.placement);

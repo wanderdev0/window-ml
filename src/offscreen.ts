@@ -6,12 +6,6 @@
 // (clicks dead, scroll — on the compositor thread — still working). Off-main-thread keeps it
 // responsive. This file is now just an id-matched relay: background PY_RUN ⇄ worker message.
 
-// Hard wall-clock cap. A runaway SYNCHRONOUS run (an infinite loop, an accidental O(n³) over a
-// big image) can't be interrupted cooperatively — a tight Python/WASM loop never yields to a
-// message. The worker migration makes the kill trivial and total: terminate() nukes the whole
-// WASM instance, then the next call respawns a fresh one. Rare enough that paying re-init on the
-// next run is fine.
-const PY_TIMEOUT_MS = 15000;
 // The bound on everything BEFORE a script runs: waiting behind the runs ahead of it, and the cold start (loading
 // the runtime and its packages, several seconds and far more on a loaded machine). The 15s cap is the script's,
 // so it is armed only once the worker says the script has started; this one exists so something hung AHEAD of a
@@ -42,7 +36,7 @@ try {
 export const BENCH_STOP_KILLED = "Stopped by restarting the sandbox: it did not answer the interrupt, so its variables are gone.";
 
 import { ValueStore } from "./pointers/value-store";
-import { PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, benchStopGraceMs, clampDetachedMs, ringAppend, type CellCancelAnswer, type CellCancelWhy } from "./python/py-lease";
+import { PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_TIMEOUT_MS, benchStopGraceMs, clampDetachedMs, ringAppend, type CellCancelAnswer, type CellCancelWhy } from "./python/py-lease";
 import { htmlToMarkdown } from "./dom/html-to-md";
 import { PNG_DATA_URL } from "./session/image-compact";
 import { defineState } from "./state-registry";
@@ -209,7 +203,8 @@ defineState({
     read: ({ runId }) => runId && endedRuns.has(runId) ? true : undefined,
 });
 let nextId = 1;
-type WireStamp = { client: string; run: string | null };
+// `worker`: the stamp came from the service worker (not a content script), so the cell's start may be told for it (PY_STARTED `client`).
+type WireStamp = { client: string; run: string | null; worker?: true };
 // `cell` names a worker-hosted run's LEASED cell (the service worker's id for it, py-lease.ts): its start is told to the
 // service worker, its cap is the detached ceiling, its output is kept in `ring` for `task tail`, and a cancel reaches it
 // by that id. `stopOnStart` is a cancel that came before the cell started, done when it does. `cancel` answers that
@@ -524,6 +519,9 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (e.data?.started) {
             const entry = own(e.data.id, "started");
             if (entry) entry.started = true;   // the one a bench Stop may interrupt (`PY_INTERRUPT`)
+            // Read BEFORE the kill timer is set below, so the cell is killed no earlier than `startedAt` + its limit: the
+            // worker moves the cell's ask deadline to this stamp (`anchorDeadline`, ml-wire-serve.ts), never past the kill.
+            const startedAt = Date.now();
             // A LEASED cell: the service worker starts its lease now (it detaches the call past it), and the sandbox holds
             // it to the detached ceiling instead of the 15 s, which the lease replaces.
             if (entry?.cell !== undefined && !entry.stopping) {
@@ -531,10 +529,12 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                 // The worker's cap (the person's `detachedTaskMaxMin`), clamped to the ceiling; absent, the ceiling.
                 const cap = clampDetachedMs(entry.detachedMaxMs);
                 entry.timer = killAfter(e.data.id, cap, `The Python cell ran past ${cap % 60_000 === 0 ? `${cap / 60_000} min` : `${Math.round(cap / 1000)} s`} and the sandbox was terminated; this run's names are lost.`, "timeout");
-                try { chrome.runtime.sendMessage({ type: "PY_STARTED", cell: entry.cell }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
+                try { chrome.runtime.sendMessage({ type: "PY_STARTED", cell: entry.cell, ...(entry.wire?.worker ? { client: entry.wire.client, startedAt } : {}) }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
             } else if (entry?.armOnStart && !entry.stopping) {
                 clearTimeout(entry.timer);
                 entry.timer = killAfter(e.data.id, PY_TIMEOUT_MS, `Python run exceeded ${PY_TIMEOUT_MS / 1000}s and was terminated — simplify the computation or reduce the input size.`, "timeout");
+                // No lease to start, but the cell's wire client has an ask deadline counted from its open: re-anchor it.
+                if (entry.wire?.worker) { try { chrome.runtime.sendMessage({ type: "PY_STARTED", client: entry.wire.client, startedAt }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ } }
             }
             if (entry?.stopOnStart) { const stop = entry.stopOnStart; entry.stopOnStart = undefined; stop(); }
             return;
@@ -934,7 +934,7 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // THE `ml` WIRE: `msg.wire` is `{ client, run }` from the service worker. It is kept HERE and stamped
     // on each `ML_CALL`; the worker is told only `wire: true` + the run id (LANE_1_PR2_DESIGN.md).
     const wireStamp: WireStamp | undefined = msg.wire && typeof msg.wire.client === "string"
-        ? { client: String(msg.wire.client), run: msg.wire.run ?? null }
+        ? { client: String(msg.wire.client), run: msg.wire.run ?? null, ...(!sender.tab ? { worker: true as const } : {}) }
         : undefined;
     // A KEEP (py-reap.ts) is a live turn's, on its own worker: only a cell of a worker-hosted run carries one.
     // Only the service worker may arm one, and only for a turn `PY_DELETE_RUN` has not ended: its cell says so with `turnLive`
