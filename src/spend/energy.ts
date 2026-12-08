@@ -25,7 +25,7 @@
 import type { ElectricityPrice } from "../contract/contract-chat";
 import type { ComputeInfo, ProcessModelResponse, Wire } from "../resource/events-wire";
 import { normModel } from "../resource/resource-model";
-import { isOffPeak } from "./price-book";
+import { isOffPeak } from "./electricity-price";
 
 /** A power source's energy counter at one reading: its scope, the counter (mJ), where it wraps, and its watts when the
  *  source reports them too. */
