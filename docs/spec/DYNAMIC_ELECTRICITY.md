@@ -43,7 +43,7 @@ hour `h` on the contract's local clock (an IANA zone), and
 
 - `spot(h)`: the unweighted mean of the four 15-minute day-ahead prices of hour `h`, per kWh.
 - `adders`: the sum of the constant per-kWh surcharges, excluding VAT (a supplier fee, an energy tax).
-- `vat`: the VAT rate, as a fraction (0.21 in the contract this serves).
+- `vat`: the VAT rate, as a fraction.
 
 So the cost over a day is `sum_h E(h) * P(h)`, `E(h)` the kWh drawn in hour `h`. Example, invented: spot 0.10 per kWh,
 adders 0.10, VAT 0.20 gives `P = 1.2 * 0.20 = 0.24` per kWh.
@@ -90,7 +90,7 @@ minute is 0. A zone with a fractional offset (30 or 45 minutes) works by the sam
 The rule: a third form of `ElectricityPrice`, beside the flat and two-rate ones:
 
     dynamic: {
-        zone,           // the bidding zone code, a setting ("NL" as an example of the format)
+        zone,           // the bidding zone code, a setting (the feed's own code for the zone)
         tz,             // the contract's IANA zone; hours are on its clock
         granularity,    // "1h" (mean of quarters) or "15m"
         addersPerKwh,   // sum of per-kWh surcharges, excl. VAT
