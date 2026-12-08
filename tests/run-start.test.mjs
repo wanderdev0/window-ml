@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, streamResponse, loadBackground, loadDomWorld } = require("./helpers");
@@ -2456,4 +2457,16 @@ test("a call's grants are its own: another run's call ending on the same tab doe
     await flush(30);
     assert.ok(fetchedInA !== undefined, "positive control: run A's script ran while run B's call finished, and fetched");
     assert.equal(JSON.parse(JSON.stringify(fetchedInA))?.data?.status, 200, `run A's approved fetch was refused after run B's call ended: ${JSON.stringify(fetchedInA).slice(0, 200)}`);
+});
+
+// --- privacy mode: the URL a turn's images are routed with (docs/spec/PRIVACY_MODE.md, gate 6; PR #2260 review, mutant 8) ---
+
+test("mutant 8 (sw-run-start.ts:423): the images of a turn are routed with the tab's URL through shownUrl, so a covered tab's URL never reaches routeTurnImages", () => {
+    // A source pin, on purpose: the URL's only consumer is `workerMl(url).config().pageApprovalAllowed`, which routeTurnImages
+    // never reads (it takes `ocrModel`), so no answer, request or message of the worker differs between the two spellings.
+    const src = readFileSync(new URL("../src/sw/sw-run-start.ts", import.meta.url), "utf8");
+    const calls = src.split("\n").filter((l) => l.includes("routeTurnImages("));
+    assert.equal(calls.length, 1, `routeTurnImages is called from one place in sw-run-start.ts: ${calls.length}`);
+    assert.match(calls[0], /workerMl\(shownUrl\(tabId, /, `the turn's images are routed with ${calls[0].trim()}`);
+    assert.ok(!/workerMl\((?!shownUrl\()[^)]*tabPageUrl/.test(src), "a workerMl(...) in sw-run-start.ts takes a tab's URL that shownUrl did not decide");
 });

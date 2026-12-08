@@ -310,6 +310,7 @@ something the next run is held to. For a model reading results, `panel.mjs` is t
 | `--only k=v` | Select cells. Works on any dimension, plus `task=<id>` and `repeat=<n>`. Repeatable, ANDed. |
 | `--skip k=v` | The inverse. |
 | `--repeats N` | Override the spec's repeat count — use `--repeats 1` while iterating on a spec. |
+| `--seed N` | The order seed of a spec with `interleave: "random"` (a sitting draws one and writes it to sittings.jsonl before the first run); with `--dry`, prints the order a seed gives. |
 | `--dry` | Print the matrix and its cell keys, and against a real backend (`USE_ENV=1`) the spend estimate, run nothing. Do this before any long sweep. |
 | `--no-cache` | Re-run cells that are already measured. Refused for a spec with `reruns`. |
 | `--serve` | Serve the live page and print its URL. Costs nothing when nobody opens it; SSE, and the page is bundled from source in memory (no dist to rebuild). |
