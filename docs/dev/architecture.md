@@ -122,6 +122,16 @@ requestId), and `background.js` `onConnect`'s `port.onDisconnect` aborts the str
 `closed` guard stops posting to the dead port). Non-streaming `ml.chat`/`ml.step` cancel the same
 way but via `ABORT_TASK` → the `inflight` `FETCH_LLM` controller (no port). Both kill the fetch.
 
+**How a stream ends.** A body read to its end is judged by `streamEnd` (`sw-llm.ts`) before its text is an answer.
+Each wire has an end marker: SSE a `finish_reason` or `data: [DONE]` (either one, since a proxy may drop the sentinel),
+Ollama's NDJSON `done: true`, protobuf the `End` frame. NDJSON and protobuf define their end, so a body that closes
+without it, after at least one byte, fails as `StreamEndedEarly`. SSE is held to its marker only for a `chatUrl` that has
+ended a stream with one before (`llmStreamEndSeen` in `chrome.storage.local`, at most 32 URLs, declared as
+`llm.streamEndSeen`), so a server that never sends either is never failed. The limit: the first answer an unseen server
+closes early is accepted as before. `StreamEndedEarly` is a `StreamCut`: a run fails, stores and retries it exactly as
+a connection cut mid-answer. A cancel is never judged, a body with no bytes keeps its own handling, and the
+protobuf marker was not measured on a real server, being ours by definition.
+
 ## Tools (ml.step / toolIds) and cancellation
 
 `FETCH_LLM` payload gained `tools` (client-side defs → `body.tools`), `toolIds`
