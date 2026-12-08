@@ -132,6 +132,13 @@ closes early is accepted as before. `StreamEndedEarly` is a `StreamCut`: a run f
 a connection cut mid-answer. A cancel is never judged, a body with no bytes keeps its own handling, and the
 protobuf marker was not measured on a real server, being ours by definition.
 
+Measured on mlbox (2026-12-08; qwen3.5:2b; ollama b614c130, llama.cpp 99696f48c, open-webui 594c1297b), a marker was
+seen on all four routes: Ollama `/api/chat` and OpenWebUI's `/ollama/api/chat` end on `"done": true`; Ollama
+`/v1/chat/completions` sends a `finish_reason` chunk, a usage-only chunk (`choices: []`), then `[DONE]`; OpenWebUI's
+`/api/chat/completions` sends one `finish_reason` chunk carrying the usage, then `[DONE]`. Every end measured was
+`length` (an 8-token cap): a natural stop, a tool-call end and an error mid-stream were not, so the SSE rule stays
+"after a marker was seen" rather than "always".
+
 ## Tools (ml.step / toolIds) and cancellation
 
 `FETCH_LLM` payload gained `tools` (client-side defs → `body.tools`), `toolIds`
