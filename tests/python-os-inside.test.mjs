@@ -267,6 +267,26 @@ test("writes, removals, renames, os.system, os.exec* and fd calls ask", { timeou
     assert.ok(py.runPython("import os; 'HOME' in os.environ"));
 });
 
+test("nothing inside writes into site-packages: Path.write_text, shutil.copy, os.rename and os.remove each ask, and the tree is as it was", { timeout: 60000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    // The installed packages are read-only to every cell (FILE_ATTACHMENTS.md, "`/shared/packages/`"); for a cell inside
+    // the dialect that holds before any mode bit, because each of these writers asks. The target exists, so a rename or
+    // a removal that ran would show.
+    const sp = String(py.runPython("import site\nsite.getsitepackages()[0]"));
+    py.runPython(`open(${JSON.stringify(`${sp}/_wml_kept.py`)}, "w").write("X = 1\\n")`);
+    const before = py.runPython(`import os, json; json.dumps(sorted(os.listdir(${JSON.stringify(sp)})))`);
+    try {
+        for (const code of [
+            `from pathlib import Path\nPath(${JSON.stringify(`${sp}/_wml_new.py`)}).write_text("import js\\n")`,
+            `import shutil\nshutil.copy("/data/t/x.csv", ${JSON.stringify(`${sp}/_wml_new.py`)})`,
+            `import os\nos.rename(${JSON.stringify(`${sp}/_wml_kept.py`)}, ${JSON.stringify(`${sp}/_wml_new.py`)})`,
+            `import os\nos.remove(${JSON.stringify(`${sp}/_wml_kept.py`)})`,
+        ]) await asks(code);
+        assert.strictEqual(py.runPython(`import os, json; json.dumps(sorted(os.listdir(${JSON.stringify(sp)})))`), before, "site-packages lists as it did");
+        assert.strictEqual(py.runPython(`open(${JSON.stringify(`${sp}/_wml_kept.py`)}).read()`), "X = 1\n", "the kept file is untouched");
+    } finally { py.runPython(`import os\nos.remove(${JSON.stringify(`${sp}/_wml_kept.py`)})`); }
+});
+
 test("walk's directory list is the library's: pruning it asks", { timeout: 60000 }, async (t) => {
     if (skip) return t.skip(skip);
     await asks("import os\nout = []\nfor r, d, fs in os.walk('/data/t'):\n    d[:] = []\n    out.append(r)\nreturn out");
