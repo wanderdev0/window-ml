@@ -775,7 +775,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         "session.continue": async (c) => {
             const s = session(c);
             if (s.error) return s.error;
-            if (deps.index.get(s.id.hash)!.status !== "capped") return fail("conflict", "only a run that stopped at its step limit can be continued");
+            // A FAILED run continues too: that is its Retry, asking the call that failed again from the last finished step
+            // (the history its turn reached is stored, sw-run-host.ts). Anything else has nothing to continue.
+            const status = deps.index.get(s.id.hash)!.status;
+            if (status !== "capped" && status !== "error") return fail("conflict", "only a run that stopped at its step limit or failed can be continued");
             // A budget is optional, and a bad one is refused rather than rounded: a caller that meant 50 and sent
             // "50" should hear about it, not silently get the run's old cap back.
             if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1 || c.maxSteps > MAX_CONTINUE_STEPS))
