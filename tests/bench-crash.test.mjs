@@ -140,11 +140,19 @@ test("the watcher fires once, at the Nth page call's start, counting a call once
     assert.equal(w.count(), 2, "counting stops with the crash");
 });
 
-test("look and locate on a crashed tab answer with the crash error, so arm B's sentence reaches them too", {
-    todo: "the gap (notebooks/move-run/crash-arms/README.md, \"What look and locate say on a crashed tab\"): worker-vision-host.ts `ask` turns a PageUnreachable into GEOMETRY_UNREACHABLE; move-run's next PR fixes it and turns this into a passing row",
-}, () => {
-    const host = fs.readFileSync(path.join(ROOT, "src/sw/worker-vision-host.ts"), "utf8");
-    assert.match(host, /instanceof PageUnreachable/, "a crash is passed through as its own error, not as a layout refusal");
+test("look and locate on a crashed tab answer with the crash error, so arm B's sentence reaches them too", () => {
+    // move-run's assertion (#2307): a worker look or locate on a crashed tab answers exactly as a page builtin does, with
+    // its own name, `Error: could not reach the page to run "<tool>" (` + reachabilityNote("crashed") + `).`; the worker
+    // path is pinned in tests/review-look.test.mjs ("on a crashed tab, a worker look and locate answer with the text a
+    // page builtin gets"). What the bench needs of it: the classifier reads it as the crash, and arm B's sentence is in it.
+    for (const [arm, note] of [["A", MAIN_CRASH], ["B", MAIN_CRASH + CRASH_HINT]]) {
+        for (const tool of ["look", "locate"]) {
+            const text = `Error: could not reach the page to run "${tool}" (${note}).`;
+            assert.ok(PAGE_TOOLS.has(tool), `${tool} is a page call`);
+            assert.match(text, CRASH_ERROR_RE, `${arm} ${tool}: read as the crash`);
+            assert.equal(text.includes(CRASH_HINT), arm === "B", `${arm} ${tool}: the sentence in arm B only`);
+        }
+    }
 });
 
 test("crashAt must be a positive integer", () => {

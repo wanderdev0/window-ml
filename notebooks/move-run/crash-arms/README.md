@@ -90,7 +90,13 @@ instead.
 
 Ruled (coordinator, 2026-12-07): move-run fixes it in its own PR, so these two tools answer a crashed tab with the
 crash error. **The pilot is not run before that PR is on main.** `look` and `locate` stay page tool calls, for
-`crashAt` and for K. `tests/bench-crash.test.mjs` holds the row as a `todo` until then.
+`crashAt` and for K.
+
+Fixed by move-run's #2307 (dc14fb1f, 2026-12-08): a worker `look` or `locate` on a crashed tab answers exactly as a
+page builtin does, with its own name: `Error: could not reach the page to run "<tool>" (` + the crash note + `).`
+`tests/review-look.test.mjs` pins the worker path, and `tests/bench-crash.test.mjs` pins that the classifier reads that
+text as the crash and that arm B's sentence is in it. The pilot's blocker is gone; it still needs Shane's yes and a box
+slot from the coordinator.
 
 The main the pilot runs from: not yet run. Record its sha here.
 
