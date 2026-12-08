@@ -870,6 +870,18 @@ test("one pass: a .map over a refused receiver still checks its body, and record
     assert.deepEqual(q.chains.map(c => c.chain.text), ["data.xs"], "only the receiver's chain reaches level 2");
 });
 
+test("one pass: a refused .map callback's parameters stay bound, destructured names too: no free-name error for them", () => {
+    const keys = (src) => checkTemplate(src).errors.map(e => e.construct);
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map(({ a }) => <Li>{a}</Li>)}</List>"), ["map-callback"]);
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map(({ a: { b }, ...r }) => <Li>{b}{r.c}</Li>)}</List>"), ["map-callback"]);
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map(([a, b]) => <Li>{a}{b}</Li>)}</List>"), ["map-callback"]);
+    assert.deepEqual(keys("({ data }) => <List>{data.a.map(i => <><Li>{i}</Li></>)}</List>"), ["map-body"]);
+    // a default is an expression inside the refused callback: collected for level 2 like any other, not bound
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map((a = window) => <Li>{a}</Li>)}</List>"), ["map-callback"]);
+    // and a name the callback does not bind is still refused behind the refusal
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map(({ a }) => <Li>{zz}</Li>)}</List>"), ["map-callback", "free-name:zz"]);
+});
+
 test("one pass: the error bound holds, the rest counted as more (a row at the bound and one past it)", async () => {
     const { formatErrors } = await import("../src/view/view-outline.ts");
     const { VIEW_MAX_ERRORS } = await import("../src/view/view-node.ts");

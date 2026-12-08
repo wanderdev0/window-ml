@@ -305,7 +305,8 @@ class Checker {
         const body = this.erase(fn.body);
         if (body.type !== "JSXElement") {
             this.err(body, "the .map body is one JSX element", "map-body");
-            this.collectAll(body, scope);
+            this.collectAll(fn, scope); // the body with the callback's parameters bound
+
             return null;
         }
         // a refused receiver does not hide the body: it is checked as written, its chains muted (one pass reports all)
@@ -535,7 +536,7 @@ class Checker {
         // an arrow outside a .map's place binds its parameters: what its body reads of them is checked, never recorded
         if (e.type === "Arrow") {
             const names: string[] = [];
-            for (const p of e.params) if (p.type === "Ident") names.push(p.name); else this.collectAll(p, scope);
+            for (const p of e.params) bindingNames(p, names, d => this.collectAll(d, scope));
             const inner: Scope[] = [...scope, ...names.map(n => ({ param: n, index: null, over: UNNAMED }))];
             this.mute++;
             try { this.collectAll(e.body, inner); } finally { this.mute--; }
@@ -592,6 +593,28 @@ function scopeFor(root: string, scope: Scope[]): { param: string; over: Chain }[
 function chainHasOptional(e: PNode): boolean {
     for (let n = strip(e); n.type === "Member"; n = strip(n.object)) if (n.optional) return true;
     return false;
+}
+
+/** The names a binding pattern binds (a name, `{ a, b: c }`, `[x, ...y]`), in order; its defaults and computed keys go
+ *  to `other`, since they are expressions read outside the binding. */
+function bindingNames(p: PNode | null | undefined, out: string[], other: (e: PNode) => void): void {
+    if (!p) return;
+    if (p.dflt) other(p.dflt);
+    switch (p.type) {
+        case "Ident": out.push(p.name); return;
+        case "Rest": bindingNames(p.arg, out, other); return;
+        case "ArrPat": for (const x of p.items) bindingNames(x, out, other); return;
+        case "ObjPat":
+            for (const q of p.props) {
+                if (q.type === "Rest") { bindingNames(q.arg, out, other); continue; }
+                if (q.computed) other(q.key);
+                if (q.dflt) other(q.dflt);
+                if (q.value) bindingNames(q.value, out, other);
+                else if (q.key.type === "Ident") out.push(q.key.name);
+            }
+            return;
+        default: other(p);
+    }
 }
 
 /** `e` without the value-neutral syntax around it, nothing reported: parentheses, `as`/`satisfies`, `!`. */
