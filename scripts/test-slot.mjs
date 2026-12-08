@@ -663,7 +663,7 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null }
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
     if (rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
-        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
+        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
     }
     return rec;
 }
@@ -795,7 +795,7 @@ export async function waitFor(ticket, { dir = slotDir(), log = (s) => console.er
             // A pruned ticket's FOOTPRINT still says when it ended (both exports strip the record, not the footprints):
             // name the ending instead of a bare "no ticket", so a waiter can tell a finished-and-pruned job from a typo.
             const seen = (deps.readFootprints ?? readFootprints)(dir).findLast((f) => f.ticket === ticket && f.at);
-            if (seen) throw new Error(`test-slot: no ticket ${ticket}: it finished ${age(seen.at)} ago after ${mins(seen.durationMs ?? 0)}, and the queue pruned its record (finished records are kept an hour, and the newest ${KEEP_DONE} finished)`);
+            if (seen) throw new Error(`test-slot: no ticket ${ticket}: it finished ${age(seen.at)} ago after ${mins(seen.durationMs ?? 0)}${Number.isInteger(seen.exit) ? ` with exit ${seen.exit}` : " (its footprint records no exit)"}, and the queue pruned its record (finished records are kept an hour, and the newest ${KEEP_DONE} finished)`);
             throw new Error(`test-slot: no ticket ${ticket} (finished jobs are kept for the last ${KEEP_DONE})`);
         }
         if (!["queued", "running"].includes(q.job.state)) {

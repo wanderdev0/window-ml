@@ -45,7 +45,9 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
             const kebab = (k) => k.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
             /** the properties an animation moves: a transition names one, a keyframe animation carries them in its keyframes */
             const propsOf = (a) => a.transitionProperty ? [a.transitionProperty] : (a.effect?.getKeyframes?.() ?? []).flatMap((k) => Object.keys(k).map(kebab));
-            const sized = (el) => el.getAnimations({ subtree: true }).filter((a) => a.playState === "running" && propsOf(a).some((p) => SIZED.has(p)));
+            const isSized = (a) => propsOf(a).some((p) => SIZED.has(p));
+            /** for a failure's dump: what an element is (its first two classes) and what is running in a cell (name@target), no text */
+            const tag = (n) => (n?.className?.toString() ?? "").split(" ").filter(Boolean).slice(0, 2).join(".");
             /** pause an animation, read `value()` at 10…90% of its duration, then put it back exactly where it was */
             const seek = (label, a, value) => {
                 const dur = Number(a.effect.getTiming().duration);
@@ -66,9 +68,12 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     const path = []; for (let n = el.parentElement; n && path.length < 4; n = n.parentElement) path.push(n.className.toString().split(" ")[0]);
                     // Every size animation that starts in this cell is seeked once, reading the CELL's height at each point: that is
                     // the box the assertion below measures, and the curve the product draws it with.
-                    const anims = sized(el);
+                    const running = el.getAnimations({ subtree: true }).filter((a) => a.playState === "running");
+                    const anims = running.filter(isSized);
                     for (const a of anims) if (!sought.has(a)) { sought.add(a); const s = seek("size", a, () => Math.round(el.getBoundingClientRect().height)); if (s) window.__seek.size.push({ cell: el.className, calm: tok(el, "--calm-reflow-ms"), ...s }); }
-                    return { path: path.join("<"), cls: el.className.replace(/astep|tool|pending/g, "").trim(), live: el.classList.contains("live-call"), h: Math.round(el.getBoundingClientRect().height), open: el.classList.contains("open"), rail: !!body?.querySelector(".fold-rail"), card: !!el.querySelector(".astep-approve"), dot: el.querySelector(".dot")?.className ?? "", sz: anims.length };
+                    return { path: path.join("<"), cls: el.className.replace(/astep|tool|pending/g, "").trim(), live: el.classList.contains("live-call"), h: Math.round(el.getBoundingClientRect().height), open: el.classList.contains("open"), rail: !!body?.querySelector(".fold-rail"), card: !!el.querySelector(".astep-approve"), dot: el.querySelector(".dot")?.className ?? "", sz: anims.length,
+                        kids: [...el.children, ...(body ? body.children : [])].slice(0, 12).map((c) => `${tag(c)}:${Math.round(c.getBoundingClientRect().height)}`).join(","),
+                        an: (() => { const n = new Map(); for (const a of [...anims, ...running.filter((x) => !anims.includes(x))]) { const key = `${a.animationName || a.transitionProperty || a.id || "anon"}@${tag(a.effect?.target)}`; n.set(key, (n.get(key) ?? 0) + 1); } return [...n].slice(0, 8).map(([key, c]) => c > 1 ? `${key}x${c}` : key).join(","); })() };
                 });
                 const w = document.querySelector(".live-call .astep-preview.written");
                 if (w && !window.__seek.fade) {
@@ -105,6 +110,18 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         /** a seeked curve, as it failed: the animation, its duration and what was read at each tenth of it */
         const curve = (s) => `${s.name} over ${Math.round(s.dur)}ms: ` + s.pts.map(([at, v]) => `${Math.round(at * 100)}%=${typeof v === "number" ? Math.round(v * 100) / 100 : v}`).join(" ");
         if (process.env.DUMP) console.log(dump("frames"));
+        /** A 4b failure's own frames, every one (the dump above prints every fourth): from four frames before the change to four
+         *  after, at most 40 frames, each line at most 400 characters and the whole at most 16 KB. Heights, the step's class,
+         *  its children by class with their heights, and the animations running in it by name and target (size animations
+         *  first, alike ones counted, at most 8): no page text. The cause of the CI failure this rule caught is not known yet;
+         *  the next failure's frames name what grew the cell with nothing running. */
+        const detail = (k, r) => {
+            const rows = f.filter((x) => x.cells[k]);
+            const a = Math.max(0, rows.findIndex((x) => x.t >= r.startT) - 4);
+            const b = rows.findIndex((x) => x.t > r.lastT);
+            const lines = rows.slice(a, Math.min(a + 40, b < 0 ? rows.length : b + 4)).map((x) => { const c = x.cells[k]; return `${Math.round(x.t)}ms h=${c.h} sz=${c.sz} [${c.cls}] kids=[${c.kids}] an=[${c.an}]`.slice(0, 400); });
+            return `cell ${k}, every frame of the change:\n${lines.join("\n")}`.slice(0, 16384);
+        };
 
         // 1. Once two cells have been drawn, there are never fewer: the second one does not vanish while the first is decided.
         let most = 0;
@@ -172,7 +189,8 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
             for (const r of runsOf(series, 1).filter((x) => x.total > 60)) {
                 if (r.duration >= 60) continue;
                 const inside = series.filter((s) => s.t >= r.startT && s.t <= r.lastT);
-                expect(inside.length > 0 && inside.every((s) => s.sz > 0), dump(`cell ${k}: a ${Math.round(r.total)}px change took ${Math.round(r.duration)}ms with no size animation running (${r.from} → ${r.to})`)).toBe(true);
+                const held = inside.length > 0 && inside.every((s) => s.sz > 0);
+                expect(held, held ? "" : `${dump(`cell ${k}: a ${Math.round(r.total)}px change took ${Math.round(r.duration)}ms with no size animation running (${r.from} → ${r.to})`)}\n${detail(k, r)}`).toBe(true);
             }
         }
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
