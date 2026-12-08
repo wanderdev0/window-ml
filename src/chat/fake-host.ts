@@ -682,7 +682,7 @@ export class FakeHost implements SessionHost {
                 this.updateSummary(key, { status: "cancelled", pendingApprovals: 0 });
                 return ok({});
             case "session.continue": {
-                if (h.summary.status !== "capped") return fail("conflict", "only a run stopped at its step cap can continue");
+                if (h.summary.status !== "capped" && h.summary.status !== "error") return fail("conflict", "only a run that stopped at its step limit or failed can be continued");
                 if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1)) return fail("invalid", "maxSteps must be a whole number of steps");
                 // A chosen budget is announced the way a real runtime announces it, so the demo world exercises the
                 // event the surfaces actually read rather than only the command.

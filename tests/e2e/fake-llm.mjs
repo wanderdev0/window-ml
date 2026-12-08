@@ -21,6 +21,9 @@ import { createServer } from "node:http";
  *
  * @typedef {object} FakeStep
  * @property {string} [content] a plain assistant reply, which ends the run
+ * @property {number} [status] answer the chat route with this HTTP status before the first byte, `{ detail }` as the body
+ *   (a reachable server that refused the call); any other field of the step is then unused
+ * @property {string} [detail] the body's `detail` for `status`
  * @property {string} [tool] call this tool instead of replying
  * @property {Record<string, unknown>} [args] the tool's arguments
  * @property {{ tool: string, args?: Record<string, unknown> }[]} [tools] SEVERAL tool calls in one turn, written side by side (in place of `tool`/`args`)
@@ -36,9 +39,10 @@ import { createServer } from "node:http";
  *   `tool_calls` line is sent once after the last beat. Without `emit`, 8 fragments (fewer if the JSON is shorter).
  *
  * @typedef {object} StreamBeat
- * @property {"think" | "answer" | "call" | "pause" | "drop"} kind which channel this beat comes out on; `pause` sends nothing
+ * @property {"think" | "answer" | "call" | "pause" | "drop" | "error"} kind which channel this beat comes out on; `pause` sends nothing
  *   for `ms`, a server gone quiet mid-turn; `drop` destroys the connection there, a server or network lost MID-STREAM
- *   (no final chunk, no `[DONE]`), and nothing after it is sent
+ *   (no final chunk, no `[DONE]`), and nothing after it is sent; `error` writes the server's own error INTO the stream
+ *   (`{"error": {"message": text}}`, OpenAI's shape) and ends it, nothing after it sent
  * @property {string} [text] the text, for `think` / `answer`
  * @property {number} [ms] how long a `pause` holds the stream
  *
@@ -184,6 +188,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
             for (const beat of step.emit) {
                 if (beat.kind === "pause") { await sleep(beat.ms || 0); continue; }
                 if (beat.kind === "drop") { res.socket?.destroy(); return; }
+                if (beat.kind === "error") { res.write(`data: ${JSON.stringify({ error: { message: beat.text || "scripted error" } })}\n\n`); return res.end(); }
                 if (beat.kind === "think") send({ [reasoningKey]: beat.text || "" });
                 else if (beat.kind === "answer") send({ content: beat.text || "" });
                 else if (calls) {
@@ -367,6 +372,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
             }
             let step = idx < script.length ? script[idx++] : { content: "" };
             if (typeof step === "function") step = step(body) || { content: "" };
+            if (step.status && step.status !== 200) return json(res, step.status, { detail: step.detail || "scripted failure" });
             if (body.stream) return streamStep(res, step, body);
             return json(res, 200, {
                 id: `chatcmpl-${callSeq}`, object: "chat.completion", model,

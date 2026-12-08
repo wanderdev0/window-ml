@@ -95,6 +95,33 @@ export function formatRoute(r: Route): string {
     return "";
 }
 
+/** What the address writer does to the address bar: put the view's address in a new history entry (a step Back
+ *  undoes), rewrite the entry in place, or clear the hash; `null` leaves the address alone. */
+export type AddressWrite = { how: "push" | "replace"; hash: string } | { how: "clear" } | null;
+
+/**
+ * THE ADDRESS WRITER'S DECISION, given the address now in the bar (`hash`), the one the page last read or wrote
+ * (`seen`) and the view on screen (`want`). Pure, so every case is tested without a page.
+ *
+ * An address that has MOVED ON since it was read (back, then a link, faster than a render) is left alone: writing then
+ * would put the older view's address over the newer one, and the `hashchange` already queued would read the overwritten
+ * address (a quick back then `#/search` landed on the list). The reader applies the new one.
+ *
+ * A step you go back from is pushed; rewriting the SAME place (an old `#s=` link, another settings tab) replaces.
+ * Closing the summary page or switching its tab also replaces: only opening it is a step Back undoes, so Back after a
+ * close does not open it again.
+ */
+export function addressWrite(hash: string, seen: string, want: Route): AddressWrite {
+    if (hash !== seen) return null;
+    const to = formatRoute(want);
+    if (hash === to || (!to && !hash)) return null;
+    if (!to) return { how: "clear" };
+    const here = parseRoute(hash);
+    const sameSummary = !!here.summary && here.session === want.session && !here.main && !want.main;
+    const same = formatRoute(here) === to || ((here.main === "settings" || !!here.setting) && want.main === "settings") || sameSummary;
+    return { how: same ? "replace" : "push", hash: to };
+}
+
 /** The page's tabs, in the spec's order. The summary is home. */
 export const SUMMARY_TABS = ["summary", "resources", "files", "access", "tasks"] as const;
 

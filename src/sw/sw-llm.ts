@@ -111,6 +111,35 @@ const runningCountOf = (v: unknown): number | undefined => { const n = countOf(v
 const streamError = (obj: any): string | undefined =>
     typeof obj?.error === "string" ? obj.error : typeof obj?.error?.message === "string" ? obj.error.message : undefined;
 
+/** The sentence for a model's answer whose connection broke after it began: the server answered, so this is not an
+ *  unreachable server, and the words `network error` stay in it, the browser's own name for the cause. */
+export const streamCutMessage = (bytes: number): string =>
+    `The connection to the server was cut mid-answer (network error), after ${bytes} bytes of it had arrived.`;
+
+/** A model's streamed answer whose connection broke after the response began: classed by where it failed, not by
+ *  the browser's text, which is a bare `network error`. */
+export class StreamCut extends Error {
+    constructor(readonly bytes: number) { super(streamCutMessage(bytes)); this.name = "StreamCut"; }
+}
+
+/** A stream reader whose read, once the response has begun, fails as a {@link StreamCut}. A cancel (the signal
+ *  aborted) is not a cut and keeps its own error. */
+export function cutAwareReader(reader: ReadableStreamDefaultReader<Uint8Array>, signal?: AbortSignal): { read(): Promise<ReadableStreamReadResult<Uint8Array>> } {
+    let bytes = 0;
+    return {
+        async read() {
+            try {
+                const r = await reader.read();
+                if (r.value) bytes += r.value.byteLength;
+                return r;
+            } catch (e) {
+                if (signal?.aborted || (e as Error)?.name === "AbortError") throw e;
+                throw new StreamCut(bytes);
+            }
+        },
+    };
+}
+
 /**
  * ASK THE ENGINE TO COUNT, on every streamed chunk, instead of estimating tokens from text (chars/4).
  *
@@ -981,7 +1010,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
         // The same shape as the Markdown ladder's first rung, and for the same reason: one request, and its
         // failure is the old path rather than a wasted round trip.
         if (servedProto(res, protoAsked, config.chatUrl)) return consumeProto(res);
-        const reader = res.body!.getReader();
+        const reader = cutAwareReader(res.body!.getReader(), signal);
         const decoder = new TextDecoder();
         let buffer = "", content = "", reasoning = "", sawToolCall = false;
         let sources: unknown[] = [];
@@ -1023,7 +1052,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
      * rather than throwing, which is the worst way for this to go wrong.
      */
     const consumeProto = async (res: Response) => {
-        const reader = res.body!.getReader();
+        const reader = cutAwareReader(res.body!.getReader(), signal);
         const frames = createFrameReader();
         let content = "", reasoning = "", sawToolCall = false, sources: unknown[] = [];
         let usage: TokenUsage | null = null;
@@ -1158,7 +1187,7 @@ async function streamAgentTurnCall(
             return plain;
         }
     })();
-    const reader = res.body!.getReader();
+    const reader = cutAwareReader(res.body!.getReader(), signal);
     const decoder = new TextDecoder();
     let buffer = "";
     // The engine's running count, when it sends one. The latest value is the figure — never a sum.

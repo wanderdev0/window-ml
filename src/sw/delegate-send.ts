@@ -50,6 +50,20 @@ const crashedAfter = async (tabId: number): Promise<boolean> => {
     catch { return false; }
 };
 
+/**
+ * Refuse a send to a tab whose renderer has died, before any wait: delegateSend's own crash refusal and log line, for a
+ * caller that would otherwise wait the navigation barrier out first (a worker look or locate, sw-run-host.ts) when a
+ * crash ended a navigation and the re-adopt it waits for will never come.
+ * @param tabId the run's tab
+ * @param msg the message that would be sent (its tool names the log line)
+ * @throws {@link PageUnreachable} `crashed` when the tab reads unloaded and not discarded
+ */
+export const refuseIfCrashed = async (tabId: number, msg: unknown): Promise<void> => {
+    if (!(await crashedAfter(tabId))) return;
+    noteRunMechanic(tabId, { level: "error", subsystem: "page", kind: "unreachable", reason: "crashed", ms: 0, detail: sendDetail(tabId, msg) });
+    throw new PageUnreachable("crashed", 0);
+};
+
 // A barrier wait shorter than this is the ordinary cost of a page committing a navigation, and saying so every
 // time would bury the waits that mattered.
 const BARRIER_NOTE_MS = 250;

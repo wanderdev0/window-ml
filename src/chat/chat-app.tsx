@@ -42,7 +42,7 @@ import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
 import { SettingsPage, settingsAnchor, settingsPlace, settingsTab } from "./settings-page";
-import { formatRoute, parseRoute } from "./route";
+import { addressWrite, parseRoute } from "./route";
 import { DockFrame, type DockPanel } from "./dock";
 import { categoryOf } from "./dock-layout";
 import type { ChatExtras } from "./extras";
@@ -113,21 +113,13 @@ function useHashRoute(): void {
     const first = useRef(true);
     useEffect(() => {
         if (first.current) { first.current = false; return; }
-        // THE ADDRESS MOVED ON since this state was read from it: back, then a link, faster than a render. Writing now
-        // would put the older state's address over the newer one (a quick back then `#/search` landed on the list),
-        // and the `hashchange` already queued would then read the overwritten address. The reader applies the new one.
-        if (location.hash !== seenHash) return;
-        const want = formatRoute({ session: key ?? undefined, summary, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
-        if (location.hash === want || (!want && !location.hash)) return;
-        const here = parseRoute(location.hash);
-        // A step you go back from is pushed; rewriting the SAME place (an old `#s=` link, another settings tab) is not.
-        // Closing the summary page or switching its tab REPLACES: only opening it is a step Back undoes, so Back after
-        // a close does not open it again.
-        const sameSummary = !!here.summary && here.session === key && !here.main && !main;
-        const same = formatRoute(here) === want || ((here.main === "settings" || !!here.setting) && main === "settings") || sameSummary;
-        if (!want) { history.replaceState(null, "", location.pathname + location.search); pushedEntry = false; }
-        else if (same) history.replaceState(null, "", want);
-        else { history.pushState(null, "", want); pushedEntry = true; }
+        // What to write is decided by `addressWrite` (route.ts), including leaving an address that moved on since it
+        // was read to the reader (tests/chat-core.test.mjs pins every case).
+        const w = addressWrite(location.hash, seenHash, { session: key ?? undefined, summary, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
+        if (!w) return;
+        if (w.how === "clear") { history.replaceState(null, "", location.pathname + location.search); pushedEntry = false; }
+        else if (w.how === "replace") history.replaceState(null, "", w.hash);
+        else { history.pushState(null, "", w.hash); pushedEntry = true; }
         seenHash = location.hash;
     }, [key, main, tab, summary, preset]);
 }
