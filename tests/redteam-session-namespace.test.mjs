@@ -526,6 +526,32 @@ test("every page refusal for a run id is one byte-equal answer", T, async () => 
     await person.finish();
 });
 
+test("RED TEAM: a page-chosen run id is its own origin's — another origin cannot claim it first", { ...T, todo: "open: worker-hosted page-run ids are ONE namespace across origins (runInboxes/bgRuns by id), and the first claimer wins: origin B starts a run under the id origin A's script is about to pick (\"r1\"), and A's own START_RUN under it is refused (\"Run \\\"r1\\\" belongs to another tab\"). A site can therefore predictably deny another its id, or hold it. Not repaired in this PR; small-fixes opens the issue. Fix direction: a page's run id is its own origin's (keyed the way its session is), so the same page-chosen id can exist once per site." }, async () => {
+    // B claims the id A will pick, and its run is held, so the claim outlives the request.
+    const b = await livePageRun({ runId: "r1", tabId: 8, origin: B });
+    try {
+        // A starts its own run under the same page-chosen id. Its model call is the second this world makes (B's is the
+        // held one), so A's run answers and its start settles; B's stays held.
+        const aStart = b.bg.send(startReq("r1"), pageA(7));
+        const got = await Promise.race([aStart.catch((e) => ({ error: String(e?.message ?? e) })), new Promise((r) => setTimeout(() => r("did-not-settle"), 1000))]);
+        assert.ok(got !== "did-not-settle" && !got?.error, `origin A was refused its own page-chosen id: ${JSON.stringify(got)}`);
+    } finally {
+        await b.finish();
+    }
+});
+
+test("a page probing a held page-chosen id and an unknown one reads byte-equal answers", T, async () => {
+    // The squat row's ids, probed from the other origin: whether an id is held (and by whom) must not show in the
+    // answer, so a page cannot use a name it picked itself as a live/idle oracle.
+    const r = await livePageRun({ runId: "r1" });
+    const held = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "r1", task: "again" } }, pageB(8));
+    const unknown = await r.bg.send({ type: "RESUME_RUN", payload: { runId: "r9", task: "again" } }, pageB(8));
+    assert.equal(held?.error, WORKER_RUN_REFUSED, `a held page-chosen id was told why: ${JSON.stringify(held)}`);
+    assert.equal(unknown?.error, WORKER_RUN_REFUSED, `an unknown page-chosen id was told something else: ${JSON.stringify(unknown)}`);
+    assert.equal(JSON.stringify(held), JSON.stringify(unknown), `the held and the unknown id read differently: ${JSON.stringify({ held, unknown })}`);
+    await r.finish();
+});
+
 test("a same-origin page on another tab still reads the older refusal", T, async () => {
     // The boundary is the origin, not the tab: same origin, another tab keeps "belongs to another tab" (the older text),
     // so a later change to it is a decision, not an accident.
