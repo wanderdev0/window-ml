@@ -120,11 +120,11 @@ function honestGeometry(g) {
  *   the page-built run's tool names and `pageVision` the vision facts its START_RUN names, sent from `builderUrl` (an
  *   origin other than the tab's: the tab's own site is then not approved, so a person's message hands the run over)
  */
-async function run({ calls, page = () => undefined, previews = false, model = "vlm-driver", builtBy = "worker", pageTools = ["click", "scroll", "look"], pageVision, builderUrl = SITE.url, cfg = {} } = {}) {
+async function run({ calls, page = () => undefined, previews = false, model = "vlm-driver", builtBy = "worker", pageTools = ["click", "scroll", "look"], pageVision, builderUrl = SITE.url, cfg = {}, site = SITE, spin = 4000 } = {}) {
     const driverBodies = [], subs = [];
     let bg, n = 0;
     bg = loadBackground({
-        config: config({ model, ...cfg }), openTabs: [SITE],
+        config: config({ model, ...cfg }), openTabs: [site],
         onCaptureTab: async () => SHOT,
         onFetch: async (call) => {
             // The server's model list: a handed-over run's reader is used only when the server offers it (run-vision.ts).
@@ -138,6 +138,8 @@ async function run({ calls, page = () => undefined, previews = false, model = "v
                 : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (_tabId, msg) => {
+            // A crashed renderer (`site.status` "unloaded", not discarded): every send to the tab loses its channel.
+            if (site.status === "unloaded" && !site.discarded) throw new Error("Could not establish connection. Receiving end does not exist.");
             if (msg.type === "SHOT_RECTS") return { vw: 1024, vh: 768, rects: [] };
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
@@ -161,7 +163,7 @@ async function run({ calls, page = () => undefined, previews = false, model = "v
             rebuild: { toolNames: pageTools, model, ...vision, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } },
             { tab: { id: SITE.id, url: SITE.url }, url: builderUrl, frameId: 0 });
     }
-    for (let i = 0; i < 4000 && driverBodies.length <= calls.length; i++) {
+    for (let i = 0; i < spin && driverBodies.length <= calls.length; i++) {
         for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true);
         await new Promise((r) => setTimeout(r, 2));
     }
@@ -651,4 +653,46 @@ test("the gate does not hold a trusted parent: under the DevTools panel (an exte
             assert.equal(mounted, 1);
         } finally { Object.assign(globalThis, saved); }
     }
+});
+
+// --- a crashed tab: look and locate answer as a page builtin does ---
+
+/** The tool results the driver was sent, in order. */
+const toolTexts = (w) => w.driverBodies.at(-1).messages.filter((m) => m.role === "tool").map((m) => String(m.content));
+
+test("on a crashed tab, a worker look and locate answer with the text a page builtin gets for the same crash, not a layout refusal", T, async () => {
+    // The first scroll runs; the renderer dies after it (the tab reads "unloaded", not discarded). Worker vision is on
+    // (a text driver, the worker's reader and grounding); page vision goes through delegateSend and is not this row's.
+    const site = { ...SITE };
+    const w = await run({ site, model: "text-driver", cfg: { groundingEnabled: true, groundingModel: "ground-vl" },
+        calls: [{ name: "scroll", args: { direction: "down" } }, { name: "scroll", args: { direction: "down" } }, { name: "look", args: { question: "what is here?" } }, { name: "locate", args: { description: "the Save button" } }],
+        page: (p) => { if (p.name === "scroll" && !site.status) Object.assign(site, { status: "unloaded", discarded: false }); return undefined; } });
+    const [, builtin, look, locate] = toolTexts(w);
+    assert.match(builtin, /crashed/, `the page builtin is told the page crashed: ${builtin}`);
+    assert.equal(look, builtin.replace('"scroll"', '"look"'), "look: the page builtin's text, its own name");
+    assert.equal(locate, builtin.replace('"scroll"', '"locate"'), "locate: the page builtin's text, its own name");
+    // Each tool logs the crash once for its preview send and once for the call; the calls run one after another.
+    const unreachable = (await w.bg.context.__mlRunLog.all()).filter((r) => r.subsystem === "page" && r.kind === "unreachable");
+    assert.deepEqual([...new Set(unreachable.map((r) => r.reason))], ["crashed"], "the crash, never another state");
+    const runs = [];
+    for (const r of unreachable) { const last = runs.at(-1); if (last?.[0] === r.detail?.tool) last[1]++; else runs.push([r.detail?.tool, 1]); }
+    assert.deepEqual(runs, [["scroll", 2], ["look", 2], ["locate", 2]], "each call logs the crash, in order");
+});
+
+test("on a tab whose renderer died while it navigated, a worker look says so without waiting out the navigation barrier", { timeout: 60000 }, async () => {
+    // The scroll's page commits a new document (the barrier holds the run's sends until it re-adopts) and then crashes,
+    // so the re-adopt never comes. A page builtin would wait the barrier out first (delegate-send.ts); look reads the
+    // tab's state before it.
+    const site = { ...SITE };
+    const w = await run({ site, model: "text-driver", spin: 15000,
+        calls: [{ name: "scroll", args: { direction: "down" } }, { name: "look", args: { question: "what is here?" } }],
+        page: (p, _n, bg) => {
+            if (p.name === "scroll" && !site.status) { bg.commit(SITE.id, { documentId: "doc-next", url: SITE.url }); Object.assign(site, { status: "unloaded", discarded: false }); }
+            return undefined;
+        } });
+    const look = toolTexts(w)[1];
+    assert.match(look, /^Error: could not reach the page to run "look" \(the page in this run's tab crashed/, look);
+    const done = w.steps().find((e) => e.tool === "look" && !e.pending && e.result != null);
+    assert.ok(done?.toolMs != null, "the look's own time");
+    assert.ok(done.toolMs < 5000, `look waited ${done.toolMs} ms; the barrier's bound is 15000`);
 });
