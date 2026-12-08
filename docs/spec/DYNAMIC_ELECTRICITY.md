@@ -1,8 +1,9 @@
 # Spec: dynamic electricity pricing for a local model's energy
 
 **Status: PROPOSED, nothing built.** Shane decided the direction on 2026-12-08: the spend pricing of a LOCAL model's
-electricity follows a dynamic (hourly spot) electricity contract. Every design point below is the coordinator's
-recommendation until ruled. Facts about the code were read on main at `dc14fb1fa`; nothing was run.
+electricity follows a dynamic (hourly spot) electricity contract. They answered the four open questions the same day
+(section 12). Still nothing is built. A design point no answer covers remains the coordinator's recommendation until
+ruled. Facts about the code were read on main at `dc14fb1fa`; nothing was run.
 
 There is one metered device, the GPU box. The contract is described generically on purpose: this repository is public,
 so no supplier, grid operator, contract product or real fee figure appears here. Every number below is an invented
@@ -71,7 +72,9 @@ UNKNOWN. Never a mean of three, never the neighbouring hour.
 Why: the contract bills the mean of four. A mean of three is a different number that looks like the right one. An
 unknown hour stays visible as unknown (section 3).
 
-When the granularity parameter is `"15m"` instead of `"1h"`, each quarter is its own period and no mean is taken.
+When the granularity parameter is `"15m"` instead of `"1h"`, each quarter is its own period and no mean is taken. NOT
+BUILT (Shane, 2026-12-08: the contract does not use it yet). The parameter stays in the record so that building it later
+needs no new record shape.
 
 ### Days of 23 and 25 hours
 
@@ -92,7 +95,7 @@ The rule: a third form of `ElectricityPrice`, beside the flat and two-rate ones:
     dynamic: {
         zone,           // the bidding zone code, a setting (the feed's own code for the zone)
         tz,             // the contract's IANA zone; hours are on its clock
-        granularity,    // "1h" (mean of quarters) or "15m"
+        granularity,    // "1h" (mean of quarters); "15m" is reserved, not built (section 2)
         addersPerKwh,   // sum of per-kWh surcharges, excl. VAT
         vat,            // a fraction
         spot            // the spot series this call is priced from, by content hash, in the manner of PriceRef
@@ -113,7 +116,8 @@ And today the stored record does not keep the timed pieces: `StretchRecord` is
 `{ J, aboveJ, basis, ms, cost, currency, open, cut }` (`src/spend/energy-stretch.ts`, line 16), and the pieces live in
 worker memory and are dropped at the stretch's close. So "re-price the stored pieces later" has nothing to re-price.
 
-Recommended:
+DECIDED (Shane, 2026-12-08: "Your call is fine", on the recommendation below; the archive of past prices on the box,
+section 5a, is their addition):
 
 1. The stored record gains its energy BY PERIOD: `{ <period start, UTC ms>: [J, aboveJ] }`. A stretch spans a few
    hours at most, so this is a few entries, not a list of every 20 s piece.
@@ -158,9 +162,9 @@ A sum over sessions adds negative costs as they are. A cost of exactly zero is s
 
 ## 5. Where the spot prices come from
 
-The rule (recommended): the box's existing price service gains one more source, a public day-ahead price feed for the
-configured zone, served through the same `/latest` and `/raw/<sha256>` shape. The extension makes no new kind of
-request and names no third-party host.
+The rule, DECIDED (Shane, 2026-12-08): the box's existing price service gains one more source, a public day-ahead price
+feed for the configured zone, served through the same `/latest` and `/raw/<sha256>` shape. The extension fetches
+nothing new: it makes no new kind of request and names no third-party host.
 
 Why: `refresh` in `src/sw/sw-prices.ts` already fetches every source that `/latest` names, checks each body against its
 sha256, and stores it once by hash (lines 69 to 103). A new source name needs no new fetch in the extension; the
@@ -171,7 +175,7 @@ A consequence: dynamic pricing works only with spend tracking on (`priceSnapshot
 fetches nothing here, and a dynamic price is recorded with its parameters and every period unpriced. The settings view
 says so.
 
-The alternative, not recommended: the extension fetches a public day-ahead API itself.
+The alternative, rejected: the extension fetches a public day-ahead API itself.
 
 | Against | Why |
 | --- | --- |
@@ -179,13 +183,84 @@ The alternative, not recommended: the extension fetches a public day-ahead API i
 | A third party learns when the person runs models | the fetch would happen when a call runs, from the person's browser. The box's service fetches on its own schedule. |
 | A second copy of the snapshot machinery | hashing, storage and retention already exist for the box's sources. |
 
-OPEN, the owner's to decide: which public feed the box uses, and any change at all to what the extension fetches.
+### The feed
 
-Units: public feeds quote per MWh. The conversion to per kWh (divide by 1000) happens ONCE, in the parser that reads
-the source body, and nowhere else. A quarter-resolution feed is reduced to hours by the rule in section 2 in the same
-parser, only when the granularity is `"1h"`. Whether the parser lives in the box's service or in the extension's reader
-of the body follows the feed decision; the recommendation is the extension's reader, so the stored body is the feed's
-own bytes and the arithmetic is in code this repository tests.
+The feed is `api.energy-charts.info`, its `/price` endpoint, asked with a zone and a date range.
+
+What one test showed, from a laptop on 2026-12-08 (one test on one day, not a survey of the feed):
+
+| Checked | Seen |
+| --- | --- |
+| Keys of the JSON answer | `license_info`, `unix_seconds`, `price`, `unit` |
+| Spacing of `unix_seconds` | 15 minutes |
+| `unit` | "EUR / MWh" |
+| Key needed | none |
+| Licence | CC BY 4.0 (Bundesnetzagentur, SMARD.de), stated in each response |
+| Rate limit | none found stated |
+
+Why this feed over an hourly one: it gives the quarters. So the mean of four (section 2) is taken by this repository's
+tested parser, as the contract defines it, and not by a third party whose rounding and gap handling are unknown.
+
+### The box's plan
+
+This is the box operator's account of the plan. None of it is built.
+
+- The source is named `energy_charts_dayahead` in `/latest`, with the same entry shape as the other sources.
+- The service fetches it hourly, asking for today and tomorrow. Tomorrow's prices appear after the early-afternoon
+  auction.
+- Identical bodies are deduplicated by hash.
+- The body served at `/raw/<sha256>` is the feed's own bytes, unparsed.
+- If the feed is down, the source keeps its last good body and records an error.
+
+### The parser
+
+The rule: the parser lives in the extension, in the reader of the body. The box serves the feed's bytes unparsed, so
+the stored body is the feed's own and the arithmetic is in code this repository tests.
+
+Units: the feed quotes per MWh. The conversion to per kWh (divide by 1000) happens ONCE, in the parser, and nowhere
+else. The quarters are reduced to hours by the rule in section 2 in the same parser. A body whose `unit` is not the
+expected one prices nothing; the parser never guesses a unit.
+
+A day's body holds 96 points on a normal day, and 92 or 100 on the two clock-change days. The parser never assumes 96:
+periods are keyed by instant (section 2, days of 23 and 25 hours).
+
+The rule: a period being priced that is not inside the body's `unix_seconds` is UNPRICED. It is never extrapolated and
+never given the last known value (section 3, point 3).
+
+### Attribution
+
+The rule: the licence asks for attribution, so the spend view shows it wherever a dynamically priced cost is shown, as
+a tip or a line. The exact place is for the builder; the text is the coordinator's. The body carries `license_info`.
+
+Text from the body is outside text: it is shown as plain text, never as markdown (AGENTS.md's tooltip rule,
+`cursorTipPlain`).
+
+### A second feed
+
+Not now. If one is added later as a cross-check, it is a separate source compared in the client, never merged into the
+first in the service.
+
+## 5a. The archive of past prices
+
+The rule: past prices are recorded on the box's price service (Shane, 2026-12-08). The extension does not read them.
+
+The box's plan (the box operator's account, not built):
+
+- One body per delivery day, written once, and only when the whole day is covered.
+- Never pruned, and included in the box's nightly backup. About 3 to 4 KB a day.
+- A 7-day lookback refills days missed while the feed was down.
+- Routes to read a past day by date, and to list the dates.
+
+The division of roles:
+
+- The EXTENSION still freezes each period's price in the session's record at write time (section 3), and still asks
+  the box only for `/latest` and `/raw/<sha256>`.
+- The ARCHIVE is for checking a figure later: the bench, a notebook, a person. The extension does not fetch the archive
+  routes.
+
+Why: the record already holds what is needed to show a cost (section 3), so the extension has no use for the archive.
+The archive outlives the extension's own copies of the bodies, which are swept after 30 days. If a later change wants
+the extension to read the archive, that is a change to what the extension fetches, and it is the owner's to decide.
 
 ## 6. Settings
 
@@ -200,7 +275,8 @@ a new settings flag goes there, always; `SETTING_PLACES` in `src/contract/contra
 | electricityTz | string | "" (the zone's usual IANA zone, else the device's) | the contract's clock |
 | electricityAddersPerKwh | number | 0 (unset) | per-kWh surcharges, excl. VAT |
 | electricityVat | number | 0 (unset) | VAT as a fraction |
-| electricityGranularity | "1h" \| "15m" | "1h" | billing period |
+
+There is no granularity setting for now: `"15m"` is not built (section 2), so every dynamic price records `"1h"`.
 
 Defaults leave everything unset, as `electricityPerKwh` is today (0). The mode's default is derived from the existing
 settings so nothing changes for anyone: two-rate when `electricityOffPeakPerKwh > 0`, else flat. The flat and two-rate
@@ -250,8 +326,8 @@ rate as an assumption with its source. This spec does not change the notebook.
 
 ## 9. What is not attributed, and what window.ml does not claim
 
-The rule: only per-kWh components are attributed. Fixed daily fees (supply, grid), fixed daily tax credits and lump-sum
-contract discounts are not attributed to any session.
+The rule, DECIDED (Shane, 2026-12-08: no separate "household" line): only per-kWh components are attributed. Fixed
+daily fees (supply, grid), fixed daily tax credits and lump-sum contract discounts are not attributed to any session.
 
 Why: they are paid whether the box runs or not. Spreading them over sessions would make a session's cost depend on how
 many other sessions ran that day.
@@ -274,6 +350,9 @@ outside it, so the session costs never add up to a bill.
   `session.energy` record.
 - The spot parameters are not secrets, but the zone and the adders together describe the person's contract; they stay
   in settings and in the records of their own calls, as the flat price does today.
+- The extension sends the zone setting to nobody. The box's price service is configured with the zone on the box.
+- The feed's `license_info` string and every number in the body are outside data. The string is shown only as plain
+  text (section 5, attribution); each number passes the bounds above before it prices anything.
 
 ## 11. Rows to write when built
 
@@ -291,15 +370,25 @@ outside it, so the session costs never add up to a bill.
 | Parameters changing mid-session: each period is priced by the parameters of the call in effect, and names them | `tests/sw-energy.test.mjs` |
 | A period priced later by a newer snapshot records that snapshot's hash, and no other period changes | `tests/sw-energy.test.mjs` |
 | Dynamic mode with a zone counts as "a price is set" for the spend chip and the inbox | the tests of `spend.tsx` and `sw-attention.ts` (found with `node scripts/test-cover.mjs`) |
+| A 92-point body parses to 23 hourly periods, a 100-point body to 25 | the spot parser's tests, with tz fixtures |
+| A period outside the body's `unix_seconds` is unpriced, never extrapolated, never the last known value | the spot parser's tests, and `tests/sw-energy.test.mjs` |
+| The attribution is shown as plain text; a body with markdown or markup in `license_info` draws it inert | the spend view's tests (found with `node scripts/test-cover.mjs`), beside `tests/tooltip-text.test.mjs` |
+| A body whose `unit` is not the expected one prices nothing; the unit is never guessed | the spot parser's tests |
 
-## 12. Open questions for the owner
+## 12. Decided by the owner, 2026-12-08
 
-1. Which public day-ahead feed does the box use, and does the extension fetch anything new? Recommended: the box's
-   price service adds the feed as a source; the extension fetches nothing new (section 5).
-2. Is a cost frozen at write time or re-priced at read time? Recommended: frozen per period at write time, with the
-   price and spot hash stored per period; an unpriced period is priced at a later write once a snapshot covers it
-   (section 3). Pure read-time pricing loses the cost when a spot body is swept after 30 days.
-3. Is `"15m"` granularity built now, or only kept as a parameter? Recommended: kept as a parameter and accepted by the
-   parser and the period keys, with one row that a 15-minute period prices; no settings work beyond the choice.
-4. Do fixed daily fees get a separate optional "household" line? Recommended: no. They are not a session's, and a
-   household line invites reading the spend view as a bill (section 9).
+Shane answered the four questions on 2026-12-08.
+
+| Question | Answer | Where it lands |
+| --- | --- | --- |
+| Which public day-ahead feed does the box use, and does the extension fetch anything new? | The box's price service adds the feed as a source; the extension fetches nothing new. | Section 5 |
+| Is a cost frozen at write time or re-priced at read time? | "Your call is fine": frozen per period at write time. Added: past prices are recorded on the box. | Sections 3 and 5a |
+| Is `"15m"` granularity built now, or only kept as a parameter? | Not built now: the contract does not use it yet. It stays a parameter of the record. | Sections 2, 3 and 6 |
+| Do fixed daily fees get a separate optional "household" line? | No. | Section 9 |
+
+Still open:
+
+- The exact setting names (section 6).
+- Where the attribution is drawn (section 5).
+- Who builds the extension half.
+- The box's deploy: the owner's go on the box.

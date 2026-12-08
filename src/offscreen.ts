@@ -98,12 +98,15 @@ const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesH
         try { chrome.runtime.sendMessage({ type: "FILES_SPLICED", ...rec }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
     },
 });
-// A commit through Python's channel changed the session's files: the worker tells whoever watches it (`files-changed`).
-setFilesReader(() => notifyingCommits(filesReader.openChannel("files"), (session) => {
+/** Tells the worker a commit changed a session's files, so whoever watches it hears `files-changed`. */
+const committed = (session: string): void => {
     try { chrome.runtime.sendMessage({ type: "FILES_COMMITTED", session }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
-}));
-// ml.fs (fs-serve.ts): a channel per isolated exec on the same reader, read ops only, its session the worker's word.
-const fsChannels = fsServer(() => filesReader.openChannel("files"));   // state: plumbing — an exec's channel, closed with it
+};
+// A commit through Python's channel changed the session's files.
+setFilesReader(() => notifyingCommits(filesReader.openChannel("files"), committed));
+// ml.fs (fs-serve.ts): a channel per isolated exec on the same reader, its session the worker's word; a commit through it is
+// reported as Python's is. The worker forwards write ops only when the run's server allows them (iso-channel.ts `fsWrites`).
+const fsChannels = fsServer(() => notifyingCommits(filesReader.openChannel("files"), committed));   // state: plumbing — an exec's channel, closed with it
 // files.list (files-list-serve.ts): one directory a request, a fresh channel each time, the session the worker's word.
 const filesList = filesListServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
