@@ -102,7 +102,7 @@ it was learned by shipping the wrong version first.
 | agent tools, locate/vision, `verify`, cross-page runs, approvals over IPC, how a run renders in the sidebar | `docs/dev/agent-tools.md` (+ `docs/LOCATE-VISION.md` for locate) |
 | the read-only `exec` dialect: the pointer macro, the parser, the mediated evaluator, halting | `docs/dev/readonly-exec.md` |
 | policies: the policy store, what a remembered URL does, judging a call | `docs/dev/policies.md` (+ `docs/spec/POLICIES.md`, `docs/spec/EFFECTS.md`) |
-| `python_exec`, the sandbox modes, the Python bench and its editor | `docs/dev/python-sandbox.md` |
+| `python_exec`, the sandbox modes, the Python bench and its editor | `docs/dev/python-sandbox.md` (+ `docs/spec/MEMORY_LIMITS.md`) |
 | the Pyodide core built from the restricted-mode fork: the pin, the recipe, `fetch-pyodide`, the release | `docs/dev/pyodide-build.md` (+ the `pyodide-build` skill) |
 | `ml.sh` from the extension's side: the native port to the process host, its Settings, the shell capabilities | `docs/dev/shell.md` (+ `docs/spec/SHELL.md`) |
 | streamed tool output, the output cell, line maps, tracebacks, code-block buttons, retry diffs | `docs/dev/output-and-code.md` |
@@ -205,8 +205,9 @@ what the MODEL reads. `node scripts/check-jsdoc.mjs`; a stranded block is folded
 **Size.** A file past ~800 lines gets a REMINDER (`check-file-size.mjs`, `--cost` to decide where to refactor); a huge
 TEST file gets split. AGENTS.md is held under 35k characters (`node scripts/check-agents-size.mjs`).
 
-**Refactoring tools:** `imports.mjs`, `extract-function.mjs`, `move-files.mjs`. **RULE — move code between files with
-`node scripts/move-symbols.mjs`, never by copy and paste** (`--dry-run --diff` first). Each has a skill.
+**Refactoring tools:** `imports.mjs`, `extract-function.mjs`, `move-files.mjs`; duplicated code: `find-clones.mjs`
+(+ `semantic-clones/` for the same idea written twice). **RULE — move code between files with `node
+scripts/move-symbols.mjs`, never by copy and paste** (`--dry-run --diff` first). Each has a skill.
 
 **Vitals** (`node scripts/vitals.mjs`) about once a month, committed; keep `feat:`/`fix:` subject prefixes. **Ecosystem
 totals** (`node scripts/ecosystem.mjs`) for any claim about how much is agent-written.
@@ -301,6 +302,8 @@ assuming a resource-panel field is broken.** Hints go through `wireHint`; **an a
 - **An approved exec of a run the worker built runs in an isolated world** when it names a pointer, `ml.current`,
   `ml.sh` or `ml.fs`, or the page is not approved (`exec-routing.ts`). With no isolated world, `ml.current`, `ml.sh`,
   `ml.fs` and an unapproved page are REFUSED; a pointer script on an approved page falls back to the main world with a note. → site-access.md
+- **Privacy mode:** every path by which a run reaches a tab's content, identity or the person's session passes a privacy
+  gate, and the router refuses every page-started type from a covered tab. → `docs/spec/PRIVACY_MODE.md`
 - **Config overrides (URL/key) are accepted only from the popup**: page-relayed messages have `sender.tab` set and
   the background strips overrides then, so a hostile page can't repoint the saved API key at another host.
 - **Pages can change only the model**, and `setModel` validates it against the server list.

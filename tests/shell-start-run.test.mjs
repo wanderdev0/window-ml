@@ -19,12 +19,15 @@ const APP = { id: "test", url: "chrome-extension://test/sidebar.html" };   // th
 /**
  * The shell on a visible page with the overlay mounted. The overlay's iframe has no document in jsdom, so its
  * `contentWindow` is a stub that keeps the port the shell offers; `app()` plays the frame: it takes the offered port and
- * acks it. `answer` is what the worker says to a USER_START_RUN.
+ * acks it. `answer` is what the worker says to a USER_START_RUN. `sync` overrides stored settings (the corner card needs
+ * `debugMode: "devtools", agentHudInDevtools: true`); `openRoots` makes the shell's closed shadow roots open, so a test can reach the card's menu.
  * @param {(m: any) => any} answer
+ * @param {{ sync?: object, openRoots?: boolean }} [opts]
  */
-async function shellWorld(answer = () => ({ data: { hash: "h1" } })) {
+async function shellWorld(answer = () => ({ data: { hash: "h1" } }), opts = {}) {
     const dom = new JSDOM("<!doctype html><html><head></head><body><p>a page</p></body></html>", { url: "https://allowed.example/", runScripts: "outside-only", pretendToBeVisual: true });
     const w = dom.window, listeners = [], sent = [], offered = [], toApp = [];
+    if (opts.openRoots) { const attach = w.Element.prototype.attachShadow; w.Element.prototype.attachShadow = function (init) { return attach.call(this, { ...init, mode: "open" }); }; }
     Object.defineProperty(w.HTMLIFrameElement.prototype, "contentWindow", {
         configurable: true,
         get() { return { postMessage: (m, _o, ports) => { if (m?.__mlHostPort) offered.push({ nonce: m.__mlHostPort, port: ports[0] }); } }; },
@@ -42,7 +45,7 @@ async function shellWorld(answer = () => ({ data: { hash: "h1" } })) {
             connect: () => ({ onMessage: { addListener() {} }, onDisconnect: { addListener() {} }, postMessage() {}, disconnect() {} }),
         },
         storage: {
-            sync: { get: (d, cb) => { const r = { ...d, debugMode: "overlay" }; if (cb) cb(r); return Promise.resolve(r); } },
+            sync: { get: (d, cb) => { const r = { ...d, debugMode: "overlay", ...opts.sync }; if (cb) cb(r); return Promise.resolve(r); } },
             local: { get: (d, cb) => { if (cb) cb(d || {}); return Promise.resolve(d || {}); }, set: () => Promise.resolve() },
             onChanged: { addListener() {} },
         },
@@ -66,7 +69,7 @@ async function shellWorld(answer = () => ({ data: { hash: "h1" } })) {
         return o.port;
     };
     const starts = () => sent.filter((m) => m.type === "USER_START_RUN");
-    return { w, sent, starts, hello, toApp, offered, close: () => w.close() };
+    return { w, sent, starts, hello, deliver, toApp, offered, close: () => w.close() };
 }
 
 // --- the card's start: the files, and the worker's refusal ---
@@ -146,5 +149,26 @@ test("ADVERSARIAL: a page posting startRun with files itself (window, a port of 
     await flush();
     assert.equal(s.starts().length, 2, "control: the live port survived the attacks");
     assert.equal(s.starts()[1].payload.task, "mine again");
+    s.close();
+});
+
+// --- the card's corner menu ---
+
+test("the corner menu's \"Copy run id\" puts the run's hash on the clipboard", T, async () => {
+    const s = await shellWorld(undefined, { sync: { debugMode: "devtools", agentHudInDevtools: true }, openRoots: true });
+    const written = [];
+    Object.defineProperty(s.w.navigator, "clipboard", { configurable: true, value: { writeText: (t) => { written.push(t); return Promise.resolve(); } } });
+    s.deliver({ type: "ML_OPEN_COMPOSER" }, { id: "test" });   // mounts the corner card and its frame
+    await flush();
+    const port = await s.hello("nm");
+    port.postMessage({ __mlSidebarCornerMenu: { x: 5, y: 5, hash: "run-abc123", live: false } });
+    await flush();
+    const menu = s.w.document.getElementById("ml-sb-card").shadowRoot.getElementById("ml-sb-card-menu");
+    assert.ok(menu, "the shell drew the menu");
+    const copy = [...menu.querySelectorAll("button")].find((b) => b.textContent.includes("Copy run id"));
+    assert.ok(copy, "a run with a hash offers Copy run id");
+    copy.click();
+    await flush();
+    assert.deepEqual(written, ["run-abc123"]);
     s.close();
 });

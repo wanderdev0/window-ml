@@ -243,7 +243,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks };
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at
@@ -267,7 +267,9 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
                 // from a surface that does not know them) keeps what the row has.
                 asks: step.asks ?? steps[i].asks,
                 // Why the call asked is said once, on the pending START; the DONE keeps it.
-                askWhy: step.askWhy ?? steps[i].askWhy }
+                askWhy: step.askWhy ?? steps[i].askWhy,
+                // The resume's result for a cut call carries no call of its own: the row keeps the START's.
+                ...(ev.resumeResult ? { arguments: step.arguments ?? steps[i].arguments, thought: step.thought ?? steps[i].thought, reasoning: step.reasoning ?? steps[i].reasoning } : {}) }
             : step;
         if (batching) {
             // Into the batch's own copy, so the array a reader is holding is never the one being grown.
@@ -291,6 +293,9 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // run already ended), which used to flip the finished run back to "running" forever — the "task's done
         // but the sidebar still says running" bug. A real resumed turn always follows with a DONE that unseals.
         if (!s.ended || (!ev.pending && (ev.step || 0) > (s.endedStep ?? -1))) { s.status = "pending"; s.ended = false; }
+        // The stream as it was last WRITTEN, for the hold that keeps it on screen: its last piece and this step can be reduced
+        // before the page draws again, and the hold would otherwise keep the stream it last drew.
+        if (s.liveStream?.calls?.length) s.liveLast = s.liveStream;
         s.liveStream = undefined; s.liveTurn = undefined;   // a real step landed → the live preview + in-flight turn are superseded by it
         s.lastTs = ev.ts; rev.value++; return;
     }
@@ -388,6 +393,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     if (ev.kind === "agent-stream") {
         const s = sessionMap.get(key);
         if (!s) return;
+        s.liveLast = undefined;
         s.liveStream = { step: ev.step, localStep: ev.localStep, reasoning: ev.reasoning, content: ev.content, ...(ev.tokens != null ? { tokens: ev.tokens } : {}), ...(ev.reasoningTokens != null ? { reasoningTokens: ev.reasoningTokens } : {}), ...(ev.elided ? { elided: ev.elided } : {}), ...(ev.calls?.length ? { calls: ev.calls } : {}) };
         s.status = "pending"; s.ended = false; s.lastTs = ev.ts; rev.value++;
         return;
@@ -415,7 +421,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // Both sides can report one resume, and events repeat around a reconnect: a second note for the same id is
         // the same resume, and two would be two dividers.
         if ((s.resumes ?? []).some((r) => r.id === ev.id)) return;
-        s.resumes = [...(s.resumes ?? []), { id: ev.id, ts: ev.ts, ...(ev.url ? { url: ev.url } : {}), ...(ev.fromUrl ? { fromUrl: ev.fromUrl } : {}), afterMs: ev.afterMs, dropped: ev.dropped, ...(ev.kept?.length ? { kept: ev.kept } : {}) }];
+        s.resumes = [...(s.resumes ?? []), { id: ev.id, ts: ev.ts, ...(ev.url ? { url: ev.url } : {}), ...(ev.fromUrl ? { fromUrl: ev.fromUrl } : {}), afterMs: ev.afterMs, dropped: ev.dropped, ...(ev.kept?.length ? { kept: ev.kept } : {}), ...(ev.python ? { python: ev.python } : {}) }];
         s.lastTs = Math.max(s.lastTs, ev.ts);
         // `pageUrl` is the page the run STARTED on, which is what the export's schema promises and what the index's
         // row says (both first-wins). Moving it here made the JSON say the resume page with the original page's
@@ -548,7 +554,7 @@ export function buildRunBlocks(run: Session): RunTaskBlock[] | null {
     // the block PROMPT must index the CONTINUATIONS — indexing all says shifts every message into the wrong
     // (previous) block the moment a steer exists. Steers render INLINE with the turns, at their step.
     const continuations = says.filter(s => !s.id);
-    const turns = groupTurns(run.steps || []).filter(t => t.thought || t.reasoning || t.tools.length);
+    const turns = groupTurns(run.steps || []).filter(t => t.thought || t.reasoning || t.tools.length || t.neverStarted?.length);
     const blocks: RunTaskBlock[] = [];
     let prev = -Infinity;
     for (let i = 0; i < answers.length; i++) {
@@ -595,6 +601,7 @@ export function maybeGenerateTitles(): void {
 // `localStep` is the PER-TURN step shown in the pill — maxSteps is a per-turn budget, so a follow-up run
 // counts 1/N again, not 18/20. (Falls back to `step` for a pre-localStep event.)
 export interface AgentTurnGroup { step: number; localStep: number; thought?: string; /** when the thought was said (its step's stamp) */ thoughtTs?: number; reasoning?: string | null; /** COUNTED thinking tokens, from the turn's usage */ reasoningTokens?: number; tools: AgentStep[];
+    /** Calls of a cut reply that never started, from a step of its own (no `tool`); the ones on a call's step ride that step. */ neverStarted?: string[];
     /** Set only by `foldStreaks`, which splits a turn that said something from the calls it made: "prose" is what it said (and its thinking), "tools" the calls. */
     half?: "prose" | "tools"; }
 /** Split a run's steps into TURNS — one model call and the tool calls it decided on all share a `step`.
@@ -609,6 +616,7 @@ export function groupTurns(steps: AgentStep[]): AgentTurnGroup[] {
         if (st.reasoning != null) t.reasoning = st.reasoning;
         if (st.usage?.reasoningTokens != null) t.reasoningTokens = st.usage.reasoningTokens;
         if (st.tool) t.tools.push(st);
+        else if (st.neverStarted?.length) t.neverStarted = [...(t.neverStarted ?? []), ...st.neverStarted];
     }
     return order.map(s => byStep.get(s)!);
 }

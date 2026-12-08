@@ -3,6 +3,7 @@
 // approval / grant / host-access chrome, the JSON-tree tool-def viewer, the agent-options block, nav
 // dividers, and the run container (AgentRunView / LiveStream / PendingNote). Extracted from app.tsx; it
 // sits above ./reply (uses ReplyBubble) and the ui-kit / answer-render / render-panel / debug-reducer layers.
+import { pythonResumeParts } from "../../python/ns-reset";
 import { ArrivingMsg, PROMPT_RAW_TIPS, RawToggle, SentAsIs, SentContext, SentImages, UserActions, UserText } from "./user-text";
 import type { ComponentChildren } from "preact";
 import { services } from "../services";
@@ -30,7 +31,7 @@ import {
     decideGate, decidedSteps, stepKey, grantHostPattern, inlineJson, inlineText, cursorTipOn, cursorTipPlain, PointerChip, TipText,
 } from "../ui-kit";
 import { Disclosure } from "../disclosure";
-import { Hash } from "../copy-hash";
+import { Hash, useCopy } from "../copy-hash";
 import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
@@ -121,6 +122,19 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
     );
 }
 
+
+/** WHAT THE RESUME DID TO A CALL THE RUN WAS STOPPED ON: the mark under its result, which is the line the resume gave the model in the tool's place, not anything the tool returned. The call may or may not have taken effect.
+ * @gallery cut call {}
+ * @group card */
+export function ResumeResultMark() {
+    return <div class="appr-note resume-result"><IconWarn /><span>No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect.</span></div>;
+}
+/** THE CALLS OF A CUT REPLY THAT NEVER STARTED, by tool name, one line. The names come from the model, so they are drawn as text and nothing else.
+ * @gallery never started {"names":["fetch_url","<img src=x onerror=1>**bold**"]}
+ * @group card */
+export function NeverStartedLine({ names }: { names: string[] }) {
+    return <div class="appr-note never-started"><IconWarn /><span>Never started: {names.join(", ")} — not sent to the model after the resume.</span></div>;
+}
 
 /** The `step 3/20` counter on a step header. */
 export const StepPill = ({ step, max }: { step: number; max?: number }) =>
@@ -335,33 +349,16 @@ export function GrantCard({ grants }: { grants: PersistGrant[] }) {
 /** A step's pointer, click-to-copy. Copies the full `@tool:<id>` rather than the bare hex: that is the form
  *  that resolves everywhere — in the composer, in `ml.dereference`, in a `@tool:` macro inside `exec` — and
  *  making someone add the prefix by hand is how you get a fault instead of a read. */
-function TokenChip({ token }: { token: string }) {
-    const [done, setDone] = useState(false);
+export function TokenChip({ token }: { token: string }) {
+    const { copied: done, copy } = useCopy();
     const ref = `@tool:${token}`;
-    const copy = () => {
-        // `navigator.clipboard` needs a secure context and can reject; the textarea fallback is what makes
-        // this work in an extension iframe where it sometimes does not.
-        const ok = () => { setDone(true); setTimeout(() => setDone(false), 1200); };
-        try {
-            navigator.clipboard?.writeText(ref).then(ok, () => fallback());
-            if (!navigator.clipboard) fallback();
-        } catch { fallback(); }
-        function fallback() {
-            try {
-                const ta = document.createElement("textarea");
-                ta.value = ref; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
-                document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove();
-                ok();
-            } catch { /* nothing else to try; the text is on screen to read */ }
-        }
-    };
     return (
         <div class="astep-token">
             {/* The trailing GLYPH is a glyph, not a word. A hover-only label changes the chip's width, and
                 the chip is right-aligned, so the pointer text jumped sideways every time the cursor
                 arrived. Two icons of the same box mean the affordance is always visible and the
                 confirmation costs no layout either. */}
-            <PointerChip label={ref} onClick={copy}
+            <PointerChip label={ref} onClick={() => copy(ref)}
                 trailing={<span class="tok-chip-icon">{done ? <IconCheck /> : <IconCopy />}</span>}
                 tip={<>This step's output kept as a pointer. Copy it and paste it into the composer to ask about this exact output, or read it in `exec` as {ref}.</>} />
         </div>
@@ -649,6 +646,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                                 : <span class="dim">running…</span>)
                             : (st.modelResult ?? st.result) ? <PlainOutput text={st.modelResult ?? st.result ?? ""} cuts={st.redactions} /> : <span class="dim">(no output)</span>}
                         rawText={inFlight ? undefined : (st.modelResult ?? st.result ?? "") || undefined} />
+                    {st.resumeResult ? <ResumeResultMark /> : null}
+                    {st.neverStarted?.length ? <NeverStartedLine names={st.neverStarted} /> : null}
                     {inFlight ? null : <StrippedInside counts={st.strippedInside} />}
                     {st.feedback ? <FeedbackBlock fb={st.feedback} /> : null}
                     {/* The step's POINTER, when the run minted one — a first-class handle the model reads its
@@ -745,10 +744,11 @@ export function AgentTurn({ turn, max, hash }: { turn: AgentTurnGroup; max?: num
     const [fresh] = useState(() => !inStreak && !history && liveHandoff() == null && justArrived(turn.tools[turn.tools.length - 1]?.ts));
     return (
         <div class={`aturn${fresh ? " fresh" : ""}`}>
-            {turn.half === "tools" ? null : <div class="aturn-head"><StepPill step={turn.localStep} max={max} /></div>}
+            {turn.half === "tools" || (turn.neverStarted?.length && !turn.tools.length && !turn.thought && !turn.reasoning) ? null : <div class="aturn-head"><StepPill step={turn.localStep} max={max} /></div>}
             {turn.reasoning ? <ThoughtBlock thought={turn.reasoning} tokens={turn.reasoningTokens} /> : null}
             {turn.thought ? <TurnProse text={turn.thought} ts={turn.thoughtTs} /> : null}
             {turn.tools.map((st, i) => <HeldStep key={`${st.tool}-${i}`} st={st} slot={i} young={isYoung(hash ?? "", st)}><ToolStep st={st} hash={hash} slot={i} /></HeldStep>)}
+            {turn.neverStarted?.length ? <NeverStartedLine names={turn.neverStarted} /> : null}
         </div>
     );
 }
@@ -978,9 +978,16 @@ export function CapDivider({ stoppedAt, granted, text }: {
  * having STOPPED and been continued somewhere else, possibly days later, and the difference matters to a reader:
  * everything above it describes a page that is no longer there, and the model was told so too. What did not
  * survive is in the tip rather than the line, because it is a list and the line is a seam.
+ * @group sidebar/transcript
+ * @gallery kept {"r":{"id":"a-r1","ts":1800000000000,"afterMs":5400000,"dropped":["the page's state object"],"python":{"kept":{"count":12}}}}
+ * @gallery reset {"r":{"id":"a-r2","ts":1800000000000,"fromUrl":"https://shop.example.com/pricing","afterMs":93600000,"dropped":["the page's state object"],"python":{"reset":{"at":1799990000000,"reason":"tab-closed","names":["df","prices","model","totals"],"total":12}}}}
+ * @gallery gone {"r":{"id":"a-r3","ts":1800000000000,"url":"https://docs.example.net/changelog","afterMs":600000,"dropped":["the page's state object"],"python":{"gone":true}}}
  */
 export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number] }) {
+    // What the run's Python kept, under the seam (TABLESS_RUN.md, "As built, part 6"): text nodes only, a name is the cell's own text.
+    const py = r.python ? pythonResumeParts(r.python) : null;
     return (
+        <>
         <div class="nav-divider resume-divider">
             <span class="nav-rule" aria-hidden="true" />
             <span
@@ -999,6 +1006,8 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
             </span>
             <span class="nav-rule" aria-hidden="true" />
         </div>
+        {py ? <div class="resume-python">{py.lead}{py.at !== undefined ? <Stamp ts={py.at} /> : null}{py.tail}</div> : null}
+        </>
     );
 }
 
@@ -1040,12 +1049,13 @@ export function RunStatsBar({ s }: { s: Session }) {
 /** A whole agent run, as a transcript: the task, each turn's thinking and tool steps, and the answer.
  *  A multi-turn session reads as a chat log, with the follow-ups interleaved where they arrived.
  *  @gallery grouped, thinking before the answer {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Write an exec so I see how it renders","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"The timeline needs its comments read, so survey the page first and look at what the markup gives.","usage":{"reasoningTokens":136}},{"step":1,"seq":1,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":2,"seq":2,"reasoning":"That selector matched nothing, so anchor on the id prefix instead.","usage":{"reasoningTokens":51}},{"step":2,"seq":2,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":3,"seq":3,"reasoning":"Both calls agree now; say what the second revised and why, then show the code.","usage":{"reasoningTokens":66}}],"answers":[{"text":"Here is a read-only survey of the page.","ts":2,"atStep":3,"status":"done"}]}}
+ *  @gallery cut call and calls that never started {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Open the pricing page","config":{"system":"s","model":"model","think":false,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"tool":"exec","arguments":{"code":"document.title"},"result":"The run was stopped while this call ran, so there is no result. It may or may not have taken effect.","resumeResult":true,"neverStarted":["fetch_url"],"ts":1},{"step":2,"neverStarted":["exec","read_page"],"ts":2}],"answers":[{"text":"Stopped.","ts":3,"atStep":2,"status":"done"}]}}
  *  @gallery grouped, no final answer {"s":{"hash":"abc12345","model":"model","tag":"session","createdTs":1,"lastTs":2,"status":"done","kind":"agent","task":"Write an exec so I see how it renders","config":{"system":"s","model":"model","think":true,"schema":false,"toolIds":[],"maxTokens":1,"save":false},"turns":[],"steps":[{"step":1,"seq":1,"reasoning":"The timeline needs its comments read, so survey the page first and look at what the markup gives.","usage":{"reasoningTokens":136}},{"step":1,"seq":1,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":2,"seq":2,"reasoning":"That selector matched nothing, so anchor on the id prefix instead.","usage":{"reasoningTokens":51}},{"step":2,"seq":2,"tool":"exec","args":{"code":"document.title"},"result":"ok","ts":1,"status":"ok"},{"step":3,"seq":3,"reasoning":"Both calls agree now; say what the second revised and why, then show the code.","usage":{"reasoningTokens":66}}],"answers":[{"text":"Stopped at the step cap.","ts":2,"atStep":3,"status":"done","hitCap":true}]}}
  */
 export function AgentRunView({ s }: { s: Session }) {
     // Skip an empty step group — one carrying only a usage sample (final-answer token counts), no
     // thought/reasoning/tool. KEEP a reasoning-only turn (the final-answer turn shows its thinking here).
-    const groups = groupTurns(s.steps || []).filter(t => t.thought || t.reasoning || t.tools.length);
+    const groups = groupTurns(s.steps || []).filter(t => t.thought || t.reasoning || t.tools.length || t.neverStarted?.length);
     // The whole session is a CHAT LOG: user messages (task + follow-ups + says) and answers interleaved
     // with the turn step-groups, ordered by step position. `atStep + fraction` slots an answer just after
     // its turn's steps, and a following user message just after that.
@@ -1161,7 +1171,7 @@ export function AgentRunView({ s }: { s: Session }) {
             <AgentOptionsBlock s={s} />
             <EarlierInThread sessionKey={s.hash} hidden={hidden} />
             {drawn.map(it => it.el)}
-            {runLive ? <HeldLive ls={s.liveStream} landed={(step) => callsLanded(s, step)} render={(ls, rest, leaving) => <LiveStream ls={ls} s={s} rest={rest} leaving={leaving} />} /> : null}
+            {runLive ? <HeldLive ls={s.liveStream} final={s.liveLast} landed={(step) => callsLanded(s, step)} render={(ls, rest, leaving) => <LiveStream ls={ls} s={s} rest={rest} leaving={leaving} />} /> : null}
             <StartAskCard s={s} />
             <SiteWaitPrompt s={s} />
             {/* THE RUN SAYS HOW IT ENDED, or the transcript simply stops. A run that died without a terminal event

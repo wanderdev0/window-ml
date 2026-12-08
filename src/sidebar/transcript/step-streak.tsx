@@ -18,6 +18,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AgentStep } from "../store";
 import { rev, revealSeq } from "../store";
 import type { AgentTurnGroup } from "../debug-reducer";
+import { stepNeedsPerson } from "../step-needs-person";
 import { fmtDur } from "../timestamps";
 import { toolFailed } from "../format";
 import { IconChevron } from "../icons";
@@ -138,9 +139,9 @@ export interface ToolStreak { kind: "streak"; tool: string; tools: string[]; tur
  * THINKING does not disqualify a turn: that is the other half of what is being folded away.
  */
 function foldable(t: AgentTurnGroup, settling?: (st: AgentStep) => boolean): AgentStep | null {
-    if (t.thought || t.tools.length !== 1) return null;
+    if (t.thought || t.neverStarted?.length || t.tools.length !== 1) return null;
     const st = t.tools[0];
-    if (!st.tool || needsPerson(st) || settling?.(st)) return null;
+    if (!st.tool || stepNeedsPerson(st) || settling?.(st)) return null;
     if (revisionOf(st)) return null;
     return st;
 }
@@ -161,20 +162,9 @@ function foldable(t: AgentTurnGroup, settling?: (st: AgentStep) => boolean): Age
  * toggle was asked for ("group all tool calls AND thinking blocks").
  */
 function foldableAll(t: AgentTurnGroup, settling?: (st: AgentStep) => boolean): boolean {
-    if (t.thought) return false;
-    return !t.tools.some((st) => needsPerson(st) || settling?.(st));
+    if (t.thought || t.neverStarted?.length) return false;
+    return !t.tools.some((st) => stepNeedsPerson(st) || settling?.(st));
 }
-
-/**
- * Is a person needed for this call RIGHT NOW: its own gate is waiting, or a call it is making raised an ask that is.
- *
- * The second half is the one that was missed. A step's own gate clears when it is approved, and the step then runs;
- * the `ml.sh` call inside it asks again, on the step's `asks`, with the step no longer `awaitingApproval`. Looking only
- * at the gate folded the step the moment it was approved, and the card the person had to answer next was inside a
- * closed group. A decision is never hidden, so it stays out until it is answered.
- */
-const needsPerson = (st: AgentStep): boolean =>
-    (!!st.awaitingApproval && !!st.pending) || !!st.asks?.some((a) => a.state === "pending");
 
 /**
  * Which SEGMENT of the transcript a turn is in — how many boundaries sit before it.
@@ -214,7 +204,7 @@ const thinkingTokens = (t: AgentTurnGroup): number =>
 export function splitTrailingThinking(turns: AgentTurnGroup[], finalFollows: boolean): { kept: AgentTurnGroup[]; moved: AgentTurnGroup[] } {
     if (!finalFollows) return { kept: turns, moved: [] };
     let cut = turns.length;
-    while (cut > 0 && !turns[cut - 1].tools.length && !turns[cut - 1].thought) cut--;
+    while (cut > 0 && !turns[cut - 1].tools.length && !turns[cut - 1].thought && !turns[cut - 1].neverStarted?.length) cut--;
     const trailing = turns.slice(cut);
     // The tail is lifted whole or not at all, so what stays inside never reads out of order: the short blocks that
     // lead it stay, and the first block worth lifting starts what moves.
@@ -277,7 +267,7 @@ function liftTrailingThinking(items: (AgentTurnGroup | ToolStreak)[], finals: re
  */
 function splitProse(groups: AgentTurnGroup[]): AgentTurnGroup[] {
     return groups.flatMap((t) => t.thought && t.tools.length
-        ? [{ ...t, tools: [], half: "prose" as const }, { step: t.step, localStep: t.localStep, tools: t.tools, half: "tools" as const }]
+        ? [{ ...(({ neverStarted: _n, ...rest }) => rest)(t), tools: [], half: "prose" as const }, { step: t.step, localStep: t.localStep, tools: t.tools, ...(t.neverStarted ? { neverStarted: t.neverStarted } : {}), half: "tools" as const }]
         : [t]);
 }
 
@@ -289,7 +279,7 @@ function rejoin(items: (AgentTurnGroup | ToolStreak)[]): (AgentTurnGroup | ToolS
         const prev = out[out.length - 1];
         if (!("kind" in it) && it.half === "tools" && prev && !("kind" in prev) && prev.half === "prose" && prev.step === it.step) {
             const { half: _h, ...whole } = prev;
-            out[out.length - 1] = { ...whole, tools: it.tools };
+            out[out.length - 1] = { ...whole, tools: it.tools, ...(it.neverStarted ? { neverStarted: it.neverStarted } : {}) };
         } else out.push(it);
     }
     return out;

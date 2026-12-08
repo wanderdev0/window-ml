@@ -23,7 +23,8 @@ import { rev, view, sessionMap, outMaxH, showOutTimes, focusMode, lsSet, BENCH_C
 import { poolColor } from "../palette";
 import { timeForOffset, alignedMarks, elideHour, hhmmss, hhmmssms, fmtDelta, fmtDur, hourNow, armHourTick, dayBreaks } from "../timestamps";
 import { markdown, truncate, pretty, highlight } from "../format";
-import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes } from "./summaries";
+import { codeNotes, notesState, notesHidden, fetchLineNotes, toggleLineNotes, LocalAddressLine } from "./summaries";
+import { localHostOf } from "../../local-address";
 import { Prose } from "./prose";
 import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
@@ -37,7 +38,7 @@ import { displaySource } from "../code-block";
 import { outputLinks, hasOutputLink, outputLinkTip } from "../output-links";
 import { DiffLines, SplitLines } from "../code-diff";
 import { Dialog } from "../dialog";
-import { copyText } from "../copy-hash";
+import { copyText } from "../clipboard";
 import { PkgCardRender } from "../card/pkg-card-view";
 import { SettingCardRender } from "../card/setting-card-view";
 import { FilesRuleCardRender } from "../card/files-rule-card-view";
@@ -595,7 +596,7 @@ function CodeTools({ ctx, lang, src }: { ctx: CodeCtx; lang: string; src: string
                    two words in a row over a code block read as a menu. The tooltip says the same sentence it
                    always did, and it is the same glyph the raw view's copy uses — one copy affordance, one
                    shape, wherever it turns up. */
-                : <button class="tt code-tool" aria-label="Copy this code" onClick={() => { void copyText(src); say("copied"); }}>
+                : <button class="tt code-tool" aria-label="Copy this code" onClick={() => { copyText(src).then(() => say("copied")).catch(() => { /* neither path copied: say nothing */ }); }}>
                     <IconCopy />
                     <span class="tt-pop wrap left" role="tooltip">Copy the source exactly as shown here — reflowed for reading, with the same tokens that ran.</span>
                 </button>}
@@ -1990,6 +1991,8 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             if (d.selector) return <RenderElements items={[{ path: d.selector, ...(d.target ? { text: d.target } : {}) }]} />;
             if (d.target) {
                 const target = d.target;
+                // A fetch's URL, which after the call is the one the answer came from, a redirect's included.
+                const local = d.verb === "fetch" ? localHostOf(target) : null;
                 return (
                     <div class="r-action">
                         <div>
@@ -2002,6 +2005,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
                                 ])}>{target}</span>
                             {d.note ? <span class="r-action-note"> · {d.note}</span> : null}
                         </div>
+                        {local ? <LocalAddressLine host={local} /> : null}
                         {/* The Markdown ladder — which URL these bytes actually came from, and whether the
                             Markdown is the site's own or ours. Absent unless negotiation ran. */}
                         {d.attempts?.length ? <FetchLadder attempts={d.attempts} resolvedBy={d.resolvedBy} /> : null}

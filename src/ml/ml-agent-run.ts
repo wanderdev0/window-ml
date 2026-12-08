@@ -35,8 +35,8 @@ import { columnsViaBackground } from "../tools/deref-read";
 import { expandPointers } from "../pointers/pointer-macro";
 import { evalReadonly, ResourceStop } from "../readonly-exec";
 import { descriptorFor } from "../tools/render-descriptor";
-import { parseInfo } from "../resource/resource-capacity";
-import { registerRun, endRun, runAnswer } from "../agent/run-delegation";
+import { resolveChatMeta } from "../agent/chat-meta";
+import { registerRun, finishDelegatedRun, failDelegatedRun } from "../agent/run-delegation";
 import { isSelfSourceUrl } from "../agent/self-source";
 import { toolContext, executeTool, withRunDeref } from "../tools/tool-exec";
 import { pageContext } from "../util";
@@ -262,23 +262,9 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 enterAgentRun();
                 try {
                     const res = await makeBackgroundTaskPromise<AgentResult>("RESUME_RUN_REQUEST", "RESUME_RUN_RESPONSE", { runId: runHash, task: t, ...(steps ? { maxSteps: steps } : {}) }, undefined, signal);
-                    const run = endRun(runHash);
-                    const { tokenRenders, ...resClean } = res;   // loop-internal — don't leak to the caller
-                    const a = run ? runAnswer(run, res.summary) : { elements: [], media: [], answer: "" };
-            const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data → res.outputs (headless)
-                    emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
-                    return { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runHash };
+                    return finishDelegatedRun(runHash, res);
                 } catch (e) {
-                    // Mirror the START path: an aborted resume resolves as a clean cancel; any other failure
-                    // (e.g. the background was evicted and can't rehydrate the run) surfaces to the card as a
-                    // Run-failed result rather than an unhandled rejection with no UI.
-                    const run = endRun(runHash);
-                    if (signal?.aborted) {
-                        emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "Cancelled by the caller.", steps: 0, hitCap: false, cancelled: true });
-                        return { summary: "Cancelled by the caller.", steps: 0, transcript: [], elements: run ? runAnswer(run).elements : [], cancelled: true, hash: runHash };
-                    }
-                    emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
-                    throw e;
+                    return failDelegatedRun(runHash, e, signal);
                 } finally { exitAgentRun(); }
             },
         });
@@ -318,28 +304,11 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
                 if (data && typeof data.seqCount === "number") control.seqBase += data.seqCount;
                 return result as AgentResult;
             }, signal);
-            // The real DOM nodes an answer-capable tool returned stayed page-side (they can't cross
-            // the bus) — assemble AgentResult.elements from the page-side run record here.
-            const run = endRun(runHash);
-            const { tokenRenders, ...resClean } = res;   // loop-internal — don't leak to the caller
-            const a = run ? runAnswer(run, res.summary) : { elements: [], media: [], answer: "" };
-            const outputs = resolveOutputs(a.answer, res.summary, tokenRenders || []);   // structured data → res.outputs (headless)
-            const full: AgentResult = { ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}), ...(outputs.length ? { outputs } : {}), hash: runHash };
-            emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCap, cancelled: !!res.cancelled, ...(a.media.length ? { answerMedia: a.media } : {}), ...(a.answer ? { answer: a.answer } : {}) });
-            return full;
+            // The real DOM nodes an answer-capable tool returned stayed page-side (they can't cross the bus): assembled here.
+            return finishDelegatedRun(runHash, res);
         } catch (e) {
-            const run = endRun(runHash);
-            // A caller abort rejects the round-trip; mirror the page loop's clean cancel (resolve,
-            // not throw) with the partial run. (The background fetch isn't killed yet — v1 caveat.)
-            if (signal?.aborted) {
-                emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "Cancelled by the caller.", steps: 0, hitCap: false, cancelled: true });
-                return { summary: "Cancelled by the caller.", steps: 0, transcript: [], elements: run ? runAnswer(run).elements : [], cancelled: true, hash: runHash };
-            }
-            // A FATAL error (e.g. the model call failed) — surface it so the sidebar/card don't hang
-            // as "running", then re-throw so ml.agent() still rejects. (No-op in off mode, where the
-            // bus is dormant; the BACKGROUND emits the error result for the card there.)
-            emitDebug({ kind: "agent-result", id: runHash, ts: Date.now(), save: false, session: { hash: runHash, turn: 0 }, summary: "", steps: 0, hitCap: false, error: (e as Error)?.message || String(e) });
-            throw e;
+            // A caller abort resolves as a clean cancel (the background fetch isn't killed yet, a v1 caveat); a fatal error is surfaced to the card, then rethrown.
+            return failDelegatedRun(runHash, e, signal);
         } finally { exitAgentRun(); }
     }
 
@@ -578,28 +547,14 @@ export const agent = async function(this: MlApi, task: string, { host = null, to
         subcallTokens: () => subcallUsage(),
         // chat_metadata: resolve the run's model FACTS (the loop supplies the live token/message
         // counts). Each lookup degrades to null — the tool still reports the rest.
-        chatMeta: async () => {
-            let capabilities: string[] | null = null, contextWindow: number | null = null, vramBytes: number | null = null;
-            if (runModel) {
-                try { capabilities = await mlApi.capabilities(runModel); } catch { /* unknown */ }
-                try { const lm = (await mlApi.ps()).find(m => m.model === runModel); contextWindow = lm?.contextLength ?? null; vramBytes = lm?.vramBytes ?? null; } catch { /* no ps */ }
-            }
-            // Resident in Ollama (caps came back) → local; else cloud/remote (or unknown w/o a model).
-            const local = capabilities !== null ? true : runModel ? false : null;
-            const fmt = (agentCfg as { apiFormat?: string } | null)?.apiFormat;
-            const backend = fmt === "ollama" ? "Ollama (native)" : fmt === "openai" ? "OpenAI-compatible (e.g. OpenWebUI — server-side tools available)" : null;
-            const est = (s: string) => (s ? Math.round(s.length / 4) : 0);   // ~chars/4, no real tokenizer
-            let toolJson = "";
-            try { toolJson = JSON.stringify(toolset.map(t => ({ name: t.name, description: t.description, parameters: t.parameters }))); } catch { /* skip */ }
-            // The machine: devices and memory, from /api/info (null on a server that does not serve it).
-            // Asked only for a LOCAL model: a cloud model's hardware is not this box's.
-            let capacity: import("../resource/resource-capacity").Capacity | null | undefined;
-            if (local === true) { try { const raw = await mlApi.info(); capacity = raw ? parseInfo(raw) : null; } catch { capacity = null; } }
+        chatMeta: () => resolveChatMeta({
+            model: runModel, apiFormat: (agentCfg as { apiFormat?: string } | null)?.apiFormat, systemPrompt, tools: toolset,
+            capabilities: (m) => mlApi.capabilities(m),
+            resident: () => mlApi.ps(),
+            info: () => mlApi.info(),
             // Where the user is, from the worker (only it sees the browser's focus), relative to THIS tab.
-            let userFocus: string | null = null;
-            try { userFocus = await makeBackgroundTaskPromise("USER_FOCUS_REQUEST", "USER_FOCUS_RESPONSE", { hash: runHash }); } catch { /* not said */ }
-            return { model: runModel, contextWindow, capabilities, vramBytes, local, backend, systemTokens: est(systemPrompt), toolTokens: est(toolJson), capacity, userFocus };
-        },
+            userFocus: () => makeBackgroundTaskPromise("USER_FOCUS_REQUEST", "USER_FOCUS_RESPONSE", { hash: runHash }),
+        }),
     };
 
     // One turn of the run. `t` is appended to control.messages (empty → run over prior say()s);

@@ -1,0 +1,3054 @@
+{
+  "commit": "6a229bbca378861426064b58dffa2f8c2687c69c",
+  "extracted_at": "2026-12-06T10:25:10+00:00",
+  "rows": [
+    {
+      "a": {
+        "file": "src/sidebar/settings/requests-section.tsx",
+        "from": 41,
+        "to": 45
+      },
+      "b": {
+        "file": "src/sidebar/settings/secrets-section.tsx",
+        "from": 49,
+        "to": 53
+      },
+      "fragment_head": "in changes) read(); };\n        try { chrome.storage.onChanged.addListener(onChan",
+      "lines": 5,
+      "tokens": 89
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/manifests-section.tsx",
+        "from": 115,
+        "to": 119
+      },
+      "b": {
+        "file": "src/sidebar/settings/secrets-section.tsx",
+        "from": 49,
+        "to": 53
+      },
+      "fragment_head": ") read(); };\n        try { chrome.storage.onChanged.addListener(onChange); } cat",
+      "lines": 5,
+      "tokens": 86
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/libraries-section.tsx",
+        "from": 75,
+        "to": 77
+      },
+      "b": {
+        "file": "src/sidebar/settings/manifests-section.tsx",
+        "from": 113,
+        "to": 115
+      },
+      "fragment_head": "({}).then((r) => { if (r?.view) setView(r.view); }); };\n        read();\n        ",
+      "lines": 3,
+      "tokens": 72
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/libraries-section.tsx",
+        "from": 77,
+        "to": 82
+      },
+      "b": {
+        "file": "src/sidebar/settings/secrets-section.tsx",
+        "from": 49,
+        "to": 120
+      },
+      "fragment_head": "in changes) read(); };\n        try { chrome.storage.onChanged.addListener(onChan",
+      "lines": 6,
+      "tokens": 116
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/backup-section.tsx",
+        "from": 537,
+        "to": 542
+      },
+      "b": {
+        "file": "src/sidebar/settings/backup-section.tsx",
+        "from": 105,
+        "to": 155
+      },
+      "fragment_head": "} /></label>\n            <label class=\"set-field\"><span>New passphrase</span><Se",
+      "lines": 6,
+      "tokens": 268
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/backup-section.tsx",
+        "from": 510,
+        "to": 512
+      },
+      "b": {
+        "file": "src/sidebar/settings/backup-section.tsx",
+        "from": 433,
+        "to": 435
+      },
+      "fragment_head": "? <div class=\"bk-progress\" role=\"status\"><div class=\"pbar\"><span /></div><span>U",
+      "lines": 3,
+      "tokens": 98
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/backup-section.tsx",
+        "from": 538,
+        "to": 541
+      },
+      "b": {
+        "file": "src/sidebar/settings/backup-section.tsx",
+        "from": 149,
+        "to": 152
+      },
+      "fragment_head": "</span><SecretInput autocomplete=\"new-password\" value={first} disabled={p.busy} ",
+      "lines": 4,
+      "tokens": 163
+    },
+    {
+      "a": {
+        "file": "src/sidebar/settings/archive-section.tsx",
+        "from": 429,
+        "to": 430
+      },
+      "b": {
+        "file": "src/sidebar/settings/archive-section.tsx",
+        "from": 360,
+        "to": 369
+      },
+      "fragment_head": "} keyringSet={r.keyring ? r.keyring.set : null} keyId={r.keyring?.set ? r.keyrin",
+      "lines": 2,
+      "tokens": 107
+    },
+    {
+      "a": {
+        "file": "src/sidebar/resource/resource-device-view.tsx",
+        "from": 212,
+        "to": 213
+      },
+      "b": {
+        "file": "src/sidebar/resource/resource-tips.tsx",
+        "from": 344,
+        "to": 345
+      },
+      "fragment_head": "const used = bands.filter((b) => b.kind !== \"free\" && !(b.model && hidden.has(b.",
+      "lines": 2,
+      "tokens": 70
+    },
+    {
+      "a": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 246,
+        "to": 252
+      },
+      "b": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 139,
+        "to": 145
+      },
+      "fragment_head": " />\n                <EventTip scope={scope} />\n                <GapTip scope={sc",
+      "lines": 7,
+      "tokens": 95
+    },
+    {
+      "a": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 290,
+        "to": 292
+      },
+      "b": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 40,
+        "to": 42
+      },
+      "fragment_head": "({ def, samples, latest, hidden, events = [], onHide }: { def: TrackDef; samples",
+      "lines": 3,
+      "tokens": 98
+    },
+    {
+      "a": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 294,
+        "to": 303
+      },
+      "b": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 43,
+        "to": 53
+      },
+      "fragment_head": "= def.series.map((id) => {\n        if (id === \"ram\" || id === \"mem\") {\n         ",
+      "lines": 10,
+      "tokens": 254
+    },
+    {
+      "a": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 337,
+        "to": 344
+      },
+      "b": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 113,
+        "to": 120
+      },
+      "fragment_head": ";\n    return (\n        <div class=\"rc-track\">\n            <div class=\"rc-head\">\n",
+      "lines": 8,
+      "tokens": 112
+    },
+    {
+      "a": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 441,
+        "to": 444
+      },
+      "b": {
+        "file": "src/sidebar/resource/resource-box-views.tsx",
+        "from": 191,
+        "to": 194
+      },
+      "fragment_head": "? `Show ${p.name}` : `Hide ${p.name}`}\n                        onClick={() => to",
+      "lines": 4,
+      "tokens": 121
+    },
+    {
+      "a": {
+        "file": "src/sidebar/resource/chart-paint.ts",
+        "from": 48,
+        "to": 50
+      },
+      "b": {
+        "file": "src/sidebar/resource/chart-paint.ts",
+        "from": 38,
+        "to": 40
+      },
+      "fragment_head": "(frames: Band[][]): Record<string, string | undefined> {\n    const by: Record<st",
+      "lines": 3,
+      "tokens": 80
+    },
+    {
+      "a": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 467,
+        "to": 469
+      },
+      "b": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 456,
+        "to": 458
+      },
+      "fragment_head": ";\n            const esc = (t: string): string => { const s = shownText(t); retur",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 477,
+        "to": 479
+      },
+      "b": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 467,
+        "to": 469
+      },
+      "fragment_head": "const ri = st.renderIn;\n            const esc = (t: string): string => { const s",
+      "lines": 3,
+      "tokens": 88
+    },
+    {
+      "a": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 501,
+        "to": 505
+      },
+      "b": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 493,
+        "to": 497
+      },
+      "fragment_head": ", \"bash\");\n            const lad = ladderLines(ri.attempts, ri.resolvedBy);\n    ",
+      "lines": 5,
+      "tokens": 89
+    },
+    {
+      "a": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 508,
+        "to": 510
+      },
+      "b": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 499,
+        "to": 501
+      },
+      "fragment_head": "const ri = st.renderIn;\n            d.block(\"In\", `${ri.verb}${ri.target ? \" \" +",
+      "lines": 3,
+      "tokens": 66
+    },
+    {
+      "a": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 807,
+        "to": 808
+      },
+      "b": {
+        "file": "src/sidebar/export/export.ts",
+        "from": 802,
+        "to": 803
+      },
+      "fragment_head": "), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0),\n            ...u32(cr",
+      "lines": 2,
+      "tokens": 77
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/pkg-card-view.tsx",
+        "from": 12,
+        "to": 17
+      },
+      "b": {
+        "file": "src/sidebar/card/setting-card-view.tsx",
+        "from": 14,
+        "to": 19
+      },
+      "fragment_head": "({ cls, text }: { cls: string; text: string }) {\n    const s = shownText(text);\n",
+      "lines": 6,
+      "tokens": 103
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/hud-card.tsx",
+        "from": 729,
+        "to": 732
+      },
+      "b": {
+        "file": "src/sidebar/card/hud-card.tsx",
+        "from": 686,
+        "to": 689
+      },
+      "fragment_head": "};\n    const onKey = (e: KeyboardEvent) => {\n        if (e.key === \"Enter\" && !e",
+      "lines": 4,
+      "tokens": 81
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/files-rule-card-view.tsx",
+        "from": 10,
+        "to": 23
+      },
+      "b": {
+        "file": "src/sidebar/card/setting-card-view.tsx",
+        "from": 11,
+        "to": 19
+      },
+      "fragment_head": "}>;\n\n/** One line of text with its hidden characters replaced, and those charact",
+      "lines": 14,
+      "tokens": 113
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/card-state.ts",
+        "from": 75,
+        "to": 77
+      },
+      "b": {
+        "file": "src/sidebar/card/card-state.ts",
+        "from": 64,
+        "to": 66
+      },
+      "fragment_head": "void area.get(DISMISSED_KEY).then((o: Record<string, unknown>) => {\n        cons",
+      "lines": 3,
+      "tokens": 93
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/card-start.tsx",
+        "from": 182,
+        "to": 186
+      },
+      "b": {
+        "file": "src/sidebar/transcript/approval-row.tsx",
+        "from": 63,
+        "to": 67
+      },
+      "fragment_head": "\">\n                <button class=\"appr-info\" aria-label=\"What these choices do\" ",
+      "lines": 5,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/card-start.tsx",
+        "from": 194,
+        "to": 201
+      },
+      "b": {
+        "file": "src/sidebar/transcript/approval-row.tsx",
+        "from": 104,
+        "to": 111
+      },
+      "fragment_head": "\">What these choices do</h2>\n                    <div class=\"appr-why\">{list}</d",
+      "lines": 8,
+      "tokens": 95
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/card-composer.tsx",
+        "from": 224,
+        "to": 242
+      },
+      "b": {
+        "file": "src/sidebar/transcript/composer.tsx",
+        "from": 363,
+        "to": 367
+      },
+      "fragment_head": "} /> : null}\n                <ThumbStrip imgs={att.imgs} loading={att.loading} o",
+      "lines": 19,
+      "tokens": 427
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/card-composer.tsx",
+        "from": 227,
+        "to": 256
+      },
+      "b": {
+        "file": "src/sidebar/transcript/composer.tsx",
+        "from": 368,
+        "to": 378
+      },
+      "fragment_head": "} />\n                <textarea ref={ref} class=\"card-cmp-input\" rows={3}\n       ",
+      "lines": 30,
+      "tokens": 600
+    },
+    {
+      "a": {
+        "file": "src/sidebar/card/card-composer.tsx",
+        "from": 241,
+        "to": 244
+      },
+      "b": {
+        "file": "src/sidebar/transcript/composer.tsx",
+        "from": 368,
+        "to": 371
+      },
+      "fragment_head": ">\n                <input ref={att.fileRef} type=\"file\" accept={att.fileAccept} m",
+      "lines": 4,
+      "tokens": 150
+    },
+    {
+      "a": {
+        "file": "src/lab/gradient/gradient-mesh.ts",
+        "from": 105,
+        "to": 107
+      },
+      "b": {
+        "file": "src/lab/gradient/gradient-mesh.ts",
+        "from": 70,
+        "to": 72
+      },
+      "fragment_head": "for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {\n        const [ha, ta]",
+      "lines": 3,
+      "tokens": 96
+    },
+    {
+      "a": {
+        "file": "src/lab/gradient/gradient-freeform.ts",
+        "from": 237,
+        "to": 240
+      },
+      "b": {
+        "file": "src/lab/gradient/gradient-freeform.ts",
+        "from": 151,
+        "to": 154
+      },
+      "fragment_head": ";\n    for (let si = 0; si < s; si++) {\n        const x = xs[2 * si], y = xs[2 * ",
+      "lines": 4,
+      "tokens": 87
+    },
+    {
+      "a": {
+        "file": "src/tools/tools.ts",
+        "from": 375,
+        "to": 382
+      },
+      "b": {
+        "file": "src/tools/tools.ts",
+        "from": 337,
+        "to": 344
+      },
+      "fragment_head": "} },\n                required: [\"selector\"]\n            },\n            run: ({ s",
+      "lines": 8,
+      "tokens": 105
+    },
+    {
+      "a": {
+        "file": "src/table/table-data.ts",
+        "from": 448,
+        "to": 452
+      },
+      "b": {
+        "file": "src/table/table-data.ts",
+        "from": 369,
+        "to": 373
+      },
+      "fragment_head": "[], rows: TableCell[][]): Record<string, TableDtype> {\n    const byValue = dtype",
+      "lines": 5,
+      "tokens": 80
+    },
+    {
+      "a": {
+        "file": "src/table/table-data.ts",
+        "from": 659,
+        "to": 662
+      },
+      "b": {
+        "file": "src/table/table-data.ts",
+        "from": 645,
+        "to": 648
+      },
+      "fragment_head": ",\n        ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.truncated ? ",
+      "lines": 4,
+      "tokens": 82
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-values.ts",
+        "from": 104,
+        "to": 110
+      },
+      "b": {
+        "file": "src/sw/sw-values.ts",
+        "from": 88,
+        "to": 94
+      },
+      "fragment_head": "> {\n    const s = values();\n    if (!s) throw new Error(\"there is no value store",
+      "lines": 7,
+      "tokens": 101
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-tasks.ts",
+        "from": 702,
+        "to": 705
+      },
+      "b": {
+        "file": "src/sw/sw-tasks.ts",
+        "from": 668,
+        "to": 671
+      },
+      "fragment_head": "): Promise<void> {\n    const mine = tasks.get(runId);\n    if (!mine) return;\n   ",
+      "lines": 4,
+      "tokens": 88
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-tasks.ts",
+        "from": 713,
+        "to": 715
+      },
+      "b": {
+        "file": "src/sw/sw-tasks.ts",
+        "from": 680,
+        "to": 682
+      },
+      "fragment_head": ", ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } });\n        if",
+      "lines": 3,
+      "tokens": 70
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-start-approval.ts",
+        "from": 165,
+        "to": 167
+      },
+      "b": {
+        "file": "src/sw/worker-vision.ts",
+        "from": 82,
+        "to": 84
+      },
+      "fragment_head": "> {\n    const f = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId",
+      "lines": 3,
+      "tokens": 89
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-site-access.ts",
+        "from": 242,
+        "to": 246
+      },
+      "b": {
+        "file": "src/sw/sw-site-access.ts",
+        "from": 222,
+        "to": 226
+      },
+      "fragment_head": ".has(type)) return null;\n    if (sender.tab == null || isExtensionSender(sender)",
+      "lines": 5,
+      "tokens": 78
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-shell-call.ts",
+        "from": 846,
+        "to": 851
+      },
+      "b": {
+        "file": "src/sw/sw-shell-call.ts",
+        "from": 501,
+        "to": 506
+      },
+      "fragment_head": ") {\n        if (j.by === \"builtin\") return { by: \"builtin\" };\n        const poli",
+      "lines": 6,
+      "tokens": 91
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-prices.ts",
+        "from": 162,
+        "to": 166
+      },
+      "b": {
+        "file": "src/sw/sw-prices.ts",
+        "from": 144,
+        "to": 148
+      },
+      "fragment_head": "(setting: unknown): Promise<PriceRef | null> {\n    const base = baseUrl(setting)",
+      "lines": 5,
+      "tokens": 136
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-presence.ts",
+        "from": 216,
+        "to": 219
+      },
+      "b": {
+        "file": "src/sw/sw-presence.ts",
+        "from": 128,
+        "to": 131
+      },
+      "fragment_head": "{\n    const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tab",
+      "lines": 4,
+      "tokens": 86
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-isolated-exec.ts",
+        "from": 287,
+        "to": 288
+      },
+      "b": {
+        "file": "src/sw/sw-isolated-exec.ts",
+        "from": 239,
+        "to": 240
+      },
+      "fragment_head": "(tabId: number, documentId: string, runId: string, code: string, b: IsolatedBind",
+      "lines": 2,
+      "tokens": 95
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-image-compact.ts",
+        "from": 136,
+        "to": 141
+      },
+      "b": {
+        "file": "src/sw/sw-image-compact.ts",
+        "from": 52,
+        "to": 57
+      },
+      "fragment_head": "}): { kick(): void; pass(): Promise<void>; status(): JobLive } {\n    const encod",
+      "lines": 6,
+      "tokens": 129
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-image-compact.ts",
+        "from": 170,
+        "to": 185
+      },
+      "b": {
+        "file": "src/sw/sw-image-compact.ts",
+        "from": 79,
+        "to": 94
+      },
+      "fragment_head": "const pass = (): Promise<void> => {\n        if (running) return running;\n       ",
+      "lines": 16,
+      "tokens": 209
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-fetch.ts",
+        "from": 422,
+        "to": 425
+      },
+      "b": {
+        "file": "src/sw/sw-fetch.ts",
+        "from": 399,
+        "to": 402
+      },
+      "fragment_head": ", status: r.res.status, contentType: ctOf(r), bytes: r.text.length, ms: r.ms,\n  ",
+      "lines": 4,
+      "tokens": 74
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-exec-task.ts",
+        "from": 94,
+        "to": 97
+      },
+      "b": {
+        "file": "src/tools/tool-details.ts",
+        "from": 57,
+        "to": 60
+      },
+      "fragment_head": ": string; parameters?: unknown }>(tools: T[]): T[] {\n    return tools.map((t) =>",
+      "lines": 4,
+      "tokens": 100
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-exec-task.ts",
+        "from": 132,
+        "to": 136
+      },
+      "b": {
+        "file": "src/sw/sw-python-task.ts",
+        "from": 93,
+        "to": 97
+      },
+      "fragment_head": ".split(/\\r?\\n/);\n        if (all[all.length - 1] === \"\") all.pop();\n        cons",
+      "lines": 5,
+      "tokens": 83
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-cdp.ts",
+        "from": 268,
+        "to": 272
+      },
+      "b": {
+        "file": "src/sw/sw-isolated-exec.ts",
+        "from": 293,
+        "to": 297
+      },
+      "fragment_head": "bound = false;\n    const onEvent = (src: chrome.debugger.Debuggee, method: strin",
+      "lines": 5,
+      "tokens": 121
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-cdp.ts",
+        "from": 426,
+        "to": 429
+      },
+      "b": {
+        "file": "src/sw/sw-cdp.ts",
+        "from": 374,
+        "to": 377
+      },
+      "fragment_head": "} | { error: string; needsPermission?: true }> {\n    const at = await ensureDebu",
+      "lines": 4,
+      "tokens": 88
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-cdp.ts",
+        "from": 508,
+        "to": 512
+      },
+      "b": {
+        "file": "src/sw/sw-cdp.ts",
+        "from": 374,
+        "to": 430
+      },
+      "fragment_head": "} | { error: string; needsPermission?: true }> {\n    const at = await ensureDebu",
+      "lines": 5,
+      "tokens": 109
+    },
+    {
+      "a": {
+        "file": "src/sw/sw-archive.ts",
+        "from": 13,
+        "to": 21
+      },
+      "b": {
+        "file": "src/sw/sw-image-compact.ts",
+        "from": 23,
+        "to": 31
+      },
+      "fragment_head": "?: string } | undefined;\n    try { r = await send(); }\n    catch (err) {\n       ",
+      "lines": 9,
+      "tokens": 98
+    },
+    {
+      "a": {
+        "file": "src/sw/move-run.ts",
+        "from": 394,
+        "to": 397
+      },
+      "b": {
+        "file": "src/sw/move-run.ts",
+        "from": 178,
+        "to": 181
+      },
+      "fragment_head": "const leftNote = { kind: \"agent-note\", id: runId, ts: Date.now(), save: false, s",
+      "lines": 4,
+      "tokens": 97
+    },
+    {
+      "a": {
+        "file": "src/spend/energy.ts",
+        "from": 142,
+        "to": 146
+      },
+      "b": {
+        "file": "src/spend/energy.ts",
+        "from": 126,
+        "to": 130
+      },
+      "fragment_head": ");\n    for (let i = 1; i < readings.length; i++) {\n        const a = readings[i ",
+      "lines": 5,
+      "tokens": 99
+    },
+    {
+      "a": {
+        "file": "src/sidebar/run-log-view.tsx",
+        "from": 81,
+        "to": 85
+      },
+      "b": {
+        "file": "src/sidebar/run-state-view.tsx",
+        "from": 477,
+        "to": 481
+      },
+      "fragment_head": "; error?: string } | undefined) => {\n                if (!live) return;\n        ",
+      "lines": 5,
+      "tokens": 91
+    },
+    {
+      "a": {
+        "file": "src/sidebar/run-log-view.tsx",
+        "from": 174,
+        "to": 184
+      },
+      "b": {
+        "file": "src/sidebar/session-menu.tsx",
+        "from": 61,
+        "to": 71
+      },
+      "fragment_head": "const [open, setOpen] = useState(false);\n    const wrap = useRef<HTMLSpanElement",
+      "lines": 11,
+      "tokens": 213
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 47,
+        "to": 48
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 38,
+        "to": 39
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 16 16\" width=\"13\" height=\"13\" fill=\"none\" stroke",
+      "lines": 2,
+      "tokens": 55
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 84,
+        "to": 86
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 79
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 70
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 90,
+        "to": 92
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 79
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 70
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 97,
+        "to": 99
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 86
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 114,
+        "to": 116
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 105,
+        "to": 107
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 122,
+        "to": 124
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 105,
+        "to": 107
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 129,
+        "to": 131
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 105,
+        "to": 107
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 70
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 130,
+        "to": 131
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 78,
+        "to": 79
+      },
+      "fragment_head": "\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" st",
+      "lines": 2,
+      "tokens": 58
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 140,
+        "to": 141
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 136
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 2,
+      "tokens": 60
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 153,
+        "to": 154
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 78
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 2,
+      "tokens": 60
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 159,
+        "to": 161
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 155
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 179,
+        "to": 181
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 155
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 192,
+        "to": 194
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 142
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 208,
+        "to": 209
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 200,
+        "to": 201
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 2,
+      "tokens": 55
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 215,
+        "to": 217
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 200,
+        "to": 202
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 221,
+        "to": 223
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 200,
+        "to": 202
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 233,
+        "to": 235
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 137
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 239,
+        "to": 240
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 78
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 2,
+      "tokens": 55
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 245,
+        "to": 247
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 137
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 252,
+        "to": 254
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 142
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 261,
+        "to": 263
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 142
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 270,
+        "to": 272
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 12,
+        "to": 14
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 16 16\" width=\"12\" height=\"12\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 57
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 281,
+        "to": 283
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 155
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 287,
+        "to": 289
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 77,
+        "to": 155
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 293,
+        "to": 295
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 137
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 323,
+        "to": 325
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 317,
+        "to": 319
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 16 16\" width=\"11\" height=\"11\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 333,
+        "to": 335
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 200,
+        "to": 210
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 344,
+        "to": 346
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 208,
+        "to": 210
+      },
+      "fragment_head": ") => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"c",
+      "lines": 3,
+      "tokens": 67
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 365,
+        "to": 367
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 137
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 371,
+        "to": 373
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 137
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 377,
+        "to": 379
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 200,
+        "to": 210
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 383,
+        "to": 385
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 137
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 389,
+        "to": 391
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 137
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 398,
+        "to": 400
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 227,
+        "to": 229
+      },
+      "fragment_head": "(\n        <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"cu",
+      "lines": 3,
+      "tokens": 62
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 409,
+        "to": 412
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 397,
+        "to": 400
+      },
+      "fragment_head": ";\n    return (\n        <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"non",
+      "lines": 4,
+      "tokens": 110
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 418,
+        "to": 420
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 227,
+        "to": 229
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 64
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 426,
+        "to": 428
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 135,
+        "to": 137
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 70
+    },
+    {
+      "a": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 435,
+        "to": 437
+      },
+      "b": {
+        "file": "src/sidebar/icons.tsx",
+        "from": 200,
+        "to": 202
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke",
+      "lines": 3,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/sidebar/housekeeping-log.tsx",
+        "from": 90,
+        "to": 94
+      },
+      "b": {
+        "file": "src/sidebar/run-state-view.tsx",
+        "from": 477,
+        "to": 481
+      },
+      "fragment_head": "; error?: string } | undefined) => {\n            if (!live) return;\n            ",
+      "lines": 5,
+      "tokens": 77
+    },
+    {
+      "a": {
+        "file": "src/sidebar/housekeeping-log.tsx",
+        "from": 106,
+        "to": 108
+      },
+      "b": {
+        "file": "src/sidebar/run-log-view.tsx",
+        "from": 185,
+        "to": 187
+      },
+      "fragment_head": ";\n    const toggle = (s: string) => setHidden((h) => { const n = new Set(h); if ",
+      "lines": 3,
+      "tokens": 81
+    },
+    {
+      "a": {
+        "file": "src/sidebar/debug-reducer.ts",
+        "from": 367,
+        "to": 368
+      },
+      "b": {
+        "file": "src/sidebar/debug-reducer.ts",
+        "from": 170,
+        "to": 171
+      },
+      "fragment_head": "const seen = !!(ev.sayId && steerSeen.has(ev.sayId));\n        s.says = [...(s.sa",
+      "lines": 2,
+      "tokens": 74
+    },
+    {
+      "a": {
+        "file": "src/sidebar/app.tsx",
+        "from": 119,
+        "to": 125
+      },
+      "b": {
+        "file": "src/sidebar/session-menu.tsx",
+        "from": 65,
+        "to": 71
+      },
+      "fragment_head": "const onDown = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) se",
+      "lines": 7,
+      "tokens": 158
+    },
+    {
+      "a": {
+        "file": "src/sidebar/app.tsx",
+        "from": 134,
+        "to": 144
+      },
+      "b": {
+        "file": "src/sidebar/card/card-showwork.tsx",
+        "from": 84,
+        "to": 88
+      },
+      "fragment_head": ">\n                    <button class=\"menu-item\" role=\"menuitem\" onClick={() => p",
+      "lines": 11,
+      "tokens": 174
+    },
+    {
+      "a": {
+        "file": "src/sidebar/app.tsx",
+        "from": 156,
+        "to": 167
+      },
+      "b": {
+        "file": "src/sidebar/run-log-view.tsx",
+        "from": 173,
+        "to": 71
+      },
+      "fragment_head": ") {\n    const [open, setOpen] = useState(false);\n    const wrap = useRef<HTMLSpa",
+      "lines": 12,
+      "tokens": 218
+    },
+    {
+      "a": {
+        "file": "src/shell/sh-put.ts",
+        "from": 137,
+        "to": 141
+      },
+      "b": {
+        "file": "src/sw/tab-favicons.ts",
+        "from": 15,
+        "to": 19
+      },
+      "fragment_head": "(bytes: Uint8Array): string {\n    let bin = \"\";\n    for (let i = 0; i < bytes.le",
+      "lines": 5,
+      "tokens": 85
+    },
+    {
+      "a": {
+        "file": "src/shell/script-grammar.ts",
+        "from": 53,
+        "to": 58
+      },
+      "b": {
+        "file": "src/shell/script-grammar.ts",
+        "from": 12,
+        "to": 17
+      },
+      "fragment_head": "(s: string, at: number, delim: string): number {\n    for (let i = at; i < s.leng",
+      "lines": 6,
+      "tokens": 148
+    },
+    {
+      "a": {
+        "file": "src/shell/script-grammar.ts",
+        "from": 90,
+        "to": 94
+      },
+      "b": {
+        "file": "src/shell/script-grammar.ts",
+        "from": 12,
+        "to": 16
+      },
+      "fragment_head": "(s: string, at: number, delim: string): number {\n    for (let i = at; i < s.leng",
+      "lines": 5,
+      "tokens": 90
+    },
+    {
+      "a": {
+        "file": "src/shell/program-manifest.ts",
+        "from": 591,
+        "to": 594
+      },
+      "b": {
+        "file": "src/shell/program-manifest.ts",
+        "from": 564,
+        "to": 567
+      },
+      "fragment_head": "+ 1));\n                else if (i + 1 < argv.length) { apply(name, f, { arg: i +",
+      "lines": 4,
+      "tokens": 81
+    },
+    {
+      "a": {
+        "file": "src/shell/program-manifest.ts",
+        "from": 603,
+        "to": 606
+      },
+      "b": {
+        "file": "src/shell/program-manifest.ts",
+        "from": 498,
+        "to": 501
+      },
+      "fragment_head": ", d: CallDescription, terms: Terms,\n    unknown: (w: string) => void): { operand",
+      "lines": 4,
+      "tokens": 83
+    },
+    {
+      "a": {
+        "file": "src/session/session-store.ts",
+        "from": 901,
+        "to": 902
+      },
+      "b": {
+        "file": "src/sw/sw-prices.ts",
+        "from": 28,
+        "to": 30
+      },
+      "fragment_head": "const done = <T>(req: IDBRequest<T>): Promise<T> => new Promise((res, rej) => { ",
+      "lines": 2,
+      "tokens": 85
+    },
+    {
+      "a": {
+        "file": "src/session/session-store.ts",
+        "from": 901,
+        "to": 903
+      },
+      "b": {
+        "file": "src/sidebar/drafts.ts",
+        "from": 93,
+        "to": 96
+      },
+      "fragment_head": ".error); });\n    const committed = (tx: IDBTransaction): Promise<void> => new Pr",
+      "lines": 3,
+      "tokens": 105
+    },
+    {
+      "a": {
+        "file": "src/session/fs-serve.ts",
+        "from": 21,
+        "to": 24
+      },
+      "b": {
+        "file": "src/sw/sw-shell-call.ts",
+        "from": 663,
+        "to": 666
+      },
+      "fragment_head": "(b: Uint8Array): string {\n    let s = \"\";\n    for (let i = 0; i < b.length; i +=",
+      "lines": 4,
+      "tokens": 79
+    },
+    {
+      "a": {
+        "file": "src/session/files-list-serve.ts",
+        "from": 71,
+        "to": 80
+      },
+      "b": {
+        "file": "src/sw/sw-files-list.ts",
+        "from": 37,
+        "to": 50
+      },
+      "fragment_head": "? { realName: e.realName } : {}),\n        ...(e.hidden && typeof e.hiddenBy === ",
+      "lines": 10,
+      "tokens": 96
+    },
+    {
+      "a": {
+        "file": "src/session/agent-files.ts",
+        "from": 62,
+        "to": 66
+      },
+      "b": {
+        "file": "src/sw/sw-prices.ts",
+        "from": 25,
+        "to": 30
+      },
+      "fragment_head": "}\n\n/** Settle an IDBRequest as a promise. */\nconst done = <T>(req: IDBRequest<T>",
+      "lines": 5,
+      "tokens": 89
+    },
+    {
+      "a": {
+        "file": "src/session/agent-files.ts",
+        "from": 67,
+        "to": 69
+      },
+      "b": {
+        "file": "src/sidebar/drafts.ts",
+        "from": 94,
+        "to": 96
+      },
+      "fragment_head": "const committed = (tx: IDBTransaction): Promise<void> => new Promise((res, rej) ",
+      "lines": 3,
+      "tokens": 95
+    },
+    {
+      "a": {
+        "file": "src/resource/resource-decode.ts",
+        "from": 38,
+        "to": 41
+      },
+      "b": {
+        "file": "src/resource/resource-gens.ts",
+        "from": 39,
+        "to": 42
+      },
+      "fragment_head": ") } : {}),\n        ...(pos(o.correction_factor) ? { correctionFactor: pos(o.corr",
+      "lines": 4,
+      "tokens": 80
+    },
+    {
+      "a": {
+        "file": "src/resource/resource-decode.ts",
+        "from": 136,
+        "to": 139
+      },
+      "b": {
+        "file": "src/resource/resource-decode.ts",
+        "from": 32,
+        "to": 35
+      },
+      "fragment_head": ">;\n    if (typeof o.unavailable === \"string\" && o.unavailable) return { unavaila",
+      "lines": 4,
+      "tokens": 93
+    },
+    {
+      "a": {
+        "file": "src/resource/residency.ts",
+        "from": 29,
+        "to": 32
+      },
+      "b": {
+        "file": "src/resource/resource-model.ts",
+        "from": 474,
+        "to": 477
+      },
+      "fragment_head": "} : {}),\n        ...(host ? { memoryHost: host } : {}),\n        ...((() => { con",
+      "lines": 4,
+      "tokens": 86
+    },
+    {
+      "a": {
+        "file": "src/readonly-exec/parser.ts",
+        "from": 339,
+        "to": 346
+      },
+      "b": {
+        "file": "src/readonly-exec/parser.ts",
+        "from": 285,
+        "to": 292
+      },
+      "fragment_head": ";\n                while (!this.is(\")\")) {\n                    if (this.is(\"...\")",
+      "lines": 8,
+      "tokens": 115
+    },
+    {
+      "a": {
+        "file": "src/python/python-worker.ts",
+        "from": 597,
+        "to": 602
+      },
+      "b": {
+        "file": "src/python/python-worker.ts",
+        "from": 589,
+        "to": 594
+      },
+      "fragment_head": "const late = cellDropped();\n            post({ id: msg.id, ok: true, stdout: \"\",",
+      "lines": 6,
+      "tokens": 87
+    },
+    {
+      "a": {
+        "file": "src/python/pkg-mirror-db.ts",
+        "from": 24,
+        "to": 29
+      },
+      "b": {
+        "file": "src/sw/sw-prices.ts",
+        "from": 28,
+        "to": 32
+      },
+      "fragment_head": "const done = <T>(req: IDBRequest<T>): Promise<T> => new Promise((res, rej) => { ",
+      "lines": 6,
+      "tokens": 107
+    },
+    {
+      "a": {
+        "file": "src/python/pkg-mirror-db.ts",
+        "from": 60,
+        "to": 62
+      },
+      "b": {
+        "file": "src/sw/sw-prices.ts",
+        "from": 51,
+        "to": 53
+      },
+      "fragment_head": "(bytes: ArrayBuffer): Promise<string> {\n    return [...new Uint8Array(await cryp",
+      "lines": 3,
+      "tokens": 70
+    },
+    {
+      "a": {
+        "file": "src/pointers/value-store.ts",
+        "from": 194,
+        "to": 201
+      },
+      "b": {
+        "file": "src/sw/sw-prices.ts",
+        "from": 25,
+        "to": 96
+      },
+      "fragment_head": "}\n\n/** Settle an IDBRequest as a promise. */\nconst done = <T>(req: IDBRequest<T>",
+      "lines": 8,
+      "tokens": 186
+    },
+    {
+      "a": {
+        "file": "src/pointers/pointer-macro.ts",
+        "from": 136,
+        "to": 146
+      },
+      "b": {
+        "file": "src/pointers/pointer-macro.ts",
+        "from": 122,
+        "to": 132
+      },
+      "fragment_head": ";\n            for (; j < src.length; j++) {\n                if (src[j] === \"\\\\\")",
+      "lines": 11,
+      "tokens": 187
+    },
+    {
+      "a": {
+        "file": "src/pdf/pdf-wire.ts",
+        "from": 27,
+        "to": 33
+      },
+      "b": {
+        "file": "src/sw/tab-favicons.ts",
+        "from": 15,
+        "to": 21
+      },
+      "fragment_head": "(bytes: Uint8Array): string {\n    let bin = \"\";\n    for (let i = 0; i < bytes.le",
+      "lines": 7,
+      "tokens": 88
+    },
+    {
+      "a": {
+        "file": "src/pdf/pdf-frame.ts",
+        "from": 114,
+        "to": 115
+      },
+      "b": {
+        "file": "src/tools/read-pages-tool.ts",
+        "from": 98,
+        "to": 99
+      },
+      "fragment_head": "const body = lines.filter(Boolean).map((l) => { const e = escapePageText(l); esc",
+      "lines": 2,
+      "tokens": 69
+    },
+    {
+      "a": {
+        "file": "src/pairing/pairing-ui.tsx",
+        "from": 195,
+        "to": 199
+      },
+      "b": {
+        "file": "src/pairing/pairing-ui.tsx",
+        "from": 155,
+        "to": 159
+      },
+      "fragment_head": " mono />\n            {problem ? <p class=\"pair-problem\" role=\"alert\">{problem}</",
+      "lines": 5,
+      "tokens": 115
+    },
+    {
+      "a": {
+        "file": "src/pairing/pairing-ui.tsx",
+        "from": 352,
+        "to": 356
+      },
+      "b": {
+        "file": "src/pairing/pairing-ui.tsx",
+        "from": 338,
+        "to": 342
+      },
+      "fragment_head": ") {\n        return (\n            <section class=\"pair-card\" aria-label=\"Pair a d",
+      "lines": 5,
+      "tokens": 71
+    },
+    {
+      "a": {
+        "file": "src/pairing/pairing-ui.tsx",
+        "from": 358,
+        "to": 361
+      },
+      "b": {
+        "file": "src/pairing/pairing-ui.tsx",
+        "from": 343,
+        "to": 346
+      },
+      "fragment_head": "<GrantEditor found={found} grant={grant} onChange={setGrant} />\n                ",
+      "lines": 4,
+      "tokens": 97
+    },
+    {
+      "a": {
+        "file": "src/native/store-bridge.ts",
+        "from": 24,
+        "to": 27
+      },
+      "b": {
+        "file": "src/native/vault-bridge.ts",
+        "from": 16,
+        "to": 19
+      },
+      "fragment_head": "}>) => void>();\n    let n = 0;\n    const ask = (op: \"get\" | \"set\" | \"delete\", na",
+      "lines": 4,
+      "tokens": 86
+    },
+    {
+      "a": {
+        "file": "src/native/store-bridge.ts",
+        "from": 29,
+        "to": 33
+      },
+      "b": {
+        "file": "src/native/vault-bridge.ts",
+        "from": 21,
+        "to": 25
+      },
+      "fragment_head": ")); }, timeoutMs);\n        pending.set(id, (m) => {\n            clearTimeout(tim",
+      "lines": 5,
+      "tokens": 72
+    },
+    {
+      "a": {
+        "file": "src/native/store-bridge.ts",
+        "from": 38,
+        "to": 49
+      },
+      "b": {
+        "file": "src/native/vault-bridge.ts",
+        "from": 30,
+        "to": 41
+      },
+      "fragment_head": ": {\n            get: (name) => ask(\"get\", name),\n            set: async (name, v",
+      "lines": 12,
+      "tokens": 142
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-python.ts",
+        "from": 75,
+        "to": 77
+      },
+      "b": {
+        "file": "src/sw/worker-tools.ts",
+        "from": 591,
+        "to": 593
+      },
+      "fragment_head": ".map(({ src, answer: l }) => ({\n        name: src, source: l.source,\n        ...",
+      "lines": 3,
+      "tokens": 148
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-python.ts",
+        "from": 142,
+        "to": 147
+      },
+      "b": {
+        "file": "src/sw/worker-tools.ts",
+        "from": 428,
+        "to": 433
+      },
+      "fragment_head": "const raw = !!opts.raw;\n    const delimited = { ...(opts.delimiter !== undefined",
+      "lines": 6,
+      "tokens": 147
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-fs.ts",
+        "from": 230,
+        "to": 240
+      },
+      "b": {
+        "file": "src/ml/ml-fs.ts",
+        "from": 215,
+        "to": 226
+      },
+      "fragment_head": "; }\n    isFile(): boolean { return !this.#dir; }\n    isDirectory(): boolean { re",
+      "lines": 11,
+      "tokens": 131
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 323,
+        "to": 327
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 265,
+        "to": 269
+      },
+      "fragment_head": "const run = endRun(runHash);\n            const { tokenRenders, ...resClean } = r",
+      "lines": 5,
+      "tokens": 110
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 327,
+        "to": 328
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 270,
+        "to": 271
+      },
+      "fragment_head": "{ ...resClean, elements: a.elements, ...(a.media.length ? { answerMedia: a.media",
+      "lines": 2,
+      "tokens": 98
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 328,
+        "to": 329
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 269,
+        "to": 270
+      },
+      "fragment_head": "emitDebug({ kind: \"agent-result\", id: runHash, ts: Date.now(), save: false, sess",
+      "lines": 2,
+      "tokens": 149
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 334,
+        "to": 338
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 276,
+        "to": 280
+      },
+      "fragment_head": "if (signal?.aborted) {\n                emitDebug({ kind: \"agent-result\", id: run",
+      "lines": 5,
+      "tokens": 152
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 341,
+        "to": 346
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 280,
+        "to": 283
+      },
+      "fragment_head": "emitDebug({ kind: \"agent-result\", id: runHash, ts: Date.now(), save: false, sess",
+      "lines": 6,
+      "tokens": 119
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 630,
+        "to": 632
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 280,
+        "to": 282
+      },
+      "fragment_head": "emitDebug({ kind: \"agent-result\", id: runHash, ts: Date.now(), save: false, sess",
+      "lines": 3,
+      "tokens": 112
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-agent-handle.ts",
+        "from": 169,
+        "to": 173
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 265,
+        "to": 269
+      },
+      "fragment_head": ");\n                const { tokenRenders, ...resClean } = res;   // loop-internal",
+      "lines": 5,
+      "tokens": 114
+    },
+    {
+      "a": {
+        "file": "src/ml/ml-agent-handle.ts",
+        "from": 173,
+        "to": 174
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 269,
+        "to": 270
+      },
+      "fragment_head": ", turn: res.steps }, summary: res.summary, steps: res.steps, hitCap: !!res.hitCa",
+      "lines": 2,
+      "tokens": 200
+    },
+    {
+      "a": {
+        "file": "src/dom/locate.ts",
+        "from": 270,
+        "to": 273
+      },
+      "b": {
+        "file": "src/dom/locate.ts",
+        "from": 250,
+        "to": 253
+      },
+      "fragment_head": ", raster: Raster = pageRaster): Promise<string> {\n    return withDecoded(raster,",
+      "lines": 4,
+      "tokens": 89
+    },
+    {
+      "a": {
+        "file": "src/dom/locate.ts",
+        "from": 510,
+        "to": 514
+      },
+      "b": {
+        "file": "src/dom/locate.ts",
+        "from": 491,
+        "to": 495
+      },
+      "fragment_head": ", raster: Raster = pageRaster): Promise<string> {\n    return withDecoded(raster,",
+      "lines": 5,
+      "tokens": 89
+    },
+    {
+      "a": {
+        "file": "src/dom/locate.ts",
+        "from": 662,
+        "to": 665
+      },
+      "b": {
+        "file": "src/dom/locate.ts",
+        "from": 646,
+        "to": 649
+      },
+      "fragment_head": "const rc = cells.map(c => ({ r: Math.floor((c - 1) / cols), c: (c - 1) % cols })",
+      "lines": 4,
+      "tokens": 161
+    },
+    {
+      "a": {
+        "file": "src/dom/locate.ts",
+        "from": 678,
+        "to": 682
+      },
+      "b": {
+        "file": "src/dom/locate.ts",
+        "from": 645,
+        "to": 665
+      },
+      "fragment_head": ";\n    const rc = cells.map(c => ({ r: Math.floor((c - 1) / cols), c: (c - 1) % c",
+      "lines": 5,
+      "tokens": 166
+    },
+    {
+      "a": {
+        "file": "src/dom/locate.ts",
+        "from": 720,
+        "to": 730
+      },
+      "b": {
+        "file": "src/dom/locate.ts",
+        "from": 124,
+        "to": 135
+      },
+      "fragment_head": ";\n            if (!el || seen.has(el) || styleHidden(el)) continue;\n            ",
+      "lines": 11,
+      "tokens": 121
+    },
+    {
+      "a": {
+        "file": "src/contract/contract-messages.ts",
+        "from": 452,
+        "to": 455
+      },
+      "b": {
+        "file": "src/tools/tool-exec.ts",
+        "from": 144,
+        "to": 145
+      },
+      "fragment_head": "cdpType?: { text: string; submit?: boolean; append?: boolean; x?: number; y?: nu",
+      "lines": 4,
+      "tokens": 78
+    },
+    {
+      "a": {
+        "file": "src/contract/contract-messages.ts",
+        "from": 519,
+        "to": 526
+      },
+      "b": {
+        "file": "src/ml/ml-chat.ts",
+        "from": 90,
+        "to": 97
+      },
+      "fragment_head": "extend?: ExtendProfile | null;\n    numCtx?: number | null;\n    numGpu?: number |",
+      "lines": 8,
+      "tokens": 86
+    },
+    {
+      "a": {
+        "file": "src/contract/contract-chat.ts",
+        "from": 265,
+        "to": 275
+      },
+      "b": {
+        "file": "src/contract/contract-messages.ts",
+        "from": 476,
+        "to": 487
+      },
+      "fragment_head": ";\n    model: string | null;\n    extend: ExtendProfile | null;\n    numCtx: number",
+      "lines": 11,
+      "tokens": 100
+    },
+    {
+      "a": {
+        "file": "src/contract/contract-agent.ts",
+        "from": 69,
+        "to": 70
+      },
+      "b": {
+        "file": "src/tools/tool-exec.ts",
+        "from": 144,
+        "to": 145
+      },
+      "fragment_head": "cdpType?: { text: string; submit?: boolean; append?: boolean; x?: number; y?: nu",
+      "lines": 2,
+      "tokens": 78
+    },
+    {
+      "a": {
+        "file": "src/chat/task-list.tsx",
+        "from": 264,
+        "to": 272
+      },
+      "b": {
+        "file": "src/chat/task-list.tsx",
+        "from": 156,
+        "to": 164
+      },
+      "fragment_head": "<div class=\"chat-dialog-actions\">\n                <button ref={cancel} class=\"bt",
+      "lines": 9,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/chat/start-page.tsx",
+        "from": 274,
+        "to": 284
+      },
+      "b": {
+        "file": "src/sidebar/transcript/composer.tsx",
+        "from": 363,
+        "to": 365
+      },
+      "fragment_head": "} />}\n            <div class=\"chat-start-col\">\n                {/* NARROW: the c",
+      "lines": 11,
+      "tokens": 141
+    },
+    {
+      "a": {
+        "file": "src/chat/start-page.tsx",
+        "from": 284,
+        "to": 286
+      },
+      "b": {
+        "file": "src/sidebar/card/card-composer.tsx",
+        "from": 226,
+        "to": 243
+      },
+      "fragment_head": "} scans={att.docs.map((_, i) => scan.file(i))} />\n                    <TurnChips",
+      "lines": 3,
+      "tokens": 103
+    },
+    {
+      "a": {
+        "file": "src/chat/session-summary.tsx",
+        "from": 128,
+        "to": 129
+      },
+      "b": {
+        "file": "src/chat/session-summary.tsx",
+        "from": 90,
+        "to": 91
+      },
+      "fragment_head": ".map((l) => <div class=\"sum-line\" key={l.key} data-field={l.key}><dt>{l.label}</",
+      "lines": 2,
+      "tokens": 66
+    },
+    {
+      "a": {
+        "file": "src/chat/session-resources.tsx",
+        "from": 305,
+        "to": 306
+      },
+      "b": {
+        "file": "src/chat/session-summary.tsx",
+        "from": 90,
+        "to": 91
+      },
+      "fragment_head": "\">{lines.map((l) => <div class=\"sum-line\" key={l.key} data-field={l.key}><dt>{l.",
+      "lines": 2,
+      "tokens": 70
+    },
+    {
+      "a": {
+        "file": "src/chat/new-session.tsx",
+        "from": 320,
+        "to": 325
+      },
+      "b": {
+        "file": "src/chat/start-page.tsx",
+        "from": 301,
+        "to": 306
+      },
+      "fragment_head": "{askingPage && blocked.kind !== \"ok\" ? (\n                    <BlankStartDialog s",
+      "lines": 6,
+      "tokens": 161
+    },
+    {
+      "a": {
+        "file": "src/chat/native-embed.tsx",
+        "from": 392,
+        "to": 396
+      },
+      "b": {
+        "file": "src/chat/native-embed.tsx",
+        "from": 371,
+        "to": 375
+      },
+      "fragment_head": "});\n                post({ type: \"sent\", id: m.id, ok: r.ok, ...(r.ok ? {} : { e",
+      "lines": 5,
+      "tokens": 78
+    },
+    {
+      "a": {
+        "file": "src/chat/native-embed-demo.tsx",
+        "from": 46,
+        "to": 49
+      },
+      "b": {
+        "file": "src/chat/web.tsx",
+        "from": 58,
+        "to": 61
+      },
+      "fragment_head": ", role: \"client\", hubUrl: \"wss://hub.example\", fingerprint: \"5ab0e19c44d2\", root",
+      "lines": 4,
+      "tokens": 83
+    },
+    {
+      "a": {
+        "file": "src/chat/model-picker.tsx",
+        "from": 23,
+        "to": 24
+      },
+      "b": {
+        "file": "src/chat/model-picker.tsx",
+        "from": 19,
+        "to": 20
+      },
+      "fragment_head": "= () => (\n    <svg viewBox=\"0 0 24 24\" width=\"13\" height=\"13\" fill=\"none\" stroke",
+      "lines": 2,
+      "tokens": 68
+    },
+    {
+      "a": {
+        "file": "src/chat/model-picker.tsx",
+        "from": 107,
+        "to": 109
+      },
+      "b": {
+        "file": "src/chat/tab-picker.tsx",
+        "from": 156,
+        "to": 158
+      },
+      "fragment_head": "<svg class=\"tp-caret\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" str",
+      "lines": 3,
+      "tokens": 71
+    },
+    {
+      "a": {
+        "file": "src/chat/model-picker.tsx",
+        "from": 178,
+        "to": 183
+      },
+      "b": {
+        "file": "src/chat/model-picker.tsx",
+        "from": 106,
+        "to": 111
+      },
+      "fragment_head": "}</span>\n                <svg class=\"tp-caret\" viewBox=\"0 0 24 24\" width=\"14\" he",
+      "lines": 6,
+      "tokens": 117
+    },
+    {
+      "a": {
+        "file": "src/chat/menu.tsx",
+        "from": 191,
+        "to": 196
+      },
+      "b": {
+        "file": "src/chat/menu.tsx",
+        "from": 164,
+        "to": 169
+      },
+      "fragment_head": "<span class=\"chat-menu-ico\" aria-hidden=\"true\">{icon}</span>\n            <span c",
+      "lines": 6,
+      "tokens": 96
+    },
+    {
+      "a": {
+        "file": "src/chat/kind-picker.tsx",
+        "from": 25,
+        "to": 29
+      },
+      "b": {
+        "file": "src/chat/model-picker.tsx",
+        "from": 106,
+        "to": 110
+      },
+      "fragment_head": "label}</span>\n                <svg class=\"tp-caret\" viewBox=\"0 0 24 24\" width=\"1",
+      "lines": 5,
+      "tokens": 113
+    },
+    {
+      "a": {
+        "file": "src/chat/hub-host.ts",
+        "from": 321,
+        "to": 331
+      },
+      "b": {
+        "file": "src/chat/local-host.ts",
+        "from": 172,
+        "to": 182
+      },
+      "fragment_head": ");\n    }\n\n    status(listener: (status: HostStatus) => void): Unsubscribe {\n    ",
+      "lines": 11,
+      "tokens": 114
+    },
+    {
+      "a": {
+        "file": "src/chat/hub-host.ts",
+        "from": 334,
+        "to": 339
+      },
+      "b": {
+        "file": "src/chat/local-host.ts",
+        "from": 190,
+        "to": 195
+      },
+      "fragment_head": "); });\n        return () => { live = false; this.runtimeListeners.delete(listene",
+      "lines": 6,
+      "tokens": 82
+    },
+    {
+      "a": {
+        "file": "src/chat/files-menu.tsx",
+        "from": 82,
+        "to": 86
+      },
+      "b": {
+        "file": "src/chat/row-menu.tsx",
+        "from": 118,
+        "to": 122
+      },
+      "fragment_head": "const onDown = (e: Event) => { const t = e.target as Node; if (!menu.current?.co",
+      "lines": 5,
+      "tokens": 145
+    },
+    {
+      "a": {
+        "file": "src/chat/fake-host.ts",
+        "from": 612,
+        "to": 615
+      },
+      "b": {
+        "file": "src/chat/fake-host.ts",
+        "from": 590,
+        "to": 593
+      },
+      "fragment_head": ", fakeRead(att.files));\n                const hash = newHash();\n                ",
+      "lines": 4,
+      "tokens": 76
+    },
+    {
+      "a": {
+        "file": "src/chat/fake-host.ts",
+        "from": 662,
+        "to": 666
+      },
+      "b": {
+        "file": "src/chat/fake-host.ts",
+        "from": 594,
+        "to": 598
+      },
+      "fragment_head": "} };\n                this.emit(key, {\n                    ...t, kind: \"chat\", st",
+      "lines": 5,
+      "tokens": 147
+    },
+    {
+      "a": {
+        "file": "src/chat/fake-host.ts",
+        "from": 745,
+        "to": 750
+      },
+      "b": {
+        "file": "src/chat/fake-host.ts",
+        "from": 726,
+        "to": 731
+      },
+      "fragment_head": ",\n                    ...(h.summary.page?.url ? { fromUrl: h.summary.page.url } ",
+      "lines": 6,
+      "tokens": 108
+    },
+    {
+      "a": {
+        "file": "src/chat/dock.tsx",
+        "from": 341,
+        "to": 342
+      },
+      "b": {
+        "file": "src/sidebar/session-menu.tsx",
+        "from": 65,
+        "to": 66
+      },
+      "fragment_head": "const onDown = (e: Event) => { if (!wrap.current?.contains(e.target as Node)) se",
+      "lines": 2,
+      "tokens": 77
+    },
+    {
+      "a": {
+        "file": "src/chat/dock.tsx",
+        "from": 342,
+        "to": 347
+      },
+      "b": {
+        "file": "src/sidebar/session-menu.tsx",
+        "from": 66,
+        "to": 184
+      },
+      "fragment_head": "};\n        document.addEventListener(\"pointerdown\", onDown);\n        document.ad",
+      "lines": 6,
+      "tokens": 80
+    },
+    {
+      "a": {
+        "file": "src/chat/device-picker.tsx",
+        "from": 37,
+        "to": 41
+      },
+      "b": {
+        "file": "src/chat/model-picker.tsx",
+        "from": 106,
+        "to": 110
+      },
+      "fragment_head": "}</span>\n                <svg class=\"tp-caret\" viewBox=\"0 0 24 24\" width=\"14\" he",
+      "lines": 5,
+      "tokens": 112
+    },
+    {
+      "a": {
+        "file": "src/chat/demo-world.ts",
+        "from": 96,
+        "to": 99
+      },
+      "b": {
+        "file": "src/chat/long-session.ts",
+        "from": 34,
+        "to": 37
+      },
+      "fragment_head": "}], images: null, toolIds: null, schema: false, think: null, maxTokens: null },\n",
+      "lines": 4,
+      "tokens": 96
+    },
+    {
+      "a": {
+        "file": "src/chat/demo-world.ts",
+        "from": 152,
+        "to": 157
+      },
+      "b": {
+        "file": "src/chat/demo-world.ts",
+        "from": 137,
+        "to": 142
+      },
+      "fragment_head": ",\n            arguments: { js: COUNT_JS }, result: \"3\",\n            renderIn: { ",
+      "lines": 6,
+      "tokens": 84
+    },
+    {
+      "a": {
+        "file": "src/chat/demo-world.ts",
+        "from": 185,
+        "to": 191
+      },
+      "b": {
+        "file": "src/chat/demo-world.ts",
+        "from": 137,
+        "to": 142
+      },
+      "fragment_head": ",\n            arguments: { js: COUNT_JS }, result: \"3\",\n            renderIn: { ",
+      "lines": 7,
+      "tokens": 85
+    },
+    {
+      "a": {
+        "file": "src/chat/demo-world.ts",
+        "from": 193,
+        "to": 197
+      },
+      "b": {
+        "file": "src/chat/demo-world.ts",
+        "from": 133,
+        "to": 137
+      },
+      "fragment_head": "},\n            renderOut: { type: \"python-out\", df: { columns: [\"airline\", \"pric",
+      "lines": 5,
+      "tokens": 75
+    },
+    {
+      "a": {
+        "file": "src/chat/demo-world.ts",
+        "from": 269,
+        "to": 274
+      },
+      "b": {
+        "file": "src/chat/demo-world.ts",
+        "from": 256,
+        "to": 261
+      },
+      "fragment_head": ") * 24 * 60 * min;\n        const events: MlDebugEvent[] = [\n            { ...cha",
+      "lines": 6,
+      "tokens": 203
+    },
+    {
+      "a": {
+        "file": "src/chat/composite-host.ts",
+        "from": 76,
+        "to": 83
+      },
+      "b": {
+        "file": "src/chat/hub-host.ts",
+        "from": 327,
+        "to": 334
+      },
+      "fragment_head": "); });\n        return () => { live = false; this.statusListeners.delete(listener",
+      "lines": 8,
+      "tokens": 107
+    },
+    {
+      "a": {
+        "file": "src/chat/composite-host.ts",
+        "from": 83,
+        "to": 88
+      },
+      "b": {
+        "file": "src/chat/hub-host.ts",
+        "from": 334,
+        "to": 195
+      },
+      "fragment_head": "()); });\n        return () => { live = false; this.runtimeListeners.delete(liste",
+      "lines": 6,
+      "tokens": 84
+    },
+    {
+      "a": {
+        "file": "src/chat/client.tsx",
+        "from": 102,
+        "to": 108
+      },
+      "b": {
+        "file": "src/chat/native-embed.tsx",
+        "from": 254,
+        "to": 260
+      },
+      "fragment_head": ".load();\n            return typeof m?.notAfterMs === \"number\"\n                ? ",
+      "lines": 7,
+      "tokens": 105
+    },
+    {
+      "a": {
+        "file": "src/chat/chat-app.tsx",
+        "from": 578,
+        "to": 589
+      },
+      "b": {
+        "file": "src/chat/chat-app.tsx",
+        "from": 561,
+        "to": 585
+      },
+      "fragment_head": "}>Bring it here</button> : null}\n                        </span>\n               ",
+      "lines": 12,
+      "tokens": 297
+    },
+    {
+      "a": {
+        "file": "src/backup/backup-format.ts",
+        "from": 137,
+        "to": 143
+      },
+      "b": {
+        "file": "src/sw/sw-shell-call.ts",
+        "from": 663,
+        "to": 32
+      },
+      "fragment_head": "(b: Uint8Array): string {\n    let s = \"\";\n    for (let i = 0; i < b.length; i +=",
+      "lines": 7,
+      "tokens": 88
+    },
+    {
+      "a": {
+        "file": "src/backup/backup-format.ts",
+        "from": 152,
+        "to": 153
+      },
+      "b": {
+        "file": "src/hub/revocation.ts",
+        "from": 30,
+        "to": 31
+      },
+      "fragment_head": "(x) => x.toString(16).padStart(2, \"0\")).join(\"\");\nconst sha256 = async (b: Uint8",
+      "lines": 2,
+      "tokens": 66
+    },
+    {
+      "a": {
+        "file": "src/archive/db.ts",
+        "from": 288,
+        "to": 294
+      },
+      "b": {
+        "file": "src/archive/db.ts",
+        "from": 231,
+        "to": 237
+      },
+      "fragment_head": ");\n        try {\n            p.bodies.forEach((body, i) => {\n                con",
+      "lines": 7,
+      "tokens": 118
+    },
+    {
+      "a": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 130,
+        "to": 131
+      },
+      "b": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 126,
+        "to": 127
+      },
+      "fragment_head": "(runId: string, name: string, args: Record<string, unknown>, opts: { renderOnly?",
+      "lines": 2,
+      "tokens": 202
+    },
+    {
+      "a": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 213,
+        "to": 218
+      },
+      "b": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 201,
+        "to": 206
+      },
+      "fragment_head": ") {\n        const ctx = toolContext(run.byName, run.model ?? null, null, run.dri",
+      "lines": 6,
+      "tokens": 130
+    },
+    {
+      "a": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 232,
+        "to": 236
+      },
+      "b": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 201,
+        "to": 205
+      },
+      "fragment_head": ") {\n        const ctx = toolContext(run.byName, run.model ?? null, null, run.dri",
+      "lines": 5,
+      "tokens": 114
+    },
+    {
+      "a": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 291,
+        "to": 292
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 510,
+        "to": 511
+      },
+      "fragment_head": "const { result, elements, render } = formatReadonlyExec(ro.value, ro.logs, undef",
+      "lines": 2,
+      "tokens": 78
+    },
+    {
+      "a": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 301,
+        "to": 302
+      },
+      "b": {
+        "file": "src/ml/ml-agent-run.ts",
+        "from": 527,
+        "to": 528
+      },
+      "fragment_head": ", { result: msg }, args);\n            return { result: msg, renderIn, renderOut:",
+      "lines": 2,
+      "tokens": 83
+    },
+    {
+      "a": {
+        "file": "src/agent/cell-facts.ts",
+        "from": 216,
+        "to": 218
+      },
+      "b": {
+        "file": "src/agent/cell-facts.ts",
+        "from": 205,
+        "to": 207
+      },
+      "fragment_head": "as unknown[]) {\n            const o = x as Record<string, unknown> | null;\n     ",
+      "lines": 3,
+      "tokens": 80
+    },
+    {
+      "a": {
+        "file": "src/agent/approval.ts",
+        "from": 168,
+        "to": 174
+      },
+      "b": {
+        "file": "src/tools/tools.ts",
+        "from": 699,
+        "to": 706
+      },
+      "fragment_head": "result && (\n        (typeof NodeList !== \"undefined\" && result instanceof NodeLi",
+      "lines": 7,
+      "tokens": 114
+    },
+    {
+      "a": {
+        "file": "src/agent/approval.ts",
+        "from": 175,
+        "to": 181
+      },
+      "b": {
+        "file": "src/tools/tools.ts",
+        "from": 706,
+        "to": 715
+      },
+      "fragment_head": ") };\n    }\n    let full: string;\n    if (result === undefined) full = \"(undefine",
+      "lines": 7,
+      "tokens": 102
+    },
+    {
+      "a": {
+        "file": "src/secret-registry.ts",
+        "from": 452,
+        "to": 455
+      },
+      "b": {
+        "file": "src/backup/backup-format.ts",
+        "from": 128,
+        "to": 134
+      },
+      "fragment_head": "const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));\n    let at ",
+      "lines": 4,
+      "tokens": 87
+    },
+    {
+      "a": {
+        "file": "src/secret-fake.ts",
+        "from": 138,
+        "to": 142
+      },
+      "b": {
+        "file": "src/secret-mask.ts",
+        "from": 74,
+        "to": 78
+      },
+      "fragment_head": ";\n        const needle = byteString(utf8.encode(f.find));\n        const hay = f.",
+      "lines": 5,
+      "tokens": 120
+    },
+    {
+      "a": {
+        "file": "src/raster.ts",
+        "from": 58,
+        "to": 64
+      },
+      "b": {
+        "file": "src/sw/tab-favicons.ts",
+        "from": 15,
+        "to": 21
+      },
+      "fragment_head": "(bytes: Uint8Array): string {\n    let bin = \"\";\n    for (let i = 0; i < bytes.le",
+      "lines": 7,
+      "tokens": 88
+    },
+    {
+      "a": {
+        "file": "src/popup.ts",
+        "from": 409,
+        "to": 411
+      },
+      "b": {
+        "file": "src/popup.ts",
+        "from": 263,
+        "to": 265
+      },
+      "fragment_head": "{\n    try { await chrome.tabs.create({ url: extensionsDetailsUrl() }); window.cl",
+      "lines": 3,
+      "tokens": 66
+    },
+    {
+      "a": {
+        "file": "src/injected.ts",
+        "from": 250,
+        "to": 252
+      },
+      "b": {
+        "file": "src/isolated-kit.ts",
+        "from": 61,
+        "to": 63
+      },
+      "fragment_head": "a11y: (el: Element): { role: string; name: string; state: string; selector: stri",
+      "lines": 3,
+      "tokens": 84
+    },
+    {
+      "a": {
+        "file": "src/content.ts",
+        "from": 206,
+        "to": 207
+      },
+      "b": {
+        "file": "src/agent/run-delegation.ts",
+        "from": 385,
+        "to": 386
+      },
+      "fragment_head": "; renderOnly?: boolean; readonlyTry?: boolean; precheck?: boolean; verifyAt?: { ",
+      "lines": 2,
+      "tokens": 99
+    },
+    {
+      "a": {
+        "file": "src/chat-ext.tsx",
+        "from": 209,
+        "to": 212
+      },
+      "b": {
+        "file": "src/sidebar/app.tsx",
+        "from": 581,
+        "to": 584
+      },
+      "fragment_head": "if (area !== \"sync\") return;\n    const patch: Record<string, unknown> = {};\n    ",
+      "lines": 4,
+      "tokens": 81
+    },
+    {
+      "a": {
+        "file": "src/chat-console.ts",
+        "from": 40,
+        "to": 44
+      },
+      "b": {
+        "file": "src/content.ts",
+        "from": 84,
+        "to": 88
+      },
+      "fragment_head": "{\n        const port = chrome.runtime.connect({ name: \"LLM_STREAM\" });\n        s",
+      "lines": 5,
+      "tokens": 78
+    },
+    {
+      "a": {
+        "file": "src/chat-console.ts",
+        "from": 53,
+        "to": 58
+      },
+      "b": {
+        "file": "src/content.ts",
+        "from": 307,
+        "to": 312
+      },
+      "fragment_head": "const port = streamPorts.get(requestId);\n        if (port) { streamPorts.delete(",
+      "lines": 6,
+      "tokens": 78
+    },
+    {
+      "a": {
+        "file": "src/bridge.ts",
+        "from": 117,
+        "to": 126
+      },
+      "b": {
+        "file": "src/bridge.ts",
+        "from": 80,
+        "to": 90
+      },
+      "fragment_head": "function onAbort() {\n            cleanup();\n            toIsolated({ type: \"ABOR",
+      "lines": 10,
+      "tokens": 112
+    },
+    {
+      "a": {
+        "file": "src/bridge.ts",
+        "from": 142,
+        "to": 147
+      },
+      "b": {
+        "file": "src/bridge.ts",
+        "from": 102,
+        "to": 105
+      },
+      "fragment_head": ",\n    signal?: AbortSignal | null\n): Promise<{ content: string; sources: unknown",
+      "lines": 6,
+      "tokens": 113
+    },
+    {
+      "a": {
+        "file": "src/bridge.ts",
+        "from": 147,
+        "to": 155
+      },
+      "b": {
+        "file": "src/bridge.ts",
+        "from": 104,
+        "to": 111
+      },
+      "fragment_head": ";\n        const cleanup = () => {\n            offIsolated(handle);\n            i",
+      "lines": 9,
+      "tokens": 82
+    },
+    {
+      "a": {
+        "file": "src/bridge.ts",
+        "from": 171,
+        "to": 182
+      },
+      "b": {
+        "file": "src/bridge.ts",
+        "from": 80,
+        "to": 127
+      },
+      "fragment_head": "function onAbort() {\n            cleanup();\n            toIsolated({ type: \"ABOR",
+      "lines": 12,
+      "tokens": 125
+    }
+  ],
+  "source": {
+    "cmd": "npx jscpd@4 src --min-tokens 50 --min-lines 1 --format typescript,tsx,javascript,jsx --reporters json"
+  }
+}

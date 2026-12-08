@@ -26,6 +26,7 @@
 import { Certificate } from "../proto/wmlhub/v1/identity.gen";
 import { AgreementKey, Bytes, generateAgreementKey, importAgreementKey } from "./hpke";
 import { Identity, generateIdentity, identityFromSeed } from "./keys";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /**
  * Where a platform keeps secrets outside the page's storage: the iOS Keychain, or Android's Keystore-backed storage,
@@ -94,7 +95,7 @@ const rootSeeds = new WeakMap<CryptoKey, Bytes>();
 
 /** A vault record as a string: JSON, with every byte string as `{"$b": base64}`. */
 function encode(value: unknown): string {
-    return JSON.stringify(value, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: btoa(String.fromCharCode(...v)) } : v));
+    return JSON.stringify(value, (_k, v: unknown) => (v instanceof Uint8Array ? { $b: bytesToB64(v) } : v));
 }
 
 /** A vault record back from its string, or null for none (or one this code cannot read). */
