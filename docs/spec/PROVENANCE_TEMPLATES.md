@@ -386,7 +386,7 @@ construct, the error says so in a few words, and the last column says what it th
 | `dangerouslySetInnerHTML` | | a view draws text only | no |
 | HTML elements outside the admitted list | `<script>`, `<svg>`, `<form>`, `<mark>`, `<title>` | names the reason class ([HTML elements](#html-elements)) and, where there is one, the admitted element to use | no |
 | HTML attributes outside an element's list | `<td dir="rtl">`, `<p hidden>`, `<img alt={data.x}>` | names the attribute; a slot stands only where text is drawn | no |
-| A `Link` inside `Text` or `Li` | `<Text>See <Link href={data.u}>here</Link></Text>` | put the `Link` beside the `Text` in a `Row` or `Stack` | counted by the bench (`link-in-text`); the count decides whether a later slice admits an inline link (the coordinator's ruling C, 2026-12-05) |
+| A `Link` inside a `Link`; `Text` or another element inside `Text`, `Li` or `Link` | `<Link href={data.u}>See <Link href={data.v}>x</Link></Link>`, `<Text>a <Text>b</Text></Text>` | a link holds text and slots only; put the element beside the text in a `Row` or `Stack` | no (`link-in-link`, `element-in-text`). A `Link` inside `Text` or `Li` is admitted (Shane, 2026-12-08), replacing ruling C's count |
 
 Model-facing error lines are short and unpadded, for example:
 
@@ -405,7 +405,10 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
   refused naming its slice; an HTML element of slice 2a is refused, naming the slice-1 component that draws the same
   where there is one (`<a>`: write `<Link>`); an element excluded by rows a to d is refused with its row's reason in
   every slice.
-- `Text`, `Li` and `Link` hold text and slots only, as the declaration file's `children?: Cells` says (ruling C).
+- `Text` and `Li` hold text, slots and inline `Link`s, mixed, in any position; `Link` holds text and slots only (Shane,
+  2026-12-08, replacing ruling C). An inline link is held to everything a `Link` beside the text is (its `href`, its
+  attributes, its children), and draws the same marks. JSX's whitespace rules apply around it: `at <Link .../> now`
+  keeps both spaces on one line; across lines they are dropped, and `{" "}` writes one.
   `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack` and
   `List`; in `Row` it comes with slice 3.
 - A `.map` whose callee has an optional link anywhere (`data.items?.map(...)`, `data?.items.map(...)`,

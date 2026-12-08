@@ -242,8 +242,12 @@ class Checker {
                 if (rule === "none") { this.err(c, `<${tag}> takes no children`, "image-children"); this.element(c, scope, depth + 1, null); continue; }
                 if (rule === "cells") {
                     const inner: string = c.name.text;
-                    if (inner === "Link") this.err(c, `a Link inside <${tag}> is not in the view language; put the <Link> beside the <${tag}> in a <Row> or <Stack>`, "link-in-text");
-                    else this.err(c, `<${tag}> holds text and slots only; put <${inner}> beside it in a <Row> or <Stack>`, "element-in-text");
+                    // an inline link stands in Text and Li, among the text and slots (Shane, 2026-12-08); never in a Link
+                    if (inner === "Link" && c.name.kind === "ident" && tag !== "Link") { out.push(this.element(c, scope, depth + 1, null)); continue; }
+                    if (inner === "Link" && tag === "Link") this.err(c, "a <Link> inside a <Link> is not in the view language; a link holds text and slots only", "link-in-link");
+                    else this.err(c, tag === "Link"
+                        ? `<Link> holds text and slots only; put <${inner}> beside it in a <Row> or <Stack>`
+                        : `<${tag}> holds text, slots and <Link> only; put <${inner}> beside it in a <Row> or <Stack>`, "element-in-text");
                     this.element(c, scope, depth + 1, null);
                     continue;
                 }

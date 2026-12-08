@@ -53,17 +53,20 @@ function topChain(r, v) {
     return pick(r, ["data.title", "data.region", `data["unit price"]`, "data.constructor", "data.meta.a", "data.meta.b.c", "data.meta?.b.c",
         ...("discount" in v ? ["data.discount?.amount"] : ["data.discount?.amount", "data.discount?.amount"])]);
 }
-/** The cells of a text-bearing component: JSX text, slots and `{" "}`. */
-function cells(r, chain) {
+/** The cells of a text-bearing component: JSX text, slots and `{" "}`, and in Text and Li an inline Link. */
+function cells(r, chain, inline = true) {
     const n = 1 + Math.floor(r() * 4), out = [];
-    for (let i = 0; i < n; i++) out.push(r() < 0.5 ? pick(r, WORDS) : `{${chain()}}`);
+    for (let i = 0; i < n; i++) {
+        const k = r();
+        out.push(inline && k < 0.15 ? `<Link href={data.link}>${cells(r, chain, false)}</Link>` : k < 0.55 ? pick(r, WORDS) : `{${chain()}}`);
+    }
     return out.join(r() < 0.3 ? "\n    " : "");
 }
 function block(r, v, depth) {
     const k = r();
     const chain = () => topChain(r, v);
     if (k < 0.3 || depth > 2) return `<Text>${cells(r, chain)}</Text>`;
-    if (k < 0.4) return `<Link href={data.link}>${cells(r, chain)}</Link>`;
+    if (k < 0.4) return `<Link href={data.link}>${cells(r, chain, false)}</Link>`;
     if (k < 0.45) return `<Link href="https://lit.example/a">${pick(r, WORDS)}</Link>`;
     if (k < 0.5) return `<Image src={data.photo} alt="${pick(r, ["a photo", "x &amp; y", "café"])}" />`;
     if (k < 0.65) return `<List>{data.items.map(item => <Li>${cells(r, () => pick(r, ["item.name", "item.price", "data.region"]))}</Li>)}</List>`;
@@ -124,7 +127,7 @@ function oursForm(d, seen) {
     const kids = [];
     for (const c of d.children) {
         let text = null;
-        if ("name" in c) { kids.push(oursForm(c, seen)); continue; }
+        if ("name" in c) { if (c.name === "Link" && (d.name === "Text" || d.name === "Li")) seen.inline++; kids.push(oursForm(c, seen)); continue; }
         if (c.cls === "absent") { seen.absent++; text = ""; }
         else if (c.cls === "verbatim" && (c.scalar === "null" || c.scalar === "boolean")) { seen.jsonText++; text = ""; }
         else text = c.text;
@@ -140,7 +143,7 @@ function oursForm(d, seen) {
 test("the reference render draws what tsc's emit draws, over a seeded corpus, but for the spec's two departures", async () => {
     const list = corpus();
     const theirs = await tsxDraws(list);
-    const seen = { absent: 0, jsonText: 0, compared: 0, items: 0 };
+    const seen = { absent: 0, jsonText: 0, compared: 0, items: 0, inline: 0 };
     list.forEach((c, i) => {
         const l1 = checkTemplate(c.src);
         assert.deepEqual(l1.errors, [], `case ${i}: the generator writes admitted templates\n${c.src}`);
@@ -151,9 +154,9 @@ test("the reference render draws what tsc's emit draws, over a seeded corpus, bu
         seen.compared++;
         seen.items += c.value.items.length;
     });
-    // not vacuous: the corpus reaches iterations, ABSENT and the JSON text of null and booleans
+    // not vacuous: the corpus reaches iterations, ABSENT, the JSON text of null and booleans, and inline links
     assert.equal(seen.compared, CASES);
-    assert.ok(seen.absent > 20 && seen.jsonText > 20 && seen.items > 200, JSON.stringify(seen));
+    assert.ok(seen.absent > 20 && seen.jsonText > 20 && seen.items > 200 && seen.inline > 50, JSON.stringify(seen));
 });
 
 test("the two departures, stated once each: null and booleans draw their JSON text; ABSENT draws the marker", () => {
@@ -163,6 +166,17 @@ test("the two departures, stated once each: null and booleans draw their JSON te
         [["verbatim", "null"], ["verbatim", "false"], ["absent", null], ["verbatim", "19.5"]]);
     assert.deepEqual(JSON.parse(JSON.stringify(one('({ data }) => <Link href={data.u}>go</Link>', { u: "https://a.example" }).attrs)),
         { href: { cls: "verbatim", text: "https://a.example", chain: "data.u" } });
+});
+
+test("an inline link keeps the JSX whitespace around it: on one line the spaces are drawn, across lines they are not", () => {
+    const one = (src) => { const l1 = checkTemplate(src); assert.deepEqual(l1.errors, [], src); return renderView(l1.tree, { u: "https://a.example/", n: 3 }); };
+    const flat = (d) => d.children.map(c => "name" in c ? `<${c.name} ${c.attrs.href.text}>${flat(c)}</${c.name}>` : c.text).join("|");
+    assert.equal(flat(one("({ data }) => <Text>at <Link href={data.u}>{data.n}</Link> now</Text>")), "at |<Link https://a.example/>3</Link>| now");
+    assert.equal(flat(one("({ data }) => <Text>\n  at\n  <Link href={data.u}>here</Link>\n  now\n</Text>")), "at|<Link https://a.example/>here</Link>|now");
+    assert.equal(flat(one('({ data }) => <Text>at{" "}<Link href={data.u}>here</Link></Text>')), "at |<Link https://a.example/>here</Link>");
+    // the inline link's href is the same mark as a top-level Link's: VERBATIM, with its chain
+    const d = one("({ data }) => <Text>at <Link href={data.u}>here</Link></Text>");
+    assert.deepEqual(JSON.parse(JSON.stringify(d.children[1].attrs)), { href: { cls: "verbatim", text: "https://a.example/", chain: "data.u" } });
 });
 
 test("the render refuses to draw past a failed level 2, never drawing a partial view", () => {

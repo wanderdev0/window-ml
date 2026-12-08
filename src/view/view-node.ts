@@ -135,7 +135,7 @@ export interface ViewError {
     endLine: number;
     endCol: number;
     text: string;
-    /** The refused construct as a short key (`toFixed`, `ternary`, `link-in-text`), for the bench's refusal counts. */
+    /** The refused construct as a short key (`toFixed`, `ternary`, `link-in-link`), for the bench's refusal counts. */
     construct?: string;
 }
 

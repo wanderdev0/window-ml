@@ -532,8 +532,9 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
         Stack: [...blocks, "mapText"],
         Row: [...blocks],
         List: ["Li", "map"],
-        Text: ["text", "slot", "string"],
-        Li: ["text", "slot", "string"],
+        // an inline Link (Shane, 2026-12-08)
+        Text: ["text", "slot", "string", "Link"],
+        Li: ["text", "slot", "string", "Link"],
         Link: ["text", "slot", "string"],
         Image: [],
     };
@@ -550,12 +551,28 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
     }
 });
 
-test("a Link inside Text or Li is refused with advice naming what to write (ruling C), counted as link-in-text", () => {
-    for (const p of ["Text", "Li", "Link"]) {
-        const inner = `<${p}${p === "Link" ? ' href="https://a.example/"' : ""}>See <Link href={data.u}>here</Link></${p}>`;
-        const r = refused(p === "Li" ? `({ data }) => <List>${inner}</List>` : `({ data }) => <Stack>${inner}</Stack>`, "link-in-text", p);
-        assert.match(r.errors.find(e => e.construct === "link-in-text").text, /beside the <\w+> in a <Row> or <Stack>/);
+test("an inline Link stands in Text and Li, among text and slots, in any position (Shane, 2026-12-08); never in a Link", () => {
+    for (const p of ["Text", "Li"]) {
+        const wrap = (inner) => p === "Li" ? `({ data }) => <List><Li>${inner}</Li></List>` : `({ data }) => <Stack><Text>${inner}</Text></Stack>`;
+        for (const inner of ['See <Link href={data.u}>here</Link>', '<Link href={data.u}>here</Link> now', 'at <Link href="https://a.example/">{data.n}</Link> now {data.m}',
+            '<Link href={data.u}>a</Link><Link href={data.v}>b</Link>', "{data.a}<Link href={data.u}>{data.b}</Link>{data.c}"])
+            accepted(wrap(inner), `${p}: ${inner}`);
+        // the link inside is held to everything a top-level Link is held to
+        refused(wrap("See <Link>here</Link>"), "missing:href", p);
+        refused(wrap('See <Link href="javascript:alert(1)">here</Link>'), "href-scheme", p);
+        refused(wrap('See <Link href={data.u} target="_blank">here</Link>'), "attribute:target", p);
+        refused(wrap("See <Link href={data.u}><Text>x</Text></Link>"), "element-in-text", p);
+        refused(wrap("See <Link href={data.u}>{data.x.toFixed(2)}</Link>"), "toFixed", p);
     }
+    // a link never holds a link; Text and every other element stand beside a text-bearing element, not in it
+    const ll = refused('({ data }) => <Stack><Link href={data.u}>See <Link href={data.v}>here</Link></Link></Stack>', "link-in-link");
+    assert.equal(ll.errors.find(e => e.construct === "link-in-link").text, "a <Link> inside a <Link> is not in the view language; a link holds text and slots only");
+    refused('({ data }) => <Stack><Text>a<Link href={data.u}>b<Link href={data.v}>c</Link></Link></Text></Stack>', "link-in-link");
+    assert.match(refused("({ data }) => <Stack><Text>a <Text>b</Text></Text></Stack>", "element-in-text").errors[0].text, /^<Text> holds text, slots and <Link> only; put <Text> beside it/);
+    assert.match(refused('({ data }) => <Stack><Link href={data.u}><Text>b</Text></Link></Stack>', "element-in-text").errors[0].text, /^<Link> holds text and slots only; put <Text> beside it/);
+    for (const c of ["Stack", "Row", "List", "Image"]) refused(`({ data }) => <Stack><Text>a <${c} /></Text></Stack>`, "element-in-text", c);
+    refused("({ data }) => <Stack><Text>a <Bogus /></Text></Stack>", "unknown:Bogus");
+    refused('({ data }) => <Stack><Text>a <A.Link href="https://a.example/">b</A.Link></Text></Stack>', "member-tag");
 });
 
 test("an element in a text-bearing component, Li outside a List, text or a slot directly in a block", () => {
@@ -816,7 +833,7 @@ const CARRIERS = {
     "map-callback": inStack(`{data.xs.map(${W})}`), "map-body": inStack(`{data.xs.map(x => [${W}])}`),
     "optional-map": inStack(`{data?.xs.map(x => ${W})}`), "shadow-data": inStack(`{data.xs.map(data => ${W})}`),
     "list-child": `({ data }) => <List><Stack>${W}</Stack></List>`, "li-outside-list": `({ data }) => <Stack><Li>${W}</Li></Stack>`,
-    "link-in-text": T(`<Link href="https://a.example">${W}</Link>`), "element-in-text": T(`<Stack>${W}</Stack>`),
+    "link-in-link": `({ data }) => <Link href="https://a.example"><Link href="https://b.example">${W}</Link></Link>`, "element-in-text": T(`<Stack>${W}</Stack>`),
     "image-children": `({ data }) => <Image src={data.p} alt="a">${W}</Image>`,
     "html-a": `({ data }) => <script>${W}</script>`, "html-b": `({ data }) => <svg>${W}</svg>`,
     "html-c": `({ data }) => <template>${W}</template>`, "html-d": `({ data }) => <bdo>${W}</bdo>`,

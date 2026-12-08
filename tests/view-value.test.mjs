@@ -95,6 +95,14 @@ test("href needs an http(s) URL string; src an http(s) URL or a data:image URL",
     for (const p of ["javascript:x", "data:text/html,x", "file:///etc/passwd"]) bad(I, { p }, /neither an http\(s\) URL nor a data:image URL/, p);
 });
 
+test("an inline link's href is held to the same rule as a top-level Link's, and the outline names it inside its Text", () => {
+    const L = "({ data }) => <Text>See <Link href={data.u}>{data.n}</Link> now</Text>";
+    const r = ok(L, { u: "https://a.example/x", n: 2 });
+    assert.equal(r.draws, "Text[lit, Link(data.u)[data.n], lit]");
+    assert.equal(r.requires, "{ u: string, n: number }");
+    for (const u of ["javascript:alert(1)", "data:text/html,x", "/rel"]) bad(L, { u, n: 1 }, /^data\.u is a string that is not an http\(s\) URL; href needs one$/, u);
+});
+
 // --- one round trip: level 1 and level 2 together ---
 
 test("level 2 runs over the chains a refused template could read; both kinds of error come back in position order", () => {
