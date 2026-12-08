@@ -138,6 +138,49 @@ test("a run's wheel installs through the writer window, imports from /shared/pac
     assert.match(text(await cell("import js\n_o = js.Object")), REFUSED, "a cell's own import js is still refused");
 });
 
+test("an import that missed before a run's wheel was installed finds it after, in the same worker", { skip, timeout: 180000 }, async () => {
+    // Python's path finder caches a directory's listing; the miss below fills that cache for /shared/packages before the
+    // wheel lands in it. Decides whether installWheels' `importlib.invalidate_caches()` is load-bearing.
+    const miss = await cell("try:\n    import wmllate\n    print('FOUND')\nexcept ModuleNotFoundError:\n    print('MISSED')");
+    assert.match(text(miss), /MISSED/, JSON.stringify(miss));
+    const bytes = wheel([["wmllate.py", "V = 7\n"]], { dist: "wmllate-1.0.dist-info" });
+    const hit = await cell("import wmllate\nprint('V', wmllate.V)", {
+        wheels: [{ filename: "wmllate-1.0-py3-none-any.whl", sha256: "1".repeat(64), bytes }],
+    });
+    assert.equal(hit.ok, true, JSON.stringify(hit));
+    assert.match(text(hit), /V 7/, JSON.stringify(hit));
+});
+
+test("a deflated wheel installs after the lockdown strip has taken DecompressionStream from the global", { skip, timeout: 180000 }, async () => {
+    // In Chromium the strip deletes every global outside ALLOWED_GLOBALS from the worker's own scope, so a
+    // `DecompressionStream` read at install time is gone (measured 2026-12-07: every deflated lock wheel failed with
+    // "DecompressionStream is not defined"). Node's strip reaches only the stand-in `self`, so the global is removed here.
+    const bytes = wheel([["wmldefl/__init__.py", "V = 3\n" + "# pad\n".repeat(200), { method: 8 }]], { dist: "wmldefl-1.0.dist-info" });
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "DecompressionStream");
+    delete globalThis.DecompressionStream;
+    let r;
+    try {
+        assert.equal(typeof globalThis.DecompressionStream, "undefined", "the global is gone, as in the shipped worker");
+        r = await cell("import wmldefl\nprint('V', wmldefl.V)", {
+            wheels: [{ filename: "wmldefl-1.0-py3-none-any.whl", sha256: "3".repeat(64), bytes }],
+        });
+    } finally {
+        Object.defineProperty(globalThis, "DecompressionStream", saved);
+    }
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.match(text(r), /V 3/, JSON.stringify(r));
+});
+
+test("a wheel holding a file and a directory of the same name is refused before anything of it is written", { skip, timeout: 180000 }, async () => {
+    const bytes = wheel([["wmlclash/a", "x"], ["wmlclash/a/b.py", "y"]], { dist: "wmlclash-1.0.dist-info" });
+    const r = await cell("print('RAN')", { wheels: [{ filename: "wmlclash-1.0-py3-none-any.whl", sha256: "2".repeat(64), bytes }] });
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.match(text(r), /could not be unpacked/, JSON.stringify(r));
+    assert.doesNotMatch(text(r), /RAN/);
+    const left = await cell("import os\nprint('LEFT', os.path.exists('/shared/packages/wmlclash'))");
+    assert.match(text(left), /LEFT False/, JSON.stringify(left));
+});
+
 test("the prepare runs after the move: no imported module keeps a __file__ under the old site-packages path", { skip, timeout: 180000 }, async () => {
     const r = await cell("import sys, site\nold = site.getsitepackages()[0] + '/'\nprint('OLD', sorted(k for k, m in list(sys.modules.items()) if str(getattr(m, '__file__', '') or '').startswith(old)))");
     assert.match(text(r), /OLD \[\]/, JSON.stringify(r));

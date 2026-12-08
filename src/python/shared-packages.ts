@@ -154,7 +154,10 @@ export function sharePackages(py: any, sitePackages: string, readOnly: boolean):
                 for (const [rel, data] of files) {
                     const at = `${SHARED_PACKAGES}/${rel}`;
                     FS.mkdirTree(at.slice(0, at.lastIndexOf("/")));
-                    FS.writeFile(at, data);
+                    // Not `FS.writeFile`: it has no `finally`, so a write that throws would leave its stream open after
+                    // the window closes, an fd a cell could write the marked file through.
+                    const stream = FS.open(at, "w");
+                    try { FS.write(stream, data, 0, data.length); } finally { FS.close(stream); }
                 }
             } finally {
                 if (state) { state.writing--; mark(); }

@@ -311,6 +311,17 @@ test("unpackWheel refuses an unsafe or doubled name, so nothing is written", asy
     assert.match(twice.why, /listed twice/);
 });
 
+test("unpackWheel refuses a file that is also another entry's directory, so nothing of the wheel is put", async () => {
+    for (const names of [["pkg/a", "pkg/a/b.py"], ["pkg/a/b.py", "pkg/a"], ["pkg/A", "pkg/a/b.py"]]) {
+        const r = await unpackWheel(zip(names.map((name) => ({ name, data: "x" }))));
+        assert.equal(r.ok, false, names.join(" + "));
+        assert.match(r.why, /which is a file/, names.join(" + "));
+    }
+    const dirEntry = await unpackWheel(zip([{ name: "pkg/a", data: "x" }, { name: "pkg/a/", data: "" }]));
+    assert.equal(dirEntry.ok, false, "a directory entry of the same name");
+    assert.equal((await unpackWheel(zip([{ name: "pkg/a.py", data: "x" }, { name: "pkg/ab/c.py", data: "y" }]))).ok, true, "a shared prefix is not a clash");
+});
+
 test("unpackWheel refuses an entry that inflates past its declared size, or a wheel over the inflation bound", async () => {
     const lies = await unpackWheel(zip([{ name: "pkg/a.py", data: "x".repeat(1000), method: 8, usize: 10 }]));
     assert.equal(lies.ok, false);

@@ -512,7 +512,7 @@ async function complete(code: string, line: number, column: number, bench?: "rea
  */
 async function installWheels(wheels: WheelBytes[]): Promise<string | null> {
     if (!wheels.some((w) => !installedWheels.has(w.sha256))) return null;
-    const py = await getPyodide();
+    await getPyodide();   // booted, so `packages` is set
     for (const w of wheels) {
         if (installedWheels.has(w.sha256)) continue;
         const unpacked = await unpackWheel(new Uint8Array(w.bytes));
@@ -521,7 +521,6 @@ async function installWheels(wheels: WheelBytes[]): Promise<string | null> {
         catch (e) { return shownText(`${w.filename} could not be unpacked (${String((e as Error)?.message ?? e).trim().split("\n").pop()})`).text; }
         installedWheels.add(w.sha256);
     }
-    py.runPython("import importlib\nimportlib.invalidate_caches()");
     return null;
 }
 

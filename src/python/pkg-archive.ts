@@ -33,6 +33,11 @@ type Entry = { name: string; dir: boolean; method: number; csize: number; usize:
 
 const bad = (why: string): ArchiveRefusal => ({ ok: false, reason: "bad-archive", why });
 
+// Captured when this module is first evaluated: in the readonly worker that is at its import, before the lockdown's
+// allow-list strip (lockdown.ts `ALLOWED_GLOBALS`) removes `DecompressionStream` from the worker's global, and
+// `unpackWheel` runs after the lockdown. Read at call time it is gone, and every deflated wheel fails to install.
+const Inflate: typeof DecompressionStream | undefined = globalThis.DecompressionStream;
+
 /**
  * A name from the wheel as a refusal may quote it: in quotes, each control, bidi or invisible character shown as U+FFFD
  * and listed after it (`pkg-card.ts` `shownText`), so the sentence the model and the person read cannot be reordered or
@@ -155,7 +160,8 @@ async function inflateEntry(b: Uint8Array, e: Entry, max: number): Promise<Uint8
     if (e.method === 0) {
         bytes = data;
     } else {
-        const ds = new DecompressionStream("deflate-raw");
+        if (!Inflate) return bad(`entry ${q(e.name)} is compressed, and this realm has no DecompressionStream`);
+        const ds = new Inflate("deflate-raw");
         const w = ds.writable.getWriter();
         w.write(data as Uint8Array<ArrayBuffer>).catch(() => {});
         w.close().catch(() => {});
@@ -347,8 +353,8 @@ export type UnpackedWheel = { ok: true; files: Array<[string, Uint8Array]> };
 
 /**
  * Unpack a wheel into memory, every entry read, checked and inflated, so the caller can write it with no Python and no
- * await between the first file and the last (shared-packages.ts `put`). The names pass `nameProblem` and are unique;
- * the sizes are bounded as `checkWheel` bounds them. The CRC is not checked: the bytes were checked against the sha256
+ * await between the first file and the last (shared-packages.ts `put`). The names pass `nameProblem`, are unique, and
+ * no file is another entry's directory; the sizes are bounded as `checkWheel` bounds them. The CRC is not checked: the bytes were checked against the sha256
  * the person approved before they reached the sandbox, which a CRC an uploader writes adds nothing to.
  * @param bytes the wheel
  */
@@ -364,6 +370,16 @@ export async function unpackWheel(bytes: Uint8Array): Promise<UnpackedWheel | Ar
         if (seen.has(key)) return bad(`entry ${q(e.name)} is listed twice`);
         seen.add(key);
         total += e.usize;
+    }
+    // A file that is also a directory of another entry (`a` and `a/b`) would be found only by the write, after `a` is
+    // in place: refused here, so nothing of the wheel is put.
+    const fileKeys = new Set(entries.filter((e) => !e.dir).map((e) => e.name.toLowerCase()));
+    for (const e of entries) {
+        const parts = (e.dir ? e.name.slice(0, -1) : e.name).toLowerCase().split("/");
+        for (let i = 1; i < parts.length; i++) {
+            const up = parts.slice(0, i).join("/");
+            if (fileKeys.has(up)) return bad(`entry ${q(e.name)} is inside ${q(up)}, which is a file`);
+        }
     }
     const max = ARCHIVE_BOUNDS.inflation * bytes.length;
     if (total > max) return { ok: false, reason: "too-large", why: `the wheel unpacks to ${total} bytes, over ${ARCHIVE_BOUNDS.inflation} times its ${bytes.length}` };

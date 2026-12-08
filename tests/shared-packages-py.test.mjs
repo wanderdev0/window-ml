@@ -230,6 +230,31 @@ test("a put that throws partway leaves what it wrote, marked, and closes the win
     await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_throw.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_throw.py`, "after a put threw");
 });
 
+test("a put whose write throws closes its stream: no fd under the tree outlives the window, and a cell's write on it fails", { skip }, async () => {
+    // Reviewer's probe on 80f09c48: `FS.writeFile` has no `finally`, so a write that threw left fd open on a marked file.
+    const FS = py.FS;
+    const write = FS.write;
+    let fd = null;
+    FS.write = function (stream, ...rest) {
+        if (fd === null && String(stream.path).startsWith(`${SHARED_PACKAGES}/`)) {
+            fd = stream.fd;
+            throw new FS.ErrnoError(py._module.ERRNO_CODES.ENOSPC);
+        }
+        return write.call(this, stream, ...rest);
+    };
+    try {
+        assert.throws(() => shared.put([["wmlfd.py", new TextEncoder().encode("X = 1\n")]]));
+    } finally {
+        FS.write = write;
+    }
+    assert.notEqual(fd, null, "the patched write was reached");
+    const open = FS.streams.filter((st) => st && String(st.path).startsWith(`${SHARED_PACKAGES}/`)).map((st) => [st.fd, st.path]);
+    assert.deepEqual(open, [], "no stream under the tree is left open");
+    const r = await cell(`import os, errno\ntry:\n    os.write(${fd}, b"X = 2\\n")\n    _r = "wrote"\nexcept OSError as e:\n    _r = errno.errorcode[e.errno]\n[_r, open(${q(`${SHARED_PACKAGES}/wmlfd.py`)}).read()]`);
+    assert.equal(r.error, null, String(r.error));
+    assert.deepEqual(r.value, ["EBADF", ""]);
+});
+
 test("the same wheel put twice lands over itself inside the window, imports, and is marked", { skip }, async () => {
     // The recovery installWheels' comment names: a wheel half put in place is written over by the next cell, which
     // truncates the files already there (a setattr) inside the window.
@@ -277,7 +302,7 @@ test("source pin: put's body holds no await, runs no Python, and calls only the 
     const body = src.slice(at, src.indexOf("\n        },", at));
     assert.doesNotMatch(body, /\bawait\b|\basync\b|runPython|\bpy\.|\.then\(/);
     const calls = [...body.matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["put", "for", "if"].includes(c));
-    assert.deepEqual([...new Set(calls)].sort(), ["FS.mkdirTree", "FS.writeFile", "at.lastIndexOf", "at.slice", "mark", "readOnlyState"]);
+    assert.deepEqual([...new Set(calls)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice", "mark", "readOnlyState"]);
     // `mark` walks the FS's nodes only.
     const markBody = src.slice(src.indexOf("    const mark = () => {"), src.indexOf("    mark();\n"));
     assert.doesNotMatch(markBody, /\bawait\b|runPython|\bpy\./);
