@@ -15,7 +15,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -1085,12 +1085,44 @@ test("the queue names a stale writer once per folder, and reaps the folder as ev
     look("held", { dir, deps });
     assert.equal(said.length, 1, `one line for one folder: ${JSON.stringify(said)}`);
     assert.match(said[0], /held's start time "Sat 29 Nov 14:07:28 2026" was written by a copy from before 2026-11-22/);
-    assert.match(said[0], /grep -c sameStart scripts\/test-slot\.mjs is 0/);
+    assert.match(said[0], /A copy older than #2294 also keeps only the newest 20 finished records, by submission order, so it deletes records and logs this copy keeps/);
+    assert.match(said[0], /an old copy prints 0 for grep -c sameStart scripts\/test-slot\.mjs, and 0 for grep -c PRUNE_AGE_MS scripts\/test-slot\.mjs/);
     // A clean folder says nothing.
     const clean = tmpDir(), quiet = [];
     writeQueue(clean, [holder(process.pid, "Sat Nov 29 14:07:28 2026")]);
     look("held", { dir: clean, deps: { ...deps, warn: (s) => quiet.push(s) } });
     assert.deepEqual(quiet, []);
+});
+
+// A RECORD THAT VANISHES INSIDE THE HOUR IS A FOREIGN PRUNE, AND THE QUEUE CAN NAME IT. This copy archives what it
+// prunes (pruned.jsonl); a ticket whose footprint says it ended inside the hour and that is in neither the records
+// nor the archive was removed by a copy older than #2294, whose prune keeps 20 by submission order and knows no hour
+// (2026-12-08: a record eight minutes old was gone with its log before its waiter read it). Named once per folder,
+// and the exit code is untouched.
+test("the queue names a finished record it should still hold but does not: once per folder, never for its own prune", () => {
+    const dir = tmpDir(), said = [], ended = new Date(Date.now() - 5 * 60_000).toISOString();
+    writeQueue(dir, []);
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: ended, ticket: "gone", durationMs: 1000, exit: 0 })}\n`);
+    const warn = (s) => said.push(s);
+    look("gone", { dir, deps: { memory, warn } });
+    look("gone", { dir, deps: { memory, warn } });
+    assert.equal(said.length, 1, `one line for one folder: ${JSON.stringify(said)}`);
+    assert.match(said[0], /the record of ticket gone, which ended 5m\d\ds ago, is gone from the queue/);
+    assert.match(said[0], /older than #2294 deleted it: that copy keeps only the newest 20 finished records, by submission order, so a record that ended minutes ago can be deleted/);
+    assert.match(said[0], /An old copy prints 0 for: grep -c PRUNE_AGE_MS scripts\/test-slot\.mjs/);
+    // Archived by this copy: its own prune, not a loss.
+    const kept = tmpDir(), quiet = [];
+    writeQueue(kept, []);
+    fs.writeFileSync(path.join(kept, "footprints.jsonl"), `${JSON.stringify({ at: ended, ticket: "gone" })}\n`);
+    fs.writeFileSync(path.join(kept, "pruned.jsonl"), `${JSON.stringify({ ticket: "gone", endedAt: ended })}\n`);
+    look("gone", { dir: kept, deps: { memory, warn: (s) => quiet.push(s) } });
+    assert.deepEqual(quiet, []);
+    // Ended outside the hour: any copy may prune it, so its absence says nothing about a stale one.
+    const aged = tmpDir(), old = [];
+    writeQueue(aged, []);
+    fs.writeFileSync(path.join(aged, "footprints.jsonl"), `${JSON.stringify({ at: new Date(Date.now() - 2 * 60 * 60_000).toISOString(), ticket: "gone" })}\n`);
+    look("gone", { dir: aged, deps: { memory, warn: (s) => old.push(s) } });
+    assert.deepEqual(old, []);
 });
 
 // A VERDICT OF `lost` IS NOT A DEATH CERTIFICATE, AND A CURRENT COPY CAN SEE THE ERROR. The record keeps the pid and
@@ -1220,6 +1252,14 @@ test("a record past the hour AND beyond the newest twenty is pruned; inside eith
     writeQueue(dir, [old, ...fresh]);
     assert.equal(look("old", { dir }).job, null, "two hours old and beyond the count: pruned");
     assert.equal(fs.existsSync(old.log), false, "its log too");
+    // Not deleted, ARCHIVED: a waiter that arrives after the prune can still read what the run said, and the index
+    // line is what tells this copy's own prune from a record a foreign copy removed (warnLost).
+    assert.equal(fs.readFileSync(path.join(dir, "pruned", "old.log"), "utf8"), "x", "the log is in the archive");
+    const index = fs.readFileSync(path.join(dir, "pruned.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.equal(index.length, 1, "one index line per pruned record");
+    assert.equal(index[0].ticket, "old");
+    assert.equal(index[0].endedAt, old.endedAt, "naming when it ended");
+    assert.equal(index[0].prunedBy.pid, process.pid, "and which copy pruned it");
     for (const r of fresh) assert.equal(look(r.ticket, { dir }).job?.ticket, r.ticket, `${r.ticket} is within the count and the hour`);
     // Age alone never prunes: twenty records all older than an hour are the newest twenty, and stay.
     const dir2 = tmpDir(), olds = Array.from({ length: 20 }, (_, i) => logOf(dir2, finishedRec(`o${i}`, now - 3 * 60 * 60_000 + i * 1000)));
@@ -1228,6 +1268,27 @@ test("a record past the hour AND beyond the newest twenty is pruned; inside eith
     // Kept by the count past the hour is still kept: a prune that deletes every kept record's log once it is an hour
     // old leaves these records without their logs, and the row above only ever looked at the record.
     for (const r of olds) assert.ok(fs.existsSync(r.log), `${r.ticket} is inside the newest 20, so its log is kept`);
+});
+
+// THE ARCHIVE IS BOUNDED, OR THE PRUNE BECOMES A SECOND QUEUE. Every pruned log is kept for a waiter that arrives
+// late, and a machine's day of runs must not pile up in `pruned/` forever: past ARCHIVE_KEEP the oldest logs and index
+// lines go as a set, on the same reap that prunes. Ticket names lead with the timestamp, so name order is age order.
+test("the prune archive is bounded: past ARCHIVE_KEEP the oldest logs and index lines go, the newest kept", () => {
+    const dir = tmpDir(), adir = path.join(dir, "pruned"), n = ARCHIVE_KEEP + 5;
+    const name = (i) => `20261201T${String(i).padStart(6, "0")}-t${i}.log`;
+    fs.mkdirSync(adir, { recursive: true });
+    for (let i = 0; i < n; i += 1) fs.writeFileSync(path.join(adir, name(i)), "x");
+    fs.writeFileSync(path.join(dir, "pruned.jsonl"), Array.from({ length: n }, (_, i) => `${JSON.stringify({ ticket: `t${i}` })}\n`).join(""));
+    writeQueue(dir, []);
+    look("anything", { dir });
+    const logs = fs.readdirSync(adir).filter((f) => f.endsWith(".log")).sort();
+    assert.equal(logs.length, ARCHIVE_KEEP, "the archive holds at most ARCHIVE_KEEP logs");
+    assert.equal(logs[0], name(5), "the oldest five are gone, in name order");
+    assert.equal(logs[logs.length - 1], name(n - 1), "the newest is kept");
+    const index = fs.readFileSync(path.join(dir, "pruned.jsonl"), "utf8").trim().split("\n");
+    assert.equal(index.length, ARCHIVE_KEEP, "the index is bounded with it, so readPruned cannot grow without end");
+    assert.equal(JSON.parse(index[0]).ticket, "t5", "the oldest five lines went");
+    assert.equal(JSON.parse(index[index.length - 1]).ticket, `t${n - 1}`);
 });
 
 test("a record with no endedAt counts as old: beyond the newest twenty it is pruned, whatever the other records' age", () => {
