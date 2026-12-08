@@ -154,3 +154,88 @@ test("setFracs normalises, and refuses a list that does not fit the split", () =
     assert.equal(D.setFracs(l, "right", [], [1, 0]), l);
     assert.equal(D.setFracs(l, "right", [], [1]), l);
 });
+
+// --- the dock remembers where each panel was put, and its size ---
+
+test("UPGRADE: a layout stored before `files` existed leaves its panels where they were, and Files opens on the right edge", () => {
+    // what the build before the files panel wrote: resource and bench on two edges, a size each, a home for the closed log
+    const stored = JSON.parse(JSON.stringify({ regions: { top: g("resource"), left: g("bench") }, size: { top: 210, bottom: 320, left: 301, right: 420 }, home: { runlog: { side: "bottom" } } }));
+    const l = D.reconcile(D.readDock(stored), ["resource", "bench", "files"]);
+    assert.deepEqual(l.regions.top, g("resource"));
+    assert.deepEqual(l.regions.left, g("bench"));
+    assert.deepEqual(l.regions.right, g("files"), "no remembered home: the right edge");
+    assert.equal(l.size.top, 210);
+    assert.equal(l.size.left, 301);
+    assert.deepEqual(D.readDock(stored).home.runlog, { side: "bottom" });
+});
+
+test("a stored layout that names Files on the left reopens it there, at that edge's size", () => {
+    const stored = JSON.parse(JSON.stringify({ regions: { left: g("files") }, size: { top: 300, bottom: 320, left: 333, right: 420 }, home: {} }));
+    const l = D.reconcile(D.readDock(stored), ["files"]);
+    assert.deepEqual(l.regions.left, g("files"));
+    assert.equal(l.regions.right, undefined);
+    assert.equal(l.size.left, 333);
+});
+
+test("a closed Files goes back to the edge it was moved to, at that edge's size, through a store and a read", () => {
+    let l = D.reconcile(D.DOCK_DEFAULT, ["files", "runlog"]);
+    l = D.moveTo(l, "files", { kind: "edge", side: "left" });
+    l = { ...l, size: { ...l.size, left: 377 } };
+    const closed = D.reconcile(l, ["runlog"]);
+    assert.equal(closed.regions.left, undefined, "a closed panel leaves the tree");
+    const reread = D.readDock(JSON.parse(JSON.stringify(closed)));
+    const again = D.reconcile(reread, ["files", "runlog"]);
+    assert.deepEqual(again.regions.left, g("files"), "reopened on the left");
+    assert.equal(again.size.left, 377);
+});
+
+test("Files in a split beside another panel keeps its fractions through a store and a read, and reopens beside it", () => {
+    let s = D.moveTo(D.reconcile(D.DOCK_DEFAULT, ["files", "runlog"]), "files", { kind: "split", side: "right", path: [], at: "bottom" });
+    s = D.setFracs(s, "right", [], [0.3, 0.7]);
+    const back = D.readDock(JSON.parse(JSON.stringify(s)));
+    assert.deepEqual(back.regions.right, s.regions.right, "the split and its fractions come back exactly");
+    const closed = D.readDock(JSON.parse(JSON.stringify(D.reconcile(back, ["runlog"]))));
+    const reopened = D.reconcile(closed, ["files", "runlog"]);
+    assert.equal(reopened.regions.right.kind, "split", "reopened beside the same panel");
+});
+
+// --- a panel's category: user or dev ---
+
+const USER = { files: "user" };
+
+test("category: a panel with no kind is dev in all three answers, and a user panel is the opposite in each", () => {
+    assert.deepEqual(D.categoryOf(undefined), { opener: "device", calmOpener: null, rank: 1 });
+    assert.deepEqual(D.categoryOf("dev"), D.categoryOf(undefined));
+    assert.deepEqual(D.categoryOf("user"), { opener: "session", calmOpener: true, rank: 0 });
+});
+
+test("category: a user panel joining a group goes before the dev panels, a dev one goes last, and stored tabs are not re-sorted", () => {
+    const l = base({ right: g("runlog", "state") });
+    assert.deepEqual(D.moveTo(base({ right: g("runlog", "state"), left: g("files") }), "files", { kind: "tab", side: "right", path: [] }, undefined, USER).regions.right.tabs, ["files", "runlog", "state"]);
+    assert.deepEqual(D.moveTo(base({ right: g("runlog", "state"), left: g("files") }), "files", { kind: "tab", side: "right", path: [] }).regions.right.tabs, ["runlog", "state", "files"], "no kinds: as before");
+    assert.deepEqual(D.moveTo(base({ right: g("files", "runlog"), left: g("state") }), "state", { kind: "tab", side: "right", path: [] }, undefined, USER).regions.right.tabs, ["files", "runlog", "state"], "a dev panel joins at the end");
+    // reopening onto an edge a stored group already holds
+    const stored = base({ right: g("runlog", "files") });
+    assert.deepEqual(D.reconcile(stored, ["runlog", "files"], USER).regions.right.tabs, ["runlog", "files"], "a stored layout keeps the order it was stored in");
+    const reopened = D.reconcile(base({ right: g("runlog") }), ["runlog", "files"], USER);
+    assert.deepEqual(reopened.regions.right.tabs, ["files", "runlog"], "Files opens on the right edge before the dev panel there");
+    assert.equal(l.regions.right.tabs.length, 2);
+});
+
+test("category: moving, splitting, closing, reopening and sizes behave the same for a user panel and a dev one", () => {
+    // every operation that does not JOIN a group, run for each, with the panel's own name taken out of the result
+    const run = (id, kinds) => {
+        const l0 = D.reconcile(D.DOCK_DEFAULT, ["resource", id], kinds);
+        const ops = [
+            (l) => D.moveTo(l, id, { kind: "edge", side: "left" }, undefined, kinds),
+            (l) => D.moveTo(l, id, { kind: "edge", side: "bottom" }, undefined, kinds),
+            (l) => D.moveTo(l, id, { kind: "split", side: "top", path: [], at: "right" }, undefined, kinds),
+            (l) => D.reconcile(D.reconcile(l, ["resource"], kinds), ["resource", id], kinds),
+            (l) => D.setFracs(D.moveTo(l, id, { kind: "split", side: "top", path: [], at: "right" }, undefined, kinds), "top", [], [0.3, 0.7]),
+        ];
+        return ops.map((op) => JSON.stringify(op(l0)).replaceAll(id, "X"));
+    };
+    assert.deepEqual(run("files", USER), run("runlog", {}), "a user panel and a dev one are placed, split, remembered and reopened alike");
+    const sized = { ...D.DOCK_DEFAULT, size: { ...D.DOCK_DEFAULT.size, left: 333 } };
+    assert.equal(D.reconcile(D.moveTo(D.reconcile(sized, ["files"], USER), "files", { kind: "edge", side: "left" }, undefined, USER), ["files"], USER).size.left, 333);
+});

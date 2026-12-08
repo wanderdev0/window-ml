@@ -2445,27 +2445,38 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 .chat-main.has-corner-files > .chat-waiting { padding-right: 132px; }
 .chat-files-n { font-variant-numeric: tabular-nums; }
 
-.chat-main.files-open { position: relative; }
-.chat:not(.narrow) .chat-main.files-open { padding-right: var(--fp-w, 340px); }
-.chat:not(.narrow) .chat-main.files-open > .chat-more-corner { right: calc(var(--fp-w, 340px) + 10px); }
-/* The files panel (files-panel.tsx): a file browser over a session's /files/ docked at the chat's right edge, a tree of
-   rows (name, size, time) with window.ml's marks (hidden, read-only, the name the model sees) after the name. */
-.fp {
-    --fp-w: 340px;
-    width: var(--fp-w); max-width: 100%; box-sizing: border-box; min-height: 22em;
-    display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--border);
-}
-/* Placed over the session's right edge; drawn alone (the gallery) it is a plain block of its own height. */
-.chat-main > .fp { position: absolute; top: 0; right: 0; bottom: 0; z-index: 4; min-height: 0; }
-/* A narrow window has no room beside the chat: the panel slides over it instead of squeezing it. */
-.fp.narrow { box-shadow: -8px 0 24px color-mix(in srgb, var(--fg) 12%, transparent); animation: fp-in .2s cubic-bezier(.4, 0, .2, 1); }
-@keyframes fp-in { from { transform: translateX(100%); } to { transform: none; } }
-@media (prefers-reduced-motion: reduce) { .fp.narrow { animation: none; } }
-.fp-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 0 10px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
-.fp-tabs { display: flex; gap: 2px; }
-.fp-tab { background: none; border: none; border-bottom: 2px solid transparent; color: var(--fg-dim); font: inherit; padding: 6px 8px; cursor: pointer; }
-.fp-tab[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
-.fp-close { min-width: 28px; min-height: 28px; margin-bottom: 4px; }
+/* The files panel (files-panel.tsx): a Dock panel (dock.tsx) holding a session's /files/: a path bar, then a tree, a list or a
+   grid of rows (name, size, time) with window.ml's marks (hidden, read-only, the name the model sees) after the name. The
+   tab bar above it, its close and its resize edge are the dock's. Drawn alone (the gallery) it is a block of its own height. */
+.fp { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; min-height: 22em; box-sizing: border-box; background: var(--bg); }
+.dock-pane > .fp { min-height: 0; }
+/* The view toggle in the tab bar: three icon buttons, the chosen one filled. */
+.fp-headctl { display: flex; align-items: center; margin-left: auto; }
+.fp-modes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--panel); }
+.fp-mode { min-width: 26px; min-height: 26px; border-radius: 999px; color: var(--fg-dim); }
+.fp-mode.on { background: var(--panel-2); color: var(--fg); }
+/* The path bar: breadcrumbs that scroll sideways rather than wrap, and an edit control at the end. */
+.fp-pathwrap { position: relative; flex: 0 0 auto; padding: 6px 8px 0; }
+.fp-path { display: flex; align-items: center; gap: 4px; min-height: 30px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); cursor: text; min-width: 0; }
+.fp-path.editing { padding: 0; border-color: var(--fg-dim); }
+.fp-crumbs { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+.fp-crumb-item { display: inline-flex; align-items: center; min-width: 0; }
+.fp-crumb-sep { color: var(--fg-faint); padding: 0 1px; }
+.fp-crumb { background: none; border: none; border-radius: 4px; padding: 2px 4px; font: inherit; font-size: .92em; color: var(--fg-dim); cursor: pointer; max-width: 12em; overflow: hidden; text-overflow: ellipsis; }
+.fp-crumb:hover, .fp-crumb[aria-current="location"] { color: var(--fg); }
+.fp-crumb:hover { background: var(--panel-2); }
+.fp-path-edit { flex: 0 0 auto; min-width: 24px; min-height: 24px; }
+.fp-path-input { flex: 1 1 auto; min-width: 0; border: none; outline: none; background: none; color: var(--fg); font: inherit; font-size: .92em; padding: 6px 8px; }
+.fp-path-err { color: var(--fg-dim); font-size: .88em; padding: 4px 4px 0; }
+/* The folders a typed path completes to, under the field. */
+.fp-path-list { position: absolute; left: 8px; right: 8px; top: calc(100% - 2px); z-index: 5; margin: 0; padding: 4px; list-style: none; max-height: 14em; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px color-mix(in srgb, var(--fg) 14%, transparent); }
+.fp-path-opt { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 5px; cursor: pointer; font-size: .92em; }
+.fp-path-opt.on, .fp-path-opt:hover { background: var(--panel-2); }
+.fp-path-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The way up out of the folder the list or the grid shows. */
+.fp-up { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin: 4px 8px 0; padding: 3px 8px; border: none; border-radius: 999px; background: none; color: var(--fg-dim); font: inherit; font-size: .88em; cursor: pointer; }
+.fp-up:hover { background: var(--panel-2); color: var(--fg); }
+.fp-up svg { width: 13px; height: 13px; }
 .fp-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 4px 12px; }
 .fp-level { list-style: none; margin: 0; padding: 0; }
 .fp-level .fp-level { padding-left: 14px; }
@@ -2498,6 +2509,32 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
    its sheet placed fixed from the button's rect, as the session row's is, because the panel scrolls and clips. */
 .fp-row-wrap { display: flex; align-items: center; min-width: 0; }
 .fp-row-wrap > .fp-row { flex: 1 1 auto; }
+/* The list: one folder as a table, the header sorting by its column. */
+.fp-list-wrap, .fp-grid-wrap { min-width: 0; }
+.fp-list { width: 100%; border-collapse: collapse; font-size: .92em; }
+.fp-th { text-align: left; font-weight: normal; color: var(--fg-faint); font-size: .86em; padding: 0 6px 4px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.fp-sort { background: none; border: none; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; }
+.fp-sort:hover, .fp-th[aria-sort="ascending"] .fp-sort, .fp-th[aria-sort="descending"] .fp-sort { color: var(--fg); }
+.fp-sort-mark { font-size: .7em; margin-left: 4px; }
+.fp-lrow > td { padding: 3px 6px; vertical-align: middle; }
+.fp-lrow.fp-dir:not(.fp-shared) { cursor: pointer; }
+.fp-lrow.fp-dir:not(.fp-shared):hover, .fp-lrow:focus-visible { background: var(--panel-2); outline: none; }
+.fp-lname { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 14em; }
+.fp-lrow > .fp-size, .fp-lrow > .fp-time, .fp-lkind { white-space: nowrap; }
+.fp-lkind { color: var(--fg-faint); font-size: .86em; }
+.fp-lmenu { width: 28px; padding: 0; }
+.fp-th-menu { width: 28px; }
+/* The grid: one folder as tiles, a large icon for the kind of each file and its name under it. */
+.fp-grid { list-style: none; margin: 0; padding: 4px; display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 6px; }
+.fp-tilewrap { position: relative; min-width: 0; }
+.fp-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; box-sizing: border-box; padding: 10px 6px 8px; border: none; border-radius: 8px; background: none; color: var(--fg); font: inherit; font-size: .88em; text-align: center; min-width: 0; }
+.fp-tile.fp-dir:not(.fp-shared) { cursor: pointer; }
+.fp-tile.fp-dir:not(.fp-shared):hover { background: var(--panel-2); }
+.fp-tile .fp-name { flex: 0 0 auto; max-width: 100%; text-align: center; }
+.fp-tile-icon { display: inline-flex; color: var(--fg-faint); }
+.fp-lrow:hover .fp-more-btn, .fp-lrow:focus-within .fp-more-btn { opacity: 1; }
+.fp-tilewrap > .fp-more-btn { position: absolute; top: 2px; right: 2px; }
+.fp-tilewrap:hover .fp-more-btn, .fp-tilewrap:focus-within .fp-more-btn { opacity: 1; }
 .fp-more-btn { width: 24px; height: 24px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; opacity: 0; transition: opacity .15s ease; }
 .fp-more-btn svg { width: 14px; height: 14px; }
 .fp-row-wrap:hover .fp-more-btn, .fp-row-wrap:focus-within .fp-more-btn, .fp-more-btn.on { opacity: 1; }

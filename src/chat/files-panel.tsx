@@ -1,5 +1,5 @@
-// files-panel.tsx — the session's files as a plain file tree, in a panel beside the chat (docs/spec/FILE_ATTACHMENTS.md,
-// "The files panel" and "The file browser shows the mounts").
+// files-panel.tsx — the session's files as a tree, a list or a grid, in a panel of the chat page's dock
+// (docs/spec/FILE_ATTACHMENTS.md, "The files panel" and "The file browser shows the mounts").
 //
 // The BASE is what any file browser shows: a name, a size, a time and a kind per row, folders that open. It reads
 // nothing of ours. Everything specific to window.ml is an ANNOTATION laid on a row by `RowNotes` (hidden, read-only,
@@ -7,19 +7,26 @@
 //
 // Listing is lazy: a directory is asked for (`files.list`, one page) when the person opens it, and dropped when they
 // close it, so a closed directory holds nothing and reopening it asks again. Whether the panel is open is remembered
-// per device and never moved by an attach: the header button's count moves instead.
+// per device and never moved by an attach: the header button's count moves instead. The panel is a Dock panel (dock.tsx,
+// id "files"): the tab bar, the close and the resize are the dock's, the toggle between views goes into the bar, and
+// the list and the grid
+// show one folder (`cwd`) of the same open directories the tree shows, and a path bar (files-path.tsx) goes to a folder
+// by name.
 import { signal } from "@preact/signals";
-import { useEffect, useMemo } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import type { FileListEntry } from "../session/session-host";
-import type { SessionKey } from "../session/session-host";
+import type { FileListEntry, SessionKey } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
-import { IconChevron, IconClose, IconEye, IconEyeOff, IconFile } from "../sidebar/icons";
+import { IconChevron, IconFile, IconJumpUp } from "../sidebar/icons";
 import { shortStamp, fullStamp } from "../sidebar/format";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
+import { PanelHead } from "../sidebar/panel-head";
 import type { ChatStore } from "./chat-store";
 import type { PlatformPrefs } from "./platform";
 import { FileRowMenu, FileShowConfirm, fileAction } from "./files-menu";
+import { rowLabel, rowOf, IconFolder, truncated, RowNotes, join, storedOf } from "./files-rows";
+import { PathBar, noSuchFolder, parsePath } from "./files-path";
+import { GridView, ListView, ModeToggle, FILES_MODES, type FilesMode } from "./files-views";
 
 /** The preference key the panel's open state is remembered under, on this device. */
 export const FILES_OPEN_KEY = "view.files";
@@ -33,6 +40,20 @@ export function loadFilesOpen(prefs: PlatformPrefs): void {
     if (prefsRef === prefs) return;
     prefsRef = prefs;
     filesOpen.value = prefs.get<boolean>(FILES_OPEN_KEY) === true;
+    const m = prefs.get<string>(FILES_MODE_KEY);
+    filesMode.value = (FILES_MODES as readonly string[]).includes(m ?? "") ? m as FilesMode : "tree";
+}
+
+/** The preference key the panel's view (tree, list or grid) is remembered under, on this device. */
+export const FILES_MODE_KEY = "view.filesMode";
+
+/** How the panel draws its folder: the tree, a list or a grid. Remembered per device (`loadFilesOpen`). */
+export const filesMode = signal<FilesMode>("tree");   // state: ui (remembered per device in the platform prefs)
+
+/** Pick the view, and remember which. */
+export function setFilesMode(m: FilesMode): void {
+    filesMode.value = m;
+    prefsRef?.set(FILES_MODE_KEY, m);
 }
 
 /** Open or close the panel, and remember which. */
@@ -55,15 +76,14 @@ export interface DirState {
     detail?: boolean;
 }
 
-const join = (dir: string, name: string): string => (dir ? `${dir}/${name}` : name);
-
 /** The open directories of one session, by shown path (`""` is the root), and the requests that fill them. */
 export class FilesTree {
     /** Open directories only: a closed one holds nothing, so it is asked for again when opened. */
     readonly dirs = signal<ReadonlyMap<string, DirState>>(new Map());
     private readonly gens = new Map<string, number>();
 
-    constructor(private readonly store: ChatStore, readonly key: SessionKey) {}
+    /** @param mount the mount listed (absent: the `/files/` shelf) */
+    constructor(private readonly store: ChatStore, readonly key: SessionKey, readonly mount?: string) {}
 
     private set(path: string, state: DirState | null): void {
         const next = new Map(this.dirs.value);
@@ -113,6 +133,56 @@ export class FilesTree {
 
     private readonly pageSize = new Map<string, number>();
 
+    /** Let go of every open directory, and of any request still out. */
+    clear(): void { this.dirs.value = new Map(); }
+
+    /** The state of `path` once it is not loading; undefined if it is not open (it was closed meanwhile). */
+    private settled(path: string): Promise<DirState | undefined> {
+        return new Promise((resolve) => {
+            let off: (() => void) | undefined, done = false;
+            off = this.dirs.subscribe((m) => {
+                const d = m.get(path);
+                if (d && d.loading) return;
+                done = true; off?.(); resolve(d);
+            });
+            if (done) off();
+        });
+    }
+
+    /**
+     * Open every folder down to `path` (shown names, one `files.list` per folder, paging to find a name), so the tree shows
+     * it expanded and a view can list it. It only lists: a path that is not a folder of the session's files (see
+     * `parsePath`), one that does not exist, a file, or a name two entries share, answers with the sentence for why not
+     * and asks for nothing outside the session's files.
+     */
+    async reveal(path: string): Promise<{ ok: true } | { ok: false; message: string }> {
+        const p = parsePath(path);
+        const fail = (message: string) => ({ ok: false as const, message });
+        if (p == null) return fail(noSuchFolder(path));
+        this.open("");
+        let cur = "";
+        for (const seg of p === "" ? [] : p.split("/")) {
+            let d = await this.settled(cur);
+            for (;;) {
+                if (!d) return fail(noSuchFolder(p));
+                if (d.error) return fail(d.error);
+                if (!d.next || d.entries.some((e) => e.name === seg)) break;
+                this.more(cur);
+                d = await this.settled(cur);
+            }
+            const hits = d.entries.filter((e) => e.name === seg);
+            if (hits.length === 0) return fail(noSuchFolder(p));
+            if (hits.length > 1) return fail(`Two entries are named “${seg}”, so it cannot be opened`);
+            if (hits[0].kind !== "dir") return fail(`“${seg}” is a file, not a folder`);
+            this.open(join(cur, seg), storedOf(d, hits[0]));
+            cur = join(cur, seg);
+        }
+        const last = await this.settled(cur);
+        if (!last) return fail(noSuchFolder(p));
+        if (last.error) return fail(last.error);
+        return { ok: true };
+    }
+
     /** Read `pages` pages from the start (`from` absent), or the one page after `from`'s cursor; a stale answer, from a
      *  request a later one replaced or a directory closed meanwhile, is dropped. */
     private async read(path: string, pages: number, from?: DirState): Promise<void> {
@@ -122,7 +192,7 @@ export class FilesTree {
         let cursor = from?.next;
         let detail = from ? from.detail !== false : true;
         for (let i = 0; i < Math.max(1, pages); i++) {
-            const r = await this.store.listFiles(this.key, path, cursor);
+            const r = await this.store.listFiles(this.key, path, cursor, this.mount);
             if (this.gens.get(path) !== gen || !this.dirs.value.has(path)) return;
             if (!r.ok) {
                 const was = this.dirs.value.get(path)!;
@@ -174,48 +244,6 @@ export function FilesButton({ store, sessionKey }: { store: ChatStore; sessionKe
     );
 }
 
-/** A folder: the outline of a tab-topped folder, in the family of the other 16-box strokes. */
-const IconFolder = () => (
-    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
-        <path d="M1.8 3.8h4l1.4 1.6h7v7.4H1.8z" />
-    </svg>
-);
-
-/** A padlock: the entry cannot be written to. */
-const IconLock = () => (
-    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
-        <rect x="3.5" y="7" width="9" height="6.5" rx="1.2" /><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
-    </svg>
-);
-
-/**
- * What is particular to window.ml about a row, as icons after the name: hidden from the model, read-only, and the name
- * the model sees where it differs from the one shown. Each carries the panel's tip and an accessible name, so no mark
- * rests on colour alone. A row with none of them is a row of any file browser. Read-only is marked where it starts, on
- * the folder, never again on each row inside it, so a read-only folder of a hundred files carries one mark.
- *
- * @group chat
- * @gallery hidden {"entry": {"name": "keys.env", "kind": "file", "size": 96, "mtimeMs": 1795100000000, "hidden": true, "readonly": false}}
- * @gallery model sees {"entry": {"name": "upload-1.txt", "realName": "quarterly report.txt", "kind": "file", "size": 880, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}}
- * @gallery read-only {"entry": {"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}}
- */
-export function RowNotes({ entry, parentReadonly = false }: { entry: FileListEntry; parentReadonly?: boolean }) {
-    const sees = entry.realName != null && entry.realName !== "" ? entry.name : null;
-    // `realName` is what the row shows; the masked `name` is what the model sees it as.
-    return (
-        <span class="fp-notes">
-            {entry.hidden ? <span class="fp-note fp-hidden" role="img" aria-label="Hidden" {...cursorTipOn("Hidden from the model")}><IconEyeOff /></span> : null}
-            {sees != null ? <span class="fp-note fp-sees" role="img" aria-label={`The model sees this as ${sees}`} {...cursorTipPlain(`The model sees this as ${sees}`)}><IconEye /></span> : null}
-            {entry.readonly && !parentReadonly ? <span class="fp-note fp-ro" role="img" aria-label="Read-only" {...cursorTipOn("Read-only")}><IconLock /></span> : null}
-        </span>
-    );
-}
-
-/** The name a row shows: the stored name when the entry has one, else the shown name. */
-export const rowLabel = (e: FileListEntry): string => (e.realName != null && e.realName !== "" ? e.realName : e.name);
-
-const truncated = (el: Element) => el.scrollWidth > el.clientWidth;
-
 /** One row of any file browser: the kind's icon (and a chevron for a folder), the name, the size, the time. `handle`: the
  *  row is a one-file handle folder drawn as its file, and the folder's name follows the file's, dim. */
 function BaseRow({ entry, open, shared, onToggle, notes, parentReadonly, menu, handle }: { entry: FileListEntry; open: boolean; shared: boolean; onToggle: () => void; notes: boolean; parentReadonly: boolean; menu?: ComponentChildren; handle?: string }) {
@@ -253,23 +281,20 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor 
             {d.entries.map((e, i) => {
                 const p = join(path, e.name);
                 const open = e.kind === "dir" && dirs.has(p);
-                // The stored path only where the page carried the stored names: a shown name is not one.
-                const stored = d.detail && d.stored != null ? join(d.stored, rowLabel(e)) : null;
-                // A handle folder holding one file is drawn as that file: its row, notes and menu, on the file's path. One
-                // a rule hides on exactly its path (an older build's hide) stays a folder, so its menu still removes that rule.
-                if (e.kind === "dir" && e.only?.kind === "file" && !open && !(e.hidden && e.unhide === "remove")) {
-                    const one = e.only;
+                // A handle folder holding one file is drawn as that file (`rowOf`): its row, notes and menu, on the file's path.
+                const r = rowOf(d, e, open, readonly);
+                if (r.handle != null) {
                     return (
-                        <li key={i} role="treeitem">
-                            <BaseRow entry={one} open={false} shared={false} onToggle={() => {}} notes={notes} parentReadonly={readonly || e.readonly} handle={e.name}
-                                menu={menuFor?.(one, stored != null ? join(stored, rowLabel(one)) : null, d.detail === true)} />
+                        <li key={i} role="treeitem" data-path={p}>
+                            <BaseRow entry={r.entry} open={false} shared={false} onToggle={() => {}} notes={notes} parentReadonly={r.parentReadonly} handle={r.handle}
+                                menu={menuFor?.(r.entry, r.stored, d.detail === true)} />
                         </li>
                     );
                 }
                 return (
-                    <li key={i} role="treeitem" aria-expanded={e.kind === "dir" ? open : undefined}>
-                        <BaseRow entry={e} open={open} shared={(names.get(e.name) ?? 0) > 1} onToggle={() => onToggle(p, stored)} notes={notes} parentReadonly={readonly}
-                            menu={menuFor?.(e, stored, d.detail === true)} />
+                    <li key={i} role="treeitem" data-path={p} aria-expanded={e.kind === "dir" ? open : undefined}>
+                        <BaseRow entry={e} open={open} shared={(names.get(e.name) ?? 0) > 1} onToggle={() => onToggle(p, r.stored)} notes={notes} parentReadonly={readonly}
+                            menu={menuFor?.(e, r.stored, d.detail === true)} />
                         {open ? <Level dirs={dirs} path={p} onToggle={onToggle} onMore={onMore} notes={notes} readonly={e.readonly} menuFor={menuFor} /> : null}
                     </li>
                 );
@@ -282,57 +307,128 @@ function Level({ dirs, path, onToggle, onMore, notes, readonly = false, menuFor 
     );
 }
 
+/** The panel's body for one mode: the path bar, then the tree, or the list or grid of `cwd`. */
+function FilesBody({ dirs, mode, cwd, mount, onMode, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor, editing }: {
+    dirs: ReadonlyMap<string, DirState>; mode: FilesMode; cwd: string; mount?: string; onMode?: (m: FilesMode) => void;
+    onGo?: (path: string) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
+    complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
+    onToggle: (path: string, stored: string | null) => void; onMore: (path: string) => void; menuFor?: RowMenuFor; editing?: string;
+}) {
+    const view = { d: dirs.get(cwd), path: cwd, onOpen: onOpen ?? (() => undefined), onMore, menuFor };
+    return <>
+        <PanelHead><div class="fp-headctl"><ModeToggle mode={mode} onMode={onMode} /></div></PanelHead>
+        <PathBar cwd={cwd} root={mountLabel(mount)} onGo={onGo} complete={complete} onEnd={onPathEnd} editing={editing} />
+        {mode !== "tree" && cwd !== "" ? (
+            <button class="fp-up" aria-label="Up to the parent folder" {...cursorTipOn("Up to the parent folder")} onClick={onUp}><IconJumpUp /><span>Up</span></button>
+        ) : null}
+        <div class="fp-body" data-mode={mode}>
+            {mode === "tree" ? <Level dirs={dirs} path="" onToggle={onToggle} onMore={onMore} notes menuFor={menuFor} />
+                : mode === "list" ? <ListView {...view} /> : <GridView {...view} />}
+        </div>
+    </>;
+}
+
 /**
- * The panel as drawn: a header with its tabs (Files, for now) and a close button, then the tree of what is open.
- * `dirs` holds the open directories by shown path (`""` the root).
+ * The panel as drawn: a path bar and the files, as a tree, a list of one folder or a grid of it, with the toggle between
+ * them in the dock's tab bar (drawn in place where there is no dock). `dirs` holds the open directories by shown path (`""` the root);
+ * `cwd` is the folder the list, the grid and the path bar are in.
  *
  * @group chat
  * @gallery tree {"dirs": {"": {"entries": [{"name": "attached", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}, {"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "archive", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}]}, "attached": {"entries": [{"name": "3fa91c2", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}, {"name": "9b20e11", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}, {"name": "c41d7a0", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}], "next": "3"}, "attached/9b20e11": {"entries": [{"name": "upload-1.txt", "realName": "quarterly report.txt", "kind": "file", "size": 880, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}]}, "agent": {"entries": [{"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 4096, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}, {"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "old", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "old", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}}}
+ * @gallery list view {"mode": "list", "cwd": "agent", "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}, "agent": {"entries": [{"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": true, "readonly": false}, {"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 90000, "mtimeMs": 1795100060000, "hidden": false, "readonly": true}]}}}
+ * @gallery grid view {"mode": "grid", "cwd": "agent", "dirs": {"": {"entries": [{"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}, "agent": {"entries": [{"name": "out.json", "kind": "file", "size": 700, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": true, "readonly": false}, {"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 90000, "mtimeMs": 1795100060000, "hidden": false, "readonly": true}, {"name": "report.pdf", "kind": "file", "size": 90000, "mtimeMs": 1795100060000, "hidden": false, "readonly": true}, {"name": "run.py", "kind": "file", "size": 900, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}]}}}
  * @gallery closed folders {"dirs": {"": {"entries": [{"name": "attached", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}, {"name": "agent", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}]}}}
  * @gallery one-file handle folders {"dirs": {"": {"entries": [{"name": "attached", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}]}, "attached": {"entries": [{"name": "3fa91c2", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true, "only": {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}}, {"name": "9b20e11", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true, "only": {"name": "upload-1.txt", "kind": "file", "size": 880, "mtimeMs": 1795100000000, "hidden": false, "readonly": true, "realName": "quarterly report.txt"}}, {"name": "c41d7a0", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true, "only": {"name": "keys.env", "kind": "file", "size": 96, "mtimeMs": 1795100000000, "hidden": true, "readonly": true}}, {"name": "d02e5f1", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": true}]}}}
  * @gallery loading {"dirs": {"": {"entries": [], "loading": true}}}
  * @gallery failed {"dirs": {"": {"entries": [], "error": "The runtime is unreachable"}}}
  */
-export function FilesPanelView({ dirs, onToggle, onMore, onClose, narrow, menuFor }: {
+export function FilesPanelView({ dirs, mode = "tree", cwd = "", mount, onMode, onGo, onOpen, onUp, complete, onPathEnd, onToggle, onMore, menuFor }: {
     dirs: Record<string, Partial<DirState> & { entries: readonly FileListEntry[] }>;
-    onToggle?: (path: string, stored: string | null) => void; onMore?: (path: string) => void; onClose?: () => void; narrow?: boolean;
+    /** the view; the tree when absent */
+    mode?: FilesMode; onMode?: (m: FilesMode) => void;
+    /** the folder the list, the grid and the path bar are in (`""` the root) */
+    cwd?: string;
+    /** the mount `cwd` is in (absent: the shelf), which names the breadcrumbs' root */
+    mount?: string;
+    onGo?: (path: string) => Promise<string | null>; onOpen?: (path: string, stored: string | null) => void; onUp?: () => void;
+    complete?: (parent: string) => Promise<readonly FileListEntry[] | null>; onPathEnd?: () => void;
+    onToggle?: (path: string, stored: string | null) => void; onMore?: (path: string) => void;
     /** each row's menu; absent, rows have none */
     menuFor?: RowMenuFor;
 }) {
     const map: ReadonlyMap<string, DirState> = new Map(Object.entries(dirs).map(([k, v]) => [k, { loading: false, ...v } as DirState]));
     return (
-        <aside class={`fp${narrow ? " narrow" : ""}`} aria-label="Files panel">
-            <div class="fp-head">
-                <div class="fp-tabs" role="tablist" aria-label="Panel">
-                    <button class="fp-tab" role="tab" aria-selected="true" id="fp-tab-files" aria-controls="fp-panel-files">Files</button>
-                </div>
-                <span class="sp" />
-                <button class="hbtn fp-close" aria-label="Close files" {...cursorTipOn("Close")} onClick={onClose}><IconClose /></button>
-            </div>
-            <div class="fp-body" role="tabpanel" id="fp-panel-files" aria-labelledby="fp-tab-files">
-                <Level dirs={map} path="" onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} notes menuFor={menuFor} />
-            </div>
-        </aside>
+        <div class="fp" aria-label="Files panel" role="region">
+            <FilesBody dirs={map} mode={mode} cwd={cwd} mount={mount} onMode={onMode} onGo={onGo} onOpen={onOpen} onUp={onUp} complete={complete} onPathEnd={onPathEnd}
+                onToggle={onToggle ?? (() => undefined)} onMore={onMore ?? (() => undefined)} menuFor={menuFor} />
+        </div>
     );
 }
 
-/** The panel for one session: its tree, listing the root when it opens and following the runtime's `files-changed`.
+/** Where the view is: a mount (absent is the `/files/` shelf; `ml.sh` host roots later) and a shown path inside it. */
+export interface FilesLocation { mount?: string; path: string }
+
+/** The breadcrumb root's label for a mount: the shelf is "Files", another mount is called by its name. */
+export const mountLabel = (mount?: string): string => (mount ? mount : "Files");
+
+/** The parent of a shown path (`""` for a top-level folder and for the root). */
+const parentOf = (p: string): string => p.slice(0, Math.max(0, p.lastIndexOf("/")));
+
+/** The panel for one session: its files, listing the root when it opens and following the runtime's `files-changed`. The
+ *  tree, the list and the grid read one `FilesTree`; a second, unseen one lists the folders a typed path completes against,
+ *  so typing never expands the tree.
  *
  * @group chat
  * @gallery none needs a ChatStore over a host that lists files; drawn as FilesPanelView */
-export function FilesPanel({ store, sessionKey, narrow }: { store: ChatStore; sessionKey: SessionKey; narrow: boolean }) {
-    const tree = useMemo(() => new FilesTree(store, sessionKey), [store, sessionKey]);
+export function FilesPanel({ store, sessionKey }: { store: ChatStore; sessionKey: SessionKey }) {
+    const [loc, setLoc] = useState<FilesLocation>({ path: "" });   // state: ui (where the views are; per panel)
+    const cwd = loc.path;
+    const setCwd = (path: string) => setLoc((l) => ({ ...l, path }));
+    const tree = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount]);
+    const probe = useMemo(() => new FilesTree(store, sessionKey, loc.mount), [store, sessionKey, loc.mount]);
+    const mode = filesMode.value;
     useEffect(() => {
         tree.open("");
         const off = store.onFilesChanged((k, c) => { if (k === sessionKey) tree.relist(c.dirs); });
-        return () => { off(); tree.close(""); tree.dirs.value = new Map(); };
+        return () => { off(); tree.close(""); tree.clear(); probe.clear(); };
     }, [tree]);
+    // The list and the grid draw one open folder: make sure `cwd` is open (the tree may have closed it), or fall back to the root.
+    useEffect(() => {
+        if (mode === "tree" || cwd === "") return;
+        let live = true;
+        void tree.reveal(cwd).then((r) => { if (live && !r.ok) setCwd(""); });
+        return () => { live = false; };
+    }, [mode, cwd, tree]);
     const menuFor: RowMenuFor = (e, stored, detail) => {
         const action = fileAction(e, stored, detail);
         return action ? <FileRowMenu store={store} sessionKey={sessionKey} entry={e} label={rowLabel(e)} action={action} /> : null;
     };
+    /** Go to a folder: open the way to it, make it the view's folder, and in the tree scroll it into view. */
+    const go = async (path: string): Promise<string | null> => {
+        const r = await tree.reveal(path);
+        if (!r.ok) return r.message;
+        const p = parsePath(path) ?? "";
+        setCwd(p);
+        if (filesMode.value === "tree") {
+            (globalThis.requestAnimationFrame ?? setTimeout)(() => {
+                const el = [...document.querySelectorAll<HTMLElement>(".fp [data-path]")].find((x) => x.dataset.path === p);
+                el?.scrollIntoView?.({ block: "nearest" });
+            });
+        }
+        return null;
+    };
+    const complete = async (parent: string): Promise<readonly FileListEntry[] | null> => {
+        const r = await probe.reveal(parent);
+        return r.ok ? probe.dirs.value.get(parent)?.entries ?? null : null;
+    };
+    const onToggle = (p: string, stored: string | null) => {
+        tree.toggle(p, stored);
+        setCwd(tree.dirs.value.has(p) ? p : parentOf(p));
+    };
     return <>
-        <FilesPanelView dirs={Object.fromEntries(tree.dirs.value)} onToggle={(p, stored) => tree.toggle(p, stored)} onMore={(p) => tree.more(p)} onClose={() => setFilesOpen(false)} narrow={narrow} menuFor={menuFor} />
+        <FilesPanelView dirs={Object.fromEntries(tree.dirs.value)} mode={mode} mount={loc.mount} onMode={setFilesMode} cwd={cwd} onGo={go} complete={complete} onPathEnd={() => probe.clear()}
+            onOpen={(p, stored) => { tree.open(p, stored); setCwd(p); }} onUp={() => setCwd(parentOf(cwd))}
+            onToggle={onToggle} onMore={(p) => tree.more(p)} menuFor={menuFor} />
         <FileShowConfirm />
     </>;
 }

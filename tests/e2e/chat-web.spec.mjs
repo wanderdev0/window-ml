@@ -4165,8 +4165,98 @@ test("files panel, desktop: closed until opened, a folder lists on opening, and 
     await page.reload();
     await page.locator(".chat").waitFor();
     await expect(page.locator(".fp")).toBeVisible();
-    await page.locator(".fp-close").click();
+    // The dock's tab bar is the panel's header now: its close is the tab's own ✕, which arrives with the pointer.
+    await page.getByRole("tab", { name: "Files" }).hover();
+    await page.getByRole("button", { name: "Close Files" }).click();
     await expect(page.locator(".fp")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the files panel's views and path bar: a tree, a list or a grid of one folder, and a bar that only navigates ---
+
+test("files panel views: the list sorts with folders first and says so in aria-sort, the grid draws kind icons, and the view survives a reload", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    await expect(page.getByRole("radio", { name: "Tree view" })).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("radio", { name: "List view" }).click();
+    await expect(page.locator(".fp-list")).toBeVisible();
+    const name = page.locator(".fp-th-name");
+    await expect(name).toHaveAttribute("aria-sort", "ascending");
+    await page.locator(".fp-lrow", { hasText: "agent" }).first().click();
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    await page.locator(".fp-sort", { hasText: "Size" }).click();
+    await expect(page.locator(".fp-th-size")).toHaveAttribute("aria-sort", "ascending");
+    await page.locator(".fp-sort", { hasText: "Size" }).click();
+    await expect(page.locator(".fp-th-size")).toHaveAttribute("aria-sort", "descending");
+    await expect(page.locator(".fp-lrow").first().locator(".fp-name")).toHaveText(/./);
+    await page.getByRole("radio", { name: "Grid view" }).click();
+    await expect(page.locator(".fp-tile .fp-kind-icon").first()).toBeVisible();
+    await expect(page.locator(".fp-tile", { hasText: "out.json" }).locator(".fp-kind-code")).toHaveCount(1);
+    await page.getByRole("button", { name: "Up to the parent folder" }).click();
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("Files");
+    await page.reload();
+    await page.locator(".chat").waitFor();
+    await expect(page.getByRole("radio", { name: "Grid view" })).toHaveAttribute("aria-checked", "true");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel path bar: completes by prefix from the keyboard, says in words that a path does not exist, Escape cancels, and the tree expands to the path", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    const input = page.getByRole("combobox", { name: "Path" });
+    await page.locator(".fp-path").click({ position: { x: 150, y: 5 } });
+    await expect(input).toBeFocused();
+    await input.fill("AT");
+    await expect(page.getByRole("option", { name: /attached/ })).toBeVisible();
+    await input.press("Tab");
+    await expect(input).toHaveValue("attached/");
+    await input.fill("nope");
+    await input.press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "No such folder: nope" })).toBeVisible();
+    await input.press("Escape");
+    await expect(input).toHaveCount(0);
+    await page.locator(".fp-path-edit").click();
+    await page.getByRole("combobox", { name: "Path" }).fill("../x");
+    await page.getByRole("combobox", { name: "Path" }).press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "No such folder" })).toBeVisible();
+    await page.getByRole("combobox", { name: "Path" }).fill("agent");
+    await page.getByRole("combobox", { name: "Path" }).press("Enter");
+    await expect(page.locator(".fp-row", { hasText: "agent" }).first()).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the dock remembers where each panel was put, and its size ---
+
+test("files panel is a dock panel: moved to the left edge and resized, it is there at that width after a reload and after closing and reopening it", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    await expect(page.locator(".chat-dock-right .fp")).toBeVisible();
+    await page.getByRole("button", { name: "Files options" }).click();
+    await page.getByRole("menuitemradio", { name: "Dock to the left" }).click();
+    const left = page.locator(".chat-dock-left");
+    await expect(left.locator(".fp")).toBeVisible();
+    const w0 = (await left.boundingBox()).width;
+    const edge = await left.locator(".dock-edge").boundingBox();
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + edge.width / 2 + 60, edge.y + 200, { steps: 4 });
+    await page.mouse.up();
+    const w1 = (await left.boundingBox()).width;
+    expect(Math.round(w1 - w0)).toBe(60);
+    await page.reload();
+    await page.locator(".chat").waitFor();
+    await expect(page.locator(".chat-dock-left .fp")).toBeVisible();
+    expect(Math.abs((await page.locator(".chat-dock-left").boundingBox()).width - w1)).toBeLessThanOrEqual(1);
+    await page.getByRole("tab", { name: "Files" }).hover();
+    await page.getByRole("button", { name: "Close Files" }).click();
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await page.locator(".chat-files-btn").click();
+    await expect(page.locator(".chat-dock-left .fp")).toBeVisible();
+    expect(Math.abs((await page.locator(".chat-dock-left").boundingBox()).width - w1)).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4212,7 +4302,10 @@ test("files panel, phone width: the header holds the button and does not overflo
     await expect(page.locator(".chat-files-btn")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.locator(".chat-files-btn").click();
-    await expect(page.locator(".fp.narrow")).toBeVisible();
+    // A dock panel at phone width is the dock's one full-screen region, with its tab and the tab's ✕.
+    await expect(page.locator(".chat-dock.full .fp")).toBeVisible();
+    await expect(page.locator(".chat-dock.full").getByRole("tab", { name: "Files" })).toBeVisible();
+    await expect(page.locator(".chat-dock.full").getByRole("button", { name: "Close Files" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.close();

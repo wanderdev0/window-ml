@@ -3,7 +3,8 @@
 // adds, removal and a session's deletion, and what is read back from storage (only well-formed policies).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { evalPolicy } from "../src/readonly-exec/policy-realm.ts";
+import { evalPolicy, brokenReason } from "../src/readonly-exec/policy-realm.ts";
+import { ResourceStop, STOP_BOUND } from "../src/readonly-exec/limits.ts";
 
 // Storage as a previous worker left it, read at module load: one well-formed global policy and assorted junk.
 const STORED = {
@@ -565,6 +566,7 @@ test("brokenPhrase says each reason evalPolicy gives in a few plain words", () =
     const say = (src) => P.brokenPhrase(evalPolicy(src, f, "deny").broken);
     assert.equal(say("(c)=>c.argvv[0]==='cat'"), "it reads a field the call does not have ('argvv')");
     assert.equal(say("(c)=>{const f=(n)=>n===0?0:f(n-1)+f(n-1); f(30); return true}"), "it ran out of steps");
+    // Whichever guard fires first: V8's RangeError on the default stack (about 250 calls deep in the evaluator), ResourceStop("depth") on a larger one. Both read the same.
     assert.equal(say("(c)=>{const f=(n)=>n===0?0:1+f(n-1); return f(2000)>1}"), "it is nested too deep");
     assert.equal(say("(c)=>c.argv.length"), "it returned something that is not true or false");
     assert.equal(say("(c)=>null"), "it returned something that is not true or false");
@@ -597,6 +599,27 @@ test("each phrase reads inside the model's parentheses, and no label or detail c
     assert.equal(P.brokenPhrase("Stopped: the script used its whole step budget (50000 steps) and nothing it computed, printed or added was kept. Bound the loop or narrow the work."), "it ran out of steps");
     assert.equal(P.brokenPhrase("Stopped: the script reached a step that needs more than the 120 steps left of its 50,000-step budget"), "it ran out of steps");
     assert.equal(P.brokenPhrase("Stopped: the script's own functions nested too deep for the read-only dialect (at most 256 calls)"), "it is nested too deep");
+});
+
+test("a stored reason in an older wording still reads as its phrase: old state meets the new matcher", () => {
+    // No code writes "calls nested more than N deep" into a policy's reason today; a reason stored before is read as it was.
+    assert.equal(P.brokenPhrase("calls nested more than 256 deep"), "it is nested too deep");
+    assert.equal(P.brokenPhrase("RangeError: Maximum call stack size exceeded"), "it is nested too deep");
+});
+
+test("every resource stop, stored as evalPolicy stores it, reads as its own phrase", () => {
+    // Enumerated from STOP_BOUND, which is keyed by every StopKind: a new kind, or a reworded stop, reddens a row here.
+    const want = {
+        steps: "it ran out of steps", "steps-left": "it ran out of steps", depth: "it is nested too deep",
+        loop: P.brokenPhrase("not allowed in a policy: `while` and `do…while` are for scripts, not policies; loop with `for (const x of …)`"),
+        string: "it fails when it runs", collection: "it fails when it runs", expanded: "it fails when it runs",
+        "expanded-chars": "it fails when it runs", cells: "it fails when it runs",
+    };
+    const kinds = Object.keys(STOP_BOUND);
+    assert.deepEqual([...kinds].sort(), Object.keys(want).sort(), "one expected phrase per StopKind");
+    for (const kind of kinds) for (const o of [{}, { budget: 50_000, left: 120, shell: true, stage: "map" }]) {
+        assert.equal(P.brokenPhrase(brokenReason(new ResourceStop(kind, o))), want[kind], `${kind} ${JSON.stringify(o)}`);
+    }
 });
 
 test("an edit may make a policy an ask, and an ask back into an allow; the edit that narrows an allow is reasoned as narrowed", () => {
