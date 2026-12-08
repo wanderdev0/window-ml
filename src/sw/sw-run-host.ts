@@ -66,6 +66,7 @@ import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelect
 import { finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
 import { withEnv } from "./sw-current-env";
 import { withRuntime } from "./sw-current-runtime";
+import { namesMounts, withMounts } from "./sw-current-mounts";
 import { isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
@@ -79,7 +80,7 @@ import { ingestSessionEvent, saveRunHistory } from "./sw-sessions";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoDeps } from "./iso-channel";
-import { fsCallFor } from "./sw-fs-call";
+import { fsCallFor, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
@@ -1513,10 +1514,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),
-                                ...(snap && execNames(js).current ? { current: async () => withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log: eventsForRun(await runLog.all(), runId) })), tabId, !!p.autoApproveReadonly, !byWorker())), runId), runId) } : {}),
+                                ...(snap && execNames(js).current ? { current: async () => withMounts(await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log: eventsForRun(await runLog.all(), runId) })), tabId, !!p.autoApproveReadonly, !byWorker())), runId), runId), runId, byWorker() && namesMounts(js)) } : {}),
                             }).finally(() => fsCall?.end());
                             // A reading taken after a wait for the person is not simultaneous with one taken before: say so.
-                            return shWaited >= 1000 ? { ...out, result: `${out.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : out;
+                            const spaced = { ...out, result: withNoSpace(out.result, fsCall?.noSpace()) };
+                            return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
                             });
                             if ("detached" in leased) return { result: leased.detached.text, renderIn: execCodeIn(js), ...(leased.detached.redactions ? { redactions: leased.detached.redactions } : {}) };
@@ -1935,7 +1937,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // into it (sw-shared-watches.ts), which is async, and the evaluator asks for the snapshot synchronously.
                     // A snapshot that cannot be made is not the run's end: the survey falls through to the person.
                     let current: import("../agent/current-context").CurrentSnapshot | undefined;
-                    try { current = snap && wantsLog ? await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log })), tabId, !!p.autoApproveReadonly, !byWorker())), runId), runId) : undefined; } catch (e) {
+                    try { current = snap && wantsLog ? await withMounts(await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log })), tabId, !!p.autoApproveReadonly, !byWorker())), runId), runId), runId, byWorker() && namesMounts(args.js)) : undefined; } catch (e) {
                         recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "current-failed", reason: e instanceof Error ? e.message || e.name : String(e), detail: { tool: name } });
                         return null;
                     }

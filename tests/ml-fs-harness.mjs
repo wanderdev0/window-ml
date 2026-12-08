@@ -26,13 +26,16 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
  * @param o.bindingWrites the binding's switch alone (`mlFs`'s `writes`), default `writes`; implies `agent`
  * @param o.quotaBytes the session's quota for run-made files (the `filesQuotaMB` setting, in bytes), or an async
  *   function giving it at each ask, for a row that changes the setting mid-write
+ * @param o.storageFree the browser's estimate of its free storage, in bytes, or null for none (the reader's
+ *   `storageFree`); absent, the reader has none
  * @returns `fs` (ml.fs), `ask` (the world's raw channel, as a script that bypasses the facade would call it), `serve`
  *   (the iso server), `server` (the offscreen side), `sent` (every message the relay sent), `end` (the exec's end),
+ *   `relay` (the worker's side, with `noSpace()`),
  *   `clock` (`{ t }`, the offscreen server's time, for the idle rows), `committed` (each session a commit through the
  *   server reported), and with `agent`, `put(session, path, bytes)`, which commits a file at a reader path
  *   (`agent/x.txt`) as an earlier run did, `get(session, path)`, its bytes or null, and `usage(session)`, its stored total
  */
-export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes } = {}) {
+export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes, storageFree } = {}) {
     if (workerWrites || bindingWrites) agent = true;
     const data = {}, rows = {};
     for (const [s, files] of Object.entries(sessions)) {
@@ -45,7 +48,7 @@ export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false,
     }
     const source = { attached: async (s) => rows[s] ?? [], blob: async (k) => new Blob([data[k]]), secretForms: async () => forms };
     const store = agent ? new AgentFiles({ idb: new IDBFactory(), dbName: "mlfs" }) : undefined;
-    const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}) });
+    const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}), ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}) });
     const put = async (session, path, bytes) => {
         const ch = reader.openChannel("files");
         ch.setSession(session);
@@ -86,5 +89,5 @@ export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false,
         return r.ok;
     };
     const fs = mlFs((op, args) => ask({ op: "fs", call: op, args }), { writes: bindingWrites });
-    return { fs, ask, serve, server, sent, end: relay.end, put, get, usage, clock, committed, reader, store };
+    return { fs, ask, serve, server, sent, end: relay.end, relay, put, get, usage, clock, committed, reader, store };
 }

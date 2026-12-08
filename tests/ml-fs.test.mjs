@@ -372,8 +372,10 @@ test("every *Sync member, every callback form and each listed member refuses at 
     for (const name of ["readFileSync", "existsSync", "statSync", "writeFileSync"]) assert.throws(() => fs[name]("/files"), { code: "ERR_ML_FS_UNSUPPORTED", message: /await ml\.fs\./ }, name);
     assert.throws(() => fs.readFile("/files/attached/h1/notes.txt", () => {}), { code: "ERR_ML_FS_UNSUPPORTED", message: /promise form/ });
     assert.throws(() => fs.stat("/files", "x", () => {}), { code: "ERR_ML_FS_UNSUPPORTED" });
-    for (const name of ["createWriteStream", "watch", "watchFile", "unwatchFile", "fchmod", "mkdtemp", "statfs"])
+    for (const name of ["createWriteStream", "watch", "watchFile", "unwatchFile", "fchmod", "mkdtemp"])
         assert.throws(() => fs[name]("/files"), { code: "ERR_ML_FS_UNSUPPORTED" }, name);
+    // statfs left this list: a member (ml-fs-space.test.mjs), a promise at the call, never a throw.
+    assert.ok(fs.statfs("/files") instanceof Promise);
 });
 
 /**

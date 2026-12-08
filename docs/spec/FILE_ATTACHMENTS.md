@@ -936,7 +936,8 @@ builder tests each:
   `createReadStream` left this list; it is a member, as "`ml.fs`" under rulings 22 and 23 has it;
 - `watch`, `watchFile`, `unwatchFile`;
 - `fchmod`, which `fs/promises` does not have;
-- `mkdtemp` until the write members land (then a member over `mkdir`, the coordinator's ruling on B.4), `statfs`. AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
+- `mkdtemp` until the write members land (then a member over `mkdir`, the coordinator's ruling on B.4). `statfs` left
+  this list on 2026-12-08: it is a member ("Space and mounts", below). AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
   dump and ML_TABLE.md's byte-exact copy are `ml.fs.cp`. `opendir` left it too (the coordinator's ruling): it is a
   member, paging its entries, as "`ml.fs`" under rulings 22 and 23 has it;
 - encodings: `utf8`, `utf-8`, `latin1`, `base64`, `hex` and none; any other: "supported: …".
@@ -1008,9 +1009,10 @@ preview, like any other exec value.
   value that is not a positive whole number reads as the default, and a larger number widens it. The model may propose
   a change to it (ruling 76, Shane, 2026-11-19) through `change_setting` (MODEL_SETTINGS.md, "The surface"), as for
   `taskTurnChainMax`: the key is guarded, so a change always asks the person. Over the quota, a write rejects with
-  `ENOSPC`, and the message names the quota in MiB, removing files under `/files/agent/` (`os.remove` in Python; it
-  names `ml.fs.rm` and the files panel once they are built), and asking the person to raise `filesQuotaMB` with
-  `change_setting`. It is checked on every chunk written and every truncate, and again at the commit, against what the
+  `ENOSPC`, and the message names the quota in MiB, where to read what is left (`os.statvfs("/files")`,
+  `ml.fs.statfs("/files")`), removing files under `/files/agent/` (`os.remove` in Python; it names `ml.fs.rm` and the
+  files panel once they are built), and asking the person to raise `filesQuotaMB` with `change_setting`. How that line
+  reaches the model in each tool: "Space and mounts", below. It is checked on every chunk written and every truncate, and again at the commit, against what the
   session has stored plus every pending file of the session on any channel. BUILT: the offscreen document cannot read
   the settings, so it asks the service worker at each file opened for writing (`FILES_QUOTA`, answered to the offscreen
   document only); an ask that fails refuses the open with `EIO`. The quota's value is read when a file opens for
@@ -1052,6 +1054,56 @@ preview, like any other exec value.
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
   files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
   when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).
+
+#### Space and mounts
+
+BUILT 2026-12-08 (the coordinator's ruling on the disk half of the limits tooling, 2026-12-07; the memory half is
+MEMORY_LIMITS.md). Every figure is in bytes, and is exact or absent, never a guess. Like the memory figures, these are
+ask-only: nothing is added to the system prompt.
+
+- **`ml.fs.statfs(path, { bigint })`** answers Node's `StatFs` for any path under `/files` that exists, read live at the
+  call: `bsize` and `frsize` 1, so every figure is a byte count; `blocks` the session's quota (`filesQuotaMB`); `bfree`
+  and `bavail` what a write may still take; `files` and `ffree` 0 (no inode limit, as Linux reports one without). The
+  figures are the same for every path under `/files`: the quota covers `agent/`, and the attachments count toward none.
+  A path that does not exist is `ENOENT`, as `stat` is; `/tmp` and `/home` are not in `ml.fs` (they are the Python
+  sandbox's memory), so they are `ENOENT` too. It answers whether or not `ml.fs`'s writes are switched on, since a
+  Python cell writes there today.
+- **What a write may still take** is the quota less this session's stored files and every file of this session open
+  for writing on any channel (so two writes in flight are never told the same room), capped by the browser's own
+  estimate of the storage it has left (`navigator.storage.estimate`). That estimate is the browser's and is rounded, so
+  `bfree` can be the browser's figure rather than the quota's: statfs is advisory, as it is on any disk. With no quota
+  the total is what is used plus the estimate; with neither, every figure is 0. `used` is this session's alone: no
+  other session's files are counted or named.
+- **Python** reads the same figures with `os.statvfs` and `shutil.disk_usage` on `/files` (the mount's `statfs`,
+  `src/python/files-mount.ts`). Without it, Emscripten made up 1,000,000 blocks of 4096 bytes, half free. Python's
+  `/tmp` and `/home` are MEMORY_LIMITS.md's, section 3a.
+- **ENOSPC, and where its line reaches the model.** The quota's line is above ("The quota"). When the browser's own
+  storage runs out first, the commit fails whole (nothing lands, the usage is unchanged) and the line is: "ENOSPC: the
+  browser's own storage is full, so '<path>' was not written; this session's quota of N MiB was not reached. Remove
+  files under /files/agent/ (os.remove in Python), or ask the person to free storage in this browser." Both name the
+  file by its absolute path. Neither tool showed the quota's line before 2026-12-08: a Python cell ended with
+  `OSError: [Errno 51] No space left on device` (Pyodide's ENOSPC is 51, not Linux's 28), and `ml.fs` with Node's
+  message for the code. Now each tool appends
+  the reader's line once, only to a call that FAILED on it: an `exec` whose error is `ml.fs`'s ENOSPC (the worker
+  appends it; the line never enters the isolated world), and a Python cell whose traceback ends in that `OSError` from
+  the mount (the mount keeps the newest line during the cell and empties it at the next cell's start). A script or cell
+  that caught the error, or failed on something else, gets nothing added.
+- <a id="ml-current-mounts"></a>**`ml.current.mounts`** (the name is open with Shane: `CURRENT_MOUNTS`,
+  `src/sw/sw-current-mounts.ts`, and this anchor are the places a rename touches) is a table read at the exec's start,
+  only for a script that names it, in a run the worker built, with columns `path`, `kind`, `exec`, `python`,
+  `lifetime`, `size`, `used`:
+
+  | path | kind | exec | python | lifetime | size | used |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `/files/attached` | `attachments` | `r` | `r` | `this session` | null | null |
+  | `/files/agent` | `files` | `r` (`rw` once both of `ml.fs`'s write switches are on) | `rw` | `this session` | the quota | this session's files |
+  | `/tmp` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
+  | `/home` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
+
+  Only exact figures enter it: the browser's estimate never does (`ml.fs.statfs` reads that, live). A null in `exec` or
+  `python` means that tool does not see the folder. Python has no `ml.current`; it reads `os.statvfs`. The member is
+  kept out of the system prompt's one-line signature of `ml.current` (`ASK_ONLY_CURRENT`, `scripts/gen-api-docs.mjs`)
+  and documented in `agent_api_docs`.
 
 #### `ml.files` is superseded
 

@@ -91,6 +91,10 @@ export interface MlFs {
     /** Resolves when the path exists; `W_OK` rejects with `EROFS`. Also `opendir`, `realpath`, `constants`, and
      *  `createReadStream(path, { start, end, encoding, highWaterMark })`: iterate it with `for await`; it has no `on` or `pipe`. */
     access(path: string, mode?: number): Promise<void>;
+    /** The space for this session's files, read now: Node's `StatFs` in bytes (`bsize` 1). `blocks` is the quota, and
+     *  `bavail` what a write may still take: the quota left or the browser's own rounded estimate, the smaller. The same
+     *  for every path under `/files`; Python's `os.statvfs("/files")` gives the same figures. */
+    statfs(path: string, options?: { bigint?: boolean }): Promise<unknown>;
 }
 
 /** `ml.sh`: programs on the person's machine, from an approved `exec`, which then runs in an isolated world rather than

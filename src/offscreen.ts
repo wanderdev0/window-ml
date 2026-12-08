@@ -96,6 +96,11 @@ const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesH
         if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes <= 0) throw new Error("the quota could not be read");
         return bytes;
     },
+    // What statfs caps the quota left with: the browser's estimate for this extension's storage, rounded by the browser.
+    storageFree: async () => {
+        const e = await navigator.storage?.estimate?.();
+        return e && typeof e.quota === "number" && typeof e.usage === "number" ? Math.max(0, e.quota - e.usage) : null;
+    },
     onLost: (rec) => {
         void agentFiles.noteLost(rec).catch(() => { /* the run log still has it */ });
         try { chrome.runtime.sendMessage({ type: "FILES_LOST", ...rec }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }

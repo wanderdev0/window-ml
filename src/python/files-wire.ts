@@ -25,7 +25,7 @@ export function allocFilesShared(): FilesShared {
 }
 
 /** The operations a request may name: the channel's members, less the offscreen document's own `setSession`/`dispose`. */
-export type FilesOp = "stat" | "opendir" | "open" | "read" | "fstat" | "close" | "begin" | "openWrite" | "write" | "truncate" | "closeWrite" | "rename" | "unlink" | "mkdir" | "rmdir" | "commitTx" | "abortTx";
+export type FilesOp = "stat" | "opendir" | "open" | "read" | "fstat" | "close" | "statfs" | "begin" | "openWrite" | "write" | "truncate" | "closeWrite" | "rename" | "unlink" | "mkdir" | "rmdir" | "commitTx" | "abortTx";
 
 /** One request, as the worker posts it: `bytes` only for a `write`. */
 export interface FilesRequest {
@@ -78,7 +78,7 @@ export function makeRequester(shared: FilesShared, post: (m: unknown, transfer?:
 }
 
 /** Every op a request may name; anything else (a prototype name, `setSession`, `dispose`) is never called. */
-const FILES_OPS: ReadonlySet<string> = new Set<FilesOp>(["stat", "opendir", "open", "read", "fstat", "close", "begin", "openWrite", "write", "truncate", "closeWrite", "rename", "unlink", "mkdir", "rmdir", "commitTx", "abortTx"]);
+const FILES_OPS: ReadonlySet<string> = new Set<FilesOp>(["stat", "opendir", "open", "read", "fstat", "close", "statfs", "begin", "openWrite", "write", "truncate", "closeWrite", "rename", "unlink", "mkdir", "rmdir", "commitTx", "abortTx"]);
 
 /** The ops whose answer is a new descriptor or txn, released again when the request was abandoned. */
 const OPENS: Partial<Record<FilesOp, (v: any, ch: FilesChannel) => Promise<unknown>>> = {

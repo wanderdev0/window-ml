@@ -41,6 +41,39 @@ export interface DirEntryDetail {
     unhide?: "remove" | "show";
 }
 
+/**
+ * What `statfs` answers for a path under `/files` (FILE_ATTACHMENTS.md, "Space and mounts"): this session's quota for
+ * the files its runs make, what they take now with every open file's pending part counted, and the browser's estimate
+ * of the storage it has left. Each figure is in bytes and null where there is none.
+ */
+export interface FsSpace {
+    /** The `filesQuotaMB` setting, in bytes; null where no quota applies. */
+    quota: number | null;
+    /** This session's stored files under `agent/`, plus what every file open for writing adds now. */
+    used: number;
+    /** The browser's own estimate of the storage it has left (`navigator.storage.estimate`), rounded by the browser; null
+     *  where it gives none. */
+    browserFree: number | null;
+}
+
+/** Node's `StatFs`, as `ml.fs.statfs` and Python's `os.statvfs` on `/files` give it. */
+export interface StatFsFigures { type: number; bsize: number; blocks: number; bfree: number; bavail: number; files: number; ffree: number }
+
+/**
+ * {@link FsSpace} as a file system's figures, in blocks of one byte so every figure is a byte count. What a write may
+ * still take is the quota left or the browser's estimate, the smaller; the total is the quota, or with none what is used
+ * plus what is left. No inode limit, so `files` and `ffree` are 0, as Linux reports a file system without one. With
+ * neither a quota nor an estimate every figure is 0: no figure, never a made-up one.
+ * @param s the reader's answer
+ */
+export function statFsOf(s: FsSpace): StatFsFigures {
+    const left = s.quota === null ? null : Math.max(0, s.quota - s.used);
+    const room = left === null ? s.browserFree : s.browserFree === null ? left : Math.min(left, s.browserFree);
+    const free = room === null ? 0 : Math.max(0, Math.floor(room));
+    const blocks = s.quota ?? (room === null ? 0 : s.used + free);
+    return { type: 0, bsize: 1, blocks, bfree: free, bavail: free, files: 0, ffree: 0 };
+}
+
 /** How `openWrite` starts the pending part: empty, seeded by reference with the version it replaces, or only if new. */
 export type WriteFlags = "w" | "a" | "r+" | "x";
 
@@ -70,6 +103,8 @@ export interface FilesChannel {
     read(fd: number, position: number, length: number, dest: Uint8Array): Promise<number>;
     fstat(fd: number): Promise<FileStat>;
     close(fd: number): Promise<void>;
+    /** The space this session's files have, for any path under `/files` that exists: {@link FsSpace}. */
+    statfs(path: string): Promise<FsSpace>;
     begin(): Promise<Txn>;
     openWrite(path: string, flags: WriteFlags, txn: Txn): Promise<{ wfd: number; size: number }>;
     /** Write `bytes` (≤ 512 KiB) at `position`; past the end zero-fills. ENOSPC leaves the txn open. */

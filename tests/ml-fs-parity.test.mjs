@@ -360,7 +360,10 @@ test("members ml.fs does not have throw ERR_ML_FS_UNSUPPORTED at the call; the f
     // While writes are off every folder is read-only, agent/ too: EROFS (with writes on, EPERM: ml-fs-writes.test.mjs).
     await assert.rejects(mine.symlink(f, ML_P("agent/link")), { code: "EROFS", syscall: "symlink", path: f, dest: ML_P("agent/link") });
     await assert.rejects(mine.readlink(f), { code: "EINVAL", syscall: "readlink", path: f });
-    refusedAtTheCall(() => mine.statfs(ML_P("")), "statfs");
+    // statfs is a member: Node's StatFs fields, as numbers (the figures: ml-fs-space.test.mjs).
+    const theirs = await nodeFsp.statfs(tmp), ours = await mine.statfs(ML_P(""));
+    assert.deepEqual(Object.keys(ours).sort(), Object.keys(theirs).sort());
+    for (const v of Object.values(ours)) assert.equal(typeof v, "number");
 });
 
 test("where Node and a file system without modes or links agree, ml.fs answers as Node: ENOENT, EINVAL, EEXIST", T, async () => {

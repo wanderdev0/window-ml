@@ -161,6 +161,55 @@ test("real reader: a write past the session's quota fails ENOSPC, lands nothing,
     assert.equal(out, "ENOSPC");
     assert.equal(await ctl("committed", "s1", "agent/huge.bin"), undefined);
     assert.equal(await ctl("usage", "s1"), before);
+    // What to do: the same write uncaught, and the cell's error ends with the reader's line, once (before this, the
+    // model got "OSError: [Errno 51] No space left on device", Pyodide's ENOSPC, and nothing else).
+    const r = await cell("with open('/files/agent/huge.bin', 'wb') as f: f.write(b'\\0' * (5 * 1024 * 1024))");
+    assert.equal(r.ok, false);
+    const lines = String(r.error).trimEnd().split("\n");
+    assert.match(lines.at(-2), /^OSError: \[Errno \d+\] No space left on device/);
+    assert.equal(lines.at(-1), `ENOSPC: '/files/agent/huge.bin' would take this session's files past their quota of 4 MiB. os.statvfs("/files") in Python or ml.fs.statfs("/files") in exec reads what is left. Remove files under /files/agent/ (os.remove in Python), or ask the person to raise filesQuotaMB (change_setting).`);
+    assert.equal(String(r.error).split("would take this session's files").length, 2, "the line once");
+    assert.equal(await ctl("usage", "s1"), before);
+});
+
+test("real reader: the quota line is not added when the cell failed on something else, or only says ENOSPC's errno", T, async () => {
+    // Caught the ENOSPC, then failed on another error whose text holds ENOSPC's errno line.
+    const caught = await cell([
+        "try:",
+        "    with open('/files/agent/huge.bin', 'wb') as f: f.write(b'\\0' * (5 * 1024 * 1024))",
+        "except OSError: pass",
+        "import errno",
+        "raise ValueError(f'OSError: [Errno {errno.ENOSPC}] No space left on device')",
+    ].join("\n"));
+    assert.equal(caught.ok, false);
+    assert.doesNotMatch(String(caught.error), /filesQuotaMB/);
+    // A cell's own OSError 28 with no ENOSPC from the reader in it.
+    const own = await cell("import errno\nraise OSError(errno.ENOSPC, 'No space left on device')");
+    assert.equal(own.ok, false);
+    assert.match(String(own.error), /OSError: \[Errno \d+\] No space left on device/);
+    assert.doesNotMatch(String(own.error), /filesQuotaMB/);
+});
+
+test("real reader: a cell after one that failed on the quota does not show the older line", T, async () => {
+    const full = await cell("with open('/files/agent/huge.bin', 'wb') as f: f.write(b'\\0' * (5 * 1024 * 1024))", "run-nospace");
+    assert.match(String(full.error), /filesQuotaMB/);
+    const next = await cell("import errno\nraise OSError(errno.ENOSPC, 'No space left on device')", "run-nospace");
+    assert.equal(next.ok, false);
+    assert.doesNotMatch(String(next.error), /filesQuotaMB/);
+});
+
+// --- os.statvfs on /files: the figures ml.fs.statfs gives ---
+
+test("real reader: os.statvfs and shutil.disk_usage on /files give the quota and what is left, in bytes", T, async () => {
+    const used = await ctl("usage", "s1");
+    const out = await ok([
+        "import os, shutil",
+        "v = os.statvfs('/files/agent')",
+        "print(v.f_bsize, v.f_frsize, v.f_blocks, v.f_bfree, v.f_bavail, v.f_files, v.f_ffree)",
+        "print(tuple(shutil.disk_usage('/files')) == (v.f_blocks, v.f_blocks - v.f_bfree, v.f_bavail))",
+        "print(tuple(os.statvfs('/files/attached'))[:5] == tuple(v)[:5])",
+    ].join("\n"));
+    assert.deepEqual(out.split("\n"), [`1 1 ${QUOTA} ${QUOTA - used} ${QUOTA - used} 0 0`, "True", "True"]);
 });
 
 // --- a fake written back to its own file (SECRET_HANDLES.md, rulings 100 and 101) ---
