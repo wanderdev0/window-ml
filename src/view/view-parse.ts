@@ -7,6 +7,7 @@
 // (docs/spec/PROVENANCE_TEMPLATES.md, "The admitted node kinds": the parser never compiles or evaluates a string).
 
 import { VIEW_MAX_DEPTH } from "./view-node";
+import { readsAsTypeList } from "./view-type";
 
 /** A node of the parsed template, before the level-1 check: JS expressions, patterns and JSX, each with its position. */
 export type PNode = { type: string; line: number; col: number; [k: string]: any };
@@ -506,14 +507,15 @@ class Parser {
     /**
      * A type-argument list directly before a call's `(` (`f<T>(x)`, `.map<Item>(...)`), as tsc reads `a < b > (c)`: a
      * Type node from the `<`, the cursor left at the `(`; or null with the cursor where it was, when the `<` is a
-     * comparison (no `>` closing a bracket-balanced run, an operator only an expression has, or no `(` after it).
+     * comparison: the run up to its `>` does not read as a type list (`readsAsTypeList`, every type form, admitted or
+     * not), or no `(` follows the `>`.
      */
     typeArgsBeforeCall(): PNode | null {
         const save = this.i;
         this.i++;
         this.skipType(">");
         const inner = this.src.slice(save + 1, this.i);
-        if (this.peek() === ">" && !/&&|\|\||[=!<>]=|[+*%\/]/.test(inner)) {
+        if (this.peek() === ">" && readsAsTypeList(inner)) {
             this.i++;
             const node = this.node("Type", save, { text: this.src.slice(save, this.i) });
             this.ws();

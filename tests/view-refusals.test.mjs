@@ -743,22 +743,55 @@ test("type words outside the form: true and false are literal types; never, void
     refused(slot("{data.a as }"), "type:other");
 });
 
-test("type arguments on a call are refused by name, and the method name is never recorded as a data key", () => {
+test("type arguments on a call are refused by name; only the receiver and the arguments are read as chains", () => {
     const rows = [
-        ["({ data }) => <List>{data.items.map<Item>(i => <Li>{i}</Li>)}</List>", "data.items.map"],
-        ["({ data }) => <List>{data.items.map<Array<Item>>(i => <Li>{i}</Li>)}</List>", "data.items.map"],
-        [slot("{data.x.toFixed<number>(2)}"), "data.x.toFixed"],
-        [slot("{data.x?.toFixed<number>(2)}"), "data.x.toFixed"],
-        [slot("{f<T>(data.x)}"), null],
+        ["({ data }) => <List>{data.items.map<Item>(i => <Li>{i}</Li>)}</List>", ["data.items"]],
+        ["({ data }) => <List>{data.items.map<Array<Item>>(i => <Li>{i}</Li>)}</List>", ["data.items"]],
+        [slot("{data.a.map<Item>(data.e)}"), ["data.a", "data.e"]],
+        [slot("{data.x.toFixed<number>(2)}"), ["data.x"]],
+        [slot("{data.x?.toFixed<number>(2)}"), ["data.x"]],
+        [slot("{f<T>(data.x)}"), ["data.x"]],
+        // a type kind 13 refuses is still a type: tsc reads the run as type arguments
+        [slot("{data.a<() => never>(data.e)}"), ["data", "data.e"]],
     ];
-    for (const [src, method] of rows) {
+    for (const [src, chains] of rows) {
         const r = refused(src, "generic-call");
         assert.match(r.errors.find(e => e.construct === "generic-call").text, /^a type argument on a call is not in the view language; write the call without <\.\.\.>$/);
-        if (method) assert.ok(!r.chains.some(c => c.chain.text.replace("?.", ".") === method), `${src}: ${method} is not a data key`);
+        assert.deepEqual(r.chains.map(c => c.chain.text).sort(), [...chains].sort(), `${src}: the chains`);
     }
-    // a `<` that cannot open type arguments is still a comparison
+});
+
+test("a <...> run before ( is type arguments only when it reads as a type list, as tsc reads it; otherwise two comparisons", () => {
+    // each inner run tsc's emit keeps as comparisons (checked one file per case): the chains on both sides are read
+    const runs = [
+        ["data.b - 1", "comparison"], ["(data.b - 1)", "comparison"], ["data.b - data.c", "comparison"], ["data.b - (data.c)", "comparison"],
+        ["~data.b", "comparison"], ["data.b ^ 1", "operator:^"], ["data.b ? data.c : data.d", "ternary"], ["data.b?.c", "comparison"],
+        ["data.b.c()", "comparison"], ["data.b instanceof C", "comparison"], ["data.b in data", "comparison"], ["data.b ?? data.c", "default-value"],
+        ["void 0", "comparison"], ["data.b.c<d>(e)", "comparison"],
+        ["data.b == 1", "comparison"], ["data.b + 1", "comparison"], ["data.b * 2", "comparison"], ["data.b / 2", "comparison"],
+    ];
+    for (const [inner, key] of runs) {
+        const src = slot(`{data.a < ${inner} > (data.e)}`);
+        const r = refused(src, key, inner);
+        assert.ok(!r.errors.some(e => e.construct === "generic-call"), `${inner}: not a generic call`);
+        const texts = r.chains.map(c => c.chain.text);
+        for (const c of ["data.a", "data.e", ...(/data\.b/.test(inner) && inner !== "data.b.c()" && inner !== "data.b.c<d>(e)" && inner !== "data.b?.c" ? ["data.b"] : [])])
+            assert.ok(texts.includes(c), `${inner}: chain ${c} in ${JSON.stringify(texts)}`);
+    }
+    // no ( after the >: comparisons, whatever the run
+    assert.deepEqual(refused(slot("{data.a < data.b > data.c}"), "comparison").chains.map(c => c.chain.text).sort(), ["data.a", "data.b", "data.c"]);
     refused(slot("{data.a < data.b}"), "comparison");
     refused(slot("{data.a < 1 && data.b > (2)}"), "and");
+});
+
+test("the type-list reader takes every type form, admitted or not, and no expression", async () => {
+    const { readsAsTypeList } = await import("../src/view/view-type.ts");
+    for (const t of ["Item", "Array<Item>", "() => void", "never", "typeof x", "keyof T", "A | B", "A & B", "[string, number]", "{ a: string; b?: number }",
+        '"a"', "1", "-1", "T[]", "T['k']", "A extends B ? C : D", "import('x').T", "`a${string}`", "new () => X", "(string)", "Map<string, Item[]>",
+        "unique symbol", "readonly string[]", "A, B", "{ [k: string]: number }", "(a: T, b?: U) => a is T", "data.b"])
+        assert.ok(readsAsTypeList(t), t);
+    for (const t of ["", "A,", "data.b - 1", "~x", "a ? b : c", "a?.b", "a()", "a instanceof B", "a in b", "a ?? b", "void 0", "a<b>(c)", "a == 1", "a + 1", "a * 2", "a / 2", "a && b", "(a - 1)"])
+        assert.ok(!readsAsTypeList(t), t);
 });
 
 test("an attribute named like an Object.prototype member is one no component takes, on every component", () => {

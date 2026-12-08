@@ -121,3 +121,138 @@ export function typeRefusal(text: string): TypeRefusal | null {
         throw e;
     }
 }
+
+/**
+ * Does the text read as a list of TypeScript types (`Item`, `Array<Item>, () => void`)? The full type syntax, every
+ * form `typeRefusal` refuses included (a function type, `typeof x`, `never`, a conditional type), since the question is
+ * how tsc READS a `<...>` run before a call's `(`: type arguments when the run is a type list, two comparisons when it
+ * is not (`data.a < data.b - 1 > (data.e)`). Never asks whether a type is admitted.
+ *
+ * @param {string} text The run between the `<` and its `>`.
+ * @returns {boolean} True when the whole run is one or more types separated by commas.
+ */
+export function readsAsTypeList(text: string): boolean {
+    let i = 0;
+    const ws = () => { for (;;) { while (i < text.length && /\s/.test(text[i])) i++; if (text.startsWith("/*", i)) { const e = text.indexOf("*/", i + 2); if (e < 0) throw 0; i = e + 2; } else if (text.startsWith("//", i)) { while (i < text.length && text[i] !== "\n") i++; } else return; } };
+    const eat = (s: string): boolean => { ws(); if (!text.startsWith(s, i)) return false; i += s.length; return true; };
+    const need = (s: string): void => { if (!eat(s)) throw 0; };
+    const word = (w: string): boolean => { ws(); if (!text.startsWith(w, i) || /[\w$]/.test(text[i + w.length] ?? "")) return false; i += w.length; return true; };
+    const ident = (): string => { ws(); const m = /^[A-Za-z_$][\w$]*/.exec(text.slice(i)); if (!m) throw 0; i += m[0].length; return m[0]; };
+    const peekIdent = (): boolean => { ws(); return /[A-Za-z_$]/.test(text[i] ?? ""); };
+    const str = (): void => { const q = text[i++]; while (i < text.length && text[i] !== q) { if (text[i] === "\n") throw 0; i += text[i] === "\\" ? 2 : 1; } if (text[i] !== q) throw 0; i++; };
+    const typeArgs = (): void => { if (eat("<")) { list(); need(">"); } };
+    const list = (): void => { type(); while (eat(",")) type(); };
+    /** `(a: T, b?: U, ...c: V)` after its `(`, through the `)`. */
+    const params = (): void => {
+        ws();
+        if (eat(")")) return;
+        for (;;) {
+            eat("...");
+            ws();
+            if (text[i] === "{" || text[i] === "[") skipBalanced(); else ident();
+            eat("?");
+            if (eat(":")) type();
+            if (eat(")")) return;
+            need(",");
+        }
+    };
+    const skipBalanced = (): void => {
+        let d = 0;
+        do { const c = text[i++]; if (c === undefined) throw 0; if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--; } while (d > 0);
+    };
+    /** After `)`: `=> T`, with a type predicate (`x is T`, `asserts x`) allowed. */
+    const arrowReturn = (): void => {
+        need("=>");
+        if (word("asserts")) { if (!word("this")) ident(); if (word("is")) type(); return; }
+        const save = i;
+        if (peekIdent()) { const id = ident(); if (word("is")) { void id; type(); return; } }
+        i = save;
+        type();
+    };
+    const fnType = (): void => { typeArgs(); need("("); params(); arrowReturn(); };
+    const member = (): void => {
+        ws();
+        word("readonly");
+        if (text[i] === "(" || text[i] === "<") { typeArgs(); need("("); params(); if (eat(":")) type(); return; }
+        if (word("new")) { typeArgs(); need("("); params(); if (eat(":")) type(); return; }
+        if (eat("[")) {
+            const save = i;
+            const k = peekIdent() ? ident() : null;
+            if (k !== null && eat(":")) { type(); need("]"); need(":"); type(); return; }
+            if (k !== null && word("in")) { type(); if (word("as")) type(); need("]"); eat("-"); eat("+"); eat("?"); if (eat(":")) type(); return; }
+            i = save; type(); need("]");
+        } else if (text[i] === "\"" || text[i] === "'") str();
+        else if (/\d/.test(text[i] ?? "")) { const m = /^[\d.xXa-fA-FeEn_]+/.exec(text.slice(i)); i += m![0].length; }
+        else ident();
+        eat("?");
+        ws();
+        if (text[i] === "(" || text[i] === "<") { typeArgs(); need("("); params(); if (eat(":")) type(); return; }
+        if (eat(":")) type();
+    };
+    const primary = (): void => {
+        ws();
+        const c = text[i];
+        if (c === undefined) throw 0;
+        if (c === "(") {
+            // a function type `(a: T) => U`, or a type in parentheses
+            const save = i;
+            try { i++; params(); ws(); if (text.startsWith("=>", i)) { arrowReturn(); return; } } catch { /* not a parameter list */ }
+            i = save + 1; type(); need(")"); return;
+        }
+        if (c === "<") { fnType(); return; }
+        if (c === "{") { i++; for (;;) { if (eat("}")) return; member(); if (!eat(";") && !eat(",")) { need("}"); return; } } }
+        if (c === "[") {
+            i++;
+            for (;;) {
+                if (eat("]")) return;
+                eat("...");
+                const save = i;
+                if (peekIdent()) { ident(); eat("?"); if (!eat(":")) i = save; }
+                type(); eat("?");
+                if (!eat(",")) { need("]"); return; }
+            }
+        }
+        if (c === "\"" || c === "'") { str(); return; }
+        if (c === "`") {
+            i++;
+            while (text[i] !== "`") { if (i >= text.length) throw 0; if (text.startsWith("${", i)) { i += 2; type(); need("}"); } else i += text[i] === "\\" ? 2 : 1; }
+            i++; return;
+        }
+        if (c === "-" || /\d/.test(c)) { if (c === "-") i++; const m = /^(0[xXbBoO][\da-fA-F_]+|\d[\d_]*(\.\d*)?([eE][-+]?\d+)?)n?/.exec(text.slice(i)); if (!m) throw 0; i += m[0].length; return; }
+        if (word("typeof")) { if (word("import")) { need("("); ws(); str(); need(")"); } else ident(); while (eat(".")) ident(); typeArgs(); return; }
+        if (word("import")) { need("("); ws(); str(); need(")"); while (eat(".")) ident(); typeArgs(); return; }
+        if (word("new") || word("abstract")) { word("new"); fnType(); return; }
+        ident();
+        while (text[i] === "." && /[A-Za-z_$]/.test(text[i + 1] ?? "")) { i++; ident(); }
+        ws();
+        if (text[i] === "<") typeArgs();
+    };
+    const postfix = (): void => {
+        primary();
+        for (;;) {
+            ws();
+            if (text[i] !== "[") return;
+            i++;
+            if (!eat("]")) { type(); need("]"); }
+        }
+    };
+    const operator = (): void => {
+        if (word("keyof") || word("unique") || word("readonly")) { operator(); return; }
+        if (word("infer")) { ident(); if (word("extends")) operator(); return; }
+        postfix();
+    };
+    const intersection = (): void => { eat("&"); operator(); while (eat("&")) operator(); };
+    const union = (): void => { eat("|"); intersection(); while (eat("|")) intersection(); };
+    function type(): void {
+        union();
+        if (word("extends")) { union(); need("?"); type(); need(":"); type(); }
+    }
+    try {
+        list();
+        ws();
+        return i === text.length;
+    } catch (e) {
+        if (e === 0) return false;
+        throw e;
+    }
+}
