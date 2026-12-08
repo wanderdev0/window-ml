@@ -1,0 +1,76 @@
+// page-session-upgrade.test.mjs — what the code that files a page's sessions under its origin's key (pageSessionKey)
+// reads of what the code before it wrote: a page's raw record, a page-built run's row with no origin, and a store row
+// the old unarchive merged two sessions into. Each fixture is written as the old code wrote it (docs/dev/state.md,
+// "A page's sessions: its origin's namespace", Upgrade).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { SessionStore, indexedDbBackend } from "../src/session/session-store.ts";
+import { SessionIndex } from "../src/session/session-index.ts";
+
+const require = createRequire(import.meta.url);
+const { loadBackground } = require("./helpers");
+const { IDBFactory, IDBKeyRange } = require("fake-indexeddb");
+globalThis.IDBKeyRange = IDBKeyRange;
+
+const T = { timeout: 15_000 };
+const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "" };
+const PAGE = { url: "chrome-extension://test/chat.html" };
+const SITE = "https://site7.example/";
+const tab = (id, url = SITE) => ({ tab: { id, url, title: "Site" }, url });
+const flush = async (n = 30) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
+const summary = (hash, over = {}) => ({ id: { runtime: "local", hash }, kind: "agent", status: "done", createdTs: 1000, lastTs: 2000, pendingApprovals: 0, saved: true, ...over });
+const ev = (hash, kind, n, over = {}) => ({ kind, id: hash, ts: 1000 + n, save: true, session: { hash, turn: 0 }, ...over });
+
+/** Rows as the person's list (an extension page's sessions port) has them. */
+function personList(bg) {
+    const port = bg.connect("ml-sessions", PAGE);
+    port.send({ type: "sessions" });
+    return () => {
+        const map = new Map();
+        for (const m of port.messages) {
+            if (m.type !== "index") continue;
+            const u = m.update;
+            if (u.type === "snapshot") { map.clear(); for (const s of u.sessions) map.set(s.id.hash, s); }
+            else if (u.type === "upsert") map.set(u.session.id.hash, u.session);
+        }
+        return map;
+    };
+}
+
+/** Rows written by the old code: saved, with no `origin`, under the hash the page named. */
+async function writeOldRows(idb, rows) {
+    const store = new SessionStore(indexedDbBackend(idb), { flushMs: 5 });
+    await store.open();
+    for (const [row, events] of rows) for (const e of events) store.put(row, e);
+    await store.flush();
+}
+
+test("UPGRADE: a page's record from before stays in the person's list, and the page that wrote it reads nothing", T, async () => {
+    const idb = new IDBFactory();
+    const session = { hash: "c1", messages: [{ role: "user", content: "hi" }], model: "m", save: true };
+    await writeOldRows(idb, [[summary("c1", { kind: "chat", page: { url: SITE } }), [ev("c1", "chat", 0, { request: { model: "m", messages: session.messages }, config: {} })]]]);
+    const bg = loadBackground({ config, indexedDB: idb, local: { ml_session_c1: session } });
+    const rows = personList(bg);
+    await flush();
+    assert.ok(rows().has("c1"), "the person still has it");
+    assert.equal(rows().get("c1").origin, undefined, "an old row carries no origin, so no page is ever handed it");
+    const got = await bg.send({ type: "GET_SESSION", payload: { hash: "c1" } }, tab(7));
+    assert.equal(got.error, undefined);
+    assert.equal(got.data, null, "ml.resumeChat('c1') on the page that wrote it reads its own key, which is empty");
+    assert.deepEqual(bg.localStore.ml_session_c1, session, "the old record is not moved or removed");
+});
+
+test("UPGRADE: a page-built run's row from before has no origin, so the page's next turn is refused with the one answer", T, async () => {
+    const idb = new IDBFactory();
+    await writeOldRows(idb, [[summary("r1", { page: { url: SITE } }), [ev("r1", "agent", 0, { task: "look it up", model: "m", maxSteps: 5, config: null })]]]);
+    const bg = loadBackground({ config, indexedDB: idb });
+    const rows = personList(bg);
+    await flush();
+    assert.ok(rows().has("r1"));
+    const res = await bg.send({ type: "START_RUN", payload: { runId: "r1", task: "again", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 5, surface: "off" } }, tab(7));
+    // WORKER_RUN_REFUSED (sw-run-host.ts), the one answer every refusal of a run id gives; the module is not imported
+    // here, since loading it outside the worker starts its timers.
+    assert.equal(res.error, "Refused: this run was started from the extension, and only the extension can drive it.", "what the page reads: no adoption path");
+    assert.equal(rows().get("r1").status, "done", "the person's row is unchanged");
+});

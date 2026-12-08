@@ -1184,4 +1184,16 @@ function ownRepo() {
     return m[1];
 }
 
-module.exports = { ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+/**
+ * The key the worker files a page's session under (`pageSessionKey`, src/session/page-session-key.ts): `pg_` +
+ * base64url(SHA-256(origin + "\n" + hash)). Written out here so a CommonJS test can look a page's row up by it;
+ * tests/page-session-key.test.mjs holds the two equal.
+ * @param {string} origin the page's origin
+ * @param {string} hash the hash the page named
+ * @returns {string} the key
+ */
+function pageKey(origin, hash) {
+    return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
+}
+
+module.exports = { pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };

@@ -74,7 +74,9 @@ import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
 import { WORKER_ONLY_TOOLS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
-import { ingestSessionEvent, saveRunHistory } from "./sw-sessions";
+import { ingestSessionEvent, pageMayClaim, saveRunHistory, sessionServer } from "./sw-sessions";
+import { pageParentKey } from "../session/page-session-key";
+import { HASH_RE } from "../contract/contract-run";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoDeps } from "./iso-channel";
@@ -289,7 +291,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             (timer as unknown as { unref?: () => void }).unref?.();
         }),
     ]);
-    void restored.then((done) => {
+    void restored.then(async (done) => {
         clearTimeout(timer);
         if (startCancelled()) { answer(cancelledStart()); return; }
         if (!done) { answer({ error: RESTORE_PENDING }); return; }
@@ -299,6 +301,10 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         const site = isExtensionSender(sender) ? null : grantableOrigin({ origin: sender.origin, url: sender.url ?? sender.tab?.url, frameId: sender.frameId });
         if (site && "refused" in site) { answer({ error: `Refused: ${site.refused}.` }); return; }
         const origin = site ? site.origin : null;
+        // A run id another origin's session, or the person's, holds is not this page's to start or continue: refused
+        // before anything is written for it, with the one answer every such refusal gives (sw-sessions.ts pageMayClaim).
+        if (origin && !(await pageMayClaim(String(runId), origin))) { answer({ error: WORKER_RUN_REFUSED }); return; }
+        if (startCancelled()) { answer(cancelledStart()); return; }
         const docId = typeof sender.documentId === "string" ? sender.documentId : undefined;
         if (message.type !== "START_RUN") {
             if (running()) { answer({ error: RUNNING }); return; }
@@ -336,6 +342,8 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             if (running()) { answer({ error: RUNNING }); return; }
             const p = pageStartPayload(message.payload, sender, cfg) as StartRunPayload;
             if (!origin || !p || typeof p !== "object" || typeof p.runId !== "string" || !Array.isArray(p.tools)) return hostScrubbed({ ...message, payload: p });
+            // A fork claim names its parent in the page's own origin's namespace, as a page's events do (docs/dev/state.md).
+            if (typeof p.forkOf === "string" && HASH_RE.test(p.forkOf)) p.forkOf = await pageParentKey(origin, p.forkOf, (h) => sessionServer.index.get(h)?.origin === origin);
             const stored = bgRuns.get(p.runId);
             // A tool named like one of ours reads to the model as ours; a site's own tool's text is shown on the card (S2).
             const texts = ourToolTexts(p, p.pageUrl ?? sender.url ?? "");
@@ -1014,7 +1022,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // this can't double-relay. Gating on `surface === "devtools"` left an off/card run's panel (if the
             // user also has one open) stuck on the connect-time replay — the "panel stopped updating" bug.
             relayDebugEvent(tabId, shown, event);
-            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker() });
+            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
             // Cross-page: remember this step so a fresh page after a nav can rebuild the card mid-run.
             if (p.crossPage !== false) bufferReplay(tabId, event);
         };
@@ -1026,7 +1034,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             if (p.crossPage !== false) bufferReplay(tabId, event);
             // The site's mark and its turns reach the session index too (it takes them from the worker only), so the chat
             // page names the site on its turns as every other surface does.
-            if (event.kind === "agent-site" || event.kind === "agent-site-say") ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker() });
+            if (event.kind === "agent-site" || event.kind === "agent-site-say") ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
         };
         // Fan a lightweight run event verbatim (no step/seq offset) to every surface — used for the
         // "seen" indicator (agent-say-seen), which keys off its own id, not a step position.
@@ -1034,7 +1042,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             if (abortCtl.signal.aborted) return;
             toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
             relayDebugEvent(tabId, event);   // always feed a connected panel (see emitStep — no double, no-op if none)
-            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker() });
+            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
             if (p.crossPage !== false) bufferReplay(tabId, event);
         };
         // A detached call's result, once the inbox carries it: drawn as the task's, never as the person's words. Opened
@@ -1216,7 +1224,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // too — regardless of surface. Gating on `devtools` left an off/card run's answer never reaching a
             // connected panel (stuck on "running"). No double (page-side isn't fanning here); no-op without a panel.
             relayDebugEvent(tabId, event);
-            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker() });
+            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
         };
         endSession = (error) => emitLifecycle({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, summary: "", steps: 0, hitCap: false, error });
         // Only a FRESH run announces the session start; a RESUME continues an existing sidebar/card

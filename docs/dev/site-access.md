@@ -503,6 +503,13 @@ page's own `PAGE_CANCEL_RUN`, and the start answers `{ cancelled: true }` instea
 holds the cases; the ownership rule for `PAGE_CANCEL_RUN` is the same as for a live run, read from the start
 registration's `tabId`.
 
+The tab is not enough on its own: a tab that navigated to another site is the same tab. A page's cancel also needs the
+sender's origin to be the run's approval record's (`approvalFor`, written by `gatePageTurn` before any page-started run
+is hosted). A start still waiting on its card has no record yet, and is its own tab's to stop until one exists.
+
+A page's session hashes are filed under its origin's namespace, and a page's `START_RUN` under an id another origin or
+the person holds is refused: docs/dev/state.md, "A page's sessions: its origin's namespace".
+
 ## The run's events, and the extension's own iframe
 
 A run's events go from the worker to the tab's SHELL over `chrome.runtime` (`ML_DEBUG_TO_PAGE`); `content.ts` no

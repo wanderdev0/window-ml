@@ -45,6 +45,9 @@ import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
+import { PAGE_KEY_PREFIX } from "../session/page-session-key";
+import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
+import { pageBuilder } from "./page-route";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
 import { archiveCompactionJob, archiveImageCompactor, compactionJob, compactionPaused, imageCompactor } from "./sw-image-compact";
 import { defineJob } from "../job-registry";
@@ -419,6 +422,11 @@ export function configureSessionCommands(run: RunDeps): void {
             const reqId = Math.random().toString(36).slice(2, 12);
             // A page frames its own run's turn, as the site's: the person's exemption tokens are never handed to it.
             const { asIs: _asIs, ...toSend } = body as Record<string, unknown>;
+            // The page is handed its OWN name for the session, and only on the origin that made it; any other session is
+            // none of this page's, and the page is not asked (page-session-map.ts pageHashFor).
+            const pageHash = await pageHashFor(await tabOriginOf(tabId), String(toSend.hash ?? ""), (h) => sessionServer.index.get(h) ?? undefined, pageBuilder);
+            if (!pageHash) return "none";
+            toSend.hash = pageHash;
             const reply = await askPage(tabId, { type: "ML_SESSION_TO_PAGE", action, ...toSend, ...(files ? { files } : { files: undefined }), reqId }) as { outcome?: PageOutcome } | undefined;
             return reply?.outcome ?? "no-answer";
         },
@@ -1229,7 +1237,7 @@ export function saveRunHistory(hash: string, history: Omit<Extract<SessionHistor
  * @param url the page it is on now
  */
 export function sessionPageMoved(tabId: number, url: string): void {
-    for (const row of sessionServer.pageMoved(tabId, url)) if (row.saved) sessionStore?.putSummary(row);
+    afterTabEvents(tabId, () => { for (const row of sessionServer.pageMoved(tabId, url)) if (row.saved) sessionStore?.putSummary(row); });
 }
 
 /**
@@ -1240,7 +1248,7 @@ export function sessionPageMoved(tabId: number, url: string): void {
  * @param opts whether the tab closed, or only its document went
  */
 export function sessionPageGone(tabId: number, opts: { closed: boolean; noTab?: readonly string[] }): void {
-    for (const row of sessionServer.pageGone(tabId, opts)) if (row.saved) sessionStore?.putSummary(row);
+    afterTabEvents(tabId, () => { for (const row of sessionServer.pageGone(tabId, opts)) if (row.saved) sessionStore?.putSummary(row); });
 }
 // A run detached from its tab (move-run.ts `detachRun`): its row stops naming the tab, saved as a closed tab's is.
 setOnDetached((hash) => { const row = sessionServer.leftTab(hash); if (row?.saved) sessionStore?.putSummary(row); });
@@ -1269,6 +1277,31 @@ export function ingestSessionEvent(event: unknown, source: IngestSource): string
     } catch { return undefined; /* refused */ }
 }
 
+
+/**
+ * Whether a page on `origin` may start or continue a run under `hash` (a page's START_RUN or RESUME_RUN), asked before the
+ * run host writes anything for it. A run id is the page's to name only while no other origin's session, and no session
+ * of the person's, holds it: otherwise the page's run would be filed into that session's row, store and history. One
+ * answer for every refusal (the caller's `WORKER_RUN_REFUSED`), so a page learns nothing about which session holds it.
+ *  - a `pg_` key is a page session's storage key, never a run id a page names;
+ *  - a row in the index is the page's only when it was made on this origin (`SessionSummary.origin`; a row with none
+ *    is the person's, or older than the field, and is never a page's);
+ *  - a hash the store keeps with no row in the index, or the archive holds, belongs to a session the index has not
+ *    loaded, and is refused. The archive is asked only while it is on: a page's start never opens it (the stated limit,
+ *    docs/dev/state.md: a page that knows an archived session's 32-hex id can start a run under it while the archive
+ *    is off).
+ * @param hash the run id the page sent
+ * @param origin the sender's origin, from the origin gate
+ * @returns true when the page may use the id
+ */
+export async function pageMayClaim(hash: string, origin: string): Promise<boolean> {
+    if (typeof hash !== "string" || hash.startsWith(PAGE_KEY_PREFIX) || isWorkerRun(hash)) return false;
+    const row = sessionServer.index.get(hash);
+    if (row) return row.origin === origin;
+    if (sessionStore?.has(hash)) return false;
+    if (!archiveOn) return true;
+    try { return (await archiveCall<unknown>("read", { hash })) == null; } catch { return false; }
+}
 
 /** The sender tab's URL and title, as the browser reports them. */
 export function senderPage(tab: chrome.tabs.Tab | undefined): IngestSource["page"] {

@@ -14,6 +14,7 @@
 import { defineState } from "../state-registry";
 import { originOf } from "../site-access";
 import { siteDecision } from "./sw-site-access";
+import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 
 /** The storage.session key holding every page-built session's builder, by hash. */
 export const PAGE_BUILT_KEY = "ml_pagebuilt";
@@ -21,7 +22,7 @@ export const PAGE_BUILT_KEY = "ml_pagebuilt";
 export const PAGE_BUILT_CAP = 500;
 
 /** Who built a page-built session: its tab and that tab's top-frame origin, as the browser stamped the first message. */
-export interface PageBuilder { tabId: number; origin: string; kind: "run" | "chat"; ts: number }
+export interface PageBuilder { tabId: number; origin: string; kind: "run" | "chat"; ts: number; /** A page chat's own hash, when it is filed under its origin's key (`pageSessionKey`): what the page is handed back, and what outlives an eviction that drops the chat's index row. */ rawHash?: string }
 
 /** The sentence for a person's message that no page may frame and the worker does not hold. Names no site. */
 export const PAGE_GONE = "The page that started this conversation is no longer open in this tab, so this message was not sent.";
@@ -77,12 +78,12 @@ function edit(change: (all: Record<string, PageBuilder>) => boolean): Promise<vo
  * @param url that tab's URL, as the browser stamped it; a session from a non-http(s) page is not recorded
  * @param kind a run (START_RUN) or a chat (its first session event)
  */
-export function notePageBuilt(hash: string, tabId: number | undefined, url: string | undefined, kind: PageBuilder["kind"]): Promise<void> {
+export function notePageBuilt(hash: string, tabId: number | undefined, url: string | undefined, kind: PageBuilder["kind"], rawHash?: string): Promise<void> {
     const origin = originOf(url);
     if (!hash || tabId == null || !origin) return Promise.resolve();
     return edit((all) => {
         if (all[hash]) return false;
-        all[hash] = { tabId, origin, kind, ts: Date.now() };
+        all[hash] = { tabId, origin, kind, ts: Date.now(), ...(rawHash ? { rawHash } : {}) };
         const keys = Object.keys(all);
         if (keys.length > PAGE_BUILT_CAP) for (const k of keys.sort((a, b) => all[a].ts - all[b].ts).slice(0, keys.length - PAGE_BUILT_CAP)) delete all[k];
         return true;
@@ -127,8 +128,11 @@ export async function pageBuilder(hash: string): Promise<PageBuilder | undefined
  * @returns "page" to relay it, "off" when no page may have it
  */
 export async function pageRouteFor(hash: string, tabId: number, tabUrl: string | undefined): Promise<"page" | "off"> {
-    const built = await pageBuilder(hash);
     const here = originOf(tabUrl);
+    // The tab's own panel names a page chat by the hash the page gave it, and the chat page and DevTools by its key: a
+    // raw hash is looked up under the tab's own origin's key too, which only that origin's builder can match.
+    const built = await pageBuilder(hash)
+        ?? (here && !hash.startsWith(PAGE_KEY_PREFIX) ? await pageBuilder(await pageSessionKeyCached(here, hash)) : undefined);
     if (!built || !here || built.tabId !== tabId || built.origin !== here) return "off";
     const decision = await siteDecision(here);
     return decision === "always" || decision === "session" ? "page" : "off";

@@ -11,13 +11,15 @@ import { SessionIndex } from "../src/session/session-index.ts";
 import { SessionServer } from "../src/session/session-server.ts";
 
 const require = createRequire(import.meta.url);
-const { loadBackground } = require("./helpers");
+const { loadBackground, pageKey } = require("./helpers");
 
 const VALUE = "tok-9f8e7d6c5b4a3210";
 const MARK = "[REDACTED:API_TOKEN]";
 const SUBS = registrySubs([{ name: "API_TOKEN", value: VALUE }]);
 const holds = (v, what) => JSON.stringify(v ?? null).includes(what);
 const T = { timeout: 30000 };
+/** The key the worker files a page of site.example's own session under (the origin's namespace). */
+const K = (hash) => pageKey("https://site.example", hash);
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** A row with the value in every string a row can carry, a field no build has yet (`currentPage`) included. */
@@ -53,7 +55,7 @@ test("every text in a row, a field added later included, has the value as its ma
 });
 
 test("the identifiers are exactly the routing fields: a new one is a decision, never a default", () => {
-    assert.deepEqual([...ROW_IDENTIFIERS].sort(), ["id.hash", "id.runtime", "kind", "lineage.parent.hash", "lineage.parent.runtime", "lineage.request", "model", "startedBy.id", "startedBy.kind", "status"]);
+    assert.deepEqual([...ROW_IDENTIFIERS].sort(), ["id.hash", "id.runtime", "kind", "lineage.parent.hash", "lineage.parent.runtime", "lineage.request", "model", "origin", "rawHash", "startedBy.id", "startedBy.kind", "status"]);
 });
 
 test("fails closed: with substitutions it cannot trust, every text is withheld and a page with no URL left is dropped; identifiers stay", () => {
@@ -93,6 +95,21 @@ test("a registered value used as a KEY is scrubbed like text: collisions numbere
     assert.ok(!holds(shut, VALUE));
     assert.deepEqual(shut.usage, { plain: 4 });
     assert.deepEqual(shut.id, row.id);
+});
+
+test("a page session's raw hash never leaves in a row, with substitutions, with none, or with none to trust; its origin does", () => {
+    // `origin` leaves: the row's `page.url` names it already. `rawHash` is the page's own name for its session, handed
+    // back only to a tab on that origin (page-session-map.ts), never to a list, a hub or a phone.
+    const row = { id: { runtime: "local", hash: "pg_" + "A".repeat(43) }, kind: "chat", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true,
+        origin: "https://a.example", rawHash: "c1", page: { url: "https://a.example/x" } };
+    for (const subs of [SUBS, [], null]) {
+        const out = rowForEgress(row, subs);
+        assert.ok(!("rawHash" in out), JSON.stringify(subs));
+        assert.equal(out.origin, "https://a.example", "an identifier: never scrubbed or withheld");
+        assert.equal(out.id.hash, row.id.hash);
+    }
+    assert.equal(row.rawHash, "c1", "the index's own row is not changed");
+    assert.ok(ROW_IDENTIFIERS.has("origin") && ROW_IDENTIFIERS.has("rawHash"));
 });
 
 // --- the session server: every exit crosses `row` ---
@@ -171,14 +188,14 @@ test("in the worker: the chat page's index, a sessions.list page and a search ho
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0010", `log in with ${VALUE}`) }, tab(7, `https://site.example/?key=${VALUE}`));
     for (let i = 0; i < 20; i++) await tick();
     const index = page.port.messages.filter((m) => m.type === "index");
-    assert.ok(holds(index, "abcd0010"), "positive control: the row reached the page");
+    assert.ok(holds(index, K("abcd0010")), "positive control: the row reached the page");
     assert.ok(!holds(index, VALUE) && holds(index, `log in with ${MARK}`));
     const listed = await page.cmd({ type: "sessions.list", runtime: "local" });
-    assert.ok(holds(listed, "abcd0010") && !holds(listed, VALUE));
+    assert.ok(holds(listed, K("abcd0010")) && !holds(listed, VALUE));
     const found = await page.cmd({ type: "sessions.search", runtime: "local", query: VALUE });
-    assert.ok(!holds(found, "abcd0010"), "a query holding the value finds nothing in what the row shows, and confirms no guess");
+    assert.ok(!holds(found, K("abcd0010")), "a query holding the value finds nothing in what the row shows, and confirms no guess");
     const byMark = await page.cmd({ type: "sessions.search", runtime: "local", query: "log in" });
-    assert.ok(holds(byMark, "abcd0010") && !holds(byMark, VALUE), "a search's snippet is scrubbed too");
+    assert.ok(holds(byMark, K("abcd0010")) && !holds(byMark, VALUE), "a search's snippet is scrubbed too");
 });
 
 test("in the worker: a value registered after a row was sent is replaced where the page holds it", T, async () => {
@@ -191,7 +208,7 @@ test("in the worker: a value registered after a row was sent is replaced where t
     const before = page.port.messages.length;
     bg.setLocal(REG);
     for (let i = 0; i < 20; i++) await tick();
-    const after = page.port.messages.slice(before).filter((m) => m.type === "index" && m.update.type === "upsert" && m.update.session.id.hash === "abcd0011");
+    const after = page.port.messages.slice(before).filter((m) => m.type === "index" && m.update.type === "upsert" && m.update.session.id.hash === K("abcd0011"));
     assert.ok(after.length, "the row is sent again");
     assert.equal(after.at(-1).update.session.task, `log in with ${MARK}`);
 });
@@ -199,12 +216,12 @@ test("in the worker: a value registered after a row was sent is replaced where t
 test("in the worker: the HUD's bring-here list names a session with the marker", T, async () => {
     const bg = loadBackground({ config, local: REG, openTabs: [{ id: 7, windowId: 1, active: true, url: "https://site.example/", title: "Site" }] });
     for (let i = 0; i < 20; i++) await tick();
-    bg.context.__mlKeepSessionForTest("abcd0012");
+    bg.context.__mlKeepSessionForTest(K("abcd0012"));
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0012", `log in with ${VALUE}`) }, tab(9, `https://site.example/?key=${VALUE}`));
     void bg.send({ type: "ML_DEBUG_EVENT", event: { kind: "agent-result", id: "abcd0012", ts: 3, save: false, session: { hash: "abcd0012", turn: 0 }, result: "done" } }, tab(9, `https://site.example/?key=${VALUE}`));
     for (let i = 0; i < 20; i++) await tick();
     const r = await bg.send({ type: "LIST_BRINGABLE" }, { url: "chrome-extension://test/hud.html", tab: { id: 7, url: "https://site.example/" }, frameId: 1 });
-    const mine = (r?.data ?? []).filter((s) => s.hash === "abcd0012");
+    const mine = (r?.data ?? []).filter((s) => s.hash === K("abcd0012"));
     assert.equal(mine.length, 1, "positive control: the session is offered");
     assert.ok(!holds(mine, VALUE) && holds(mine, MARK));
 });
@@ -215,7 +232,7 @@ test("in the worker: side.call purpose title answers a session's stored title wi
     const page = openPage(bg);
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("abcd0013", "look it up") }, tab(7, "https://site.example/"));
     for (let i = 0; i < 20; i++) await tick();
-    const session = { runtime: "local", hash: "abcd0013" };
+    const session = { runtime: "local", hash: K("abcd0013") };
     await page.cmd({ type: "session.rename", session, title: `Use ${VALUE}` });
     for (let i = 0; i < 20; i++) await tick();
     const r = await page.cmd({ type: "side.call", runtime: "local", purpose: "title", session, messages: [{ role: "user", content: "name this" }], maxTokens: 16 });
@@ -240,12 +257,12 @@ test("upgrade: a row an older build stored with the value in its task and page i
     const idb = new IDBFactory();
     // FIXTURE: the row as the code before this change wrote it, built and stored the way it did (no scrub at the exit).
     const first = loadBackground({ config, indexedDB: idb });
-    first.context.__mlKeepSessionForTest("abcd0013");
+    first.context.__mlKeepSessionForTest(K("abcd0013"));
     void first.send({ type: "ML_DEBUG_EVENT", event: start("abcd0013", `log in with ${VALUE}`) }, tab(9, `https://site.example/?key=${VALUE}`));
     for (let i = 0; i < 60; i++) await tick();
     const bg = loadBackground({ config, indexedDB: idb, local: REG });
     let rows = [];
-    for (let i = 0; i < 200 && !rows.some((s) => s.id.hash === "abcd0013"); i++) {
+    for (let i = 0; i < 200 && !rows.some((s) => s.id.hash === K("abcd0013")); i++) {
         await tick();
         if (i % 20 === 19) {
             const page = openPage(bg);
@@ -253,7 +270,7 @@ test("upgrade: a row an older build stored with the value in its task and page i
             rows = page.port.messages.filter((m) => m.type === "index" && m.update.type === "snapshot").flatMap((m) => m.update.sessions);
         }
     }
-    const row = rows.find((s) => s.id.hash === "abcd0013");
+    const row = rows.find((s) => s.id.hash === K("abcd0013"));
     assert.ok(row, "positive control: the stored row came back");
     assert.ok(!holds(row, VALUE), "the person sees no value on any device's list");
     assert.equal(row.task, `log in with ${MARK}`);

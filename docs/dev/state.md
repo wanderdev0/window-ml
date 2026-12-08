@@ -118,6 +118,47 @@ The builder record is what lets a person's message to a page-built session reach
 (`pageRouteFor`): without one the message is refused, so losing it fails closed. A browser restart loses it along
 with the pages it named.
 
+### A page's sessions: its origin's namespace
+
+A page names its sessions itself (`ml.createChat({ save: true })`, `ml.resumeChat(hash)`, a chat's events), and a name
+is only a string: two sites can pick the same one, and a site can pick the person's. So nothing a page names is stored
+under that name. The worker files a page's own session under `pg_` + base64url(SHA-256(origin + "\n" + hash))
+(`pageSessionKey`, `page-session-key.ts`), the origin read from the browser's `sender` by the origin gate at every
+message, never cached for a tab. `shortHash` mints lowercase hex, so no worker-made id is ever a `pg_` key. The row
+records `origin` and the page's own `rawHash`; `rawHash` never leaves in a row (`rowForEgress`), and `origin` does,
+since the row's `page.url` names it already.
+
+The stores a page can reach by a session hash, and how each is reached:
+
+| Store | How a page reaches it |
+| --- | --- |
+| `ml_session_<hash>` | `SAVE_SESSION` and `GET_SESSION`: the hash is checked against `HASH_RE` first, then mapped |
+| the session store's `sessions`, `events`, `history`, `runmeta` | through the index (a mapped event) and `saveChatSession` (a mapped key) |
+| the session index | `ML_SESSION_EVENT` and `ML_DEBUG_EVENT`, mapped when the worker has no claim on the session (`indexPageEvent`); a sub-frame or an opaque origin has no namespace, and its events are not indexed |
+| `ml_session_folder:<hash>`, agent files, `@tool:` values, the inbox, the archive | only under a RUN id, which a page names raw at `START_RUN`; `pageMayClaim` refuses one that a row on another origin, a row with no origin, the store or (while it is on) the archive already holds, and a `pg_` key, with the one answer `WORKER_RUN_REFUSED` |
+
+Left raw, and why: the panel relay (`relayDebugEvent`) shows the tab's own page its own events; `hint.session` is the
+worker's id for a run; the worker-made id handed to a page for tool plumbing (`ADOPT_RUN_NOW`, `RUN_READOPTED`,
+`PAGE_TOOL_STREAM`, `VALUE_COLUMNS`) is unchanged, since it names a run the worker holds and the page cannot claim
+(`isWorkerRun`). A run a page built that the worker hosts keeps the page's id too, and its row carries the site's origin.
+
+Going back to a page: `ML_SESSION_TO_PAGE` (from the worker and from the DevTools composer) names a session only to a
+tab on the row's origin, and then by `rawHash` (`pageHashFor`, `page-session-map.ts`); a row with no origin, which is a
+session the person started or one written before the field, is never named.
+
+**Upgrade.** A page's record written before this (`ml_session_<raw>`, a row with no `origin`) stays in the person's list
+and is no longer reachable from the page: `ml.resumeChat` of that hash reads the page's own key, which is empty. A
+worker-hosted run a page built before this has a row with no `origin`, so its next turn from the page is refused
+(`WORKER_RUN_REFUSED`); there is no adoption path. `tests/page-session-upgrade.test.mjs` holds both.
+
+**Limit.** While the archive is off, a page's `START_RUN` does not open it: a page that already knows an archived
+session's 32-hex id can start a run under it.
+
+**Export and backup.** An export carries the session's id as the surface that made it holds it: the tab's own panel
+names the page's raw hash, the chat page the `pg_` key; neither carries `rawHash`. A backup keeps the row whole,
+`origin` and `rawHash` included, so a restore on another browser gives the page its session back: the key is a pure
+function of the origin and the hash.
+
 ## Page state (one document, every run in the tab)
 
 | State | Where | Note |

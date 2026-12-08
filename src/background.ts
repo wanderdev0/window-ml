@@ -2,7 +2,10 @@
 // extracts replies, and makes the privileged (host-permissioned) fetches. All
 // server JSON is genuinely opaque, so it's typed `any`; our own data uses the
 // shared contract types.
-import { PageGone, forgetPageBuilt, forgetPageBuiltTab, movePageBuiltTab, notePageBuilt } from "./sw/page-route";
+import { inTabOrder, pageHashFor, tabOriginOf } from "./sw/page-session-map";
+import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
+import { HASH_RE } from "./contract/contract-run";
+import { PageGone, forgetPageBuilt, forgetPageBuiltTab, movePageBuiltTab, notePageBuilt, pageBuilder } from "./sw/page-route";
 import { dropAllLocalTools, localToolTexts } from "./sw/sw-local-tools";
 import { invocationInfo } from "./sw/sw-invocation";
 import { onIsolatedMessage, pageApproved } from "./sw/sw-isolated-exec";
@@ -65,7 +68,7 @@ import { moveTabKey } from "./sw/tab-replaced";
 import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
 import { startBackgroundRun, delegateStreams, hostRun, WORKER_RUN_REFUSED } from "./sw/sw-run-host";
 import { pageInject } from "./sw/sw-page-turn";
-import { navigationSettled, configureStartApproval, dropRevoked, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
+import { approvalFor, approvalsReady, navigationSettled, configureStartApproval, dropRevoked, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
 import { panelWaits } from "./sw/sw-badge";   // the toolbar badge: what is waiting for the person, per tab
 import { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES, PAGE_UNGATED_TYPES, RUN_CONTROL_TYPES } from "./page-relay";
 import type { SiteRunEvent } from "./contract/contract-debug";
@@ -307,8 +310,8 @@ if (typeof chrome !== "undefined" && chrome.tabs?.onReplaced) {
 
 /** A page's session the index just took from `sender`: its builder is recorded, once, from the browser's stamp of the
  *  tab's top frame (page-route.ts), so the person's later message reaches a page only there. */
-function notePageChat(hash: string | undefined, sender: chrome.runtime.MessageSender): void {
-    if (hash && sender.frameId === 0) void notePageBuilt(hash, sender.tab?.id, sender.tab?.url, "chat");
+function notePageChat(hash: string | undefined, sender: chrome.runtime.MessageSender, rawHash?: string): void {
+    if (hash && sender.frameId === 0) void notePageBuilt(hash, sender.tab?.id, sender.tab?.url, "chat", rawHash);
 }
 
 // PDF-export docs awaiting their print.html tab (key → rendered HTML + its TTL timer). Kept out of the URL
@@ -395,6 +398,47 @@ function workerClaimOf(ev: unknown): WorkerClaim {
     return sessionServer.index.binding(h)?.hostedBy === "background" ? "owns" : "none";
 }
 
+/** What SAVE_SESSION and GET_SESSION answer for a hash `shortHash` could not have made (HASH_RE): checked before the
+ *  hash is mapped, so no shape the page invents reaches a storage key. */
+const SESSION_HASH_REFUSED = "Refused: a session hash is 1 to 64 letters, digits, '-' or '_'.";
+
+/**
+ * Index one of a page's own events. A session the worker has no claim on is the PAGE's, and is filed under its origin's
+ * key (`pageSessionKey`, docs/dev/state.md): the origin read from `sender` at this event, never cached for the tab, so
+ * a tab that navigated files under its new site. An event for a session the worker owns or hosts keeps the worker's id,
+ * which `pageMayWrite` already bounded. A frame the origin gate would not grant (a sub-frame, an opaque origin) has no
+ * namespace, and its session events are not indexed. Mapped in the tab's order: the key is an async digest.
+ * @param ev the event, as relayed
+ * @param claim the worker's claim on its session, read before the event was relayed
+ * @param sender the browser's sender
+ */
+function indexPageEvent(ev: unknown, claim: WorkerClaim, sender: chrome.runtime.MessageSender): void {
+    const tabId = sender.tab?.id;
+    if (tabId == null) return;
+    const page = senderPage(sender.tab);
+    if (claim !== "none") { notePageChat(ingestSessionEvent(ev, { tabId, trusted: false, page }), sender); return; }
+    const g = grantableOrigin(senderFacts(sender));
+    if ("refused" in g) return;
+    void inTabOrder(tabId, async () => {
+        const { event, rawHash } = await mapPageEvent(ev, g.origin, (h) => sessionServer.index.get(h)?.origin === g.origin);
+        notePageChat(ingestSessionEvent(event, { tabId, trusted: false, page, origin: g.origin, ...(rawHash ? { rawHash } : {}) }), sender, rawHash);
+    });
+}
+
+/**
+ * The key SAVE_SESSION and GET_SESSION use for a hash: the hash itself for the extension's own pages (the person's,
+ * which name their sessions as the worker does), and the sender origin's key (`pageSessionKey`) for a web page, so a
+ * page never reaches another site's record or the person's. A frame the origin gate would not grant has no key.
+ * @param sender the browser's sender
+ * @param hash the hash named, already checked against HASH_RE
+ * @returns the stored key, or the refusal to answer
+ */
+function storedSessionKey(sender: chrome.runtime.MessageSender, hash: string): { key: Promise<string> } | { refused: string } {
+    if (isExtensionSender(sender)) return { key: Promise.resolve(hash) };
+    const g = grantableOrigin(senderFacts(sender));
+    return "refused" in g ? { refused: `Refused: ${g.refused}.` } : { key: pageSessionKey(g.origin, hash) };
+}
+
 /** The message router: every handler, behind the origin gate above. */
 function route(message: any, sender: chrome.runtime.MessageSender, sendResponse: (response?: any) => void): boolean | undefined {
     // A run-control payload is checked whole before any handler reads it: the run host registers a run's controller, inbox,
@@ -410,10 +454,11 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     // page that could would draw steps the run never took, or end a run that is waiting (docs/spec/SITE_ACCESS.md,
     // attack 16).
     if (message.type === "ML_DEBUG_EVENT") {
-        if (sender.tab?.id != null && pageMayWrite(message.event?.kind, workerClaimOf(message.event))) {
+        const claim = workerClaimOf(message.event);
+        if (sender.tab?.id != null && pageMayWrite(message.event?.kind, claim)) {
             const ev = withoutPageWhy(message.event);
             relayDebugEvent(sender.tab.id, ev);
-            notePageChat(ingestSessionEvent(ev, { tabId: sender.tab.id, trusted: false, page: senderPage(sender.tab) }), sender);
+            indexPageEvent(ev, claim, sender);
         }
         return;
     }
@@ -421,7 +466,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     // otherwise never leave the page, and off mode with `listPageSessions`). Bound to the sending tab: the index
     // refuses a page writing into a session another tab owns.
     if (message.type === "ML_SESSION_EVENT") {
-        if (sender.tab?.id != null && pageMayWrite(message.event?.kind, workerClaimOf(message.event))) notePageChat(ingestSessionEvent(withoutPageWhy(message.event), { tabId: sender.tab.id, trusted: false, page: senderPage(sender.tab) }), sender);
+        const claim = workerClaimOf(message.event);
+        if (sender.tab?.id != null && pageMayWrite(message.event?.kind, claim)) indexPageEvent(withoutPageWhy(message.event), claim, sender);
         return;
     }
     // Await the startup rehydrate before deciding whether to wipe: right after an SW respawn (e.g. a site-access
@@ -474,13 +520,17 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
             const files = textFiles(sentFiles);
             // Privacy mode (gate 9): a page-hosted loop on a covered tab is not handed the person's message, which would
             // set it reading the page again.
-            const relay = (): void => {
-                try { void chrome.tabs.sendMessage(message.tabId, { type: "ML_SESSION_TO_PAGE", action: message.action, hash: message.hash, text: message.text, images: message.images, ...(files ? { files } : {}), ...(message.surface ? { surface: message.surface } : {}), ...(typeof message.maxSteps === "number" ? { maxSteps: message.maxSteps } : {}) }).catch(() => {}); } catch { /* tab gone */ }
+            // The page is handed its OWN name for the session, and only on the origin that made it (pageHashFor): a
+            // session the page did not make is not sent at all.
+            const relay = async (): Promise<void> => {
+                const hash = typeof message.hash === "string" ? await pageHashFor(await tabOriginOf(message.tabId), message.hash, (h) => sessionServer.index.get(h) ?? undefined, pageBuilder) : undefined;
+                if (!hash) return;
+                try { void chrome.tabs.sendMessage(message.tabId, { type: "ML_SESSION_TO_PAGE", action: message.action, hash, text: message.text, images: message.images, ...(files ? { files } : {}), ...(message.surface ? { surface: message.surface } : {}), ...(typeof message.maxSteps === "number" ? { maxSteps: message.maxSteps } : {}) }).catch(() => {}); } catch { /* tab gone */ }
             };
             // A cancel still goes, at once: stopping the loop is the safe direction.
-            if (message.action === "cancel") { relay(); return undefined; }
+            if (message.action === "cancel") { await relay(); return undefined; }
             const why = await placementRefusal(message.tabId);
-            if (!why) { relay(); return undefined; }
+            if (!why) { await relay(); return undefined; }
             // Not relayed, and said: the person's message does not vanish (F1, PRIVACY_MODE.md gate 9).
             if (typeof message.hash === "string") noteRefusedTurn(message.hash, why, message.tabId);
             return why;
@@ -726,9 +776,17 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const runId = (message.payload as CancelRunPayload)?.runId;
         // A start still in its pre-hostRun awaits is not in `runInboxes`/`bgRuns` yet; its registration holds the
         // sender's tab so the page's own start is still its own to stop, and no other tab's.
-        const owner = runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId;
-        const ownsStart = startingOwnedBy(runId, sender.tab?.id);
-        if (!isWorkerRun(runId) && ((owner != null && owner === sender.tab?.id) || ownsStart)) cancelBackgroundRun(runId);
+        // The tab is not enough: a tab that navigated to another site is the same tab. The run is the SITE's that
+        // started it, as its approval record says (gatePageTurn writes one before any page-started run is hosted); a
+        // start still waiting on its card has no record yet, and is its own tab's to stop while none exists.
+        const g = grantableOrigin(senderFacts(sender));
+        void approvalsReady.then(() => {
+            const rec = approvalFor(runId);
+            const sameSite = !("refused" in g) && rec?.origin === g.origin;
+            const owner = runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId;
+            const ownsStart = startingOwnedBy(runId, sender.tab?.id);
+            if (!isWorkerRun(runId) && ((owner != null && owner === sender.tab?.id && sameSite) || (ownsStart && (!rec || sameSite)))) cancelBackgroundRun(runId);
+        });
         return;
     }
     if (message.type === "CANCEL_RUN") {
@@ -1595,16 +1653,25 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // storage, hence this round-trip.
         // ONE writer (sw-sessions.ts): the same call the worker's own chats make, so the record on disk and the
         // saved session's history can never disagree about what this chat is.
+        // Stored under the sender's origin's key (pageSessionKey), never the hash the page named: a page reads and
+        // writes only its own origin's sessions, never another site's or the person's (docs/dev/state.md).
         const { hash, session } = message.payload || {};
-        saveChatSession(hash, session)
+        if (typeof hash !== "string" || !HASH_RE.test(hash)) { sendResponse({ error: SESSION_HASH_REFUSED }); return; }
+        const key = storedSessionKey(sender, hash);
+        if ("refused" in key) { sendResponse({ error: key.refused }); return; }
+        key.key
+            .then((k) => saveChatSession(k, session))
             .then(() => sendResponse({ data: true }))
             .catch(err => sendResponse({ error: err.message }));
         return true;
 
     } else if (message.type === "GET_SESSION") {
-        const key = `ml_session_${(message.payload || {}).hash}`;
-        chrome.storage.local.get(key)
-            .then((d: any) => sendResponse({ data: d[key] || null }))
+        const hash = (message.payload || {}).hash;
+        if (typeof hash !== "string" || !HASH_RE.test(hash)) { sendResponse({ error: SESSION_HASH_REFUSED }); return; }
+        const sk = storedSessionKey(sender, hash);
+        if ("refused" in sk) { sendResponse({ error: sk.refused }); return; }
+        sk.key
+            .then((k) => { const key = `ml_session_${k}`; return chrome.storage.local.get(key).then((d: any) => sendResponse({ data: d[key] || null })); })
             .catch(err => sendResponse({ error: err.message }));
         return true;
     }
