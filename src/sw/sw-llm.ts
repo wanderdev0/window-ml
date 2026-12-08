@@ -158,10 +158,15 @@ export class StreamEndedEarly extends StreamCut {
 export type StreamWire = "sse" | "ndjson" | "proto";
 
 const STREAM_END_SEEN_KEY = "ml_stream_end_seen";
-/** How many endpoints the memory keeps, oldest dropped first: one per server a person has pointed the extension at. */
-const STREAM_END_SEEN_MAX = 32;
-/** Endpoints (chat URLs) that have ended an SSE stream with its marker at least once in this profile. Stored, so an
- *  eviction does not forget it. Old state has no key, which reads as "not yet seen". */
+/** How many (server, model) pairs the memory keeps, the first seen dropped first. A pair is a few servers times the models
+ *  a person moves between on each (a cloud proxy behind one OpenWebUI lists dozens, few of them used), and a pair costs
+ *  about a hundred bytes. Dropping one is safe: that pair reads as unseen again and is relearned from its next whole
+ *  answer, so the bound only caps storage. */
+export const STREAM_END_SEEN_MAX = 64;
+/** (chat URL, model) pairs, as `<chatUrl>|<model>`, that have ended an SSE stream with its marker at least once in this
+ *  profile. By pair, not by URL: one OpenWebUI URL fronts many models and upstreams, and one that sends a marker says
+ *  nothing about another that may never send one. Stored, so an eviction does not forget it. Old state has no key,
+ *  which reads as "not yet seen". */
 const streamEndSeen = new Set<string>();   // state: declared below as "llm.streamEndSeen"
 const streamEndSeenRead: Promise<void> = (async () => {
     try {
@@ -172,36 +177,38 @@ const streamEndSeenRead: Promise<void> = (async () => {
 
 defineState({
     id: "llm.streamEndSeen", scope: "browser", realm: "worker", audience: "human", lostOn: [],
-    describe: "How many model servers have ended a streamed answer with its end marker in this profile. Stored; once a server has, an answer it closes before the marker is a failure the person can retry rather than a whole answer.",
-    read: () => ({ endpoints: streamEndSeen.size }),
+    describe: "How many model server and model pairs have ended a streamed answer with its end marker in this profile. Stored; once a pair has, an answer it closes before the marker is a failure the person can retry rather than a whole answer.",
+    read: () => ({ pairs: streamEndSeen.size }),
 });
 
 /**
  * Judge how a streamed answer ended, once its body is read to the end. NDJSON (`done: true`) and protobuf (`End`)
  * define their end, so a body without it always failed early. SSE is held to its marker (a finish_reason or `[DONE]`)
- * only for an endpoint that has sent one before: a server that never sends either is not failed, and the first
- * answer an unseen server cuts short is accepted as it was. A body with no bytes at all keeps its own handling.
+ * only for a chat URL and model that have sent one before: a server that never sends either is not failed, and the
+ * first answer an unseen pair cuts short is accepted as it was. A body with no bytes at all keeps its own handling.
  * @param wire which way the answer came
- * @param chatUrl the endpoint, the memory's key
+ * @param chatUrl the endpoint
+ * @param model the resolved model: with `chatUrl`, the memory's key
  * @param ended whether the wire's end marker arrived
  * @param bytes the bytes read
  * @param signal the call's signal: a cancel is never judged
  * @throws StreamEndedEarly when the answer stopped short
  */
-export async function streamEnd(wire: StreamWire, chatUrl: string, ended: boolean, bytes: number, signal?: AbortSignal): Promise<void> {
+export async function streamEnd(wire: StreamWire, chatUrl: string, model: string, ended: boolean, bytes: number, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
+    const pair = `${chatUrl}|${model}`;
     if (ended) {
         if (wire === "sse") {
             await streamEndSeenRead;
-            if (streamEndSeen.has(chatUrl)) return;
-            streamEndSeen.add(chatUrl);
+            if (streamEndSeen.has(pair)) return;
+            streamEndSeen.add(pair);
             for (const u of streamEndSeen) { if (streamEndSeen.size <= STREAM_END_SEEN_MAX) break; streamEndSeen.delete(u); }
             void Promise.resolve().then(() => chrome.storage.local.set({ [STREAM_END_SEEN_KEY]: [...streamEndSeen] })).catch(() => undefined);
         }
         return;
     }
     if (bytes === 0) return;
-    if (wire === "sse") { await streamEndSeenRead; if (!streamEndSeen.has(chatUrl)) return; }
+    if (wire === "sse") { await streamEndSeenRead; if (!streamEndSeen.has(pair)) return; }
     throw new StreamEndedEarly(bytes);
 }
 
@@ -1111,7 +1118,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
             }
         }
         if (buffer.trim()) handleLine(buffer.trim());
-        await streamEnd(textWire(config), config.chatUrl, ended, reader.bytes, signal);
+        await streamEnd(textWire(config), config.chatUrl, model, ended, reader.bytes, signal);
         return { content, sawToolCall, sources, reasoning: reasoning || null, usage };
     };
 
@@ -1178,7 +1185,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
         // is a transport failure, the same rule `createToolStream` follows for a stream with no result frame.
         if (frames.pending) throw new Error("protobuf stream ended mid-frame");
         // A close at a frame boundary with no `End`: whole frames, but not the whole answer.
-        await streamEnd("proto", config.chatUrl, ended, reader.bytes, signal);
+        await streamEnd("proto", config.chatUrl, model, ended, reader.bytes, signal);
         return { content, sawToolCall, sources, reasoning: reasoning || null, usage };
     };
 
@@ -1213,7 +1220,7 @@ async function streamAgentTurnCall(
     onDelta: Parameters<typeof streamAgentTurn>[1],
     signal?: AbortSignal,
 ): Promise<{ content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null }> {
-    const { config, format, body, send, protoAsked, requestId } = await prepareRequest(payload, signal);
+    const { config, format, body, send, model, protoAsked, requestId } = await prepareRequest(payload, signal);
     const _t0 = Date.now();   // wall-clock of this streamed agent-turn call → usage.genMs
     const spend = spendForCall(config);   // the prices this call runs under (sw-prices.ts); nothing unless spend tracking is set
     let content = "", reasoning = "";
@@ -1348,7 +1355,7 @@ async function streamAgentTurnCall(
             }
         }
         if (frames.pending) throw new Error("protobuf stream ended mid-frame");
-        await streamEnd("proto", config.chatUrl, ended, reader.bytes, signal);
+        await streamEnd("proto", config.chatUrl, model, ended, reader.bytes, signal);
     } else {
         for (;;) {
             const { done, value } = await reader.read();
@@ -1362,7 +1369,7 @@ async function streamAgentTurnCall(
             }
         }
         if (buffer.trim()) handleLine(buffer.trim());
-        await streamEnd(textWire(config), config.chatUrl, ended, reader.bytes, signal);
+        await streamEnd(textWire(config), config.chatUrl, model, ended, reader.bytes, signal);
     }
     // Reconstruct a non-streaming-shaped object so the SAME format.extractToolCalls normalizes it → {id,name,arguments}.
     let tool_calls: ToolCall[] = [];

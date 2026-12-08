@@ -125,10 +125,11 @@ way but via `ABORT_TASK` → the `inflight` `FETCH_LLM` controller (no port). Bo
 **How a stream ends.** A body read to its end is judged by `streamEnd` (`sw-llm.ts`) before its text is an answer.
 Each wire has an end marker: SSE a `finish_reason` or `data: [DONE]` (either one, since a proxy may drop the sentinel),
 Ollama's NDJSON `done: true`, protobuf the `End` frame. NDJSON and protobuf define their end, so a body that closes
-without it, after at least one byte, fails as `StreamEndedEarly`. SSE is held to its marker only for a `chatUrl` that has
-ended a stream with one before (`ml_stream_end_seen` in `chrome.storage.local`, at most 32 URLs, declared as
-`llm.streamEndSeen`), so a server that never sends either is never failed. The limit: the first answer an unseen server
-closes early is accepted as before. `StreamEndedEarly` is a `StreamCut`: a run fails, stores and retries it exactly as
+without it, after at least one byte, fails as `StreamEndedEarly`. SSE is held to its marker only for a `chatUrl` and model
+that have ended a stream with one before (`ml_stream_end_seen` in `chrome.storage.local`, at most 64 pairs with the
+first seen dropped, declared as `llm.streamEndSeen`): one OpenWebUI URL fronts many models and upstreams, and a marker
+from one says nothing about another. So a server that never sends either is never failed. The limit: the first answer
+an unseen pair closes early is accepted as before, and so is one from a pair dropped at the bound. `StreamEndedEarly` is a `StreamCut`: a run fails, stores and retries it exactly as
 a connection cut mid-answer. A cancel is never judged, a body with no bytes keeps its own handling, and the
 protobuf marker was not measured on a real server, being ours by definition.
 

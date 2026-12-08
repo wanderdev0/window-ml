@@ -4281,10 +4281,12 @@ const EARLY = /^The server closed the answer before saying it was finished, afte
 const sseText = (t) => `data: {"choices":[{"delta":{"content":${JSON.stringify(t)}}}]}\n`;
 const SSE_FINISH = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n';
 const SSE_DONE = "data: [DONE]\n";
-/** One LLM_STREAM call through `bg`: its done message's content, or its error's text. */
-async function streamOnce(bg) {
+const HOST = "http://host/api/chat/completions";
+/** One LLM_STREAM call through `bg` (with `model`, that model; else the config's `default-model`): its done message's
+ *  content, or its error's text. */
+async function streamOnce(bg, model) {
     const client = bg.connect("LLM_STREAM");
-    client.send({ payload: { messages: [{ role: "user", content: "q" }] } });
+    client.send({ payload: { messages: [{ role: "user", content: "q" }], ...(model ? { model } : {}) } });
     await settle();
     const done = client.messages.find((m) => m.type === "done");
     const err = client.messages.find((m) => m.type === "error");
@@ -4337,7 +4339,7 @@ test("SSE: the memory is per server, stored, and read by the next worker (an evi
     const bg = endWorld([() => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]), () => streamResponse([sseText("Hel")])]);
     assert.deepEqual(await streamOnce(bg), { content: "one" });
     await settle();
-    assert.deepEqual(bg.localStore.ml_stream_end_seen, ["http://host/api/chat/completions"]);
+    assert.deepEqual(bg.localStore.ml_stream_end_seen, [`${HOST}|default-model`], "kept by server AND model");
     // Another server is not held to it.
     const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://other/v1/chat/completions" }, local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
     assert.deepEqual(await streamOnce(other), { content: "Hel" });
@@ -4346,8 +4348,39 @@ test("SSE: the memory is per server, stored, and read by the next worker (an evi
     assert.match((await streamOnce(next)).error || "", EARLY);
 });
 
+test("SSE: a marker from one model never holds another model behind the same URL to it", async () => {
+    // One OpenWebUI URL fronts many models and upstreams: a local Ollama that ends with a marker says nothing about a
+    // cloud model behind the same proxy that may never send one.
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg, "model-a"), { content: "one" });
+    assert.deepEqual(await streamOnce(bg, "model-b"), { content: "Hel" }, "model B is unseen: its close is its answer");
+    assert.match((await streamOnce(bg, "model-a")).error || "", EARLY, "model A is held to it");
+});
+
+test("SSE: the memory keeps at most STREAM_END_SEEN_MAX pairs, dropping the first seen, which reads as unseen again", async () => {
+    const { STREAM_END_SEEN_MAX } = await import("../src/sw/sw-llm.ts");
+    const full = [`${HOST}|default-model`, ...Array.from({ length: STREAM_END_SEEN_MAX - 1 }, (_, i) => `http://s${i}/v1/chat/completions|m`)];
+    const bg = endWorld([
+        () => streamResponse([sseText("Hel")]),
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+    ], { local: { ml_stream_end_seen: full } });
+    assert.match((await streamOnce(bg)).error || "", EARLY, "at the bound, the first pair is still held");
+    assert.deepEqual(await streamOnce(bg, "newer"), { content: "one" }, "the bound plus one");
+    await settle();
+    const kept = bg.localStore.ml_stream_end_seen;
+    assert.equal(kept.length, STREAM_END_SEEN_MAX);
+    assert.ok(!kept.includes(`${HOST}|default-model`), "the first seen was dropped");
+    assert.equal(kept.at(-1), `${HOST}|newer`);
+    assert.deepEqual(await streamOnce(bg), { content: "Hel" }, "the dropped pair is unseen again: safe, never a false failure");
+});
+
 test("SSE: a body with no bytes at all keeps its own handling, even from a server seen to end", async () => {
-    const bg = endWorld([() => streamResponse([])], { local: { ml_stream_end_seen: ["http://host/api/chat/completions"] } });
+    const bg = endWorld([() => streamResponse([])], { local: { ml_stream_end_seen: [`${HOST}|default-model`] } });
     const r = await streamOnce(bg);
     assert.doesNotMatch(r.error || "", EARLY);
 });
@@ -4373,7 +4406,7 @@ test("a run's streamed turn closed before its marker fails like a cut, and Retry
     const bodies = [];
     const bg = loadBackground({
         config: baseConfig(),
-        local: { ml_stream_end_seen: ["http://host/api/chat/completions"] },
+        local: { ml_stream_end_seen: [`${HOST}|m`] },
         onFetch: (c) => {
             bodies.push(c.body);
             return bodies.length === 1 ? streamResponse([sseText("PARTIAL")]) : streamResponse([sseText("RESUMED"), SSE_FINISH, SSE_DONE]);
