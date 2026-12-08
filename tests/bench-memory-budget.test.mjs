@@ -5,11 +5,11 @@
 // paste-ready commands, the runs turned away, the hints.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseSize, fmtBytes, autoLimit, parseMemoryLevel, parseVmStat, parseMeminfo, processTable, treeRss, parseSwapUsage, parseCompressed, ledgerOut, withLedger, ledger, register, update, unregister, measureLedger,
+import { parseSize, fmtBytes, autoLimit, parseMemoryLevel, parseVmStat, parseMeminfo, processTable, treeRss, parseSwapUsage, parseCompressed, ledgerOut, withLedger, withFileLock, take, ledger, register, update, unregister, measureLedger,
     budgetState, admits, notYetResident, PENDING_MS, tooSmall, p90, openFootprints, logFootprint, predictBrowser, startBudget, ASSUMED_BROWSER, PAUSED_EXIT, joinLedger, roomWarning, setLimit, pausesAt } from "../tests/e2e/bench/memory-budget.mjs";
 import { failureShape, groupHeld, groupCommands, freeingCommands, menuText, shellLine, inDir, HOLD_HINTS } from "../tests/e2e/bench/hold-menu.mjs";
 import { doneLine } from "../tests/e2e/bench/sinks.mjs";
@@ -18,6 +18,11 @@ const GB = 1024 ** 3, MB = 1024 ** 2;
 const tmpLedger = () => path.join(mkdtempSync(path.join(os.tmpdir(), "bench-ledger-")), "ledger.json");
 /** A pid no process has (the highest pids are rarely in use; checked). */
 const deadPid = () => { for (let p = 4_000_000; ; p--) { try { process.kill(p, 0); } catch (e) { if (e.code === "ESRCH") return p; } } };
+/** Until `pred()` holds, or fail after `ms`. */
+async function until(pred, ms = 10_000, what = "condition") {
+    for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) if (pred()) return;
+    assert.fail(`timed out waiting for ${what}`);
+}
 
 // --- sizes and the machine's memory ---
 
@@ -112,16 +117,87 @@ test("the ledger is locked across processes: two writers at once both land", asy
     for (const k of kids) k.kill();
 });
 
-test("a lock left by a dead holder is taken after 10 s, not waited on forever", async () => {
-    const { mkdirSync, utimesSync } = await import("node:fs");
+// THE UPGRADE: a lock written by a copy from BEFORE the holder record. There is no pid to check, so the directory's age
+// is all there is (10 s), and this shape must still not stall the ledger.
+test("a lock from a copy before the holder record is taken once its directory is older than 10 s", () => {
     const f = tmpLedger();
     mkdirSync(`${f}.lock`);
     const old = new Date(Date.now() - 60_000);
     utimesSync(`${f}.lock`, old, old);
+    // In a CHILD with a hard kill: a waiter that keeps finding the lock old without ever taking it spins in this row's
+    // synchronous loop, which in-process is not a failing row but a file hung to the run-level timeout. It registers
+    // THIS process's pid: the ledger drops dead pids on read, and the child has exited by the time the row reads.
+    const mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e",
+        `const m = await import(${JSON.stringify(mod)}); const t0 = Date.now(); m.register({ kind: "runner", pid: ${process.pid} }, ${JSON.stringify(f)}); process.stdout.write(String(Date.now() - t0));`],
+        { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" });
+    assert.equal(r.signal, null, `the waiter was still spinning at 5 s (${r.signal}); stderr: ${r.stderr}`);
+    assert.equal(r.status, 0, `the child exited ${r.status}; stderr: ${r.stderr}`);
+    const took = Number(r.stdout);
+    assert.ok(Number.isFinite(took) && took < 1000, `the old lock was taken in ${JSON.stringify(r.stdout)} ms`);
+    assert.equal(ledger(f).length, 1);
+});
+
+test("a lock whose recorded holder is gone is taken at once, not after a wait", () => {
+    const f = tmpLedger(), dead = deadPid();
+    mkdirSync(`${f}.lock`);
+    writeFileSync(path.join(`${f}.lock`, "holder.json"), JSON.stringify({ pid: dead }));
     const t0 = Date.now();
     register({ kind: "runner", pid: process.pid }, f);
-    assert.ok(Date.now() - t0 < 1000);
+    assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms to take a lock whose holder is gone`);
     assert.equal(ledger(f).length, 1);
+});
+
+// TAKE'S OWN CHECK, not withFileLock's read: the holder can CHANGE between that read and take's rename (the old holder
+// dies, a new live one writes its record), so take re-reads what it CLAIMED and puts a live holder's record back. A
+// take without that check breaks in on a live holder mid-hold, and both then write the ledger from one reading.
+test("take puts a live holder's record back: the lock stays, its record stays, and no claim is left beside it", () => {
+    const f = tmpLedger(), lock = `${f}.lock`;
+    mkdirSync(lock);
+    writeFileSync(path.join(lock, "holder.json"), JSON.stringify({ pid: process.pid }));
+    assert.equal(take(lock), false, "a live holder's lock is not taken");
+    assert.ok(existsSync(lock), "the lock directory is still there");
+    assert.deepEqual(JSON.parse(readFileSync(path.join(lock, "holder.json"), "utf8")), { pid: process.pid }, "the record is back, naming the holder");
+    assert.deepEqual(readdirSync(path.dirname(lock)).filter((n) => n.includes(".claim-")), [], "and the claim was renamed back, not left beside it");
+});
+
+// A LIVE HOLDER IS NEVER BROKEN IN ON. Until 2026-12-07 the lock was taken from its holder after 10 s of age or 5 s of
+// waiting with the holder alive, and both then wrote from one reading: a lost update, in the ledger and in the queue.
+// The old mtime here is what a slow `fn` (or a clock-skewed copy) looks like to the waiter.
+test("a lock held by a live process is waited for, even with an old mtime: the waiter enters after the release", async () => {
+    const f = tmpLedger(), lock = `${f}.lock`, held = `${f}.held`, ended = `${f}.ended`;
+    const mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;
+    // The holder marks the mtime old (a slow fn, or a clock-skewed copy) and records when its hold STARTED and ENDED;
+    // the waiter must not have entered before the end.
+    const kid = spawn(process.execPath, ["--input-type=module", "-e", `const fs = await import("node:fs"); const m = await import(${JSON.stringify(mod)}); m.withFileLock(${JSON.stringify(lock)}, () => { const old = new Date(Date.now() - 60_000); fs.utimesSync(${JSON.stringify(lock)}, old, old); fs.writeFileSync(${JSON.stringify(held)}, "1"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 800); fs.writeFileSync(${JSON.stringify(ended)}, String(Date.now())); }); process.stdout.write("done"); setTimeout(() => {}, 2000);`], { stdio: ["ignore", "pipe", "inherit"] });
+    await until(() => existsSync(held), 5000, "the holder's start mark");
+    let entered = 0;
+    withFileLock(lock, () => { entered = Date.now(); });
+    await until(() => existsSync(ended), 5000, "the holder's end mark");
+    const letGo = Number(readFileSync(ended, "utf8"));
+    assert.ok(entered >= letGo, `the waiter entered at ${entered}, ${letGo - entered} ms before the live holder's release at ${letGo}`);
+    kid.kill();
+});
+
+test("a live holder's own write is not lost under a waiter that finds the lock old", async () => {
+    const f = tmpLedger(), mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;
+    // The child holds the ledger and writes an entry at the end of an 800 ms hold; an old-mtime waiter must read it after.
+    const kid = spawn(process.execPath, ["--input-type=module", "-e", `const fs = await import("node:fs"); const m = await import(${JSON.stringify(mod)}); m.withLedger((l) => { const old = new Date(Date.now() - 60_000); fs.utimesSync(${JSON.stringify(`${f}.lock`)}, old, old); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 800); return [...l, { kind: "held", pid: process.pid, n: "A" }]; }, ${JSON.stringify(f)}); process.stdout.write("done"); setTimeout(() => {}, 2000);`], { stdio: ["ignore", "pipe", "inherit"] });
+    await until(() => existsSync(`${f}.lock`), 5000, "the child's lock");
+    register({ kind: "runner", pid: process.pid, n: "B" }, f);
+    assert.deepEqual(ledger(f).map((e) => e.n).sort(), ["A", "B"], "the waiter's write must not replace the holder's");
+    kid.kill();
+});
+
+// The window between a holder's mkdir and its record: a waiter that sees no record must wait it out, not break in.
+test("a lock with no record yet is waited for while it is young, and taken once its holder lets go", async () => {
+    const f = tmpLedger(), lock = `${f}.lock`, gone = `${f}.released`;
+    mkdirSync(lock);
+    const kid = spawn(process.execPath, ["--input-type=module", "-e", `const fs = await import("node:fs"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); fs.rmSync(${JSON.stringify(lock)}, { recursive: true, force: true }); fs.writeFileSync(${JSON.stringify(gone)}, String(Date.now())); setTimeout(() => {}, 2000);`], { stdio: ["ignore", "pipe", "inherit"] });
+    let entered = 0;
+    withFileLock(lock, () => { entered = Date.now(); });
+    assert.ok(entered >= Number(readFileSync(gone, "utf8")), `entered at ${entered}, before the young lock was let go`);
+    kid.kill();
 });
 
 test("measuring gives each entry its own tree and keeps its peak", () => {

@@ -16,6 +16,7 @@ import { shootVia } from "../ml/ml-vision";
 import { workerRaster, type Raster } from "../raster";
 import { checkGeometry, DPR_MAX, GEOMETRY_MOVED, GEOMETRY_REFUSED, GEOMETRY_SLOW, GEOMETRY_UNREACHABLE, STITCH_TILES, STITCH_TILES_SHORT, type GeoAsked, type GeoOp } from "./geometry-check";
 import { delegateSend } from "./delegate-send";
+import { PageUnreachable } from "./page-reachable";
 import { recordRunLog } from "./sw-run-log";
 import { topDocument, visionMemoryFor, workerShot, workerVisionChat } from "./worker-vision";
 
@@ -49,6 +50,9 @@ let stitchSeq = 0;   // state: plumbing — only unique within the worker's life
 export interface WorkerVisionHost extends VisionHost {
     /** The first refusal any question of this call met (the sentence for the tool's result), or null. */
     refusal(): string | null;
+    /** The page could not be reached (delegateSend's {@link PageUnreachable}): the call ends with that error, worded by the
+     *  run host as a page builtin's, rather than with the layout sentence. */
+    unreachable(): PageUnreachable | undefined;
     /** The call completed: keep what it added to the run's vision memory (`onWorkerHost` calls it). */
     commit(): void;
     /** The call is over: stop watching the tab's navigations (`onWorkerHost` calls it). */
@@ -70,6 +74,7 @@ export interface WorkerVisionHostOpts { opMs?: number; raster?: Raster; rectsMs?
 export function workerVisionHost(runId: string, tabId: number, documentId: string, opts: WorkerVisionHostOpts = {}): WorkerVisionHost {
     const opMs = opts.opMs ?? GEOMETRY_OP_MS;
     let refused: string | null = null;
+    let unreachable: PageUnreachable | undefined;
     let seq = 0;
     let stitch: { id: number; total: number; tiles: number; limit: number } | null = null;
     let dims: { w: number; h: number } | null = null;                 // the last capture's pixel size
@@ -116,7 +121,10 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
         let env: unknown;
         try {
             env = await Promise.race([sent, new Promise<typeof SLOW>((r) => { timer = setTimeout(() => r(SLOW), opMs); })]);
-        } catch {
+        } catch (e) {
+            // The tab itself cannot be reached (its renderer died, it closed, it stopped answering): not a layout fault, and
+            // a retry once the page settles would meet the same tab.
+            if (e instanceof PageUnreachable) { unreachable ??= e; return fail(e.message); }
             // A send pinned to a document the tab no longer holds is refused by the browser, and is a document change.
             return fail((await sameDocument()) ? GEOMETRY_UNREACHABLE : GEOMETRY_MOVED);
         } finally { clearTimeout(timer); }
@@ -253,6 +261,7 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
             into.seen.push(...memory.seen.slice(seen0));
             for (const b of memory.boundariesSeen ?? []) into.boundariesSeen?.add(b);
         },
+        unreachable: () => unreachable,
         end,
     };
     return host;
@@ -260,19 +269,25 @@ export function workerVisionHost(runId: string, tabId: number, documentId: strin
 
 /**
  * Run a vision body over a worker host, and hand back the host's refusal instead of whatever the body made of a
- * refused call (a body that swallows an error, as the legend does, would otherwise return half a result).
+ * refused call (a body that swallows an error, as the legend does, would otherwise return half a result). A page that
+ * could not be reached is thrown instead, as delegateSend threw it, so the run host words it as it words a page builtin's.
  * @param host the call's host
  * @param body the tool body over it
  * @returns the body's result, or the refusal sentence
+ * @throws the host's {@link PageUnreachable}, or the body's own error when the host refused nothing
  */
 export async function onWorkerHost<T>(host: WorkerVisionHost, body: () => Promise<T>): Promise<T | string> {
     try {
         const r = await body();
+        const gone = host.unreachable();
+        if (gone) throw gone;
         const refused = host.refusal();
         if (refused) return refused;
         host.commit();
         return r;
     } catch (e) {
+        const gone = host.unreachable();
+        if (gone) throw gone;
         const r = host.refusal();
         if (r) return r;
         throw e;
