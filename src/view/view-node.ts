@@ -96,6 +96,9 @@ export interface Chain {
     text: string;
     line: number;
     col: number;
+    /** Just past the chain's last character (`ViewError`'s units). */
+    endLine: number;
+    endCol: number;
 }
 
 /** A node of a CHECKED template: an element, LITERAL text, a slot, or an iteration. */
@@ -119,10 +122,18 @@ export interface ChainUse {
     scope: { param: string; over: Chain }[];
 }
 
-/** One error a compile answers, at a place in the template. */
+/**
+ * One error a compile answers, at a span of the template. Every position in the view language counts the same way:
+ * lines from 1, split at LF, CRLF, a lone CR, U+2028 and U+2029; columns from 1 in UTF-16 code units, so a tab is one
+ * column and a character outside the BMP is two. `line`/`col` is the span's first character and `endLine`/`endCol` the
+ * position just past its last, so a span on one line is `endCol - col` units long; an empty span (`endCol === col` on
+ * the same line) marks a place between characters, such as the end of the input.
+ */
 export interface ViewError {
     line: number;
     col: number;
+    endLine: number;
+    endCol: number;
     text: string;
     /** The refused construct as a short key (`toFixed`, `ternary`, `link-in-text`), for the bench's refusal counts. */
     construct?: string;
@@ -135,6 +146,10 @@ export interface Level1 {
     tree?: ViewNode;
     /** Every chain the template reads that the level-2 check can try, refused constructs included. */
     chains: ChainUse[];
+    /** Each value-neutral form the check erased, by key in position order (`erased:paren`, `erased:as`,
+     *  `erased:satisfies`, `erased:non-null`, `erased:param-type`, `erased:return-type`), counted by the bench beside
+     *  the refusal keys. Absent when nothing was parsed. */
+    erased?: string[];
     /** The shape the template requires, in the `schema` notation; present when there were no errors. */
     requires?: string;
     /** The outline of what it draws; present when there were no errors. */

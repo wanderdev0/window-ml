@@ -24,15 +24,26 @@ const INDEX = /^(0|[1-9][0-9]*)$/;
 
 /** One `.map` scope: its item parameter, its index parameter, and the chain it iterates. */
 interface Scope { param: string; index: string | null; over: Chain }
+/** The `over` of a scope whose source is refused: never recorded, since chains under it are muted. */
+const UNNAMED: Chain = Object.freeze({ root: "", parts: [], text: "", line: 0, col: 0, endLine: 0, endCol: 0 }) as Chain;
 
 /** The walk's state: errors, chains, and the `.map` scopes around the node being checked. */
 class Checker {
     errors: ViewError[] = [];
     chains: ChainUse[] = [];
     depthReported = false;
+    /** Above zero while checking inside a scope whose source is refused (a `.map` over a refused receiver, an arrow
+     *  outside a `.map`): its chains are checked and their errors reported, but none is recorded for level 2, since
+     *  the value they would be read against cannot be named. */
+    mute = 0;
+    /** Each erased form, by key, once per node (the spec's kinds 11 and 13): the bench counts them beside refusals. */
+    erased: { construct: string; line: number; col: number }[] = [];
+    private erasedSeen = new WeakSet<PNode>();
 
-    err(n: { line: number; col: number }, text: string, construct?: string): void {
-        this.errors.push(construct ? { line: n.line, col: n.col, text, construct } : { line: n.line, col: n.col, text });
+    /** Report an error spanning node `n` (a parser node, a JSX name or a chain: each knows where it ends). */
+    err(n: { line: number; col: number; endLine: number; endCol: number }, text: string, construct?: string): void {
+        const at = { line: n.line, col: n.col, endLine: n.endLine, endCol: n.endCol };
+        this.errors.push(construct ? { ...at, text, construct } : { ...at, text });
     }
 
     // --- the root ---
@@ -121,7 +132,7 @@ class Checker {
             }
             const an: string = a.name.text;
             if (a.name.kind !== "ident") { this.err(a.name, `the attribute ${an} is not in the view language`, "namespaced-attribute"); this.collectValue(a.value, scope); continue; }
-            if (seen.has(an)) { this.err(a.name, `the attribute ${an} is written twice`, "duplicate-attribute"); continue; }
+            if (seen.has(an)) { this.err(a.name, `the attribute ${an} is written twice`, "duplicate-attribute"); this.collectValue(a.value, scope); continue; }
             seen.add(an);
             if (an === "key") { this.key(a, scope); continue; }
             if (/^on/i.test(an) && an.length > 2) { this.err(a.name, `${an} is not in the view language; a view has no behaviour`, "event-handler"); this.collectValue(a.value, scope); continue; }
@@ -160,7 +171,7 @@ class Checker {
     attrValue(a: PNode, an: string, kind: "url" | "image" | "literal", scope: Scope[]): ViewAttr | null {
         const v = a.value;
         if (v === null) { this.err(a.name, `${an} needs a value`, `missing:${an}`); return null; }
-        if (v.type === "JSXElement" || v.type === "JSXFragment") { this.err(v, `an element as the value of ${an} is not in the view language`, "element-attribute"); return null; }
+        if (v.type === "JSXElement" || v.type === "JSXFragment") { this.err(v, `an element as the value of ${an} is not in the view language`, "element-attribute"); this.collectAll(v, scope); return null; }
         if (v.type === "JSXStr") {
             if (BIDI.test(v.value)) { this.err(v, "a bidi control character is not in the view language; a view cannot reorder drawn text", "bidi"); return null; }
             if (kind === "literal") return { k: "lit", text: v.value };
@@ -297,10 +308,13 @@ class Checker {
             this.collectAll(body, scope);
             return null;
         }
-        if (!over) return null;
-        const inner: Scope[] = [...scope, { param: p.name, index: ix ? ix.name : null, over }];
-        const checked = this.element(body, inner, depth + 1, parentRule);
-        return ok ? { k: "map", over, param: p.name, index: ix ? ix.name : null, body: checked } : null;
+        // a refused receiver does not hide the body: it is checked as written, its chains muted (one pass reports all)
+        const inner: Scope[] = [...scope, { param: p.name, index: ix ? ix.name : null, over: over ?? UNNAMED }];
+        if (!over) this.mute++;
+        try {
+            const checked = this.element(body, inner, depth + 1, parentRule);
+            return ok && over ? { k: "map", over, param: p.name, index: ix ? ix.name : null, body: checked } : null;
+        } finally { if (!over) this.mute--; }
     }
 
     // --- chains ---
@@ -320,10 +334,20 @@ class Checker {
      *  admitted by the erasing: the caller checks it as written. */
     erase(e: PNode): PNode {
         for (;;) {
-            if (e.type === "Paren" || e.type === "TSNonNull") e = e.expr;
-            else if (e.type === "TSAs") { this.checkType(e.ty, e.kw); e = e.expr; }
+            if (e.type === "Paren" || e.type === "TSNonNull") { this.noteErased(e); e = e.expr; }
+            else if (e.type === "TSAs") { this.noteErased(e); this.checkType(e.ty, e.kw); e = e.expr; }
             else return e;
         }
+    }
+
+    /** Record an erased form once: `paren`, `non-null`, `as`, `satisfies`, `param-type`, `return-type`. Parentheses
+     *  around a JSX element are the formatter's (`=> (<Stack>...</Stack>)`), not a form a model chose, so are not counted. */
+    noteErased(n: PNode, key?: string): void {
+        if (this.erasedSeen.has(n)) return;
+        this.erasedSeen.add(n);
+        if (n.type === "Paren" && (strip(n).type === "JSXElement" || strip(n).type === "JSXFragment")) return;
+        const k = key ?? (n.type === "Paren" ? "paren" : n.type === "TSNonNull" ? "non-null" : n.kw === "satisfies" ? "satisfies" : "as");
+        this.erased.push({ construct: `erased:${k}`, line: n.line, col: n.col });
     }
 
     /** Report a type written outside the admitted form (`typeRefusal`), at its place. */
@@ -337,7 +361,8 @@ class Checker {
 
     /** The parameter and return types of an arrow, each held to the admitted form and erased. */
     arrowTypes(fn: PNode): void {
-        for (const p of fn.params) this.checkType(p.ptype);
+        for (const p of fn.params) { if (p.ptype) this.noteErased(p.ptype, "param-type"); this.checkType(p.ptype); }
+        if (fn.rtype) this.noteErased(fn.rtype, "return-type");
         this.checkType(fn.rtype);
     }
 
@@ -383,7 +408,9 @@ class Checker {
             return null;
         }
         if (!ok) return null;
-        const c: Chain = { root: name, parts, text: chainText(name, parts), line: root.line, col: root.col };
+        if (this.mute) return null;
+        const whole = this.erase(e);
+        const c: Chain = { root: name, parts, text: chainText(name, parts), line: root.line, col: root.col, endLine: whole.endLine, endCol: whole.endCol };
         this.chains.push({ chain: c, need, scope: scopeFor(name, scope) });
         return c;
     }
@@ -498,9 +525,21 @@ class Checker {
             while (r.type === "Member") r = strip(r.object);
             if (r.type === "Ident" && (r.name === "data" || scope.some(s => s.param === r.name)) && this.chainQuiet(e)) {
                 const c = this.chainQuiet(e)!;
-                this.chains.push({ chain: c, need: "any", scope: scopeFor(c.root, scope) });
+                if (!this.mute) this.chains.push({ chain: c, need: "any", scope: scopeFor(c.root, scope) });
                 return;
             }
+        }
+        // JSX inside a refused construct is checked as JSX, so one compile reports what stands behind the refusal too
+        if (e.type === "JSXElement") { this.element(e, scope, 0, null); return; }
+        if (e.type === "JSXFragment") { this.children(e.children, null, "<>", scope, 0); return; }
+        // an arrow outside a .map's place binds its parameters: what its body reads of them is checked, never recorded
+        if (e.type === "Arrow") {
+            const names: string[] = [];
+            for (const p of e.params) if (p.type === "Ident") names.push(p.name); else this.collectAll(p, scope);
+            const inner: Scope[] = [...scope, ...names.map(n => ({ param: n, index: null, over: UNNAMED }))];
+            this.mute++;
+            try { this.collectAll(e.body, inner); } finally { this.mute--; }
+            return;
         }
         for (const [k, v] of Object.entries(e)) {
             if (k === "line" || k === "col" || k === "type") continue;
@@ -522,7 +561,8 @@ class Checker {
             n = strip(n.object);
         }
         if (n.type !== "Ident" || n.escaped) return null;
-        return { root: n.name, parts, text: chainText(n.name, parts), line: n.line, col: n.col };
+        const whole = strip(e);
+        return { root: n.name, parts, text: chainText(n.name, parts), line: n.line, col: n.col, endLine: whole.endLine, endCol: whole.endCol };
     }
 
     collectValue(v: PNode | null, scope: Scope[]): void {
@@ -589,13 +629,16 @@ function clip(s: string): string { return s.length > 40 ? s.slice(0, 40) + "…"
  * @returns {Level1} The errors, the tree (when there are no errors), and the chains with what each needs.
  */
 export function checkTemplate(src: string): Level1 {
+    const all = { line: 1, col: 1, ...endOf(src) };
+    const depthCap = (): Level1 => ({ errors: [{ ...all, text: `the template nests deeper than ${VIEW_MAX_DEPTH} levels (the cap)`, construct: "depth-cap" }], chains: [] });
     if (src.length > VIEW_MAX_CHARS)
-        return { errors: [{ line: 1, col: 1, text: `the template is ${src.length} characters; the cap is ${VIEW_MAX_CHARS}`, construct: "size-cap" }], chains: [] };
+        return { errors: [{ ...all, text: `the template is ${src.length} characters; the cap is ${VIEW_MAX_CHARS}`, construct: "size-cap" }], chains: [] };
     let parsed: ReturnType<typeof parseTemplate>;
     try { parsed = parseTemplate(src); }
     catch (e) {
-        if (e instanceof ViewParseStop) return { errors: [{ line: e.line, col: e.col, text: e.text, construct: "syntax" }], chains: [] };
-        if (e instanceof RangeError) return { errors: [{ line: 1, col: 1, text: `the template nests deeper than ${VIEW_MAX_DEPTH} levels (the cap)`, construct: "depth-cap" }], chains: [] };
+        // a syntax stop is a place, not a span: the parser cannot say how far the unreadable text runs
+        if (e instanceof ViewParseStop) return { errors: [{ line: e.line, col: e.col, endLine: e.line, endCol: e.col, text: e.text, construct: "syntax" }], chains: [] };
+        if (e instanceof RangeError) return depthCap();
         throw e;
     }
     if (parsed.statement) {
@@ -606,20 +649,34 @@ export function checkTemplate(src: string): Level1 {
             : word === "function"
                 ? `a function component is not in the view language; ${SHAPE}`
                 : `a statement (${word}) is not in the view language; a view is one expression: ${SHAPE}`;
-        return { errors: [{ line: s.line, col: s.col, text, construct: `statement:${word}` }], chains: [] };
+        return { errors: [{ line: s.line, col: s.col, endLine: s.endLine, endCol: s.endCol, text, construct: `statement:${word}` }], chains: [] };
     }
     const ck = new Checker();
     let tree: ViewNode | undefined;
     try { tree = ck.root(parsed.root!); }
     catch (e) {
-        if (e instanceof RangeError) return { errors: [{ line: 1, col: 1, text: `the template nests deeper than ${VIEW_MAX_DEPTH} levels (the cap)`, construct: "depth-cap" }], chains: [] };
+        if (e instanceof RangeError) return depthCap();
         throw e;
     }
-    if (parsed.extra) ck.err(parsed.extra, "a second top-level expression is not in the view language; a view is one expression", "second-expression");
+    if (parsed.extra) {
+        ck.err(parsed.extra, "a second top-level expression is not in the view language; a view is one expression", "second-expression");
+        ck.collectAll(parsed.extra, []);
+    }
     const req = requiresOf(ck.chains);
     const errors = dedupe([...ck.errors, ...req.errors]).sort((a, b) => a.line - b.line || a.col - b.col);
-    if (errors.length || !tree) return { errors, chains: ck.chains };
-    return { errors, tree, chains: ck.chains, requires: req.text, draws: outlineOf(tree) };
+    const erased = ck.erased.sort((a, b) => a.line - b.line || a.col - b.col).map(e => e.construct);
+    if (errors.length || !tree) return { errors, chains: ck.chains, erased };
+    return { errors, tree, chains: ck.chains, erased, requires: req.text, draws: outlineOf(tree) };
+}
+
+/** The position just past the last character of `src`, in `ViewError`'s units. */
+function endOf(src: string): { endLine: number; endCol: number } {
+    let line = 1, start = 0;
+    for (let k = 0; k < src.length; k++) {
+        const c = src[k];
+        if (c === "\n" || c === "\u2028" || c === "\u2029" || (c === "\r" && src[k + 1] !== "\n")) { line++; start = k + 1; }
+    }
+    return { endLine: line, endCol: src.length - start + 1 };
 }
 
 function dedupe(errs: ViewError[]): ViewError[] {
