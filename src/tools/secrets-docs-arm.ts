@@ -1,15 +1,17 @@
 // secrets-docs-arm.ts — the "Secrets" section of agent_api_docs and the count line's pointer to it, built ONLY into a
-// bench variant (`--define __SECRETS_DOCS__='"search"'` or `'"pointer"'`) for the three-arm secrets sweep
-// (tests/e2e/bench/specs/secrets-arms.bench.ts). The shipped build is `none`: no section, no pointer, agent_api_docs
-// as it was. The text is tests/e2e/bench/secrets-arm-texts.md byte for byte (small-fixes, accepted by the coordinator
+// bench variant (`--define __SECRETS_DOCS__='"search"'`, `'"pointer"'`, `'"system"'` or `'"atmark"'`) for the secrets
+// sweeps (tests/e2e/bench/specs/secrets-arms.bench.ts, secrets-exposure.bench.ts). The shipped build is `none`: no
+// section, no pointer, agent_api_docs as it was, the system prompt and the refusal as they were. The text is tests/e2e/bench/secrets-arm-texts.md byte for byte (small-fixes, accepted by the coordinator
 // 2026-12-03 with two edits); tests/secrets-docs-arm.test.mjs holds the two equal.
 
 declare const __SECRETS_DOCS__: string | undefined;
 
 /** Which arm this build is: `none` (what ships), `search` (the section, found by its gloss or a search), `pointer` (the
- *  section, and the count line names the call that returns it). */
-export const SECRETS_DOCS_ARM: "none" | "search" | "pointer" =
-    typeof __SECRETS_DOCS__ === "string" && (__SECRETS_DOCS__ === "search" || __SECRETS_DOCS__ === "pointer") ? __SECRETS_DOCS__ : "none";
+ *  section, and the count line names the call that returns it), `system` (the section appended to the system prompt,
+ *  from the first request; agent_api_docs as in `none`), `atmark` (the section in agent_api_docs, and a one-line pointer
+ *  wherever the model is shown a redaction mark or a hidden-file refusal). */
+export const SECRETS_DOCS_ARM: "none" | "search" | "pointer" | "system" | "atmark" =
+    typeof __SECRETS_DOCS__ === "string" && (__SECRETS_DOCS__ === "search" || __SECRETS_DOCS__ === "pointer" || __SECRETS_DOCS__ === "system" || __SECRETS_DOCS__ === "atmark") ? __SECRETS_DOCS__ : "none";
 
 /** The section's line in agent_api_docs's default view. */
 export const SECRETS_GLOSS = "what a redaction mark or an RDCT fake means, and writing one back";
@@ -34,8 +36,51 @@ export function secretsSection(): string {
     ].join("\n");
 }
 
-/** The section in this build: its body, or empty (the default view drops an empty section) in the `none` arm. */
-export const secretsSectionInBuild = (): string => (SECRETS_DOCS_ARM === "none" ? "" : secretsSection());
+/** The section in this build's agent_api_docs: its body, or empty (the default view drops an empty section) in the `none`
+ *  and `system` arms (`system` puts it in the system prompt instead and leaves agent_api_docs as it ships). */
+export const secretsSectionInBuild = (): string => (SECRETS_DOCS_ARM === "none" || SECRETS_DOCS_ARM === "system" ? "" : secretsSection());
+
+/** What the system prompt gains in the `system` arm: the section's body as its own section after a blank line; empty in
+ *  every other arm, so the shipped prompt is byte for byte what it was. */
+export const secretsSystemSection = (arm: string = SECRETS_DOCS_ARM): string => (arm === "system" ? `\n\n${secretsSection()}` : "");
+
+/** The `atmark` arm's line: the pointer on its own, where the model is shown a mark or a hidden-file refusal. */
+export const SECRETS_ATMARK_LINE = "[what this means: agent_api_docs({search: \"Secrets\"})]";
+
+/** A registered value's mark or a GitHub token's, as the model reads them. */
+const MARK_SEEN = /\[REDACTED(?::[A-Z0-9_]+)?\]|\[a GitHub token\]/;
+/** The refusal a hidden file gets (ranged-reader.ts `hiddenRefusal`), wherever it surfaces in a tool's text: Python's
+ *  `EACCES: '<path>' is hidden`, and `ml.fs`'s `EACCES: permission denied, open '/files/…'` (ml-fs.ts words every EACCES
+ *  that way and drops the reader's "is hidden"). */
+const HIDDEN_SEEN = /EACCES[^\n]{0,80}is hidden|EACCES: permission denied, \w+ '\/files\//;
+
+/**
+ * What a tool result ends with in the `atmark` arm: the count line as it is, and the pointer on its own line when the
+ * result shows a mark (the count line, a `[REDACTED:NAME]`, a GitHub token's) or the `EACCES … is hidden` refusal, and
+ * the run's toolset has agent_api_docs. agent_api_docs's own result is never pointed at (the section's text names both
+ * the mark and the refusal). Unchanged in every other arm.
+ * @param text the result as the model reads it, before the count line
+ * @param note the count line (`redactedNote`, or with the `pointer` arm's addition), or empty
+ * @param toolset the tools the run offers the model
+ * @param tool the tool that answered
+ */
+export function withSecretsAtMark(text: string, note: string, toolset: readonly { name: string }[], tool: string, arm: string = SECRETS_DOCS_ARM): string {
+    if (arm !== "atmark" || tool === "agent_api_docs" || !toolset.some((t) => t.name === "agent_api_docs")) return note;
+    if (!note && !MARK_SEEN.test(text) && !HIDDEN_SEEN.test(text)) return note;
+    return `${note}\n${SECRETS_ATMARK_LINE}`;
+}
+
+/**
+ * What the person's turn ends with in the `atmark` arm: the turn's count line (`forTurn().note()`: what was cut from the
+ * task, its attached files and its page context), and the pointer on its own line after it, when there is one and the
+ * run's toolset has agent_api_docs. Unchanged in every other arm and when nothing was cut.
+ * @param note the turn's count line, or empty
+ * @param toolset the tools the run offers the model
+ */
+export function withSecretsAtTurn(note: string, toolset: readonly { name: string }[], arm: string = SECRETS_DOCS_ARM): string {
+    if (arm !== "atmark" || !note || !toolset.some((t) => t.name === "agent_api_docs")) return note;
+    return `${note}\n${SECRETS_ATMARK_LINE}`;
+}
 
 /**
  * A tool result's count line (`redactedNote`), with the pointer inside its bracket in the `pointer` arm when the run's

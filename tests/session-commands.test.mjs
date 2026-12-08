@@ -173,6 +173,47 @@ test("session.continue only for a run stopped at its cap, through the page that 
     }
 });
 
+test("session.continue after a FAILED run is its Retry, through the page; a finished or cancelled run still has nothing to continue", async () => {
+    const w = world();
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.ingest(ev("aaaa0001", "agent-result", { summary: "", steps: 0, hitCap: false, error: "The connection to the server was cut mid-answer (network error), after 40 bytes of it had arrived." }), { tabId: TAB, trusted: true });
+    assert.equal(w.index.get("aaaa0001").status, "error");
+    w.deps.toPage = async (_t, action, body) => { assert.deepEqual([action, body], ["continue", { hash: "aaaa0001" }]); return "continued"; };
+    assert.equal(code(await createCommandHandler(w.deps)({ type: "session.continue", session: sid("aaaa0001") })), "ok");
+    for (const [hash, result] of [["bbbb0002", { summary: "done", steps: 1, hitCap: false }], ["cccc0003", { summary: "", steps: 1, hitCap: false, cancelled: true }]]) {
+        w.index.ingest(start(hash), { tabId: TAB, trusted: true });
+        w.index.ingest(ev(hash, "agent-result", result), { tabId: TAB, trusted: true });
+        assert.equal(code(await createCommandHandler(w.deps)({ type: "session.continue", session: sid(hash) })), "conflict", hash);
+    }
+});
+
+test("session.continue over every SessionStatus: only capped and error reach the page, each other status is a conflict", async () => {
+    const w = world();
+    const reach = {
+        running: (h) => w.index.ingest(start(h), { tabId: TAB, trusted: true }),
+        waiting: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-step", { step: 1, seq: 1, tool: "exec", pending: true, awaitingApproval: true }), { tabId: TAB, trusted: true }); },
+        done: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "done", steps: 1, hitCap: false }), { tabId: TAB, trusted: true }); },
+        error: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 0, hitCap: false, error: "HTTP 500" }), { tabId: TAB, trusted: true }); },
+        cancelled: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 1, hitCap: false, cancelled: true }), { tabId: TAB, trusted: true }); },
+        capped: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 3, hitCap: true }), { tabId: TAB, trusted: true }); },
+        // A run restored while it was running: the worker died under it (session-index.ts `restore`).
+        interrupted: (h) => w.index.restore([{ summary: { ...w.index.get("aaaa0000"), id: sid(h), status: "running" }, count: 1 }]),
+    };
+    reach.running("aaaa0000");
+    const statuses = ["running", "waiting", "done", "error", "cancelled", "capped", "interrupted"];
+    for (const [i, status] of statuses.entries()) {
+        const hash = `cccc000${i}`;
+        reach[status](hash);
+        assert.equal(w.index.get(hash).status, status, `reached ${status} through the index`);
+        let called = false;
+        w.deps.toPage = async () => { called = true; return "continued"; };
+        const r = await createCommandHandler(w.deps)({ type: "session.continue", session: sid(hash) });
+        const allowed = status === "capped" || status === "error";
+        assert.equal(code(r), allowed ? "ok" : "conflict", status);
+        assert.equal(called, allowed, `${status}: the page ${allowed ? "is" : "is not"} asked`);
+    }
+});
+
 test("session.continue carries a chosen step budget, and refuses one that is not a budget", async () => {
     const w = world();
     w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
@@ -561,6 +602,17 @@ test("session.resume refuses what cannot be resumed, each for its own reason", a
     chat.index.ingest(chatStart("c0ffee09"), { trusted: true });
     assert.equal((await chat.run({ type: "session.resume", session: sid("c0ffee09"), target: { kind: "tab", tabId: TAB } })).error.code, "unsupported");
     assert.equal(chat.named("adoptSession").length, 0);
+
+    // A saved chat with a page: a chat never becomes an agent run under its own id, so it never gets a run's folder
+    // (FILE_ATTACHMENTS.md, "A chat continued as an agent run").
+    const paged = world({ history: async () => ({ kind: "chat", messages: [{ role: "user", content: "hi" }] }) });
+    paged.index.ingest(chatStart("c0ffee10"), { tabId: TAB, trusted: true, page: { url: "https://old.example/" } });
+    paged.index.ingest(ev("c0ffee10", "chat-result", { id: "c0ffee10-1", text: "hello" }), { tabId: TAB, trusted: true });
+    paged.index.markSaved("c0ffee10");
+    const refused = await paged.run({ type: "session.resume", session: sid("c0ffee10"), target: { kind: "tab", tabId: TAB } });
+    assert.equal(refused.error.code, "unsupported");
+    assert.match(refused.error.message, /only a run resumes onto a page/);
+    assert.equal(paged.named("adoptSession").length, 0);
 });
 
 test("session.resume picks a target the way agent.start does, including a blank tab", async () => {

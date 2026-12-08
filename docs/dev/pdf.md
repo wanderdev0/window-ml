@@ -16,7 +16,7 @@ use it yet. The folder is `src/pdf/`.
 | `pdf-lib.ts` | pdf.js's legacy build set up to run in the current thread: its worker half is imported and handed over as `globalThis.pdfjsWorker`, so there is no nested worker. |
 | `pdf-worker.ts` | The dedicated worker (`dist/pdf-worker.js`). Stateless: each request carries its bytes, opens, answers, and frees the document. |
 | `pdf-host.ts` | The offscreen document's side: starts the worker on the first request, runs one request at a time, terminates it past the wall-clock cap, stops it when idle. Over a `WorkerLike`, tested with a fake. |
-| `pdf-wire.ts` | The message types and base64. |
+| `pdf-wire.ts` | The message types. |
 
 `offscreen.ts` answers two messages from the service worker only (`sender.id` is ours and `sender.tab` is unset):
 `PDF_READ { b64, pageCap?, pageTextCap?, budgetMs? }` and `PDF_RENDER { b64, n, scale }`. The channel is JSON, so the

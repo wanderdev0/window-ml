@@ -15,7 +15,7 @@ One interface, `SessionHost`, between a client that shows and drives sessions an
 - later, an **agent client**: an orchestrator uses the same interface to watch and drive its subagents.
 
 The UI depends on this interface and nothing else, so a phone (a plain web page with no `chrome.*`) and the chat page
-run the same code. The hub encodes the same shapes as its `Command`, `SessionEvent` and `Capability` messages.
+run the same code. The hub's protos do not yet have `Command`, `SessionEvent` or `Capability` messages for these shapes: capabilities ride inside the sealed payload the hub does not read.
 
 ## Identity
 
@@ -130,6 +130,11 @@ Both are optional, and ABSENT MEANS UNKNOWN: no current page is "still on the pa
 `forkedFrom` is "not a fork, or not known", never "not a fork". An older client ignores both, and an older runtime
 never sends them.
 
+`pins` (proposed, PINNED_REPLIES.md, not built): the session's pinned replies, `{ seq, turn, pinnedTs, preview }` each,
+sorted by `seq`, absent when there are none; set only by `session.pinReply`. In the summary rather than read from
+events, so a client holding only the newest window still lists a pin on an older reply. Additive: an older client
+ignores it.
+
 `status` is one of `running`, `waiting` (on an approval), `done`, `error`, `cancelled`, `capped` (continuable), and
 `interrupted` (the runtime restarted under it).
 
@@ -214,7 +219,7 @@ runtime answers a type or option it does not offer with `unsupported`.
 | --- | --- | --- | --- |
 | `session.send`: text, images, files, or any of them; steers a running agent or starts the next turn. `files` (`AttachedFile[]`: `{ name, type, text }`, decoded text) is checked by the runtime (at most 10, a name of at most 255 characters, at most 32,000 characters of text across them, else `invalid` with the reason, never trimmed) and goes into the message as `<file>` blocks. A message with only files is valid; the same `files` field is on `chat.start` and `agent.start`. With `attachPdf`, a file to a chat may be a PDF, `{ name, type, data }` with its bytes as base64 (at most 20 MB), or over the hub `{ name, type, sha256, bytes }` naming one sent ahead in `file.put` chunks, which the runtime puts back first (`invalid`, "send it again", when it does not hold it): as a PDF only when `type` is `application/pdf`, and for any other type as the text its bytes decode to (UTF-8, no NUL), refused `invalid` naming the file when they are not text. A text file that will not go whole is sent ahead the same way, under its own type: the runtime reads it before the turn and answers `invalid` with the reason when it will not read, and sends its pages in order while their text fits (a share of the loaded model's context, else the text cap), naming the rest. On `agent.start`, and on any later message to a run the worker built, it is read the same way and held for the run's session as an `@file:` pointer, the message carrying its outline; there a text file is held as a pointer too, sent whole while the message's text fits and past that as its outline (the held text and PDFs at most 20 MB together), and a typed message of 4,000 characters or more is also held as `@file:"pasted text"`, named in one line after it (FILE_ATTACHMENTS.md, "Every attachment to an agent run as a pointer"). To a run a page built, a PDF or text past 32,000 characters is `invalid` with the reason ("this run was built by the page…"), never sent without it. `vision: true` on `session.send` (a chat) and `chat.start` claims the model sees images: sent when the person said yes, or when the model's vision is not reported and the person has not said no (Shane's ruling, 2026-11-15; a LOCAL model reported without image input is never claimed, and a cloud model's vision counts as not reported whatever its kinds list says); without it, images for a model whose vision is not reported and no reader model set are refused `unsupported` with the sentence (FILE_ATTACHMENTS.md). With files, a running agent is not steered directly (a steer carries text only) but through its page or the worker's resume, which frame it. A message takes at most 8 images (`TURN_IMAGES_MAX`) on every command and surface, else `invalid` ("a message takes up to 8 images; remove N"), never cut. Images on a message to a run the worker built go where its first turn's went (to a driver that sees, or as the reader's notes, `routeTurnImages`), on a steer as on its next turn; vision not known and no reader is `unsupported`, before anything is sent | drive | `attachFiles` for `files` | `sessionSend` → `ML_SESSION_REMOTE` / the page's handle registry |
 | `session.cancel` | drive | | `sessionCancel` → `CANCEL_RUN` |
-| `session.continue`: past the step cap, optionally with a `maxSteps` the person chose (a whole number, 1 to `MAX_CONTINUE_STEPS`; anything else is `invalid`, never rounded). Omitted keeps the cap the run was started with. A budget given here STICKS for the run's later turns, and the runtime announces it with an `agent-cap` so every surface counts against the same number. Answers `{ maxSteps }` when one was applied | drive | | `continueRun` |
+| `session.continue`: past the step cap, or after a failure (its Retry). A failure between steps (the model call cut mid-answer, the server's error written into the stream, an HTTP error) stored the history the turn reached, so Retry asks the call that failed again from the last finished step and no tool runs twice; a tool's own throw is its result, never a failure. A turn that failed with a step's calls still unanswered (the loop itself threw mid-step) stored nothing: on a first turn Retry is refused, `unavailable` here ("the page this session ran on is not reachable (reloaded, or the extension cannot run there)") and in the sidebar and the HUD the refused turn's line "The page that started this conversation is no longer open in this tab, so this message was not sent."; on a later turn Retry asks again from the end of the turn before, without the failed turn's message. Either form takes an optional `maxSteps` the person chose (a whole number, 1 to `MAX_CONTINUE_STEPS`; anything else is `invalid`, never rounded). Omitted keeps the cap the run was started with. A budget given here STICKS for the run's later turns, and the runtime announces it with an `agent-cap` so every surface counts against the same number. Answers `{ maxSteps }` when one was applied | drive | | `continueRun` |
 | `session.delete` | drive | `persistence` for saved sessions | nothing |
 | `session.rename`: a person's title, trimmed and capped (80); empty returns to a generated one; the row's `title` and `renamed` change by `upsert` | drive | | nothing |
 | `session.model`: switch the model from now on: a chat's next turn, a running agent's next model call (never one under way), a finished run's next turn; answers `{ model, applies: "next-step" \| "next-turn" }`; a model the runtime does not offer or its whitelist excludes is `invalid`; a session whose model belongs to the page running it is `unsupported`; the row's `model` changes by `upsert` at once | drive | `switchModel` | nothing |
@@ -224,6 +229,7 @@ runtime answers a type or option it does not offer with `unsupported`.
 | `sessions.search`: the same rows and paging, matching a query: an archived session by every word its events hold (FTS5), a live one by title, task and page title; `match.snippet` is plain text with the match in «guillemets» | view | | nothing |
 | `session.unarchive`: bring an archived session back into the live store, to be opened, resumed, pinned or deleted like any other; `session.resume` does it first on its own | drive | | nothing |
 | `session.pin`: keep a session whatever the caps and retention say, or stop; the row's `pinned` changes by `upsert`; bounded, `conflict` past it | drive | `persistence` | nothing |
+| `session.pinReply`: pin or unpin one final reply (`agent-result` or `chat-result`) by its event `seq`, `{ session, seq, pinned }`; only a person's surface (a principal of kind `local` or `device`), else `forbidden`; at most 64 per session, `conflict` past it; an archived session is `conflict`; answers `{ pins }` and the row's `pins` changes by `upsert` (PINNED_REPLIES.md). Proposed, not built | drive | `pinReplies` | nothing |
 | `approval.answer`: by the pending step's `seq`, and `ask` for a nested ask inside it (a step's `asks[]`); `persist`, `feedback` | approve | | `approval` → `SET_APPROVAL` → `resolveApproval` |
 | `chat.start` | drive | `chat` | nothing background-hosted |
 | `agent.start`: on a tab, a blank tab, or (reserved) headless | drive | `agent`, `tabs`, `headless` | `startRun` → the page → `START_RUN` |
@@ -345,7 +351,10 @@ command because `session.send` would reach a page that no longer holds the sessi
   `persistence` and `tabs` but not `agent` can hold a saved run and cannot continue one, so resuming it is
   `unsupported` — the capability is `agent` or `chat` by the resumed session's kind.
 - **The runtime says what was lost, in the transcript.** `session-resumed` is the first event of the new turn: the
-  page it is resuming on, the page it was on, how long it had been idle, and what did not survive. It is a fact
+  page it is resuming on, the page it was on, how long it had been idle, what did not survive, and, for a run with
+  `python_exec`, what its Python namespace kept (`python`: `kept` with a count of names, `reset` with when, why and
+  which names, or `gone`; absent for a run with no Python and on events older code wrote, never "nothing kept";
+  TABLESS_RUN.md, "As built, part 6"). It is a fact
   about the session rather than something anybody said, so a client draws it as a divider and never as a message.
 - **It is the one SESSION-level event kind**, because a chat and a run resume for the same reasons and lose the
   same things. It never creates a session: a note about a session a client does not hold is not a session.
@@ -376,11 +385,12 @@ It reaches the contract as one additive member of an open enumeration, so nothin
   so a stale row's first send never pulls a run off its tab. **`capabilities.detachTab`** says the runtime honours it; a
   client draws the row only then. A runtime without it reads the unknown field as a plain detached resume, which answers
   `conflict` for a run on a tab: the older runtime refuses rather than detaching.
+- **`capabilities.releaseGraceMin`**: minutes a run with no tab is held before its Python names and saved values are let go. `0` means at once. Absent means not reported.
 - **A detached session's rows**: `SessionSummary.page` is absent for one that started with no page, and keeps its
   last `url` and `title`, without `tabId`, for one whose tab closed. `background.noTab` (async's `TaskBackground`)
   says the run is still held with no tab, so a list can mark it alive; it is not a second field for the same fact.
 - **The `session-resumed` divider** for a detached resume has no new page: `page` is absent, the page it was on is
-  `from` as today, and the kernel line (TABLESS_RUN.md, §Resuming with no page) rides in the same event.
+  `from` as today, and the kernel line (`python`, above) rides in the same event, as it does on a resume onto a tab.
 - **A tab later** is `session.resume` with a `tab` target on the same session, as today; the person picked the tab, so
   the runtime asks no approval for it. The model's own way to a page, `navigate`, is not a contract command.
 

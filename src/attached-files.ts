@@ -6,7 +6,7 @@
 // rule), the chat host and the agent's prompt framing (to build the message) all import this one copy.
 
 import type { AttachedFile, AttachedFileInfo, AttachedPdf, ElementContext, PromptContext, PromptDisplay, SentFile } from "./contract/contract-run";
-import { b64ToBytes, bytesToB64 } from "./pdf/pdf-wire";
+import { b64ToBytes, bytesToB64 } from "./contract/bytes-b64";
 
 /**
  * The most text one message may carry in files, counted in CHARACTERS of decoded text across all of its files.

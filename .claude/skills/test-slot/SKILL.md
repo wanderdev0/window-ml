@@ -101,6 +101,12 @@ State lives in `~/.cache/window-ml/test-queue/` (`TEST_SLOT_DIR` overrides): `qu
 relative, so `scripts/test.mjs core` is one shape in every clone, and past 200 characters whole arguments ending `…+<n> #<hash>`;
 `class`, read from the whole command at submit; `perWorker` is still written, for comparison).
 
+A finished record and its log are pruned by when they ENDED, never by submit order: the newest `KEEP_DONE` (20) by
+`endedAt`, and nothing that ended within the last hour, whatever the count. Before 2026-12-07 the prune took the oldest
+in submission order, so a long suite submitted before twenty short batch jobs was deleted in the pass that marked it
+done, and nine `wait`s found "no ticket". A `wait` on a record that IS pruned reads the ticket's footprint and names its
+ending in the error instead.
+
 The price is measured (rule of 2026-11-18): a run costs `base + slope × workers`, from `priceFor`. The sample is the
 last 40 footprints of the same shape when there are 3 or more, else of the same CLASS (`classOf`: `suite` or
 `suite:<genre>` for the runner and `npm test`, `files` for `--test tests/…` paths, recorded as `class`), else, for a `files`
@@ -145,8 +151,13 @@ suites `lost`, three waiting tickets `abandoned`, a run granted while both suite
 `pgrep -f 'node --import tsx --test'` and wait if another run is going. A current copy names such a writer once per
 queue folder, and `grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must pull.
 
-The zone does not travel in a record. A copy that has only a local key compares its own inherited zone with it, so any
-record read from a different zone than its writer's reads live as dead: a running job is marked `lost` and restored by
-the next read whose zones match (a flap between sessions), but a queued attached ticket is marked `abandoned`, which
+The zone does not travel in a record's `started` or its key: both are the writer's INHERITED-zone `ps` read (what every
+copy before 2026-12-03 compares them as — `started` as text before #2207, `startedKey` after), and `startedUtcKey`
+rides beside them as the same instant under the pin. A copy that has `startedUtcKey` compares under the pin only, so
+it reads a record from any zone correctly; one that does not compares its own inherited-zone read with the record, so
+a record read from a different zone than its writer's reads live as dead: a running job is marked `lost` and restored
+by the next read whose zones match (a flap between sessions), but a queued attached ticket is marked `abandoned`, which
 nothing restores — its waiting runner throws "ticket … was abandoned before it ran". This copy's records are exposed to
-an unpulled copy in another zone the same way; while such a job is not running, its planned memory counts as free.
+an unpulled copy in another zone the same way; while such a job is not running, its planned memory counts as free. A
+record a reap ends carries `reapedBy` (`pid`, `script`, `at`): the process and the copy whose read made the call, so
+the next silent abandon has an author.

@@ -9,6 +9,7 @@
  * `docs/spec/PROGRAMMATIC_EXPORT.md`.
  */
 
+import { pythonResumeText } from "../../python/ns-reset";
 import type { Session, Turn, AgentStep } from "../store";
 import { turnsRun } from "../store";
 import type { TokenUsage } from "../../contract/contract-chat";
@@ -92,6 +93,8 @@ function stepToJson(st: AgentStep): ExportStep {
         grants: st.grants?.length ? st.grants : undefined,
         askWhy: st.askWhy,
         reused: st.reused?.length ? st.reused : undefined,
+        resumeResult: st.resumeResult ? true : undefined,
+        neverStarted: st.neverStarted?.length ? st.neverStarted : undefined,
         asks: st.asks?.length ? exportedAsks(st.asks) : undefined,
         shCalls: st.shCalls?.length ? st.shCalls : undefined,
         cell: st.cell,
@@ -387,6 +390,7 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
                 url: r.url || undefined, fromUrl: r.fromUrl || undefined,
                 at: iso(r.ts) || new Date(0).toISOString(), afterMs: r.afterMs, dropped: [...r.dropped],
                 kept: r.kept?.length ? [...r.kept] : undefined,
+                python: r.python ? pythonResumeText(r.python) : undefined,
             }))
             : undefined,
     });

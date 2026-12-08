@@ -165,6 +165,9 @@ export interface LiveToolCall {
     args?: string;
     /** How many characters of arguments have arrived. */
     chars: number;
+    /** How many pieces of argument text have arrived, counted where the stream is read, however few of them a surface got
+     *  to draw (the live view is throttled, and a loaded page draws less often). Absent from an older runtime. */
+    fragments?: number;
 }
 
 /** A model call is UNDERWAY. Emitted the instant the turn's request goes out, and again whenever the
@@ -275,6 +278,14 @@ export interface DebugAgentStep extends DebugBase {
      *  (pending: true, no result yet) with the completed DONE and patch the row in place. Thoughts
      *  have no seq. `pending` marks the START (render "running…" until the DONE arrives). */
     seq?: number; pending?: boolean;
+    /** The result was written by the RESUME, not by the tool: the call was in flight when the run stopped (an eviction, a
+     *  restart), and `result` is the line the model was given in its place (`CUT_RESULT`, cut-call.ts). The call may or may
+     *  not have taken effect. Absent on every other step, and on every event older code wrote. */
+    resumeResult?: true;
+    /** The calls of the cut reply that never started, by tool name, in order: no result, and left out of what the model
+     *  was sent after the resume (docs/dev/architecture.md, "The cut call"). On the resume's step for the cut, or on a
+     *  step of its own (no `seq`) when no call was in flight. */
+    neverStarted?: string[];
     /** In a CHAT session, the chat turn this tool call belongs to: that turn's `chat` event `id`. A step there carries
      *  `step` and `seq` as the session's count of tool calls (SESSION_CONTRACT.md, "Session events"). Absent in an
      *  agent run. */
@@ -422,7 +433,20 @@ export interface DebugSessionResumed extends DebugBase {
     dropped: string[];
     /** The run's policies the session carried across the resume, by label (sw-policies.ts). Absent when none. */
     kept?: string[];
+    /** What the run's Python namespace kept (TABLESS_RUN.md, "As built, part 6"). Absent when the run does not offer
+     *  `python_exec`, or the event was written by older code: never "nothing kept". */
+    python?: SessionResumedPython;
 }
+
+/**
+ * A resumed run's Python namespace, as the resume divider says it: `kept`, held in the offscreen document (`count` of
+ * names, absent when not reported); `reset`, not held, with the session's stored drop record (its names scrubbed, at
+ * most 50, `total` counting all); `gone`, not held, with no record of why.
+ */
+export type SessionResumedPython =
+    | { kept: { count?: number } }
+    | { reset: { at: number; reason: string; names?: string[]; total?: number } }
+    | { gone: true };
 
 /** Every event the debug stream carries about a session: a chat's turns, an agent run's lifecycle and live previews. */
 export type MlDebugEvent = DebugChatStart | DebugChatResult | DebugChatError | DebugChatStream

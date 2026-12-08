@@ -46,6 +46,7 @@ export const pageSources = () => [
     path.join(ROOT, "src/sidebar/fold-card.tsx"),
     path.join(ROOT, "src/sidebar/palette.ts"),
     path.join(ROOT, "src/sidebar/copy-hash.tsx"),
+    path.join(ROOT, "src/sidebar/clipboard.ts"),
     path.join(ROOT, "src/sidebar/format.ts"),
     path.join(ROOT, "src/sidebar/tooltip-layer.ts"),
     path.join(ROOT, "src/sidebar/tip.ts"),

@@ -880,7 +880,13 @@ test("desktop: a run whose page has gone offers a resume instead of a composer, 
     // resuming takes no turn.
     await expect(page.locator(".chat-dialog .tp-pill-tab")).toContainText("The front page");
     await expect(page.locator('[data-field="text"]')).toHaveCount(0);
-    // What it will lose is said BEFORE it happens, not reported in the transcript after.
+    // What it will lose is one press away BEFORE it happens, not drawn by default: the info control opens it.
+    await expect(page.locator('[data-field="lost"]')).toBeHidden();
+    const info = page.locator(".chat-dialog-title .appr-info");
+    await expect(info).toHaveAttribute("aria-expanded", "false");
+    await info.click();
+    await expect(info, "the control says it is open, for a screen reader as well as the eye").toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator('[data-field="lost"]')).toBeVisible();
     await expect(page.locator('[data-field="lost"]')).toContainText("approval grants");
 
     await page.locator(".chat-dialog .tp-pill-tab").click();
@@ -2336,6 +2342,27 @@ test("phone (touch): tapping a step's dot opens its tip, and the tap still opens
             // the timeline rather than inferred from a tap that landed somewhere else.
             const tick = setInterval(() => log("box"), 50);
             setTimeout(() => clearInterval(tick), 3000);
+        });
+        // TAP AFTER THE PAGE HAS ARRIVED. The approval card rises from nothing (`chat-ask-in`, --calm-reflow-ms, 420 ms,
+        // chat.css) and the transcript follows each frame of it with its glide, so a tap dispatched during that rise is
+        // aimed at a dot that keeps moving — and Playwright computes the point, then dispatches. Three CI runs caught
+        // exactly that: dot box [26,335,10,10], tap at [31,340], dot at [26,319..325,10,10] when the pointerdown arrived,
+        // `scrollTop` 7..10 mid-glide, hit `button.astep-head` under the finger (no tip for a control), and in one of
+        // them the up landed somewhere else again so the step never opened. Measured natively, the unwaited tap lands at
+        // 190-272 ms with `chat-ask-in` still running. So wait for the state the tap means: every FINITE animation done
+        // (the same idiom `popupCutoffs` uses below) and the transcript at its bottom, unchanged since the last frame,
+        // which is the follow with nothing left to do. Not a longer timeout: a page that never stops animating fails
+        // here instead of flipping a coin at the tap.
+        await page.waitForFunction(() => {
+            const moving = document.getAnimations().some((a) => a.effect?.getComputedTiming().iterations !== Infinity
+                && (a.playState === "running" || a.playState === "pending"));
+            if (moving) return false;
+            const t = document.querySelector(".chat-transcript");
+            if (!t) return false;
+            const snap = `${t.scrollHeight}/${t.clientHeight}/${t.scrollTop}`;
+            const was = window.__ttRest;
+            window.__ttRest = snap;
+            return was === snap && t.scrollHeight - t.clientHeight - t.scrollTop <= 1;
         });
         await step.locator(".astep-head .dot").first().tap();
         const tip = page.locator(".tt-layer");
@@ -3976,6 +4003,29 @@ test("a run with no tab shows a banner, keeps the composer, and the page chip be
     await page.locator(".composer .chat-pagepick-go").click();
     await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
     await expect(page.locator(".chat-dialog .tp-pill-tab")).toBeVisible();
+    // Over the composer, not in its place: the bar stays under the backdrop.
+    await expect(page.locator(".composer")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the attach form offers the tab picked last time when it opens again, and so does the start page", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    const pill = page.locator(".chat-dialog .tp-pill-tab");
+    await page.locator(".composer .chat-pagepick-go").click();
+    await expect(pill).toContainText("The front page");
+    await pill.click();
+    await page.locator(".tp-pop .tp-title", { hasText: "Your cart" }).click();
+    await expect(pill).toContainText("Your cart");
+    await page.locator(".chat-dialog-actions .btn", { hasText: "Cancel" }).click();
+    await expect(page.locator(".chat-dialog")).toHaveCount(0);
+
+    await page.reload();
+    await page.locator(".composer .chat-pagepick-go").click();
+    await expect(pill, "the pick outlives the dialog and a reload").toContainText("Your cart");
+    await page.locator(".chat-dialog-actions .btn", { hasText: "Cancel" }).click();
+    await page.goto(page.url().replace(/#.*$/, "#/"));
+    await expect(page.getByRole("button", { name: /^Where it runs/ }), "one memory per runtime, shared with the start page").toContainText("Your cart");
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4046,6 +4096,23 @@ test("the page chip waits for a running turn to end, and reads the tab's title o
     await page.close();
 });
 
+test("the attach form on a run with a tab says what a detach keeps once No tab is chosen, and what a move keeps before", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
+    await page.locator(".composer .chat-pagepick").click();
+    await expect(page.locator(".chat-dialog h2")).toHaveText("Pick a tab");
+    const info = page.locator(".chat-dialog-title .appr-info"), lost = page.locator('[data-field="lost"]');
+    await info.click();
+    await expect(lost, "a move to another tab: the resume text").toContainText("approval grants");
+    await page.locator(".chat-dialog .tp-pill-tab").click();
+    await page.getByRole("option", { name: /^No tab/ }).click();
+    // Leaving the tab is not moving to another: the tab keeps its page and its approvals, and the run takes its own things.
+    await expect(lost).toContainText("The tab it leaves keeps its page and the approvals given in it");
+    await expect(lost).not.toContainText("on the page you pick");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 test("a device without the grant to resume gets no page picker and no Bring it here", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await page.evaluate(() => globalThis.__chatFake.setRuntime("laptop", { grants: [{ scope: "view" }] }));
@@ -4098,8 +4165,98 @@ test("files panel, desktop: closed until opened, a folder lists on opening, and 
     await page.reload();
     await page.locator(".chat").waitFor();
     await expect(page.locator(".fp")).toBeVisible();
-    await page.locator(".fp-close").click();
+    // The dock's tab bar is the panel's header now: its close is the tab's own ✕, which arrives with the pointer.
+    await page.getByRole("tab", { name: "Files" }).hover();
+    await page.getByRole("button", { name: "Close Files" }).click();
     await expect(page.locator(".fp")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the files panel's views and path bar: a tree, a list or a grid of one folder, and a bar that only navigates ---
+
+test("files panel views: the list sorts with folders first and says so in aria-sort, the grid draws kind icons, and the view survives a reload", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    await expect(page.getByRole("radio", { name: "Tree view" })).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("radio", { name: "List view" }).click();
+    await expect(page.locator(".fp-list")).toBeVisible();
+    const name = page.locator(".fp-th-name");
+    await expect(name).toHaveAttribute("aria-sort", "ascending");
+    await page.locator(".fp-lrow", { hasText: "agent" }).first().click();
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    await page.locator(".fp-sort", { hasText: "Size" }).click();
+    await expect(page.locator(".fp-th-size")).toHaveAttribute("aria-sort", "ascending");
+    await page.locator(".fp-sort", { hasText: "Size" }).click();
+    await expect(page.locator(".fp-th-size")).toHaveAttribute("aria-sort", "descending");
+    await expect(page.locator(".fp-lrow").first().locator(".fp-name")).toHaveText(/./);
+    await page.getByRole("radio", { name: "Grid view" }).click();
+    await expect(page.locator(".fp-tile .fp-kind-icon").first()).toBeVisible();
+    await expect(page.locator(".fp-tile", { hasText: "out.json" }).locator(".fp-kind-code")).toHaveCount(1);
+    await page.getByRole("button", { name: "Up to the parent folder" }).click();
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("Files");
+    await page.reload();
+    await page.locator(".chat").waitFor();
+    await expect(page.getByRole("radio", { name: "Grid view" })).toHaveAttribute("aria-checked", "true");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("files panel path bar: completes by prefix from the keyboard, says in words that a path does not exist, Escape cancels, and the tree expands to the path", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    const input = page.getByRole("combobox", { name: "Path" });
+    await page.locator(".fp-path").click({ position: { x: 150, y: 5 } });
+    await expect(input).toBeFocused();
+    await input.fill("AT");
+    await expect(page.getByRole("option", { name: /attached/ })).toBeVisible();
+    await input.press("Tab");
+    await expect(input).toHaveValue("attached/");
+    await input.fill("nope");
+    await input.press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "No such folder: nope" })).toBeVisible();
+    await input.press("Escape");
+    await expect(input).toHaveCount(0);
+    await page.locator(".fp-path-edit").click();
+    await page.getByRole("combobox", { name: "Path" }).fill("../x");
+    await page.getByRole("combobox", { name: "Path" }).press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "No such folder" })).toBeVisible();
+    await page.getByRole("combobox", { name: "Path" }).fill("agent");
+    await page.getByRole("combobox", { name: "Path" }).press("Enter");
+    await expect(page.locator(".fp-row", { hasText: "agent" }).first()).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".fp-crumb[aria-current=location]")).toHaveText("agent");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the dock remembers where each panel was put, and its size ---
+
+test("files panel is a dock panel: moved to the left edge and resized, it is there at that width after a reload and after closing and reopening it", async () => {
+    const { page, errors } = await open(DESKTOP, `#/s/${encodeURIComponent(CHAT)}`);
+    await page.locator(".chat-files-btn").click();
+    await expect(page.locator(".chat-dock-right .fp")).toBeVisible();
+    await page.getByRole("button", { name: "Files options" }).click();
+    await page.getByRole("menuitemradio", { name: "Dock to the left" }).click();
+    const left = page.locator(".chat-dock-left");
+    await expect(left.locator(".fp")).toBeVisible();
+    const w0 = (await left.boundingBox()).width;
+    const edge = await left.locator(".dock-edge").boundingBox();
+    await page.mouse.move(edge.x + edge.width / 2, edge.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(edge.x + edge.width / 2 + 60, edge.y + 200, { steps: 4 });
+    await page.mouse.up();
+    const w1 = (await left.boundingBox()).width;
+    expect(Math.round(w1 - w0)).toBe(60);
+    await page.reload();
+    await page.locator(".chat").waitFor();
+    await expect(page.locator(".chat-dock-left .fp")).toBeVisible();
+    expect(Math.abs((await page.locator(".chat-dock-left").boundingBox()).width - w1)).toBeLessThanOrEqual(1);
+    await page.getByRole("tab", { name: "Files" }).hover();
+    await page.getByRole("button", { name: "Close Files" }).click();
+    await expect(page.locator(".fp")).toHaveCount(0);
+    await page.locator(".chat-files-btn").click();
+    await expect(page.locator(".chat-dock-left .fp")).toBeVisible();
+    expect(Math.abs((await page.locator(".chat-dock-left").boundingBox()).width - w1)).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
     await page.close();
 });
@@ -4145,7 +4302,10 @@ test("files panel, phone width: the header holds the button and does not overflo
     await expect(page.locator(".chat-files-btn")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.locator(".chat-files-btn").click();
-    await expect(page.locator(".fp.narrow")).toBeVisible();
+    // A dock panel at phone width is the dock's one full-screen region, with its tab and the tab's ✕.
+    await expect(page.locator(".chat-dock.full .fp")).toBeVisible();
+    await expect(page.locator(".chat-dock.full").getByRole("tab", { name: "Files" })).toBeVisible();
+    await expect(page.locator(".chat-dock.full").getByRole("button", { name: "Close Files" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.close();

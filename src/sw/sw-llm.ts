@@ -4,6 +4,7 @@
 // server-tool-mode handback probe. Also the model-list/server-tool/setModel/unload plumbing. Extracted from
 // background.ts verbatim; it depends only on the shared contract (types + DEFAULT_CONFIG/modelFilterAllows)
 // and chrome/fetch. All server JSON is genuinely opaque, so it's typed `any`; our own data uses the contract.
+import { sendable } from "../agent/cut-call";
 import { spendForCall } from "./sw-prices";
 import type { JsonSchema } from "../contract";
 import { clipClear, secretsOf } from "../secret-scrub";   // a quoted body is cut clear of the config's secrets
@@ -109,6 +110,35 @@ const runningCountOf = (v: unknown): number | undefined => { const n = countOf(v
  *  such as Ollama's tool-call parser failing mid-call; undefined for an ordinary chunk. */
 const streamError = (obj: any): string | undefined =>
     typeof obj?.error === "string" ? obj.error : typeof obj?.error?.message === "string" ? obj.error.message : undefined;
+
+/** The sentence for a model's answer whose connection broke after it began: the server answered, so this is not an
+ *  unreachable server, and the words `network error` stay in it, the browser's own name for the cause. */
+export const streamCutMessage = (bytes: number): string =>
+    `The connection to the server was cut mid-answer (network error), after ${bytes} bytes of it had arrived.`;
+
+/** A model's streamed answer whose connection broke after the response began: classed by where it failed, not by
+ *  the browser's text, which is a bare `network error`. */
+export class StreamCut extends Error {
+    constructor(readonly bytes: number) { super(streamCutMessage(bytes)); this.name = "StreamCut"; }
+}
+
+/** A stream reader whose read, once the response has begun, fails as a {@link StreamCut}. A cancel (the signal
+ *  aborted) is not a cut and keeps its own error. */
+export function cutAwareReader(reader: ReadableStreamDefaultReader<Uint8Array>, signal?: AbortSignal): { read(): Promise<ReadableStreamReadResult<Uint8Array>> } {
+    let bytes = 0;
+    return {
+        async read() {
+            try {
+                const r = await reader.read();
+                if (r.value) bytes += r.value.byteLength;
+                return r;
+            } catch (e) {
+                if (signal?.aborted || (e as Error)?.name === "AbortError") throw e;
+                throw new StreamCut(bytes);
+            }
+        },
+    };
+}
 
 /**
  * ASK THE ENGINE TO COUNT, on every streamed chunk, instead of estimating tokens from text (chars/4).
@@ -649,7 +679,9 @@ export async function prepareRequest(payload: FetchLlmPayload, signal?: AbortSig
         throw new Error("No server URL configured. Set the Server URL (e.g. http://localhost:3000) and API key in the extension settings.");
     }
 
-    const messages = payload.messages || [];
+    // What the model is sent of the history: a tool call with no result after it (cut before it started, a resumed run's)
+    // is left out, here where every request is built, so no caller can forget it (cut-call.ts).
+    const messages = sendable(payload.messages || []);
     const hasImages = messages.some(m => m.images && m.images.length);
 
     // Fail fast with a clear error instead of sending images to a text-only
@@ -978,7 +1010,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
         // The same shape as the Markdown ladder's first rung, and for the same reason: one request, and its
         // failure is the old path rather than a wasted round trip.
         if (servedProto(res, protoAsked, config.chatUrl)) return consumeProto(res);
-        const reader = res.body!.getReader();
+        const reader = cutAwareReader(res.body!.getReader(), signal);
         const decoder = new TextDecoder();
         let buffer = "", content = "", reasoning = "", sawToolCall = false;
         let sources: unknown[] = [];
@@ -1020,7 +1052,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
      * rather than throwing, which is the worst way for this to go wrong.
      */
     const consumeProto = async (res: Response) => {
-        const reader = res.body!.getReader();
+        const reader = cutAwareReader(res.body!.getReader(), signal);
         const frames = createFrameReader();
         let content = "", reasoning = "", sawToolCall = false, sources: unknown[] = [];
         let usage: TokenUsage | null = null;
@@ -1109,18 +1141,18 @@ async function streamAgentTurnCall(
     let content = "", reasoning = "";
     // OpenAI streams tool_calls as FRAGMENTS keyed by `index` (id + name + arguments-string pieces); Ollama
     // sends them WHOLE in a chunk. Accumulate both, then normalize via the format's own extractToolCalls.
-    const byIndex = new Map<number, { id?: string; name?: string; args: string }>();
+    const byIndex = new Map<number, { id?: string; name?: string; args: string; n?: number }>();
     let ollamaCalls: unknown[] | null = null;
     // The same fragments from a wire that ALSO sends the call whole (a patched Ollama's `tool_call_deltas`): shown
     // while the call is written, never run, since the whole call is the authority there.
-    const previewByIndex = new Map<number, { id?: string; name?: string; args: string }>();
+    const previewByIndex = new Map<number, { id?: string; name?: string; args: string; n?: number }>();
     /** Add one OpenAI-shaped fragment to `into`. False when it is not one (Ollama's whole call has no index). */
-    const addFragment = (into: Map<number, { id?: string; name?: string; args: string }>, tc: any): boolean => {
+    const addFragment = (into: Map<number, { id?: string; name?: string; args: string; n?: number }>, tc: any): boolean => {
         if (typeof tc?.index !== "number") return false;
         const cur = into.get(tc.index) || { args: "" };
         if (tc.id) cur.id = tc.id;
         if (tc.function?.name) cur.name = tc.function.name;
-        if (typeof tc.function?.arguments === "string") cur.args += tc.function.arguments;
+        if (typeof tc.function?.arguments === "string" && tc.function.arguments) { cur.args += tc.function.arguments; cur.n = (cur.n ?? 0) + 1; }
         into.set(tc.index, cur);
         return true;
     };
@@ -1129,7 +1161,7 @@ async function streamAgentTurnCall(
         const from = byIndex.size ? byIndex : previewByIndex;
         if (!from.size || ollamaCalls) return undefined;
         return [...from.entries()].sort((a, b) => a[0] - b[0])
-            .map(([index, v]) => ({ index, ...(v.name ? { name: v.name } : {}), args: v.args, chars: v.args.length }));
+            .map(([index, v]) => ({ index, ...(v.name ? { name: v.name } : {}), args: v.args, chars: v.args.length, fragments: v.n ?? 0 }));
     };
     let usage: TokenUsage | null = null;
     // WHAT the model is doing, moment to moment. This is the only place it is observable: the parsed chunk
@@ -1155,7 +1187,7 @@ async function streamAgentTurnCall(
             return plain;
         }
     })();
-    const reader = res.body!.getReader();
+    const reader = cutAwareReader(res.body!.getReader(), signal);
     const decoder = new TextDecoder();
     let buffer = "";
     // The engine's running count, when it sends one. The latest value is the figure — never a sum.

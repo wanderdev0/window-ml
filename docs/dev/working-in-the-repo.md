@@ -215,6 +215,39 @@ decay is inert and the ranking is plain churn; a file whose ratio falls below ab
 stopped. **Decay can never hide bloat**: every file over 800 lines that does not make the ranking is listed
 underneath it anyway, with its commit count, because big-and-quiet is exactly what a decayed score buries.
 
+## Duplicated code: copies, edited copies, and the same idea twice
+
+Two tools, because duplication comes in kinds a single measure cannot see. Usage and flags: the `find-clones` skill;
+the 2026-12-06 run and every number below: `notebooks/clones/duplication.ipynb`.
+
+**Copies are cheap to find exactly** (`scripts/find-clones.mjs`, two seconds over `src/`). It hashes the normalised
+token sequences of syntactic units (identifiers and literals abstracted) and keeps the largest group at each place.
+What makes the ranking usable is the PARAMETER count: the positions where the copies differ, collapsed by consistent
+renaming. Extracting a copy costs a function signature, so a group needing a parameter for every second token is a
+shape coincidence, not a copy, and the score `(n−1)·tokens·max(0, 1 − 4·params/tokens)` sinks it. On `src/` this
+finds 2.1% of tokens redundant at a 50-token minimum: little, and mostly UI markup and a few re-declared helpers. Most
+of the repo's copy is in `tests/` (about 10%): shared preambles and harness functions copied between a red-team test
+and its positive twin.
+
+**jscpd finds a different set.** It matches identical token WINDOWS: it does not abstract names (so it misses
+renamed copies, most of ours), its windows start and end mid-expression (most of what it finds that we do not), and
+by default it drops clones under five lines. The two overlap on about half of jscpd's pairs. Its useful extra was
+runs of JSX siblings, which led `find-clones` to treat JSX children, object properties and array elements as runs.
+
+**The same idea written differently needs meaning, not tokens** (`scripts/semantic-clones/`). Every function is
+embedded with `qwen3-embedding:8b` on the box (7,460 functions, about 7 minutes on the GPU; cached by text). Mutual
+nearest neighbours with cosine ≥ 0.8 are tiered by syntactic similarity, and a local model (`qwen3.6:35b`) judges
+the edited copies (tier 2) and the different-code pairs (tier 3) with excerpts of their tests. What we learned:
+
+- Raw embedding neighbours are dominated by functions that SHARE A JOB BY DESIGN: implementations of one interface
+  (the four `SessionHost`s), and a wrapper beside what it wraps. Two structural filters (one calls the other; same
+  method name on classes implementing a common interface) remove about a quarter of the pairs before any model call.
+- The judge over-reports, even told what does not count: three of every four judged pairs came back "same" or
+  "overlap". Its verdicts rank; they do not confirm. Confirmation is a differential test: both implementations fed
+  the same adversarial inputs, or, where reading cannot settle it, a characterization test of each.
+- Tests rarely help the judge, because most duplicated helpers have no direct test: most candidate pairs
+  have none on either side (three in five). That is also why such copies drift unnoticed.
+
 ## Vitals
 
 **The codebase is itself an experiment, and `node scripts/vitals.mjs` is its record.** Whether agents can keep a
@@ -495,7 +528,10 @@ job, one at a time, all N workers or none (both caps hold even alone: a submit t
 2026-11-12): the longer of 50 minutes and 5× its kind's p90 duration, or `--max-time`. Past it, the queue stops the job's
 process group and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
 test.mjs's watchdog, hung for 19.6 hours and held the queue. `--jobs N` still fixes the workers; CI, `TEST_SLOT=off` and a runner
-nested in a job skip it. `submit` and `wait` start a run without blocking the session. Commands, the opt-outs, where
+nested in a job skip it. `submit` and `wait` start a run without blocking the session. A finished record and its log are
+kept by when they ENDED — the newest 20, and anything that ended within the hour, whatever else finished — so a long
+suite submitted before a batch of short ones is still there for its waiter; `wait` on a pruned ticket names its ending
+from the footprints (2026-12-07: pruning by submit order dropped nine finished tickets). Commands, the opt-outs, where
 the state lives and the environment a detached job gets: the `test-slot` skill. A granted run joins the bench's memory
 ledger as kind `tests`, and each sizes itself from free memory less what the other has admitted and not yet started, so a
 sweep and a suite starting together do not count the same room. The limit: it covers only those runners, in clones that

@@ -6,16 +6,15 @@
 // name is never adopted (the host answers `Exists`, and the next suffix is tried). The worker's wiring (the record's
 // two homes, the scrub, the note and the run log) is sw-session-folder.ts; this module is pure over what it is given.
 
+import { folderId6, FOLDER_SUFFIX_MAX, type SessionFolder } from "../archive/folder-record";
 import { HostError, type HostClient, type HostHello, type HostMount } from "./host-protocol";
 
-/** Where a session's folder is: the workspace it was made in, and its name under that workspace's `window-ml-files/`. */
-export interface SessionFolder { root: string; name: string }
+// The record's shape and its fit rule live in archive/folder-record.ts, where the phone's bundle reaches them; named
+// here too, as before the move, for the callers that read a folder from this module.
+export { folderId6, folderRecordFits, FOLDER_SUFFIX_MAX, type SessionFolder } from "../archive/folder-record";
 
 /** The directory under a workspace that holds one folder per session. */
 export const SESSIONS_DIR = "window-ml-files";
-
-/** The highest suffix tried on `Exists` before the mount fails: `-2` to `-20`. */
-export const FOLDER_SUFFIX_MAX = 20;
 
 /** Whether this host makes and mounts a session's own folder (`mount`'s `create`, `FolderGone`): `hello.sessionFolders`
  *  is exactly `true`. Never probed by calling. */
@@ -35,18 +34,6 @@ export function folderSlug(title: string): string {
     if (s[32] === "-") return s.slice(0, 32);
     const cut = s.slice(0, 32), at = cut.lastIndexOf("-");
     return (at > 0 ? cut.slice(0, at) : cut).replace(/-+$/, "");
-}
-
-/**
- * The id's part of a folder name. The id is the session's hash, which `shortHash` mints as lowercase hex, so this is
- * its first six characters; an id that is not hex (HASH_RE admits `[A-Za-z0-9_-]`, and a page may name one) is
- * lowercased and stripped to `[a-z0-9]` first. Two ids that collapse to one part end in different folders by the
- * suffix rule.
- * @param hash the session's id
- * @returns one to six of `[a-z0-9]`, or "" when nothing is left
- */
-export function folderId6(hash: string): string {
-    return hash.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6);
 }
 
 /**

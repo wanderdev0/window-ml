@@ -180,7 +180,7 @@ test("what a remembered pick means among the tabs open now", () => {
     assert.equal(rememberedTab({ tabId: 7, url: "" }, tabs), null);
 });
 
-test("the start page offers the remembered tab when it opens, and a resume does not", async () => {
+test("a picker that remembers offers the remembered tab when it opens, and one that does not starts from the tab in front", async () => {
     lastTargets.value = { local: { tabId: 2, url: "http://127.0.0.1/2" } };
     try {
         const answer = () => ({ ok: true, data: { tabs: [tab(1, "front"), tab(2, "picked last time")] } });
@@ -190,7 +190,7 @@ test("the start page offers the remembered tab when it opens, and a resume does 
 
         const resume = {};
         await draw(fakeStore([answer()]), runtime("local"), resume, mount(), false);
-        assert.deepEqual(resume.target(), { kind: "tab", tabId: 1 }, "a resume starts from the tab in front, as it did");
+        assert.deepEqual(resume.target(), { kind: "tab", tabId: 1 }, "without remember, the tab in front");
 
         // Remembered per runtime: another machine's pick says nothing here.
         const other = {};
@@ -278,6 +278,26 @@ test("the picker's No tab row: drawn only with detachTab, full width, and chosen
     assert.equal(on.pick.ready, true);
 });
 
+test("the page chip's remembering form: a remembered No tab never preselects a detach, and choosing detach is not remembered", async () => {
+    const rt = runtime("local", { capabilities: { chat: true, agent: true, tabs: true, detached: true, detachTab: true } });
+    lastTargets.value = { local: { none: true } };
+    try {
+        const pick = {};
+        function P({ store }) { const p = useTargetPick(store, rt, true, undefined, true, false, true); Object.assign(pick, p); return p.inline; }
+        const root = mount();
+        const store = fakeStore([{ ok: true, data: { tabs: [tab(1, "one")] } }]);
+        await act(async () => { render(h(P, { store }), root); });
+        await act(async () => { await store.settled(); });
+        assert.deepEqual(pick.target(), { kind: "tab", tabId: 1 }, "the start page's No tab does not become this form's Detach");
+        await act(async () => { root.querySelector("button.tp-pill").click(); });
+        const row = [...root.querySelectorAll('[role="option"]')].find((o) => o.textContent.startsWith("No tab"));
+        lastTargets.value = { local: { tabId: 1, url: "http://127.0.0.1/1" } };
+        await act(async () => { row.click(); });
+        assert.deepEqual(pick.target(), { kind: "detached", fromTab: true });
+        assert.deepEqual(lastTargets.value.local, { tabId: 1, url: "http://127.0.0.1/1" }, "a detach leaves the remembered pick as it was");
+    } finally { lastTargets.value = {}; }
+});
+
 test("PagePick: a run with a tab opens the picker only with detachTab, and only between turns", async () => {
     const page = { url: "https://a.example/", title: "A page", tabId: 1 };
     const draw = async (props) => { const root = mount(); await act(async () => { render(h(PagePick, props), root); }); return root; };
@@ -301,4 +321,35 @@ test("PagePick: a run with a tab opens the picker only with detachTab, and only 
     // No tab at all: unchanged, and the narrow form reads `page: none · after this turn`.
     root = await draw({ busy: true, onPick });
     assert.equal(root.querySelector(".chat-pagepick-wait").getAttribute("data-short"), "page: none · after this turn");
+});
+
+// --- the "No tab" tip states the release figure the runtime reports (`capabilities.releaseGraceMin`) ---
+
+test("noTabTipDetach: the figure in minutes, one minute, at once, and the old text when absent", async () => {
+    const { noTabTipDetach } = await import("../src/chat/tab-picker.tsx");
+    const OPEN = "The run leaves its tab, which stays open as it is. Its next turn runs with no page: Python, fetching URLs, this session's files and tasks still work; it cannot read or act on a page until you bring it to a tab.";
+    const OLD = OPEN + " If no one talks to it for a while, its Python names and saved values are let go; its transcript is kept.";
+    assert.equal(noTabTipDetach(10), OPEN + " If no one talks to it for 10 minutes, its Python names and saved values are let go; its transcript is kept.");
+    assert.equal(noTabTipDetach(1), OPEN + " If no one talks to it for 1 minute, its Python names and saved values are let go; its transcript is kept.");
+    assert.equal(noTabTipDetach(0), OPEN + " Its Python names and saved values are let go at once; its transcript is kept.");
+    for (const bad of [undefined, -1, NaN, Infinity, "10"]) assert.equal(noTabTipDetach(bad), OLD, `absent: ${String(bad)}`);
+});
+
+test("the picker's No tab note carries the runtime's release figure", async () => {
+    const { noTabTipDetach } = await import("../src/chat/tab-picker.tsx");
+    const noteFor = async (caps) => {
+        const rt = runtime("local", { capabilities: { chat: true, agent: true, tabs: true, detachTab: true, ...caps } });
+        let pick;
+        function P({ store }) { pick = useTargetPick(store, rt, true, undefined, false, false, true); return h("div", null, pick.inline, pick.urlField); }
+        const root = mount();
+        const store = fakeStore([{ ok: true, data: { tabs: [tab(1, "one")] } }]);
+        await act(async () => { render(h(P, { store }), root); });
+        await act(async () => { await store.settled(); });
+        await act(async () => { root.querySelector("button.tp-pill").click(); });
+        await act(async () => { [...root.querySelectorAll('[role="option"]')].find((o) => o.textContent.startsWith("No tab")).click(); });
+        return root.querySelector('[data-field="no-tab"]')?.textContent;
+    };
+    assert.equal(await noteFor({ releaseGraceMin: 10 }), noTabTipDetach(10));
+    assert.equal(await noteFor({ releaseGraceMin: 0 }), noTabTipDetach(0));
+    assert.equal(await noteFor({}), noTabTipDetach(undefined));
 });

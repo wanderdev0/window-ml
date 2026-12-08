@@ -1610,6 +1610,8 @@ PROPOSED; it follows whatever the answer's surface form settles, so the two neve
   slice](#sort-filter-and-slice) states selection: the view's frame says the artifact chose it. The values inside keep
   their marks.
 - No nesting the other way. A view holds no artifact and no script.
+- ARTIFACTS.md, "Protected elements" (direction RULED by Shane, 2026-12-07), extends these rules to every
+  `<ml-embed>`, pointer embeds included, and names the accepted imitation limit.
 
 ### The hard part: imitation (OPEN, with a recommendation)
 

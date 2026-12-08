@@ -6,7 +6,7 @@ import type { ComponentChildren } from "preact";
 import { IconChevron, IconCopy } from "../icons";
 import { fmtAge } from "../timestamps";
 import { cursorTipOn, cursorTipPlain, openCtxMenu, type CtxItem } from "../ui-kit";
-import { copyText } from "../copy-hash";
+import { copyText } from "../clipboard";
 import { HoverCard } from "../hover-card";
 
 /** Marks where a CUT-OFF value ended: a JSON value whose text was clipped is drawn as the part that arrived, and this
