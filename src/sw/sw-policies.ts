@@ -580,7 +580,7 @@ export function brokenPhrase(reason: string): string {
     if (/^returned /.test(reason)) return "it returned something that is not true or false";
     if (field && !/a (?:string|number|list|boolean) has no field/.test(reason)) return `it reads a field the call does not have ('${speakable(field[1])}')`;
     if (/too much work|over \d+ steps|used its whole step budget|needs more than .* steps left/.test(reason)) return "it ran out of steps";
-    if (/nests too deeply|nested too deep|nested more than \d+ deep|Maximum call stack/.test(reason)) return "it is nested too deep";
+    if (/nested past the depth limit|nests too deeply|nested too deep|nested more than \d+ deep|Maximum call stack/.test(reason)) return "it is nested too deep";
     if (/^unexpected token|^not allowed in a policy: unexpected token/.test(reason)) return "its source does not parse";
     const na = /^not allowed in a policy: (.*)$/s.exec(reason);
     if (na) return `not allowed in a policy: ${speakable(na[1]).slice(0, 80)}`;

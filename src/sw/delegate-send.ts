@@ -5,6 +5,7 @@ import { type TabState, watchWhileWaiting, PageUnreachable, PING_TIMEOUT_MS } fr
 import { noteRunMechanic, navBarrier } from "./sw-runs";
 import { READOPT_TIMEOUT_MS } from "./nav-barrier";
 import { isNoTab } from "./no-tab";
+import { refuseIfCovered } from "./sw-privacy";
 
 // EVERY RUN_TOOL_IN_PAGE send goes through this: it waits out any in-flight navigation on the tab before
 // delegating. On a tab with no navigation pending, whenReady resolves immediately (zero cost) — so a
@@ -47,6 +48,20 @@ export const CHANNEL_GONE = /message channel closed|Receiving end does not exist
 const crashedAfter = async (tabId: number): Promise<boolean> => {
     try { const t = await chrome.tabs.get(tabId); return t.status === "unloaded" && !t.discarded; }
     catch { return false; }
+};
+
+/**
+ * Refuse a send to a tab whose renderer has died, before any wait: delegateSend's own crash refusal and log line, for a
+ * caller that would otherwise wait the navigation barrier out first (a worker look or locate, sw-run-host.ts) when a
+ * crash ended a navigation and the re-adopt it waits for will never come.
+ * @param tabId the run's tab
+ * @param msg the message that would be sent (its tool names the log line)
+ * @throws {@link PageUnreachable} `crashed` when the tab reads unloaded and not discarded
+ */
+export const refuseIfCrashed = async (tabId: number, msg: unknown): Promise<void> => {
+    if (!(await crashedAfter(tabId))) return;
+    noteRunMechanic(tabId, { level: "error", subsystem: "page", kind: "unreachable", reason: "crashed", ms: 0, detail: sendDetail(tabId, msg) });
+    throw new PageUnreachable("crashed", 0);
 };
 
 // A barrier wait shorter than this is the ordinary cost of a page committing a navigation, and saying so every
@@ -93,7 +108,15 @@ export const delegateSend = async (tabId: number, msg: unknown, documentId?: str
     // `beforeSend` may refuse the send by throwing, checked at each send after the waits (a run handed to the worker
     // meanwhile, sw-run-host.ts).
     // Awaited, then sent in the same turn: nothing else of this worker runs between the check and the send.
-    const send = async () => { await beforeSend?.(); return documentId ? chrome.tabs.sendMessage(tabId, msg, { documentId }) : chrome.tabs.sendMessage(tabId, msg); };
+    // Privacy mode (PRIVACY_MODE.md, gate 1) is decided at each send, after every wait, and again when the answer arrives:
+    // an answer from a tab covered while the call was out is dropped, and the caller reads the fixed text instead.
+    const send = async () => {
+        await refuseIfCovered("delegate", tabId);
+        await beforeSend?.();
+        const answer = await (documentId ? chrome.tabs.sendMessage(tabId, msg, { documentId }) : chrome.tabs.sendMessage(tabId, msg));
+        await refuseIfCovered("delegate", tabId);
+        return answer;
+    };
     try { return unadopted(await watchWhileWaiting(send(), () => tabState(tabId)), ready); }
     catch (e) {
         // A lost channel is a navigation unless the tab says its renderer died: then every later send fails the same way,

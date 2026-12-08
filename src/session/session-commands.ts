@@ -12,6 +12,7 @@ import type { MlDebugEvent, SessionResumedPython } from "../contract/contract-de
 import { imagesRefusal, type PromptOrigin, type SentFile } from "../contract/contract-run";
 import { FilesRefused, checkFilesField, type FileTarget } from "../attached-files";
 import { TurnUnreadable } from "../secret-registry";
+import { PlacementRefused } from "../privacy-placement";
 import { bytesToB64 } from "../contract/bytes-b64";
 import { clientUiOf } from "../agent/current-client";
 import type { SessionHistory } from "./session-store";
@@ -375,6 +376,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (e instanceof ImagesRefused) return fail("unsupported", e.message);
             // Its files were refused (a PDF to a run a page built, one that would not read): said, never "unavailable".
             if (e instanceof FilesRefused) return fail("invalid", e.message);
+            // Privacy mode covers its tab (gate 9): the person's own switch is the reason, named, never "not reachable".
+            if (e instanceof PlacementRefused) return fail("forbidden", e.message);
             // The secrets it is scrubbed against could not be read (ruling 44): held, with the reason.
             if (e instanceof TurnUnreadable) return fail("unavailable", e.message);
             return fail("unavailable", "the page this session ran on is not reachable (reloaded, or the extension cannot run there)");
@@ -766,7 +769,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         "session.continue": async (c) => {
             const s = session(c);
             if (s.error) return s.error;
-            if (deps.index.get(s.id.hash)!.status !== "capped") return fail("conflict", "only a run that stopped at its step limit can be continued");
+            // A FAILED run continues too: that is its Retry, asking the call that failed again from the last finished step
+            // (the history its turn reached is stored, sw-run-host.ts). Anything else has nothing to continue.
+            const status = deps.index.get(s.id.hash)!.status;
+            if (status !== "capped" && status !== "error") return fail("conflict", "only a run that stopped at its step limit or failed can be continued");
             // A budget is optional, and a bad one is refused rather than rounded: a caller that meant 50 and sent
             // "50" should hear about it, not silently get the run's old cap back.
             if (c.maxSteps != null && (!Number.isInteger(c.maxSteps) || c.maxSteps < 1 || c.maxSteps > MAX_CONTINUE_STEPS))
