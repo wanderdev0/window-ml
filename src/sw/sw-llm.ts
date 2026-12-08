@@ -163,7 +163,7 @@ const STREAM_END_SEEN_KEY = "ml_stream_end_seen";
  *  about a hundred bytes. Dropping one is safe: that pair reads as unseen again and is relearned from its next whole
  *  answer, so the bound only caps storage. */
 export const STREAM_END_SEEN_MAX = 64;
-/** (chat URL, model) pairs, as `<chatUrl>|<model>`, that have ended an SSE stream with its marker at least once in this
+/** (chat URL, model) pairs, as `JSON.stringify([chatUrl, model])`, that have ended an SSE stream with its marker at least once in this
  *  profile. By pair, not by URL: one OpenWebUI URL fronts many models and upstreams, and one that sends a marker says
  *  nothing about another that may never send one. Stored, so an eviction does not forget it. Old state has no key,
  *  which reads as "not yet seen". */
@@ -196,7 +196,9 @@ defineState({
  */
 export async function streamEnd(wire: StreamWire, chatUrl: string, model: string, ended: boolean, bytes: number, signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
-    const pair = `${chatUrl}|${model}`;
+    // A JSON pair, never a joined string: `|` is legal in a URL and a model name, so `a|b` + `c` and `a` + `b|c` would be
+    // one key, and one pair's marker would hold the other to it.
+    const pair = JSON.stringify([chatUrl, model]);
     if (ended) {
         if (wire === "sse") {
             await streamEndSeenRead;
