@@ -17,6 +17,7 @@ import { defineState } from "../state-registry";
 import { isNoTab, NO_TAB, NO_TAB_NAV_CLAUSE, noteUrl, offNoTab } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { placementRefusal } from "./sw-privacy";
+import { tabNow } from "./top-frame";
 
 /** The replay ring's cap, as `bufferReplay` keeps it (sw-runs.ts). */
 const REPLAY_CAP = 400;
@@ -154,7 +155,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (!snap) return { refused: "This browser no longer holds that session in memory; resume it instead." };
     const from = snap.tabId;
     if (from === toTabId) return { moved: true };
-    const tab = await Promise.resolve(chrome.tabs.get(toTabId)).catch(() => undefined);
+    const tab = await tabNow(toTabId);
     // The URL is the browser's; the title is the page's own words, kept for the person's surfaces and never put in the model's note.
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return { refused: "A session can only move to an ordinary web page (http or https)." };
@@ -233,7 +234,7 @@ async function queueLiveMove(runId: string, toTabId: number): Promise<MoveOutcom
     if (runInboxes.get(runId)?.tabId === toTabId) { queuedMoves.delete(runId); return { moved: true }; }
     // Started not to leave its page (`navigate: false`): nothing rebuilds its tools on another one mid-turn.
     if (!runRebuilds.has(runId)) return { refused: "This run was started to stay on its page: wait for its turn to end, then move it." };
-    const tab = await Promise.resolve(chrome.tabs.get(toTabId)).catch(() => undefined);
+    const tab = await tabNow(toTabId);
     if (!tab || !/^https?:/i.test(tab.url || "")) return { refused: "A session can only move to an ordinary web page (http or https)." };
     // The turn ended during the await: a move between turns, as the person asked.
     if (!runControllers.has(runId) && !runInboxes.has(runId)) return moveRun(runId, toTabId);
@@ -357,7 +358,7 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
         recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason, detail: { from, to, ...(nav ? { navigate: true } : {}) } });
         return nav ? { note: navDroppedNote(reason) } : undefined;
     };
-    const tab = await Promise.resolve(chrome.tabs.get(to)).catch(() => undefined);
+    const tab = await tabNow(to);
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return drop("not-a-page");
     const rebuild = turn.rebuild();

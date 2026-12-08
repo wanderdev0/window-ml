@@ -562,19 +562,25 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 // What `tabs.query({})` answers: `openTabs`, as the browser reports them (a tab on a site the
                 // extension may not read has no `url` and no `title`).
                 query: async () => openTabs.map((t) => ({ ...t })),
-                // One of `openTabs` by id, rejecting like the real API for a tab that is not there.
+                // One of `openTabs` by id, rejecting like the real API for a tab that is not there. A tab id below 0 throws
+                // SYNCHRONOUSLY, as Chrome's argument check does (tabs.json: minimum 0), before any promise exists.
                 // `onTabsGet(id, answer)` (if given) runs after the browser has answered and before the caller sees it: the
                 // moment a tab can change under an answer that is already on its way.
-                get: async (id) => {
-                    const t = openTabs.find((x) => x.id === id);
-                    if (!t) throw new Error(`No tab with id: ${id}.`);
-                    const answer = { ...t };
-                    if (onTabsGet) await onTabsGet(id, answer);
-                    return answer;
+                get: (id) => {
+                    if (!(Number.isInteger(id) && id >= 0)) throw new Error("Error in invocation of tabs.get(integer tabId, optional function callback): Error at parameter 'tabId': Value must be at least 0.");
+                    return tabsGet(id);
                 },
             }
         }
     };
+    /** `tabs.get` once its argument passed the check. */
+    async function tabsGet(id) {
+        const t = openTabs.find((x) => x.id === id);
+        if (!t) throw new Error(`No tab with id: ${id}.`);
+        const answer = { ...t };
+        if (onTabsGet) await onTabsGet(id, answer);
+        return answer;
+    }
     vm.createContext(context);
     /**
      * A cell's `ml.table` reads, played as the real cell makes them: each `ml.table("<literal>")` in its code, in order,

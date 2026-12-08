@@ -9,6 +9,7 @@ import { defaultExecWorld, type ExecWorld } from "../contract/contract-config";
 import { activeRuns, bgRuns, tabPageUrl } from "./sw-runs";
 import type { CurrentEnv, CurrentSnapshot, ExecWhere } from "../agent/current-context";
 import { tabCovered } from "./sw-privacy";
+import { tabNow } from "./top-frame";
 
 /** One script for each thing routing tells apart: it reads neither, `ml.current`, or a pointer (execNames). */
 const PROBES = { readsNeither: "document.title", readsCurrent: "ml.current.run.step", readsPointer: "ml.dereference('x')" } as const;
@@ -29,7 +30,7 @@ const whereOf = (r: ExecRoute): ExecWhere => (r.where === "main" ? "page" : r.wh
 export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pageBuilt = false): Promise<CurrentEnv> {
     // A tab the browser no longer has is not approved on the strength of the URL the worker last saw it at: fail closed.
     // A tab privacy mode covers reads as no page (gate 6): its URL is not the model's to read, nor approved on it.
-    const tab = await tabCovered(tabId) ? null : await chrome.tabs.get(tabId).catch(() => null);
+    const tab = await tabCovered(tabId) ? null : await tabNow(tabId);
     const url = tab ? (tab.url || tabPageUrl.get(tabId) || "") : "";
     const config = await getConfig();
     const [approved, isolation] = await Promise.all([pageApproved(url), isolationAvailable(!!config.cdp)]);

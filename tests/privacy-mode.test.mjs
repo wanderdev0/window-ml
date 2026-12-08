@@ -27,7 +27,13 @@ globalThis.chrome = {
     windows: { getLastFocused: async () => ({ focused: true, incognito: false, tabs: openTabs.map((t) => ({ active: true, ...t })) }) },
     tabs: {
         query: async () => openTabs.map((t) => ({ ...t })),
-        get: async (id) => { calls.tabsGet.push(id); const t = openTabs.find((x) => x.id === id); if (!t) throw new Error("No tab with id"); return { status: "complete", ...t }; },
+        // A tab id below 0 throws SYNCHRONOUSLY, as Chrome's argument check does (tabs.json: minimum 0).
+        get: (id) => {
+            calls.tabsGet.push(id);
+            if (!(Number.isInteger(id) && id >= 0)) throw new Error("Error in invocation of tabs.get(integer tabId, optional function callback): Error at parameter 'tabId': Value must be at least 0.");
+            const t = openTabs.find((x) => x.id === id);
+            return t ? Promise.resolve({ status: "complete", ...t }) : Promise.reject(new Error("No tab with id"));
+        },
         sendMessage: async (...a) => { calls.send.push(a); return calls.onSend ? calls.onSend(...a) : { ok: true }; },
         reload: async () => {},
         captureVisibleTab: async () => "data:image/png;base64,AAAA",
@@ -174,6 +180,24 @@ test("tabs.onReplaced moves the entry and its hash to the new id", async () => {
     assert.deepEqual(stored().urls, { 30: h });
     assert.equal(await P.tabCovered(3), false);
     assert.equal(await P.tabCovered(30), true);
+});
+
+test("covering a run with no tab (id -1) asks the browser nothing about it, takes no hash, and it stays covered", async () => {
+    openTabs = [{ id: 3, url: BANK }];
+    await setSwitch(on([-1, 3]));
+    assert.ok(!calls.tabsGet.includes(-1), "the sentinel is never looked up (tabNow answers null before asking)");
+    assert.ok(stored().urls[3], "the other tab's hash is taken");
+    assert.equal(stored().urls[-1], undefined);
+    assert.equal(await P.tabCovered(-1), true);
+    assert.equal(await P.tabCovered(3), true);
+});
+
+test("a covered tab whose lookup fails takes no hash and stays covered, as before", async () => {
+    openTabs = [];
+    await setSwitch(on([5]));
+    assert.ok(calls.tabsGet.includes(5), "it was looked up");
+    assert.deepEqual(stored().urls, {});
+    assert.equal(await P.tabCovered(5), true);
 });
 
 test("a tab created with the openerTabId of a covered tab is covered; one opened from an uncovered tab is not", async () => {

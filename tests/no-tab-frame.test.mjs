@@ -65,3 +65,26 @@ test("a run with no tab: a worker tool answers, and no call fails inside the ext
     assert.equal(results.length, 1);
     assert.doesNotMatch(results[0], /getFrame|failed inside the extension/, results[0]);
 });
+
+// --- the state inspector's read of a run with no tab ---
+
+test("a run with no tab: the state inspector's site.levels reads no site, with no error from the sentinel's tabs.get or getFrame", T, async () => {
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
+        openTabs: [{ id: 8, windowId: 3, active: true, url: "https://other.example/doc", title: "Other" }],
+        onFetch: async (call) => (call.url.endsWith("/api/models") ? jsonResponse({ data: [{ id: "m" }] }) : jsonResponse({ choices: [{ message: { content: "done" } }] })),
+    });
+    // The double is as strict as the browser for both calls the read could make.
+    assert.throws(() => bg.context.chrome.tabs.get(-1), /tabId': Value must be at least 0/);
+    const port = bg.connect("ml-sessions", PAGE);
+    port.send({ type: "cmd", id: 901, command: { type: "agent.start", runtime: "local", task: "probe", maxSteps: 2, target: { kind: "detached" } } });
+    assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 901)));
+    const hash = port.messages.find((m) => m.type === "result" && m.id === 901).result.data.session.hash;
+    const dump = await bg.send({ type: "DUMP_RUN_STATE", payload: { run: hash } }, PAGE);
+    // The member is declared; a read that holds nothing leaves no entry, and a read that throws leaves one with `error`.
+    assert.ok(dump.data.members.some((m) => m.id === "site.levels"), "site.levels is a member");
+    const entry = dump.data.entries.find((e) => e.id === "site.levels");
+    assert.equal(entry?.error, undefined, `no error: ${entry?.error}`);
+    assert.equal(entry, undefined, "no site");
+    assert.equal(dump.data.pageError, undefined, `no page is asked, so none is said closed: ${dump.data.pageError}`);
+});
