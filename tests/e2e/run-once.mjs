@@ -34,10 +34,10 @@ const MANIFEST_VERSION = await import("node:fs/promises")
     .then((fs) => fs.readFile(new URL("../../manifest.json", import.meta.url), "utf8"))
     .then((t) => JSON.parse(t).version).catch(() => undefined);
 
-import { launchExtension, configureExtension, waitForMl, watchRunEvents, tapPageChannel, setWindow, screencast, inShell, waitInShell } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, watchRunEvents, watchSessionEvents, tapPageChannel, setWindow, screencast, inShell, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { wmlhostBinary, registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
-import { shLeaseDecide } from "./bench/sh-lease-approver.mjs";
+import { shLeaseDecide, SH_OWN_TOOLS, SH_APPROVABLE } from "./bench/sh-lease-approver.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 import { renderMarkdownPage, lanePrelude } from "./viewer.mjs";
@@ -45,6 +45,9 @@ import { readDotenv } from "../../scripts/dotenv.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { priceHashes } from "./bench/spend.mjs";
+
+/** The no-tab sentinel host (no-tab.ts `NO_TAB`, the browser's chrome.tabs.TAB_ID_NONE): a `noTab` run starts on it. */
+export const NO_TAB = -1;
 
 /** The default fake-LLM script: read the code off the page, then answer with it. */
 export const DEFAULT_SCRIPT = [
@@ -483,6 +486,10 @@ export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"]
  *   is then ruled by `shLeaseDecide` and nothing else: `approve`, `hold` and `decide` are ignored, since an unattended yes
  *   to an ml.sh ask would hand the model any file the user can read. Needs a UI `surface` (ml.sh exists only in a run the
  *   worker built). The result's `shell` says where it ran and what was stored.
+ * @param {boolean} [cfg.noTab] start the run with NO TAB (docs/spec/TABLESS_RUN.md), as "No tab" in the start form does:
+ *   on the sentinel host (`NO_TAB`, -1), its events followed on the session channel (a run with no tab feeds no tab).
+ *   The page still opens but the run is never on it. Needs a UI `surface`; refuses a task `start` page, which it would not
+ *   be on. A `shell` task names in `shell.approve` the step tools approved (python_exec, the only way to ml.sh here).
  * @param {{ name: string, type: string, text: string }[] | null} [cfg.files] attached to the first message, as from the
  *   HUD (`__mlStartUserRunForTest`'s `files`, the HUD's own attach path). Needs a UI `surface`.
  * @param {{ name: string, value: string }[] | null} [cfg.secrets] put in the secret registry before the run, as Settings,
@@ -502,9 +509,15 @@ export async function runOnce(cfg = {}) {
         backend = null, script = DEFAULT_SCRIPT, warm = true, warmAll = false,
         dist = null, artDir = null, approve = "auto", capture = "failure",
         focusSidebar = true, hold = false, synthetic = true, sharedWatches = [], watchNotes = {}, nextTurn = null, decide = null, surface = null, keep = null, window: windowMode = null, havePrice = null,
-        timeoutMs = followup ? 240000 : 120000, shell = null, files = null, secrets = null, agentFiles = null, display = null,
+        timeoutMs = followup ? 240000 : 120000, shell = null, files = null, secrets = null, agentFiles = null, display = null, noTab = false,
         log = () => {}, onEvent = null,
     } = cfg;
+
+    // Refused before anything starts (the fake model, the page server, a browser).
+    if (noTab && !surface) throw new Error("runOnce: `noTab` needs a UI `surface`: a run with no tab is one the worker built");
+    if (noTab && cfg.start != null) throw new Error("runOnce: `noTab` with a `start` page: a run with no tab is never on a page");
+    const shellOwn = shell?.approve ?? SH_OWN_TOOLS;
+    if (!Array.isArray(shellOwn) || !shellOwn.length || shellOwn.some((t) => !SH_APPROVABLE.includes(t))) throw new Error(`runOnce: \`shell.approve\` names only ${SH_APPROVABLE.join(" and ")}, got ${JSON.stringify(shell?.approve)}`);
 
     if (artDir) await mkdir(artDir, { recursive: true });
     const { dump, settle } = makeDumper(artDir);
@@ -656,7 +669,9 @@ export async function runOnce(cfg = {}) {
         }
         // The worker's events (a background-hosted run's steps) never reach the page's window, so they come from the
         // DevTools port; the page's own still arrive through the tap above. Overlay mode sends neither twice.
-        await watchRunEvents(ext, page, record);
+        // A run with no tab feeds no tab: its events are followed on the session channel once its hash is known.
+        const sessionWatch = noTab ? await watchSessionEvents(ext, record) : null;
+        if (!noTab) await watchRunEvents(ext, page, record);
 
         // Watch for + resolve approval gates the whole time the run is in flight (a gate can appear at any step).
         const seen = new Set();
@@ -670,7 +685,7 @@ export async function runOnce(cfg = {}) {
                     const argstr = JSON.stringify(g.arguments ?? {}).slice(0, 200);
                     if (shell) {
                         // The ml.sh rule, and nothing a caller passed: approve the run's own exec step, deny everything else.
-                        const yes = shLeaseDecide(g);
+                        const yes = shLeaseDecide(g, shellOwn);
                         log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}${g.askId ? " (nested ask)" : ""} → ${yes ? "APPROVE" : "DENY"}  [shLeaseDecide]`);
                         approvals.push({ tool: g.tool, arguments: g.arguments, decision: yes ? "approved" : "denied", step: g.step, nested: !!g.askId });
                         try { await ext.sw.evaluate(({ key, d }) => globalThis.__mlApprovals.resolve(key, d), { key: g.key, d: yes }); }
@@ -758,11 +773,12 @@ export async function runOnce(cfg = {}) {
         const startTurn = surface ? async (t) => {
             try {
                 if (uiHash == null) {
-                    const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((x) => x.url?.startsWith(u))?.id, site.url);
+                    const tabId = noTab ? NO_TAB : await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((x) => x.url?.startsWith(u))?.id, site.url);
                     // approvalRouting "both": the gates stay in the UI and are ALSO ruled on through __mlApprovals, as a
                     // console run's are here. Only the SW-realm test hook can ask for it.
                     ({ hash: uiHash } = await ext.sw.evaluate(({ tabId, req, agentFiles }) => globalThis.__mlStartUserRunForTest(tabId, req, { approvalRouting: "both", ...(agentFiles ? { agentFiles } : {}) }),
                         { tabId, agentFiles, req: { task: t, surface, hud: "quiet", ...(stream ? { stream: true } : {}), ...(files ? { files } : {}) } }));
+                    if (sessionWatch && uiHash) await sessionWatch.follow(uiHash);
                 } else {
                     const outcome = await ext.sw.evaluate(({ h, t, surface }) => globalThis.__mlUserRunActionForTest(h, "send", { text: t, surface }), { h: uiHash, t, surface });
                     if (outcome !== "turn") log(`  (the message started no new turn: ${outcome})`);
