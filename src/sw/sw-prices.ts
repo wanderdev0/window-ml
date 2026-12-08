@@ -11,6 +11,7 @@ import { defineJob } from "../job-registry";
 import type { PriceRef, TokenUsage } from "../contract/contract-chat";
 import { priceBook, callCost, type PriceOf, type CallCost, type CallToPrice, isOffPeak } from "../spend/price-book";
 import { bytesToB64 } from "../contract/bytes-b64";
+import { MAX_SPOT_BODY_BYTES, SPOT_SOURCE } from "../spend/electricity-price";
 
 /** How old the snapshot may get before a call asks the service again (it refreshes hourly). */
 const STALE_MS = 60 * 60 * 1000;
@@ -48,6 +49,32 @@ async function store(name: string, mode: IDBTransactionMode): Promise<IDBObjectS
     return d ? d.transaction(name, mode).objectStore(name) : null;
 }
 
+/** A response's body, or null once more than `max` bytes have arrived: the read stops there, whatever length the
+ *  response states. */
+async function readCapped(res: Response, max: number): Promise<ArrayBuffer | null> {
+    const reader = res.body?.getReader();
+    if (!reader) {
+        const all = await res.arrayBuffer();
+        return all.byteLength > max ? null : all;
+    }
+    const parts: Uint8Array[] = [];
+    let n = 0;
+    for (;;) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        n += value.byteLength;
+        if (n > max) {
+            await reader.cancel().catch(() => undefined);
+            return null;
+        }
+        parts.push(value);
+    }
+    const out = new Uint8Array(n);
+    let at = 0;
+    for (const p of parts) { out.set(p, at); at += p.byteLength; }
+    return out.buffer;
+}
+
 /** Lowercase hex sha256 of some bytes. */
 async function sha256(bytes: ArrayBuffer): Promise<string> {
     return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -77,6 +104,12 @@ async function refresh(base: string): Promise<{ sources: number; fetched: number
         const sha = String(s?.sha256 || "").toLowerCase();
         if (!/^[0-9a-f]{64}$/.test(sha)) continue;
         const have = await store(BODIES, "readonly").then((st) => st ? done(st.get(sha)) as Promise<BodyRow | undefined> : undefined);
+        if (have && name === SPOT_SOURCE && have.bytes.byteLength > MAX_SPOT_BODY_BYTES) {
+            // Stored before the cap existed: evicted, so no reader ever parses it.
+            await store(BODIES, "readwrite").then((st) => st && done(st.delete(sha)));
+            recordHousekeeping({ subsystem: "prices", kind: "evict", reason: "too-large", key: name, bytes: have.bytes.byteLength, detail: { why: `a spot price body over the ${MAX_SPOT_BODY_BYTES}-byte cap, stored before the cap existed` } });
+            continue;
+        }
         if (have) {
             await store(BODIES, "readwrite").then((st) => st && done(st.put({ ...have, lastSeen: now })));
             sources[name] = sha;
@@ -84,7 +117,11 @@ async function refresh(base: string): Promise<{ sources: number; fetched: number
         }
         const raw = await fetch(`${base}/raw/${sha}`, { credentials: "omit" });
         if (!raw.ok) continue;
-        const bytes = await raw.arrayBuffer();
+        const bytes = name === SPOT_SOURCE ? await readCapped(raw, MAX_SPOT_BODY_BYTES) : await raw.arrayBuffer();
+        if (!bytes) {
+            recordHousekeeping({ level: "warn", subsystem: "prices", kind: "too-large", key: name, detail: { why: `the spot price body was over the ${MAX_SPOT_BODY_BYTES}-byte cap, so it was not stored; the one stored before it is kept` } });
+            continue;
+        }
         if (await sha256(bytes) !== sha) {
             recordHousekeeping({ level: "warn", subsystem: "prices", kind: "hash-mismatch", key: name, detail: { why: "the body did not match the hash the price service gave for it, so it was not stored" } });
             continue;
@@ -133,7 +170,7 @@ defineJob({
     id: "prices.refresh",
     title: "Price snapshot refresh",
     trigger: "on a model call while spend tracking is on and the price snapshot is over an hour old",
-    log: { subsystem: "prices", start: "refresh", done: ["refresh-done"], failed: ["refresh-failed"], also: ["hash-mismatch", "evict"] },
+    log: { subsystem: "prices", start: "refresh", done: ["refresh-done"], failed: ["refresh-failed"], also: ["hash-mismatch", "too-large", "evict"] },
     live: () => ({ running: refreshing != null }),
 });
 

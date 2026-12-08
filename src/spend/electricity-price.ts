@@ -1,0 +1,124 @@
+// electricity-price.ts — the one place energy becomes money: the rate in effect at an instant (flat, two-rate, or an
+// hourly dynamic price), the parser of the day-ahead spot body the dynamic price is read from, and P(h). Every caller
+// that turns joules or watt-hours into a cost imports from here; no other file holds the formula
+// (docs/spec/DYNAMIC_ELECTRICITY.md). Pure: it imports no chrome, no worker and no storage.
+
+/** The largest spot body read, in bytes: a larger one prices nothing and is not stored (DYNAMIC_ELECTRICITY.md, 10). */
+export const MAX_SPOT_BODY_BYTES = 256 * 1024;
+
+/** The most points one spot body may hold (a few days of quarters): a longer array prices nothing. */
+export const MAX_SPOT_POINTS = 1000;
+
+/** The price service's source holding the day-ahead spot body (the feed's JSON, unparsed). */
+export const SPOT_SOURCE = "energy_charts_dayahead";
+
+/** The only unit the spot parser accepts; any other prices nothing, and the unit is never guessed. */
+export const SPOT_UNIT = "EUR / MWh";
+
+/** A quarter of an hour, in milliseconds: the spacing of the feed's points. */
+const QUARTER_MS = 15 * 60_000;
+
+/** One hour, in milliseconds. */
+const HOUR_MS = 60 * 60_000;
+
+/** A parsed spot body: each KNOWN hour's spot price per kWh, keyed by the hour's UTC-ms start instant, the span the
+ * body covers (`[from, to)`, UTC ms), and the feed's licence string as outside text. An hour missing from `perKwh` is
+ * unknown, whether a quarter of it was absent or it lies outside the span. */
+export interface SpotSeries { perKwh: Map<number, number>; from: number; to: number; license: string }
+
+/** Why a spot body priced nothing: a short slug, for the housekeeping line. */
+export type SpotRefusal = "too-large" | "not-json" | "bad-shape" | "bad-unit" | "too-many-points" | "not-finite"
+    | "misaligned" | "duplicate" | "bad-zone";
+
+/** One minute formatter per zone; a zone this runtime does not know is held as null. */
+const minuteFormat = new Map<string, Intl.DateTimeFormat | null>(); // state: cache
+
+/** The local minute of the hour of `t` on `tz`'s clock, or null when `tz` is not a zone this runtime knows. */
+function localMinute(t: number, tz: string): number | null {
+    if (!minuteFormat.has(tz)) {
+        try {
+            minuteFormat.set(tz, new Intl.DateTimeFormat("en-US", { timeZone: tz, minute: "numeric" }));
+        } catch {
+            minuteFormat.set(tz, null);
+        }
+    }
+    const parts = minuteFormat.get(tz)?.formatToParts(new Date(t));
+    const m = Number(parts?.find((p) => p.type === "minute")?.value);
+    return parts && Number.isInteger(m) ? m : null;
+}
+
+/**
+ * Parses a day-ahead spot body (the feed's JSON: `unix_seconds`, `price`, `unit`, `license_info`) into hourly spot
+ * prices per kWh on the contract's clock `tz`. Each hour is the unweighted mean of exactly its four quarters; an hour
+ * with a quarter missing is left out (unknown), never a mean of three. Hours are keyed by UTC-ms start instant, so a
+ * clock-change day has 23 or 25 of them. Per-MWh values are divided by 1000 here and nowhere else. A body over
+ * `MAX_SPOT_BODY_BYTES` or `MAX_SPOT_POINTS`, with another unit, a non-finite price, a point off the quarter grid or a
+ * duplicate point prices nothing: the answer is `{ refused }`.
+ */
+export function parseSpot(body: Uint8Array | string, tz: string): SpotSeries | { refused: SpotRefusal } {
+    const size = typeof body === "string" ? new TextEncoder().encode(body).length : body.byteLength;
+    if (size > MAX_SPOT_BODY_BYTES) return { refused: "too-large" };
+    let doc: unknown;
+    try {
+        doc = JSON.parse(typeof body === "string" ? body : new TextDecoder().decode(body));
+    } catch {
+        return { refused: "not-json" };
+    }
+    if (!doc || typeof doc !== "object") return { refused: "bad-shape" };
+    const { unix_seconds: secs, price, unit, license_info: license } = doc as Record<string, unknown>;
+    if (!Array.isArray(secs) || !Array.isArray(price) || secs.length !== price.length) return { refused: "bad-shape" };
+    if (unit !== SPOT_UNIT) return { refused: "bad-unit" };
+    if (secs.length > MAX_SPOT_POINTS) return { refused: "too-many-points" };
+    if (localMinute(0, tz) == null) return { refused: "bad-zone" };
+    const quarters = new Map<number, number>();
+    for (let i = 0; i < secs.length; i++) {
+        const s = secs[i], p = price[i];
+        if (typeof s !== "number" || typeof p !== "number" || !Number.isFinite(s) || !Number.isFinite(p)) return { refused: "not-finite" };
+        const t = s * 1000;
+        if (!Number.isInteger(t) || t % QUARTER_MS !== 0 || localMinute(t, tz)! % 15 !== 0) return { refused: "misaligned" };
+        if (quarters.has(t)) return { refused: "duplicate" };
+        quarters.set(t, p / 1000);
+    }
+    const perKwh = new Map<number, number>();
+    for (const t of quarters.keys()) {
+        if (localMinute(t, tz) !== 0) continue;
+        const four = [t, t + QUARTER_MS, t + 2 * QUARTER_MS, t + 3 * QUARTER_MS].map((q) => quarters.get(q));
+        if (four.every((v) => v != null)) perKwh.set(t, (four[0]! + four[1]! + four[2]! + four[3]!) / 4);
+    }
+    const starts = [...quarters.keys()];
+    const from = starts.length ? Math.min(...starts) : 0, to = starts.length ? Math.max(...starts) + QUARTER_MS : 0;
+    return { perKwh, from, to, license: typeof license === "string" ? license : "" };
+}
+
+/** The UTC-ms start of the hour holding `t` on `tz`'s clock (the instant its local minute was 0), or null for an
+ * unknown zone. */
+export function hourStart(t: number, tz: string): number | null {
+    const m = localMinute(t, tz);
+    if (m == null) return null;
+    const start = Math.floor(t / 60_000) * 60_000 - m * 60_000;
+    return start <= t && t - start < HOUR_MS ? start : null;
+}
+
+/**
+ * The dynamic price per kWh of the hour starting at `start`: `P(h) = (1 + vat) · (spot(h) + addersPerKwh)`, or null
+ * when the series has no price for that hour (unknown: unpriced, never zero and never a neighbour's price). Any finite
+ * result counts, negative and zero included.
+ */
+export function dynamicPerKwh(series: SpotSeries, start: number, addersPerKwh: number, vat: number): number | null {
+    const spot = series.perKwh.get(start);
+    if (spot == null || !Number.isFinite(addersPerKwh) || !Number.isFinite(vat)) return null;
+    const p = (1 + vat) * (spot + addersPerKwh);
+    return Number.isFinite(p) ? p : null;
+}
+
+/** True when the settings set an electricity price: the one test the worker, the spend chip, the inbox and the bench's
+ * runner make, so they never disagree about whether energy is priced. */
+export function electricityPriceSet(config: { electricityPerKwh?: unknown } | null | undefined): boolean {
+    const perKwh = Number(config?.electricityPerKwh);
+    return Number.isFinite(perKwh) && perKwh > 0;
+}
+
+/** The cost of `Wh` watt-hours at `perKwh`: the form the bench's forecast prices energy in. */
+export function costOfWh(Wh: number, perKwh: number): number {
+    return (Wh / 1000) * perKwh;
+}

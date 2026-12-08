@@ -222,3 +222,92 @@ test("a body that fails its hash is logged with why, not silently stripped of it
     assert.equal(bad.key, "moonshot_pricing_page");
     assert.match(bad.detail.why, /did not match the hash/);
 });
+
+// --- the spot source's size cap (docs/spec/DYNAMIC_ELECTRICITY.md, section 10) ---
+
+const CAP = 256 * 1024;
+const SPOT = "energy_charts_dayahead";
+
+/** Store rows in the price database as an earlier worker left them, before the module opens it. */
+async function seed(rows) {
+    const d = await new Promise((res, rej) => {
+        const req = indexedDB.open("ml-prices", 1);
+        req.onupgradeneeded = () => { req.result.createObjectStore("bodies", { keyPath: "sha256" }); req.result.createObjectStore("meta"); };
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+    });
+    await new Promise((res, rej) => {
+        const tx = d.transaction("bodies", "readwrite");
+        for (const r of rows) tx.objectStore("bodies").put(r);
+        tx.oncomplete = res;
+        tx.onerror = () => rej(tx.error);
+    });
+    d.close();
+}
+const row = (source, bytes) => ({ sha256: sha(bytes), source, contentType: "application/json", bytes: new Uint8Array(bytes).buffer, lastSeen: Date.now() });
+
+/** A body served as a stream of `chunk`-byte pieces with any stated length; counts the bytes the reader pulled. */
+function streamed(bytes, { chunk = 16 * 1024, length } = {}) {
+    let at = 0;
+    const stats = { pulled: 0 };
+    const body = new ReadableStream({
+        pull(c) {
+            if (at >= bytes.length) return c.close();
+            const piece = bytes.subarray(at, at + chunk);
+            at += piece.length;
+            stats.pulled += piece.length;
+            c.enqueue(piece);
+        },
+    });
+    const headers = length == null ? {} : { "content-length": String(length) };
+    return { response: () => new Response(body, { status: 200, headers }), stats };
+}
+
+test("a spot body over the cap is not stored or named, whatever length it states; the read stops past the cap; the body stored before it is kept", async () => {
+    const before = Buffer.from('{"unit":"EUR / MWh","unix_seconds":[],"price":[]}');
+    for (const length of [undefined, 100, CAP + 1]) {
+        const big = Buffer.alloc(4 * CAP, 0x20);
+        const h = sha(big), served = streamed(big, { length });
+        const { pricesForCall, priceBody } = await fresh(async (url) => new URL(url).pathname === "/latest"
+            ? new Response(JSON.stringify({ fetched_at: "2026-12-08T10:00:00Z", sources: { [SPOT]: { sha256: h } } }), { status: 200 })
+            : served.response());
+        await seed([row(SPOT, before)]);
+        const from = (await housekeeping.all()).length;
+        assert.deepEqual(await pricesForCall("http://box:3002"), { fetchedAt: "2026-12-08T10:00:00Z", sources: {} }, `stated length ${length}`);
+        assert.equal(await priceBody(h), null, "not stored");
+        assert.ok(served.stats.pulled <= CAP + 16 * 1024, `read ${served.stats.pulled} bytes of ${big.length}`);
+        assert.equal(Buffer.from((await priceBody(sha(before))).base64, "base64").toString(), before.toString(), "the earlier body stays");
+        const line = (await since(from)).recs.find((r) => r.kind === "too-large");
+        assert.deepEqual([line.key, line.level], [SPOT, "warn"]);
+        assert.equal(line.detail.why, "the spot price body was over the 262144-byte cap, so it was not stored; the one stored before it is kept");
+    }
+});
+
+test("a spot body of exactly the cap is stored and named", async () => {
+    const at = Buffer.alloc(CAP, 0x20), h = sha(at);
+    const { pricesForCall, priceBody } = await fresh(service({ bodies: { [h]: at }, sources: { [SPOT]: { sha256: h } } }).fetch);
+    assert.deepEqual((await pricesForCall("http://box:3002")).sources, { [SPOT]: h });
+    assert.notEqual(await priceBody(h), null);
+});
+
+test("another source's body over the spot cap is stored as before: 1 MiB, four times the cap", async () => {
+    const big = Buffer.alloc(1024 * 1024, 0x20), h = sha(big);
+    const { pricesForCall, priceBody } = await fresh(service({ bodies: { [h]: big }, sources: { openrouter: { sha256: h } } }).fetch);
+    assert.deepEqual((await pricesForCall("http://box:3002")).sources, { openrouter: h });
+    assert.equal(Buffer.from((await priceBody(h)).base64, "base64").length, 1024 * 1024);
+});
+
+test("UPGRADE: a spot body over the cap that the old code stored is evicted on the next refresh, with no error and a line", async () => {
+    const old = Buffer.alloc(CAP + 1, 0x20), h = sha(old);
+    const svc = service({ bodies: { [h]: old }, sources: { [SPOT]: { sha256: h } } });
+    const { pricesForCall, priceBody } = await fresh(svc.fetch);
+    await seed([row(SPOT, old)]);
+    const from = (await housekeeping.all()).length;
+    assert.deepEqual((await pricesForCall("http://box:3002")).sources, {});
+    assert.equal(await priceBody(h), null);
+    assert.ok(!svc.asked.includes(`http://box:3002/raw/${h}`), "evicted, not fetched again in the same refresh");
+    const { recs } = await since(from);
+    const ev = recs.find((r) => r.kind === "evict");
+    assert.deepEqual([ev.reason, ev.key, ev.bytes], ["too-large", SPOT, CAP + 1]);
+    assert.deepEqual(recs.map((r) => r.kind).filter((k) => k.startsWith("refresh")), ["refresh", "refresh-done"], "the refresh did not fail");
+});
