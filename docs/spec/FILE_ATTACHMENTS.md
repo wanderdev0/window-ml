@@ -949,6 +949,10 @@ each error (`ENOENT`, `EISDIR`, `ENOTDIR`, `EEXIST`, `ENOTEMPTY`). Where `ml.fs`
 asserts `ERR_ML_FS_UNSUPPORTED` instead, so a member listed above can neither start working unnoticed nor fail some
 other way. Fields `ml.fs` leaves absent are compared as absent. The corpus is written with slice 2 and runs in the
 unit suite against the node:vm harness, and once against the real extension in e2e.
+Where Node's own answer differs by operating system, `ml.fs` gives Linux's, the system a cell's sandbox and the host's
+programs see (2026-12-07): a positional `handle.write` on a handle opened with `a` appends, and a new name with a
+trailing slash is `EISDIR`. Those rows assert Linux's answer and compare with Node only on Linux
+(`tests/ml-fs-writes.test.mjs`).
 
 **Python is not this API.** Python gets the mount and its own `open` and `os`; nobody builds an `ml.fs` binding there.
 
@@ -1009,11 +1013,15 @@ preview, like any other exec value.
   `change_setting`. It is checked on every chunk written and every truncate, and again at the commit, against what the
   session has stored plus every pending file of the session on any channel. BUILT: the offscreen document cannot read
   the settings, so it asks the service worker at each file opened for writing (`FILES_QUOTA`, answered to the offscreen
-  document only); an ask that fails refuses the open with `EIO`.
+  document only); an ask that fails refuses the open with `EIO`. The quota's value is read when a file opens for
+  writing, not again at its close: a quota lowered while a file is open applies from the next open, in both front ends
+  (2026-12-07, `tests/ml-fs-writes.test.mjs`).
 - **The commit point, for now** (ruling 75, Shane, 2026-11-19, accepting the coordinator's call): a file commits when
   it is CLOSED, in both modes, as Python's and Node's own files do; each file is atomic on its own, and a cell that
   fails keeps the files it already closed. An `ml.fs` write member is a transaction of one (`writeFile` commits at its
-  end, a write handle at `close()`). The reader's write side stays a transaction that commits atomically over all of
+  end, a write handle at `close()`): a write lands at the close, and until then no other reader sees it. A write
+  that fails leaves a file opened with `w` empty once its handle closes, as Node's does, since the open truncated it.
+  The reader's write side stays a transaction that commits atomically over all of
   its files, so committing every write of a cell together when it succeeds stays one switch away.
 - **A worker evicted mid-file.** A commit is atomic: an uncommitted file's pending part is discarded when its writer
   goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the next turn's start message
@@ -1033,7 +1041,12 @@ preview, like any other exec value.
   lands at that path when it commits, recreating it, while the renamed file keeps the bytes it had. A commit whose
   folder another transaction removed first fails whole (`ENOENT`).
 - **Deferred** (the coordinator's call, 2026-11-23, to free reviewers for the `ml.fs` dialect entry; not built and not
-  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows; until they land, `ml.fs` only reads.
+  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07 and SWITCHED OFF:
+  the file writes (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`,
+  `writeFile` and `truncate`), each a transaction of one on the reader. Two switches hold them off until the red-team
+  pass over #2299 and the name-change PR together, the worker's (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`,
+  `src/ml/ml-fs.ts`); with either off, `ml.fs` only reads. Not built: the name changes (`mkdir`, `rmdir`, `rm`,
+  `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`).
   (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
   discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
@@ -1178,8 +1191,9 @@ are what the model reads.
    rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), but for
    the dialect entry.
 3. `ml.fs` write members, the quota setting, and the parity corpus extended to them. BUILT: the reader's write side,
-   the store of run-made files and the quota setting, so Python's writes land. Not built: the `ml.fs` write members
-   and their parity rows, then `cp("@tool:…")`, both DEFERRED ("Writes", "Deferred").
+   the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched off: the
+   `ml.fs` file writes and their parity rows ("Writes", "Deferred"). Not built: the name changes, then
+   `cp("@tool:…")`.
 4. The Python mount on route A's type over the reader, slice 3's `files` as paths, the restart's remount. Must not
    break: route A's Stop rows, rerun on this server. BUILT (#2026, the async lane): the mount, remounted at every
    cell; its design was fixed by ruling 75's one store, not by the packages measurement. Not built: slice 3's `files`
@@ -2538,6 +2552,11 @@ anyone acts on it. Listed, not ruled, except where a ruling is named.
 - `ml.fs`'s `stat` carries no `mode`, and `chmod` is a missing member ("the session's files have no modes",
   `src/ml/ml-fs.ts`), so a script cannot see read-only by looking. Its `access(p, W_OK)` answers `EROFS` for every path,
   `agent/` included, while the write members are not built: true of a write today, untrue once they land.
+  BUILT 2026-12-07: `stat` carries a `mode`, and `access(p, W_OK)` follows it. With both switches off, as the build
+  ships ("Writes", "Deferred"), `agent/` is read-only in `ml.fs`: mode `0555` (its files `0444`), every write and
+  attribute change `EROFS`; a Python cell writes there meanwhile. With both on, `agent/` reads `0644`/`0755` and
+  takes writes, and the root, `attached/` and `/` read `0444`/`0555`. The red-team pass over #2299 and the
+  name-change PR together turns both on.
 - A hidden file's read is refused with `EACCES` and the message `EACCES: '<path>' is hidden` (`hiddenRefusal`,
   `src/session/ranged-reader.ts`), and a listing carries `hidden: true`. The errno is a file system's; the word "hidden"
   and the listing field are ours.
