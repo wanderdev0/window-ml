@@ -1042,14 +1042,16 @@ test("only a span that carries an unasked record with an argv is a line", () => 
 
 // --- the host client: seq, done, close ---
 
-/** A port whose other end the test plays. */
+/** A port whose other end the test plays; `closes` counts the client closing it from its side. */
 function fakePort() {
     const sent = [];
     let onMsg, onClose;
-    return {
-        sent, port: { send: (m) => sent.push(m), onMessage: (cb) => { onMsg = cb; }, onClose: (cb) => { onClose = cb; } },
+    const f = {
+        sent, closes: 0,
+        port: { send: (m) => sent.push(m), onMessage: (cb) => { onMsg = cb; }, onClose: (cb) => { onClose = cb; }, close: () => { f.closes++; } },
         reply: (m) => onMsg(m), close: (why) => onClose(why),
     };
+    return f;
 }
 
 test("answers are matched by seq in any order, and an error answer is a HostError with the host's code", async () => {
@@ -1124,6 +1126,31 @@ test("when the port closes every pending call and waiter fails Disconnected, and
     const g = fakePort();
     g.port.send = () => { throw new Error("Attempting to use a disconnected port object"); };
     await assert.rejects(new HostClient(g.port).hello(), (e) => e.code === "Disconnected");
+});
+
+test("closing the client closes its port once, and a call in flight still fails Disconnected with the reason", async () => {
+    const f = fakePort();
+    const c = new HostClient(f.port);
+    const pending = c.start("c1"), waiting = c.waitDone("c1");
+    c.close("the settings changed");
+    assert.equal(f.closes, 1, "the port is closed from this side, so the host's process ends");
+    for (const p of [pending, waiting, c.hello()]) await assert.rejects(p, (e) => e.code === "Disconnected" && /the settings changed/.test(e.message));
+    c.close("again");
+    f.close("Chrome reported it gone");
+    assert.equal(f.closes, 1, "once only");
+});
+
+test("a port whose other end went is not closed again from this side", async () => {
+    const f = fakePort();
+    const c = new HostClient(f.port);
+    f.close("host exited");
+    c.close("idle");
+    assert.equal(f.closes, 0);
+    const g = fakePort();
+    g.port.close = () => { throw new Error("Attempting to use a disconnected port object"); };
+    const d = new HostClient(g.port);
+    d.close("probe");
+    assert.equal(d.isClosed, true, "a port that throws on close still leaves the client closed");
 });
 
 test("a read asks for at most one chunk, from a non-negative whole offset; bytes come back from base64", () => {
