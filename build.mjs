@@ -141,10 +141,10 @@ DEFINES.__ML_LINKS_SENTENCE__ ??= JSON.stringify("on");
 if (![JSON.stringify("on"), JSON.stringify("off")].includes(DEFINES.__ML_LINKS_SENTENCE__))
     throw new Error(`__ML_LINKS_SENTENCE__ must be "on" or "off", got ${DEFINES.__ML_LINKS_SENTENCE__}`);
 // The bench-only Secrets section of agent_api_docs and its count-line pointer (src/tools/secrets-docs-arm.ts): "none"
-// (what ships) unless a bench variant of the three-arm secrets sweep says `--define __SECRETS_DOCS__='"search"'` or `'"pointer"'`.
+// (what ships) unless a bench variant of the secrets sweeps says `--define __SECRETS_DOCS__='"search"'`, `'"pointer"'`, `'"system"'` or `'"atmark"'`.
 DEFINES.__SECRETS_DOCS__ ??= JSON.stringify("none");
-if (![JSON.stringify("none"), JSON.stringify("search"), JSON.stringify("pointer")].includes(DEFINES.__SECRETS_DOCS__))
-    throw new Error(`__SECRETS_DOCS__ must be "none", "search" or "pointer", got ${DEFINES.__SECRETS_DOCS__}`);
+if (!["none", "search", "pointer", "system", "atmark"].map((a) => JSON.stringify(a)).includes(DEFINES.__SECRETS_DOCS__))
+    throw new Error(`__SECRETS_DOCS__ must be "none", "search", "pointer", "system" or "atmark", got ${DEFINES.__SECRETS_DOCS__}`);
 
 // The crash measurement's arm B (src/sw/page-reachable.ts `CRASH_HINT`): "off" (what ships) unless a bench variant of
 // specs/crash-arms.bench.ts says `--define __CRASH_ERROR_HINT__='"on"'`.

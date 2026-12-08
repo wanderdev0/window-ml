@@ -15,7 +15,7 @@ import { hiddenFor, onWindowDrained } from "../sidebar/transcript/transcript-win
 import { Composer } from "../sidebar/transcript/composer";
 import { RUN_LOG_ABOUT } from "../log/run-log";
 import { useDismissAt } from "../sidebar/use-dismiss";
-import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
+import { IconBack, IconBench, IconBrain, IconCopy, IconCamera, IconClose, IconExport, IconFile, IconLog, IconMore, IconRows, IconSave, IconVram } from "../sidebar/icons";
 import { ContextMenu, CursorTipLayer } from "../sidebar/ui-kit";
 import { Hash } from "../sidebar/copy-hash";
 import { benchOpen, openBench, rev, sessionMap, view } from "../sidebar/store";
@@ -42,12 +42,13 @@ import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
 import { SearchPage } from "./search-page";
 import { SettingsPage, settingsAnchor, settingsPlace, settingsTab } from "./settings-page";
-import { formatRoute, parseRoute } from "./route";
+import { addressWrite, parseRoute } from "./route";
 import { DockFrame, type DockPanel } from "./dock";
+import { categoryOf } from "./dock-layout";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
 import { PageChip, PagePick } from "./page-chip";
-import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen } from "./files-panel";
+import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { useNarrow } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
@@ -112,21 +113,13 @@ function useHashRoute(): void {
     const first = useRef(true);
     useEffect(() => {
         if (first.current) { first.current = false; return; }
-        // THE ADDRESS MOVED ON since this state was read from it: back, then a link, faster than a render. Writing now
-        // would put the older state's address over the newer one (a quick back then `#/search` landed on the list),
-        // and the `hashchange` already queued would then read the overwritten address. The reader applies the new one.
-        if (location.hash !== seenHash) return;
-        const want = formatRoute({ session: key ?? undefined, summary, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
-        if (location.hash === want || (!want && !location.hash)) return;
-        const here = parseRoute(location.hash);
-        // A step you go back from is pushed; rewriting the SAME place (an old `#s=` link, another settings tab) is not.
-        // Closing the summary page or switching its tab REPLACES: only opening it is a step Back undoes, so Back after
-        // a close does not open it again.
-        const sameSummary = !!here.summary && here.session === key && !here.main && !main;
-        const same = formatRoute(here) === want || ((here.main === "settings" || !!here.setting) && main === "settings") || sameSummary;
-        if (!want) { history.replaceState(null, "", location.pathname + location.search); pushedEntry = false; }
-        else if (same) history.replaceState(null, "", want);
-        else { history.pushState(null, "", want); pushedEntry = true; }
+        // What to write is decided by `addressWrite` (route.ts), including leaving an address that moved on since it
+        // was read to the reader (tests/chat-core.test.mjs pins every case).
+        const w = addressWrite(location.hash, seenHash, { session: key ?? undefined, summary, main: main ?? undefined, tab: main === "settings" ? tab : undefined, status: preset });
+        if (!w) return;
+        if (w.how === "clear") { history.replaceState(null, "", location.pathname + location.search); pushedEntry = false; }
+        else if (w.how === "replace") history.replaceState(null, "", w.hash);
+        else { history.pushState(null, "", w.hash); pushedEntry = true; }
         seenHash = location.hash;
     }, [key, main, tab, summary, preset]);
 }
@@ -507,17 +500,14 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
     // ON A WIDE PAGE THE MODEL SITS IN THE COMPOSER, beside send: it is what the NEXT message goes to, so it belongs
     // where that message is written, and a pill in a header read as a stray control. A phone keeps it in its bar
     // (there is no room in a 390px box), and so does a session with no composer, where it is only information.
-    // The files panel: closed until opened, and only for a session whose runtime has said it lists files. The phone's own
-    // app draws none yet (`native`).
-    const filesShown = !native && filesOpen.value && store.filesCount.value.has(sessionKey);
     const modelBelow = !narrow && !native && !!summary?.model && !!rt && canDrive && !canResume;
     // WHAT SHARES THE TOP-RIGHT CORNER, as classes on this element rather than `:has()` rules on it: a `:has` anchored
     // here is re-matched on every insert under it and restyles the whole transcript (docs/dev/chat-page.md, Traps).
     const corner = bare && !native;
-    const cornerFiles = corner && filesButtonShown(store, sessionKey);
+    const cornerFiles = corner && categoryOf("user").calmOpener === true && filesButtonShown(store, sessionKey);
     const waitingBar = !native && waiting && (gateAway || !calm.value);
     return (
-        <main class={`chat-main${filesShown ? " files-open" : ""}${corner ? " has-corner" : ""}${cornerFiles ? " has-corner-files" : ""}${waitingBar ? " has-waiting" : ""}`} data-rev={r} data-session={sessionKey}>
+        <main class={`chat-main${corner ? " has-corner" : ""}${cornerFiles ? " has-corner-files" : ""}${waitingBar ? " has-waiting" : ""}`} data-rev={r} data-session={sessionKey}>
             {/* WIDE CALM HAS NO HEADER BAND to hang this off, and that is deliberate — but the session's own options
                 still need a door, or the calm view (the default) is the one with no way to export what is in it. A
                 single ⋮ in the corner is the least the page can put back and still answer "and this session?". */}
@@ -594,7 +584,6 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
                 the page chip unmounted the composer, and the bar under the backdrop vanished. */}
             {!native && !(!noTab && canResume) && attaching && (detached || !!rt?.capabilities.detachTab) && id && rt ? <ResumeSession store={store} rt={rt} session={{ runtime: id.runtime, hash: id.hash }} extras={extras} attach fromTab={summary?.page?.tabId != null && !!rt.capabilities.detachTab}
                 onResumed={() => setAttaching(false)} onCancel={() => setAttaching(false)} /> : null}
-            {filesShown ? <FilesPanel store={store} sessionKey={sessionKey} narrow={narrow} /> : null}
         </main>
     );
 }
@@ -800,6 +789,11 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
         tip: <>What {logRt!.name}'s machinery did under the run you are reading<span class="tt-note">{RUN_LOG_ABOUT}</span></> });
     if (runState) panels.push({ id: "state", title: "Run state", icon: <IconRows />, body: runState, close: () => setStateOpen(false),
         tip: <>What the run you are reading holds right now on {stateRt!.name}<span class="tt-note">Its pointers, approvals, grants and context, as the worker has them. Hover a name for what it is, who sees it and what loses it.</span></> });
+    // The files panel: closed until opened, and only for the open session when its runtime has said it lists files. It is a dock
+    // panel like the rest, on the right edge until it is moved. The phone's own app draws none yet (it embeds `SessionPane`).
+    const filesKey = key && !mainView.value && !starting && filesOpen.value && store.filesCount.value.has(key) ? key : null;
+    if (filesKey) panels.push({ id: "files", title: "Files", icon: <IconFile />, body: <FilesPanel key={filesKey} store={store} sessionKey={filesKey} />, close: () => setFilesOpen(false), kind: "user",
+        tip: "The files this session holds: attached, made by the agent, and mounted" });
     // The runtime whose settings this device may edit: one that reports `localSettings` and this device can draw.
     // Not gated on `online`: these read and write this browser's own storage, which needs no worker, and the browser
     // stops an idle worker every half minute, which took the Extension tab away with it.

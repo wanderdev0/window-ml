@@ -2443,6 +2443,32 @@ test("chat_metadata: reports a PER-MODEL breakdown of delegated vision sub-calls
     assert.ok(joined.indexOf("qwen3-vl:30b") < joined.indexOf("gemma4:31b"), "ordered by spend, descending");
 });
 
+test("chat_metadata (worker host): the run model's context window and VRAM come from Ollama's /api/ps entry", async () => {
+    // The worker maps the raw /api/ps entry (context_length, size_vram) to chat-meta's names (residentFromPs); a mapping
+    // that drops or renames either leaves the model told "no context window" for a model that is resident.
+    let metaMessages = null;
+    let chats = 0;
+    const bg = loadBackground({
+        config: baseConfig(),
+        onFetch: (call) => {
+            if (call.url.includes("/api/ps")) return jsonResponse({ models: [{ name: "qwen3:8b", model: "qwen3:8b", context_length: 40960, size_vram: 6_000_000_000 }] });
+            if (call.url.includes("/api/show")) return jsonResponse({ capabilities: ["completion", "tools"] });
+            chats++;
+            if (chats === 1) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "chat_metadata", arguments: "{}" } }] }, finish_reason: "tool_calls" }] });
+            metaMessages = call.body.messages;
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+    });
+    await bg.send({ type: "START_RUN", payload: {
+        runId: "metaps", task: "report", systemPrompt: "sys",
+        tools: [{ name: "chat_metadata", description: "run metadata", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: ["meta"] }],
+        model: "qwen3:8b", think: null, maxSteps: 4, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 12 } });
+    const joined = (metaMessages || []).map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+    assert.match(joined, /context window: 40960 tokens/, `the resident context length did not reach the model: ${joined}`);
+    assert.match(joined, /VRAM resident: /, `the resident VRAM did not reach the model: ${joined}`);
+});
+
 test("answer element visuals ride the run result + agent-result (HUD completion media)", async () => {
     // A background-hosted run's `answer` returns serialized element crops on its envelope → the background
     // accumulates them → they ride BOTH the run's result (res.answerMedia, for a createAgent handle) and the
@@ -2767,6 +2793,50 @@ test("RESUME_RUN continues a stored background run with its accumulated history 
     // An unknown / evicted run → actionable error, no run started.
     const ghost = await bg.send({ type: "RESUME_RUN", payload: { runId: "nope", task: "x" } }, { tab: { id: 9 } });
     assert.match(ghost.error, /No resumable run/);
+});
+
+test("a first turn whose loop threw with one of a step's two calls unanswered keeps nothing to resume: Retry is refused, and the call that ran ran once", async () => {
+    // A tool's own throw is its result, so the only way a step's calls stay unanswered is the loop itself throwing
+    // between them. Here the START of the second call cannot be sent (a synchronous throw from tabs.sendMessage, after
+    // the first call's result is in): the history the turn reached ends on that result with the second call open, which
+    // no model call may be sent from, so the catch keeps no `bgRuns` entry for it.
+    const SITE = ["pick_a", "pick_b"].map((name) => ({ name, description: "", parameters: { type: "object", properties: {} }, requiresApproval: false, capabilities: [] }));
+    const ran = [];
+    const requests = [];
+    let call = 0;
+    const bg = loadBackground({
+        config: baseConfig(),
+        onFetch: (c) => {
+            requests.push(c.body.messages);
+            return jsonResponse({ choices: [{ message: ++call === 1
+                ? { content: "", tool_calls: SITE.map((t, i) => ({ id: `c${i}`, type: "function", function: { name: t.name, arguments: "{}" } })) }
+                : { content: "resumed" } }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg?.type === "RUN_TOOL_IN_PAGE" && SITE.some((t) => t.name === msg.payload?.name) && !msg.payload.renderOnly && !msg.payload.precheck) { ran.push(msg.payload.name); return { result: `${msg.payload.name} done` }; }
+            return undefined;
+        },
+    });
+    const tabs = bg.context.chrome.tabs;
+    const send = tabs.sendMessage;
+    let thrown = false;
+    tabs.sendMessage = (...args) => {
+        const e = args[1]?.event;
+        if (!thrown && args[1]?.type === "ML_DEBUG_TO_PAGE" && e?.kind === "agent-step" && e.pending && e.tool === "pick_b") { thrown = true; throw new Error("Error in invocation of tabs.sendMessage"); }
+        return send(...args);
+    };
+    const first = await bg.send({ type: "START_RUN", payload: {
+        runId: "rq1", task: "pick both", systemPrompt: "SYS", env: false, tools: SITE, model: "m", think: null,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+    assert.ok(thrown, "the loop threw between the two calls");
+    assert.match(first.error || "", /Error in invocation/);
+    assert.deepEqual(ran, ["pick_a"], "the first call ran; the second never started");
+
+    const retry = await bg.send({ type: "RESUME_RUN", payload: { runId: "rq1", task: "" } }, { tab: { id: 9 } });
+    assert.match(retry.error || "", /No resumable run/, "Retry is refused: there is no history a model call may be sent from");
+    assert.equal(requests.length, 1, "no request went out ending on the reply with pick_b unanswered");
+    assert.deepEqual(ran, ["pick_a"], "pick_a ran once");
 });
 
 test("RESUME_RUN takes a step budget, keeps it for later turns, and bounds what it is given", async () => {

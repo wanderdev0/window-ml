@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import { setPythonDialectForTest } from "../src/agent/python-dialect.ts";
 import assert from "node:assert";
-import { runBackgroundAgent } from "../src/agent/agent-host.ts";
+import { runBackgroundAgent, resumableHistory } from "../src/agent/agent-host.ts";
 import helpers from "./helpers.js";
 const { ownRepo } = helpers;
 
@@ -327,4 +327,39 @@ test("firstUserTurn: no context is the task alone; context with no task is the c
     assert.equal(firstUserTurn("do it", ""), "do it");
     assert.equal(firstUserTurn("", "URL: u"), `${PAGE_CONTEXT_HEAD}\nURL: u`);
     assert.equal(firstUserTurn("do it", "URL: u"), `${PAGE_CONTEXT_HEAD}\nURL: u\n\nTask:\ndo it`);
+});
+
+// --- a turn that fails: the history it reached rides on its error, for Retry ---
+
+test("a model call that fails on the first step rejects with the history so far, ending on the person's message", async () => {
+    const deps = baseDeps({ callModel: async () => { throw new Error("network error"); } });
+    const err = await runBackgroundAgent({ task: "first task", systemPrompt: "SYS", tools: [{ name: "look" }] }, deps).then(() => null, (e) => e);
+    assert.equal(err?.message, "network error", "the loop's own error, unchanged");
+    assert.deepEqual(err.turnHistory.map((m) => m.role), ["system", "user"]);
+    assert.ok(!Object.keys(err).includes("turnHistory"), "not enumerable: nothing that serialises the error carries the history");
+    assert.deepEqual(resumableHistory(err.turnHistory)?.map((m) => m.role), ["system", "user"]);
+});
+
+test("a model call that fails after a tool step rejects with the step's result in the history: a resume runs no tool twice", async () => {
+    let n = 0;
+    const deps = baseDeps({ callModel: async () => { if (n++ === 0) return call("look"); throw new Error("network error"); } });
+    const err = await runBackgroundAgent({ task: "t", systemPrompt: "SYS", tools: [{ name: "look", requiresApproval: false }] }, deps).then(() => null, (e) => e);
+    assert.deepEqual(err.turnHistory.map((m) => m.role), ["system", "user", "assistant", "tool"]);
+    assert.equal(deps.delegated.length, 1);
+    assert.equal(resumableHistory(err.turnHistory)?.length, 4);
+});
+
+test("resumableHistory: only a history whose next move is a model call is resumable", () => {
+    const sys = { role: "system", content: "S" }, user = { role: "user", content: "u" };
+    const asked = (n) => ({ role: "assistant", content: "", tool_calls: Array.from({ length: n }, (_, i) => ({ id: `c${i}`, name: "look", arguments: {} })) });
+    const result = (i) => ({ role: "tool", content: "r", tool_call_id: `c${i}` });
+    assert.equal(resumableHistory(undefined), undefined);
+    assert.equal(resumableHistory([]), undefined);
+    assert.equal(resumableHistory([sys, user])?.length, 2, "ends on the person's message");
+    assert.equal(resumableHistory([sys, user, asked(2), result(0), result(1)])?.length, 5, "every call of the last step answered");
+    assert.equal(resumableHistory([sys, user, asked(2), result(0)]), undefined, "a call with no answer: the server would refuse it");
+    assert.equal(resumableHistory([sys, user, asked(1)]), undefined, "ends on a tool call that never ran");
+    assert.equal(resumableHistory([sys, user, { role: "assistant", content: "done" }]), undefined, "ends on an answer: nothing failed to ask");
+    const h = [sys, user];
+    assert.notEqual(resumableHistory(h), h, "a copy: the loop's array is not shared with the stored run");
 });
