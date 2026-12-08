@@ -336,7 +336,12 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 onCommitted: { addListener: (fn) => committedListeners.push(fn), removeListener: (fn) => { const i = committedListeners.indexOf(fn); if (i >= 0) committedListeners.splice(i, 1); } },
                 onCreatedNavigationTarget: { addListener: (fn) => targetListeners.push(fn) },
                 // Like the browser, a live tab always has a top-frame document: the last one committed, else its first.
-                getFrame: async ({ tabId, frameId }) => (frameId === 0 && docOf(tabId) ? { documentId: docOf(tabId), frameId: 0, ...(urlOf(tabId) ? { url: urlOf(tabId) } : {}) } : null),
+                // Like the browser too, a tab id below 0 (the no-tab sentinel, `NO_TAB`) is refused SYNCHRONOUSLY, by the
+                // argument check, before any promise exists: `Promise.resolve(getFrame(…)).catch()` does not catch it.
+                getFrame: ({ tabId, frameId }) => {
+                    if (!(Number.isInteger(tabId) && tabId >= 0)) throw new Error("Error in invocation of webNavigation.getFrame(object details, optional function callback): Error at parameter 'details': Error at property 'tabId': Value must be at least 0.");
+                    return Promise.resolve(frameId === 0 && docOf(tabId) ? { documentId: docOf(tabId), frameId: 0, ...(urlOf(tabId) ? { url: urlOf(tabId) } : {}) } : null);
+                },
                 // A same-document navigation (pushState, a fragment) keeps the document: fired by bg.sameDocumentNav only.
                 onHistoryStateUpdated: { addListener: (fn) => sameDocListeners.history.push(fn), removeListener: (fn) => { const i = sameDocListeners.history.indexOf(fn); if (i >= 0) sameDocListeners.history.splice(i, 1); } },
                 onReferenceFragmentUpdated: { addListener: (fn) => sameDocListeners.fragment.push(fn), removeListener: (fn) => { const i = sameDocListeners.fragment.indexOf(fn); if (i >= 0) sameDocListeners.fragment.splice(i, 1); } },
