@@ -411,6 +411,12 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
   keeps both spaces on one line; across lines they are dropped, and `{" "}` writes one.
   `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack` and
   `List`; in `Row` it comes with slice 3.
+- A method is refused by its own name exactly when the readonly dialect runs it on a JSON value: its lists for a string,
+  a number and an array (`METHODS_BY_KIND` in `src/readonly-exec/policy.ts`), `toString`, and `toSorted`, which [Sort,
+  filter and slice](#sort-filter-and-slice) admits. The refusal asks of the receiver the kind that has the method, or
+  any kind when a string and an array both do (`slice`, `includes`); the error gives the slice-6 reason, except for
+  the in-place methods (`MUTATING_METHODS`) and the ones that depend on the machine's locale. Any other method is
+  `method:<name>`. Slice 6's evaluator is that dialect in a view realm, so the two lists cannot drift apart.
 - A `.map` whose callee has an optional link anywhere (`data.items?.map(...)`, `data?.items.map(...)`,
   `data.items.map?.(...)`) is refused: under TSX it draws nothing when a key is missing, which is neither ABSENT nor a value. A `.map` body is one element, not a fragment.
 - A bidi control character (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) in LITERAL text, in a string

@@ -8,6 +8,7 @@
 import { parseTemplate, ViewParseStop, type PNode } from "./view-parse";
 import { requiresOf, outlineOf } from "./view-outline";
 import { typeRefusal } from "./view-type";
+import { METHODS_BY_KIND, MUTATING_METHODS } from "../readonly-exec/policy";
 import {
     VIEW_COMPONENTS, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_EXCLUDED_REASON, VIEW_REFUSED_ATTRS,
     VIEW_MAX_CHARS, VIEW_MAX_DEPTH,
@@ -17,6 +18,31 @@ import {
 
 const SHAPE = "write `({ data }) => ( ... )`";
 const SLICE6 = " (slice 6 draws it as COMPUTED)";
+
+/** Each method the readonly dialect runs on a JSON value (policy.ts, METHODS_BY_KIND: a string's, a number's, an array's,
+ *  and `toString`), and what a view's refusal asks of its receiver: the one kind that has it, or any when both do
+ *  (`slice`, `includes`). Slice 6's evaluator is that dialect in a view realm, so each is refused now by its own name.
+ *  `toSorted` is the one more: the spec's sort section admits it where the dialect has only the in-place `sort`. */
+const METHOD_NEEDS: Readonly<Record<string, ChainNeed>> = (() => {
+    const scalar = new Set([...METHODS_BY_KIND.string, ...METHODS_BY_KIND.number, "toString"]);
+    const array = new Set([...METHODS_BY_KIND.array, "toSorted"]);
+    const out: Record<string, ChainNeed> = Object.create(null);
+    for (const m of scalar) out[m] = array.has(m) ? "any" : "scalar";
+    for (const m of array) out[m] ??= "array";
+    return Object.freeze(out);
+})();
+
+/** The refusal text of a dialect method (METHOD_NEEDS): in place, by locale, or the slice-6 reason by its receiver. */
+function methodRefusal(m: string): string {
+    if (m === "sort") return ".sort is not in the view language; it sorts in place";
+    if (m === "reverse") return ".reverse is not in the view language; it reverses in place";
+    if (MUTATING_METHODS.has(m)) return `.${m} is not in the view language; it changes the data in place`;
+    if (/^toLocale/.test(m) || m === "localeCompare") return `.${m} is not in the view language; it depends on the machine's locale`;
+    if (m === "join") return `.join is not in the view language; iterate with <List>${SLICE6}`;
+    return METHOD_NEEDS[m] === "scalar"
+        ? `.${m} is not in the view language; slots draw the value as stored${SLICE6}`
+        : `.${m} is not in the view language; a slot draws a value of the output${SLICE6}`;
+}
 /** Bidi controls: in LITERAL text they would reorder what is drawn around them (the spec's class d). */
 const BIDI = /[؜‎‏‪-‮⁦-⁩]/;
 const IDENT_KEY = /^[A-Za-z_$][\w$]*$/;
@@ -492,27 +518,9 @@ class Checker {
                 this.err(callee.prop, "randomness is not in the view language; a view draws the same on every machine and every redraw", "random");
                 args(); return;
             }
-            const scalar: Record<string, string> = {
-                toFixed: `.toFixed is not in the view language; slots draw the value as stored${SLICE6}`,
-                toPrecision: `.toPrecision is not in the view language; slots draw the value as stored${SLICE6}`,
-                toLocaleString: ".toLocaleString is not in the view language; it depends on the machine's locale",
-                toLocaleDateString: ".toLocaleDateString is not in the view language; it depends on the machine's locale",
-                toString: `.toString is not in the view language; slots draw the value as stored${SLICE6}`,
-                toUpperCase: `.toUpperCase is not in the view language; slots draw the value as stored${SLICE6}`,
-                toLowerCase: `.toLowerCase is not in the view language; slots draw the value as stored${SLICE6}`,
-                trim: `.trim is not in the view language; slots draw the value as stored${SLICE6}`,
-            };
-            const array: Record<string, string> = {
-                join: `.join is not in the view language; iterate with <List>${SLICE6}`,
-                sort: ".sort is not in the view language; it sorts in place",
-                reverse: ".reverse is not in the view language; it reverses in place",
-            };
-            for (const x of ["filter", "slice", "reduce", "find", "some", "every", "includes", "indexOf", "at", "concat", "flat", "flatMap", "toSorted"])
-                array[x] = `.${x} is not in the view language; a slot draws a value of the output${SLICE6}`;
-            if (Object.hasOwn(scalar, m)) { this.err(callee.prop, scalar[m], m); recv("scalar"); args(); return; }
-            if (Object.hasOwn(array, m)) { this.err(callee.prop, array[m], m); recv("array"); args(); return; }
+            if (Object.hasOwn(METHOD_NEEDS, m) && m !== "map") { this.err(callee.prop, methodRefusal(m), m); recv(METHOD_NEEDS[m]); args(); return; }
             if (m === "map") { this.err(callee.prop, "a .map stands as a child of a <Stack> or <List>", "map-placement"); recv("array"); args(); return; }
-            this.err(callee.prop, `the method .${m} is not in the view language; slots draw the value as stored`, `method:${m}`);
+            this.err(callee.prop, /^toLocale/.test(m) ? methodRefusal(m) : `the method .${m} is not in the view language; slots draw the value as stored`, `method:${m}`);
             recv("any"); args();
             return;
         }

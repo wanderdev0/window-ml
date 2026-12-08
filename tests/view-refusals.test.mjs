@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 const { checkTemplate } = await import("../src/view/view-compile.ts");
 const { VIEW_PARSED_BINARY_OPS, VIEW_PARSED_ASSIGN_OPS, VIEW_STATEMENT_WORDS } = await import("../src/view/view-parse.ts");
 const { VIEW_COMPONENTS, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_REFUSED_ATTRS } = await import("../src/view/view-node.ts");
+const { METHODS_BY_KIND } = await import("../src/readonly-exec/policy.ts");
 
 /** The template must be refused, with an error whose construct key matches `key` (a string or a RegExp). */
 function refused(src, key, why = src) {
@@ -206,18 +207,30 @@ test("every assignment operator in a slot is refused: a view changes nothing", (
 
 // --- the method lists the error advice names ---
 
-test("each method a model reaches for is refused by name, its receiver still read for level 2", () => {
-    const scalar = ["toFixed", "toPrecision", "toLocaleString", "toLocaleDateString", "toString", "toUpperCase", "toLowerCase", "trim"];
-    const array = ["join", "sort", "reverse", "filter", "slice", "reduce", "find", "some", "every", "includes", "indexOf", "at", "concat", "flat", "flatMap", "toSorted"];
-    for (const m of scalar) {
+test("each method the readonly dialect runs on a JSON value is refused by its own name, its receiver read for level 2", async () => {
+    const { MUTATING_METHODS } = await import("../src/readonly-exec/policy.ts");
+    // read from the dialect's own lists, so a method the dialect gains is refused here by name until slice 6
+    const str = new Set([...METHODS_BY_KIND.string, ...METHODS_BY_KIND.number, "toString"]);
+    const arr = new Set([...METHODS_BY_KIND.array, "toSorted"]);
+    let slice6 = 0;
+    for (const m of new Set([...str, ...arr])) {
+        if (m === "map") continue; // a .map is placement, below
         const r = refused(slot(`{data.x.${m}()}`), m);
-        assert.ok(r.chains.some(c => c.chain.text === "data.x" && c.need === "scalar"), `${m}: the receiver needs a scalar`);
+        const need = str.has(m) && arr.has(m) ? "any" : str.has(m) ? "scalar" : "array";
+        assert.ok(r.chains.some(c => c.chain.text === "data.x" && c.need === need), `${m}: the receiver needs ${need}`);
+        const text = r.errors.find(e => e.construct === m).text;
+        if (MUTATING_METHODS.has(m)) assert.match(text, /in place$/, m);
+        else if (/^toLocale|^localeCompare$/.test(m)) assert.match(text, /the machine's locale$/, m);
+        else { assert.match(text, / \(slice 6 draws it as COMPUTED\)$/, m); slice6++; }
     }
-    for (const m of array) {
-        const r = refused(slot(`{data.x.${m}()}`), m);
-        assert.ok(r.chains.some(c => c.chain.text === "data.x" && c.need === "array"), `${m}: the receiver needs an array`);
-    }
+    assert.ok(slice6 > 40, `most dialect methods get the slice-6 reason (${slice6})`);
+    // the names both a string and an array have read the receiver as either
+    for (const m of ["slice", "includes", "indexOf", "at", "concat"]) assert.ok(str.has(m) && arr.has(m), m);
+    refused(slot("{data.x.map(i => i)}"), "map-placement");
     refused(slot("{data.items.length.toFixed(0)}"), "toFixed");
+    assert.match(refused(slot("{data.t.toLocaleDateString()}"), "method:toLocaleDateString").errors[0].text, /the machine's locale$/);
+    // a method no JSON kind has in the dialect is named generically, its receiver read with need any
+    for (const m of ["frob", "getTime", "has", "querySelector"]) assert.ok(refused(slot(`{data.x.${m}()}`), `method:${m}`).chains.some(c => c.chain.text === "data.x" && c.need === "any"), m);
 });
 
 test("the clock and randomness: a view draws the same on every machine and every redraw", () => {
@@ -846,9 +859,9 @@ const CARRIERS = {
     "slot-in-block": `({ data }) => <Stack>{data.a}<Text>${W}</Text></Stack>`,
 };
 // every method the error advice names carries its arguments the same way
-for (const m of ["toFixed", "toPrecision", "toLocaleString", "toLocaleDateString", "toString", "toUpperCase", "toLowerCase", "trim",
-    "join", "sort", "reverse", "filter", "slice", "reduce", "find", "some", "every", "includes", "indexOf", "at", "concat", "flat", "flatMap", "toSorted"])
-    CARRIERS[m] = T(`{data.a.${m}(${W})}`);
+// (each method the readonly dialect runs on a JSON value, read from its own lists, as the refusal is)
+for (const m of new Set([...METHODS_BY_KIND.string, ...METHODS_BY_KIND.number, ...METHODS_BY_KIND.array, "toString", "toSorted"]))
+    if (m !== "map") CARRIERS[m] = T(`{data.a.${m}(${W})}`);
 /** The families that cannot hold a node, each with why. */
 const LEAVES = {
     "syntax": "nothing past the stop is read", "statement": "nothing after the word is read",
