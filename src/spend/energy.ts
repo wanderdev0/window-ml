@@ -25,7 +25,7 @@
 import type { ElectricityPrice } from "../contract/contract-chat";
 import type { ComputeInfo, ProcessModelResponse, Wire } from "../resource/events-wire";
 import { normModel } from "../resource/resource-model";
-import { isOffPeak } from "./electricity-price";
+import { J_PER_KWH, rateAt } from "./electricity-price";
 
 /** A power source's energy counter at one reading: its scope, the counter (mJ), where it wraps, and its watts when the
  *  source reports them too. */
@@ -77,8 +77,6 @@ const MAX_W = 10_000;
 const COARSE_W = 1;
 
 const SCOPES: readonly string[] = ["wall", "system", "gpu", "cpu"];
-
-const J_PER_KWH = 3.6e6;
 
 /**
  * One power reading from a sample frame's `info.compute`, at `t` (ms): each GPU's board power in watts by its `gpu_id`
@@ -212,13 +210,6 @@ const presence = (ch: Channel, model: string | null, place: Placement | null): n
 export function genSpan({ at, session = null, model = null, promptMs, evalMs }: GenEnd): Span | null {
     const ms = (Number(promptMs) || 0) + (Number(evalMs) || 0);
     return ms > 0 ? { from: at - ms, to: at, session, model } : null;
-}
-
-/** The electricity rate (per kWh) at moment `t` (ms) under a call's recorded price: the tariff's half for that moment. */
-export function rateAt(price: ElectricityPrice | null | undefined, t: number): number | null {
-    const tariff = price?.tariff;
-    if (tariff) return isOffPeak(new Date(t), tariff.offPeakHours, tariff.offPeakWeekends, tariff.tz) ? tariff.offPeakPerKwh : tariff.normalPerKwh;
-    return price?.perKwh ?? null;
 }
 
 const median = (xs: number[]): number | null => {

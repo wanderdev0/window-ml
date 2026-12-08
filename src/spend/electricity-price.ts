@@ -4,6 +4,14 @@
 // (docs/spec/DYNAMIC_ELECTRICITY.md). Pure: it imports no chrome, no worker and no storage.
 
 /** The largest spot body read, in bytes: a larger one prices nothing and is not stored (DYNAMIC_ELECTRICITY.md, 10). */
+// electricity-price.ts — the one place energy becomes money: the rate in effect at an instant (flat, two-rate, or an
+// hourly dynamic price), the parser of the day-ahead spot body the dynamic price is read from, and P(h). Every caller
+// that turns joules or watt-hours into a cost imports from here; no other file holds the formula
+// (docs/spec/DYNAMIC_ELECTRICITY.md). Pure: it imports no chrome, no worker and no storage.
+
+import type { ElectricityPrice } from "../contract";
+
+/** The largest spot body read, in bytes: a larger one prices nothing and is not stored (DYNAMIC_ELECTRICITY.md, 10). */
 export const MAX_SPOT_BODY_BYTES = 256 * 1024;
 
 /** The most points one spot body may hold (a few days of quarters): a longer array prices nothing. */
@@ -155,4 +163,13 @@ function clockIn(at: Date, tz?: string): { day: number; h: number } {
         } catch { /* an unknown zone: the device's clock */ }
     }
     return { day: at.getDay(), h: at.getHours() };
+}
+
+export const J_PER_KWH = 3.6e6;
+
+/** The electricity rate (per kWh) at moment `t` (ms) under a call's recorded price: the tariff's half for that moment. */
+export function rateAt(price: ElectricityPrice | null | undefined, t: number): number | null {
+    const tariff = price?.tariff;
+    if (tariff) return isOffPeak(new Date(t), tariff.offPeakHours, tariff.offPeakWeekends, tariff.tz) ? tariff.offPeakPerKwh : tariff.normalPerKwh;
+    return price?.perKwh ?? null;
 }

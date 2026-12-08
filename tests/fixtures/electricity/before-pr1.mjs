@@ -7,7 +7,8 @@
 import path from "node:path";
 import os from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
-import { priceShare, rateAt } from "../../../src/spend/energy.ts";
+import { priceShare } from "../../../src/spend/energy.ts";
+import { rateAt } from "../../../src/spend/electricity-price.js";
 import { electricityForCall } from "../../../src/sw/sw-prices.ts";
 import { runEnergy } from "../../e2e/bench/electricity.mjs";
 import { energyForecast, priceFromSettings } from "../../e2e/bench/spend-predict.mjs";
