@@ -301,6 +301,8 @@ test("source pin: put's body holds no await, runs no Python, and calls only the 
     assert.ok(at > 0, "put is where this pin reads it");
     const body = src.slice(at, src.indexOf("\n        },", at));
     assert.doesNotMatch(body, /\bawait\b|\basync\b|runPython|\bpy\.|\.then\(/);
+    // The window closes before put returns: a put that awaited inside it would hand back a promise here.
+    assert.equal(shared.put([]), undefined);
     const calls = [...body.matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["put", "for", "if"].includes(c));
     assert.deepEqual([...new Set(calls)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice", "mark", "readOnlyState"]);
     // `mark` walks the FS's nodes only.
