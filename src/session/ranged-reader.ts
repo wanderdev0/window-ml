@@ -321,16 +321,19 @@ export class RangedReader {
     /**
      * The space `s`'s files have now (FILE_ATTACHMENTS.md, "Space and mounts"): the quota, what is stored with every open
      * file's pending part counted (as {@link fits} counts it, so two writes in flight are never told the same room), and
-     * the browser's estimate. The stored figure is read fresh, and kept for the quota's next check.
+     * the browser's estimate. The stored figure is read fresh, and kept for the quota's next check. A reader with no
+     * quota (built without one: only in tests) answers ENOSYS, never a made-up figure.
      * @param s the session
+     * @param given the path asked about, for the error
      */
-    async space(s: string): Promise<FsSpace> {
+    async space(s: string, given: string): Promise<FsSpace> {
         const q = await (this.deps.quotaBytes ?? (async () => Infinity))(s);
+        if (!Number.isFinite(q)) throw fsError("ENOSYS", "statfs", given, `ENOSYS: the space for '${absolute(given)}' cannot be read here: no quota applies to this session's files.`);
         let used = this.deps.agent ? await this.deps.agent.usage(s) : 0;
         if (this.deps.agent) this.stored.set(s, used);
         for (const o of this.writers.get(s) ?? []) used += o.data.size - o.was;
         const free = this.deps.storageFree ? await this.deps.storageFree().catch(() => null) : null;
-        return { quota: Number.isFinite(q) ? q : null, used: Math.max(0, used), browserFree: typeof free === "number" && Number.isFinite(free) ? Math.max(0, free) : null };
+        return { quota: q, used: Math.max(0, used), browserFree: typeof free === "number" && Number.isFinite(free) ? Math.max(0, free) : null };
     }
 
     /**
@@ -643,7 +646,7 @@ export class RangedReader {
                 const p = canonical(path, "statfs");
                 const { node: n } = await lookup(s, p, "statfs");
                 if (!n) throw fsError("ENOENT", "statfs", p);
-                return await reader.space(s);
+                return await reader.space(s, p);
             }),
             begin: () => call("begin", (s) => { const t = reader.nextId++; txns.set(t, s); return t; }),
             openWrite: (path, flags: WriteFlags, txn) => call("open", async (s) => {

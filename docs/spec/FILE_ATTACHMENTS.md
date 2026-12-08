@@ -1071,9 +1071,11 @@ ask-only: nothing is added to the system prompt.
 - **What a write may still take** is the quota less this session's stored files and every file of this session open
   for writing on any channel (so two writes in flight are never told the same room), capped by the browser's own
   estimate of the storage it has left (`navigator.storage.estimate`). That estimate is the browser's and is rounded, so
-  `bfree` can be the browser's figure rather than the quota's: statfs is advisory, as it is on any disk. With no quota
-  the total is what is used plus the estimate; with neither, every figure is 0. `used` is this session's alone: no
-  other session's files are counted or named.
+  `bfree` can be the browser's figure rather than the quota's: statfs is advisory, as it is on any disk. Where the
+  browser gives no estimate, it is the quota left, which is exact about the quota. A session always has a quota (a
+  setting that is not a positive whole number reads as the default, and a quota that cannot be read refuses with
+  `EIO`), so there is no figure without one; a reader built without a quota (only in tests) answers `ENOSYS`, never a
+  made-up zero. `used` is this session's alone: no other session's files are counted or named.
 - **Python** reads the same figures with `os.statvfs` and `shutil.disk_usage` on `/files` (the mount's `statfs`,
   `src/python/files-mount.ts`). Without it, Emscripten made up 1,000,000 blocks of 4096 bytes, half free. Python's
   `/tmp` and `/home` are MEMORY_LIMITS.md's, section 3a.
@@ -1100,7 +1102,8 @@ ask-only: nothing is added to the system prompt.
   | `/tmp` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
   | `/home` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
 
-  Only exact figures enter it: the browser's estimate never does (`ml.fs.statfs` reads that, live). A null in `exec` or
+  Only exact figures enter it: `size` and `used` are null only where the setting or the store could not be read, and
+  the browser's estimate never enters it (`ml.fs.statfs` reads that, live). A null in `exec` or
   `python` means that tool does not see the folder. Python has no `ml.current`; it reads `os.statvfs`. The member is
   kept out of the system prompt's one-line signature of `ml.current` (`ASK_ONLY_CURRENT`, `scripts/gen-api-docs.mjs`)
   and documented in `agent_api_docs`.

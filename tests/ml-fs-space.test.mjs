@@ -73,11 +73,20 @@ test("statfs caps the quota left with the browser's estimate of its free storage
     assert.equal((await roomy.fs.statfs("/files")).bavail, 10 * MiB);
 });
 
-test("with no quota, statfs answers the browser's estimate; with neither, every figure is 0, never a made-up one", T, async () => {
-    const est = fsOver({ agent: true, quotaBytes: async () => Infinity, storageFree: 5 * MiB, sessions: attached });
-    await est.put("s1", "agent/x", new Uint8Array(100));
-    assert.deepEqual({ ...(await est.fs.statfs("/files")) }, { type: 0, bsize: 1, frsize: 1, blocks: 5 * MiB + 100, bfree: 5 * MiB, bavail: 5 * MiB, files: 0, ffree: 0 });
-    assert.deepEqual(statFsOf({ quota: null, used: 100, browserFree: null }), { type: 0, bsize: 1, blocks: 0, bfree: 0, bavail: 0, files: 0, ffree: 0 });
+test("a reader with no quota answers ENOSYS, never a made-up figure; with a quota and no estimate, the quota left, exactly", T, async () => {
+    // No quota is a reader built without one (tests): the offscreen document always reads one, the setting's default at worst.
+    for (const storageFree of [5 * MiB, null]) {
+        const none = fsOver({ agent: true, quotaBytes: async () => Infinity, storageFree, sessions: attached });
+        assert.deepEqual(await fails(none.fs.statfs("/files/agent")), { code: "ENOSYS", syscall: "statfs", path: "/files/agent" }, String(storageFree));
+        const ch = none.reader.openChannel("files");
+        ch.setSession("s1");
+        const e = await ch.statfs("agent").then(() => null, (x) => x);
+        assert.equal(e?.message, "ENOSYS: the space for '/files/agent' cannot be read here: no quota applies to this session's files.");
+        ch.dispose();
+    }
+    const quotaOnly = fsOver({ agent: true, quotaBytes: 3 * MiB, storageFree: null, sessions: attached });
+    await quotaOnly.put("s1", "agent/x", new Uint8Array(100));
+    assert.equal((await quotaOnly.fs.statfs("/files")).bavail, 3 * MiB - 100, "the estimate absent: the quota left");
     assert.deepEqual(statFsOf({ quota: 100, used: 300, browserFree: null }).bavail, 0, "over the quota (a lowered setting): no room, never negative");
 });
 
@@ -177,12 +186,14 @@ test("ml.current.mounts' rows, cell by cell, as a model reads them", async () =>
     for (const row of mountRows({ quota: 1, used: 1 })) for (const c of row) if (typeof c === "string") assert.doesNotMatch(c, / {2}/);
 });
 
-test("with no quota, mounts shows size null while statfs answers the browser's estimate; the estimate never enters mounts", async () => {
+test("mounts carries the quota and the use, null only where one could not be read; the browser's estimate never enters it", async () => {
     const { mountRows } = await import("../src/sw/sw-current-mounts.ts");
-    const agent = mountRows({ quota: null, used: 100 })[1];
-    assert.deepEqual(agent.slice(5), [null, 100]);
-    const { fs } = fsOver({ agent: true, quotaBytes: async () => Infinity, storageFree: 7 * MiB, sessions: attached });
-    assert.equal((await fs.statfs("/files")).bavail, 7 * MiB);
+    assert.deepEqual(mountRows({ quota: null, used: 100 })[1].slice(5), [null, 100], "the setting unreadable");
+    assert.deepEqual(mountRows({ quota: 4 * MiB, used: null })[1].slice(5), [4 * MiB, null], "the store unreadable");
+    // statfs, with an estimate below the quota left, answers the estimate; mounts' size stays the quota.
+    const { fs } = fsOver({ agent: true, quotaBytes: 4 * MiB, storageFree: MiB, sessions: attached });
+    assert.equal((await fs.statfs("/files")).bavail, MiB);
+    assert.deepEqual(mountRows({ quota: 4 * MiB, used: 0 })[1].slice(5), [4 * MiB, 0]);
 });
 
 test("withMounts reads only for a script that names it, and adds a table of this session's figures", async () => {

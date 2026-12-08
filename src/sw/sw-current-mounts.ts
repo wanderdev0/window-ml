@@ -30,9 +30,9 @@ const SANDBOX = "this run; gone if the sandbox dies";
 
 /**
  * The rows, for a session's figures. `size` is the quota and `used` this session's run-made files, both in bytes, on
- * `/files/agent` alone; every other cell that has no exact figure is null. `/tmp` and `/home` are the Python sandbox's
+ * `/files/agent` alone, each null only when it could not be read; every other cell that has no exact figure is null. `/tmp` and `/home` are the Python sandbox's
  * memory, with no fixed size (MEMORY_LIMITS.md, 3a).
- * @param f the quota, or null where none applies, and this session's use, or null where it could not be read
+ * @param f the quota and this session's use, each null where it could not be read
  */
 export function mountRows(f: { quota: number | null; used: number | null }): (string | number | null)[][] {
     return [

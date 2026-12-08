@@ -32,7 +32,8 @@ before(async () => {
         await nodeFsp.mkdir(path.join(tmp, "attached", f.handle), { recursive: true });
         await nodeFsp.writeFile(path.join(tmp, "attached", f.handle, f.name), f.bytes);
     }
-    mine = fsOver({ forms: [], sessions: { s1: CORPUS } }).fs;
+    // A quota, as every session has one (statfs answers ENOSYS without): the default's 1024 MiB.
+    mine = fsOver({ forms: [], sessions: { s1: CORPUS }, quotaBytes: 1024 * 1024 * 1024 }).fs;
 });
 after(async () => { if (tmp) await nodeFsp.rm(tmp, { recursive: true, force: true }); });
 

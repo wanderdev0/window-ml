@@ -11,7 +11,7 @@ export interface FsError {
 }
 
 /** The error codes the reader answers with; each maps one to one onto an errno in the Python mount. */
-export type FsErrorCode = "ENOENT" | "ENOTDIR" | "EISDIR" | "EBADF" | "EACCES" | "EROFS" | "EEXIST" | "ENOSPC" | "ENOTEMPTY" | "EINVAL" | "EIO" | "EAGAIN";
+export type FsErrorCode = "ENOENT" | "ENOTDIR" | "EISDIR" | "EBADF" | "EACCES" | "EROFS" | "EEXIST" | "ENOSPC" | "ENOTEMPTY" | "EINVAL" | "EIO" | "EAGAIN" | "ENOSYS";
 
 /** What `stat` answers for one path. `hidden` files are listed but their bytes are never read (EACCES). */
 export interface FileStat {
@@ -44,11 +44,12 @@ export interface DirEntryDetail {
 /**
  * What `statfs` answers for a path under `/files` (FILE_ATTACHMENTS.md, "Space and mounts"): this session's quota for
  * the files its runs make, what they take now with every open file's pending part counted, and the browser's estimate
- * of the storage it has left. Each figure is in bytes and null where there is none.
+ * of the storage it has left, in bytes. A reader with no quota answers ENOSYS instead (only a reader built without one,
+ * in tests: the offscreen document always has one).
  */
 export interface FsSpace {
-    /** The `filesQuotaMB` setting, in bytes; null where no quota applies. */
-    quota: number | null;
+    /** The `filesQuotaMB` setting, in bytes. */
+    quota: number;
     /** This session's stored files under `agent/`, plus what every file open for writing adds now. */
     used: number;
     /** The browser's own estimate of the storage it has left (`navigator.storage.estimate`), rounded by the browser; null
@@ -60,18 +61,16 @@ export interface FsSpace {
 export interface StatFsFigures { type: number; bsize: number; blocks: number; bfree: number; bavail: number; files: number; ffree: number }
 
 /**
- * {@link FsSpace} as a file system's figures, in blocks of one byte so every figure is a byte count. What a write may
- * still take is the quota left or the browser's estimate, the smaller; the total is the quota, or with none what is used
- * plus what is left. No inode limit, so `files` and `ffree` are 0, as Linux reports a file system without one. With
- * neither a quota nor an estimate every figure is 0: no figure, never a made-up one.
+ * {@link FsSpace} as a file system's figures, in blocks of one byte so every figure is a byte count. The total is the
+ * quota; what a write may still take is the quota left, or the browser's estimate where that is smaller. With no
+ * estimate it is the quota left, which is exact about the quota. No inode limit, so `files` and `ffree` are 0, as Linux
+ * reports a file system without one.
  * @param s the reader's answer
  */
 export function statFsOf(s: FsSpace): StatFsFigures {
-    const left = s.quota === null ? null : Math.max(0, s.quota - s.used);
-    const room = left === null ? s.browserFree : s.browserFree === null ? left : Math.min(left, s.browserFree);
-    const free = room === null ? 0 : Math.max(0, Math.floor(room));
-    const blocks = s.quota ?? (room === null ? 0 : s.used + free);
-    return { type: 0, bsize: 1, blocks, bfree: free, bavail: free, files: 0, ffree: 0 };
+    const left = Math.max(0, s.quota - s.used);
+    const free = Math.floor(s.browserFree === null ? left : Math.min(left, s.browserFree));
+    return { type: 0, bsize: 1, blocks: s.quota, bfree: free, bavail: free, files: 0, ffree: 0 };
 }
 
 /** How `openWrite` starts the pending part: empty, seeded by reference with the version it replaces, or only if new. */
