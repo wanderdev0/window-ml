@@ -146,6 +146,15 @@ Going back to a page: `ML_SESSION_TO_PAGE` (from the worker and from the DevTool
 tab on the row's origin, and then by `rawHash` (`pageHashFor`, `page-session-map.ts`); a row with no origin, which is a
 session the person started or one written before the field, is never named.
 
+**One refusal.** Every refusal of a run id whose holder is not the caller's own origin is the one literal: `WORKER_RUN_REFUSED` for
+`START_RUN` and `RESUME_RUN`, `{ data: false }` for a steer or a wait for the person. An unknown id answers the same
+way. A run of the caller's own origin may answer with the older per-case text. The origin is the sender's, never a
+payload's; the boundary is the origin.
+`pageMayClaim` (the index row), `gatePageTurn` (the approval record, which outlives an unsaved run's row across a worker
+restart) and `pageInject` (both branches) each give it, so no answer tells another origin whether an id exists or where
+its run is. The cost: a page whose own unsaved run was evicted (no row left) reads the refusal, not "no resumable run … start a
+new run", since without a row the worker cannot tell its id from an unknown one.
+
 **Upgrade.** A page's record written before this (`ml_session_<raw>`, a row with no `origin`) stays in the person's list
 and is no longer reachable from the page: `ml.resumeChat` of that hash reads the page's own key, which is empty. A
 worker-hosted run a page built before this has a row with no `origin`, so its next turn from the page is refused
@@ -153,7 +162,9 @@ worker-hosted run a page built before this has a row with no `origin`, so its ne
 
 **Limit.** While the archive is off, a page's `START_RUN` does not open it: a page that already knows an archived
 session's 32-hex id can start a run under it. Unarchiving that session later moves nothing while a live session holds
-the id: the archived record stays whole in the archive and the person is told (`UNARCHIVE_ID_LIVE`).
+the id: the archived record stays whole in the archive and the person is told (`UNARCHIVE_ID_LIVE`). A page's run ids
+are themselves still one namespace across origins (the run a page builds keeps its id raw), so a site that picks a
+predictable id can have it claimed first by another approved site: known, and not repaired here (#2309).
 
 **Export and backup.** An export carries the session's id as the surface that made it holds it: the tab's own panel
 names the page's raw hash, the chat page the `pg_` key; neither carries `rawHash`. A backup keeps the row whole,

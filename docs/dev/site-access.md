@@ -510,6 +510,13 @@ is hosted). A start still waiting on its card has no record yet, and is its own 
 A page's session hashes are filed under its origin's namespace, and a page's `START_RUN` under an id another origin or
 the person holds is refused: docs/dev/state.md, "A page's sessions: its origin's namespace".
 
+Every refusal of a run id whose holder is not the caller's own origin is the one literal: `WORKER_RUN_REFUSED` for
+`START_RUN` and `RESUME_RUN`, `{ data: false }` for a steer or a wait for the person. An unknown id answers the same
+way. A run of the caller's own origin may answer with the older per-case text. The origin is the sender's, never a
+payload's; the boundary is the origin.
+The cost: a page whose own unsaved run was evicted (no row left) reads the refusal, not "no resumable run … start a
+new run", since without a row the worker cannot tell its id from an unknown one.
+
 ## The run's events, and the extension's own iframe
 
 A run's events go from the worker to the tab's SHELL over `chrome.runtime` (`ML_DEBUG_TO_PAGE`); `content.ts` no
