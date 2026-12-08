@@ -38,12 +38,18 @@ test("a build with the define on appends exactly the sentence, and with it off a
     const script = `
         globalThis.__CRASH_ERROR_HINT__ = process.env.ARM;
         const { reachabilityNote } = await import(${JSON.stringify(path.join(ROOT, "src/sw/page-reachable.ts"))});
-        console.log(JSON.stringify(reachabilityNote("crashed", 0)));`;
+        console.log(JSON.stringify(["crashed", "busy", "unadopted", "gone", "asleep", "silent"].map((k) => reachabilityNote(k, 15000))));`;
+    /** @type {Record<string, string[]>} */
+    const notes = {};
     for (const [arm, want] of [["on", MAIN_CRASH + CRASH_HINT], ["off", MAIN_CRASH]]) {
         const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], { cwd: ROOT, encoding: "utf8", env: { ...process.env, ARM: arm } });
         assert.equal(r.status, 0, r.stderr);
-        assert.equal(JSON.parse(r.stdout.trim().split("\n").at(-1)), want, arm);
+        notes[arm] = JSON.parse(r.stdout.trim().split("\n").at(-1));
+        assert.equal(notes[arm][0], want, arm);
     }
+    // Arm B's sentence is for the crash only: the busy, unadopted, gone, asleep and default notes read the same in both arms.
+    assert.deepEqual(notes.on.slice(1), notes.off.slice(1), "only the crash note differs between the arms");
+    for (const n of notes.on.slice(1)) assert.ok(!n.includes(CRASH_HINT.trim()), n);
 });
 
 test("the build refuses an arm it does not know, before building anything", () => {
@@ -169,12 +175,12 @@ test("the bundle check reads the arm off the folded flag, not the sentence, whic
     assert.equal(bundleHasHint(fakeDist(null)), null, "no bundle");
 });
 
-test("both arms' real builds read as their arm (esbuild, as build.mjs runs it)", () => {
-    for (const [arm, want] of [["off", false], ["on", true]]) {
-        const out = fs.mkdtempSync(path.join(os.tmpdir(), `crash-build-${arm}-`));
-        const r = spawnSync(process.execPath, ["build.mjs", "--outdir", out, "--define", `__CRASH_ERROR_HINT__="${arm}"`], { cwd: ROOT, encoding: "utf8" });
+test("both arms' real builds read as their arm, and a build with no define is arm A (esbuild, as build.mjs runs it)", () => {
+    for (const [arm, want] of [[null, false], ["off", false], ["on", true]]) {
+        const out = fs.mkdtempSync(path.join(os.tmpdir(), `crash-build-${arm ?? "default"}-`));
+        const r = spawnSync(process.execPath, ["build.mjs", "--outdir", out, ...(arm ? ["--define", `__CRASH_ERROR_HINT__="${arm}"`] : [])], { cwd: ROOT, encoding: "utf8" });
         assert.equal(r.status, 0, r.stderr);
-        assert.equal(bundleHasHint(out), want, arm);
+        assert.equal(bundleHasHint(out), want, arm ?? "no --define: what ships");
         fs.rmSync(out, { recursive: true, force: true });
     }
 });
@@ -310,6 +316,12 @@ test("full: 12 of 15 Good on every task and at most 1 F of 60 passes; 11 Good, o
     assert.equal(verdict(cellOf(twoF), "full", TASKS).verdict, "FAIL");
     const low = TASKS.flatMap((t, i) => runs("m", "A", t, i === 3 ? "RRRRRRCCCCCKKKO" : "RRRRRRCCCCCCKKO"));
     assert.match(verdict(cellOf(low), "full", TASKS).why, /read-table: under 12 Good of 15/);
+    // Per task, never pooled: 11 on one task and 15 on the others is 56 of 60, over 12 a task on average, and still a FAIL.
+    const pooled = TASKS.flatMap((t, i) => runs("m", "A", t, i === 1 ? "RRRRRRCCCCCKKKK" : "RRRRRRRCCCCCCCC"));
+    const v = verdict(cellOf(pooled), "full", TASKS);
+    assert.equal(v.verdict, "FAIL");
+    assert.match(v.why, /act-list: under 12 Good of 15/);
+    assert.doesNotMatch(v.why, /act-form|read-link|read-table/, "only the short task is named");
 });
 
 test("full: a task short of 15 runs that measured the crash is INCOMPLETE, never a pass", () => {
@@ -364,6 +376,9 @@ test("replacement: the first m measured runs in repeat order are the cell; later
     // pilot m = 5: two runs missed the crash, so repeats 5 and 6 replace them; repeat 7 is measured but unused.
     const t = tally(cellRuns("CxCxCCCK"), 5)[0].tasks.get("act-form");
     assert.deepEqual([t.n, t.C, t.K, t.noCrash, t.unused], [5, 5, 0, 2, 1]);
+    // Run folders are read in any order: the cell is chosen by repeat, never by the order the records arrive in.
+    const r = tally(cellRuns("CxCxCCCK").reverse(), 5)[0].tasks.get("act-form");
+    assert.deepEqual([r.n, r.C, r.K, r.noCrash, r.unused], [5, 5, 0, 2, 1], "reversed");
 });
 
 test("replacement: at most m extra attempts; a run at repeat 2m or later is not counted, and the cell stays short", () => {
