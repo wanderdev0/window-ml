@@ -13,6 +13,7 @@
 // - The person's own turns (`notePersonTurn`): what the person sent through the extension for a run a page built, so
 //   the page's relay of it is the person's turn and not one of the page's (Q2).
 
+import { WORKER_RUN_REFUSED } from "./page-session-map";
 import { type StartBinding, PAGE_TURN_BUDGET, DEFAULT_TURN_STEPS, START_ASKS_MAX, START_ASK_TIMEOUT_MS, START_DENIALS_QUIET, START_REFUSED, bindingOf, cardToolLines, toolTexts, widening, OPENED_BY_AGENT_NOTE, CANCELLED_NO_LEVEL } from "../agent-start";
 import { siteInstructions, textDigest } from "../agent/site-instructions";
 import type { StartRunPayload } from "../contract/contract-messages";
@@ -443,7 +444,10 @@ export async function gatePageTurn(t: PageTurn): Promise<TurnVerdict> {
     const refused = levelRefusal();
     if (refused) return { error: refused };
     let rec = approvals.get(t.runId);
-    if (rec && rec.origin !== t.origin) return { error: START_REFUSED.otherSite(t.runId) };
+    // Another origin's run: the one answer every refusal of a run id gives, so a page learns nothing about whose it is
+    // or where it runs (docs/dev/state.md). An approval outlives an unsaved run's row (a worker restart), so this is
+    // reached even when pageMayClaim found no row.
+    if (rec && rec.origin !== t.origin) return { error: WORKER_RUN_REFUSED };
     if (rec && rec.tabId !== t.tabId) return { error: `Run "${t.runId}" belongs to another tab.` };
     const first = t.type === "START_RUN" && !rec && !t.known;
     if (first && t.pageHistory) return { error: START_REFUSED.firstTurnHistory };

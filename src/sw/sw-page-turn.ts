@@ -1,6 +1,7 @@
 // sw-page-turn.ts — a page's own turns of a run the worker hosts for it, outside the run's loop: its steer, and its wait for the person.
 
 import { pageTurnText } from "../agent-start";
+import { WORKER_RUN_REFUSED } from "./page-session-map";
 import type { InjectMessagePayload } from "../contract";
 import { grantableOrigin } from "../site-access";
 import { relayDebugEvent } from "./sw-debug";
@@ -33,12 +34,13 @@ export async function pageInject(p: InjectMessagePayload, sender: chrome.runtime
     const g = grantableOrigin({ origin: sender.origin, url: sender.url ?? sender.tab?.url, frameId: sender.frameId });
     if (tabId == null || !("origin" in g) || !p || typeof p.runId !== "string") return { data: false };
     const origin = g.origin;
+    // Another origin's run is answered as an unknown one: `{ data: false }`, byte-equal, in both branches (docs/dev/state.md).
+    const a = approvalFor(p.runId);
+    if (a && a.origin !== origin) return { data: false };
     const live = runInboxes.get(p.runId);
     const stored = bgRuns.get(p.runId);
     if (typeof p.waitForPerson === "string") {
-        const a = approvalFor(p.runId);
         if (!a || a.tabId !== tabId) return { data: false };
-        if (a.origin !== origin) return { error: `Refused: run "${p.runId}" was started by another site.` };
         // One wait a run every WAIT_GAP_MS: a page cannot put a stream of prompts in front of the person.
         const last = lastWait.get(p.runId) ?? 0;
         if (Date.now() - last < WAIT_GAP_MS) return { data: false };
@@ -54,7 +56,7 @@ export async function pageInject(p: InjectMessagePayload, sender: chrome.runtime
     if (!payload) return { data: false };
     const cfg = await getConfig();
     const verdict = await gatePageTurn({ type: "INJECT_MESSAGE", runId: p.runId, tabId, origin, text: p.text, p: payload, model: payload.model || cfg.model || null, pageHistory: false, known: true, personClaimed: claimed, siteTools: ourToolTexts(payload, payload.pageUrl ?? "").siteTools });
-    if ("error" in verdict) return { error: verdict.error };
+    if ("error" in verdict) return verdict.error === WORKER_RUN_REFUSED ? { data: false } : { error: verdict.error };
     // A page's steer is scrubbed by registered value before it is queued, with the bare `[REDACTED]` (ruling 39): the page
     // reads the reply. Its text folded ahead of the person's is scrubbed apart from theirs. A store that cannot be read
     // refuses it (ruling 44).

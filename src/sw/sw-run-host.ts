@@ -307,7 +307,13 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             if (!origin) return hostScrubbed(message);
             const rp = (message.payload || {}) as ResumeRunPayload;
             const stored = typeof rp.runId === "string" ? bgRuns.get(rp.runId) : undefined;
-            if (!stored) { endStarting(); hostRun(message, tabId, sendResponse); return; }   // hostRun answers "no resumable run"
+            // No stored run: the older "no resumable run" text (hostRun) only when the index row for the id is this origin's,
+            // so a page whose own saved run was evicted is told to start again. Any other id, unknown included, gets the one
+            // refusal: an answer that told an unknown id from another origin's would say whether the id exists.
+            if (!stored) {
+                if (typeof rp.runId !== "string" || sessionServer.index.get(rp.runId)?.origin !== origin) { answer({ error: WORKER_RUN_REFUSED }); return; }
+                endStarting(); hostRun(message, tabId, sendResponse); return;
+            }
             return getConfig().then(async (cfg) => {
                 if (startCancelled()) { answer(cancelledStart()); return; }
                 // The step budget this turn asks for: a raise is a widening, unless the person asked for it (Continue +N).
@@ -334,7 +340,11 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             // here would take over its abort, its inbox and its stored history. Checked after the config read, so a run
             // the other tab started meanwhile counts.
             const owner = typeof runId === "string" ? runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId : undefined;
-            if (owner != null && owner !== tabId) { answer({ error: `Run "${String(runId)}" belongs to another tab.` }); return; }
+            if (owner != null && owner !== tabId) {
+                // The older per-tab text only for this origin's own run; another origin's gets the one refusal.
+                const holder = typeof runId === "string" ? approvalFor(runId)?.origin ?? sessionServer.index.get(runId)?.origin : undefined;
+                answer({ error: origin && holder !== origin ? WORKER_RUN_REFUSED : `Run "${String(runId)}" belongs to another tab.` }); return;
+            }
             if (running()) { answer({ error: RUNNING }); return; }
             const p = pageStartPayload(message.payload, sender, cfg) as StartRunPayload;
             if (!origin || !p || typeof p !== "object" || typeof p.runId !== "string" || !Array.isArray(p.tools)) return hostScrubbed({ ...message, payload: p });
