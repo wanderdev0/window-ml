@@ -769,6 +769,7 @@ test("a <...> run before ( is type arguments only when it reads as a type list, 
         ["data.b.c()", "comparison"], ["data.b instanceof C", "comparison"], ["data.b in data", "comparison"], ["data.b ?? data.c", "default-value"],
         ["void 0", "comparison"], ["data.b.c<d>(e)", "comparison"],
         ["data.b == 1", "comparison"], ["data.b + 1", "comparison"], ["data.b * 2", "comparison"], ["data.b / 2", "comparison"],
+        ["this.x", "comparison"],
     ];
     for (const [inner, key] of runs) {
         const src = slot(`{data.a < ${inner} > (data.e)}`);
@@ -792,6 +793,85 @@ test("the type-list reader takes every type form, admitted or not, and no expres
         assert.ok(readsAsTypeList(t), t);
     for (const t of ["", "A,", "data.b - 1", "~x", "a ? b : c", "a?.b", "a()", "a instanceof B", "a in b", "a ?? b", "void 0", "a<b>(c)", "a == 1", "a + 1", "a * 2", "a / 2", "a && b", "(a - 1)"])
         assert.ok(!readsAsTypeList(t), t);
+});
+
+test("the type-list reader follows tsc on valid type syntax and JSDoc's forms with an operand", async () => {
+    const { readsAsTypeList } = await import("../src/view/view-type.ts");
+    // each run's reading taken from tsc's emit of `data.a < RUN > (data.e)`, one file per case (tsc 7.0.2)
+    const typeLists = [
+        "this", "typeof this.x", "this is X", "data.b!", "!data.b", ".5", "data /* c */ .b", "data\n.b", "(a = 1) => X", "{ get a(): X }",
+        "{ set a(v: X) }", "{ get(): X }", "{ get: X }", "{ -readonly [k in X]-?: Y }", "{ +readonly [k in X]+?: Y }", "{ [k in X]-?: Y }",
+        "{ readonly [k in X]?: Y }", "T?", "?T", "T!", "!T", "T![]", "`a${`b`}`", "{ m(): void; n<T>(x: T): T }", "{ new (): X }",
+        "{ [k in K]: T }", "{ \"s\": T; 1: U }", "<T>(x: T) => T", "(...a: T[]) => void", "({ a }: T) => void",
+        "(x: unknown) => asserts x is T", "[a: string, ...rest: number[]]", "typeof a.b", "T extends (infer U)[] ? U : never", "| A | B",
+        "& A & B", "A /* c */", "A // c\n", "\"a\\\"b\"", "newItem", "typeofx", "this[]", "this is X[]", "typeof this", "-.5", ".5e3",
+        "-.5e-3", ".5n", "0.5", "1_000", "data . b", "data./**/b", "data /* c */ . /* d */ b", "(a = 1, b) => X", "(a: T = 1) => X",
+        "(a = f(1, 2)) => X", "(a = \")\") => X", "(a = 'x,') => X", "(a = `x`) => X", "(a = (1, 2)) => X",
+        "(a = [1, 2], b = { c: 1 }) => X", "(a = 1 > 2) => X", "{ set a(v: X): void }", "{ get a(): X; set a(v: X) }", "{ get [k](): X }",
+        "{ get 1(): X }", "{ get \"s\"(): X }", "{ get?: X }", "{ readonly get: X }", "{ +readonly [k in X]: Y }", "{ -readonly a: X }",
+        "!T[]", "?T | U", "readonly T!", "keyof !T", "T!!", "!?T", "?T?", "(T?)", "[T?]", "A extends B ? C! : D?", "A extends B? C : D",
+        "T /* c */ !", "!data.b.c", "(a = b < c) => X", "1.", "0.", "data.\nb", "{ get a }", "{ [k in X]-: Y }", "{ [k in X]+: Y }",
+        "(a?) => X", "Item", "Array<Item>", "() => void", "never", "typeof x", "keyof T", "A | B", "A & B", "[string, number]",
+        "{ a: string; b?: number }", "\"a\"", "1", "-1", "T[]", "T['k']", "A extends B ? C : D", "import('x').T", "`a${string}`",
+        "new () => X", "(string)", "Map<string, Item[]>", "unique symbol", "readonly string[]", "A, B", "{ [k: string]: number }",
+        "(a: T, b?: U) => a is T", "data.b", "typeof import('x').a.b<T>", "import('x')", "abstract new () => X", "infer U extends string",
+        "[...T]", "[a?: T]", "[T?, U]", "{ readonly [k: string]: X }", "{ [k in K as L]: T }", "{ (): void }", "{ <T>(x: T): T }",
+        "{ new <T>(): X }", "{ 'a'?(): X }", "{ 0x1: T }", "{ a, b }", "(a: T) => asserts this is T", "(a: T) => asserts this",
+        "() => asserts a", "<T,>() => T", "A\n| B", "T[\n]", "'a\\'b'", "`a\\`b`", "`${A}${B}`", "{ a: T, }", "[]", "{}", "(a: T, ) => X",
+        "(a = ) => X", "{ [k]: T }", "{ [k in K] }", "1n", "0b101", "-0x1F", "1e5", "1.5e-3", "<T extends U>() => X", "<T = U>() => X",
+        "<T extends U = V>() => X", "<const T>() => X", "<in T>() => X", "<out T>() => X", "<in out T>() => X",
+        "<T, U extends T[]>(a: T) => U", "{ m<T extends U>(): X }", "{ <T = U>(): X }", "{ new <T extends U>(): X }",
+        "new <T extends U>() => X", "(a, ) => X", "{ m(a,): X }", "[A, B,]", "<T>() => X", "<T, U>(a: T) => U", "this []",
+        "{ new <T>(a: T): X }", "{ new: X }", "{ new?(): X }",
+    ];
+    const comparisons = [
+        "this.x", "this.x.y", "T?[]", "\"a\nb\"", "this .x", "this<T>", "(a => X)", "{ -a: X }", "T!.x", "T? | U", "T?|U", "T?.x",
+        "T ? U : V", "T\n!", "T\n?", "T\n[]", "T /* \n */ !", "T // c\n[]", "??T", "?? T", "T??", "data.b != 1", "data.b !== 1",
+        "function(a): b", "function(string)", "...T", "T=", "A B", "A;B", "?=", "*.b", "**", "this is X is Y", "x is T", "T.5", "..5",
+        "{ [k in X]?-: Y }", "(a!) => X", "data.b - 1", "(data.b - 1)", "data.b - data.c", "data.b - (data.c)", "~data.b", "data.b ^ 1",
+        "data.b ? data.c : data.d", "data.b?.c", "data.b.c()", "data.b instanceof C", "data.b in data", "data.b ?? data.c", "void 0",
+        "data.b.c<d>(e)", "data.b == 1", "data.b + 1", "data.b * 2", "data.b / 2", "~x", "a ? b : c", "a?.b", "a()", "a instanceof B",
+        "a in b", "a ?? b", "a<b>(c)", "a && b", "(a - 1)", "(a = 1", "A /* x", "(a => X) => Y", "(a =>) => X", "(a=>X)", "this\n[]",
+        "this\n!", "this /* \n */ []",
+    ];
+    for (const t of typeLists) assert.equal(readsAsTypeList(t), true, JSON.stringify(t));
+    for (const t of comparisons) assert.equal(readsAsTypeList(t), false, JSON.stringify(t));
+});
+
+test("a parameter's default is skipped to the ) closing its list, strings and brackets balanced, so a regular expression holding ) ends it early", async () => {
+    const { readsAsTypeList } = await import("../src/view/view-type.ts");
+    // tsc reads `(a = /)/) => X` as a type (a regular expression literal); the reader has no regular expressions
+    assert.equal(readsAsTypeList("(a = /)/) => X"), false);
+    assert.equal(readsAsTypeList("(a = \")\") => X"), true);
+    assert.equal(readsAsTypeList("(a = (1, 2), b) => X"), true);
+    assert.equal(readsAsTypeList("(a = ) => X"), true);
+    assert.equal(readsAsTypeList("(a = 1"), false);
+    // an `=>` straight after a parameter's name is no default (tsc reads two comparisons here)
+    assert.equal(readsAsTypeList("(a => X) => Y"), false);
+    refused(slot("{data.a < (a = /)/) => X > (data.e)}"), /./);
+});
+
+test("tsc's error recovery is left out: such a run reads as written, and the view is refused either way", async () => {
+    const { readsAsTypeList } = await import("../src/view/view-type.ts");
+    // every run tsc reads through its recovery that the probe found, read as written; each one refused as a view
+    const recovery = [
+        "*", "A,", "A, B,", "new X", "?", "A,,B", ",A", "!", "*[]", "new X[]", "new (a) X", "new <T> X", "this is", "asserts x", "a.#b",
+        "A | ?", "A & *", "", "()", "A extends B ? C", "{ [a: string] }", "Map<A, B,>", "<T extends>() => X", "<>() => X",
+        "<const>() => X", "<in>() => X", "<T extends U V>() => X",
+    ];
+    for (const t of recovery) {
+        assert.equal(readsAsTypeList(t), false, t);
+        for (const src of [`{data.a<${t}>(data.e)}`, `{data.a < ${t} > (data.e)}`, `{f<${t}>(data.x)}`]) {
+            const r = checkTemplate(slot(src));
+            assert.ok(r.errors.length && !r.tree, `${src} refused`);
+        }
+    }
+});
+
+test("the type-list reader lets an error that is not its own through: a run nested past the stack throws RangeError", async () => {
+    const { readsAsTypeList } = await import("../src/view/view-type.ts");
+    assert.throws(() => readsAsTypeList("(".repeat(20000)), RangeError);
+    assert.throws(() => readsAsTypeList("(a: ".repeat(20000)), RangeError);
 });
 
 test("an attribute named like an Object.prototype member is one no component takes, on every component", () => {

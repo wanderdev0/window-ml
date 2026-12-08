@@ -128,20 +128,41 @@ export function typeRefusal(text: string): TypeRefusal | null {
  * how tsc READS a `<...>` run before a call's `(`: type arguments when the run is a type list, two comparisons when it
  * is not (`data.a < data.b - 1 > (data.e)`). Never asks whether a type is admitted.
  *
+ * What it guarantees: on valid type syntax, and on JSDoc's `T!`, `!T`, `T?` and `?T` with their operand (tsc parses them
+ * in a .ts file too), it answers as tsc's emit does. Two limits, both stated: a run that is not valid type syntax is read
+ * as written, while tsc reads it through its error recovery (a missing type `A | ?`, an absent token `new X`, a trailing
+ * comma `A,`, JSDoc's bare `?` and `*`), so the refusal named can be a comparison where tsc would name a call; and a
+ * parameter's default is skipped to the `)` closing its list with strings and brackets balanced, not parsed as an
+ * expression, so a regular expression holding `)` ends it early (`(a = /)/) => X`). Either way the view is refused.
+ *
  * @param {string} text The run between the `<` and its `>`.
  * @returns {boolean} True when the whole run is one or more types separated by commas.
  */
 export function readsAsTypeList(text: string): boolean {
     let i = 0;
     const ws = () => { for (;;) { while (i < text.length && /\s/.test(text[i])) i++; if (text.startsWith("/*", i)) { const e = text.indexOf("*/", i + 2); if (e < 0) throw 0; i = e + 2; } else if (text.startsWith("//", i)) { while (i < text.length && text[i] !== "\n") i++; } else return; } };
-    const eat = (s: string): boolean => { ws(); if (!text.startsWith(s, i)) return false; i += s.length; return true; };
+    // A failed `eat` or `word` leaves `i` where it was, so the white space before the next token, and any line break in
+    // it, is still there for the postfix check to see.
+    const eat = (s: string): boolean => { const at = i; ws(); if (!text.startsWith(s, i)) { i = at; return false; } i += s.length; return true; };
     const need = (s: string): void => { if (!eat(s)) throw 0; };
-    const word = (w: string): boolean => { ws(); if (!text.startsWith(w, i) || /[\w$]/.test(text[i + w.length] ?? "")) return false; i += w.length; return true; };
+    const word = (w: string): boolean => { const at = i; ws(); if (!text.startsWith(w, i) || /[\w$]/.test(text[i + w.length] ?? "")) { i = at; return false; } i += w.length; return true; };
     const ident = (): string => { ws(); const m = /^[A-Za-z_$][\w$]*/.exec(text.slice(i)); if (!m) throw 0; i += m[0].length; return m[0]; };
     const peekIdent = (): boolean => { ws(); return /[A-Za-z_$]/.test(text[i] ?? ""); };
     const str = (): void => { const q = text[i++]; while (i < text.length && text[i] !== q) { if (text[i] === "\n") throw 0; i += text[i] === "\\" ? 2 : 1; } if (text[i] !== q) throw 0; i++; };
     const typeArgs = (): void => { if (eat("<")) { list(); need(">"); } };
     const list = (): void => { type(); while (eat(",")) type(); };
+    /** A function's or signature's type parameters, `<const T extends U = V, in out W,>`, when there are any. */
+    const typeParams = (): void => {
+        if (!eat("<")) return;
+        for (let first = true; ; first = false) {
+            if (!first && eat(">")) return;
+            while (word("const") || word("in") || word("out")) { /* modifiers */ }
+            ident();
+            if (word("extends")) type();
+            if (eat("=")) type();
+            if (!eat(",")) { need(">"); return; }
+        }
+    };
     /** `(a: T, b?: U, ...c: V)` after its `(`, through the `)`. */
     const params = (): void => {
         ws();
@@ -152,8 +173,25 @@ export function readsAsTypeList(text: string): boolean {
             if (text[i] === "{" || text[i] === "[") skipBalanced(); else ident();
             eat("?");
             if (eat(":")) type();
+            ws();
+            if (text[i] === "=" && text[i + 1] !== ">") { i++; initializer(); }
             if (eat(")")) return;
             need(",");
+            if (eat(")")) return;
+        }
+    };
+    /** A parameter's default, an expression: skipped to the `)` that closes the parameter list (strings and brackets
+     *  balanced), which reads the parameters after it as tsc does for every valid list. */
+    const initializer = (): void => {
+        let d = 0;
+        for (;;) {
+            ws();
+            const c = text[i];
+            if (c === undefined) throw 0;
+            if (d === 0 && c === ")") return;
+            if (c === "\"" || c === "'" || c === "`") { str(); continue; }
+            if ("([{".includes(c)) d++; else if (")]}".includes(c)) d--;
+            i++;
         }
     };
     const skipBalanced = (): void => {
@@ -169,12 +207,13 @@ export function readsAsTypeList(text: string): boolean {
         i = save;
         type();
     };
-    const fnType = (): void => { typeArgs(); need("("); params(); arrowReturn(); };
+    const fnType = (): void => { typeParams(); need("("); params(); arrowReturn(); };
     const member = (): void => {
         ws();
-        word("readonly");
-        if (text[i] === "(" || text[i] === "<") { typeArgs(); need("("); params(); if (eat(":")) type(); return; }
-        if (word("new")) { typeArgs(); need("("); params(); if (eat(":")) type(); return; }
+        if (eat("-") || eat("+")) { if (!word("readonly")) throw 0; } else word("readonly");
+        const before = i;
+        if (word("get") || word("set")) { ws(); if (!/[A-Za-z_$"'\d[]/.test(text[i] ?? "")) i = before; }
+        if (text[i] === "(" || text[i] === "<") { typeParams(); need("("); params(); if (eat(":")) type(); return; }
         if (eat("[")) {
             const save = i;
             const k = peekIdent() ? ident() : null;
@@ -186,17 +225,21 @@ export function readsAsTypeList(text: string): boolean {
         else ident();
         eat("?");
         ws();
-        if (text[i] === "(" || text[i] === "<") { typeArgs(); need("("); params(); if (eat(":")) type(); return; }
+        if (text[i] === "(" || text[i] === "<") { typeParams(); need("("); params(); if (eat(":")) type(); return; }
         if (eat(":")) type();
     };
+    /** Does a type start at `k`, after white space: the test tsc makes before reading `T?` as JSDoc's nullable `T`. */
+    const startsType = (k: number): boolean => { const save = i; i = k; ws(); const c = text[i] ?? ""; i = save; return /[\w${[(<|&"'`\-?!*.]/.test(c); };
     const primary = (): void => {
         ws();
         const c = text[i];
         if (c === undefined) throw 0;
+        // JSDoc's `?T` and `!T`, with their operand; `?` and `*` alone (JSDoc's unknown and any) are left out.
+        if ((c === "?" && text[i + 1] !== "?") || c === "!") { i++; operator(); return; }
         if (c === "(") {
             // a function type `(a: T) => U`, or a type in parentheses
             const save = i;
-            try { i++; params(); ws(); if (text.startsWith("=>", i)) { arrowReturn(); return; } } catch { /* not a parameter list */ }
+            try { i++; params(); ws(); if (text.startsWith("=>", i)) { arrowReturn(); return; } } catch (e) { if (e !== 0) throw e; /* not a parameter list */ }
             i = save + 1; type(); need(")"); return;
         }
         if (c === "<") { fnType(); return; }
@@ -218,19 +261,24 @@ export function readsAsTypeList(text: string): boolean {
             while (text[i] !== "`") { if (i >= text.length) throw 0; if (text.startsWith("${", i)) { i += 2; type(); need("}"); } else i += text[i] === "\\" ? 2 : 1; }
             i++; return;
         }
-        if (c === "-" || /\d/.test(c)) { if (c === "-") i++; const m = /^(0[xXbBoO][\da-fA-F_]+|\d[\d_]*(\.\d*)?([eE][-+]?\d+)?)n?/.exec(text.slice(i)); if (!m) throw 0; i += m[0].length; return; }
+        if (c === "-" || /\d/.test(c) || (c === "." && /\d/.test(text[i + 1] ?? ""))) { if (c === "-") i++; const m = /^(0[xXbBoO][\da-fA-F_]+|(\d[\d_]*(\.\d*)?|\.\d[\d_]*)([eE][-+]?\d+)?)n?/.exec(text.slice(i)); if (!m) throw 0; i += m[0].length; return; }
         if (word("typeof")) { if (word("import")) { need("("); ws(); str(); need(")"); } else ident(); while (eat(".")) ident(); typeArgs(); return; }
         if (word("import")) { need("("); ws(); str(); need(")"); while (eat(".")) ident(); typeArgs(); return; }
         if (word("new") || word("abstract")) { word("new"); fnType(); return; }
-        ident();
-        while (text[i] === "." && /[A-Za-z_$]/.test(text[i + 1] ?? "")) { i++; ident(); }
-        ws();
-        if (text[i] === "<") typeArgs();
+        if (ident() === "this") { if (word("is")) type(); return; }
+        while (eat(".")) ident();
+        typeArgs();
     };
     const postfix = (): void => {
         primary();
         for (;;) {
+            const at = i;
             ws();
+            // A postfix stays on the type's line, as tsc reads it: `T` then `[]` on the next line is not `T[]`.
+            if (text.slice(at, i).includes("\n")) return;
+            // JSDoc's `T!` and `T?`, which tsc parses in a .ts file too; a `?` before a type starts a conditional's
+            // branches instead.
+            if (text[i] === "!" || (text[i] === "?" && !startsType(i + 1))) { i++; continue; }
             if (text[i] !== "[") return;
             i++;
             if (!eat("]")) { type(); need("]"); }
