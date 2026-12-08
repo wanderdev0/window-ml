@@ -30,10 +30,10 @@ import type { ApprovalDecision } from "../contract/contract-agent";
 import { stepBudget } from "../agent/step-budget";
 import { grantableOrigin, originOf } from "../site-access";
 import type { StartRunPayload, ResumeRunPayload } from "../contract/contract-messages";
-import { type MlConfig, modelFilterAllows } from "../contract/contract-config";
+import { type MlConfig, modelFilterAllows, defaultExecWorld } from "../contract/contract-config";
 import { workerPageContext } from "../agent/site-instructions";
 import { ourToolTexts } from "./builtin-texts";
-import { type RequestHint, hintSession } from "../contract/contract-run";
+import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run";
 import { externalSheetIds, clipOut, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
@@ -58,7 +58,6 @@ import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, tur
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
-import { defaultExecWorld } from "../contract/contract-config";
 import { outputCapPrecheck } from "../contract/contract-pointers";
 import { pageWorldRefusal, withExecWorld } from "../tools/tool-details";
 import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelector } from "./worker-answer";
@@ -76,7 +75,6 @@ import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./mo
 import { WORKER_ONLY_TOOLS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { ingestSessionEvent, pageMayClaim, saveRunHistory, sessionServer } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
-import { HASH_RE } from "../contract/contract-run";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoDeps } from "./iso-channel";
@@ -102,13 +100,11 @@ import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { PrivacyRefused, privacyRefusal, shownUrl, tabCovered } from "./sw-privacy";
+import { WORKER_RUN_REFUSED } from "./page-session-map";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
 const CDP_EXEC_CAP = 500;
-
-/** The answer to a page's START_RUN, RESUME_RUN or steer for a run the worker holds. */
-export const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";
 
 /** How long a page's START_RUN or RESUME_RUN waits for the worker to restore its runs before it is refused. */
 export const RESTORE_WAIT_MS = 10_000;

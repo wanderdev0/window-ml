@@ -68,3 +68,6 @@ export async function pageHashFor(tabOrigin: string | undefined, hash: string, r
 export async function tabOriginOf(tabId: number): Promise<string | undefined> {
     try { return originOf((await chrome.tabs.get(tabId))?.url) ?? undefined; } catch { return undefined; }
 }
+
+/** The answer to a page's START_RUN, RESUME_RUN or steer for a run the worker holds. */
+export const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";

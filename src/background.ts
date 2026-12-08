@@ -2,7 +2,7 @@
 // extracts replies, and makes the privileged (host-permissioned) fetches. All
 // server JSON is genuinely opaque, so it's typed `any`; our own data uses the
 // shared contract types.
-import { inTabOrder, pageHashFor, tabOriginOf } from "./sw/page-session-map";
+import { inTabOrder, pageHashFor, tabOriginOf, WORKER_RUN_REFUSED } from "./sw/page-session-map";
 import { mapPageEvent, pageSessionKey } from "./session/page-session-key";
 import { HASH_RE } from "./contract/contract-run";
 import { PageGone, forgetPageBuilt, forgetPageBuiltTab, movePageBuiltTab, notePageBuilt, pageBuilder } from "./sw/page-route";
@@ -66,7 +66,7 @@ import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
 import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
-import { startBackgroundRun, delegateStreams, hostRun, WORKER_RUN_REFUSED } from "./sw/sw-run-host";
+import { startBackgroundRun, delegateStreams, hostRun } from "./sw/sw-run-host";
 import { pageInject } from "./sw/sw-page-turn";
 import { approvalFor, approvalsReady, navigationSettled, configureStartApproval, dropRevoked, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
 import { panelWaits } from "./sw/sw-badge";   // the toolbar badge: what is waiting for the person, per tab

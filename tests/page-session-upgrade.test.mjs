@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { SessionStore, indexedDbBackend } from "../src/session/session-store.ts";
 import { SessionIndex } from "../src/session/session-index.ts";
+import { WORKER_RUN_REFUSED } from "../src/sw/page-session-map.ts";
 
 const require = createRequire(import.meta.url);
 const { loadBackground } = require("./helpers");
@@ -69,9 +70,7 @@ test("UPGRADE: a page-built run's row from before has no origin, so the page's n
     await flush();
     assert.ok(rows().has("r1"));
     const res = await bg.send({ type: "START_RUN", payload: { runId: "r1", task: "again", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 5, surface: "off" } }, tab(7));
-    // WORKER_RUN_REFUSED (sw-run-host.ts), the one answer every refusal of a run id gives; the module is not imported
-    // here, since loading it outside the worker starts its timers.
-    assert.equal(res.error, "Refused: this run was started from the extension, and only the extension can drive it.", "what the page reads: no adoption path");
+    assert.equal(res.error, WORKER_RUN_REFUSED, "what the page reads, the one answer every refusal of a run id gives: no adoption path");
     assert.equal(rows().get("r1").status, "done", "the person's row is unchanged");
 });
 
