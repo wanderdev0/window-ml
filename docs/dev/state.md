@@ -152,7 +152,8 @@ worker-hosted run a page built before this has a row with no `origin`, so its ne
 (`WORKER_RUN_REFUSED`); there is no adoption path. `tests/page-session-upgrade.test.mjs` holds both.
 
 **Limit.** While the archive is off, a page's `START_RUN` does not open it: a page that already knows an archived
-session's 32-hex id can start a run under it.
+session's 32-hex id can start a run under it. Unarchiving that session later moves nothing while a live session holds
+the id: the archived record stays whole in the archive and the person is told (`UNARCHIVE_ID_LIVE`).
 
 **Export and backup.** An export carries the session's id as the surface that made it holds it: the tab's own panel
 names the page's raw hash, the chat page the `pg_` key; neither carries `rawHash`. A backup keeps the row whole,

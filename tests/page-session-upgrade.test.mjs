@@ -74,3 +74,24 @@ test("UPGRADE: a page-built run's row from before has no origin, so the page's n
     assert.equal(res.error, "Refused: this run was started from the extension, and only the extension can drive it.", "what the page reads: no adoption path");
     assert.equal(rows().get("r1").status, "done", "the person's row is unchanged");
 });
+
+test("UPGRADE: a store row the old unarchive merged two sessions into reads without a crash, and is not repaired", T, async () => {
+    // Defect (b), as it left a store: an archived agent run restored under an id an unsaved live chat held, then the
+    // chat's own events appended when it was saved. The new code refuses to make one; one already made is read as it is.
+    const idb = new IDBFactory();
+    const merged = summary("m1");
+    await writeOldRows(idb, [[merged, [
+        ev("m1", "agent", 0, { task: "archived run", model: "m", maxSteps: 5, config: null }),
+        ev("m1", "agent-result", 1, { summary: "done", steps: 1, hitCap: false }),
+        ev("m1", "chat", 2, { request: { model: "m", messages: [{ role: "user", content: "live chat" }] }, config: {} }),
+    ]]]);
+    const store = new SessionStore(indexedDbBackend(idb), { flushMs: 5 });
+    const listed = await store.open();
+    const row = listed.find((r) => r.hash === "m1");
+    assert.ok(row, "listed");
+    const events = await store.read("m1");
+    assert.deepEqual(events.map((e) => e.kind), ["agent", "agent-result", "chat"], "both sessions' events, in the order written: not split or dropped");
+    const idx = new SessionIndex({ runtime: "local" });
+    assert.equal(idx.restore([{ summary: row.summary, count: row.count }]).length, 1);
+    assert.equal(idx.get("m1").kind, "agent");
+});

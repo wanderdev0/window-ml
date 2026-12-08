@@ -483,6 +483,30 @@ test("unarchive onto an id the store already holds leaves the archived record in
     assert.equal((await storedRow(idb, "f00d0050")).summary.kind, "agent", "the stored session is untouched");
 });
 
+test("unarchive onto an id a live, unsaved session holds moves nothing into the store (defect b)", T, async () => {
+    // Only the index holds the id (a session not saved yet). The old code wrote the archived record into the store under
+    // it, and the live session's own events were appended there when it was saved: two sessions in one record.
+    const { IDBFactory } = require("fake-indexeddb");
+    const idb = new IDBFactory();
+    const now = Date.now();
+    // A page's chat, filed under its origin's key, is a live session the index holds and the store does not.
+    const key = pk(7, "live0051");
+    const archived = { summary: { id: { runtime: "local", hash: key }, kind: "agent", status: "done", createdTs: now, lastTs: now, pendingApprovals: 0, saved: true }, events: [start(key)], history: null };
+    const { bg, ops } = archiveWorld({ arch0051: archived }, { idb });
+    const { port, rows } = openPage(bg);
+    for (let i = 0; i < 20; i++) await flush();
+    bg.send({ type: "ML_SESSION_EVENT", event: ev("live0051", "chat", { request: { model: "m", messages: [{ role: "user", content: "live" }] } }) }, tab(7));
+    for (let i = 0; i < 50 && !rows().has(key); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(rows().has(key), "positive control: the live session is in the index");
+    port.send({ type: "cmd", id: 51, command: { type: "session.unarchive", session: { runtime: "local", hash: "arch0051" } } });
+    let answer;
+    for (let i = 0; i < 100 && !(answer = port.messages.find((m) => m.type === "result" && m.id === 51)?.result); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 20; i++) await flush();
+    assert.ok(ops.includes("read"), "positive control: the archive was read");
+    assert.equal(await storedRow(idb, key, 5), null, "the archived record was written into the store under the live session's id");
+    assert.ok(!ops.includes("remove"), `the archived record was removed: ${JSON.stringify(ops)}`);
+    assert.equal(answer?.error?.code, "conflict", `the person was not told: ${JSON.stringify(answer)}`);
+});
 test("an archived session moves with its own folder, and comes back with it only when it is that session's", T, async () => {
     const now = Date.now();
     const summary = (hash) => ({ id: { runtime: "local", hash }, kind: "agent", status: "done", createdTs: now, lastTs: now, pendingApprovals: 0, saved: true });

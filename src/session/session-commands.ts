@@ -490,7 +490,9 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const id = c.session;
             if (!id || typeof id.hash !== "string" || !(deps.ownsRuntime ?? ((r) => r === deps.runtime))(id.runtime)) return fail("not-found", "no such session on this runtime");
             const session = { runtime: deps.runtime, hash: id.hash };
-            if (deps.index.get(id.hash)) return ok({ session });   // already live
+            // Already live, and not in the archive: brought back before. Live AND archived is two sessions under one id,
+            // and the archived one is left whole where it is (sw-sessions.ts unarchiveSession), with the person told.
+            if (deps.index.get(id.hash)) return deps.unarchive && (await deps.unarchive(id.hash)) === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : ok({ session });
             if (!deps.unarchive) return fail("unsupported", "this runtime keeps no archive");
             const r = await deps.unarchive(id.hash);
             return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : fail("not-found", "no such session in the archive");
