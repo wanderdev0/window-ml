@@ -2796,9 +2796,13 @@ test("RESUME_RUN continues a stored background run with its accumulated history 
     const wrongTab = await bg.send({ type: "RESUME_RUN", payload: { runId: "rr1", task: "steal" } }, { tab: { id: 99 } });
     assert.match(wrongTab.error, /another tab/);
 
-    // An unknown / evicted run → actionable error, no run started.
+    // An unknown id from a page reads the one refusal, as another origin's would: an answer that told them apart would say
+    // whether the id exists (docs/dev/state.md, "One refusal"). No run started.
+    const callsBefore = calls.length;
     const ghost = await bg.send({ type: "RESUME_RUN", payload: { runId: "nope", task: "x" } }, { tab: { id: 9 } });
-    assert.match(ghost.error, /No resumable run/);
+    assert.equal(calls.length, callsBefore, "no model call for an unknown id");
+    const { WORKER_RUN_REFUSED } = require("../src/sw/page-session-map.ts");
+    assert.equal(ghost.error, WORKER_RUN_REFUSED);
 });
 
 test("a first turn whose loop threw with one of a step's two calls unanswered keeps nothing to resume: Retry is refused, and the call that ran ran once", async () => {
