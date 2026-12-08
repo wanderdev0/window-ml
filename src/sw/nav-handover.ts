@@ -18,6 +18,7 @@
 import { activeRuns, bgRuns, hydrationDone, isWorkerRun, makeWorkerRun } from "./sw-runs";
 import { pageApproved } from "./sw-isolated-exec";
 import { recordRunLog } from "./sw-run-log";
+import { topFrame } from "./top-frame";
 
 /** The hand-over decision in flight for each tab, from its last main-frame commit. */
 const pending = new Map<number, Promise<string[]>>();   // state: plumbing
@@ -78,7 +79,7 @@ function decideTab(tabId: number, url: string | undefined, reason: HandOverReaso
 
 /** The URL of the tab's top frame now, as the browser reports it; null when the tab is gone, "" when it has no URL. */
 async function topFrameUrl(tabId: number): Promise<string | null> {
-    const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { url?: unknown } | null;
+    const frame = await topFrame(tabId) as { url?: unknown } | null;
     if (!frame) return null;
     return typeof frame.url === "string" ? frame.url : "";
 }

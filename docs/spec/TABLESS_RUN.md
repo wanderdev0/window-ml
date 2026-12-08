@@ -29,7 +29,9 @@ on fetched pages. A tab, if one is needed at all, is needed later, and at a URL 
 - **A detached run's tools are the worker-realm ones** (`realm: "worker"` in the tool registry): `python_exec`,
   `fetch_url`, `task`, `answer`, `agent_api_docs`, the `propose_*` tools, and the run's files. A page-realm tool is
   refused with a sentence saying the run has no page and how it gets one; it is not removed from the tool list, so the
-  model learns the way to a page instead of not knowing one exists.
+  model learns the way to a page instead of not knowing one exists. A worker tool's own read of the page (a
+  `python_exec` cell's `ml.table` of a page source, a `fetch_url` session render) fails as that call's error, saying
+  the run has no tab (`worker-page-read.ts`), and a worker tool that reads no page runs as on a tab.
 - **It gets a tab two ways, and only two:**
   1. **The person attaches it**: MOVE_RUN shape (a), a move between turns, from "no tab". From the chat page
      ("move to tab…") or the HUD ("bring a session here"), as for any other run.

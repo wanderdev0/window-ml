@@ -101,6 +101,7 @@ import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { PrivacyRefused, privacyRefusal, shownUrl, tabCovered } from "./sw-privacy";
+import { topFrame } from "./top-frame";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
@@ -179,7 +180,7 @@ async function navStalled(tabId: number, sentTo: string | undefined): Promise<{ 
 async function documentOn(tabId: number): Promise<string | undefined> {
     const known = navBarrier.currentDocument(tabId);
     if (known) return known;
-    const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string } | null;
+    const frame = await topFrame(tabId) as { documentId?: string } | null;
     return typeof frame?.documentId === "string" ? frame.documentId : undefined;
 }
 

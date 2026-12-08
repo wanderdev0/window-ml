@@ -11,6 +11,7 @@ import { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES } from "../page-relay";
 import { START_REFUSED } from "../agent-start";
 import { defineState } from "../state-registry";
 import { tabCovered } from "./sw-privacy";
+import { topFrame } from "./top-frame";
 
 const asList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const asLevels = (v: unknown): Record<string, AgentLevel> => {
@@ -170,7 +171,7 @@ defineState({
     describe: "What the site in the run's tab may do: use window.ml (always, this session, denied), start agents, approve its own actions. Only a session approval and its agent level end with the browser; the rest persists.",
     read: async ({ tabId }) => {
         if (tabId == null) return undefined;
-        const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { url?: unknown } | null;
+        const frame = await topFrame(tabId) as { url?: unknown } | null;
         const url = typeof frame?.url === "string" ? frame.url : (await Promise.resolve(chrome.tabs?.get?.(tabId)).catch(() => null))?.url;
         const origin = originOf(url);
         return origin ? { origin, ...levelsFor(await readSiteLists(), origin) } : undefined;

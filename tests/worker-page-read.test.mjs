@@ -9,7 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
-import { checkPageTable, PAGE_TABLE_CAPS, PAGE_READ_REFUSED, PAGE_READ_SLOW } from "../src/sw/worker-page-read.ts";
+import { checkPageTable, PAGE_TABLE_CAPS, PAGE_READ_REFUSED, PAGE_READ_SLOW, PAGE_READ_NO_TAB } from "../src/sw/worker-page-read.ts";
 import { wireCall } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
@@ -30,7 +30,7 @@ const SHEET = "https://docs.google.com/spreadsheets/d/abc123/edit";
  * raised MlError would. Returns what reached the tab, the sandbox and the backend, each table answer, and what the
  * driver was told.
  */
-async function run(call, { page = () => undefined, debuggerCmd, cfg = {}, before = () => {}, waitMs = 0, cell = [] } = {}) {
+async function run(call, { page = () => undefined, debuggerCmd, cfg = {}, before = () => {}, waitMs = 0, cell = [], tabId = SITE.id, startOpts } = {}) {
     let turns = 0, last = null;
     const pyRuns = [], subs = [], answers = [];
     const bg = loadBackground({
@@ -65,7 +65,7 @@ async function run(call, { page = () => undefined, debuggerCmd, cfg = {}, before
         },
     });
     before(bg);
-    await bg.context.__mlStartUserRunForTest(SITE.id, { task: "read the report", surface: "hud" });
+    await bg.context.__mlStartUserRunForTest(tabId, { task: "read the report", surface: "hud" }, startOpts);
     for (let i = 0; i < 3000 && turns < 2; i++) await tick();
     for (const end = Date.now() + waitMs; turns < 2 && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
     await new Promise((r) => setTimeout(r, 20));
@@ -152,6 +152,17 @@ test("every image × table-source combination of a worker-run python_exec runs i
             assert.ok(!w.bg.tabMessages.some(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && JSON.stringify(m.payload).includes("return 1")), `${label}: the code reached the page`);
         }
     }
+});
+
+test("a python_exec cell's ml.table in a run with NO tab is refused with the no-tab sentence, and no page is asked", T, async () => {
+    // A run started with no tab (NO_TAB, -1; TABLESS_RUN.md): there is no page to read, so "run it again" would not help.
+    // With no tab there is no card on a page: the approval is answered in the worker, as the session's own surface would.
+    let spin;
+    const before = (bg) => { spin = setInterval(() => { for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true); }, 5); };
+    const w = await run({ name: "python_exec", args: { code: "ml.table('table#t')" } }, { cell: ["table#t"], tabId: -1, waitMs: 8000, before, startOpts: { approvalRouting: "both" } }).finally(() => clearInterval(spin));
+    assert.equal(w.pyRuns.length, 1, `the cell ran: ${w.result}`);
+    assert.equal(w.answers[0]?.error?.message, `ml.table: ${PAGE_READ_NO_TAB}`, JSON.stringify(w.answers));
+    assert.deepEqual(w.reads(), [], "no page was asked");
 });
 
 // --- fetch_url's session render of the page the run is on runs in the worker ---
