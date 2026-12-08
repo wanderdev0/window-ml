@@ -671,8 +671,11 @@ test("on a crashed tab, a worker look and locate answer with the text a page bui
     assert.match(builtin, /crashed/, `the page builtin is told the page crashed: ${builtin}`);
     assert.equal(look, builtin.replace('"scroll"', '"look"'), "look: the page builtin's text, its own name");
     assert.equal(locate, builtin.replace('"scroll"', '"locate"'), "locate: the page builtin's text, its own name");
-    const unreachable = (await w.bg.context.__mlRunLog.all()).filter((r) => r.subsystem === "page" && r.kind === "unreachable").map((r) => r.reason);
-    assert.deepEqual(unreachable, ["crashed", "crashed", "crashed"], "each call logs the crash");
+    // Each tool's preview send and its call both meet the crash, so each tool logs it twice; what is asserted is that
+    // every one of the three logs it, and nothing is logged as any other state.
+    const unreachable = (await w.bg.context.__mlRunLog.all()).filter((r) => r.subsystem === "page" && r.kind === "unreachable");
+    assert.deepEqual([...new Set(unreachable.map((r) => r.reason))], ["crashed"], "the crash, never another state");
+    assert.deepEqual([...new Set(unreachable.map((r) => r.detail?.tool))], ["scroll", "look", "locate"], "each call logs the crash");
 });
 
 test("on a tab whose renderer died while it navigated, a worker look says so without waiting out the navigation barrier", { timeout: 60000 }, async () => {
