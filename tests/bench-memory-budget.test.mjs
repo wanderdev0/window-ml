@@ -5,11 +5,11 @@
 // paste-ready commands, the runs turned away, the hints.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, utimesSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseSize, fmtBytes, autoLimit, parseMemoryLevel, parseVmStat, parseMeminfo, processTable, treeRss, parseSwapUsage, parseCompressed, ledgerOut, withLedger, withFileLock, ledger, register, update, unregister, measureLedger,
+import { parseSize, fmtBytes, autoLimit, parseMemoryLevel, parseVmStat, parseMeminfo, processTable, treeRss, parseSwapUsage, parseCompressed, ledgerOut, withLedger, withFileLock, take, ledger, register, update, unregister, measureLedger,
     budgetState, admits, notYetResident, PENDING_MS, tooSmall, p90, openFootprints, logFootprint, predictBrowser, startBudget, ASSUMED_BROWSER, PAUSED_EXIT, joinLedger, roomWarning, setLimit, pausesAt } from "../tests/e2e/bench/memory-budget.mjs";
 import { failureShape, groupHeld, groupCommands, freeingCommands, menuText, shellLine, inDir, HOLD_HINTS } from "../tests/e2e/bench/hold-menu.mjs";
 import { doneLine } from "../tests/e2e/bench/sinks.mjs";
@@ -124,9 +124,17 @@ test("a lock from a copy before the holder record is taken once its directory is
     mkdirSync(`${f}.lock`);
     const old = new Date(Date.now() - 60_000);
     utimesSync(`${f}.lock`, old, old);
-    const t0 = Date.now();
-    register({ kind: "runner", pid: process.pid }, f);
-    assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
+    // In a CHILD with a hard kill: a waiter that keeps finding the lock old without ever taking it spins in this row's
+    // synchronous loop, which in-process is not a failing row but a file hung to the run-level timeout. It registers
+    // THIS process's pid: the ledger drops dead pids on read, and the child has exited by the time the row reads.
+    const mod = new URL("../tests/e2e/bench/memory-budget.mjs", import.meta.url).href;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e",
+        `const m = await import(${JSON.stringify(mod)}); const t0 = Date.now(); m.register({ kind: "runner", pid: ${process.pid} }, ${JSON.stringify(f)}); process.stdout.write(String(Date.now() - t0));`],
+        { encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" });
+    assert.equal(r.signal, null, `the waiter was still spinning at 5 s (${r.signal}); stderr: ${r.stderr}`);
+    assert.equal(r.status, 0, `the child exited ${r.status}; stderr: ${r.stderr}`);
+    const took = Number(r.stdout);
+    assert.ok(Number.isFinite(took) && took < 1000, `the old lock was taken in ${JSON.stringify(r.stdout)} ms`);
     assert.equal(ledger(f).length, 1);
 });
 
@@ -138,6 +146,19 @@ test("a lock whose recorded holder is gone is taken at once, not after a wait", 
     register({ kind: "runner", pid: process.pid }, f);
     assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms to take a lock whose holder is gone`);
     assert.equal(ledger(f).length, 1);
+});
+
+// TAKE'S OWN CHECK, not withFileLock's read: the holder can CHANGE between that read and take's rename (the old holder
+// dies, a new live one writes its record), so take re-reads what it CLAIMED and puts a live holder's record back. A
+// take without that check breaks in on a live holder mid-hold, and both then write the ledger from one reading.
+test("take puts a live holder's record back: the lock stays, its record stays, and no claim is left beside it", () => {
+    const f = tmpLedger(), lock = `${f}.lock`;
+    mkdirSync(lock);
+    writeFileSync(path.join(lock, "holder.json"), JSON.stringify({ pid: process.pid }));
+    assert.equal(take(lock), false, "a live holder's lock is not taken");
+    assert.ok(existsSync(lock), "the lock directory is still there");
+    assert.deepEqual(JSON.parse(readFileSync(path.join(lock, "holder.json"), "utf8")), { pid: process.pid }, "the record is back, naming the holder");
+    assert.deepEqual(readdirSync(path.dirname(lock)).filter((n) => n.includes(".claim-")), [], "and the claim was renamed back, not left beside it");
 });
 
 // A LIVE HOLDER IS NEVER BROKEN IN ON. Until 2026-12-07 the lock was taken from its holder after 10 s of age or 5 s of

@@ -1196,6 +1196,9 @@ test("a job submitted before twenty short ones that finishes LAST keeps its reco
     assert.equal(look("s01", { dir }).job, null, "the earliest ENDED record is the one beyond the newest 20");
     assert.equal(fs.existsSync(shorts[0].log), false, "its log goes with it");
     assert.equal(look("s20", { dir }).job?.state, "done", "the newest stays");
+    // The records the count KEEPS keep their logs too: a prune that deletes the log of every record past the hour,
+    // whatever the count says, empties these while their records survive, and no row above would notice.
+    for (const r of shorts.slice(1)) assert.ok(fs.existsSync(r.log), `${r.ticket} is kept, so its log is kept`);
 });
 
 test("a finished record younger than an hour is never pruned, however many finished after it", () => {
@@ -1222,6 +1225,9 @@ test("a record past the hour AND beyond the newest twenty is pruned; inside eith
     const dir2 = tmpDir(), olds = Array.from({ length: 20 }, (_, i) => logOf(dir2, finishedRec(`o${i}`, now - 3 * 60 * 60_000 + i * 1000)));
     writeQueue(dir2, olds);
     assert.equal(look("o0", { dir: dir2 }).job?.ticket, "o0", "the oldest of the newest 20 is kept whatever its age");
+    // Kept by the count past the hour is still kept: a prune that deletes every kept record's log once it is an hour
+    // old leaves these records without their logs, and the row above only ever looked at the record.
+    for (const r of olds) assert.ok(fs.existsSync(r.log), `${r.ticket} is inside the newest 20, so its log is kept`);
 });
 
 test("a record with no endedAt counts as old: beyond the newest twenty it is pruned, whatever the other records' age", () => {

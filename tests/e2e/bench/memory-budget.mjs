@@ -207,7 +207,7 @@ const holderOf = (lock) => { try { const h = JSON.parse(fs.readFileSync(path.joi
 /** Take the lock directory away from a holder PROVABLY gone: move its record to a name only this process can claim
  *  (the rename is atomic, so one waiter wins, and a live holder's record is never removed unread), then check what was
  *  claimed — a live holder's record is put back, anything else is deleted. False when someone else claimed it first. */
-function take(lock) {
+export function take(lock) {
     const claim = `${lock}.claim-${process.pid}-${++claims}`;
     try { fs.renameSync(path.join(lock, HOLDER), claim); } catch { return false; }
     let h = null; try { h = JSON.parse(fs.readFileSync(claim, "utf8")); } catch { /* gone */ }
