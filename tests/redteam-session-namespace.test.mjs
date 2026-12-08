@@ -274,14 +274,47 @@ test("the next origin on the same tab gets { data: false } for a steer, byte-equ
     r.bg.commit(7, { documentId: "doc-b", url: `${B}/` });
     await tick();
     // Both branches of pageInject (sw-page-turn.ts): a plain steer, and a wait for the person. Neither may say why.
+    // `text: ""` is what the real client sends (src/ml/ml-agent.ts, waitForPerson): without it the payload check in
+    // route() refuses the shape before pageInject and the wait branch is never reached.
     const steer = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerunH1", text: "STEER" } }, pageB(7));
-    const wait = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerunH1", waitForPerson: "the person is needed" } }, pageB(7));
+    const wait = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "pagerunH1", text: "", waitForPerson: "the person is needed" } }, pageB(7));
     // Positive control: an id nobody holds is a plain `{ data: false }`; the refusals must be that same answer.
     const unknown = await r.bg.send({ type: "INJECT_MESSAGE", payload: { runId: "deadbeef01", text: "STEER" } }, pageB(7));
     assert.equal(JSON.stringify(steer), JSON.stringify({ data: false }), `a plain steer was told why: ${JSON.stringify(steer)}`);
     assert.equal(JSON.stringify(wait), JSON.stringify({ data: false }), `a wait for the person was told why: ${JSON.stringify(wait)}`);
     assert.equal(JSON.stringify(unknown), JSON.stringify({ data: false }), "positive control: an unknown-id steer was not the plain no-op");
     await r.finish();
+});
+
+test("a text-less steer payload answers byte-equal for another origin's held id, an unknown id and the page's own id", T, async () => {
+    // A hostile page sends whatever shape it likes. The shape check runs first in route(), before any ownership or
+    // liveness lookup, so its answer must not vary with whether the id is held, by whom, or not at all: no oracle
+    // before pageInject either. The row pins the equality, not the wording of the shape refusal.
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const bg = loadBackground({
+        siteGate: true, config, local: { ...lists },
+        openTabs: [{ id: 7, url: `${A}/`, title: "A" }, { id: 8, url: `${B}/`, title: "B" }],
+        onFetch: async (call) => {
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            await held;
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async () => undefined,
+    });
+    const start = (runId, tabId, origin) => bg.send(startReq(runId), { tab: { id: tabId, url: `${origin}/` }, url: `${origin}/`, origin, frameId: 0 });
+    const theirs = start("pagerunH1", 7, A);
+    const own = start("pagerunB1", 8, B);
+    await until(() => live(bg, "pagerunH1") && live(bg, "pagerunB1"));
+    const probe = (runId) => bg.send({ type: "INJECT_MESSAGE", payload: { runId, waitForPerson: "the person is needed" } }, pageB(8));
+    const [theirsId, unknownId, ownId] = [await probe("pagerunH1"), await probe("deadbeef01"), await probe("pagerunB1")];
+    for (const [name, got] of [["another origin's held id", theirsId], ["an unknown id", unknownId], ["the page's own id", ownId]]) {
+        assert.ok(got?.error, `a text-less steer of ${name} was acted on: ${JSON.stringify(got)}`);
+    }
+    assert.equal(JSON.stringify(theirsId), JSON.stringify(unknownId), `the held and the unknown id read differently: ${JSON.stringify({ theirsId, unknownId })}`);
+    assert.equal(JSON.stringify(theirsId), JSON.stringify(ownId), `another origin's id and the page's own id read differently: ${JSON.stringify({ theirsId, ownId })}`);
+    release();
+    await Promise.all([theirs.catch(() => undefined), own.catch(() => undefined)]);
 });
 
 test("a page of the next origin on the same tab cannot resume the run the previous origin started", T, async () => {
@@ -526,7 +559,7 @@ test("every page refusal for a run id is one byte-equal answer", T, async () => 
     await person.finish();
 });
 
-test("RED TEAM: a page-chosen run id is its own origin's — another origin cannot claim it first", { ...T, todo: "open: worker-hosted page-run ids are ONE namespace across origins (runInboxes/bgRuns by id), and the first claimer wins: origin B starts a run under the id origin A's script is about to pick (\"r1\"), and A's own START_RUN under it is refused (\"Run \\\"r1\\\" belongs to another tab\"). A site can therefore predictably deny another its id, or hold it. Not repaired in this PR; small-fixes opens the issue. Fix direction: a page's run id is its own origin's (keyed the way its session is), so the same page-chosen id can exist once per site." }, async () => {
+test("RED TEAM: a page-chosen run id is its own origin's — another origin cannot claim it first", { ...T, todo: "open (#2309): worker-hosted page-run ids are ONE namespace across origins (runInboxes/bgRuns by id), and the first claimer wins: origin B starts a run under the id origin A's script is about to pick (\"r1\"), and A's own START_RUN under it is refused (\"Run \\\"r1\\\" belongs to another tab\"). A site can therefore predictably deny another its id, or hold it. Not repaired in this PR; small-fixes opens the issue. Fix direction: a page's run id is its own origin's (keyed the way its session is), so the same page-chosen id can exist once per site." }, async () => {
     // B claims the id A will pick, and its run is held, so the claim outlives the request.
     const b = await livePageRun({ runId: "r1", tabId: 8, origin: B });
     try {
