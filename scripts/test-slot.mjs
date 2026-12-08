@@ -111,8 +111,12 @@ export const SIGNAL_COOLOFF_MS = 30_000;
 export const SHORT_RUN_MS = 1_000;
 /** The longest `--max-time` (minutes): a day. */
 export const MAX_TIME_MAX_MIN = 24 * 60;
-/** How many finished jobs the queue keeps (their logs go with them). */
+/** How many finished jobs the queue keeps (their logs go with them), by when they ENDED — never by submit order: a
+ *  long suite submitted first finishes last, and is the newest record. */
 const KEEP_DONE = 20;
+/** A finished record and its log are kept at least this long whatever the count, so the pass that ends a job cannot
+ *  prune it before its waiter reads it (2026-12-07: nine `wait`s found "no ticket" that way). */
+const PRUNE_AGE_MS = 60 * 60_000;
 /** Footprints of the last this-many runs of a kind (or of a shape) decide the price. */
 const FOOTPRINTS_USED = 40;
 /** A run shorter than this is not measured: it never filled its workers. */
@@ -515,8 +519,15 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
         else continue;
         reaped.push(j);
     }
+    // Prune by END, not by submission order (a long job submitted first is the newest record when it finishes), and
+    // never a record that ended within PRUNE_AGE_MS: this very pass may have marked it (a reaped `lost`), and its
+    // waiter has to be able to read it. A record with no `endedAt` counts as old.
+    const ended = (j) => { const t = Date.parse(j.endedAt ?? ""); return Number.isNaN(t) ? 0 : t; };
+    const nowMs = Date.parse(now);
     const done = state.jobs.filter((j) => !["queued", "running"].includes(j.state));
-    for (const j of done.slice(0, Math.max(0, done.length - KEEP_DONE))) {
+    const beyond = [...done].sort((a, b) => ended(a) - ended(b)).slice(0, Math.max(0, done.length - KEEP_DONE));
+    for (const j of beyond) {
+        if (nowMs - ended(j) < PRUNE_AGE_MS) continue;
         try { if (j.log) fs.rmSync(j.log, { force: true }); } catch { /* gone */ }
         state.jobs.splice(state.jobs.indexOf(j), 1);
     }
@@ -780,7 +791,13 @@ export async function waitFor(ticket, { dir = slotDir(), log = (s) => console.er
     let lastSaid = 0;
     for (;;) {
         const q = look(ticket, { dir, deps });
-        if (!q.job) throw new Error(`test-slot: no ticket ${ticket} (finished jobs are kept for the last ${KEEP_DONE})`);
+        if (!q.job) {
+            // A pruned ticket's FOOTPRINT still says when it ended (both exports strip the record, not the footprints):
+            // name the ending instead of a bare "no ticket", so a waiter can tell a finished-and-pruned job from a typo.
+            const seen = (deps.readFootprints ?? readFootprints)(dir).findLast((f) => f.ticket === ticket && f.at);
+            if (seen) throw new Error(`test-slot: no ticket ${ticket}: it finished ${age(seen.at)} ago after ${mins(seen.durationMs ?? 0)}, and the queue pruned its record (finished records are kept an hour, and the newest ${KEEP_DONE} finished)`);
+            throw new Error(`test-slot: no ticket ${ticket} (finished jobs are kept for the last ${KEEP_DONE})`);
+        }
         if (!["queued", "running"].includes(q.job.state)) {
             if (tail && q.job.log) { try { log(fs.readFileSync(q.job.log, "utf8").split("\n").slice(-tail).join("\n")); } catch { /* no log */ } }
             return q.job;

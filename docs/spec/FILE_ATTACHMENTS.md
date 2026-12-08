@@ -553,15 +553,35 @@ Built (2026-10-29, `pdfTextBudget` and `fitPages`):
 
 The files a session holds, in one place, in the CALM view.
 
-- **Where.** A panel on the right of the chat, its own, not the dev view's dock (dock-layout.ts), which is for
-  rearranging debugging panels. It has tabs, and Files is the first: a canvas, artifacts or a whiteboard later become
-  tabs of this panel, not panels of their own.
+- **Where.** Files is a Dock panel (`dock.tsx`, `dock-layout.ts`, id `files`), on the right edge until it is moved, and
+  then it is movable, resizable and tabbable like any other: the tab bar is its header and its close, and the layout
+  (where it sits, the edge's size, a split) is remembered per device. Later calm panels (pinned messages, a canvas) are
+  Dock panels too. A panel has a category, `kind: "user" | "dev"` (absent is `dev`), that decides only where its opener
+  lives (a user panel opens from the session, as Files does from its header button), whether the calm view offers that
+  opener (a user panel always; a dev panel as it does today) and the order of tabs in a shared group (user panels
+  before dev ones, applied where a panel joins a group, never by re-sorting a stored layout). Moving, resizing and
+  remembering do not read it.
+- **Three views**, chosen by three icon buttons in the tab bar and remembered per device. The tree is the file tree.
+  The list is a table of one folder (Name, Size, Modified, Kind): a header sorts by its column, folders stay first, the
+  same header again reverses it, and `aria-sort` says which; a folder row opens on a click or Enter, and a way up
+  leads to the parent. The grid is tiles of one folder: a large icon for the kind of each entry, chosen by its
+  extension, with the name under it. Grid THUMBNAILS (of an image or a PDF page) wait on a command that reads a file's
+  bytes, which the panel does not have; the list and the grid read only the fields the listing already carries.
+- **The path bar**, at the top of the panel body: breadcrumbs (a root and a segment per folder), and a text field
+  (pressing the bar's empty space, or its edit control) that completes the folders of the folder being typed in by
+  case-insensitive prefix, listing them lazily through a listing of its own, so typing does not expand the tree. Up
+  and Down move, Tab or Enter on a suggestion completes it, Enter on a full path goes there, Escape cancels, and a
+  path that is not a folder says so under the bar. In the tree it expands down to the path and scrolls it into view; in
+  the list and the grid it sets the folder. It only NAVIGATES: no row action is reachable by typing, a hidden folder
+  completes with its mark and nothing of what is inside is read, and nothing outside the session's files completes or
+  opens (a leading `/`, `~`, `\`, an empty segment, `.` and `..` are refused with the same message and send no listing).
 - **Getting rid of it.** Closed until opened, from a header button carrying the session's file count. It never opens
   itself: attaching a file moves the count, not the panel. Whether it is open is remembered per device (UI state,
   marked as such in the state registry), and a close button sits in its header.
-- **Narrow screens.** On a phone it opens as a full-height sheet, the app's existing sheet look; on a narrow desktop
-  window it slides over the chat rather than squeezing it. A calm-view change is a change to `mobile/` too (the one
-  design language rule), so the phone gets it in the same work.
+- **Narrow screens.** The Dock draws every open panel as ONE full-screen region over the whole page, with their tabs
+  (no edge to drag to, no resize); Files closes from its tab's ✕ (or the group's `⋮`, Close). The phone app embeds only
+  the transcript (`SessionPane`, `native-embed.tsx`) and has never drawn this panel, so nothing in `mobile/` changes; the
+  web build at phone width and a narrow desktop window get the full-screen form.
 - **A row per file**: the name, size and page count; what the model was sent ("pages 1-11 sent, 12-30 held back"); and
   the chip's own actions (open the file). An upload in progress is a row with its bar.
 - **What "held" means.** The hub keeps a file's chunks only in transit (15 minutes, an LRU over 60 MiB); a file is

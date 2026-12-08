@@ -10,6 +10,7 @@ import { recordHousekeeping } from "./sw-housekeeping";
 import { defineJob } from "../job-registry";
 import type { PriceRef, TokenUsage } from "../contract/contract-chat";
 import { priceBook, callCost, type PriceOf, type CallCost, type CallToPrice, isOffPeak } from "../spend/price-book";
+import { bytesToB64 } from "../contract/bytes-b64";
 
 /** How old the snapshot may get before a call asks the service again (it refreshes hourly). */
 const STALE_MS = 60 * 60 * 1000;
@@ -211,9 +212,7 @@ export async function priceBody(hash: unknown): Promise<{ source: string; conten
     const row = await store(BODIES, "readonly").then((st) => st ? done(st.get(hash.toLowerCase())) as Promise<BodyRow | undefined> : undefined).catch(() => undefined);
     if (!row) return null;
     const u8 = new Uint8Array(row.bytes);
-    let bin = "";
-    for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000));
-    return { source: row.source, contentType: row.contentType, base64: btoa(bin) };
+    return { source: row.source, contentType: row.contentType, base64: bytesToB64(u8) };
 }
 
 /** How many price books stay parsed at once. Each holds a few megabytes of parsed price lists, and a session's calls

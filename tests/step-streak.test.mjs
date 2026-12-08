@@ -230,6 +230,21 @@ test("a PENDING APPROVAL is the one call group-all still refuses to hide", () =>
     assert.deepEqual(kinds(out), ["exec×2", "fetch_url", "exec×2"], "the gate stands between two groups");
 });
 
+test("a turn whose reply's calls never started (a cut run's resume) is not folded: group-all leaves its line standing between two groups", () => {
+    // Its never-started line says what the model was not sent after the resume; folded, a person would not see it.
+    const cut = { ...turn(3, "exec"), neverStarted: ["exec"] };
+    const out = all([turn(1, "exec"), turn(2, "exec"), cut, turn(4, "exec"), turn(5, "exec")]);
+    assert.deepEqual(kinds(out), ["exec×2", "exec", "exec×2"], "the turn stands between two groups");
+    assert.deepEqual(out[1].neverStarted, ["exec"], "its never-started line is still there to draw");
+});
+
+test("the ordinary fold does not take a turn whose calls never started into a streak", () => {
+    const cut = { ...turn(2, "exec"), neverStarted: ["exec"] };
+    const out = foldStreaks([turn(1, "exec"), cut, turn(3, "exec")]);
+    assert.deepEqual(kinds(out), ["exec", "exec", "exec"], "three single-exec turns, the middle one not folded");
+    assert.deepEqual(out[1].neverStarted, ["exec"]);
+});
+
 test("a nested ask still WAITING is a decision too: a step already past its own gate is not folded over it", () => {
     // The sequence that was seen: the exec's own gate is answered, the step runs, and the `ml.sh` call it makes raises
     // an ask of its own. That step is no longer `awaitingApproval`, so only its `asks` say a person is needed, and a

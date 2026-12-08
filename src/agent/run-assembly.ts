@@ -20,6 +20,7 @@ import { stepBudget } from "./step-budget";
 import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
 import { buildDereferenceTool, withComposeNote } from "../tools/tools";
 import { PAGE_CONTEXT_HEAD } from "./output-clip";
+import { secretsSystemSection } from "../tools/secrets-docs-arm";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { capMinutes, clampDetachedMs } from "../python/py-lease";
 import { idleMinutes } from "../python/py-reap";
@@ -440,7 +441,8 @@ export function composeSystemPrompt(f: PromptFacts): string {
         if (f.navigate === false) systemPrompt += NAV_OFF_CLAUSE;
     }
     if (f.systemAppend) systemPrompt += `\n\nTask-specific notes:\n${f.systemAppend}`;
-    return systemPrompt;
+    // A bench variant (`system` arm of the secrets sweep) appends the Secrets section; empty, so unchanged, in what ships.
+    return systemPrompt + secretsSystemSection();
 }
 
 /**

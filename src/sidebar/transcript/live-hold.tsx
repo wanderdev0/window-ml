@@ -87,7 +87,7 @@ export function HeldStep({ st, slot, young, children }: { st: AgentStep; slot: n
  * how many of that turn's calls have a step now (Infinity once nothing more will come of them). When the time is served the
  * cells that have a step go at once if their step opens to take their characters, and otherwise fold away over `LIVE_LEAVE_MS`.
  */
-export function HeldLive({ ls: incoming, landed, render }: { ls: Session["liveStream"] | undefined | null; landed: (step: number) => number; render: (ls: NonNullable<Session["liveStream"]>, rest: boolean, leaving: ReadonlySet<number>) => ComponentChildren }) {
+export function HeldLive({ ls: incoming, final, landed, render }: { ls: Session["liveStream"] | undefined | null; /** the stream the landed step cleared, as last written (`Session.liveLast`) */ final?: Session["liveStream"] | null; landed: (step: number) => number; render: (ls: NonNullable<Session["liveStream"]>, rest: boolean, leaving: ReadonlySet<number>) => ComponentChildren }) {
     void tick.value;
     // The next turn's stream arrives EMPTY (nothing written yet) and draws nothing: it does not displace a held block, which
     // goes when something has actually been written to replace it.
@@ -112,6 +112,9 @@ export function HeldLive({ ls: incoming, landed, render }: { ls: Session["liveSt
     const fold = new Set<number>();
     let owed = 0;
     const now = Date.now();
+    // Hold what was last WRITTEN: the last piece and the step can reach the page in one render, and the stream drawn before
+    // them is short of the end and reads as written in one piece (code-morph.ts `wasStreamed`), so nothing would fly.
+    if (!ls && last.current && final && final.step === last.current.step && final !== last.current) last.current = final;
     if (!ls && last.current) {
         const l = last.current;
         const calls = l.calls ?? [];
