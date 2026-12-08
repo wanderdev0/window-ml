@@ -41,6 +41,18 @@ async function startRun(script, task, surface = "overlay") {
 }
 const hudFrame = (page) => page.frames().find((f) => f.url().includes("sidebar.html"));
 const hudText = async (page) => { const f = hudFrame(page); return f ? (await f.locator("body").textContent().catch(() => "")) : ""; };
+/** The card's frame, once it has stopped moving: the card grows to fit what it shows, and a click aimed while it still
+ *  grows lands where its button was, not where it is. On a cold browser that took longer than the click waited. */
+async function settledHud(page) {
+    let last = "";
+    await expect.poll(async () => {
+        const box = JSON.stringify(await (await hudFrame(page)?.frameElement().catch(() => null))?.boundingBox());
+        const still = box === last;
+        last = box;
+        return still;
+    }, { timeout: 10000, intervals: [250] }).toBe(true);
+    return hudFrame(page);
+}
 
 /** Fail a sidebar run with `script`'s failing call, check what it names, click Retry and wait for the run to finish. */
 async function failThenRetry(script, task, { names, calls = 1 }) {
@@ -81,7 +93,9 @@ test("a first turn cut mid-answer: the HUD names the cut, and its Retry finishes
         const t = await hudText(page);
         expect(t).toMatch(CUT_NAMED);
         expect(t).not.toMatch(/Backend unreachable/i);
-        await hudFrame(page).getByRole("button", { name: "Retry" }).first().click();
+        const n0 = fake.calls().length;
+        await (await settledHud(page)).getByRole("button", { name: "Retry" }).first().click();
+        await expect.poll(() => fake.calls().length - n0, { timeout: 20000 }).toBe(1);
         await expect.poll(() => hudText(page), { timeout: 20000 }).toContain(RESUMED);
         await page.close();
     } finally {
@@ -89,14 +103,16 @@ test("a first turn cut mid-answer: the HUD names the cut, and its Retry finishes
     }
 });
 
-test("a turn cut after a tool step: Retry sends the tool's result again and runs the tool once", async () => {
+test("a turn cut after a tool step: Retry sends the tool's result again, runs the tool once, and numbers a later step after it", async () => {
     test.setTimeout(120_000);
-    const script = [{ tool: "exec", args: { js: "document.title" } }, { content: "never whole", emit: CUT }, { content: RESUMED }];
+    // A tool call AFTER the Retry too: the retried turn's steps are numbered past the failed turn's, so the second
+    // call is a row of its own rather than a patch over the first (the step and seq bases the failure stored).
+    const script = [{ tool: "exec", args: { js: "document.title" } }, { content: "never whole", emit: CUT }, { tool: "exec", args: { js: "document.title.length" } }, { content: RESUMED }];
     const { page, frame, retried } = await failThenRetry(script, "tool then cut", { names: CUT_NAMED, calls: 2 });
-    expect(retried.length).toBe(1);
+    expect(retried.length).toBe(2);
     // The retried call ends on the tool's result: the step that finished is answered, not run again.
     expect(retried[0].messages.at(-1).role).toBe("tool");
-    expect(await frame.locator(".astep.tool").count()).toBe(1);
+    await expect.poll(() => frame.locator(".astep.tool").count(), { timeout: 10000 }).toBe(2);
     await page.close();
 });
 

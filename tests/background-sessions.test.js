@@ -324,6 +324,33 @@ test("a run's history is kept for a session the store holds, and dropped for one
     assert.equal(await storedRow(idb, "run00011", 3), null);
 });
 
+test("a kept run whose first turn FAILED after a tool step stores the history it reached, with bases past that step", T, async () => {
+    // What Retry from the stored session resumes from once the worker is gone: without this write the store held
+    // only the per-step checkpoint, taken before the step's result was in and with the turn's own bases.
+    const { IDBFactory } = require("fake-indexeddb");
+    const idb = new IDBFactory();
+    let n = 0;
+    const bg = loadBackground({ config, indexedDB: idb, onFetch: () => (++n === 1
+        ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "no_such_tool", arguments: "{}" } }] } }] })
+        : jsonResponse({ error: { message: "model runner crashed" } }, 500)) });
+    const port = bg.connect("ml-sessions", PAGE);
+    port.send({ type: "sessions" });
+    bg.context.__mlKeepSessionForTest("run00020");
+    const res = await bg.send({ type: "START_RUN", payload: {
+        runId: "run00020", task: "look it up", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 5,
+        autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, tab(7));
+    assert.match(res.error || "", /500/, "the turn failed on the second model call");
+    await flush();
+    const stored = await storedHistory(idb, "run00020");
+    assert.equal(stored.meta?.kind, "agent");
+    const last = stored.messages.at(-1);
+    assert.equal(last.role, "tool", "the reached history ends on the finished step's result");
+    assert.equal(last.tool_call_id, "c1");
+    assert.equal(stored.meta.payload.stepBase, 1, "the next turn's steps are numbered after this one");
+    assert.equal(stored.meta.payload.seqBase, 1);
+});
+
 test("session.pin keeps an unsaved session, writes the pin, and a restarted worker lists it pinned", T, async () => {
     const { IDBFactory } = await import("fake-indexeddb");
     const idb = new IDBFactory();

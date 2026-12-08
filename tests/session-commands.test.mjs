@@ -187,6 +187,33 @@ test("session.continue after a FAILED run is its Retry, through the page; a fini
     }
 });
 
+test("session.continue over every SessionStatus: only capped and error reach the page, each other status is a conflict", async () => {
+    const w = world();
+    const reach = {
+        running: (h) => w.index.ingest(start(h), { tabId: TAB, trusted: true }),
+        waiting: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-step", { step: 1, seq: 1, tool: "exec", pending: true, awaitingApproval: true }), { tabId: TAB, trusted: true }); },
+        done: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "done", steps: 1, hitCap: false }), { tabId: TAB, trusted: true }); },
+        error: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 0, hitCap: false, error: "HTTP 500" }), { tabId: TAB, trusted: true }); },
+        cancelled: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 1, hitCap: false, cancelled: true }), { tabId: TAB, trusted: true }); },
+        capped: (h) => { reach.running(h); w.index.ingest(ev(h, "agent-result", { summary: "", steps: 3, hitCap: true }), { tabId: TAB, trusted: true }); },
+        // A run restored while it was running: the worker died under it (session-index.ts `restore`).
+        interrupted: (h) => w.index.restore([{ summary: { ...w.index.get("aaaa0000"), id: sid(h), status: "running" }, count: 1 }]),
+    };
+    reach.running("aaaa0000");
+    const statuses = ["running", "waiting", "done", "error", "cancelled", "capped", "interrupted"];
+    for (const [i, status] of statuses.entries()) {
+        const hash = `cccc000${i}`;
+        reach[status](hash);
+        assert.equal(w.index.get(hash).status, status, `reached ${status} through the index`);
+        let called = false;
+        w.deps.toPage = async () => { called = true; return "continued"; };
+        const r = await createCommandHandler(w.deps)({ type: "session.continue", session: sid(hash) });
+        const allowed = status === "capped" || status === "error";
+        assert.equal(code(r), allowed ? "ok" : "conflict", status);
+        assert.equal(called, allowed, `${status}: the page ${allowed ? "is" : "is not"} asked`);
+    }
+});
+
 test("session.continue carries a chosen step budget, and refuses one that is not a budget", async () => {
     const w = world();
     w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
