@@ -220,9 +220,11 @@ anywhere after it is left out of what the model is sent, and the assistant messa
 remains. It is a pure function of `history`: it builds new objects, never mutates a message (the identity rule
 above), and writes nothing to `history`, `events` or `views`. Every request builder passes through it: the agent
 turn, a resume, a fork and a compaction's input. The stored reply keeps the never-started calls as the model wrote
-them. The call that WAS in flight when the run stopped gets a synthetic result appended to `history` ("[no result:
-this call was in flight when the run stopped and may or may not have taken effect: check before repeating it]"): that
-is an append to the log, not part of the projection. When slice 5 writes `views`, the projection is either folded into
+them. The call that WAS in flight when the run stopped, one past its approval gate and running, gets a synthetic
+result appended to `history` ("[no result: this call was in flight when the run stopped and may or may not have taken
+effect: check before repeating it]"): that is an append to the log, not part of the projection. A call waiting at its
+gate, refused there, or answered by the read-only try has not started, so it gets none and is left out as never
+started. When slice 5 writes `views`, the projection is either folded into
 the stored view or stays computed; that is slice 5's call.
 
 **A pin is beside the log, not in it.** It is a mark keyed `[hash, seq]` that names a log entry; setting or clearing
