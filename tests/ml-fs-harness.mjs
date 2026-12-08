@@ -22,6 +22,8 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
  * @param o.agent give the reader a store of run-made files (agent-files.ts on fake-indexeddb), so `agent/` holds files
  * @param o.writes build the worker's server and the facade with writes on (iso-channel.ts `fsWrites`, `mlFs`'s
  *   `writes`); implies `agent`. Off, as production builds them until the red-team pass
+ * @param o.workerWrites the worker's switch alone (`fsWrites`), default `writes`; implies `agent`
+ * @param o.bindingWrites the binding's switch alone (`mlFs`'s `writes`), default `writes`; implies `agent`
  * @param o.quotaBytes the session's quota for run-made files (the `filesQuotaMB` setting, in bytes), or an async
  *   function giving it at each ask, for a row that changes the setting mid-write
  * @returns `fs` (ml.fs), `ask` (the world's raw channel, as a script that bypasses the facade would call it), `serve`
@@ -30,8 +32,8 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
  *   server reported), and with `agent`, `put(session, path, bytes)`, which commits a file at a reader path
  *   (`agent/x.txt`) as an earlier run did, `get(session, path)`, its bytes or null, and `usage(session)`, its stored total
  */
-export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, quotaBytes } = {}) {
-    if (writes) agent = true;
+export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes } = {}) {
+    if (workerWrites || bindingWrites) agent = true;
     const data = {}, rows = {};
     for (const [s, files] of Object.entries(sessions)) {
         rows[s] = files.map((f, i) => {
@@ -76,13 +78,13 @@ export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false,
             return undefined;
         },
     });
-    const serve = isoServer(runId, [], { deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }), fs: relay.fs, ...(writes ? { fsWrites: true } : {}) });
+    const serve = isoServer(runId, [], { deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }), fs: relay.fs, ...(workerWrites ? { fsWrites: true } : {}) });
     // As the wrapper's `__chanAsk` does (sw-isolated-exec.ts): an error answer throws, carrying its code.
     const ask = async (req) => {
         const r = await serve(req);
         if (typeof r.error === "string") { const e = new Error(r.error); if (typeof r.code === "string") e.code = r.code; throw e; }
         return r.ok;
     };
-    const fs = mlFs((op, args) => ask({ op: "fs", call: op, args }), { writes });
+    const fs = mlFs((op, args) => ask({ op: "fs", call: op, args }), { writes: bindingWrites });
     return { fs, ask, serve, server, sent, end: relay.end, put, get, usage, clock, committed, reader, store };
 }

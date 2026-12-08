@@ -1,5 +1,6 @@
 // ml-fs-writes.test.mjs — `ml.fs`'s write members with writes ON (ml-fs-harness.mjs, `writes: true`): Node parity on a
-// temp directory, the modes and access(W_OK) per folder, where a write may land, an open file aborted at the exec's
+// temp directory, the modes and access(W_OK) per folder, each of the two switches holding alone (`workerWrites`,
+// `bindingWrites`), a chunk that does not decode, where a write may land, an open file aborted at the exec's
 // end, at the idle limit and by the LRU bound, the splice, the quota, and what a commit reports. Production builds
 // these with writes off until the red-team pass; the writes-off rows are in ml-fs.test.mjs. Spec:
 // docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`: Node's `fs/promises`, with a session's files as its disk" and "Writes".
@@ -195,6 +196,75 @@ test("a relative path writes under the working directory, /files/agent/", T, asy
     const { fs } = writable();
     await fs.writeFile("rel.txt", "here");
     assert.equal(await fs.readFile("/files/agent/rel.txt", "utf8"), "here");
+});
+
+// --- the two switches: each holds alone ---
+
+/** The worker's switch and the binding's, each setting, and what `agent/` reads under it. */
+const SWITCHES = [
+    { workerWrites: false, bindingWrites: false, ro: true },
+    { workerWrites: true, bindingWrites: false, ro: true },
+    { workerWrites: false, bindingWrites: true, ro: false },
+    { workerWrites: true, bindingWrites: true, ro: false },
+];
+
+test("access(agent/x, W_OK) and the mode follow the binding's switch under each of the four settings", T, async () => {
+    for (const { ro, ...sw } of SWITCHES) {
+        const { fs, put } = fsOver({ agent: true, ...sw, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
+        await put("s1", "agent/x.txt", "kept");
+        const at = JSON.stringify(sw);
+        for (const [p, file] of [["/files/agent/x.txt", true], ["/files/agent", false]]) {
+            assert.equal((await fs.stat(p)).mode, file ? (ro ? 0o100444 : 0o100644) : (ro ? 0o40555 : 0o40755), `${at} ${p}`);
+            if (ro) assert.deepEqual(await fails(fs.access(p, fs.constants.W_OK)), { code: "EROFS", syscall: "access", path: p }, `${at} ${p}`);
+            else await fs.access(p, fs.constants.W_OK);
+        }
+        await fs.access("/files/agent/x.txt", fs.constants.R_OK);
+    }
+});
+
+test("the binding's switch off holds alone, with the worker's on: every write member is EROFS and sends no write op", T, async () => {
+    const { fs, sent, get, committed } = fsOver({ workerWrites: true, bindingWrites: false, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
+    const p = "/files/agent/x.txt";
+    for (const flag of ["w", "wx", "w+", "a", "ax", "a+", "r+"]) assert.deepEqual(await fails(fs.open(p, flag)), { code: "EROFS", syscall: "open", path: p }, flag);
+    assert.deepEqual(await fails(fs.writeFile(p, "y")), { code: "EROFS", syscall: "open", path: p });
+    assert.deepEqual(await fails(fs.appendFile(p, "y")), { code: "EROFS", syscall: "open", path: p });
+    assert.deepEqual(await fails(fs.truncate(p)), { code: "EROFS", syscall: "open", path: p });
+    // EROFS before an argument is read, as before the write side: the write members are replaced, not only refused at the open.
+    assert.equal((await fails(fs.writeFile(p, "y", { encoding: "nope" }))).code, "EROFS");
+    assert.equal((await fails(fs.appendFile(p, "y", { signal: AbortSignal.abort() }))).code, "EROFS");
+    assert.equal((await fails(fs.truncate(7))).code, "EROFS");
+    assert.deepEqual(sent.filter((m) => m.type === "FS_CALL" && !["stat", "open", "opendir", "read", "fstat", "close"].includes(m.op)).map((m) => m.op), [], "no write op reached the relay");
+    assert.equal(await get("s1", "agent/x.txt"), null);
+    assert.deepEqual(committed, []);
+});
+
+test("the worker's switch off holds alone, with the binding's on: every write is EROFS and nothing lands", T, async () => {
+    const { fs, sent, get, committed } = fsOver({ workerWrites: false, bindingWrites: true, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
+    const p = "/files/agent/x.txt";
+    const before = sent.length;
+    for (const flag of ["w", "wx", "w+", "a", "ax", "a+", "r+"]) assert.equal((await fails(fs.open(p, flag))).code, "EROFS", flag);
+    assert.equal((await fails(fs.writeFile(p, "y"))).code, "EROFS");
+    assert.equal((await fails(fs.appendFile(p, "y"))).code, "EROFS");
+    assert.equal(sent.slice(before).filter((m) => m.type === "FS_CALL" && !["stat", "open", "opendir", "read", "fstat", "close"].includes(m.op)).length, 0, "no write op reached the relay");
+    assert.equal(await get("s1", "agent/x.txt"), null);
+    assert.deepEqual(committed, []);
+});
+
+// --- a chunk the reader cannot decode ---
+
+test("a write chunk that passes the channel's base64 shape but does not decode (\"A\") is EINVAL, and nothing is stored", T, async () => {
+    const { ask, get, committed } = writable();
+    const txn = await ask({ op: "fs", call: "begin", args: [] });
+    const { wfd } = await ask({ op: "fs", call: "openWrite", args: ["agent/x.txt", "w", txn] });
+    for (const b64 of ["A", "AAAAA", "A=", "AAAAA=="]) {
+        if (!/^[A-Za-z0-9+/]*={0,2}$/.test(b64)) continue;
+        await assert.rejects(ask({ op: "fs", call: "write", args: [wfd, 0, b64] }), { code: "EINVAL" }, b64);
+    }
+    await ask({ op: "fs", call: "write", args: [wfd, 0, "eA=="] });
+    await ask({ op: "fs", call: "closeWrite", args: [wfd] });
+    await ask({ op: "fs", call: "commitTx", args: [txn] });
+    assert.equal(dec(await get("s1", "agent/x.txt")), "x", "only the chunk that decoded");
+    assert.deepEqual(committed, ["s1"]);
 });
 
 // --- an open file that never closes: no partial file, usage unchanged ---
