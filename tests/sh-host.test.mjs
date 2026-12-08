@@ -248,7 +248,7 @@ test("after the update, Check again re-reads a host that was left running: the o
     assert.equal((await status(bg, false)).data.hostOutdated, true, "connected to the old binary");
     version = pinned;   // the installer replaced the binary
     const r = await probe(bg);
-    assert.deepEqual([r.hostOutdated, r.hostVersion], [undefined, pinned], "a fresh hello, not the open port's old one");
+    assert.deepEqual([r.hostOutdated, r.hostVersion], [undefined, pinned], "a fresh hello, not the open port's old one");    assert.deepEqual(ports(bg), [[1, false], [1, false]], "the old binary's port is disconnected, so the process this path retires ends");
 });
 
 test("connected with ml.sh on, a host version that does not parse is unknown in the answer (the status the inspector reads is the same object)", T, async () => {
@@ -407,4 +407,20 @@ test("Check again during a connect opens no second port: it waits for the connec
     assert.equal(r.hostAnswers, true);
     assert.deepEqual(bg.nativeConnects, [HOST], "one port: the probe used the connect's");
     assert.deepEqual(ports(bg), [[0, false]]);
+});
+
+test("Check again during a connect that fails answers from its own hello, and both ports are disconnected", T, async () => {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    const h = holdingHost({ helloGate: gate, version: pinned, refuse: { configure: "BadRoot" } });
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: h.onNative });
+    const measuring = status(bg);
+    await flush();
+    const probing = probe(bg);
+    await flush();
+    open();
+    await measuring;
+    const r = await probing;
+    assert.equal(r.hostAnswers, true, "the failed connect's refusal is not the probe's answer");
+    assert.deepEqual(ports(bg), [[1, false], [1, false]]);
 });

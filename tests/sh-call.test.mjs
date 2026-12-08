@@ -1149,7 +1149,9 @@ test("a port whose other end went is not closed again from this side", async () 
     const g = fakePort();
     g.port.close = () => { throw new Error("Attempting to use a disconnected port object"); };
     const d = new HostClient(g.port);
+    const inFlight = d.start("c1");
     d.close("probe");
+    await assert.rejects(inFlight, (e) => e.code === "Disconnected" && /probe/.test(e.message), "a port that throws on close still fails the calls in flight");
     assert.equal(d.isClosed, true, "a port that throws on close still leaves the client closed");
 });
 
