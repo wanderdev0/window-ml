@@ -42,6 +42,34 @@ for (const state of ["crashed", "gone", "busy", "silent", "unadopted"]) {
     });
 }
 
+// --- a body that catches the error itself, and two questions that fail at once ---
+
+test("a body that catches the PageUnreachable its question met and returns normally still ends the call with that error", async () => {
+    // The legend's body swallows a failed question and returns half a result; the host's record of the unreachable page wins.
+    const thrown = new PageUnreachable("gone", 0);
+    onSend = async () => { throw thrown; };
+    const host = workerVisionHost("run-x", 5, "doc-1", { opMs: 500 });
+    const out = await onWorkerHost(host, async () => { await host.geo.view().catch(() => {}); return "half a result"; }).then((r) => ({ r }), (e) => ({ e }));
+    assert.equal(out.r, undefined, `the body's result or a refusal came back: ${out.r}`);
+    assert.equal(out.e, thrown);
+});
+
+test("two questions in flight that meet different PageUnreachable states: the first to fail is the answer", async () => {
+    // A question asked after the first failure is refused before it is sent, so two reasons meet only questions already
+    // in flight together. The first failure is what the page's state was when the call was first refused.
+    const busy = new PageUnreachable("busy", 7000), gone = new PageUnreachable("gone", 0);
+    let k = 0;
+    onSend = (_tab, msg) => {
+        if (msg?.type !== "RUN_TOOL_IN_PAGE") return Promise.resolve({});
+        const [err, ms] = ++k === 1 ? [busy, 5] : [gone, 40];
+        return new Promise((_, rej) => setTimeout(() => rej(err), ms));
+    };
+    const host = workerVisionHost("run-x", 5, "doc-1", { opMs: 500 });
+    const out = await onWorkerHost(host, () => Promise.allSettled([host.geo.view(), host.geo.view()])).then((r) => ({ r }), (e) => ({ e }));
+    assert.equal(k, 2, "both questions were sent");
+    assert.equal(out.e, busy, `the first failure, not the last: ${out.e?.message ?? out.r}`);
+});
+
 // --- any other failure: the host's fixed sentence, as before ---
 
 test("a layout question that fails another way is still refused with the fixed sentence, never the error's own words", async () => {
