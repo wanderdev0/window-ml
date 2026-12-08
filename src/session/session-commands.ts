@@ -24,6 +24,9 @@ import { ImagesRefused, VISION_UNKNOWN_REFUSAL } from "../image-gate";
 import { holdsShownMarker } from "../secret-scrub";
 
 
+/** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
+export const UNARCHIVE_ID_LIVE = "a live session already has this session's id, so the archived one was left in the archive, unchanged";
+
 /** What a page said it did with a relayed session action. `no-answer`: it did not reply in time. */
 export type PageOutcome = "steer" | "turn" | "cancelled" | "continued" | "busy" | "none" | "no-answer";
 
@@ -86,7 +89,7 @@ export interface CommandDeps {
     /** archived sessions, a page at a time; absent when this runtime keeps no archive */
     listArchived?(o: { before?: number; limit?: number; query?: string }): Promise<{ summary: SessionSummary; snippet?: string }[]>;
     /** bring an archived session back into the live store; false when the archive does not hold it */
-    unarchive?(hash: string): Promise<boolean>;
+    unarchive?(hash: string): Promise<boolean | "live">;
     /** one tab, or null when it is gone */
     getTab(tabId: number): Promise<TabInfo | null>;
     /** relay a session action to the page in a tab and wait for what it did; rejects when nothing listens there */
@@ -489,7 +492,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const session = { runtime: deps.runtime, hash: id.hash };
             if (deps.index.get(id.hash)) return ok({ session });   // already live
             if (!deps.unarchive) return fail("unsupported", "this runtime keeps no archive");
-            return (await deps.unarchive(id.hash)) ? ok({ session }) : fail("not-found", "no such session in the archive");
+            const r = await deps.unarchive(id.hash);
+            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : fail("not-found", "no such session in the archive");
         },
 
         // An unreachable backend is an empty list, not a failure: the picker then offers the default, which is what

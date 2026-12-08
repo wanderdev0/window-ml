@@ -1159,11 +1159,17 @@ export async function liveHeldSessions(): Promise<(session: string) => boolean> 
  * `session.unarchive`: bring a session back from the archive into the live store, so it can be opened and resumed
  * like any other. Written to the store FIRST and removed from the archive after, so a failure between the two leaves it
  * in both rather than in neither. Its month's folder file is then rewritten without it, until it is archived again.
+ *
+ * A session the store already keeps under the same id is never overwritten by, or overwrites, the archived one: nothing
+ * is moved, the archived record stays whole where it is, and the answer is "live" so the person is told.
+ * @returns true when it was brought back, "live" when a live session holds the id, false when the archive has none
  */
-export async function unarchiveSession(hash: string): Promise<boolean> {
+export async function unarchiveSession(hash: string): Promise<boolean | "live"> {
     if (!sessionStore) return false;
     const got = await archiveCall<{ summary: SessionSummary; events: MlDebugEvent[]; history: SessionHistory | null; folder?: SessionFolder | null } | null>("read", { hash }).catch(() => null);
     if (!got) return false;
+    await sessionStore.open();
+    if (sessionStore.has(hash) || sessionStore.has(got.summary.id.hash)) return "live";
     // Its own folder comes back with it, so its next mount finds that folder again. Checked against the id the row is
     // kept under, which is the summary's and not the archive's key: a file could carry two different ones.
     const folder = folderRecordFits(got.summary.id.hash, got.folder) ? got.folder : null;

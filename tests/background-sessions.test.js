@@ -450,6 +450,39 @@ test("an unarchived session comes back with no tab id: an archive has no live ta
     assert.equal(rows().get("arch0042").page.url, "https://example.com/42");
 });
 
+/** A worker whose archive holds `held` (archive key → record), and the archive ops it was sent. */
+function archiveWorld(held, opts = {}) {
+    const ops = [];
+    const bg = loadBackground({
+        config: { ...config, sessionArchive: true }, indexedDB: opts.idb,
+        onArchiveOp: async (msg) => { ops.push(msg.op); return msg.op === "read" ? { ok: true, result: held[msg.args?.hash] ?? null } : { ok: true, result: msg.op === "list" ? [] : null }; },
+    });
+    return { bg, ops };
+}
+
+test("unarchive onto an id the store already holds leaves the archived record in the archive (defect a)", T, async () => {
+    // The archive's key and the id its summary names can differ (a month file edited by something else). The old code's
+    // restoreSession skipped the stored id, and then removed the archive's copy: the archived session was lost.
+    const { IDBFactory } = require("fake-indexeddb");
+    const { indexedDbBackend } = await import("../src/session/session-store.ts");
+    const idb = new IDBFactory();
+    const now = Date.now();
+    const live = { id: { runtime: "local", hash: "f00d0050" }, kind: "agent", status: "done", createdTs: now, lastTs: now, pendingApprovals: 0, saved: true };
+    await indexedDbBackend(idb).append({ hash: "f00d0050", summary: live, lastTs: now, createdTs: now, bytes: 10, count: 1 }, 0, [start("f00d0050")]);
+    const archived = { summary: { ...live, kind: "chat" }, events: [ev("f00d0050", "chat"), ev("f00d0050", "chat-result")], history: null };
+    const { bg, ops } = archiveWorld({ arch0050: archived }, { idb });
+    const { port } = openPage(bg);
+    for (let i = 0; i < 20; i++) await flush();
+    port.send({ type: "cmd", id: 50, command: { type: "session.unarchive", session: { runtime: "local", hash: "arch0050" } } });
+    let answer;
+    for (let i = 0; i < 100 && !(answer = port.messages.find((m) => m.type === "result" && m.id === 50)?.result); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 20; i++) await flush();
+    assert.ok(ops.includes("read"), "positive control: the archive was read");
+    assert.ok(!ops.includes("remove"), `the archived record was removed while the store kept another session under its id: ${JSON.stringify(ops)}`);
+    assert.equal(answer?.error?.code, "conflict", `the person was not told: ${JSON.stringify(answer)}`);
+    assert.equal((await storedRow(idb, "f00d0050")).summary.kind, "agent", "the stored session is untouched");
+});
+
 test("an archived session moves with its own folder, and comes back with it only when it is that session's", T, async () => {
     const now = Date.now();
     const summary = (hash) => ({ id: { runtime: "local", hash }, kind: "agent", status: "done", createdTs: now, lastTs: now, pendingApprovals: 0, saved: true });
