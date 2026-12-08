@@ -82,7 +82,7 @@ import { isoServer, type IsoDeps } from "./iso-channel";
 import { fsCallFor } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
-import { delegateSend, CHANNEL_GONE } from "./delegate-send";
+import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
 import { NAV_COMMIT_MS } from "./nav-barrier";
 import { GATED_BUILTINS } from "../tools/tool-registry";
 import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab } from "./no-tab";
@@ -822,7 +822,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 noteLocalStep(runId, payload.name);
                 // Pages of an attached document (the loop drew them, `_images`) are not on the tab: nothing to wait for.
                 const pages = payload.name === "look" && Array.isArray(payload.args?._images);
-                if (!pages) await navBarrier.whenReady(tabId);
+                // A renderer that died while the tab navigated never re-adopts: say so now, not after the barrier's bound.
+                if (!pages) { await refuseIfCrashed(tabId, { payload }); await navBarrier.whenReady(tabId); }
                 const doc = pages ? null : await topDocument(tabId);
                 const vision = await visionFacts();
                 return payload.name === "look"
