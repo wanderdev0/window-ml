@@ -716,3 +716,87 @@ test("text that does not parse is one error at its place, never a crash", () => 
         assert.equal(r.tree, undefined, src);
     }
 });
+
+// --- defaults, type words, type arguments on a call, and names Object.prototype also has ---
+
+test("a default on the root parameter is refused in every place one can stand, as parameter and nothing else", () => {
+    for (const p of ["({ data } = x)", "({ data }: P = x)", "({ data = x })", "({ data = x }: P)", "({ data } = alert(1))", "({ data }: P = alert(1))"]) {
+        const r = refused(`${p} => <Text>{data.x}</Text>`, "parameter", p);
+        assert.deepEqual([...new Set(r.errors.map(e => e.construct))], ["parameter"], `${p}: the type ends at the default, so it is not refused too`);
+    }
+    // a function type's `=>` does not end the parameter type; its default still does
+    assert.deepEqual(refused("({ data }: () => P = x) => <Text>a</Text>", "parameter").errors.map(e => e.construct).sort(), ["parameter", "type:function"]);
+    refused("({ data }) => <List>{data.a.map((i: T = x) => <Li>{i}</Li>)}</List>", "map-callback");
+});
+
+test("type words outside the form: true and false are literal types; never, void, symbol and bigint name no JSON value; this", () => {
+    for (const [w, form] of [["true", "literal"], ["false", "literal"], ["never", "non-json"], ["void", "non-json"], ["symbol", "non-json"], ["bigint", "non-json"], ["this", "this"]]) {
+        refused(slot(`{data.a as ${w}}`), `type:${form}`, `as ${w}`);
+        refused(slot(`{data.a satisfies ${w}}`), `type:${form}`, `satisfies ${w}`);
+        refused(`({ data }: ${w}) => <Text>a</Text>`, `type:${form}`, `: ${w}`);
+        refused(slot(`{data.a as string | ${w}}`), `type:${form}`, `| ${w}`);
+        refused(slot(`{data.a as Array<${w}>}`), `type:${form}`, `<${w}>`);
+    }
+    // a keyword takes no generic arguments and no dotted tail (a name does): the keyword list is what tells them apart
+    refused(slot("{data.a as string<number>}"), "type:other");
+    refused(slot("{data.a as any.x}"), "type:other");
+    refused(slot("{data.a as }"), "type:other");
+});
+
+test("type arguments on a call are refused by name, and the method name is never recorded as a data key", () => {
+    const rows = [
+        ["({ data }) => <List>{data.items.map<Item>(i => <Li>{i}</Li>)}</List>", "data.items.map"],
+        ["({ data }) => <List>{data.items.map<Array<Item>>(i => <Li>{i}</Li>)}</List>", "data.items.map"],
+        [slot("{data.x.toFixed<number>(2)}"), "data.x.toFixed"],
+        [slot("{data.x?.toFixed<number>(2)}"), "data.x.toFixed"],
+        [slot("{f<T>(data.x)}"), null],
+    ];
+    for (const [src, method] of rows) {
+        const r = refused(src, "generic-call");
+        assert.match(r.errors.find(e => e.construct === "generic-call").text, /^a type argument on a call is not in the view language; write the call without <\.\.\.>$/);
+        if (method) assert.ok(!r.chains.some(c => c.chain.text.replace("?.", ".") === method), `${src}: ${method} is not a data key`);
+    }
+    // a `<` that cannot open type arguments is still a comparison
+    refused(slot("{data.a < data.b}"), "comparison");
+    refused(slot("{data.a < 1 && data.b > (2)}"), "and");
+});
+
+test("an attribute named like an Object.prototype member is one no component takes, on every component", () => {
+    const open = { Link: ' href="https://a.example/"', Image: " src={data.p}" };
+    const wrap = (c, attr) => c === "Li" ? `({ data }) => <List><Li${attr}>a</Li></List>`
+        : c === "Image" ? `({ data }) => <Image${open[c]}${attr} />`
+            : `({ data }) => <${c}${open[c] ?? ""}${attr}>${c === "Text" || c === "Link" ? "a" : "<Text>a</Text>"}</${c}>`;
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf", "isPrototypeOf"])
+        for (const c of Object.keys(VIEW_COMPONENTS))
+            for (const v of ["={data.x}", '="a"']) {
+                const r = refused(wrap(c, ` ${name}${v}`), `attribute:${name}`, `<${c} ${name}${v}>`);
+                assert.match(r.errors.find(e => e.construct === `attribute:${name}`).text, new RegExp(`^<${c}> takes no attribute ${name}( \\(it takes [a-z, ]+\\))?$`));
+            }
+});
+
+test("names Object.prototype also has: a tag is an unknown component, a method is refused by its name", () => {
+    for (const n of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"])
+        assert.match(refused(`({ data }) => <${n} />`, `unknown:${n}`).errors[0].text, new RegExp(`^unknown component ${n} `));
+    for (const [s, m, recv] of [["data.x.constructor()", "constructor", "data.x"], ["data.x.valueOf()", "valueOf", "data.x"], ['data.items.hasOwnProperty("a")', "hasOwnProperty", "data.items"], ["data.x.__proto__()", "__proto__", "data.x"]]) {
+        const r = refused(slot(`{${s}}`), `method:${m}`);
+        assert.ok(r.chains.some(c => c.chain.text === recv && c.need === "any"), `${s}: the receiver is read with need any`);
+    }
+});
+
+test("each place the check erases is checked through it: return types, a type's tail, an optional map parameter, a callee", () => {
+    refused("({ data }) => <List>{data.a.map((i): typeof i => <Li>{i}</Li>)}</List>", "type:typeof");
+    refused('({ data }): "a" => <Text>a</Text>', "type:literal");
+    assert.deepEqual(refused(slot("{data.a as T => U}"), "type:function").errors.map(e => e.construct), ["type:function"]);
+    refused("({ data }) => <List>{data.a.map((i?) => <Li>{i}</Li>)}</List>", "map-callback");
+    for (const s of ["(data.x.toFixed)(2)", "data.x.toFixed!(2)"]) {
+        const r = refused(slot(`{${s}}`), "toFixed");
+        assert.ok(!r.chains.some(c => c.chain.text === "data.x.toFixed") && r.chains.some(c => c.chain.text === "data.x" && c.need === "scalar"), s);
+    }
+    refused(slot("{(Math.random)()}"), "random");
+    // the receiver of a .map is checked through parentheses and as, by its own construct
+    assert.deepEqual(refused("({ data }) => <List>{(data.a + 1).map(i => <Li>{i}</Li>)}</List>", "arithmetic").errors.map(e => e.construct), ["arithmetic"]);
+    assert.deepEqual(refused("({ data }) => <List>{((data.a + 1) as 5).map(i => <Li>{i}</Li>)}</List>", "type:literal").errors.map(e => e.construct).sort(), ["arithmetic", "type:literal"]);
+    // a chain inside a refused construct is read through erased syntax between its links
+    for (const s of ["(data.a)!.b + 1", "(data.a as any).b + 1"])
+        assert.ok(refused(slot(`{${s}}`), "arithmetic").chains.some(c => c.chain.text === "data.a.b"), s);
+});

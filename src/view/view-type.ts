@@ -17,6 +17,8 @@ const REASON: Record<string, string> = {
     indexed: "an indexed access type computes a type",
     const: "as const applies to a literal, never to a chain",
     literal: "a literal type is outside the admitted form",
+    "non-json": "it names a type no JSON value has",
+    this: "this in a type names a class instance a view does not have",
     other: "it is outside the admitted form",
 };
 
@@ -78,6 +80,9 @@ export function typeRefusal(text: string): TypeRefusal | null {
             if (name === "typeof" || name === "keyof" || name === "import") fail(name!, at);
             if (name === "const") fail("const", at);
             if (name === "new" || name === "abstract") fail("function", at);
+            if (name === "true" || name === "false") fail("literal", at);
+            if (name === "never" || name === "void" || name === "symbol" || name === "bigint") fail("non-json", at);
+            if (name === "this") fail("this", at);
             if (name === "infer" || name === "unique" || name === "readonly" || name === "asserts" || name === "is") fail("other", at);
             if (!VIEW_TYPE_KEYWORDS.includes(name!)) {
                 while (text[i] === "." && /[A-Za-z_$]/.test(text[i + 1] ?? "")) { i++; ident(); }
@@ -107,7 +112,6 @@ export function typeRefusal(text: string): TypeRefusal | null {
         if (text.startsWith("=>", i)) fail("function", at);
     };
     try {
-        if (!text.trim()) fail("other", 0);
         union();
         ws();
         if (i < text.length) fail("other");

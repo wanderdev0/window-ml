@@ -186,7 +186,7 @@ class Parser {
             if (c !== "\\") { value += c; continue; }
             const e = this.peek(); this.i++;
             const simple: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", "0": "\0" };
-            if (e in simple && !(e === "0" && /\d/.test(this.peek()))) value += simple[e];
+            if (Object.hasOwn(simple, e) && !(e === "0" && /\d/.test(this.peek()))) value += simple[e];
             else if (e === "x") { const h = this.src.slice(this.i, this.i + 2); if (!/^[0-9a-fA-F]{2}$/.test(h)) this.stop(this.i, "a malformed escape"); value += String.fromCharCode(parseInt(h, 16)); this.i += 2; }
             else if (e === "u") {
                 const m = /^(\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4})/.exec(this.src.slice(this.i));
@@ -249,15 +249,16 @@ class Parser {
     // --- types (TypeScript), skipped and recorded ---
 
     /** A type annotation as a `Type` node holding its text, which the check holds to `typeRefusal`'s closed form. */
-    typeNode(stops: string, arrow = false): PNode {
+    typeNode(stops: string, arrow = false, stopAtEq = false): PNode {
         this.ws();
         const from = this.i;
-        this.skipType(stops, arrow);
+        this.skipType(stops, arrow, stopAtEq);
         return this.node("Type", from, { text: this.src.slice(from, this.i).trimEnd() });
     }
 
-    /** Skip a type annotation up to one of `stops` at depth 0 (or `=>` when `arrow`), balancing brackets. */
-    skipType(stops: string, arrow = false): void {
+    /** Skip a type annotation up to one of `stops` at depth 0 (or `=>` when `arrow`, or a default's `=` when
+     *  `stopAtEq`), balancing brackets. */
+    skipType(stops: string, arrow = false, stopAtEq = false): void {
         let depth = 0;
         for (;;) {
             this.ws();
@@ -265,6 +266,8 @@ class Parser {
             const c = this.peek();
             if (depth === 0 && arrow && this.at("=>")) return;
             if (depth === 0 && stops.includes(c)) return;
+            // a parameter's type ends at its default: `({ data }: P = x)` (a function type's `=>` does not end it)
+            if (depth === 0 && stopAtEq && c === "=" && this.peek(1) !== ">") return;
             // `x as A as B`: a second `as` or a `satisfies` ends the type, as TypeScript reads it
             if (depth === 0 && !arrow && (this.word("as") || this.word("satisfies")) && /\s/.test(this.src[this.i - 1] ?? "")) return;
             if (c === "=" && this.peek(1) === ">") { this.i += 2; continue; }
@@ -342,7 +345,7 @@ class Parser {
         while (!this.take(")")) {
             const p = this.pattern();
             if (this.take("?")) optParam = true;
-            if (this.take(":")) p.ptype = this.typeNode(",)");
+            if (this.take(":")) p.ptype = this.typeNode(",)", false, true);
             if (this.take("=")) p.dflt = this.assign();
             params.push(p);
             if (!this.take(",")) { this.expect(")"); break; }
@@ -490,10 +493,34 @@ class Parser {
             }
             if (this.peek() === "[") { this.i++; const p = this.expression(); this.expect("]"); e = this.node("Member", at, { object: e, prop: p, computed: true, optional: false }); continue; }
             if (this.peek() === "(") { e = this.node("Call", at, { callee: e, args: this.args(), optional: false }); continue; }
+            if (this.peek() === "<") {
+                const typeArgs = this.typeArgsBeforeCall();
+                if (typeArgs) { e = this.node("Call", at, { callee: e, args: this.args(), optional: false, typeArgs }); continue; }
+            }
             if (this.peek() === "`") { e = this.node("TaggedTpl", at, { tag: e, quasi: this.template() }); continue; }
             if (this.peek() === "!" && this.peek(1) !== "=") { this.i++; e = this.node("TSNonNull", at, { expr: e }); continue; }
             return e;
         }
+    }
+
+    /**
+     * A type-argument list directly before a call's `(` (`f<T>(x)`, `.map<Item>(...)`), as tsc reads `a < b > (c)`: a
+     * Type node from the `<`, the cursor left at the `(`; or null with the cursor where it was, when the `<` is a
+     * comparison (no `>` closing a bracket-balanced run, an operator only an expression has, or no `(` after it).
+     */
+    typeArgsBeforeCall(): PNode | null {
+        const save = this.i;
+        this.i++;
+        this.skipType(">");
+        const inner = this.src.slice(save + 1, this.i);
+        if (this.peek() === ">" && !/&&|\|\||[=!<>]=|[+*%\/]/.test(inner)) {
+            this.i++;
+            const node = this.node("Type", save, { text: this.src.slice(save, this.i) });
+            this.ws();
+            if (this.peek() === "(") return node;
+        }
+        this.i = save;
+        return null;
     }
 
     /** A call's argument list, spread arguments included. */
