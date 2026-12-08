@@ -307,7 +307,7 @@ test("source pin: put's body holds no await, runs no Python, and calls only the 
     assert.deepEqual([...new Set(calls)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice", "mark", "readOnlyState"]);
     // `mark` walks the FS's nodes only.
     const markBody = src.slice(src.indexOf("    const mark = () => {"), src.indexOf("    mark();\n"));
-    assert.doesNotMatch(markBody, /\bawait\b|runPython|\bpy\./);
+    assert.doesNotMatch(markBody, /\bawait\b|\basync\b|runPython|\bpy\.|\.then\(|queueMicrotask|setTimeout/);
 });
 
 test("the completer's load writes nothing after boot: its packages are in place already", { skip }, async () => {

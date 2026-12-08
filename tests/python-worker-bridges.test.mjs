@@ -151,6 +151,24 @@ test("an import that missed before a run's wheel was installed finds it after, i
     assert.match(text(hit), /V 7/, JSON.stringify(hit));
 });
 
+test("a wheel whose put throws inside installWheels fails the cell, names the wheel, and is not counted installed", { skip, timeout: 180000 }, async () => {
+    // The second wheel's file sits where the first installed a directory, so `FS.open(at, "w")` refuses it inside put.
+    const a = { filename: "wmlx-1.0-py3-none-any.whl", sha256: "4".repeat(64), bytes: wheel([["wmlx/__init__.py", "A = 1\n"]], { dist: "wmlx-1.0.dist-info" }) };
+    const b = { filename: "wmlxfile-1.0-py3-none-any.whl", sha256: "5".repeat(64), bytes: wheel([["wmlx", "B = 2\n"]], { dist: "wmlxfile-1.0.dist-info" }) };
+    const first = await cell("import wmlx\nprint('A', wmlx.A)", { wheels: [a] });
+    assert.equal(first.ok, true, JSON.stringify(first));
+    const r = await cell("print('RAN')", { wheels: [a, b] });
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.equal(r.installFailed, true, JSON.stringify(r));
+    assert.match(String(r.error), /wmlxfile-1\.0-py3-none-any\.whl could not be unpacked/, JSON.stringify(r));
+    assert.doesNotMatch(text(r), /RAN/);
+    // Not counted installed: the next cell is handed it again and fails again, rather than running as if it were there.
+    const again = await cell("print('RAN')", { wheels: [a, b] });
+    assert.equal(again.installFailed, true, JSON.stringify(again));
+    const left = await cell("import os\nprint('LEFT', os.path.isdir('/shared/packages/wmlx'), os.path.exists('/shared/packages/wmlxfile-1.0.dist-info'))");
+    assert.match(text(left), /LEFT True False/, JSON.stringify(left));
+});
+
 test("a deflated wheel installs after the lockdown strip has taken DecompressionStream from the global", { skip, timeout: 180000 }, async () => {
     // In Chromium the strip deletes every global outside ALLOWED_GLOBALS from the worker's own scope, so a
     // `DecompressionStream` read at install time is gone (measured 2026-12-07: every deflated lock wheel failed with
