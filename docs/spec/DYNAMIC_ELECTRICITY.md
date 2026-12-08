@@ -1,7 +1,7 @@
 # Spec: dynamic electricity pricing for a local model's energy
 
 **Status: PROPOSED, nothing built.** Shane decided the direction on 2026-12-08: the spend pricing of a LOCAL model's
-electricity follows a dynamic (hourly spot) electricity contract. He answered the four open questions the same day
+electricity follows a dynamic (hourly spot) electricity contract. They answered the four open questions the same day
 (section 12). Still nothing is built. A design point no answer covers remains the coordinator's recommendation until
 ruled. Facts about the code were read on main at `dc14fb1fa`; nothing was run.
 
@@ -117,7 +117,7 @@ And today the stored record does not keep the timed pieces: `StretchRecord` is
 worker memory and are dropped at the stretch's close. So "re-price the stored pieces later" has nothing to re-price.
 
 DECIDED (Shane, 2026-12-08: "Your call is fine", on the recommendation below; the archive of past prices on the box,
-section 5a, is his addition):
+section 5a, is their addition):
 
 1. The stored record gains its energy BY PERIOD: `{ <period start, UTC ms>: [J, aboveJ] }`. A stretch spans a few
    hours at most, so this is a few entries, not a list of every 20 s piece.
