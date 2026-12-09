@@ -16,7 +16,7 @@ import { relayDebugEvent } from "./sw-debug";
 import { defineState } from "../state-registry";
 import { isNoTab, NO_TAB, NO_TAB_NAV_CLAUSE, noteUrl, offNoTab } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
-import { placementRefusal } from "./sw-privacy";
+import { placementRefusal, shownUrl, storedUrlCheck, storedUrlShown } from "./sw-privacy";
 import { tabNow } from "./top-frame";
 
 /** The replay ring's cap, as `bufferReplay` keeps it (sw-runs.ts). */
@@ -155,7 +155,9 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (!snap) return { refused: "This browser no longer holds that session in memory; resume it instead." };
     const from = snap.tabId;
     if (from === toTabId) return { moved: true };
-    const tab = await tabNow(toTabId);
+    // The page it leaves, as the model may read it (gate 6): from a tab, that tab's cover; from no tab, privacy's answer
+    // for the stored URL, filled here with the tab read so no new await opens a window below.
+    const [tab] = await Promise.all([tabNow(toTabId), isNoTab(from) ? storedUrlCheck(snap.p.pageUrl ?? "") : undefined]);
     // The URL is the browser's; the title is the page's own words, kept for the person's surfaces and never put in the model's note.
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return { refused: "A session can only move to an ordinary web page (http or https)." };
@@ -164,7 +166,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (runControllers.has(runId) || bgRuns.get(runId) !== snap) return queueLiveMove(runId, toTabId);
     // A page-built run is the worker's from here on, as at a navigation onto a site that may not use window.ml.
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
-    const left = { url: snap.p.pageUrl };
+    const left = { url: isNoTab(from) ? storedUrlShown(snap.p.pageUrl ?? "") : shownUrl(from, snap.p.pageUrl ?? "") };
     snap.tabId = toTabId;
     const origin = new URL(url).origin;
     snap.p = { ...offNoTab(snap.p), pageOrigin: origin, pageUrl: url, pageTitle: tab.title || undefined };
@@ -269,7 +271,8 @@ export async function detachRun(runId: string): Promise<MoveOutcome> {
     if (isNoTab(from)) return { moved: true };
     snap.tabId = NO_TAB;
     // The page it was on stays its page (the row and the resume divider say so); the model is told it has none.
-    snap.moved = detachedNote(snap.p.pageUrl, (snap.p.tools ?? []).some((t) => t.name === "navigate"));
+    // Named as the model may read it (gate 6): a covered tab's page reads as none.
+    snap.moved = detachedNote(shownUrl(from, snap.p.pageUrl ?? "") || undefined, (snap.p.tools ?? []).some((t) => t.name === "navigate"));
     snap.leftTabs = [...(snap.leftTabs ?? []).filter((t) => t !== from), from];
     takeTabRing(runId, from);
     releaseRunTab(from, runId);

@@ -205,6 +205,7 @@ function editState(edit: (s: PrivacyState) => PrivacyState | null | Promise<Priv
         const next = await edit(s);
         if (!next) return;
         copy = next;
+        clearStoredCover();
         await chrome.storage.local.set({ [PRIVACY_KEY]: next });
     }).finally(() => { queued--; });
     writes = run.catch(() => undefined);
@@ -374,6 +375,54 @@ export const coveredNow = (tabId: number): boolean => !copy || coveredBy(copy, t
  * @returns the URL, or "" when the tab is covered (or before the first read)
  */
 export const shownUrl = (tabId: number, url: string): string => (coveredNow(tabId) ? "" : url);
+// state: cache — whether a stored page URL is covered, keyed by the exact URL string (the hash the switch keeps is of
+// that string), for a run with no live tab. Memory only, never stored; at most STORED_COVER_MAX entries, the oldest
+// dropped. Cleared on every change of the switch and at a navigation of a covered tab, whose hash follows it.
+const storedCover = new Map<string, boolean>();
+const STORED_COVER_MAX = 64;
+// state: plumbing — bumped at each clear, so a fill that began before a change does not write its stale answer.
+let storedGen = 0;
+/** Forget every stored URL's answer: the switch changed, or a covered tab's URL did. */
+const clearStoredCover = (): void => { storedCover.clear(); storedGen++; };
+
+/**
+ * A run's stored page URL as the MODEL may read it when the run has NO live tab to key {@link shownUrl} on (gate 6): a
+ * detached or restarted run, one whose tab closed. With no wait, for the paths that cannot await (`tabUrlNow`). With
+ * privacy off (or on, covering no tab and holding no hash) the URL as stored. Otherwise the answer {@link storedUrlCheck}
+ * filled, by the URL's hash; with none filled yet, none ("" reads as no page), and a fill is started. "All tabs", or a
+ * switch that cannot be read, is none.
+ * @param url the URL as the run stored it
+ * @returns the URL, or "" when covered or not yet known
+ */
+export function storedUrlShown(url: string): string {
+    if (!url) return "";
+    if (!copy) { void storedUrlCheck(url); return ""; }
+    if (copy.all) return "";
+    if (!copy.tabs.length && !copy.pending.length) return url;
+    const known = storedCover.get(url);
+    if (known === undefined) { void storedUrlCheck(url); return ""; }
+    return known ? "" : url;
+}
+
+/**
+ * Fill {@link storedUrlShown}'s answer for `url` ({@link urlCovered}, by its hash), awaited where the caller can wait: a
+ * turn's start, a detach, a move. A change of the switch while it runs discards its answer.
+ * @param url the URL as stored
+ * @returns when filled
+ */
+export async function storedUrlCheck(url: string): Promise<void> {
+    const gen = storedGen;
+    const s = await privacyState().catch(() => CLOSED);
+    if (!url || s.all || (!s.tabs.length && !s.pending.length)) return;
+    // A tab covered a moment ago has no hash yet: nothing can be judged by URL until it has (its write clears this).
+    if (s.tabs.some((id) => !s.urls[id])) return;
+    const covered = await urlCovered(url);
+    if (gen !== storedGen) return;
+    storedCover.delete(url);
+    storedCover.set(url, covered);
+    while (storedCover.size > STORED_COVER_MAX) storedCover.delete(storedCover.keys().next().value as string);
+}
+
 /** Whether a tab is covered under a given value of the switch, with no read. */
 export const coveredBy = (s: PrivacyState, tabId: number): boolean => s.all || s.tabs.includes(tabId);
 
@@ -381,6 +430,7 @@ if (typeof chrome !== "undefined") {
     chrome.storage?.onChanged?.addListener((changes, area) => {
         if (area !== "local" || !(PRIVACY_KEY in changes)) return;
         copy = parsePrivacy(changes[PRIVACY_KEY].newValue);
+        clearStoredCover();
         for (const fn of onChange) try { fn(copy); } catch { /* one listener's failure is not another's */ }
         // A tab the person just covered has no hash yet: it gets one now, not only at its next navigation, or a restart
         // before that would lose it.
@@ -399,7 +449,12 @@ if (typeof chrome !== "undefined") {
         quiet(privacyTabOpened(tab.id, tab.openerTabId));
         if (url) quiet(privacyTabAt(tab.id, url));
     });
-    chrome.tabs?.onUpdated?.addListener((tabId, change) => { if (change.url && mayEdit()) quiet(privacyTabAt(tabId, change.url)); });
+    chrome.tabs?.onUpdated?.addListener((tabId, change) => {
+        if (!change.url || !mayEdit()) return;
+        // A covered tab's hash follows its navigation: a stored URL judged before it may be covered after it.
+        if (!copy || copy.tabs.includes(tabId)) clearStoredCover();
+        quiet(privacyTabAt(tabId, change.url));
+    });
 }
 
 defineState({
@@ -409,4 +464,4 @@ defineState({
 });
 
 /** Forget the worker's copy, as an eviction does. Tests only. */
-export const __resetPrivacyCopy = (): void => { copy = null; loading = null; salt = null; };
+export const __resetPrivacyCopy = (): void => { copy = null; loading = null; salt = null; clearStoredCover(); };

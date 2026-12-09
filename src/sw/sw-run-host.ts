@@ -100,7 +100,8 @@ import { approvalFor, cancelReasons, gatePageTurn, noteRunEnd, noteRunStart, per
 import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
-import { PrivacyRefused, privacyRefusal, shownUrl, tabCovered } from "./sw-privacy";
+import { PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
+import { pageUrlShown } from "./page-url-shown";
 import { tabNow, topFrame } from "./top-frame";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
@@ -108,6 +109,7 @@ import { tabNow, topFrame } from "./top-frame";
 const CDP_EXEC_CAP = 500;
 
 /** The answer to a page's START_RUN, RESUME_RUN or steer for a run the worker holds. */
+
 export const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";
 
 /** How long a page's START_RUN or RESUME_RUN waits for the worker to restore its runs before it is refused. */
@@ -675,7 +677,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
      *  turn-start bases would have a resurrected turn number its steps over the cut turn's, and the reducer patches by seq. */
     const reachedP = (): StartRunPayload => ({ ...storedP(), stepBase: stepBase + runMaxStep, seqBase: seqBase + runMaxSeq });
     // Privacy mode (gate 6): a covered tab has no URL here, so nothing resolved against it reaches a result or a fetch.
-    const tabUrlNow = (): string => shownUrl(tabId, tabPageUrl.get(tabId) || p.pageUrl || "");
+    const tabUrlNow = (): string => pageUrlShown(tabId, p.pageUrl);
     /** `url` as the browser resolves it on the page the run's tab is on now: the one rule the navigate and fetch_url gates
      *  judge an origin by. A scheme-relative URL takes the page's scheme, and https only when there is no page. Throws on
      *  one that cannot be read. */
@@ -954,7 +956,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         };
         /** Whether `url` is on the origin of the page the run's tab is on now. */
         const fetchOnPageOrigin = (url: string): boolean => {
-            const here = shownUrl(tabId, tabPageUrl.get(tabId) ?? p.pageUrl ?? "") || undefined;
+            const here = pageUrlShown(tabId, p.pageUrl) || undefined;
             try { return !!here && new URL(url, here).origin === new URL(here).origin; } catch { return false; }
         };
         /** Whether a read of the start origin still counts as consented: the tab is on that origin, or the person granted it. */
@@ -1377,6 +1379,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
               ...(resumeMessages && !resurrected ? { after: "human" as const } : {}) },
             {
                 callModel: async (messages, opts) => {
+                    // A run with no tab reads its stored page URL through privacy's answer for it (gate 6): filled here,
+                    // before each request, so the step's synchronous reads find it.
+                    if (isNoTab(tabId)) await storedUrlCheck(p.pageUrl ?? "");
                     // A resumed history was written before this run, perhaps before the scrub or under another config: its
                     // tool results reach the model again here, so they cross `forModel` too, once, in place (and are stored so).
                     if (!historyScrubbed) {
@@ -2415,7 +2420,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // the FETCH_URL handler still judges an as-you read against the sender's real frame URL, so a
                 // stale entry here can at worst ask for nothing or be refused there, never grant a read.
                 fetchIsCurrentPage: (url: string): boolean => {
-                    const here = shownUrl(tabId, tabPageUrl.get(tabId) ?? p.pageUrl ?? "") || undefined;
+                    const here = pageUrlShown(tabId, p.pageUrl) || undefined;
                     return !!here && isCurrentPage(url, here);
                 },
                 fetchOnPageOrigin,
