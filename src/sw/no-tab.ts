@@ -96,7 +96,7 @@ export const noTabExecOutside = (reason: string, o: NoTabExecOffer): string => {
 };
 
 /**
- * What a run with no tab's read-only try of an `exec` came to (sw-run-host.ts `noTabExecOnly`): answered in the worker,
+ * What a run with no tab's read-only try of an `exec` came to ({@link noTabExecOnly}): answered in the worker,
  * outside the dialect (with the dialect's reason, already scrubbed), or one of the ways it would have gone on to the gate,
  * a card or a page: it reached for a page (`needs-page`), named a world it cannot have (`world-refused`), the run is held
  * on a page (`held`, not reachable with no tab today), the try threw (`threw`), or it declined for another reason (`declined`:
@@ -119,6 +119,33 @@ export function noTabExecAnswer<R extends { result: string }>(t: NoTabSurvey<R>,
     if (t.kind === "answered") return t.result;
     if (t.kind === "out-of-dialect") return { result: noTabExecOutside(t.reason, o) };
     return { result: noTabExecNoPage(o) };
+}
+
+/**
+ * Wraps a run's read-only try so that, for an `exec` while the run has no tab, it never returns `null` and never throws:
+ * either would send the call on to the gate, a card no tab shows, or a page. A throw is answered as `threw` and a `null`
+ * as `declined` (both C2 through `answer`); any other call, and an `exec` while the run has a tab, reaches `inner` unchanged.
+ * @param noTab whether the run has no tab now (read per call: a run moves)
+ * @param inner the read-only try
+ * @param answer the result for an outcome ({@link noTabExecAnswer}, drawn by the run host)
+ * @param onThrew told what the try threw, for the run log
+ * @returns the wrapped try
+ */
+export function noTabExecOnly<R extends { result: string }, P extends unknown[]>(
+    noTab: () => boolean,
+    inner: (name: string, args: Record<string, unknown>, ...rest: P) => Promise<R | null>,
+    answer: (t: NoTabSurvey<R>, args: Record<string, unknown>) => R,
+    onThrew?: (e: unknown) => void,
+): (name: string, args: Record<string, unknown>, ...rest: P) => Promise<R | null> {
+    return async (name, args, ...rest) => {
+        if (!noTab() || name !== "exec") return inner(name, args, ...rest);
+        let r: R | null;
+        try { r = await inner(name, args, ...rest); } catch (e) {
+            onThrew?.(e);
+            return answer({ kind: "threw" }, args);
+        }
+        return r ?? answer({ kind: "declined" }, args);
+    };
 }
 
 /** The setting's name as Settings shows it (setting-text.ts), so the model can tell the person which one. */

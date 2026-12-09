@@ -472,7 +472,7 @@ same thing with the tab left open.
   only; a URL it has not fetched is the `fetch_url` tool until tier 2.
 - **What it never reaches.** No `exec` of a run with no tab goes to the approval gate, a card or a page. The run host's
   `unrunnable` answers before the gate when `autoApproveReadonly` is off; with it on, the read-only try
-  (`noTabExecOnly`, sw-run-host.ts) answers every outcome. `needsPage("exec")` stays true, so the delegate's own no-tab
+  (`noTabExecOnly`, no-tab.ts) answers every outcome. `needsPage("exec")` stays true, so the delegate's own no-tab
   check refuses a stray one as a page tool (`noPageText`); no path reaches it today.
 - **What the model reads**, by the try's outcome (`noTabExecAnswer`, no-tab.ts, a pure function): an answered survey's
   own result; a script outside the dialect, "Error: with no tab, `exec` runs only a read-only script, and this one is

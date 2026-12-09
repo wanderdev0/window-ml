@@ -85,7 +85,7 @@ import { focusLineFor } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
 import { NAV_COMMIT_MS } from "./nav-barrier";
 import { GATED_BUILTINS } from "../tools/tool-registry";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, noTabExecAnswer, noTabExecOff, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
+import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, noTabExecAnswer, noTabExecOff, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
@@ -1367,15 +1367,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // The answer for one of those outcomes (no-tab.ts `noTabExecAnswer`, a pure function), drawn with the script as its In.
         const noTabAnswer = (t: NoTabSurvey<ToolRunResult>, args: Record<string, unknown>): ToolRunResult =>
             t.kind === "answered" ? t.result : { ...noTabExecAnswer(t, noTabExecOffer()), ...(typeof args.js === "string" ? { renderIn: execCodeIn(args.js) } : {}) };
-        const noTabExecOnly = (inner: ReadonlyTry): ReadonlyTry => async (name, args, live, call) => {
-            if (!isNoTab(tabId) || name !== "exec") return inner(name, args, live, call);
-            let r: ToolRunResult | null;
-            try { r = await inner(name, args, live, call); } catch (e) {
-                recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "no-tab-exec-threw", key: thrownKey(e), detail: { tool: name } });
-                return noTabAnswer({ kind: "threw" }, args);
-            }
-            return r ?? noTabAnswer({ kind: "declined" }, args);
-        };
+        // The wrapper itself is no-tab.ts `noTabExecOnly`: never `null`, never a throw, for an exec while the run has no tab.
+        const noTabExecOnly = (inner: ReadonlyTry): ReadonlyTry => noTabExecOnlyWrap(() => isNoTab(tabId), inner, noTabAnswer,
+            (e) => recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "no-tab-exec-threw", key: thrownKey(e), detail: { tool: "exec" } }));
         hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }).then(() => { openTaskTable(); return runBackgroundAgent(
             { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
