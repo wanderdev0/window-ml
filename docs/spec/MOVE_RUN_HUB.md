@@ -280,7 +280,7 @@ The device's two crossings cost twice the package's size in the account's rate a
 device. A direct move sends the package from A to B once, under a ticket the person's device signs ("move run R from A
 to B, SHA-256 S, before T"). What it would cost, as far as known now:
 
-- **A new signing label** registered in window-ml-hub's `end-to-end-crypto.md` (its docs/design folder) (beside cert, hello, command,
+- **A new signing label** registered in window-ml-hub's design doc `end-to-end-crypto.md` (beside cert, hello, command,
   seal, grant, stream, …), its twin in `crates/seal`, and new vectors both ways (`tests/hub-seal.test.mjs`,
   `crates/seal/tests/vectors_ts.rs`): **`@hub-compat`**.
 - **A runtime that opens a command from another runtime** only with a ticket attached: a change to `seal.ts`'s scope
