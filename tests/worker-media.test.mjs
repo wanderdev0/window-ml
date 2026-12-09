@@ -15,7 +15,7 @@ import { mintPoint, mintBox } from "../src/util.ts";
 import { answerMediaShape, ANSWER_MEDIA_MAX } from "../src/tools/tools.ts";
 import { checkSelection, MAX_MEDIA, MAX_IMAGE } from "../src/sw/worker-answer.ts";
 import { GEOMETRY_OPS, GEOMETRY_REFUSED, GEOMETRY_MOVED, GEOMETRY_SLOW } from "../src/sw/geometry-check.ts";
-import { PY_IMAGE_NO_DOCUMENT } from "../src/sw/worker-media.ts";
+import { PY_IMAGE_NO_DOCUMENT, PY_IMAGE_NO_TAB, PY_MINT_NO_TAB } from "../src/sw/worker-media.ts";
 
 const require = createRequire(import.meta.url);
 const { loadBackground, jsonResponse } = require("./helpers");
@@ -334,6 +334,20 @@ test("python's image refuses as the page's does for a missing element, and with 
         const gone = loadBackground({ config, openTabs: [] });
         await assert.rejects(gone.context.__mlWorkerVisionForTest.workerPythonImage("run-1", 3, "#save", 0), (e) => e.message === PY_IMAGE_NO_DOCUMENT);
     });
+});
+
+test("python's image and a cast's mint in a run with NO tab refuse with the no-tab sentence, before any frame or page is asked", T, async () => {
+    // A run started with no tab (NO_TAB, -1; TABLESS_RUN.md): "run it again" (PY_*_NO_DOCUMENT) could never succeed.
+    const bg = loadBackground({ config, openTabs: [] });
+    const wv = bg.context.__mlWorkerVisionForTest;
+    let framesAsked = 0;
+    const getFrame = bg.context.chrome.webNavigation.getFrame;
+    bg.context.chrome.webNavigation.getFrame = (q) => { framesAsked++; return getFrame(q); };
+    await assert.rejects(wv.workerPythonImage("run-1", -1, "#save", 0), (e) => e.message === PY_IMAGE_NO_TAB);
+    await assert.rejects(wv.workerMint("run-1", -1, { pt: { x: 1, y: 1 } }, null), (e) => e.message === PY_MINT_NO_TAB);
+    await assert.rejects(wv.workerMint("run-1", -1, { pt: { x: 1, y: 1 } }, "doc-3"), (e) => e.message === PY_MINT_NO_TAB, "a document named by the image is no tab either");
+    assert.equal(framesAsked, 0, "no frame was asked");
+    assert.deepEqual(bg.tabMessages, [], "no page was asked");
 });
 
 test("a cast's token is minted in the page's registry, pinned to the image's document; a token of the wrong kind or shape is refused", T, async () => {

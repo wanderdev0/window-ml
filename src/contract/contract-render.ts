@@ -225,6 +225,9 @@ export type RenderDescriptor = (
     | FilesRuleCard
     | { type: "action"; verb: string; kind?: string; target?: string; selector?: string; input?: string; note?: string; crossOrigin?: string; offMachine?: string; asYou?: string; ask?: string; answeredBy?: string; tokens?: number; askBody?: string; askBodyLang?: string; askBodyTruncated?: boolean; pipe?: string; attempts?: FetchAttempt[]; resolvedBy?: FetchAttempt["strategy"] }
 );
+// The slot a descriptor fills is decided by which hook produced it (a tool's `render()`
+// method / run()-returned `renderIn` → the In slot; a run()-returned `render` / an
+// auto-derived image/elements → the Out slot) — not by a field on the descriptor.
 
 /** propose_files_rule's card (sw/files-rule-proposal.ts), as the worker builds it and every surface draws it: the rule, the
  *  model's reason (scrubbed and cut, so a renderer escapes it), for a show the files it matches now, and whether the card

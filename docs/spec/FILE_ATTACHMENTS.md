@@ -2664,6 +2664,10 @@ directory; `/shared` sits at a fixed location.
 - This is a behaviour change, and its PR says so. Upgrade note: nothing stored changes. Site-packages lives in the
   worker's memory and dies with the worker; the next worker is given the run's wheels again (`installedWheels`,
   `src/python/python-worker.ts`).
+- DEPARTURE 2026-12-05 (packages lane, accepted by the coordinator): in the full worker (`self.name === "full"`, which
+  no run the service worker starts reaches today) the tree is at `/shared/packages/` but not marked, so its cells can
+  write it and its listing shows the write bits; a full cell holds `js` and with it the file system, so a mark there
+  would claim nothing.
 
 **Patching a package** (PROPOSED by the coordinator, 2026-12-05; not decided). Shane, verbatim: "I think there is a case
 to be made that sometimes you want to patch your libraries when they are bugged. Which is the nice thing about these

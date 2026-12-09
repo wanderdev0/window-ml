@@ -116,6 +116,22 @@ test("a turn cut after a tool step: Retry sends the tool's result again, runs th
     await page.close();
 });
 
+// --- a close before the end marker: in order, but not the whole answer ---
+
+test("a server seen to end its answers closes one before its end marker: the sidebar names it, and Retry finishes the run", async () => {
+    test.setTimeout(90_000);
+    // A whole answer first, so this server has been seen to end with its marker and is held to it (sw-llm.ts streamEnd).
+    fake.setScript([{ content: "WHOLE" }]);
+    const prime = await newSitePage();
+    expect(await prime.page.evaluate(() => window.ml.chat("say it"))).toContain("WHOLE");
+    await prime.page.close();
+    const CLOSED = [{ kind: "answer", text: "PARTIAL-ONE " }, { kind: "close" }];
+    const { page, retried } = await failThenRetry([{ content: "never whole", emit: CLOSED }, { content: RESUMED }], "closed early", { names: /closed the answer before saying it was finished/ });
+    expect(retried.length).toBe(1);
+    expect(JSON.stringify(retried[0].messages)).not.toContain("PARTIAL-ONE");
+    await page.close();
+});
+
 // --- the server's own failures: reachable, so never "unreachable" ---
 
 test("the server's own error written into the stream is named as the server's, and Retry finishes the run", async () => {

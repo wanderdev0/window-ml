@@ -355,11 +355,16 @@ export class HostError extends Error {
     constructor(readonly code: HostErrorCode | string, message: string, readonly detail: Record<string, unknown> = {}) { super(message); }
 }
 
-/** What carries one JSON object each way. `onClose` fires once, when the other end has gone. */
+/**
+ * What carries one JSON object each way. `onClose` fires once, when the other end has gone. `close` ends the port from
+ * this side: for a native port the host's stdin closes and the process exits (until then it stays running, and an open
+ * native port keeps the worker alive). Never called for a port whose other end already went.
+ */
 export interface HostPort {
     send(msg: unknown): void;
     onMessage(cb: (msg: unknown) => void): void;
     onClose(cb: (why: string) => void): void;
+    close(): void;
 }
 
 /**
@@ -376,7 +381,7 @@ export class HostClient {
 
     constructor(private readonly port: HostPort) {
         port.onMessage((m) => this.receive(m));
-        port.onClose((why) => this.close(why));
+        port.onClose((why) => this.end(why, false));
     }
 
     /** Whether the port has closed: a closed client answers every call with `Disconnected`. */
@@ -404,13 +409,25 @@ export class HostClient {
     }
 
     /**
-     * Fail everything waiting, and every later call: the port is gone (the host exited, Chrome closed it, or the worker is
-     * going away). Idempotent.
-     * @param why what the port reported
+     * Close the port from this side and fail everything waiting, and every later call. The port is closed too, so the
+     * host's process ends: a client dropped without it would leave the host running for as long as the worker lives.
+     * Idempotent, and a no-op on a port whose other end already went.
+     * @param why why this side is closing it
      */
     close(why: string): void {
+        this.end(why, true);
+    }
+
+    /**
+     * Fail everything waiting, and every later call: the port is gone, closed by this side (`ours`, which also closes the
+     * port) or by the other end (the host exited, Chrome closed it, or the worker is going away). Once only.
+     * @param why why it closed
+     * @param ours whether this side is closing it
+     */
+    private end(why: string, ours: boolean): void {
         if (this.closed) return;
         this.closed = new HostError("Disconnected", why || "the process host went away");
+        if (ours) { try { this.port.close(); } catch { /* already gone */ } }
         for (const p of this.pending.values()) p.reject(this.closed);
         this.pending.clear();
         for (const ws of this.waiters.values()) for (const w of ws) w.reject(this.closed);

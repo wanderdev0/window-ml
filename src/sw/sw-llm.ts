@@ -18,6 +18,7 @@ import { DEFAULT_CONFIG, modelFilterAllows, protoMode } from "../contract/contra
 import { generatesText, producesEmbeddings } from "../contract/contract-server";
 import { loadedFrom } from "../resource/resource-events";
 import { createFrameReader } from "../protostream";
+import { defineState } from "../state-registry";
 import { Frame } from "../proto/chat.gen";
 
 // The wire body we assemble for a chat request (grows per format/options).
@@ -97,7 +98,7 @@ interface ApiFormatHandler {
     applyThink(body: ChatBody, think: boolean): void;
     /** One streamed line. `tokens` is the ENGINE's running count of generated tokens up to and including this
      *  chunk (see `withLiveCount`) — a running total, not a delta, and absent unless the request asked. */
-    streamChunk(line: string): { delta: string; reasoning?: string; toolCall: boolean; toolCallDelta?: unknown[] | null; toolCallPreview?: unknown[] | null; sources?: unknown[] | null; usage?: TokenUsage | null; tokens?: number; error?: string } | null;
+    streamChunk(line: string): { delta: string; reasoning?: string; toolCall: boolean; toolCallDelta?: unknown[] | null; toolCallPreview?: unknown[] | null; sources?: unknown[] | null; usage?: TokenUsage | null; tokens?: number; error?: string; end?: boolean } | null;
 }
 
 const countOf = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
@@ -124,9 +125,11 @@ export class StreamCut extends Error {
 
 /** A stream reader whose read, once the response has begun, fails as a {@link StreamCut}. A cancel (the signal
  *  aborted) is not a cut and keeps its own error. */
-export function cutAwareReader(reader: ReadableStreamDefaultReader<Uint8Array>, signal?: AbortSignal): { read(): Promise<ReadableStreamReadResult<Uint8Array>> } {
+export function cutAwareReader(reader: ReadableStreamDefaultReader<Uint8Array>, signal?: AbortSignal): { read(): Promise<ReadableStreamReadResult<Uint8Array>>; readonly bytes: number } {
     let bytes = 0;
     return {
+        /** The bytes read so far. */
+        get bytes() { return bytes; },
         async read() {
             try {
                 const r = await reader.read();
@@ -138,6 +141,77 @@ export function cutAwareReader(reader: ReadableStreamDefaultReader<Uint8Array>, 
             }
         },
     };
+}
+
+/** The sentence for a streamed answer the server closed cleanly before its end marker: not a network error (the
+ *  connection ended in order), and no URL, so a page may read it as it stands. */
+export const streamEndedEarlyMessage = (bytes: number): string =>
+    `The server closed the answer before saying it was finished, after ${bytes} bytes of it had arrived.`;
+
+/** A streamed answer that ended in order but before its wire's end marker: the text so far is not the answer. A
+ *  {@link StreamCut}, so it fails, is stored and is retried exactly as a cut is. */
+export class StreamEndedEarly extends StreamCut {
+    constructor(bytes: number) { super(bytes); this.message = streamEndedEarlyMessage(bytes); this.name = "StreamEndedEarly"; }
+}
+
+/** Which way a streamed answer came: OpenAI-shaped SSE, Ollama's NDJSON, or our forks' protobuf. */
+export type StreamWire = "sse" | "ndjson" | "proto";
+
+const STREAM_END_SEEN_KEY = "ml_stream_end_seen";
+/** How many (server, model) pairs the memory keeps, the first seen dropped first. A pair is a few servers times the models
+ *  a person moves between on each (a cloud proxy behind one OpenWebUI lists dozens, few of them used), and a pair costs
+ *  about a hundred bytes. Dropping one is safe: that pair reads as unseen again and is relearned from its next whole
+ *  answer, so the bound only caps storage. */
+export const STREAM_END_SEEN_MAX = 64;
+/** (chat URL, model) pairs, as `JSON.stringify([chatUrl, model])`, that have ended an SSE stream with its marker at least once in this
+ *  profile. By pair, not by URL: one OpenWebUI URL fronts many models and upstreams, and one that sends a marker says
+ *  nothing about another that may never send one. Stored, so an eviction does not forget it. Old state has no key,
+ *  which reads as "not yet seen". */
+const streamEndSeen = new Set<string>();   // state: declared below as "llm.streamEndSeen"
+const streamEndSeenRead: Promise<void> = (async () => {
+    try {
+        const v = (await chrome.storage.local.get(STREAM_END_SEEN_KEY))?.[STREAM_END_SEEN_KEY];
+        if (Array.isArray(v)) for (const u of v) if (typeof u === "string") streamEndSeen.add(u);
+    } catch { /* no storage (a test harness) */ }
+})();
+
+defineState({
+    id: "llm.streamEndSeen", scope: "browser", realm: "worker", audience: "human", lostOn: [],
+    describe: "How many model server and model pairs have ended a streamed answer with its end marker in this profile. Stored; once a pair has, an answer it closes before the marker is a failure the person can retry rather than a whole answer.",
+    read: () => ({ pairs: streamEndSeen.size }),
+});
+
+/**
+ * Judge how a streamed answer ended, once its body is read to the end. NDJSON (`done: true`) and protobuf (`End`)
+ * define their end, so a body without it always failed early. SSE is held to its marker (a finish_reason or `[DONE]`)
+ * only for a chat URL and model that have sent one before: a server that never sends either is not failed, and the
+ * first answer an unseen pair cuts short is accepted as it was. A body with no bytes at all keeps its own handling.
+ * @param wire which way the answer came
+ * @param chatUrl the endpoint
+ * @param model the resolved model: with `chatUrl`, the memory's key
+ * @param ended whether the wire's end marker arrived
+ * @param bytes the bytes read
+ * @param signal the call's signal: a cancel is never judged
+ * @throws StreamEndedEarly when the answer stopped short
+ */
+export async function streamEnd(wire: StreamWire, chatUrl: string, model: string, ended: boolean, bytes: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return;
+    // A JSON pair, never a joined string: `|` is legal in a URL and a model name, so `a|b` + `c` and `a` + `b|c` would be
+    // one key, and one pair's marker would hold the other to it.
+    const pair = JSON.stringify([chatUrl, model]);
+    if (ended) {
+        if (wire === "sse") {
+            await streamEndSeenRead;
+            if (streamEndSeen.has(pair)) return;
+            streamEndSeen.add(pair);
+            for (const u of streamEndSeen) { if (streamEndSeen.size <= STREAM_END_SEEN_MAX) break; streamEndSeen.delete(u); }
+            void Promise.resolve().then(() => chrome.storage.local.set({ [STREAM_END_SEEN_KEY]: [...streamEndSeen] })).catch(() => undefined);
+        }
+        return;
+    }
+    if (bytes === 0) return;
+    if (wire === "sse") { await streamEndSeenRead; if (!streamEndSeen.has(pair)) return; }
+    throw new StreamEndedEarly(bytes);
 }
 
 /**
@@ -323,12 +397,16 @@ const API_FORMATS: Record<ApiFormat, ApiFormatHandler> = {
         streamChunk(line) {
             if (!line.startsWith("data:")) return null;
             const payload = line.slice(5).trim();
-            if (payload === "[DONE]") return null;
+            // The stream's own end (OpenAI's sentinel): no text, but the answer is whole.
+            if (payload === "[DONE]") return { delta: "", toolCall: false, end: true };
             let obj: any;
             try { obj = JSON.parse(payload); } catch { return null; }
             const choice = obj.choices?.[0] || {};
             return {
                 ...(streamError(obj) ? { error: streamError(obj) } : {}),
+                // A finish_reason is the server saying the answer is whole, as `[DONE]` is: a proxy that drops the
+                // sentinel keeps this, so either one marks the end (streamEnd).
+                ...(choice.finish_reason != null ? { end: true } : {}),
                 delta: choice.delta?.content || "",
                 // Both spellings: ollama's /v1 passthrough streams `reasoning`, and reading only `reasoning_content` dropped
                 // the whole thinking channel there.
@@ -394,6 +472,8 @@ const API_FORMATS: Record<ApiFormat, ApiFormatHandler> = {
             try { obj = JSON.parse(line); } catch { return null; }
             // Ollama puts prompt_eval_count/eval_count on the FINAL object (done:true).
             return { ...(streamError(obj) ? { error: streamError(obj) } : {}),
+                // `done: true` is how this format ends: there is no `[DONE]` here.
+                ...(obj.done === true ? { end: true } : {}),
                 delta: obj.message?.content || "", reasoning: obj.message?.thinking || "", toolCall: !!obj.message?.tool_calls,
                 // Ollama sends tool_calls WHOLE in a chunk (object args, no index/id) — not fragmented like OpenAI.
                 toolCallDelta: Array.isArray(obj.message?.tool_calls) ? obj.message.tool_calls : null,
@@ -976,6 +1056,8 @@ const protoMissed = new Set<string>();
 // the frame it skipped would be the provenance one. Plain `application/protobuf` still gets protobuf from ollama's
 // passthrough, which never sends an Event.
 export const PROTO_ACCEPT = "application/protobuf; events=1, text/event-stream;q=0.9";
+/** Which way a non-protobuf streamed answer comes for these settings: Ollama's native route is NDJSON, the rest SSE. */
+const textWire = (config: Pick<MlConfig, "apiFormat">): StreamWire => (config.apiFormat === "ollama" ? "ndjson" : "sse");
 function servedProto(res: Response, asked: ProtoMode | null, url: string): boolean {
     const ct = res.headers?.get?.("content-type") || "";
     if (ct.includes("application/protobuf")) return true;
@@ -1012,12 +1094,13 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
         if (servedProto(res, protoAsked, config.chatUrl)) return consumeProto(res);
         const reader = cutAwareReader(res.body!.getReader(), signal);
         const decoder = new TextDecoder();
-        let buffer = "", content = "", reasoning = "", sawToolCall = false;
+        let buffer = "", content = "", reasoning = "", sawToolCall = false, ended = false;
         let sources: unknown[] = [];
         let usage: TokenUsage | null = null;
         const handleLine = (line: string) => {
             const chunk = format.streamChunk(line);
             if (!chunk) return;
+            if (chunk.end) ended = true;
             if (chunk.delta) { content += chunk.delta; onDelta(chunk.delta); }
             if (chunk.reasoning) { reasoning += chunk.reasoning; onReasoning?.(chunk.reasoning); }   // separate thinking stream
             if (chunk.toolCall) sawToolCall = true;
@@ -1037,6 +1120,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
             }
         }
         if (buffer.trim()) handleLine(buffer.trim());
+        await streamEnd(textWire(config), config.chatUrl, model, ended, reader.bytes, signal);
         return { content, sawToolCall, sources, reasoning: reasoning || null, usage };
     };
 
@@ -1054,7 +1138,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
     const consumeProto = async (res: Response) => {
         const reader = cutAwareReader(res.body!.getReader(), signal);
         const frames = createFrameReader();
-        let content = "", reasoning = "", sawToolCall = false, sources: unknown[] = [];
+        let content = "", reasoning = "", sawToolCall = false, sources: unknown[] = [], ended = false;
         let usage: TokenUsage | null = null;
         const handle = (bytes: Uint8Array) => {
             const f = Frame.decode(bytes);
@@ -1074,6 +1158,7 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
                 if (f.delta.toolCalls?.length) sawToolCall = true;
             }
             if (f.end) {
+                ended = true;
                 if (f.end.finishReason === "tool_calls") sawToolCall = true;
                 usage = normalizeUsage({
                     prompt_tokens: f.end.promptTokens, completion_tokens: f.end.completionTokens,
@@ -1101,6 +1186,8 @@ async function streamLLMCall(payload: FetchLlmPayload, onDelta: (delta: string) 
         // finished answer is a wrong answer dressed as a complete one, and the caller cannot tell — so this
         // is a transport failure, the same rule `createToolStream` follows for a stream with no result frame.
         if (frames.pending) throw new Error("protobuf stream ended mid-frame");
+        // A close at a frame boundary with no `End`: whole frames, but not the whole answer.
+        await streamEnd("proto", config.chatUrl, model, ended, reader.bytes, signal);
         return { content, sawToolCall, sources, reasoning: reasoning || null, usage };
     };
 
@@ -1135,7 +1222,7 @@ async function streamAgentTurnCall(
     onDelta: Parameters<typeof streamAgentTurn>[1],
     signal?: AbortSignal,
 ): Promise<{ content: string | null; tool_calls: ToolCall[]; reasoning: string | null; usage: TokenUsage | null }> {
-    const { config, format, body, send, protoAsked, requestId } = await prepareRequest(payload, signal);
+    const { config, format, body, send, model, protoAsked, requestId } = await prepareRequest(payload, signal);
     const _t0 = Date.now();   // wall-clock of this streamed agent-turn call → usage.genMs
     const spend = spendForCall(config);   // the prices this call runs under (sw-prices.ts); nothing unless spend tracking is set
     let content = "", reasoning = "";
@@ -1189,7 +1276,7 @@ async function streamAgentTurnCall(
     })();
     const reader = cutAwareReader(res.body!.getReader(), signal);
     const decoder = new TextDecoder();
-    let buffer = "";
+    let buffer = "", ended = false;
     // The engine's running count, when it sends one. The latest value is the figure — never a sum.
     let tokens: number | undefined;
     // That count as it stood while the call was still THINKING — nothing answered, no tool call begun — which is
@@ -1231,7 +1318,7 @@ async function streamAgentTurnCall(
             onDelta({ reasoning, content, phases, phaseChanged, ...(tokens != null ? { tokens } : {}), ...(reasoningTokens != null ? { reasoningTokens } : {}), ...(calls ? { calls } : {}) });
         }
     };
-    const handleLine = (line: string) => handleChunk(format.streamChunk(line));
+    const handleLine = (line: string) => { const c = format.streamChunk(line); if (c?.end) ended = true; handleChunk(c); };
     // THE SAME NEGOTIATION the one-shot stream does: we asked for protobuf where it costs nothing to ask, and
     // the response says whether we got it. A tool call survives the format — the schema carries the fragments
     // in the same shape OpenAI streams them (index, id, function.name, a piece of the argument string) — so
@@ -1261,6 +1348,7 @@ async function streamAgentTurnCall(
                 // Provenance and anything else that is not a completion chunk, through the SSE parser (see consumeProto).
                 if (f.event?.json) handleChunk(format.streamChunk(`data: ${f.event.json}`));
                 if (f.end) {
+                    ended = true;
                     handleChunk({ delta: "", reasoning: "", toolCall: f.end.finishReason === "tool_calls", toolCallDelta: null, sources: null,
                                   usage: normalizeUsage({ prompt_tokens: f.end.promptTokens, completion_tokens: f.end.completionTokens,
                                                           total_tokens: (f.end.promptTokens || 0) + (f.end.completionTokens || 0),
@@ -1269,6 +1357,7 @@ async function streamAgentTurnCall(
             }
         }
         if (frames.pending) throw new Error("protobuf stream ended mid-frame");
+        await streamEnd("proto", config.chatUrl, model, ended, reader.bytes, signal);
     } else {
         for (;;) {
             const { done, value } = await reader.read();
@@ -1282,6 +1371,7 @@ async function streamAgentTurnCall(
             }
         }
         if (buffer.trim()) handleLine(buffer.trim());
+        await streamEnd(textWire(config), config.chatUrl, model, ended, reader.bytes, signal);
     }
     // Reconstruct a non-streaming-shaped object so the SAME format.extractToolCalls normalizes it → {id,name,arguments}.
     let tool_calls: ToolCall[] = [];

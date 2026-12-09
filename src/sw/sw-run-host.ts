@@ -102,6 +102,7 @@ import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { PrivacyRefused, privacyRefusal, shownUrl, tabCovered } from "./sw-privacy";
+import { tabNow, topFrame } from "./top-frame";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
@@ -169,7 +170,7 @@ async function navStalled(tabId: number, sentTo: string | undefined): Promise<{ 
     const early = await Promise.race([ready.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), NAV_COMMIT_MS))]);
     if (early || !navBarrier.isNavigating(tabId) || sentTo === undefined) { await ready; return null; }
     const doc = navBarrier.currentDocument(tabId);
-    const tab = doc === undefined || doc === sentTo ? await chrome.tabs.get(tabId).catch(() => null) : null;
+    const tab = doc === undefined || doc === sentTo ? await tabNow(tabId) : null;
     if (!tab?.pendingUrl) { await ready; return null; }
     navBarrier.noteNoCommit(tabId);
     return { from: tab.url ?? "", to: tab.pendingUrl };
@@ -180,7 +181,7 @@ async function navStalled(tabId: number, sentTo: string | undefined): Promise<{ 
 async function documentOn(tabId: number): Promise<string | undefined> {
     const known = navBarrier.currentDocument(tabId);
     if (known) return known;
-    const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string } | null;
+    const frame = await topFrame(tabId) as { documentId?: string } | null;
     return typeof frame?.documentId === "string" ? frame.documentId : undefined;
 }
 
@@ -363,7 +364,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             if (p.env !== false) {
                 // A covered tab (privacy mode, gate 6) reads as no page: neither its URL nor its title reaches the prompt.
                 const covered = await tabCovered(tabId);
-                const title = covered ? undefined : (await Promise.resolve(chrome.tabs.get(tabId)).catch(() => null))?.title;
+                const title = covered ? undefined : (await tabNow(tabId))?.title;
                 p.pageContext = workerPageContext(covered ? "" : p.pageUrl ?? sender.url ?? "", title);
             }
             if (startCancelled()) { answer(cancelledStart()); return; }
@@ -733,7 +734,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     /** Where an approved exec of this run would go now (exec-routing.ts): the tab's site as the browser reports it, the
      *  isolation it offers, the call's `world`, and the default world (the stored setting, else the build's). */
     const execRoute = async (js: string, world: unknown): Promise<ExecRoute> => {
-        const url = (await chrome.tabs.get(tabId).catch(() => null))?.url || tabPageUrl.get(tabId) || "";
+        const url = (await tabNow(tabId))?.url || tabPageUrl.get(tabId) || "";
         const cfg = await getConfig();
         return routeExec(js, await pageApproved(url), await isolationAvailable(!!cfg.cdp), { world, defaultWorld: defaultExecWorld(cfg.execDefaultWorld) });
     };

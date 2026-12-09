@@ -166,7 +166,10 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
     // chrome.runtime.connectNative: each host name asked for, in order. With `onNative(name, end)`, the test plays the
     // native host: `end.send(msg)` delivers a message to the worker's port, `end.close(why)` disconnects it, and the
     // returned function receives what the worker posts. Without it, every connect fails the way an uninstalled host does.
+    // `nativePorts` has one record per connect, in order: `disconnects` counts the worker's `port.disconnect()` calls,
+    // `goneFirst` is set when the far end closed it before the worker did.
     const nativeConnects = [];
+    const nativePorts = [];
     const captures = [];        // captureVisibleTab arg lists, for screenshot tests
     const tabMessages = [];     // chrome.tabs.sendMessage arg lists, for reverse-channel tests
     const tabsCreated = [];     // chrome.tabs.create props, for the PDF-print tab flow
@@ -336,7 +339,12 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 onCommitted: { addListener: (fn) => committedListeners.push(fn), removeListener: (fn) => { const i = committedListeners.indexOf(fn); if (i >= 0) committedListeners.splice(i, 1); } },
                 onCreatedNavigationTarget: { addListener: (fn) => targetListeners.push(fn) },
                 // Like the browser, a live tab always has a top-frame document: the last one committed, else its first.
-                getFrame: async ({ tabId, frameId }) => (frameId === 0 && docOf(tabId) ? { documentId: docOf(tabId), frameId: 0, ...(urlOf(tabId) ? { url: urlOf(tabId) } : {}) } : null),
+                // Like the browser too, a tab id below 0 (the no-tab sentinel, `NO_TAB`) is refused SYNCHRONOUSLY, by the
+                // argument check, before any promise exists: `Promise.resolve(getFrame(…)).catch()` does not catch it.
+                getFrame: ({ tabId, frameId }) => {
+                    if (!(Number.isInteger(tabId) && tabId >= 0)) throw new Error("Error in invocation of webNavigation.getFrame(object details, optional function callback): Error at parameter 'details': Error at property 'tabId': Value must be at least 0.");
+                    return Promise.resolve(frameId === 0 && docOf(tabId) ? { documentId: docOf(tabId), frameId: 0, ...(urlOf(tabId) ? { url: urlOf(tabId) } : {}) } : null);
+                },
                 // A same-document navigation (pushState, a fragment) keeps the document: fired by bg.sameDocumentNav only.
                 onHistoryStateUpdated: { addListener: (fn) => sameDocListeners.history.push(fn), removeListener: (fn) => { const i = sameDocListeners.history.indexOf(fn); if (i >= 0) sameDocListeners.history.splice(i, 1); } },
                 onReferenceFragmentUpdated: { addListener: (fn) => sameDocListeners.fragment.push(fn), removeListener: (fn) => { const i = sameDocListeners.fragment.indexOf(fn); if (i >= 0) sameDocListeners.fragment.splice(i, 1); } },
@@ -392,11 +400,14 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 lastError: undefined,
                 connectNative: (name) => {
                     nativeConnects.push(name);
+                    const rec = { name, disconnects: 0, goneFirst: false };
+                    nativePorts.push(rec);
                     const onMsg = [], onDisc = [];
                     let closed = false;
                     const close = (why) => {
                         if (closed) return;
                         closed = true;
+                        rec.goneFirst = true;
                         setTimeout(() => {
                             context.chrome.runtime.lastError = why ? { message: why } : undefined;
                             for (const fn of onDisc) fn();
@@ -409,7 +420,7 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                     return {
                         name,
                         postMessage: (m) => { if (closed) throw new Error("Attempting to use a disconnected port object"); receive?.(JSON.parse(JSON.stringify(m))); },
-                        disconnect: () => { closed = true; },
+                        disconnect: () => { closed = true; rec.disconnects++; },
                         onMessage: { addListener: (fn) => onMsg.push(fn) },
                         onDisconnect: { addListener: (fn) => onDisc.push(fn) },
                     };
@@ -557,19 +568,25 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 // What `tabs.query({})` answers: `openTabs`, as the browser reports them (a tab on a site the
                 // extension may not read has no `url` and no `title`).
                 query: async () => openTabs.map((t) => ({ ...t })),
-                // One of `openTabs` by id, rejecting like the real API for a tab that is not there.
+                // One of `openTabs` by id, rejecting like the real API for a tab that is not there. A tab id below 0 throws
+                // SYNCHRONOUSLY, as Chrome's argument check does (tabs.json: minimum 0), before any promise exists.
                 // `onTabsGet(id, answer)` (if given) runs after the browser has answered and before the caller sees it: the
                 // moment a tab can change under an answer that is already on its way.
-                get: async (id) => {
-                    const t = openTabs.find((x) => x.id === id);
-                    if (!t) throw new Error(`No tab with id: ${id}.`);
-                    const answer = { ...t };
-                    if (onTabsGet) await onTabsGet(id, answer);
-                    return answer;
+                get: (id) => {
+                    if (!(Number.isInteger(id) && id >= 0)) throw new Error("Error in invocation of tabs.get(integer tabId, optional function callback): Error at parameter 'tabId': Value must be at least 0.");
+                    return tabsGet(id);
                 },
             }
         }
     };
+    /** `tabs.get` once its argument passed the check. */
+    async function tabsGet(id) {
+        const t = openTabs.find((x) => x.id === id);
+        if (!t) throw new Error(`No tab with id: ${id}.`);
+        const answer = { ...t };
+        if (onTabsGet) await onTabsGet(id, answer);
+        return answer;
+    }
     vm.createContext(context);
     /**
      * A cell's `ml.table` reads, played as the real cell makes them: each `ml.table("<literal>")` in its code, in order,
@@ -602,7 +619,7 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
     return {
         calls,
         badges,   // tabId → { text, title } the toolbar button shows there (chrome.action)
-        nativeConnects,
+        nativeConnects, nativePorts,
         captures,
         tabMessages,
         tabsCreated,
