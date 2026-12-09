@@ -115,12 +115,13 @@ function honestGeometry(g) {
 
 /**
  * A run on SITE whose driver calls `calls` in order, then answers "done". `page(payload, n, bg)` plays the page for each
- * tool call it is sent (previews included when `previews` is set); geometry is answered honestly.
+ * tool call it is sent (previews included when `previews` is set); geometry is answered honestly, after `geometry(p)` has seen
+ * the ask.
  * @param opts.builtBy "worker" (a run the person started) or "page" (a console ml.agent's START_RUN), with `pageTools`
  *   the page-built run's tool names and `pageVision` the vision facts its START_RUN names, sent from `builderUrl` (an
  *   origin other than the tab's: the tab's own site is then not approved, so a person's message hands the run over)
  */
-async function run({ calls, page = () => undefined, previews = false, model = "vlm-driver", builtBy = "worker", pageTools = ["click", "scroll", "look"], pageVision, builderUrl = SITE.url, cfg = {}, site = SITE, spin = 4000 } = {}) {
+async function run({ calls, page = () => undefined, geometry = () => {}, previews = false, model = "vlm-driver", builtBy = "worker", pageTools = ["click", "scroll", "look"], pageVision, builderUrl = SITE.url, cfg = {}, site = SITE, spin = 4000 } = {}) {
     const driverBodies = [], subs = [];
     let bg, n = 0;
     bg = loadBackground({
@@ -144,6 +145,9 @@ async function run({ calls, page = () => undefined, previews = false, model = "v
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             const p = plain(msg.payload);
+            // `geometry(p)` sees each geometry ask before it is answered: it may crash the renderer on that very send.
+            if (p.geometry) geometry(p);
+            if (p.geometry && site.status === "unloaded" && !site.discarded) throw new Error("Could not establish connection. Receiving end does not exist.");
             if (p.geometry) return { result: "", geometry: { seq: p.geometry.seq, reply: honestGeometry(p.geometry) } };
             if (p.finish) return { result: "" };
             if ((p.renderOnly || p.precheck || p.readonlyTry) && !previews) return { result: "" };
@@ -695,4 +699,21 @@ test("on a tab whose renderer died while it navigated, a worker look says so wit
     const done = w.steps().find((e) => e.tool === "look" && !e.pending && e.result != null);
     assert.ok(done?.toolMs != null, "the look's own time");
     assert.ok(done.toolMs < 5000, `look waited ${done.toolMs} ms; the barrier's bound is 15000`);
+});
+
+test("a renderer that dies on a worker look's first geometry send, after its preview went through, answers as a page builtin does", T, async () => {
+    // The look's pending-step preview reaches the page; the renderer dies on the look's first geometry ask, so the
+    // passthrough in worker-vision-host.ts `ask` (a PageUnreachable is the crash, not a layout fault) is what answers.
+    // The scroll after it is the page builtin on the same crashed tab.
+    const site = { ...SITE };
+    const order = [];
+    const w = await run({ site, model: "text-driver", previews: true,
+        calls: [{ name: "look", args: { question: "what is here?" } }, { name: "scroll", args: { direction: "down" } }],
+        page: (p) => { if (p.renderOnly) order.push(`preview:${p.name}`); return p.renderOnly ? { result: "" } : undefined; },
+        geometry: (p) => { order.push(`geometry:${p.geometry.op}`); if (!site.status) Object.assign(site, { status: "unloaded", discarded: false }); } });
+    assert.equal(order[0], "preview:look", `the look's preview went through first: ${order}`);
+    assert.equal(order.filter((o) => o.startsWith("geometry:")).length, 1, `one geometry ask, the one the renderer died on: ${order}`);
+    const [look, builtin] = toolTexts(w);
+    assert.match(builtin, /^Error: could not reach the page to run "scroll" \(the page in this run's tab crashed/, builtin);
+    assert.equal(look, builtin.replace('"scroll"', '"look"'), "look: the page builtin's text, its own name");
 });
