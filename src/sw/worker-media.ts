@@ -20,11 +20,16 @@ import { onWorkerHost, workerVisionHost, type WorkerVisionHostOpts } from "./wor
 import { topDocument } from "./worker-vision";
 import type { WorkerPyMedia } from "./worker-tools";
 import { workerPageDocument, workerPageTable } from "./worker-page-read";
+import { isNoTab } from "./no-tab";
 
 /** The python_exec error for an image with no document to pin it to. */
 export const PY_IMAGE_NO_DOCUMENT = "the browser does not say which page the tab holds now, so the image was not taken. Run it again.";
 /** The python_exec error for a cast with no document to mint its token in. */
 export const PY_MINT_NO_DOCUMENT = "the browser does not say which page the tab holds now, so no token was minted. Run it again.";
+/** The python_exec error for an image in a run with no tab (TABLESS_RUN.md), where running it again cannot help. */
+export const PY_IMAGE_NO_TAB = "this run has no tab, so there is no page to take the image from. The person can bring this session to a tab.";
+/** The python_exec error for a cast in a run with no tab: no page holds a registry to mint its token in. */
+export const PY_MINT_NO_TAB = "this run has no tab, so there is no page to mint the token in. The person can bring this session to a tab.";
 
 /**
  * Crop each answer media item from the worker's capture of `documentId`: item i is the `index`th match of `selector`
@@ -72,6 +77,7 @@ export async function workerAnswerMedia(runId: string, tabId: number, documentId
  * @throws the shot's error (no match, too small) or the host's refusal, as the page's pythonExec throws its screenshot's
  */
 export async function workerPythonImage(runId: string, tabId: number, image: string, margin: number, opts: WorkerVisionHostOpts = {}): Promise<{ image: string; imageBox: ShotBox | null; documentId: string }> {
+    if (isNoTab(tabId)) throw new Error(PY_IMAGE_NO_TAB);
     const documentId = await topDocument(tabId);
     if (!documentId) throw new Error(PY_IMAGE_NO_DOCUMENT);
     const host = workerVisionHost(runId, tabId, documentId, opts);
@@ -96,6 +102,7 @@ export async function workerPythonImage(runId: string, tabId: number, image: str
  */
 export async function workerMint(runId: string, tabId: number, q: { pt: { x: number; y: number } } | { box: { left: number; top: number; right: number; bottom: number } },
     documentId: string | null, opts: WorkerVisionHostOpts = {}): Promise<string> {
+    if (isNoTab(tabId)) throw new Error(PY_MINT_NO_TAB);
     const doc = documentId ?? await topDocument(tabId);
     if (!doc) throw new Error(PY_MINT_NO_DOCUMENT);
     const host = workerVisionHost(runId, tabId, doc, opts);

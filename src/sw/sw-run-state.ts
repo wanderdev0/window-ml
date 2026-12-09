@@ -11,6 +11,8 @@ import { evalReadonly, NeedsPage } from "../readonly-exec";
 import { runLog } from "./sw-run-log";
 import { sessionServer } from "./sw-sessions";
 import { withUserWatches } from "./sw-shared-watches";
+import { isNoTab } from "./no-tab";
+import { tabNow } from "./top-frame";
 
 /** A declared member, whether or not it holds anything for this run, so the pane can show an empty one as empty. */
 export type RunStateMember = StateMember;
@@ -41,7 +43,7 @@ export interface RunStateDump {
 /** Ask the run's tab what its page holds for the run. Never wakes a discarded tab: reading state must not reload a
  *  page, which is what a delegated tool send does (`delegateSend`). */
 async function askPage(tabId: number, runId: string): Promise<{ raw: unknown } | { error: string }> {
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const tab = await tabNow(tabId);
     if (!tab) return { error: "the run's tab is closed" };
     if (tab.discarded) return { error: "the run's tab is asleep (discarded by the browser); it is not woken to be read" };
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -99,7 +101,8 @@ async function snapshot(run: string): Promise<{ members: StateMember[]; entries:
     const binding = sessionServer.index.binding(run);
     const pageHosts = binding?.hostedBy === "page";
     const tabId = key.tabId ?? (pageHosts ? binding?.tabId : undefined);
-    if (tabId == null) return { members, entries };
+    // A run with no tab has no page to ask: its page section is absent, not "the run's tab is closed".
+    if (tabId == null || isNoTab(tabId)) return { members, entries };
     const page = await askPage(tabId, run);
     if ("error" in page) return { members, entries, pageError: page.error };
     const merged = withPageState({ members, entries }, page.raw, pageHosts);

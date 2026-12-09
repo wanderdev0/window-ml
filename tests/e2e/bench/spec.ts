@@ -84,10 +84,16 @@ export interface BenchTask {
     /**
      * Run with ml.sh ON against a real `wmlhost`, over a fresh temp workspace holding `files`, with each of `manifests`
      * stored for it as Settings stores one (run-once.mjs `shell`). Every gate of such a run is ruled by `shLeaseDecide`
-     * (bench/sh-lease-approver.mjs), whatever the sweep's `approve` says: only the run's own exec step is approved, and
-     * every ml.sh ask is denied. Needs a UI `surface`. Part of the task's hash.
+     * (bench/sh-lease-approver.mjs), whatever the sweep's `approve` says: only the run's own exec step is approved (and its
+     * python_exec cell where `approve` names it), and every ml.sh ask is denied. Needs a UI `surface`. Part of the task's hash.
      */
-    shell?: { files?: Record<string, string>; manifests?: Record<string, unknown>[] };
+    shell?: { files?: Record<string, string>; manifests?: Record<string, unknown>[]; approve?: ("exec" | "python_exec")[] };
+    /**
+     * Start the run with NO TAB, as "No tab" in the start form does (docs/spec/TABLESS_RUN.md): on the sentinel host, never
+     * on a page, so `start` is not set. Needs a UI `surface`. With `shell`, name `approve: ["python_exec"]`: a Python cell
+     * is the run's only way to ml.sh until a run with no tab has `exec`. Part of the task's hash only when set.
+     */
+    noTab?: boolean;
     /**
      * Files attached to the run's first message, as a person attaches them from the HUD: the run's session holds them and
      * a worker-hosted run's Python reads them under /files/attached/ (a text file the message can hold whole is also
@@ -111,6 +117,16 @@ export interface BenchTask {
      * the task's hash when set.
      */
     display?: { width: number; height: number; dpr?: number };
+    /**
+     * Crash the run's tab (CDP `Page.crash`) when its Nth PAGE tool call starts (bench/crash-arm.mjs `PAGE_TOOLS`), so the
+     * call is in flight when the renderer dies: the crash measurement (notebooks/move-run/crash-arms). The arm is the
+     * cell's `__CRASH_ERROR_HINT__` define; a build that is not that arm is refused. Needs a UI `surface`. Part of the
+     * task's hash when set.
+     */
+    crashAt?: number;
+    /** a UI run's step budget (the start request's `maxSteps`; a console run uses `agentOptions`). Needs a UI `surface`.
+     *  Part of the task's hash when set. */
+    maxSteps?: number;
     /** a SECOND measured turn in the same session */
     followup?: string;
     /**

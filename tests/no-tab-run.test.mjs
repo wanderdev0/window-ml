@@ -1037,6 +1037,22 @@ test("a run without navigate, detached during a turn, is not told navigate opens
     assert.ok(!notes[0].content.includes(NAV_CLAUSE), notes[0].content);
 });
 
+test("a detach queued in the turn's last model call, which answers with no tool: the run leaves its tab when the turn ends, not dropped", T, async () => {
+    // No step boundary follows the detach, so the live move never sees it: the turn's settle makes it (move-run.ts
+    // `moveAfterTurn`), as a detach, never as a move to the sentinel's "tab", which would be refused and logged dropped.
+    let release;
+    const held = new Promise((res) => { release = res; });
+    const r = await run({ first: [], holdAt: 0, holdFirst: held });
+    assert.ok(await until(() => r.live() && r.bodies().length >= 1), "the turn's only model call is out, and held");
+    assert.match((await detach(r)).data?.queued ?? "", /leaves this tab when its current step ends/);
+    release();
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    assert.ok(await until(() => r.rows().get(r.hash)?.background?.noTab === true), "the run left its tab");
+    const log = await tabLog(r);
+    assert.equal(log.filter((e) => e.kind === "no-tab" && e.reason === "detached").length, 1, JSON.stringify(log));
+    assert.equal(log.filter((e) => e.kind === "move-dropped").length, 0, JSON.stringify(log));
+});
+
 test("a detach queued in a turn, then the worker evicted before the step ends: the restored run is still on its tab, nothing queued", T, async () => {
     // The queued detach is the queued move's entry (`run.queuedMove`), worker memory only (lostOn worker-eviction): the
     // turn's checkpoint must not carry it either, or a new worker would detach a run nobody is watching any more.

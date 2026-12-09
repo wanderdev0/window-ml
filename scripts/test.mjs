@@ -73,6 +73,12 @@ const GENRES = {
         about: "reading a PDF: page measurements, the classifier, the reader on the synthetic fixtures, the worker host",
         files: ["pdf-measure.test.mjs", "pdf-classify.test.mjs", "pdf-read.test.mjs", "pdf-fixtures.test.mjs", "pdf-host.test.mjs"],
     },
+    // The view language (PROVENANCE_TEMPLATES.md): what a template admits and refuses, its type-check as TSX, and its
+    // LITERAL text against tsc's own emit.
+    view: {
+        about: "the view language: what level 1 admits and refuses, the TSX type-check, and LITERAL text against tsc's emit",
+        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs"],
+    },
     // Secrets (SECRET_HANDLES.md, site-access.md): the registry of values held as secrets, the scrub that keeps them out
     // of what a page or the model reads, as each crossing applies it and over a ranged read, and the input that takes one.
     secrets: {
@@ -205,7 +211,7 @@ const GENRES = {
         about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",
         files: ["bench-descriptor.test.mjs", "bench-metrics.test.mjs", "bench-serve.test.mjs",
             "bench-specs.test.mjs", "bench-viewer.test.mjs", "bench-files.test.mjs", "bench-page.test.mjs",
-            "bench-scores.test.mjs", "bench-sweeps.test.mjs", "bench-memory.test.mjs", "bench-box.test.mjs", "bench-lanes.test.mjs", "bench-sync.test.mjs", "bench-stream.test.mjs", "bench-regress.test.mjs", "bench-spend.test.mjs", "bench-cost.test.mjs", "bench-live-spend.test.mjs", "bench-memory-budget.test.mjs", "bench-memory-card.test.mjs", "bench-status.test.mjs", "bench-memory-limit.test.mjs", "bench-spend-predict.test.mjs", "bench-cli-help.test.mjs", "bench-electricity.test.mjs"],
+            "bench-scores.test.mjs", "bench-sweeps.test.mjs", "bench-memory.test.mjs", "bench-box.test.mjs", "bench-lanes.test.mjs", "bench-sync.test.mjs", "bench-stream.test.mjs", "bench-regress.test.mjs", "bench-spend.test.mjs", "bench-cost.test.mjs", "bench-live-spend.test.mjs", "bench-memory-budget.test.mjs", "bench-memory-card.test.mjs", "bench-status.test.mjs", "bench-memory-limit.test.mjs", "bench-spend-predict.test.mjs", "bench-cli-help.test.mjs", "bench-electricity.test.mjs", "bench-crash.test.mjs", "bench-no-tab.test.mjs"],
     },
     // The Python sandbox's host side with no Pyodide: the offscreen document's routing and the idle reap through fake
     // Workers, the prelude's environment and the table sources. Fast; `python` below is the real interpreter.

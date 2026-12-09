@@ -13,6 +13,7 @@
 import { visibleOrigins, askOrigins, presenceOf, originMatchPattern, originOf, type Presence } from "../site-access";
 import { readSiteLists } from "./sw-site-access";
 import { refuseIfCovered } from "./sw-privacy";
+import { topFrame } from "./top-frame";
 
 /** The main-world files, in order: the closed-root capture first, so it records roots before window.ml claims its reader. */
 export /** The page-side tools of a run on a hidden page, for the content scripts' world (injected-isolated.ts). */
@@ -127,7 +128,7 @@ async function showInOpenTabs(presenceNow: (origin: string) => Presence, askedBe
         if (presenceNow(listed) === "hidden" && !askedBefore(listed)) return;
         const tabId = tab.id;
         try {
-            const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string; url?: string } | null;
+            const frame = await topFrame(tabId) as { documentId?: string; url?: string } | null;
             const documentId = frame?.documentId;
             const origin = originOf(frame?.url ?? tab.url);
             if (!origin) return;
@@ -221,7 +222,7 @@ function injectRunToolsNow(tabId: number, documentId?: string): Promise<void> {
 export async function injectForRun(tabId: number): Promise<void> {
     // Privacy mode (PRIVACY_MODE.md, gate 5): nothing of a run's is put into a covered tab.
     await refuseIfCovered("inject", tabId);
-    const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string; url?: string } | null;
+    const frame = await topFrame(tabId) as { documentId?: string; url?: string } | null;
     const documentId = frame?.documentId;
     // Only a document named by id gets the main-world scripts: a tab that navigated meanwhile is given nothing of the page's.
     if (documentId && await presence(frame?.url) === "full") return injectPageScripts(tabId, documentId);
