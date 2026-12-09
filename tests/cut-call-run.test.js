@@ -242,3 +242,81 @@ test("a mark naming a different tool than the call the run was on writes no resu
     const { bodies } = await resurrect(snap("oth1", 7, { inFlight: { tool: "navigate", step: 3, seq: 4 } }));
     assert.ok(!bodies[0].messages.some((m) => m.content === CUT_RESULT));
 });
+
+// --- a cancel is not a cut: the stopped calls' results are stored ---
+
+const STOPPED_RUNNING = "Error: the user cancelled the run while this call was running, so its result was not waited for; it may not have stopped. Stop here and wait for their next instructions — do not retry this call.";
+const CANCELLED_RESULT = "The user cancelled the run. Stop here and wait for their next instructions — do not retry this call.";
+const SITE = "https://site.example/page";
+
+/** Every message of a session's stored history, in position order (the `history` store, keyed `[hash, pos]`). */
+async function storedHistory(idb, hash) {
+    if (!(await idb.databases()).some((d) => d.name === "ml-saved-sessions")) return [];
+    const { IDBKeyRange } = require("fake-indexeddb");
+    return new Promise((resolve, reject) => {
+        const open = idb.open("ml-saved-sessions");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            if (!db.objectStoreNames.contains("history")) { db.close(); resolve([]); return; }
+            const req = db.transaction("history", "readonly").objectStore("history").getAll(IDBKeyRange.bound([hash, 0], [hash, Infinity]));
+            req.onsuccess = () => { db.close(); resolve(req.result); };
+            req.onerror = () => { db.close(); reject(req.error); };
+        };
+    });
+}
+
+test("a cancel while a page tool hangs: the snapshot and the saved history hold the stopped call's result and the cancelled one's, and the next request leaves nothing out", async () => {
+    const { IDBFactory } = require("fake-indexeddb");
+    const indexedDB = new IDBFactory();
+    let n = 0, hung = 0;
+    const bodies = [];
+    const bg = loadBackground({
+        config: config(), indexedDB,
+        openTabs: [{ id: 3, windowId: 1, active: true, url: SITE, title: "Site" }],
+        onFetch: (call) => {
+            if (!call.url.includes("/chat/completions")) return jsonResponse({ data: [{ id: "default-model" }] });
+            bodies.push(call.body);
+            return ++n === 1
+                ? jsonResponse({ choices: [{ message: { content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "click", arguments: "{\"selector\":\"#a\"}" } }, { id: "c2", type: "function", function: { name: "click", arguments: "{\"selector\":\"#b\"}" } }] } }] })
+                : jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: (_t, msg) => {
+            if (msg?.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            // The person approves each card as it shows (a click is gated).
+            if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } }, { tab: { id: 3, url: SITE }, url: SITE, origin: "https://site.example", frameId: 0 });
+            if (!pageTool(msg) || msg.payload?.finish) return msg?.type === "RUN_TOOL_IN_PAGE" ? {} : undefined;
+            hung++;
+            return new Promise(() => { /* the page never answers */ });
+        },
+    });
+    bg.commit?.(3, { documentId: "doc-3", url: SITE });
+    const { hash } = await bg.context.__mlStartUserRunForTest(3, { task: "go", surface: "hud", maxSteps: 5 }, { keep: true });
+    const snaps = countWrites(bg.localStore, `ml_bgrun_${hash}`);
+    await settle(() => hung > 0, 2000);
+    assert.equal(hung, 1, "the first click hangs on the page");
+    void bg.send({ type: "CANCEL_RUN", payload: { runId: hash } }, { url: "chrome-extension://test/popup.html" });
+    const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
+    await settle(() => !live(), 4000);
+    assert.ok(!live(), "the cancelled turn ends");
+    const want = [["c1", STOPPED_RUNNING], ["c2", CANCELLED_RESULT]];
+    const results = (msgs) => msgs.filter((m) => m.role === "tool").map((m) => [m.tool_call_id, m.content]);
+    const lastSnap = snaps.filter((s) => s && s.messages).at(-1);
+    assert.ok(lastSnap, "a snapshot was written during the turn");
+    assert.deepEqual(results(lastSnap.messages), want, "the snapshot's last write holds both results");
+    let history = [];
+    for (let i = 0; i < 80 && results(history).length < 2; i++) { history = await storedHistory(indexedDB, hash); await new Promise((r) => setTimeout(r, 25)); }
+    assert.deepEqual(results(history), want, "the saved history holds both results");
+    const asst = history.find((m) => m.role === "assistant" && m.tool_calls?.length);
+    assert.deepEqual(asst?.tool_calls.map((c) => c.id), ["c1", "c2"], "and the reply that made both calls");
+    // The next turn: the request built from that history sends both calls and both results.
+    const port = bg.connect("ml-sessions", { url: "chrome-extension://test/sidebar/chat.html" });
+    port.send({ type: "sessions" });
+    port.send({ type: "cmd", id: 1, command: { type: "session.send", session: { runtime: "local", hash }, text: "go on" } });
+    await settle(() => bodies.length >= 2, 4000);
+    await settle(() => !live(), 4000);
+    const sent = bodies.at(-1).messages;
+    const sentAsst = sent.find((m) => m.role === "assistant" && m.tool_calls?.length);
+    assert.deepEqual(sentAsst?.tool_calls.map((c) => c.id), ["c1", "c2"], "the request keeps both calls");
+    assert.deepEqual(results(sent), want, "and both results");
+});
