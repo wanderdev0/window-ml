@@ -4436,6 +4436,34 @@ test("a run's streamed turn closed before its marker fails like a cut, and Retry
     assert.doesNotMatch(JSON.stringify(bodies[1].messages), /PARTIAL/, "no partial answer was added to it");
 });
 
+/** A START_RUN (stream:true, model "m") through a worker on `config` whose backend answers with `body()`: the run's
+ *  reply. */
+const runEndOnce = (config, body) => {
+    const bg = loadBackground({ config: { ...baseConfig(), ...config }, onFetch: () => body() });
+    return bg.send({ type: "START_RUN", payload: {
+        runId: "re2", task: "say it", systemPrompt: "SYS", env: false, tools: [], model: "m", think: null, stream: true,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+};
+
+test("a run's turn over protobuf: whole frames with no `End` fail the turn even from a server never seen, and an `End` finishes it", async () => {
+    const frames = [...pbStart("chatcmpl-1", "m"), ...pbDelta("Hel"), ...pbDelta("lo")];
+    const whole = await runEndOnce({ protoStream: "auto" }, () => binaryStreamResponse([[...frames, ...pbEnd("stop", 5, 2)]]));
+    assert.ok(!whole.error, whole.error);
+    const cut = await runEndOnce({ protoStream: "auto" }, () => binaryStreamResponse([frames]));
+    assert.match(cut.error || "", /closed the answer before saying it was finished/);
+});
+
+test("a run's turn on Ollama's own route: a clean close before `done: true` fails the turn even from a server never seen", async () => {
+    // Read as SSE, an unseen server's close would be accepted: the run path must judge NDJSON by its own wire.
+    const line = (o) => JSON.stringify(o) + "\n";
+    const ollama = { apiFormat: "ollama", chatUrl: "http://host/api/chat" };
+    const whole = await runEndOnce(ollama, () => streamResponse([line({ message: { role: "assistant", content: "Hel" } }), line({ message: { role: "assistant", content: "lo" }, done: true, done_reason: "stop" })]));
+    assert.ok(!whole.error, whole.error);
+    const cut = await runEndOnce(ollama, () => streamResponse([line({ message: { role: "assistant", content: "Hel" } })]));
+    assert.match(cut.error || "", /closed the answer before saying it was finished/);
+});
+
 test("protobuf stream: a backend that answers SSE anyway is parsed as SSE", async () => {
     // THE MISS IS THE FALLBACK. We ask hopefully; an older build, a proxy that drops the header, or a stock
     // server all answer with what they always did, and asking cost one header rather than a probe request.
