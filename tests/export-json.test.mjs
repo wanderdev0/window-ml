@@ -629,3 +629,50 @@ for (const [name, model, sub, want] of [
         for (const r of t.byModel) assert.equal(Object.getPrototypeOf(r), Object.prototype, "a row is a plain object");
     });
 }
+
+// --- totals.byModel: remainders, string counts, a non-string driver model, Infinity (review of #2345) ---
+
+for (const [name, model, sub, want] of [
+    ["a remainder in prompt only goes to \"(unknown)\"", "m", agg([{ model: "v", prompt: 3, completion: 1, calls: 1 }]), [{ model: "(unknown)", calls: 0, tokensIn: 2, tokensOut: 0 }, M, { model: "v", calls: 1, tokensIn: 3, tokensOut: 1 }]],
+    ["a remainder in completion only goes to \"(unknown)\"", "m", { prompt: 5, completion: 4, calls: 1, byModel: [{ model: "v", prompt: 5, completion: 1, calls: 1 }] }, [{ model: "(unknown)", calls: 0, tokensIn: 0, tokensOut: 3 }, M, { model: "v", calls: 1, tokensIn: 5, tokensOut: 1 }]],
+    ["a partial byModel: the unnamed sub-calls' count is the \"(unknown)\" row's calls", "m", { prompt: 30, completion: 6, calls: 3, byModel: [{ model: "v", prompt: 10, completion: 2, calls: 1 }] }, [{ model: "(unknown)", calls: 2, tokensIn: 20, tokensOut: 4 }, M, { model: "v", calls: 1, tokensIn: 10, tokensOut: 2 }]],
+    ["STRING counts in the aggregate and its entries are 0, never concatenated", "m", { prompt: "10", completion: 1, calls: "1", byModel: [{ model: "v", prompt: "5", completion: 1, calls: 1 }] }, [{ model: "(unknown)", calls: 0, tokensIn: 0, tokensOut: 1 }, M]],
+    ["Infinity in the aggregate or an entry is 0", "m", { prompt: Infinity, completion: 1, calls: 1, byModel: [{ model: "v", prompt: 0, completion: Infinity, calls: 1 }] }, [{ model: "(unknown)", calls: 0, tokensIn: 0, tokensOut: 1 }, M, { model: "v", calls: 1, tokensIn: 0, tokensOut: 0 }]],
+]) {
+    test(`odd stored sub-call: ${name}`, () => {
+        let t;
+        assert.doesNotThrow(() => { t = sessionToJson(oddRun(model, sub)).session.totals; });
+        assert.deepEqual(t.byModel, want);
+        sumHolds(t);
+        allFiniteNonNeg(t);
+    });
+}
+
+test("a driver model that is not a string is \"(unknown)\", and the sort does not throw", () => {
+    for (const model of [7, { name: "m" }, null]) {
+        let t;
+        assert.doesNotThrow(() => { t = sessionToJson(oddRun(model, agg([{ model: "v", prompt: 5, completion: 1, calls: 1 }]))).session.totals; }, String(model));
+        assert.deepEqual(t.byModel, [{ model: "(unknown)", calls: 1, tokensIn: 10, tokensOut: 1 }, { model: "v", calls: 1, tokensIn: 5, tokensOut: 1 }]);
+        sumHolds(t);
+    }
+});
+
+test("the run's OWN usage with a string, negative, NaN or Infinity count is 0, never concatenated", () => {
+    const s = oddRun("m");
+    s.steps[0].usage = { promptTokens: "10", completionTokens: -2, totalTokens: Infinity };
+    s.steps.push({ step: 2, seq: 2, ts: 1_700_000_002_000, tool: "answer", arguments: {}, result: "ok", usage: { promptTokens: Infinity, completionTokens: NaN } });
+    const t = sessionToJson(s).session.totals;
+    assert.equal(t.tokensIn, 0);
+    assert.equal(t.tokensOut, 0);
+    assert.deepEqual(t.byModel, [{ model: "m", calls: 2, tokensIn: 0, tokensOut: 0 }]);
+    sumHolds(t);
+    allFiniteNonNeg(t);
+});
+
+test("Infinity never reaches the JSON: no totals figure serialises as null", () => {
+    const s = oddRun("m", { prompt: Infinity, completion: Infinity, calls: Infinity, byModel: [{ model: "v", prompt: Infinity, completion: 1, calls: Infinity }] });
+    s.steps[0].usage = { promptTokens: Infinity, completionTokens: 1 };
+    const totals = JSON.parse(serializeSessionJson(s)).session.totals;
+    assert.doesNotMatch(JSON.stringify(totals), /null/);
+    allFiniteNonNeg(totals);
+});
