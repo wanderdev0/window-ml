@@ -420,3 +420,33 @@ test("every reader of a row's page.url or currentPage.url on the chat page and t
     assert.deepEqual(readers, ["mobile/src/screens/ListScreen.tsx", "src/chat/fake-host.ts", "src/chat/page-chip.tsx", "src/chat/search-page.tsx", "src/chat/session-summary.tsx"]);
     for (const f of readers) assert.doesNotMatch(readFileSync(f, "utf8"), /href=\{[^}]*\.url|key=\{[^}]*\.url/, `${f} uses a URL as an href or a key`);
 });
+
+// --- the backstop, forced: no hub needed ---
+
+test("when the hub's publish refuses a frame (FrameTooLarge), the publisher records it once, throws nothing, spends no counter, and the next frame follows with no hole", async () => {
+    const LIMIT = 64 * 1024;
+    const rt = await device(await generateIdentity(), Role.ROLE_RUNTIME, [], "laptop");
+    const frames = [], drops = [];
+    let calls = 0;
+    const hub = { maxPayloadBytes: LIMIT, sender: () => ({ identity: rt.identity, chain: rt.chain }), publish: (_c, p) => { if (++calls === 2) throw new FrameTooLarge(LIMIT + 1, LIMIT); frames.push(p); } };
+    const pub = new SessionPublisher(hub, await ChannelKey.generate(), rt.principal, Date.now, (h, r) => drops.push([h, r]));
+    for (let c = 1; c <= 3; c++) await pub.publish("aaaa0001", msg("aaaa0001", c, `m${c}`));   // never rejects
+    assert.deepEqual(drops, [["aaaa0001", "too-large"]], "one record for the one frame");
+    assert.equal(frames.length, 2);
+    const s = pub["sessions"].get("s:aaaa0001");
+    const reader = new StreamReader({ publisher: rt.principal, publisherKey: rt.identity.publicKey, channel: s.events, key: s.key, fromCounter: 1 });
+    const opened = [];
+    for (const f of frames) opened.push(await reader.open(f));
+    assert.deepEqual(opened.map((o) => [o.counter, o.skipped]), [[1, 0], [2, 0]], "the refused frame spent no counter: a reader sees no hole");
+    assert.deepEqual(opened.map((o) => decodeStreamFrame(o.batch).event.text), ["m1", "m3"]);
+});
+
+test("HubClient.publish itself refuses a payload over the hub's limit, sending nothing, and sends one at the limit", async () => {
+    const LIMIT = 4_096;
+    const sent = [];
+    const client = new HubClient({ send: (b) => sent.push(b), close() {} }, {}, new Uint8Array(32), new Uint8Array(32), { maxPayloadBytes: LIMIT }, null);
+    assert.throws(() => client.publish(new Uint8Array(32), Kind.KIND_SESSION_EVENTS, new Uint8Array(LIMIT + 1)), FrameTooLarge);
+    assert.equal(sent.length, 0, "nothing reached the socket");
+    client.publish(new Uint8Array(32), Kind.KIND_SESSION_EVENTS, new Uint8Array(LIMIT));
+    assert.equal(sent.length, 1, "at the limit it goes");
+});
