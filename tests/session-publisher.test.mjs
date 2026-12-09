@@ -187,9 +187,9 @@ test("every event kind, padded far past the hub's limit in every field, is seale
             const event = { kind, id: "aaaa0001", ts: 1, save: true, session: { hash: "aaaa0001", turn: 0 }, step: 1, seq: 1, tool: "exec", pending: true, awaitingApproval: true, text: pad, result: pad, arguments: { a: pad }, images: [`data:image/png;base64,${pad}`], request: { messages: [{ content: pad }] } };
             await pub.publish("aaaa0001", { type: "event", v: 1, session: { runtime: "rt", hash: "aaaa0001" }, epoch: "w1.0", cursor: ++cursor, event });
         }
-        assert.equal(t.sizes.length, KINDS.length - 1, "one frame per kind but the start card, which has no stub");
+        assert.equal(t.sizes.length, KINDS.length, "one frame per kind");
         assert.ok(t.sizes.every((n) => n <= LIMIT), `largest ${Math.max(...t.sizes)} of ${LIMIT}`);
-        assert.deepEqual(drops, [["aaaa0001", "too-large"]], "only the start card, which has no stub (fit-event.ts), and it is told");
+        assert.deepEqual(drops, [], "every kind fits, the start ask included");
     } finally { w.close(); }
 });
 
