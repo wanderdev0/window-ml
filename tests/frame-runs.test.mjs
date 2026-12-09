@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unexplainedJump, explainsChild, explainsCell, resizes, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
+import { unexplainedJump, cellSwaps, explainsChild, explainsCell, resizes, LAYOUT_PROPS, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
 
 /** size animations as the sampler records them (`SizeAnim`): on or inside a child; on the cell itself. `props` defaults to a layout size property. */
 const on = (id, props = ["height"]) => ({ kid: id, self: false, props });
@@ -12,13 +12,14 @@ const onAncestor = (props = ["height"]) => ({ kid: null, self: false, props });
 /**
  * A frame with one cell: its height is its children's margin boxes and its own box (`pad`: padding, gap, border). A child's
  * `run`/`fresh` flag is shorthand for a size animation on it running in that frame or started since; `self` for one on the cell;
- * `anims` adds any others.
+ * `anims` adds any others; `cell` is the cell element's identity (one id throughout unless a test swaps it).
  */
-const frame = (t, ch, { ended = [], settled = [], pad = 0, self, anims = {} } = {}) => ({
+const frame = (t, ch, { ended = [], settled = [], pad = 0, self, anims = {}, cell } = {}) => ({
     t, settled,
     // an ended entry given as a bare id is a layout animation (a close's height) that ran to its end on that element
     ended: ended.map((e) => (typeof e === "number" ? { id: e, props: ["height"] } : e)),
     cells: [{
+        id: cell,
         h: ch.reduce((s, c) => s + c.h, 0) + pad,
         ch: ch.map(({ id, cls, h }) => ({ id, cls, h })),
         anims: {
@@ -139,6 +140,11 @@ test("explainsChild / explainsCell: only an animation of a layout size property 
     assert.equal(explainsCell(onAncestor()), false, "the cell's own box changes only by what runs on the cell");
     assert.equal(explainsCell(on(BODY)), false);
     assert.equal(resizes({ props: ["height", "transform"] }), true, "one that also resizes does");
+    // the set, pinned: every property the page drives a height by, and nothing that only moves a box
+    const layout = ["height", "max-height", "min-height", "grid-template-rows", "margin-top", "margin-bottom", "padding-top", "padding-bottom"];
+    for (const p of layout) assert.equal(resizes({ props: [p] }), true, p);
+    assert.deepEqual([...LAYOUT_PROPS].sort(), [...layout].sort());
+    for (const p of ["top", "bottom", "inset", "transform", "translate", "scale", "rotate", "opacity", "width"]) assert.equal(resizes({ props: [p] }), false, p);
 });
 
 test("unexplainedJump: a size animation on the cell does not excuse a child's jump; one on the child does", () => {
@@ -188,4 +194,84 @@ test("unexplainedJump: a child unmounted after a transform of its own ended is a
     const j = unexplainedJump([before, after(1324, { ended: [BODY, { id: CARD, props: ["transform"] }] })], 0);
     assert.ok(j);
     assert.match(j.why.join("\n"), /astep-approve\.closing unmounted -84px/);
+});
+
+// --- a cell replaced between two frames (the live call handed into the transcript) ---
+
+const LIVE = 10, LIVE2 = 12, SETTLED = 11;
+/** one frame holding several cells, each built as `frame` builds one (`t` and the frame-wide lists from the first) */
+const cellsOf = (...fs) => ({ ...fs[0], cells: fs.flatMap((x) => x.cells) });
+/** The two frames of chat-two-execs.spec.mjs's CI failure on 70aad5bb5 (run 48320712035, 1825 ms → 2080 ms): two live calls'
+ *  cells (in `.live-hold`, 177 px each); then the settled cell of the first (in the transcript, its card asking, 178 px) is
+ *  inserted AHEAD of the second, so place 0 holds another element. Its children are new nodes: its body easing in from the
+ *  handed-off height (`chat-step-handoff`, a height animation), its card from 0 (`chat-ask-in`). */
+const handoff = (cellAfter = SETTLED) => {
+    const live = (t, cell) => frame(t, [kid(cell * 10 + 1, "astep-head", 32), kid(cell * 10 + 2, "astep-body.railed", 142)], { pad: 3, cell });
+    return [
+        cellsOf(live(1825, LIVE), live(1825, LIVE2)),
+        cellsOf(frame(2080, [kid(4, "astep-head", 32), kid(5, "astep-body.railed", 142, false, true), kid(6, "astep-approve", 0, false, true)], { pad: 4, cell: cellAfter }), live(2080, LIVE2)),
+    ];
+};
+/** a one-child cell `cell` of height `h` at `t`, with any `anims` */
+const swapAt = (t, cell, h, anims, id = cell * 100) => frame(t, [kid(id, "astep-body", h)], { cell, anims });
+
+test("unexplainedJump: a replaced cell is judged by its own height: the handoff from CI, 177 → 178, is no jump", () => {
+    assert.equal(unexplainedJump(handoff(), 0), null);
+    assert.equal(unexplainedJump(handoff(), 1), null, "the second live cell, now at place 1, is compared with itself at place 1 before");
+    assert.deepEqual(cellSwaps(handoff(), 0), [{ t: 2080, from: 177, to: 178, dh: 1 }]);
+    assert.deepEqual(cellSwaps(handoff(), 1), []);
+    // the same frames with the cell NOT replaced: its children's churn is judged as before, and fails
+    const j = unexplainedJump(handoff(LIVE), 0);
+    assert.ok(j, "the swap path excuses nothing when the cell did not change");
+    assert.match(j.why.join("\n"), /astep-body\.railed unmounted -142px with no size animation on it/);
+});
+
+test("unexplainedJump: a replaced cell whose height changed by CHANGE_PX is a jump, named; CHANGE_PX - 1 is not, until one more unexplained change runs beside it", () => {
+    const j = unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, 100 + CHANGE_PX)], 0);
+    assert.equal(j?.total, CHANGE_PX);
+    assert.match(j.why.join("\n"), new RegExp(`the cell was replaced and its height changed \\+${CHANGE_PX}px`));
+    assert.match(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, 100 - CHANGE_PX)], 0)?.why.join("\n") ?? "", new RegExp(`changed -${CHANGE_PX}px`), "either way");
+    const short = [swapAt(0, 1, 100), swapAt(16, 2, 100 + CHANGE_PX - 1)];
+    assert.equal(unexplainedJump(short, 0), null, "CHANGE_PX - 1 alone");
+    const more = unexplainedJump([...short, swapAt(32, 2, 100 + CHANGE_PX - 1 + KEEP_PX + 1)], 0);
+    assert.equal(more?.total, CHANGE_PX + KEEP_PX, "with a child's unexplained KEEP_PX + 1 after it");
+    const rest = CHANGE_PX - KEEP_PX;
+    assert.equal(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, 100 + KEEP_PX), swapAt(32, 2, 100 + KEEP_PX + rest)], 0), null, "a swap of KEEP_PX is still: it adds nothing to the child's CHANGE_PX - KEEP_PX after it");
+    assert.equal(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, 100 + KEEP_PX + 1), swapAt(32, 2, 100 + CHANGE_PX)], 0)?.total, CHANGE_PX + 0, "a swap of KEEP_PX + 1 counts");
+});
+
+test("unexplainedJump: a cell is matched by its element: a new cell taking place 0 at the same height is no jump, and the cell it pushed down is compared with itself", () => {
+    const one = (t, cell, h) => frame(t, [kid(cell * 100, "astep-body", h)], { cell });
+    const frames = [one(0, 1, 100), cellsOf(one(16, 2, 100), one(16, 1, 100))];
+    assert.equal(unexplainedJump(frames, 0), null);
+    assert.equal(unexplainedJump(frames, 1), null);
+    assert.deepEqual(cellSwaps(frames, 1), [], "place 1 holds the same element as place 0 did");
+    // the pushed-down cell is still judged as itself: its body +CHANGE_PX with nothing on it fails
+    const grew = [one(0, 1, 100), cellsOf(one(16, 2, 100), one(16, 1, 100 + CHANGE_PX))];
+    assert.match(unexplainedJump(grew, 1)?.why.join("\n") ?? "", new RegExp(`astep-body moved \\+${CHANGE_PX}px`));
+});
+
+test("unexplainedJump: three swaps of 25 px in a row add up like any other unexplained change", () => {
+    const j = unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, 125), swapAt(32, 3, 150), swapAt(48, 4, 175)], 0);
+    assert.equal(j?.total, 75);
+    assert.equal(j.why.length, 3);
+});
+
+test("unexplainedJump: a replaced cell is explained only by a layout size animation on the NEW cell or inside it", () => {
+    const big = 100 + 2 * CHANGE_PX;
+    assert.equal(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, big, { run: [onCell(["height"])] })], 0), null, "running on the new cell");
+    assert.equal(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, big, { fresh: [onCell(["height"])] })], 0), null, "started on the new cell");
+    assert.ok(unexplainedJump([swapAt(0, 1, 100, { run: [onCell(["height"])] }), swapAt(16, 2, big)], 0), "one on the OLD cell explains nothing");
+    assert.ok(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, big, { run: [onCell(["transform"])] })], 0), "nor a transform on the new cell");
+    assert.equal(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, 200, { fresh: [on(200)] })], 0), null, "+100 px with a height animation on a child of the new cell (the handoff's body)");
+    assert.equal(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, 200, { run: [on(200)] })], 0), null, "running there");
+    assert.ok(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, 200, { fresh: [on(200, ["transform"])] })], 0), "+100 px with only a transform on that child fails");
+    assert.ok(unexplainedJump([swapAt(0, 1, 100), swapAt(16, 2, big, { run: [onAncestor()] })], 0), "nor one around it");
+});
+
+test("unexplainedJump: GIVEN UP: a swap that moves height between children while the cell's own height holds is not seen", () => {
+    // The DOM gives the new children no identity to match the old ones by; the rule sees only the cell's height.
+    const a = frame(0, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", 200)], { cell: LIVE });
+    const b = frame(16, [kid(4, "astep-head", 132), kid(5, "astep-body", 100)], { cell: SETTLED });
+    assert.equal(unexplainedJump([a, b], 0), null);
 });

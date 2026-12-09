@@ -9,7 +9,7 @@ import { test, expect } from "@playwright/test";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
-import { unexplainedJump } from "./frame-runs.mjs";
+import { unexplainedJump, cellSwaps } from "./frame-runs.mjs";
 
 const pack = (tag) => `let o=[];${Array.from({ length: 14 }, (_, i) => `o.push({k:${i},v:[${i},${i + 1}]});`).join("")}document.title="${tag}";({n:o.length,tag:"${tag}"})`;
 
@@ -112,7 +112,7 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     const running = el.getAnimations({ subtree: true }).filter((a) => a.playState === "running");
                     const anims = running.filter(isSized);
                     for (const a of anims) if (!sought.has(a)) { sought.add(a); const s = seek("size", a, () => Math.round(el.getBoundingClientRect().height)); if (s) window.__seek.size.push({ cell: el.className, calm: tok(el, "--calm-reflow-ms"), ...s }); }
-                    return { path: path.join("<"), cls: el.className.replace(/astep|tool|pending/g, "").trim(), live: el.classList.contains("live-call"), h: Math.round(el.getBoundingClientRect().height), open: el.classList.contains("open"), rail: !!body?.querySelector(".fold-rail"), card: !!el.querySelector(".astep-approve"), dot: el.querySelector(".dot")?.className ?? "", sz: anims.length,
+                    return { id: idOf(el), path: path.join("<"), cls: el.className.replace(/astep|tool|pending/g, "").trim(), live: el.classList.contains("live-call"), h: Math.round(el.getBoundingClientRect().height), open: el.classList.contains("open"), rail: !!body?.querySelector(".fold-rail"), card: !!el.querySelector(".astep-approve"), dot: el.querySelector(".dot")?.className ?? "", sz: anims.length,
                         kids: [...el.children, ...(body ? body.children : [])].slice(0, 12).map((c) => `${tag(c)}:${Math.round(c.getBoundingClientRect().height)}`).join(","),
                         // The cell's own children, each with whether a size animation that can move it ran now (`run`) or started since the last frame (`fresh`).
                         // `h` is the child's MARGIN box, so a card's margin leaves with the card.
@@ -243,6 +243,8 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         // one that unmounts, only by its own close run to its end; and an ease that ended left its box where it was going, or it
         // had a stale target and the rest was drawn in one frame. The rule and its two figures: `unexplainedJump` (frame-runs.mjs).
         for (let k = 0; k < 2; k++) {
+            // how far a replaced cell's height moved, on a passing run too: the size of a real swap
+            console.log(`4b cell ${k} swaps: ${JSON.stringify(cellSwaps(f, k))}`);
             const j = unexplainedJump(f, k);
             const head = j?.stale ? "an ease ended short of its box (a stale target), and " : "";
             expect(j, j ? `${dump(`cell ${k}: ${head}${j.total}px drawn from one frame to the next with nothing moving it (${j.from} → ${j.to})`)}\n${j.why.join("\n")}\n${detail(k, j)}` : "").toBeNull();
