@@ -178,6 +178,7 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         await chat.getByRole("button", { name: /^Approve/ }).last().click();
         await chat.waitForTimeout(4000);
         const [f, seeks] = await chat.evaluate(() => [window.__f, window.__seek]);
+        expect(errors).toEqual([]);
         /** a frame's time, with the time it was drawn at when that differs (a late sampler callback) */
         const stamp = (r) => `${Math.round(r.t)}ms${r.at != null && r.t - r.at > 20 ? ` (drawn ${Math.round(r.at)})` : ""}`;
         const dump = (m) => `${m}\n${f.filter((_, i) => i % 4 === 0).map((r) => `${stamp(r)} th=${r.thinking} ` + r.cells.map((c) => `${c.live ? "L" : "S"}(${c.path})[${c.cls}]${c.h}${c.open ? "o" : ""}${c.rail ? "|" : "_"}${c.card ? "$" : ""}`).join(" ")).join("\n")}`;

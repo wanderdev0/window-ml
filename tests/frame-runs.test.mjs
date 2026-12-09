@@ -302,6 +302,8 @@ test("unexplainedJump: a frame with no cell at the place does not break the chai
     const sw = unexplainedJump([one(0, 1, 100), none(16), one(32, 2, 400)], 0);
     assert.match(sw?.why.join("\n") ?? "", /the cell was replaced and its height changed \+300px/);
     assert.deepEqual(cellSwaps([one(0, 1, 100), none(16), one(32, 2, 400)], 0), [{ t: 32, from: 100, to: 400, dh: 300 }]);
+    // the gap swap is compared with the frame that held the place: the change started there
+    assert.equal(sw.startT, 0, "from the frame that had a cell at the place, not the empty one");
     // …and a gap then a cell inserted ahead of one that stays is still a mount
     assert.equal(unexplainedJump([one(0, 1, 100), none(16), cellsOf(one(32, 2, 400), one(32, 1, 100))], 0), null);
     // the bound: LOOKBACK_FRAMES back is still found; one more is not, and the cell is not judged

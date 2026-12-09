@@ -89,7 +89,8 @@ function stepOf(frames, i, k) {
     }
     const ca = held < 0 ? null : frames[held].cells[k];
     if (!ca || b.cells.some((c) => c.id === ca.id)) return null;
-    return { a: frames[held], ca, ...since(held) };
+    // a replacement is judged by the cell's height alone (`unexplainedJump`): nothing that ended or settled is read for it
+    return { a: frames[held], ca, ended: [], settled: [] };
 }
 
 /**
