@@ -80,6 +80,8 @@ export const INDEX_ROW_FLOOR = 2048;
 export class IndexPublisher {
     private readonly rows = new Map<string, SessionSummary>();
     private sinceSnapshot = 0;
+    /** The last spill's number: a spilled snapshot and its upserts carry it, so a reader tells them from live updates. */
+    private spills = 0;   // state: plumbing
     /** A publish is asynchronous and a reader treats an earlier frame as a replay, so they go out one at a time. */
     private queue: Promise<void> = Promise.resolve();
 
@@ -127,7 +129,8 @@ export class IndexPublisher {
             used += b;
         }
         if (i === rows.length) return [{ ...u, sessions: rows }];
-        return [{ ...u, sessions: rows.slice(0, i), total: rows.length }, ...rows.slice(i).map((session): SessionIndexUpdate => ({ type: "upsert", session }))];
+        const spill = ++this.spills;
+        return [{ ...u, sessions: rows.slice(0, i), total: rows.length, spill }, ...rows.slice(i).map((session): SessionIndexUpdate => ({ type: "upsert", session, spill }))];
     }
 
     private emit(u: SessionIndexUpdate): Promise<void> {
@@ -149,8 +152,13 @@ export class IndexPublisher {
  */
 export class IndexReader {
     private seen = false;
-    /** A snapshot that said it spilled (`total`), held until every row of it has arrived: rows by hash, and how many. */
-    private held: { u: Extract<SessionIndexUpdate, { type: "snapshot" }>; rows: Map<string, SessionSummary>; total: number } | null = null;
+    /**
+     * A spilled snapshot, held until its last row has arrived: its rows by id (never more than `total`, since it is
+     * passed on at `total`), and the live updates that came after it, applied on top in order. A row counts toward
+     * `total` only when it carries the snapshot's `spill`, so a session created meanwhile is never counted and a row
+     * sent twice counts once.
+     */
+    private held: { u: Extract<SessionIndexUpdate, { type: "snapshot" }>; spill: number; rows: Map<string, SessionSummary>; total: number; after: SessionIndexUpdate[] } | null = null;
 
     /** Has a complete index arrived? False until a snapshot has, with every row it names: a spilled snapshot whose
      *  upserts were cut off (the connection dropped between them) is not complete, and the next snapshot starts over. */
@@ -159,36 +167,40 @@ export class IndexReader {
     }
 
     /**
-     * One opened frame, as the updates a client should apply: none, or the one it carried. A snapshot that spilled is
-     * passed on only once its last row has arrived, as ONE snapshot holding them all, so a client never replaces what it
-     * holds with part of an index; until then nothing is passed on. One that never completes is replaced by the next
-     * snapshot, which the runtime sends on every connection. A snapshot without `total` (an older runtime, or one that
-     * fit) is passed on at once.
+     * One opened frame, as the updates a client should apply: none, or one. A spilled snapshot (`total` and `spill`) is
+     * passed on only once all `total` of its rows have arrived, as ONE snapshot holding them with every live update
+     * that arrived meanwhile applied on top, so a client never replaces its list with part of an index; until then
+     * nothing is passed on. A stall ends with the next snapshot, which resets the hold: the runtime publishes one on
+     * every connection and after `SNAPSHOT_EVERY` updates, and more live updates than that while holding drop the hold
+     * the same way. A snapshot without `total` (an older runtime, or one that fit) is passed on at once.
      */
     read(batch: Bytes): SessionIndexUpdate[] {
         const u = decodeIndexFrame(batch);
         if (!u) return [];
         if (u.type === "snapshot") {
-            const total = typeof u.total === "number" && Number.isSafeInteger(u.total) ? u.total : 0;
             this.held = null;
-            if (total > u.sessions.length) {
-                this.held = { u, rows: new Map(u.sessions.map((r) => [idKey(r.id), r])), total };
+            const { total, spill } = u;
+            if (typeof total === "number" && Number.isSafeInteger(total) && total > u.sessions.length && typeof spill === "number") {
+                this.held = { u, spill, rows: new Map(u.sessions.map((r) => [idKey(r.id), r])), total, after: [] };
                 return [];
             }
             this.seen = true;
             return [u];
         }
-        if (this.held) {
-            const h = this.held;
-            if (u.type === "upsert") h.rows.set(idKey(u.session.id), u.session);
-            else if (h.rows.delete(idKey(u.id))) h.total--;   // a row not yet here: wait for it, or the next snapshot
-            if (h.rows.size < h.total) return [];
-            this.held = null;
-            this.seen = true;
-            const { total: _t, ...rest } = h.u;
-            return [{ ...rest, sessions: [...h.rows.values()] }];
+        const h = this.held;
+        if (!h) return this.seen ? [u] : [];
+        if (u.type === "upsert" && u.spill === h.spill) h.rows.set(idKey(u.session.id), u.session);
+        else if (h.after.length < SNAPSHOT_EVERY) h.after.push(u);
+        else { this.held = null; this.seen = false; return []; }   // what it held is lost: wait for the next snapshot, which a runtime sends before this many
+        if (h.rows.size < h.total) return [];
+        this.held = null;
+        this.seen = true;
+        for (const a of h.after) {
+            if (a.type === "upsert") h.rows.set(idKey(a.session.id), a.session);
+            else if (a.type === "remove") h.rows.delete(idKey(a.id));
         }
-        return this.seen ? [u] : [];
+        const { total: _t, spill: _s, ...rest } = h.u;
+        return [{ ...rest, sessions: [...h.rows.values()] }];
     }
 }
 

@@ -205,9 +205,13 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   `currentPage.url`) is cut once to what names its site (`https://host/…`, `data:image/png;base64,…`, else `…`), so a
   reader that takes a host from it gets the real one or none. A `snapshot` is one frame: each row is fitted to an equal
   share of it, never less than 2 KiB (above the 1.5 KiB the fixed fields of a row can come to), and rows that do not
-  fit follow at once as `upsert`s; such a snapshot carries `total`, the index's row count, and a reader passes it on as one
-  snapshot only once every row has arrived. Cut off before that, the reader has no complete index until the snapshot
-  the runtime sends on its next connection, never a list with rows missing. An upsert fitted to the frame goes whole. An event even the stub cannot fit is not sent, and the session's execution log records
+  fit follow at once as `upsert`s. Such a snapshot carries `total`, the index's row count, and `spill`, a number its
+  upserts carry too; a reader counts toward `total` only rows carrying that `spill` (a session created meanwhile is not
+  counted, a row sent twice counts once), and passes on ONE snapshot once all have arrived, with the updates that came
+  meanwhile applied on top. Cut off before that, the reader has no complete index until the next snapshot, never a
+  list with rows missing; the runtime sends one on every connection and after 256 updates, and a reader holding a
+  spill through more live updates than that drops it and waits for that snapshot. An older reader (the phone app 1.0.0)
+  swaps its list for the snapshot's first rows and fills in as the upserts land. An upsert fitted to the frame goes whole. An event even the stub cannot fit is not sent, and the session's execution log records
   `hub frame-dropped (too-large)`. A client draws "Too large to show over the hub; open this session on the computer."
   beside a slimmed event. Slimming is on the wire only: the store, the export, the archive and the model's reads hold
   the whole event. Additive: an older client ignores `omitted` and draws what arrived.
