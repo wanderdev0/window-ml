@@ -76,8 +76,8 @@ const GENRES = {
     // The view language (PROVENANCE_TEMPLATES.md): what a template admits and refuses, its type-check as TSX, and its
     // LITERAL text against tsc's own emit.
     view: {
-        about: "the view language: what level 1 admits and refuses, the TSX type-check, and LITERAL text against tsc's emit",
-        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs"],
+        about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, and LITERAL text against tsc's emit",
+        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-value.test.mjs", "view-render.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs"],
     },
     // Secrets (SECRET_HANDLES.md, site-access.md): the registry of values held as secrets, the scrub that keeps them out
     // of what a page or the model reads, as each crossing applies it and over a ranged read, and the input that takes one.

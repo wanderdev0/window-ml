@@ -1,7 +1,9 @@
 # Spec: provenance templates, views the model compiles and the data fills
 
-**Status: slice 1 in progress (the `templates` lane, 2026-12-05): its PR 1 builds the grammar and level 1 in
-`src/view/`, which nothing a run can reach calls yet ([Slice 1's level 1, as built](#slice-1s-level-1-as-built)).
+**Status: slice 1 in progress (the `templates` lane, 2026-12-05): its PR 1 built the grammar and level 1 in
+`src/view/`, and its PR 2 level 2, the reference render and the worker's side of compiling, none of which anything a
+run can reach calls yet ([Slice 1's level 1, as built](#slice-1s-level-1-as-built); [level 2, as
+built](#slice-1s-level-2-and-the-worker-entry-as-built)).
 Proposed 2026-12-02.** From Shane's idea of 2026-12-02. The design positions
 are the coordinator's, discussed with Shane; the decisions below are Shane's. Every claim about the existing code was
 read on main at the time of writing; where it was not, the text says "not checked". Names (`compile_view`, `@view:`,
@@ -380,14 +382,14 @@ construct, the error says so in a few words, and the last column says what it th
 | The clock, randomness | `{new Date().getFullYear()}`, `{Math.random()}` | a view draws the same on every machine and every redraw | refused |
 | Object and array literals, spread | `{...data}`, `{[data.a, data.b]}` | name each value in its own slot | no |
 | Hooks, imports, exports, statements | `useState`, `import ...` | a view is one expression with no state | no |
-| Type arguments on a call | `data.items.map<Item>(...)`, `f<T>(data.x)` | write the call without `<...>` | no (`generic-call`); the method name is not read as a data key, the receiver and the arguments are. A `<...>` run is type arguments only when its whole content reads as a list of types (any type form, kind 13's refused ones included: `data.a<() => never>(x)` is a generic call) and `(` follows its `>`, as tsc reads valid type syntax, JSDoc's `T!`, `!T`, `T?` and `?T` included; anything else is two comparisons (`data.a < data.b - 1 > (data.e)`, `data.a < this.x > (data.e)`), refused by their own names. A run that is not valid type syntax is read as written, which can differ from tsc's recovery (`data.a<new X>(data.e)`); both refuse the view, and the advice may name a comparison where tsc would name a call. A parameter's default is skipped, not parsed, so one that is no expression reads as a type where tsc reads comparisons (`data.a < (a = ;) => X > (data.e)`), and the advice names a call |
+| Type arguments on a call | `data.items.map<Item>(...)`, `f<T>(data.x)` | write the call without `<...>` | no (`generic-call`); the call is then checked as the same call without `<...>`, in the same pass, so a refused method or function is named beside it (`data.x.toFixed<number>(2)`: `generic-call` and `toFixed`) and a `.map` where iteration stands is checked as that iteration. The method name is not read as a data key; the receiver and the arguments are. A `<...>` run is type arguments only when its whole content reads as a list of types (any type form, kind 13's refused ones included: `data.a<() => never>(x)` is a generic call) and `(` follows its `>`, as tsc reads valid type syntax, JSDoc's `T!`, `!T`, `T?` and `?T` included; anything else is two comparisons (`data.a < data.b - 1 > (data.e)`, `data.a < this.x > (data.e)`), refused by their own names. A run that is not valid type syntax is read as written, which can differ from tsc's recovery (`data.a<new X>(data.e)`); both refuse the view, and the advice may name a comparison where tsc would name a call. A parameter's default is skipped, not parsed, so one that is no expression reads as a type where tsc reads comparisons (`data.a < (a = ;) => X > (data.e)`), and the advice names a call |
 | A `function` component, generics, a type outside kind 13's form | `function View({ data })`, `<T,>({ data }) =>`, `data.x as keyof T` | write `({ data }) => ( ... )`; a type names a keyword, a name or an object type | no |
 | `className`, `class`, `style`, `id` | `<Text style={...}>`, `<td class="x">` | a view controls arrangement, not look; the look is the person's stylesheet | no |
 | Event handlers | `onClick` | a view has no behaviour | no |
 | `dangerouslySetInnerHTML` | | a view draws text only | no |
 | HTML elements outside the admitted list | `<script>`, `<svg>`, `<form>`, `<mark>`, `<title>` | names the reason class ([HTML elements](#html-elements)) and, where there is one, the admitted element to use | no |
 | HTML attributes outside an element's list | `<td dir="rtl">`, `<p hidden>`, `<img alt={data.x}>` | names the attribute; a slot stands only where text is drawn | no |
-| A `Link` inside `Text` or `Li` | `<Text>See <Link href={data.u}>here</Link></Text>` | put the `Link` beside the `Text` in a `Row` or `Stack` | counted by the bench (`link-in-text`); the count decides whether a later slice admits an inline link (the coordinator's ruling C, 2026-12-05) |
+| A `Link` inside a `Link`; `Text` or another element inside `Text`, `Li` or `Link` | `<Link href={data.u}>See <Link href={data.v}>x</Link></Link>`, `<Text>a <Text>b</Text></Text>` | a link holds text and slots only; put the element beside the text in a `Row` or `Stack` | no (`link-in-link`, `element-in-text`). A `Link` inside `Text` or `Li` is admitted (Shane, 2026-12-08), replacing ruling C's count |
 
 Model-facing error lines are short and unpadded, for example:
 
@@ -406,9 +408,18 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
   refused naming its slice; an HTML element of slice 2a is refused, naming the slice-1 component that draws the same
   where there is one (`<a>`: write `<Link>`); an element excluded by rows a to d is refused with its row's reason in
   every slice.
-- `Text`, `Li` and `Link` hold text and slots only, as the declaration file's `children?: Cells` says (ruling C).
+- `Text` and `Li` hold text, slots and inline `Link`s, mixed, in any position; `Link` holds text and slots only (Shane,
+  2026-12-08, replacing ruling C). An inline link is held to everything a `Link` beside the text is (its `href`, its
+  attributes, its children), and draws the same marks. JSX's whitespace rules apply around it: `at <Link .../> now`
+  keeps both spaces on one line; across lines they are dropped, and `{" "}` writes one.
   `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack` and
   `List`; in `Row` it comes with slice 3.
+- A method is refused by its own name exactly when the readonly dialect runs it on a JSON value: its lists for a string,
+  a number and an array (`METHODS_BY_KIND` in `src/readonly-exec/policy.ts`), `toString`, and `toSorted`, which [Sort,
+  filter and slice](#sort-filter-and-slice) admits. The refusal asks of the receiver the kind that has the method, or
+  any kind when a string and an array both do (`slice`, `includes`); the error gives the slice-6 reason, except for
+  the in-place methods (`MUTATING_METHODS`) and the ones that depend on the machine's locale. Any other method is
+  `method:<name>`. Slice 6's evaluator is that dialect in a view realm, so the two lists cannot drift apart.
 - A `.map` whose callee has an optional link anywhere (`data.items?.map(...)`, `data?.items.map(...)`,
   `data.items.map?.(...)`) is refused: under TSX it draws nothing when a key is missing, which is neither ABSENT nor a value. A `.map` body is one element, not a fragment.
 - A bidi control character (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) in LITERAL text, in a string
@@ -436,6 +447,41 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
 - The outline's form: `Name[...]` for an element, children joined by `; ` in a block and by `, ` in a text-bearing
   component, `lit` for LITERAL text, `Link(<href>)` and `Image(<src>)` with the chain or `lit`, and `<El> per <chain>:
   ...` for an iteration, with the item count after the chain once level 2 knows it.
+
+### Slice 1's level 2 and the worker entry, as built
+
+Built in slice 1's PR 2, each with rows in `tests/view-value.test.mjs`, `tests/view-render.test.mjs`,
+`tests/view-refusals.test.mjs` or `tests/view-compile-worker.test.mjs`. Nothing a run can reach calls any of it yet.
+
+- Every error spans the node it names: `line`, `col`, `endLine` and `endCol`, 1-based, the end just past the node's
+  last character. A column counts UTF-16 code units, a tab as one; lines end at LF, CRLF, a lone CR, U+2028 and
+  U+2029. A `syntax` error is the one that may name a point rather than a span. An absent type (`data.a as }`) is a
+  `syntax` error, as `tsc` reads it, so every other refusal quotes text of the template.
+- One compile reports every error in one pass, in position order: a refused construct's insides are still checked
+  (the receiver, the arguments and a `.map` body), and the chains in it are still collected for level 2. A call with
+  type arguments is checked as the same call without them, so `data.x.toFixed<number>(2)` names `generic-call` and
+  `toFixed`. Ten errors are listed and the rest counted (`+N more`).
+- Each erased form (kinds 11 and 13) is recorded by key in position order, `erased:paren`, `erased:as`,
+  `erased:satisfies`, `erased:non-null`, `erased:param-type` and `erased:return-type`, for the bench to count beside
+  the refusal keys; parentheses around JSX are not recorded.
+- Level 2 (`src/view/view-value.ts`) resolves each chain over the value's own keys only, so `__proto__` or
+  `constructor` is a key only where the JSON wrote it. A missing or null link before `?.` is ABSENT; one elsewhere is
+  an error naming the keys at that level, or the kind and the item count, never a value. `.length` is refused (slice
+  6 draws it as COMPUTED). An `src` takes an http(s) URL or a `data:image/` URL; an `href` an http(s) URL. An
+  iteration's count in `draws` is the total of its items over every place it iterates, so a nested `.map` counts its
+  items in all its parents. `requires` gives the value's own kind at each leaf.
+- The worker's side (`src/sw/sw-view-compile.ts`) takes one `@tool:<id>` string as the handle and reads it only
+  through the run's own pointers and the stored values the run holds. A handle the run does not hold, another run's,
+  a forged one, or a stored value the claim refuses or that is gone, answers the one text `unknown handle <h>`, so the
+  answer is no oracle for what exists. A handle that is not JSON names its kind; JSON that does not parse says so
+  without the parser's message, which would quote the value. Level 1's errors come back beside an error about the
+  handle; level 2 runs only on a value the run holds. The stored whole is read before the fuller capture, and that
+  before what the model saw.
+- The view id is `@view:` and `toolToken("<run hash>:view:<seq>", n)`, with `n` the call's index within its cell:
+  deterministic, so a replay mints it again, and never a pointer's id. The module keeps no state: the compiled tree
+  and shape are recomputed from the source, and the id is derived.
+- The answer's types are `ViewCompiled` and `ViewNotCompiled` in `src/contract/contract-view.ts`; neither carries a
+  byte of the bound value.
 
 ### What the prior costs
 
