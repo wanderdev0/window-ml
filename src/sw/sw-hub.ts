@@ -15,6 +15,7 @@ import { DeviceRegistry, type DeviceState } from "../hub/runtime/hub-devices";
 import type { DeviceInfo } from "../session/session-host";
 import { LOCAL_RUNTIME, localRuntimeId, runSessionCommand, sessionServer } from "./sw-sessions";
 import { fileChunks } from "./sw-file-chunks";
+import { recordRunLog } from "./sw-run-log";
 
 /** Where this browser stands with a hub, for Settings. `unpaired` is the usual state and not an error. */
 export type HubState =
@@ -95,6 +96,8 @@ export function ensureHubRuntime(): Promise<void> {
                 devices,
                 signer: me.identity,
                 files: fileChunks,
+                // A session's drop goes to its own execution log; the index is no run, so its drop goes to the hub's log.
+                runLog: (run, report) => (run === "index" ? note(`index frame dropped: ${report.reason}`) : recordRunLog(run, report)),
                 side: {
                     localIds: [localRuntimeId(), LOCAL_RUNTIME],
                     list: () => sessionServer.shownList(),
