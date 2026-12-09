@@ -8,6 +8,7 @@
 // with some of its arguments. Slimming is on the wire only: the store, the export and the model see the whole event.
 
 import type { MlDebugEvent } from "../contract";
+import type { SessionSummary } from "./session-host";
 
 const encoder = new TextEncoder();
 
@@ -156,4 +157,67 @@ export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | nul
     if (awaitsAnswer(whole)) stub.approvalOnComputer = true;
     stub.omitted = "all";
     return jsonBytes(stub) <= maxBytes ? (stub as unknown as MlDebugEvent) : null;
+}
+
+/** The strings of an index row that a page or a site writes and that nothing bounds (a `data:` URL, a page's title). */
+const ROW_TEXTS: readonly (readonly string[])[] = [["page", "url"], ["page", "title"], ["currentPage", "url"], ["title"], ["task"], ["model"], ["startedBy", "name"], ["lineage", "request"]];
+/** Of those, the ones holding a URL: cut by `cutUrl`, never halved. */
+const ROW_URLS = new Set(["page.url", "currentPage.url"]);
+/** The longest a real host name can be (RFC 1035): one longer names no site, and is cut away whole. */
+const MAX_HOST = 253;
+
+/**
+ * A URL too long for the hub, cut so that what is left still names the SAME site and says it was cut: an http(s) URL
+ * keeps its origin (`https://host/…`), a `data:` URL its media type (`data:image/png;base64,…`), a URL whose origin is
+ * opaque its scheme (`chrome-extension:…`), and a host longer than a real one, or anything unparseable, only "…". A
+ * reader that takes a host from it (`hostOf`, page-chip.tsx, ListScreen.tsx) gets the real host, or none.
+ */
+export function cutUrl(url: string): string {
+    const data = /^data:([^,]{0,64}),/i.exec(url);
+    if (data) return `data:${data[1]},…`;
+    let u: URL;
+    try { u = new URL(url); } catch { return "…"; }
+    if (u.origin === "null") return /^[a-z][a-z0-9+.-]{0,31}:$/i.test(u.protocol) ? `${u.protocol}…` : "…";
+    if (u.hostname.length > MAX_HOST) return "…";
+    return `${u.origin}/…`;
+}
+
+/**
+ * An index row as it may go over the hub in at most `maxBytes` of JSON: itself when it fits, else a copy whose longest
+ * free-text strings are cut, longest first, until it fits or none is left to cut: a URL once, to what names its site
+ * (`cutUrl`), any other text in half, ending in "…", down to 16 characters. Never a field removed: every client, old ones
+ * included, reads the same shape. May still be over `maxBytes` when its fixed fields are. On the wire only: the row
+ * held is never changed.
+ */
+export function fitSummary(row: SessionSummary, maxBytes: number): SessionSummary {
+    const r = row as unknown as Record<string, unknown>;
+    const read = (o: Record<string, unknown>, path: readonly string[]): unknown => (path.length === 2 ? (o[path[0]] as Record<string, unknown> | undefined)?.[path[1]] : o[path[0]]);
+    // A string longer than the budget in characters is over it in bytes too: cut it without measuring the whole row.
+    const short = (o: Record<string, unknown>): boolean => ROW_TEXTS.every((p) => { const v = read(o, p); return typeof v !== "string" || v.length <= maxBytes; });
+    if (short(r) && jsonBytes(row) <= maxBytes) return row;
+    const out: Record<string, unknown> = { ...r };
+    for (const k of new Set(ROW_TEXTS.filter((p) => p.length === 2).map((p) => p[0]))) {
+        const v = out[k];
+        if (v && typeof v === "object") out[k] = { ...(v as Record<string, unknown>) };
+    }
+    const write = (path: readonly string[], v: string): void => {
+        if (path.length === 2) (out[path[0]] as Record<string, unknown>)[path[1]] = v;
+        else out[path[0]] = v;
+    };
+    const cut = new Set<string>();
+    for (;;) {
+        let longest: { path: readonly string[]; len: number } | null = null;
+        for (const path of ROW_TEXTS) {
+            if (cut.has(path.join("."))) continue;
+            const v = read(out, path);
+            if (typeof v === "string" && v.length > 16 && (!longest || v.length > longest.len)) longest = { path, len: v.length };
+        }
+        if (!longest) break;
+        const key = longest.path.join(".");
+        const v = read(out, longest.path) as string;
+        if (ROW_URLS.has(key)) { write(longest.path, cutUrl(v)); cut.add(key); }   // once: what is left is the site
+        else write(longest.path, `${v.slice(0, Math.floor(v.length / 2))}…`);
+        if (short(out) && jsonBytes(out) <= maxBytes) break;
+    }
+    return out as unknown as SessionSummary;
 }

@@ -289,3 +289,132 @@ test("an index snapshot over the hub's limit is dropped and logged once, nothing
     assert.deepEqual([o.counter, o.skipped], [1, 0], "the dropped snapshot spent no counter");
     assert.equal(JSON.parse(new TextDecoder().decode(o.batch)).session.title, "next");
 });
+
+// --- an index row larger than the hub takes: its free text cut, never a row or a field removed ---
+
+const { cutUrl, fitSummary } = await import("../src/session/fit-event.ts");
+const IDX_LIMIT = (1 << 20) - 1024;
+/** An index row as the store holds one. */
+const irow = (i, over = {}) => ({ id: { runtime: "rt", hash: `h${String(i).padStart(7, "0")}` }, kind: "agent", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, epoch: "e", cursor: 1, ...over });
+/** A runtime's publisher over a hub that enforces `limit` as HubClient.publish does, sealing for real; no hub needed. */
+async function indexWorld(limit = IDX_LIMIT) {
+    const rt = await device(await generateIdentity(), Role.ROLE_RUNTIME, [], "laptop");
+    const frames = [], drops = [];
+    const hub = { maxPayloadBytes: limit, sender: () => ({ identity: rt.identity, chain: rt.chain }), publish: (_c, p) => { if (p.length > limit) throw new FrameTooLarge(p.length, limit); frames.push(p); } };
+    const pub = new SessionPublisher(hub, await ChannelKey.generate(), rt.principal, Date.now, (h, r) => drops.push([h, r]));
+    const ip = new IndexPublisher("rt", (b) => pub.publishIndex(b), 1_000_000, limit);
+    const open = async () => {
+        const s = pub["sessions"].get("index");
+        const reader = new StreamReader({ publisher: rt.principal, publisherKey: rt.identity.publicKey, channel: s.events, key: s.key, fromCounter: 1 });
+        const out = [];
+        for (const f of frames) out.push(JSON.parse(new TextDecoder().decode((await reader.open(f)).batch)));
+        return out;
+    };
+    return { frames, drops, ip, open };
+}
+
+test("a cut URL names the same site or none, and says it was cut: an origin, a data: media type, an opaque scheme; a host longer than any real one, or nothing parseable, only …", () => {
+    const long = `https://shop.example:8443/${"p".repeat(200_000)}?q=1`;
+    assert.equal(cutUrl(long), "https://shop.example:8443/…");
+    assert.equal(new URL(cutUrl(long)).host, new URL(long).host, "hostOf (page-chip.tsx, ListScreen.tsx) reads the real host");
+    assert.equal(cutUrl(`data:image/png;base64,${"A".repeat(200_000)}`), "data:image/png;base64,…");
+    assert.equal(cutUrl(`data:text/html,${"<p>".repeat(100_000)}`), "data:text/html,…");
+    assert.equal(cutUrl(`foo://thing/${"x".repeat(1_000)}`), "foo:…", "an opaque origin keeps its scheme, never \"null/…\"");
+    assert.equal(cutUrl(`chrome-extension://abcdefghijklmnop/page.html?${"x".repeat(1_000)}`), "chrome-extension:…");
+    const host253 = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`;
+    assert.equal(host253.length, 253);
+    assert.equal(cutUrl(`https://${host253}/${"p".repeat(1_000)}`), `https://${host253}/…`, "a real host's longest is kept");
+    assert.equal(cutUrl(`https://${"a".repeat(300)}.example/${"p".repeat(1_000)}`), "…", "a host longer than any real one names no site");
+    assert.equal(cutUrl(`not a url ${"x".repeat(1_000)}`), "…", "nothing parseable is kept, so no prefix can look like another site");
+});
+
+test("a row is fitted by cutting its free text, longest first, each cut ending in …, never a field removed; the row held is untouched", () => {
+    const row = irow(1, { title: "t".repeat(5_000), task: "k".repeat(3_000), model: "m", page: { url: `https://a.example/${"p".repeat(4_000)}`, title: "Mail", tabId: 7 } });
+    const held = structuredClone(row);
+    const out = fitSummary(row, 2_000);
+    assert.ok(jsonBytes(out) <= 2_000, `${jsonBytes(out)}`);
+    assert.deepEqual(Object.keys(out).sort(), Object.keys(row).sort(), "every field is still there");
+    assert.deepEqual(Object.keys(out.page).sort(), Object.keys(row.page).sort());
+    assert.equal(out.page.url, "https://a.example/…");
+    assert.ok(out.title.endsWith("…") && out.title.length < row.title.length);
+    assert.ok(out.task.endsWith("…") || out.task === row.task);
+    assert.equal(out.page.tabId, 7);
+    assert.deepEqual(row, held, "wire only");
+    const small = irow(2, { title: "fits" });
+    assert.equal(fitSummary(small, 2_000), small, "a row that fits is the same object");
+});
+
+test("at the index's own maximum, 300 unsaved and 500 saved sessions (pins among them), each with a 100 KB URL and a 2 MB title, the snapshot is ONE sealed frame under the hub's limit, every row listed", async () => {
+    const w = await indexWorld();
+    const P = "p".repeat(100_000), T = "T".repeat(2_000_000);
+    const rows = Array.from({ length: 800 }, (_, i) => irow(i, { saved: i >= 300, pinned: i % 8 === 0 || undefined, title: T, page: { url: `https://site${i}.example/${P}`, title: T } }));
+    await w.ip.snapshot(rows);
+    assert.deepEqual(w.drops, [], "nothing dropped");
+    assert.equal(w.frames.length, 1);
+    assert.ok(w.frames[0].length <= IDX_LIMIT, `${w.frames[0].length} of ${IDX_LIMIT}`);
+    const [snap] = await w.open();
+    assert.equal(snap.type, "snapshot");
+    assert.deepEqual(snap.sessions.map((r) => r.id.hash), rows.map((r) => r.id.hash), "every session, in order");
+    assert.ok(snap.sessions.every((r, i) => r.page.url === `https://site${i}.example/…` && r.title.endsWith("…")), "each keeps its own site, its title cut");
+    assert.equal(rows[0].page.url.length, `https://site0.example/`.length + P.length, "the rows held are untouched");
+});
+
+test("an upsert is fitted to the whole frame and always fits: a 2 MB title and a 1 MB data: URL go cut, a row that fits goes as it is", async () => {
+    const w = await indexWorld();
+    await w.ip.update({ type: "upsert", session: irow(1, { title: "t".repeat(2_000_000), page: { url: `data:image/png;base64,${"A".repeat(1_000_000)}`, title: "x" } }) });
+    const small = irow(2, { title: "small", page: { url: "https://b.example/", title: "B" } });
+    await w.ip.update({ type: "upsert", session: small });
+    assert.deepEqual(w.drops, []);
+    const [big, fits] = await w.open();
+    assert.equal(big.session.page.url, "data:image/png;base64,…");
+    assert.ok(big.session.title.endsWith("…"));
+    assert.deepEqual(fits.session, small);
+});
+
+test("the limit: a snapshot whose rows' fixed fields are near their largest does not fit after every cut, and is dropped and logged once, nothing thrown", async () => {
+    // 1,283 B a row at 800 rows against 1,546 B of fixed fields at their worst (two 253-character hosts, 64-character
+    // ids, every count at its largest): the share cannot hold them, so the backstop refuses the frame (docs/spec/SESSION_CONTRACT.md, Open).
+    const w = await indexWorld();
+    const host = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(61)}`;
+    const sid = (i) => ({ runtime: "f".repeat(64), hash: `h${String(i).padStart(7, "0")}` });
+    const worst = (i) => ({
+        id: sid(i), kind: "agent", status: "waiting", title: "t".repeat(17), renamed: true, task: "k".repeat(17), model: "m".repeat(17),
+        createdTs: 9_999_999_999_999, lastTs: 9_999_999_999_999, pendingApprovals: 999_999, page: { url: `https://${host}:65535/…`, title: "p".repeat(17), tabId: 2_147_483_647 },
+        currentPage: { url: `https://${host}:65535/…` }, forkedFrom: sid(i), saved: true, pinned: true,
+        startedBy: { id: "f".repeat(64), kind: "device", name: "n".repeat(17) }, lineage: { parent: sid(i), seq: 999_999, request: "r".repeat(17) },
+        background: { running: 999, waiting: 999, noTab: true, releaseAt: 9_999_999_999_999 }, epoch: "e".repeat(64), cursor: 9_999_999_999,
+    });
+    assert.ok(jsonBytes(worst(0)) > 1_400, `${jsonBytes(worst(0))}`);
+    await w.ip.snapshot(Array.from({ length: 800 }, (_, i) => worst(i)));
+    assert.deepEqual(w.drops, [["index", "too-large"]]);
+    assert.equal(w.frames.length, 0);
+});
+
+test("the real guard on an index frame: an unfitted snapshot over the limit reaches HubClient.publish, which refuses it before the socket; one record, nothing thrown", async () => {
+    const LIMIT = 4_096;
+    const rt = await device(await generateIdentity(), Role.ROLE_RUNTIME, [], "laptop");
+    const sent = [];
+    const client = new HubClient({ send: (b) => sent.push(b), close() {} }, { identity: rt.identity, chain: rt.chain }, rt.principal, new Uint8Array(32), { maxPayloadBytes: LIMIT }, null);
+    const drops = [];
+    const pub = new SessionPublisher({ ...hubPublish(client, Kind.KIND_SESSION_EVENTS), maxPayloadBytes: LIMIT }, await ChannelKey.generate(), rt.principal, Date.now, (h, r) => drops.push([h, r]));
+    const ip = new IndexPublisher("rt", (b) => pub.publishIndex(b));   // no limit given: nothing fitted
+    const before = sent.length;
+    await ip.snapshot([irow(1, { title: "t".repeat(10_000) })]);
+    assert.deepEqual(drops, [["index", "too-large"]]);
+    assert.equal(sent.length, before, "the frame never reached the socket");
+});
+
+// --- who reads a row's URL on the chat page and the phone ---
+
+test("every reader of a row's page.url or currentPage.url on the chat page and the phone draws text or a host, never an href, a key or a tab match", async () => {
+    const { readFileSync, readdirSync, statSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? (f === "node_modules" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) && !/\.(gallery|test)\./.test(f) ? [p] : []; });
+    const readers = [...walk("src/chat"), ...walk("mobile/src")].filter((f) => /(page|currentPage)\??\.url/.test(readFileSync(f, "utf8"))).sort();
+    // Each, and what it does: search-page.tsx matches text; session-summary.tsx draws "Started on" text; page-chip.tsx
+    // draws hostOf(url) and focuses the tab by `tabId` (tabFocus), never by URL; ListScreen.tsx draws hostOf(url);
+    // fake-host.ts is the test host, copying the field. A NEW reader fails here: read what it does before cutting URLs
+    // is still safe for it (fit-event.ts, cutUrl).
+    assert.deepEqual(readers, ["mobile/src/screens/ListScreen.tsx", "src/chat/fake-host.ts", "src/chat/page-chip.tsx", "src/chat/search-page.tsx", "src/chat/session-summary.tsx"]);
+    for (const f of readers) assert.doesNotMatch(readFileSync(f, "utf8"), /href=\{[^}]*\.url|key=\{[^}]*\.url/, `${f} uses a URL as an href or a key`);
+});
