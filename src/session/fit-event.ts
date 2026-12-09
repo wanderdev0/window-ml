@@ -73,6 +73,13 @@ export function carriesDecision(ev: Record<string, unknown>): boolean {
     return Boolean(ev.awaitingApproval) || (Array.isArray(ev.asks) && ev.asks.length > 0) || ev.ask !== undefined;
 }
 
+/** Whether an answer is awaited RIGHT NOW: an open gate, an inner ask still pending, or a site's start ask (whose answer
+ *  travels on its own event). Narrower than `carriesDecision`: a step keeps its settled asks for as long as it runs, and
+ *  its stub must not say it waits on the computer for them. The raw-event form of `stepNeedsPerson`. */
+function awaitsAnswer(ev: Record<string, unknown>): boolean {
+    return Boolean(ev.awaitingApproval) || (Array.isArray(ev.asks) && ev.asks.some((a) => (a as { state?: unknown } | null)?.state === "pending")) || ev.ask !== undefined;
+}
+
 const isPicture = (v: unknown): boolean => typeof v === "string" && v.startsWith("data:image/");
 
 /** A copy with every picture taken out, and whether one was. A property that held only pictures is removed. */
@@ -147,7 +154,7 @@ export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | nul
     const stub: Record<string, unknown> = {};
     for (const k of IDENTITY_FIELDS) if (whole[k] !== undefined) stub[k] = whole[k];
     for (const k of Object.keys(SKELETONS)) if (whole[k] !== undefined) stub[k] = SKELETONS[k](whole[k]);
-    if (carriesDecision(whole)) stub.approvalOnComputer = true;
+    if (awaitsAnswer(whole)) stub.approvalOnComputer = true;
     stub.omitted = "all";
     return jsonBytes(stub) <= maxBytes ? (stub as unknown as MlDebugEvent) : null;
 }
