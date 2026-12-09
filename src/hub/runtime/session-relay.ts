@@ -13,6 +13,7 @@
 import type { SessionIndexUpdate, SessionStreamMessage, SessionSummary } from "../../session/session-host";
 import type { ChannelKey } from "../seal";
 import type { Bytes } from "../hpke";
+import { fitSummary, hubEventBudget } from "../../session/fit-event";
 
 /**
  * How many index updates may go by before the whole index is published again.
@@ -60,6 +61,9 @@ export function decodeIndexFrame(batch: Bytes): SessionIndexUpdate | null {
     return null;
 }
 
+/** Room an index frame keeps for its own keys around its rows, and a comma per row. */
+const INDEX_FRAME_ROOM = 4096;
+
 /**
  * The runtime's side: turn index changes into frames, re-publishing the whole index often enough that the ring
  * always holds a complete one.
@@ -80,6 +84,8 @@ export class IndexPublisher {
         private readonly runtime: string,
         private readonly send: (batch: Bytes) => Promise<void>,
         private readonly snapshotEvery: number = SNAPSHOT_EVERY,
+        /** the hub's payload limit, when known: each row is fitted so a frame stays under it (`fitSummary`) */
+        private readonly maxPayloadBytes: number = 0,
     ) {}
 
     /** Publish the whole index. Called at startup, and on a cadence by `update`. */
@@ -98,8 +104,21 @@ export class IndexPublisher {
         if (++this.sinceSnapshot >= this.snapshotEvery) await this.snapshot();
     }
 
+    /** `u` as it goes over the hub: every row fitted to its share of one payload, the held rows untouched. A snapshot
+     *  of every session is one frame, so each row gets an equal share; the index holds a bounded number of sessions. */
+    private fitted(u: SessionIndexUpdate): SessionIndexUpdate {
+        if (this.maxPayloadBytes <= 0) return u;
+        const room = hubEventBudget(this.maxPayloadBytes) - INDEX_FRAME_ROOM;
+        if (u.type === "upsert") return { ...u, session: fitSummary(u.session, room) };
+        if (u.type === "snapshot") {
+            const share = Math.floor(room / Math.max(1, u.sessions.length));
+            return { ...u, sessions: u.sessions.map((r) => fitSummary(r, share)) };
+        }
+        return u;
+    }
+
     private emit(u: SessionIndexUpdate): Promise<void> {
-        const batch = encodeIndexFrame(u);
+        const batch = encodeIndexFrame(this.fitted(u));
         this.queue = this.queue.then(() => this.send(batch));
         return this.queue;
     }

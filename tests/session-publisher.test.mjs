@@ -187,9 +187,9 @@ test("every event kind, padded far past the hub's limit in every field, is seale
             const event = { kind, id: "aaaa0001", ts: 1, save: true, session: { hash: "aaaa0001", turn: 0 }, step: 1, seq: 1, tool: "exec", pending: true, awaitingApproval: true, text: pad, result: pad, arguments: { a: pad }, images: [`data:image/png;base64,${pad}`], request: { messages: [{ content: pad }] } };
             await pub.publish("aaaa0001", { type: "event", v: 1, session: { runtime: "rt", hash: "aaaa0001" }, epoch: "w1.0", cursor: ++cursor, event });
         }
-        assert.equal(t.sizes.length, KINDS.length - 1, "one frame per kind but the start card, which has no stub");
+        assert.equal(t.sizes.length, KINDS.length, "one frame per kind");
         assert.ok(t.sizes.every((n) => n <= LIMIT), `largest ${Math.max(...t.sizes)} of ${LIMIT}`);
-        assert.deepEqual(drops, [["aaaa0001", "too-large"]], "only the start card, which has no stub (fit-event.ts), and it is told");
+        assert.deepEqual(drops, [], "every kind fits, the start ask included");
     } finally { w.close(); }
 });
 
@@ -237,4 +237,29 @@ test("HubClient.publish refuses a frame over the hub's limit, sending nothing, a
         const read = await readAs(w, "aaaa0001", 1);
         assert.deepEqual(read.map((m) => m.event.text), ["after"]);
     } finally { w.close(); }
+});
+
+// --- an index row larger than the hub takes: its free text cut, never a field removed ---
+
+test("the index fitted to the hub: a 300-session snapshot whose rows carry huge URLs is one frame under the limit, every row kept", async () => {
+    const LIM = (1 << 20) - 1024;
+    const sent = [];
+    const ip = new IndexPublisher("rt", async (b) => { sent.push(b); }, 1000, LIM);
+    const row = (i, url) => ({ id: { runtime: "rt", hash: `h${String(i).padStart(7, "0")}` }, kind: "agent", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, task: "read the headline", page: { url, title: "T" } });
+    const rows = Array.from({ length: 300 }, (_, i) => row(i, `data:text/html,${"x".repeat(100_000)}`));
+    await ip.snapshot(rows);
+    assert.ok(sent[0].length <= hubEventBudget(LIM), `${sent[0].length} bytes`);
+    const back = JSON.parse(new TextDecoder().decode(sent[0]));
+    assert.equal(back.sessions.length, 300, "every session is listed");
+    assert.deepEqual(back.sessions.map((r) => r.id.hash), rows.map((r) => r.id.hash));
+    assert.ok(back.sessions.every((r) => r.page.url.endsWith("…") && r.page.url.startsWith("data:text/html,") && r.status === "done"));
+    assert.equal(rows[0].page.url.length, 100_015, "the rows held are untouched: wire only");
+
+    await ip.update({ type: "upsert", session: { ...row(1, "https://a.example/"), title: "t".repeat(2_000_000) } });
+    assert.ok(sent.at(-1).length <= hubEventBudget(LIM));
+    assert.equal(JSON.parse(new TextDecoder().decode(sent.at(-1))).session.page.url, "https://a.example/", "only what is long is cut");
+
+    const small = row(2, "https://b.example/");
+    await ip.update({ type: "upsert", session: small });
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(sent.at(-1))).session, small, "a row that fits goes as it is");
 });
