@@ -398,6 +398,51 @@ test("PRIVACY_REFUSAL names no tab, URL or gate; privacyRefusal returns it; refu
     assert.equal(await P.refuseIfCovered("capture", 8), undefined, "an uncovered tab passes");
 });
 
+// --- a URL with no live tab to key on: urlCovered (a session resumed with no tab names its last page) ---
+
+test("urlCovered: off, nothing is covered and nothing is hashed (no salt is made)", async () => {
+    assert.equal(await P.urlCovered(BANK), false);
+    assert.equal(P.PRIVACY_SALT_KEY in L, false, "no salt written");
+});
+
+test("urlCovered: \"all tabs\" covers every URL, the empty one too", async () => {
+    L[KEY] = { all: true, tabs: [], urls: {}, pending: [] };
+    assert.equal(await P.urlCovered(BANK), true);
+    assert.equal(await P.urlCovered(""), true);
+});
+
+test("urlCovered: a bound tab's hash covers its URL, the exact string as the restart match hashes it; another URL is not covered", async () => {
+    L[KEY] = on([7], { urls: { 7: await P.urlHash(BANK) } });
+    P.__resetPrivacyCopy();
+    assert.equal(await P.urlCovered(BANK), true);
+    // The hash is of the exact string (urlHash, as the gates' restart match uses it): a variant is another page to it.
+    for (const other of ["https://bank.example/account?id=124", `${BANK}#top`, "HTTPS://bank.example/account?id=123", "https://other.example/"]) {
+        assert.equal(await P.urlCovered(other), false, other);
+    }
+});
+
+test("urlCovered: a pending hash (an entry not yet matched after a restart) covers its URL", async () => {
+    L[KEY] = on([], { pending: [await P.urlHash(BANK)] });
+    P.__resetPrivacyCopy();
+    assert.equal(await P.urlCovered(BANK), true);
+    assert.equal(await P.urlCovered("https://other.example/"), false, "positive control");
+});
+
+test("urlCovered: a switch that cannot be read covers every URL (fails closed)", async () => {
+    getFails = true;
+    assert.equal(await P.urlCovered("https://other.example/"), true);
+    getFails = false;
+    P.__resetPrivacyCopy();
+    L[KEY] = "not the switch";
+    assert.equal(await P.urlCovered("https://other.example/"), true, "an unreadable value is on everywhere");
+    // The switch read, the hash not: its salt's read fails.
+    L[KEY] = on([], { pending: [await P.urlHash(BANK)] });
+    P.__resetPrivacyCopy();
+    await P.privacyState();
+    getFails = true;
+    assert.equal(await P.urlCovered("https://other.example/"), true, "a hash that cannot be made is covered");
+});
+
 // --- gate 1: delegateSend ---
 
 test("gate 1: delegateSend to a covered tab rejects with PRIVACY_REFUSAL and never sends", async () => {
