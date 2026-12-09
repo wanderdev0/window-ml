@@ -16,7 +16,7 @@ import { PY_PACKAGE_LOADS } from "../python/python-env";
 import { defineJob } from "../job-registry";
 import { pyCodeCovers } from "./grant-extract";
 import { pythonCellInDialect } from "../agent/python-dialect";
-import { fakeKeyOf, openWireClient } from "./ml-wire-serve";
+import { anchorDeadline, fakeKeyOf, openWireClient } from "./ml-wire-serve";
 import { hoistKey, tableOpts } from "../python/table-answer";
 import type { HoistedAnswer, TableAnswer, TableReadOpts } from "../python/table-answer";
 import { recordRunLog } from "./sw-run-log";
@@ -24,7 +24,7 @@ import { hydrateTasks, rehydratedCellTask } from "./sw-tasks";
 import { plainPyOutcome } from "./sw-python-late";
 import { dialectLibraries } from "./sw-libraries";
 import type { DialectLibrary } from "../python/python-dialect-run";
-import type { CellCancelAnswer } from "../python/py-lease";
+import { cellLimitMs, type CellCancelAnswer } from "../python/py-lease";
 import { defineState } from "../state-registry";
 import { DEFAULT_CONFIG, filesQuotaBytes } from "../contract/contract-config";
 import { idleMinutes } from "../python/py-reap";
@@ -335,11 +335,16 @@ export async function runPython(payload: any, requestId: string | undefined, cal
         : caller.wireRun ? `run:${caller.wireRun}`
         : caller.tabId != null ? `page:${caller.tabId}`
         : "own";
-    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(hoisted ? { tables: hoisted } : {}) });
-    // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
-    // the run log once per turn, so the person sees the model asked for it.
+    // When the offscreen document kills this cell, which no card may outlast (sw-asks.ts): a leased cell's cap, the
+    // person's `detachedTaskMaxMin` clamped as the document clamps it, else the 15 s. Counted from now, before the cell
+    // starts, so the deadline is never later than the kill.
     // A LEASED cell (py-lease.ts): only a worker-hosted run's.
     const cell = caller.cell && caller.wireRun ? caller.cell : null;
+    const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
+    const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
+    const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}) });
+    // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
+    // the run log once per turn, so the person sees the model asked for it.
     const keep = payload?.keep === true && !!caller.wireRun;
     // The lift, only for the exact code the person approved, and only outside the dialect (an inside cell needs none).
     const bridges = outside && caller.bridges === true && !!caller.pyCodeOk?.(String(payload?.code ?? ""));
@@ -626,13 +631,17 @@ export function onPyCellStarted(cell: string, fn: () => void): () => void {
 }
 
 /**
- * PY_STARTED: the offscreen document says a leased cell has started. Only from our own documents, and only for a cell
- * this worker leased: a page cannot start or shorten another run's lease.
- * @param message `{ cell }`
+ * PY_STARTED: the offscreen document says a cell has started. Only from our own documents. A leased cell's (`cell`, one
+ * this worker leased) starts its lease; a cell's wire client (`client`, with the document's `startedAt`) has its ask
+ * deadline moved to the start, once (`anchorDeadline`). A page cannot start or shorten another run's lease, or move a
+ * deadline.
+ * @param message `{ cell?, client?, startedAt? }`
  * @param sender who sent it
  */
 export function pythonStarted(message: any, sender: chrome.runtime.MessageSender): void {
-    if (!isExtensionSender(sender) || sender.tab || typeof message?.cell !== "string") return;
+    if (!isExtensionSender(sender) || sender.tab) return;
+    if (typeof message?.client === "string") anchorDeadline(message.client, message.startedAt);
+    if (typeof message?.cell !== "string") return;
     const fn = pyCellStarts.get(message.cell);
     if (!fn) return;
     pyCellStarts.delete(message.cell);
