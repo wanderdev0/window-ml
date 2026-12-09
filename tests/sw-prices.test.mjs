@@ -291,6 +291,29 @@ test("a spot body over the cap is not stored, whatever length it states; the rea
     }
 });
 
+test("a held spot body the snapshot keeps naming outlives the 30-day sweep while every newer body is over the cap", async () => {
+    const KEEP = 30 * 24 * 3_600_000, t0 = Date.now(), realNow = Date.now;
+    const big = Buffer.alloc(CAP + 1, 0x20), h = sha(big);
+    const { pricesReady, priceBody } = await fresh(service({ bodies: { [h]: big }, sources: { [SPOT]: { sha256: h } } }).fetch);
+    await seed([{ ...row(SPOT, BEFORE), lastSeen: t0 }], { [SPOT]: sha(BEFORE) });
+    try {
+        for (const k of [1, 2, 3, 4]) {   // refreshes a third of the keep apart, the last past it
+            Date.now = () => t0 + (k * KEEP) / 3 + 1;
+            assert.deepEqual((await pricesReady("http://box:3002")).sources, { [SPOT]: sha(BEFORE) }, `refresh ${k}`);
+        }
+    } finally { Date.now = realNow; }
+    const kept = await priceBody(sha(BEFORE));
+    assert.notEqual(kept, null, "still stored past the keep");
+    assert.ok(dynamicPerKwh(parseSpot(Buffer.from(kept.base64, "base64"), "UTC"), HOUR, 0, 0) > 0, "and still prices its hour");
+});
+
+test("an earlier spot body exactly at the cap is carried when the new one is over it", async () => {
+    const at = Buffer.alloc(CAP, 0x61), big = Buffer.alloc(CAP + 1, 0x20), h = sha(big);
+    const { pricesReady } = await fresh(service({ bodies: { [h]: big }, sources: { [SPOT]: { sha256: h } } }).fetch);
+    await seed([row(SPOT, at)], { [SPOT]: sha(at) });
+    assert.deepEqual((await pricesReady("http://box:3002")).sources, { [SPOT]: sha(at) });
+});
+
 test("a spot body over the cap with no earlier body held leaves the source unnamed", async () => {
     const big = Buffer.alloc(CAP + 1, 0x20), h = sha(big);
     const { pricesReady } = await fresh(service({ bodies: { [h]: big }, sources: { [SPOT]: { sha256: h } } }).fetch);
