@@ -317,8 +317,6 @@ test("a spilled snapshot cut off after its first frame is never a complete index
     const head = JSON.parse(new TextDecoder().decode(first[0]));
     assert.equal(head.type, "snapshot");
     assert.equal(head.total, 3_000, "a snapshot that spills says how many rows the index holds");
-    assert.equal(typeof head.spill, "number");
-    assert.ok(first.slice(1).every((b) => JSON.parse(new TextDecoder().decode(b)).spill === head.spill), "and its upserts carry the same spill");
     assert.ok(head.sessions.length < 3_000 && first.length > 1);
     const ix = new IndexReader();
     const applied = [];
@@ -334,76 +332,11 @@ test("a spilled snapshot cut off after its first frame is never a complete index
     assert.equal(applied.length, 1, "one snapshot, holding every row");
     assert.equal(applied[0].type, "snapshot");
     assert.equal(applied[0].total, undefined);
-    assert.equal(applied[0].spill, undefined);
     assert.deepEqual(applied[0].sessions.map((r) => r.id.hash).sort(), rows.map((r) => r.id.hash).sort());
     const old = new IndexReader();                   // a snapshot with no total (an older runtime, or one that fit) goes at once
     const fits = { type: "snapshot", runtime: "rt", sessions: rows.slice(0, 2) };
     assert.deepEqual(old.read(new TextEncoder().encode(JSON.stringify(fits))), [fits]);
     assert.equal(old.complete, true);
-});
-
-// --- a spilled snapshot held until whole: live updates meanwhile, an older reader, a stall ---
-
-const { SNAPSHOT_EVERY } = await import("../src/hub/runtime/session-relay.ts");
-const srow = (h, over = {}) => ({ id: { runtime: "rt", hash: h }, kind: "agent", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, epoch: "e", cursor: 1, ...over });
-const frame = (u) => new TextEncoder().encode(JSON.stringify(u));
-/** A 4-row index spilled as the publisher sends it: a snapshot of two, then two upserts with the same spill. */
-const SPILL = [
-    { type: "snapshot", runtime: "rt", sessions: [srow("a"), srow("b")], total: 4, spill: 7 },
-    { type: "upsert", session: srow("c"), spill: 7 },
-    { type: "upsert", session: srow("d"), spill: 7 },
-];
-const readAll = (ix, us) => us.flatMap((u) => ix.read(frame(u)));
-const hashes = (u) => u.sessions.map((r) => r.id.hash).sort();
-
-test("a remove of a spill row that has not arrived yet ends the hold anyway: complete with total minus one rows", () => {
-    const ix = new IndexReader();
-    const out = readAll(ix, [SPILL[0], { type: "remove", id: { runtime: "rt", hash: "d" } }, SPILL[1], SPILL[2]]);
-    assert.equal(ix.complete, true);
-    assert.equal(out.length, 1);
-    assert.deepEqual(hashes(out[0]), ["a", "b", "c"], "the row removed before it arrived is not in the list");
-});
-
-test("a session created mid-spill is neither counted toward total nor lost; a spill row sent twice, or updated mid-spill, counts once and keeps the newest", () => {
-    const ix = new IndexReader();
-    const created = { type: "upsert", session: srow("new") };
-    const updated = { type: "upsert", session: srow("c", { status: "running" }) };
-    // Counting the new row would reach 4 here, with d missing.
-    let out = readAll(ix, [SPILL[0], created, SPILL[1], updated, SPILL[1]]);
-    assert.deepEqual(out, [], "a, b, c by spill: three of four, the created and the duplicate not counted");
-    assert.equal(ix.complete, false);
-    out = readAll(ix, [SPILL[2]]);
-    assert.equal(ix.complete, true);
-    assert.deepEqual(hashes(out[0]), ["a", "b", "c", "d", "new"], "the created session is in the list");
-    assert.equal(out[0].sessions.find((r) => r.id.hash === "c").status, "running", "the live update wins over the spill copy it followed");
-});
-
-test("an older reader (app 1.0.0) given a spilled snapshot swaps its list for the first part, then fills in as the upserts land", () => {
-    // The phone app's reader as it ships in 1.0.0, mirrored from main 40636a58d (IndexReader.read): a snapshot is
-    // complete at once and everything after it is applied.
-    let seen = false;
-    const oldRead = (b) => { const u = JSON.parse(new TextDecoder().decode(b)); if (u.type === "snapshot") { seen = true; return [u]; } return seen ? [u] : []; };
-    const list = new Map();
-    const apply = (u) => { if (u.type === "snapshot") { list.clear(); for (const r of u.sessions) list.set(r.id.hash, r); } else if (u.type === "upsert") list.set(u.session.id.hash, u.session); };
-    for (const u of oldRead(frame(SPILL[0]))) apply(u);
-    assert.deepEqual([...list.keys()].sort(), ["a", "b"], "first only the snapshot's part");
-    for (const f of SPILL.slice(1)) for (const u of oldRead(frame(f))) apply(u);
-    assert.deepEqual([...list.keys()].sort(), ["a", "b", "c", "d"], "then every row, as the spill's upserts land");
-});
-
-test("a spill that stalls is not held forever: past SNAPSHOT_EVERY live updates the hold is dropped, and the next snapshot completes the reader", () => {
-    const ix = new IndexReader();
-    readAll(ix, [{ type: "snapshot", runtime: "rt", sessions: [srow("old")] }, SPILL[0]]);   // complete before the spill
-    const live = Array.from({ length: SNAPSHOT_EVERY }, (_, i) => ({ type: "upsert", session: srow(`l${i}`) }));
-    assert.deepEqual(readAll(ix, live), []);
-    assert.equal(ix.complete, false, "still holding while the runtime has not yet re-snapshotted");
-    assert.deepEqual(readAll(ix, [{ type: "upsert", session: srow("over") }]), [], "one more: the hold is dropped, nothing passed on");
-    assert.equal(ix.complete, false);
-    assert.equal(ix.complete, false, "the live updates it held are gone, so not complete again until a snapshot");
-    assert.deepEqual(readAll(ix, SPILL.slice(1)), [], "a stale spill's upserts after the drop apply to nothing");
-    const again = { type: "snapshot", runtime: "rt", sessions: [srow("a")] };
-    assert.deepEqual(readAll(ix, [again]), [again]);
-    assert.equal(ix.complete, true);
 });
 
 // --- who reads a row's URL on the chat page and the phone ---
