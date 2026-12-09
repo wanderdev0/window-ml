@@ -713,6 +713,9 @@ test("a session whose title is larger than the hub takes reaches a phone's index
     s.list = () => [row("aaaa0001", "read the headline"), { ...row("aaaa0003", "big"), title: "T".repeat(2_000_000) }];
     const w = await world(undefined, s);
     try {
+        let runtimes = [];
+        w.host.runtimes((r) => { runtimes = r; });
+        await poll("the runtime", () => runtimes.find((r) => r.id === w.id));
         const got = [];
         w.host.sessions((u) => got.push(u));
         const snap = await poll("the snapshot", () => got.find((u) => u.type === "snapshot"));
