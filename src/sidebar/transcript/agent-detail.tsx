@@ -59,6 +59,8 @@ import { groupTurns } from "../debug-reducer";
 import { EarlierInThread, tail } from "./transcript-window";
 import type { AgentTurnGroup } from "../debug-reducer";
 import { ApprovalRow } from "./approval-row";
+import { gateOnComputer, ownGateWaiting } from "../step-needs-person";
+import { GATE_ON_COMPUTER, OMITTED_NOTE } from "../../session/fit-event";
 import { useRawView } from "../raw-view";
 import { useHeightEase } from "../ease-height";
 import { afterOwnAnimations } from "../after-animations";
@@ -430,7 +432,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
     // Design A: a background-hosted call blocked on the human gate. Render approve/deny here — the
     // decision is made in this (extension-origin) iframe, unforgeable by the page. Needs the run hash +
     // the step seq to correlate; without them (a page-loop run) fall back to the plain pending view.
-    const awaiting = !!(st.awaitingApproval && st.pending && !decided && hash && st.seq != null);
+    const awaiting = !!(ownGateWaiting(st) && !decided && hash && st.seq != null);
     // What the call WANTS, deterministically, from the tool's own render — null for a tool that offers none.
     const intent = (awaiting || fading) ? intentFor(st) : null;
     // A pending approval AUTO-UNFURLS the In so you review the call before deciding (no extra click).
@@ -607,13 +609,16 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                 {st.approval ? <ApprovalBadge approval={st.approval} /> : null}
                 {st.elements ? <span class="tt el-count">{st.elements} el<span class="tt-pop wrap" role="tooltip">DOM nodes returned (reach them in the console via onStep).</span></span> : null}
                 {issues ? <span class="arg-warn" {...cursorTipPlain(issues.join("; "))}><IconWarn />{issues.length}</span> : null}
-                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…<RunningFor since={st.ts} /></span>) : collapsedPreview(st.result || "").text}</span> : null}
+                {!open ? <span class="astep-preview">{cut ? <span class="dim">{awaiting ? "never ran" : "never finished"}</span> : awaiting || askWaiting ? <span class="dim">needs approval</span> : gateOnComputer(st) ? <span class="dim">{GATE_ON_COMPUTER}</span> : inFlight ? (st.streamOutput ? <span class="astep-livepreview">{collapsedPreview(st.streamOutput).text}</span> : <span class="dim">running…<RunningFor since={st.ts} /></span>) : collapsedPreview(st.result || "").text}</span> : null}
             </button>
             {open
                 ? <div class={`astep-body${closing ? " closing" : ""}${railed ? " railed" : ""}`} ref={bodyRef}>
                     {/* The reading view's fold rail, as an open group has: the line that says where this call ends
                         closes it. A gate held open wears it still: nothing closes it yet. */}
                     {railed ? <FoldRail onFold={forcedOpen ? () => {} : toggle} tip="Collapse this call" cls={forcedOpen ? "fold-rail-still" : undefined} /> : null}
+                    {/* A hub left part of this step out so it fit one message (fit-event.ts): say so, and for a gate sent as the
+                        stub, say where it is answered instead of drawing buttons for a call whose arguments are not here. */}
+                    {gateOnComputer(st) ? <div class="dim">{GATE_ON_COMPUTER}</div> : st.omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
                     {issues ? <div class="tt tt-row arg-issues"><IconWarn /><span>arg schema: {issues.join("; ")}</span><span class="tt-pop wrap left" role="tooltip">The args don't match this tool's parameter schema.</span></div> : null}
                     {st.reused?.length ? <ReusedBlock reused={st.reused} /> : null}
                     {args || inRender
@@ -889,7 +894,7 @@ export function SteerSeen({ seen }: { seen: boolean }) {
  *  @gallery you {"text": "Build it and run the tests.", "ts": 0}
  *  @gallery site {"text": "Summarise this page.", "ts": 0, "site": "https://news.example"}
  *  @gallery task {"text": "[task t1a2b3c done after 47 s: ml.sh exit 0, ok; stdout @tool:3f9a2c1 (2418 B): \"Compiling…\"; stderr empty]", "ts": 0, "task": "t1a2b3c"} */
-export function UserBubble({ text, ts, images, steer, display, site, task, pin }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string }) {
+export function UserBubble({ text, ts, images, steer, display, site, task, pin, omitted }: { text: string; ts: number; images?: string[]; steer?: { seen?: boolean }; display?: PromptDisplay; site?: string; task?: string; pin?: string; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all" }) {
     const [raw, setRaw] = useState(false);
     const shown = display && !raw ? display.typed : text;
     return (
@@ -900,6 +905,7 @@ export function UserBubble({ text, ts, images, steer, display, site, task, pin }
                 {shown ? <UserText text={shown} marks={!raw} cuts={display && !raw ? display.cuts : undefined} /> : null}
             </div>
             <SentImages images={images} />
+            {omitted ? <div class="dim">{OMITTED_NOTE}</div> : null}
             {display && !raw ? <SentContext context={display.context} /> : null}
             <SentAsIs names={display?.asIs} />
         </ArrivingMsg>
@@ -1156,7 +1162,7 @@ export function AgentRunView({ s }: { s: Session }) {
         // A task's result is drawn twice and CSS shows one: the calm line, or the dev view's labelled bubble (task-line.tsx).
         ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.task
             ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} /></div></div>
-            : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} /> })),
+            : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).
         ...(s.notes || []).map((n, i) => ({ pos: n.atStep + 0.5, ts: n.ts, el: <div key={`n${i}`} class="arun-note">{n.text}</div> })),
     ].sort((a, b) => a.pos - b.pos || a.ts - b.ts);
