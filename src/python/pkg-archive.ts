@@ -2,8 +2,8 @@
 
 // docs/plan/repl/PACKAGES_INSTALL.md, slice 4, item 5. The bytes are UNTRUSTED: they were checked against the sha256
 // the person approved, but their content is whatever the uploader wrote. The zip is read by hand (end record, central
-// directory, local header) so that nothing is unpacked, and nothing is trusted, until every entry has passed. Nothing
-// here inflates but RECORD, and that one under a bound.
+// directory, local header) so that nothing is unpacked, and nothing is trusted, until every entry has passed. `checkWheel`
+// inflates only RECORD; `unpackWheel` inflates every entry, under the same bounds, for the worker to write.
 
 import { shownText } from "./pkg-card";
 
@@ -32,6 +32,11 @@ const ALWAYS_TAKEN = new Set(["pyodide", "pyodide_js", "js", "micropip", "_pyodi
 type Entry = { name: string; dir: boolean; method: number; csize: number; usize: number; offset: number };
 
 const bad = (why: string): ArchiveRefusal => ({ ok: false, reason: "bad-archive", why });
+
+// Captured when this module is first evaluated: in the readonly worker that is at its import, before the lockdown's
+// allow-list strip (lockdown.ts `ALLOWED_GLOBALS`) removes `DecompressionStream` from the worker's global, and
+// `unpackWheel` runs after the lockdown. Read at call time it is gone, and every deflated wheel fails to install.
+const Inflate: typeof DecompressionStream | undefined = globalThis.DecompressionStream;
 
 /**
  * A name from the wheel as a refusal may quote it: in quotes, each control, bidi or invisible character shown as U+FFFD
@@ -139,23 +144,24 @@ function readEntries(b: Uint8Array): Entry[] | ArchiveRefusal {
 }
 
 /**
- * Inflate one entry (RECORD) from its local header, under a byte bound.
+ * Inflate one entry from its local header, under a byte bound: exactly the bytes it declares, or a refusal.
  * @param b the archive
  * @param e the entry
- * @returns its text, or a refusal
+ * @param max what it may inflate to, whatever it declares
  */
-async function readEntry(b: Uint8Array, e: Entry): Promise<string | ArchiveRefusal> {
+async function inflateEntry(b: Uint8Array, e: Entry, max: number): Promise<Uint8Array | ArchiveRefusal> {
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
     if (dv.getUint32(e.offset, true) !== 0x04034b50) return bad(`entry ${q(e.name)} has no local header`);
     const start = e.offset + 30 + dv.getUint16(e.offset + 26, true) + dv.getUint16(e.offset + 28, true);
     if (start + e.csize > b.length) return bad(`entry ${q(e.name)} runs past the archive`);
-    if (e.usize > RECORD_MAX) return { ok: false, reason: "too-large", why: `${q(e.name)} declares ${e.usize} bytes, over ${RECORD_MAX}` };
+    if (e.usize > max) return { ok: false, reason: "too-large", why: `${q(e.name)} declares ${e.usize} bytes, over ${max}` };
     const data = b.subarray(start, start + e.csize);
     let bytes: Uint8Array;
     if (e.method === 0) {
         bytes = data;
     } else {
-        const ds = new DecompressionStream("deflate-raw");
+        if (!Inflate) return bad(`entry ${q(e.name)} is compressed, and this realm has no DecompressionStream`);
+        const ds = new Inflate("deflate-raw");
         const w = ds.writable.getWriter();
         w.write(data as Uint8Array<ArrayBuffer>).catch(() => {});
         w.close().catch(() => {});
@@ -167,7 +173,7 @@ async function readEntry(b: Uint8Array, e: Entry): Promise<string | ArchiveRefus
                 const { done, value } = await r.read();
                 if (done) break;
                 n += value.length;
-                if (n > e.usize || n > RECORD_MAX) {
+                if (n > e.usize || n > max) {
                     await r.cancel().catch(() => {});
                     return { ok: false, reason: "too-large", why: `${q(e.name)} inflates past its declared ${e.usize} bytes` };
                 }
@@ -184,6 +190,18 @@ async function readEntry(b: Uint8Array, e: Entry): Promise<string | ArchiveRefus
         }
     }
     if (bytes.length !== e.usize) return bad(`entry ${q(e.name)} is not the size it declares`);
+    return bytes;
+}
+
+/**
+ * Inflate one entry (RECORD) as text, under RECORD's bound.
+ * @param b the archive
+ * @param e the entry
+ * @returns its text, or a refusal
+ */
+async function readEntry(b: Uint8Array, e: Entry): Promise<string | ArchiveRefusal> {
+    const bytes = await inflateEntry(b, e, RECORD_MAX);
+    if (!(bytes instanceof Uint8Array)) return bytes;
     try {
         return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
@@ -328,4 +346,49 @@ export async function checkWheel(bytes: Uint8Array, filename: string, taken: Rea
     // A name only a root stub (`.pyi`) provides is not importable; one a module file or a directory also provides is.
     const modules = [...rootTop].filter((n) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(n) && importable.has(n)).sort();
     return { ok: true, topLevel, modules, uncompressed: total, files: files.length };
+}
+
+/** A wheel unpacked in memory: each file's path relative to the install root, and its bytes. */
+export type UnpackedWheel = { ok: true; files: Array<[string, Uint8Array]> };
+
+/**
+ * Unpack a wheel into memory, every entry read, checked and inflated, so the caller can write it with no Python and no
+ * await between the first file and the last (shared-packages.ts `put`). The names pass `nameProblem`, are unique, and
+ * no file is another entry's directory; the sizes are bounded as `checkWheel` bounds them. The CRC is not checked: the bytes were checked against the sha256
+ * the person approved before they reached the sandbox, which a CRC an uploader writes adds nothing to.
+ * @param bytes the wheel
+ */
+export async function unpackWheel(bytes: Uint8Array): Promise<UnpackedWheel | ArchiveRefusal> {
+    const entries = readEntries(bytes);
+    if (!Array.isArray(entries)) return entries;
+    const seen = new Set<string>();
+    let total = 0;
+    for (const e of entries) {
+        const p = nameProblem(e.name);
+        if (p) return bad(p);
+        const key = (e.dir ? e.name.slice(0, -1) : e.name).toLowerCase();
+        if (seen.has(key)) return bad(`entry ${q(e.name)} is listed twice`);
+        seen.add(key);
+        total += e.usize;
+    }
+    // A file that is also a directory of another entry (`a` and `a/b`) would be found only by the write, after `a` is
+    // in place: refused here, so nothing of the wheel is put.
+    const fileKeys = new Set(entries.filter((e) => !e.dir).map((e) => e.name.toLowerCase()));
+    for (const e of entries) {
+        const parts = (e.dir ? e.name.slice(0, -1) : e.name).toLowerCase().split("/");
+        for (let i = 1; i < parts.length; i++) {
+            const up = parts.slice(0, i).join("/");
+            if (fileKeys.has(up)) return bad(`entry ${q(e.name)} is inside ${q(up)}, which is a file`);
+        }
+    }
+    const max = ARCHIVE_BOUNDS.inflation * bytes.length;
+    if (total > max) return { ok: false, reason: "too-large", why: `the wheel unpacks to ${total} bytes, over ${ARCHIVE_BOUNDS.inflation} times its ${bytes.length}` };
+    const files: Array<[string, Uint8Array]> = [];
+    for (const e of entries) {
+        if (e.dir) continue;
+        const data = await inflateEntry(bytes, e, max);
+        if (!(data instanceof Uint8Array)) return data;
+        files.push([e.name, data]);
+    }
+    return { ok: true, files };
 }
