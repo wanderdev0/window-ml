@@ -188,6 +188,17 @@ Timestamps are moved onto this client's clock (`ts - clockOffsetMs`) on the way 
 highlight fires on every pointer move. The client never updates a transcript optimistically: approving sends
 `approval.answer` and the gate closes when the runtime's resolved step arrives.
 
+## A session that hears nothing
+
+An opened session whose FRESH subscription has heard nothing at all (no event, no `backfilled`, not even an empty one) is
+`ChatStore.waiting`: `slow` after `WAIT_SLOW_MS` (4 s, the same beat as `LOADED_CEILING_MS`), `silent` after `WAIT_SILENT_MS`
+(15 s). `SessionWaiting` (`session-waiting.tsx`) draws "Loading…" before either, then that it is waiting for the runtime by
+name, then that the runtime has not answered, with Retry. Anything the subscription hears clears it for good; closing the
+session or opening another stops its timers. A resume never waits, the phone's cached copy included: the page has a
+transcript to show. Retry (`ChatStore.retry`) drops the subscription and makes it anew from the feed; it sends no command and
+reaches no run. The runtime's name is its own text: a text node in a `<bdi>`, bounded by `WAIT_NAME_MAX`, with a fixed phrase
+when there is none.
+
 ## Rendering by capability and grant
 
 The page never branches on "is it local". A runtime without a `session.send` grant gets no composer and a sentence
