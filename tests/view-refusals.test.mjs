@@ -822,10 +822,11 @@ test("the type-list reader follows tsc on valid type syntax and JSDoc's forms wi
         "<T extends U = V>() => X", "<const T>() => X", "<in T>() => X", "<out T>() => X", "<in out T>() => X",
         "<T, U extends T[]>(a: T) => U", "{ m<T extends U>(): X }", "{ <T = U>(): X }", "{ new <T extends U>(): X }",
         "new <T extends U>() => X", "(a, ) => X", "{ m(a,): X }", "[A, B,]", "<T>() => X", "<T, U>(a: T) => U", "this []",
-        "{ new <T>(a: T): X }", "{ new: X }", "{ new?(): X }",
+        "{ new <T>(a: T): X }", "{ new: X }", "{ new?(): X }", "A extends B ? .5 : C", "!keyof T", "?keyof T", "!readonly T[]",
+        "!unique symbol", "?infer U",
     ];
     const comparisons = [
-        "this.x", "this.x.y", "T?[]", "\"a\nb\"", "this .x", "this<T>", "(a => X)", "{ -a: X }", "T!.x", "T? | U", "T?|U", "T?.x",
+        "this.x", "this.x.y", "(a == 1) => X", "(a === 1) => X", "(a == b) => X", "(a: T == 1) => X", "T?[]", "\"a\nb\"", "this .x", "this<T>", "(a => X)", "{ -a: X }", "T!.x", "T? | U", "T?|U", "T?.x",
         "T ? U : V", "T\n!", "T\n?", "T\n[]", "T /* \n */ !", "T // c\n[]", "??T", "?? T", "T??", "data.b != 1", "data.b !== 1",
         "function(a): b", "function(string)", "...T", "T=", "A B", "A;B", "?=", "*.b", "**", "this is X is Y", "x is T", "T.5", "..5",
         "{ [k in X]?-: Y }", "(a!) => X", "data.b - 1", "(data.b - 1)", "data.b - data.c", "data.b - (data.c)", "~data.b", "data.b ^ 1",
@@ -838,7 +839,7 @@ test("the type-list reader follows tsc on valid type syntax and JSDoc's forms wi
     for (const t of comparisons) assert.equal(readsAsTypeList(t), false, JSON.stringify(t));
 });
 
-test("a parameter's default is skipped to the ) closing its list, strings and brackets balanced, so a regular expression holding ) ends it early", async () => {
+test("a parameter's default is skipped to the ) closing its list, strings and brackets balanced: a regular expression holding ) ends it early, and a default that is no expression is taken whole", async () => {
     const { readsAsTypeList } = await import("../src/view/view-type.ts");
     // tsc reads `(a = /)/) => X` as a type (a regular expression literal); the reader has no regular expressions
     assert.equal(readsAsTypeList("(a = /)/) => X"), false);
@@ -848,7 +849,12 @@ test("a parameter's default is skipped to the ) closing its list, strings and br
     assert.equal(readsAsTypeList("(a = 1"), false);
     // an `=>` straight after a parameter's name is no default (tsc reads two comparisons here)
     assert.equal(readsAsTypeList("(a => X) => Y"), false);
+    // nor is an `=` straight after one (`==`, `===`: tsc reads two comparisons here)
+    assert.equal(readsAsTypeList("(a == 1) => X"), false);
+    // the other direction, stated: a default that is not an expression is taken whole, where tsc reads two comparisons
+    for (const t of ["(a = ;) => X", "(a = :) => X", "(a = if) => X", "(a = 1;) => X", "(a = 1 => X) => Y"]) assert.equal(readsAsTypeList(t), true, t);
     refused(slot("{data.a < (a = /)/) => X > (data.e)}"), /./);
+    refused(slot("{data.a < (a = ;) => X > (data.e)}"), /./);
 });
 
 test("tsc's error recovery is left out: such a run reads as written, and the view is refused either way", async () => {

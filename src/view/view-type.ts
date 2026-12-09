@@ -133,7 +133,9 @@ export function typeRefusal(text: string): TypeRefusal | null {
  * as written, while tsc reads it through its error recovery (a missing type `A | ?`, an absent token `new X`, a trailing
  * comma `A,`, JSDoc's bare `?` and `*`), so the refusal named can be a comparison where tsc would name a call; and a
  * parameter's default is skipped to the `)` closing its list with strings and brackets balanced, not parsed as an
- * expression, so a regular expression holding `)` ends it early (`(a = /)/) => X`). Either way the view is refused.
+ * expression, so a regular expression holding `)` ends it early (`(a = /)/) => X` reads as comparisons where tsc reads
+ * a type), and a default that is not an expression is taken whole (`(a = ;) => X` reads as a type where tsc reads
+ * comparisons). Either way the view is refused.
  *
  * @param {string} text The run between the `<` and its `>`.
  * @returns {boolean} True when the whole run is one or more types separated by commas.
@@ -174,7 +176,7 @@ export function readsAsTypeList(text: string): boolean {
             eat("?");
             if (eat(":")) type();
             ws();
-            if (text[i] === "=" && text[i + 1] !== ">") { i++; initializer(); }
+            if (text[i] === "=" && text[i + 1] !== ">" && text[i + 1] !== "=") { i++; initializer(); }
             if (eat(")")) return;
             need(",");
             if (eat(")")) return;
