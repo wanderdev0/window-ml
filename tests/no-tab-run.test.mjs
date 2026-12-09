@@ -1269,6 +1269,62 @@ test("UPGRADE: a stored snapshot on a tab restores as before, and one with no ta
     assert.ok(state().rebuilds.includes("notab001"), "and the one with no tab keeps its rebuild, so a move onto a tab can adopt it");
 });
 
+// --- a saved session the OLD code moved between open tabs: its stored row still names the tab it left (MOVE_RUN.md) ---
+
+/** Write a stored session row back as given: a fixture of what an older build left in the store. */
+async function putStoredRow(idb, row) {
+    await new Promise((resolve, reject) => {
+        const open = idb.open("ml-saved-sessions");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+            const db = open.result;
+            const tx = db.transaction("sessions", "readwrite");
+            tx.objectStore("sessions").put(row);
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onerror = () => { db.close(); reject(tx.error); };
+        };
+    });
+}
+
+/** A saved session on tab 7, moved to tab 8 between turns, its store's writes landed. */
+async function savedMovedTo8() {
+    const { IDBFactory } = require("fake-indexeddb");
+    const indexedDB = new IDBFactory();
+    const r = await run({ first: [], indexedDB, keep: true });
+    assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+    assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+    await new Promise((res) => setTimeout(res, 150));   // the store's queued writes land, as before a restart
+    return { r, indexedDB };
+}
+/** A new worker over `r`'s storage and store, tabs 7 and 8 open (an eviction: the session mark is kept). */
+const nextWorker = (r, indexedDB) => boot({ indexedDB, from: r.bg, hash: r.hash, session: structuredClone(r.bg.sessionStore), extraTabs: [{ id: 7, windowId: 3, active: false, url: SITE_URL, title: "Seven" }] });
+
+test("a saved session moved to tab 8: its stored row names tab 8 and that page, so a new worker lists it there", T, async () => {
+    const { r, indexedDB } = await savedMovedTo8();
+    assert.deepEqual((await storedRow(indexedDB, r.hash)).summary.page, { url: OTHER_URL, title: "Other", tabId: 8 });
+    const nr = await nextWorker(r, indexedDB);
+    assert.deepEqual(nr.rows().get(r.hash)?.page, { url: OTHER_URL, title: "Other", tabId: 8 });
+});
+
+test("upgrade: a stored row the old code wrote for a session it moved (still naming tab 7) is read as stored, and a resume onto tab 7 runs there", T, async () => {
+    const { r, indexedDB } = await savedMovedTo8();
+    // The fixture: what the old code left, the move never reaching the row.
+    const row = await storedRow(indexedDB, r.hash);
+    row.summary.page = { url: SITE_URL, title: "Site", tabId: 7 };
+    await putStoredRow(indexedDB, row);
+    const nr = await nextWorker(r, indexedDB);
+    // What the chat page shows: the session on tab 7, as stored. No migration rewrites it; the next move or turn does.
+    assert.deepEqual(nr.rows().get(r.hash)?.page, { url: SITE_URL, title: "Site", tabId: 7 });
+    const resumed = await nr.command({ type: "session.resume", session: session(r.hash), target: { kind: "tab", tabId: 7 } });
+    assert.equal(resumed.ok, true, JSON.stringify(resumed));
+    const since = nr.bg.tabMessages.length;
+    assert.equal((await send(nr, "go on", 9)).ok, true);
+    const results = (tab) => nr.bg.tabMessages.slice(since).filter(([t, m]) => t === tab && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result").length;
+    assert.equal(results(7), 1, "its turn's result went to tab 7's surfaces");
+    assert.equal(results(8), 0);
+    assert.equal(nr.rows().get(r.hash)?.page?.tabId, 7);
+});
+
 // --- what does not change ---
 
 test("a run that never lost its tab carries no background field, and its tab is named", T, async () => {

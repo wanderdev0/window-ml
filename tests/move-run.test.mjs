@@ -215,7 +215,7 @@ const exec = { name: "exec", args: { js: PAGE_JS } };
  * @returns the worker, the run id, `turns()` (how many turns have ended), `pageCalls(tab)`, `lastBody()`, `script`, and
  *   `tabs` (the open tabs, which a test may close)
  */
-async function settled({ first = [exec], onExec, onAdopt, indexedDB } = {}) {
+async function settled({ first = [exec], onExec, onAdopt, indexedDB, onTabsGet } = {}) {
     const script = [...first, null];
     let bg;
     const tabs = [
@@ -227,6 +227,7 @@ async function settled({ first = [exec], onExec, onAdopt, indexedDB } = {}) {
     bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
         ...(indexedDB ? { indexedDB } : {}),
+        ...(onTabsGet ? { onTabsGet } : {}),
         openTabs: tabs,
         onFetch: async (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
@@ -474,6 +475,142 @@ test("session.resume of a run on the tab it is already on is a resume as before:
     assert.equal((await runLogOf(r.bg, r.hash)).filter((e) => e.kind === "moved").length, 0);
     await nextTurn(r);
     assert.equal(movedNotes(r.lastBody()).length, 0);
+});
+
+// --- the session row after a move between open tabs: the chat page's send reaches the tab the run is on (MOVE_RUN.md) ---
+// Before onTab, the index moved a session's owner only on a run event from the new tab, and a move between turns emits
+// none: the row kept naming tab 7, and the chat page's send went there and was told the page is not reachable.
+
+const CHAT = { url: "chrome-extension://test/sidebar/chat.html" };
+/** The chat page's port: its index rows, the upserts of one session, and a session command that waits for its answer. */
+function chatPort(bg) {
+    const port = bg.connect("ml-sessions", CHAT);
+    port.send({ type: "sessions" });
+    let id = 100;
+    const upserts = (hash) => port.messages.filter((m) => m.type === "index" && m.update?.type === "upsert" && m.update.session.id.hash === hash).map((m) => m.update.session);
+    const row = (hash) => {
+        let r = null;
+        for (const m of port.messages) {
+            if (m.type !== "index") continue;
+            if (m.update.type === "snapshot") r = m.update.sessions.find((x) => x.id.hash === hash) ?? null;
+            else if (m.update.type === "upsert" && m.update.session.id.hash === hash) r = m.update.session;
+        }
+        return r;
+    };
+    const cmd = async (command) => {
+        const n = ++id;
+        port.send({ type: "cmd", id: n, command });
+        assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === n)), `${command.type} is answered`);
+        return port.messages.find((m) => m.type === "result" && m.id === n).result;
+    };
+    return { port, upserts, row, cmd };
+}
+const chatSend = (c, hash, text = "go on") => c.cmd({ type: "session.send", session: { runtime: "local", hash }, text });
+/** Whether the run has no live turn. */
+const idle = (r) => !r.bg.context.__mlRunStateForTest().controllers.includes(r.hash);
+/** The exec calls each tab was sent from `since` on. */
+const execsOn = (r, tab, since) => r.bg.tabMessages.slice(since).filter(([t, m]) => t === tab && m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "exec" && !m.payload.precheck && !m.payload.readonlyTry && !m.payload.renderOnly).length;
+
+test("after a move between open tabs, the chat page's send right away runs on the new tab, and the model reads the moved note once", T, async () => {
+    const r = await settled({ first: [] });
+    const c = chatPort(r.bg);
+    assert.ok(await until(() => c.row(r.hash)), "listed");
+    assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+    const since = r.bg.tabMessages.length;
+    r.script.unshift(exec);
+    const res = await chatSend(c, r.hash);
+    assert.equal(res.ok, true, `not "unavailable: the page this session ran on is not reachable": ${JSON.stringify(res)}`);
+    assert.ok(await until(() => r.turns() >= 2 && idle(r)), "the turn ends");
+    assert.equal(execsOn(r, 8, since), 1, "its exec went to the new tab");
+    assert.equal(execsOn(r, 7, since), 0, "nothing to the old one");
+    assert.equal(movedNotes(r.lastBody()).length, 1);
+});
+
+test("a move between open tabs: before any turn, the row names the new tab and its page, in one upsert", T, async () => {
+    const r = await settled({ first: [] });
+    const c = chatPort(r.bg);
+    assert.ok(await until(() => c.row(r.hash)), "listed");
+    assert.equal(c.row(r.hash).page?.tabId, 7);
+    const before = c.upserts(r.hash).length;
+    assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+    for (let i = 0; i < 200; i++) await tick();
+    const after = c.upserts(r.hash).slice(before);
+    assert.equal(after.length, 1, JSON.stringify(after.map((s) => s.page)));
+    assert.deepEqual(after[0].page, { url: OTHER_URL, title: "Other", tabId: 8 });
+});
+
+test("a send racing the move is delivered once: one turn, the person's text in it once", T, async () => {
+    const r = await settled({ first: [] });
+    const c = chatPort(r.bg);
+    assert.ok(await until(() => c.row(r.hash)), "listed");
+    const calls = r.bg.calls.filter((x) => x.url.includes("/chat/completions")).length;
+    const moving = r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8));
+    const sending = chatSend(c, r.hash, "racing text");
+    const [moved, sent] = await Promise.all([moving, sending]);
+    assert.ok(await until(() => idle(r)));
+    for (let i = 0; i < 200; i++) await tick();
+    const bodies = r.bg.calls.filter((x) => x.url.includes("/chat/completions")).slice(calls).map((x) => x.body);
+    const told = bodies.at(-1)?.messages.filter((m) => m.role === "user" && String(m.content).includes("racing text")).length ?? 0;
+    assert.equal(sent.ok ? told : 0, sent.ok ? 1 : 0, JSON.stringify({ moved, sent, told }));
+    assert.ok(sent.ok || moved.error, `one of them is refused, never both lost: ${JSON.stringify({ moved, sent })}`);
+});
+
+test("moved to tab 8 and back to tab 7: the chat page's send runs on tab 7", T, async () => {
+    const r = await settled({ first: [] });
+    const c = chatPort(r.bg);
+    assert.ok(await until(() => c.row(r.hash)), "listed");
+    assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+    assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(7)), { data: true });
+    assert.equal(c.row(r.hash).page?.tabId, 7);
+    const since = r.bg.tabMessages.length;
+    r.script.unshift(exec);
+    assert.equal((await chatSend(c, r.hash)).ok, true);
+    assert.ok(await until(() => r.turns() >= 2 && idle(r)));
+    assert.equal(execsOn(r, 7, since), 1);
+    assert.equal(execsOn(r, 8, since), 0);
+});
+
+test("after a person's run moves to tab 8, a page on tab 8 gets nothing of it: START_RUN and RESUME_RUN are refused as before, GET_SESSION has nothing, its forged event changes nothing", T, async () => {
+    const r = await settled({ first: [] });
+    const c = chatPort(r.bg);
+    assert.ok(await until(() => c.row(r.hash)), "listed");
+    const page8 = { tab: { id: 8, url: OTHER_URL }, url: OTHER_URL, origin: "https://other.example", frameId: 0 };
+    // A payload that passes the router's shape check, so the refusal is the worker-run rule's.
+    const pagePayload = { runId: r.hash, task: "x", systemPrompt: "S", tools: [], model: "m", think: null, maxSteps: 4, autoApprovePython: false, autoApproveReadonly: false, surface: "off" };
+    const refusedBefore = await r.bg.send({ type: "START_RUN", payload: pagePayload }, page8);
+    assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+    const rowBefore = structuredClone(c.row(r.hash));
+    for (const type of ["START_RUN", "RESUME_RUN"]) {
+        const res = await r.bg.send({ type, payload: pagePayload }, page8);
+        assert.equal(res.error, "Refused: this run was started from the extension, and only the extension can drive it.", type);
+        assert.equal(res.error, refusedBefore.error, `${type}: the same literal as before the move`);
+    }
+    assert.deepEqual(await r.bg.send({ type: "GET_SESSION", payload: { hash: r.hash } }, page8), { data: null });
+    await r.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent-result", id: r.hash, ts: Date.now(), save: false, session: { hash: r.hash, turn: 9 }, summary: "FORGED", steps: 1, hitCap: false } }, page8);
+    for (let i = 0; i < 100; i++) await tick();
+    const rowAfter = c.row(r.hash);
+    assert.equal(JSON.stringify(rowAfter).includes("FORGED"), false);
+    assert.equal(rowAfter.status, rowBefore.status);
+    assert.deepEqual(rowAfter.startedBy, rowBefore.startedBy, "who started it does not change with the tab");
+});
+
+test("privacy mode covers tab 8 between the move's gate and its write (or the switch becomes unreadable): the row names tab 8 with no URL and no title", T, async () => {
+    for (const [label, value] of [["covered", { all: false, tabs: [8], urls: {}, pending: [] }], ["unreadable", "garbage"]]) {
+        let bg, armed = false;
+        // Tab 8 is read once by the move after gate 7 has passed (moveRun's `tabNow`): the switch turns then.
+        const r = await settled({ first: [], onTabsGet: async (id) => { if (armed && id === 8) { armed = false; await bg.context.chrome.storage.local.set({ privacyMode: value }); } } });
+        bg = r.bg;
+        const c = chatPort(r.bg);
+        assert.ok(await until(() => c.row(r.hash)), "listed");
+        armed = true;
+        const res = await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8));
+        for (let i = 0; i < 200; i++) await tick();
+        if (res.error) { assert.match(res.error, /Privacy mode/, `${label}: refused by gate 7 instead: ${res.error}`); continue; }
+        const row = c.row(r.hash);
+        assert.deepEqual(row.page, { url: "", tabId: 8 }, `${label}: ${JSON.stringify(row.page)}`);
+        assert.equal(JSON.stringify(row).includes("other.example"), false, label);
+        assert.equal(JSON.stringify(row).includes("Other"), false, label);
+    }
 });
 
 // --- what "bring a session here" lists (bring-here.ts) ---
