@@ -17,6 +17,10 @@ export function waitName(name: string | null | undefined): string | null {
  * waiting for the runtime, then that the runtime has not answered, with Retry. Not an error: a busy runtime is not a fault.
  * The runtime's name is its own text: drawn as a text node in a `<bdi>`, so markup in it stays text and a bidi control in it
  * cannot reorder the words around it. With no name, a fixed phrase stands in.
+ * @group chat
+ * @gallery {"wait":"slow","name":"Work laptop","onRetry":"fn"}
+ * @gallery {"wait":"silent","name":"Work laptop","onRetry":"fn"}
+ * @gallery {"wait":"silent","onRetry":"fn"}
  */
 export function SessionWaiting({ wait, name, onRetry }: { wait: Waiting | undefined; name?: string | null; onRetry: () => void }) {
     if (!wait) return <div class="empty">Loading…</div>;
