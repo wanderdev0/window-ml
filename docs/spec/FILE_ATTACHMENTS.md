@@ -1083,7 +1083,11 @@ ask-only: nothing is added to the system prompt.
   storage runs out first, the commit fails whole (nothing lands, the usage is unchanged) and the line is: "ENOSPC: the
   browser's own storage is full, so '<path>' was not written; this session's quota of N MiB was not reached. Remove
   files under /files/agent/ (os.remove in Python), or ask the person to free storage in this browser." Both name the
-  file by its absolute path. Neither tool showed the quota's line before 2026-12-08: a Python cell ended with
+  file by its absolute path. A path in any line the model reads (these, the reader's `EACCES` refusals, and every
+  `ml.fs` error, Node's form included) is quoted as Node quotes one, with each quote, backslash, control, line
+  separator and invisible or bidi character written as its JavaScript escape (`\u{A}`), and cut after 256 characters
+  with its length said (`quotedPath`, `src/python/files-reader.ts`): a name a script chose cannot start a line or step
+  out of the quote. A plain path reads exactly as in Node. Neither tool showed the quota's line before 2026-12-08: a Python cell ended with
   `OSError: [Errno 51] No space left on device` (Pyodide's ENOSPC is 51, not Linux's 28), and `ml.fs` with Node's
   message for the code. Now each tool appends
   the reader's line once, only to a call that FAILED on it: an `exec` whose error is `ml.fs`'s ENOSPC (the worker
@@ -1102,8 +1106,8 @@ ask-only: nothing is added to the system prompt.
   | `/tmp` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
   | `/home` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
 
-  Only exact figures enter it: `size` and `used` are null only where the setting or the store could not be read, and
-  the browser's estimate never enters it (`ml.fs.statfs` reads that, live). A null in `exec` or
+  Only exact figures enter it: on the `/files/agent` row, `size` and `used` are null only where the setting or the
+  store could not be read, and the browser's estimate never enters it (`ml.fs.statfs` reads that, live). A null in `exec` or
   `python` means that tool does not see the folder. Python has no `ml.current`; it reads `os.statvfs`. The member is
   kept out of the system prompt's one-line signature of `ml.current` (`ASK_ONLY_CURRENT`, `scripts/gen-api-docs.mjs`)
   and documented in `agent_api_docs`.

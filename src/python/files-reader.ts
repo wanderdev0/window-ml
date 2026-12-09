@@ -1,6 +1,30 @@
 // files-reader.ts — the shape of the ONE ranged reader under `/files`, as its front ends call it (FILE_ATTACHMENTS.md,
 // "`/files/` read by range, and `ml.fs`"; v3 as agreed between the session-store and async lanes, 2026-11-19).
 
+import { INVISIBLE } from "../agent/security";
+
+/** What {@link quotedPath} escapes: the quote that delimits the path, the backslash that escapes in it, C0, DEL and C1
+ *  controls, the two Unicode line separators, and every character that draws nothing or reorders the text around it. */
+const PATH_ESCAPED = new RegExp(`['\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]|${INVISIBLE.source}`, "gu");
+
+/** The most characters of a path {@link quotedPath} shows; the rest is counted, not shown. */
+export const PATH_SHOWN_MAX = 256;
+
+/**
+ * A path as a message the model reads may quote it: in single quotes, as Node's own errors quote one, so a plain path
+ * reads exactly as Node's. Each character that could end the quote, start a line or hide itself is written as its
+ * JavaScript escape (`\u{A}`), so the quoted text is a string literal that names the same file, and a name a script
+ * chose (a page's text it copied, say) can neither forge a second line nor step out of the quote and speak as the
+ * worker. Past {@link PATH_SHOWN_MAX} characters the path is cut, and the line says how long it was.
+ * @param p the path, as written
+ */
+export function quotedPath(p: string): string {
+    const chars = [...p];
+    const shown = (chars.length > PATH_SHOWN_MAX ? chars.slice(0, PATH_SHOWN_MAX).join("") : p)
+        .replace(PATH_ESCAPED, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`);
+    return chars.length > PATH_SHOWN_MAX ? `'${shown}'... (${chars.length} characters)` : `'${shown}'`;
+}
+
 /** A Node-shaped file system error: what every refused call of the reader rejects with, and nothing else. */
 export interface FsError {
     code: FsErrorCode;

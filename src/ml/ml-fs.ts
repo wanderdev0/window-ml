@@ -14,7 +14,7 @@
 // member is EROFS without reaching the channel, and every node reads as read-only: `mode`, `access(W_OK)`, `chmod`.
 // `mkdir`, `rm`, `rename` and the rest of the name changes are EROFS until they land.
 
-import { statFsOf, type FsSpace } from "../python/files-reader";
+import { quotedPath, statFsOf, type FsSpace } from "../python/files-reader";
 
 /** The reader's read ops, which the worker forwards (iso-channel.ts) and the offscreen document serves (fs-serve.ts). */
 export const FS_READ_OPS = ["stat", "opendir", "open", "read", "fstat", "close", "statfs"] as const;
@@ -119,7 +119,7 @@ type NodeError = Error & { code: string; syscall?: string; path?: string; dest?:
  * @param dest a two-path call's second path (`link`, `symlink`), as Node's `dest`
  */
 function nodeError(code: string, syscall: string, path?: string, dest?: string): NodeError {
-    const e = new Error(`${code}: ${DESC[code] ?? DESC.EIO}, ${syscall}${path === undefined ? "" : ` '${path}'`}${dest === undefined ? "" : ` -> '${dest}'`}`) as NodeError;
+    const e = new Error(`${code}: ${DESC[code] ?? DESC.EIO}, ${syscall}${path === undefined ? "" : ` ${quotedPath(path)}`}${dest === undefined ? "" : ` -> ${quotedPath(dest)}`}`) as NodeError;
     e.code = code;
     e.syscall = syscall;
     if (path !== undefined) e.path = path;
@@ -252,7 +252,7 @@ function flagSpec(flags: unknown): FlagSpec {
     if (flags === undefined || flags === null || flags === 0) return FLAGS.r;
     if (typeof flags === "number") throw unsupported("a numeric open flag", "use a string flag: 'r', 'r+', 'w', 'wx', 'a', or one with '+'");
     const f = typeof flags === "string" ? FLAGS[flags] : undefined;
-    if (!f) throw codeError("ERR_INVALID_ARG_VALUE", `The argument 'flags' is invalid. Received ${typeof flags === "string" ? `'${flags}'` : String(flags)}`, TypeError);
+    if (!f) throw codeError("ERR_INVALID_ARG_VALUE", `The argument 'flags' is invalid. Received ${typeof flags === "string" ? quotedPath(flags) : String(flags)}`, TypeError);
     return f;
 }
 
@@ -393,7 +393,7 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
         do {
             const page = await ask<{ entries: Array<{ name: string } & ReaderStat>; next?: string }>("opendir", [rel, { limit: PAGE, ...(cursor ? { cursor } : {}) }], "scandir", given);
             out.push(...page.entries);
-            if (out.length > ML_FS_READDIR_MAX) throw codeError("ERR_ML_FS_TOO_MANY", `ml.fs: more than ${ML_FS_READDIR_MAX.toLocaleString("en-US")} entries under '${given}'; list a smaller folder, or page it with opendir().`);
+            if (out.length > ML_FS_READDIR_MAX) throw codeError("ERR_ML_FS_TOO_MANY", `ml.fs: more than ${ML_FS_READDIR_MAX.toLocaleString("en-US")} entries under ${quotedPath(given)}; list a smaller folder, or page it with opendir().`);
             cursor = page.next;
         } while (cursor);
         return out;
@@ -748,7 +748,7 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
                 for (const e of await listAll(r, given)) {
                     const isDir = e.kind === "dir";
                     out.push(o.withFileTypes ? new Dirent(e.name, shown, isDir) : prefix + e.name);
-                    if (out.length > ML_FS_READDIR_MAX) throw codeError("ERR_ML_FS_TOO_MANY", `ml.fs: more than ${ML_FS_READDIR_MAX.toLocaleString("en-US")} entries under '${given}'; list a smaller folder, or page it with opendir().`);
+                    if (out.length > ML_FS_READDIR_MAX) throw codeError("ERR_ML_FS_TOO_MANY", `ml.fs: more than ${ML_FS_READDIR_MAX.toLocaleString("en-US")} entries under ${quotedPath(given)}; list a smaller folder, or page it with opendir().`);
                     // Under `/`, the one root listed (`files`) is the reader's own root, "".
                     if (o.recursive && isDir) await walk(r === null ? "" : r ? `${r}/${e.name}` : e.name, joinPath(shown, e.name), `${prefix}${e.name}/`);
                 }

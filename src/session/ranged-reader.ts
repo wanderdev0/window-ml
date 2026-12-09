@@ -4,7 +4,7 @@
 import { maskName, maskOverlap, type SecretForm } from "../secret-mask";
 import { applySplice, fakeOverlap, fakeSecretBytes, findSlots, resolveSlots, type FakedForm } from "../secret-fake";
 import { holdsShownMarker } from "../secret-scrub";
-import { FILES_CHUNK, type DirPage, type FileStat, type FilesChannel, type FsError, type FsErrorCode, type FsSpace, type Txn, type WriteFlags } from "../python/files-reader";
+import { FILES_CHUNK, type DirPage, type FileStat, type FilesChannel, type FsError, type FsErrorCode, type FsSpace, type Txn, type WriteFlags, quotedPath } from "../python/files-reader";
 import { AgentFilesError, type AgentFiles, type AgentOp, type LostWrite } from "./agent-files";
 
 /** One file the person attached to a session, as the shelf holds it: what the reader lists under `attached/<handle>/<name>`. */
@@ -85,7 +85,7 @@ interface Volume {
 /** A Node-shaped error, the only thing a refused call rejects with. Its message names the call and the path as the
  *  caller spelled it, never a key, a server or anything the source said. */
 function fsError(code: FsErrorCode, syscall: string, path?: string, message?: string): FsError {
-    return { code, syscall, ...(path === undefined ? {} : { path }), message: message ?? `${code}: ${syscall}${path === undefined ? "" : ` '${path}'`}` };
+    return { code, syscall, ...(path === undefined ? {} : { path }), message: message ?? `${code}: ${syscall}${path === undefined ? "" : ` ${quotedPath(path)}`}` };
 }
 
 /** Whether a value is an error this module made, so a source's own error is never passed through. */
@@ -203,14 +203,14 @@ const absolute = (given: string): string => given.startsWith("/") ? given : `/fi
  * to ask, not to retry.
  */
 const noSpace = (w: { given: string; quota: number }): string =>
-    `ENOSPC: '${absolute(w.given)}' would take this session's files past their quota of ${Math.round(w.quota / 1048576)} MiB. os.statvfs("/files") in Python or ml.fs.statfs("/files") in exec reads what is left. Remove files under /files/agent/ (os.remove in Python), or ask the person to raise filesQuotaMB (change_setting).`;
+    `ENOSPC: ${quotedPath(absolute(w.given))} would take this session's files past their quota of ${Math.round(w.quota / 1048576)} MiB. os.statvfs("/files") in Python or ml.fs.statfs("/files") in exec reads what is left. Remove files under /files/agent/ (os.remove in Python), or ask the person to raise filesQuotaMB (change_setting).`;
 
 /**
  * What ENOSPC says when the browser's own storage ran out before the session's quota (the store's commit threw
  * `QuotaExceededError`): nothing was written, and raising the quota would not help.
  */
 const browserFull = (w: { given: string; quota: number | undefined }): string =>
-    `ENOSPC: the browser's own storage is full, so '${absolute(w.given)}' was not written; this session's quota of ${w.quota !== undefined && Number.isFinite(w.quota) ? `${Math.round(w.quota / 1048576)} MiB` : "files"} was not reached. Remove files under /files/agent/ (os.remove in Python), or ask the person to free storage in this browser.`;
+    `ENOSPC: the browser's own storage is full, so ${quotedPath(absolute(w.given))} was not written; this session's quota of ${w.quota !== undefined && Number.isFinite(w.quota) ? `${Math.round(w.quota / 1048576)} MiB` : "files"} was not reached. Remove files under /files/agent/ (os.remove in Python), or ask the person to free storage in this browser.`;
 
 /** Whether `e` is the browser refusing a write for want of storage (IndexedDB's `QuotaExceededError`). */
 const isBrowserFull = (e: unknown): boolean => (e as { name?: unknown })?.name === "QuotaExceededError";
@@ -328,7 +328,7 @@ export class RangedReader {
      */
     async space(s: string, given: string): Promise<FsSpace> {
         const q = await (this.deps.quotaBytes ?? (async () => Infinity))(s);
-        if (!Number.isFinite(q)) throw fsError("ENOSYS", "statfs", given, `ENOSYS: the space for '${absolute(given)}' cannot be read here: no quota applies to this session's files.`);
+        if (!Number.isFinite(q)) throw fsError("ENOSYS", "statfs", given, `ENOSYS: the space for ${quotedPath(absolute(given))} cannot be read here: no quota applies to this session's files.`);
         let used = this.deps.agent ? await this.deps.agent.usage(s) : 0;
         if (this.deps.agent) this.stored.set(s, used);
         for (const o of this.writers.get(s) ?? []) used += o.data.size - o.was;
@@ -403,7 +403,7 @@ export class RangedReader {
                 if (!names.includes(seg)) {
                     forms ??= await formsNow(s);
                     const hits = names.filter((n) => maskName(n, forms!) === seg);
-                    if (hits.length > 1) throw fsError("EACCES", syscall, p, `EACCES: '${p}' is ambiguous, ${hits.length} files`);
+                    if (hits.length > 1) throw fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is ambiguous, ${hits.length} files`);
                     if (hits.length === 1) name = hits[0];
                 }
                 at = at ? `${at}/${name}` : name;
@@ -470,7 +470,7 @@ export class RangedReader {
         };
         const statOf = async (s: string, p: string, n: VNode): Promise<FileStat> =>
             ({ kind: n.kind, size: n.size, mtimeMs: n.mtimeMs, birthtimeMs: n.birthtimeMs, hidden: await isHidden(s, p), readonly: n.readonly });
-        const hiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: '${p}' is hidden`);
+        const hiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is hidden`);
         const wfds = new Map<number, Writer>(); // state: plumbing — the channel's write descriptors, discarded at its end
         const txs = new Map<Txn, TxnState>(); // state: plumbing — what each open transaction will commit
         const agent = reader.deps.agent;
@@ -489,7 +489,7 @@ export class RangedReader {
                 const last = baseName(given);
                 // The static list, whether or not a secret is set (no oracle), and any put the forms carry at this
                 // call besides, so a put added to the scrub before the list still reserves (rule 8; ruling 131).
-                if (holdsShownMarker(last) || (await formsNow(s)).some((f) => !!f.put && last.includes(f.put))) throw fsError("EACCES", syscall, given, `EACCES: '${given}' is reserved: it holds a marker a masked name is shown with`);
+                if (holdsShownMarker(last) || (await formsNow(s)).some((f) => !!f.put && last.includes(f.put))) throw fsError("EACCES", syscall, given, `EACCES: ${quotedPath(given)} is reserved: it holds a marker a masked name is shown with`);
             }
             if (await isHidden(s, p)) throw hiddenRefusal(syscall, given);
             return { path: p, given, node };
