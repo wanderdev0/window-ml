@@ -168,6 +168,12 @@ export interface CommandDeps {
      */
     resumeDetached?(hash: string, history: SessionHistory, fromUrl?: string, python?: SessionResumedPython): Promise<"held" | "on-tab" | "none">;
     /**
+     * A run live on a tab when the browser restarted, held by this worker with no tab since (TABLESS_RUN.md, "A run live when
+     * the browser restarted"): its snapshot as a history, for a resume with no tab when the store holds none (it stopped
+     * before its first step completed). Undefined for any other session.
+     */
+    restartHeld?(hash: string): SessionHistory | undefined;
+    /**
      * What a resumed run's Python namespace kept, for its divider (`DebugSessionResumed.python`): asked of the offscreen
      * document and the session's drop record, names through the scrub. Undefined when the run does not offer
      * `python_exec`. Absent where the runtime has no Python.
@@ -588,7 +594,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (d !== "not-held") return fail("conflict", d.refused);
             }
             if (!summary.saved) return fail("not-found", "that session was not saved, so there is nothing to continue from");
-            const history = await deps.history(s.id.hash);
+            const stored = await deps.history(s.id.hash);
+            // A run the restart left held with no tab continues from its snapshot when the store kept nothing to continue from.
+            const restartHeld = (c.target as { kind?: unknown } | undefined)?.kind === "detached" ? deps.restartHeld?.(s.id.hash) : undefined;
+            const history = stored?.kind === "agent" && stored.payload ? stored : restartHeld ?? stored;
             if (!history) return fail("not-found", "this browser kept no history for that session");
             if (history.kind !== "agent") return fail("unsupported", "only a run resumes onto a page");
             if (!history.payload) return fail("not-found", "that session was saved before this browser kept enough to continue a run");

@@ -346,7 +346,7 @@ async function boot({ indexedDB, from, hash, script = [], pyHeld, tab8 = true, e
     if (!keepSnapshots) for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
     const bg = loadBackground({
         // `session`: chrome.storage.session as the worker finds it; absent, empty (a new browser session).
-        indexedDB, local, openCreated, ...(pyHeld ? { pyHeld } : {}), ...py, ...(session ? { session } : {}), ...(sessionFails ? { sessionFails } : {}),
+        indexedDB, local, openCreated, ...(pyHeld ? { pyHeld } : {}), ...py, session: session ?? {}, ...(sessionFails ? { sessionFails } : {}),
         config: { chatUrl: "http://host/api/chat/completions", apiKey, model: "m", apiFormat: "openai", debugMode: "off" },
         openTabs: [...(tab8 ? [{ id: 8, windowId: 3, active: true, url: OTHER_URL, title: "Other" }] : []), ...extraTabs],
         onFetch: async (call) => {
@@ -1541,7 +1541,7 @@ async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec 
 /** The worker the restarted browser starts, over `b`'s storage; `mark` keeps `chrome.storage.session` (an eviction instead). */
 const afterRestart = (b, { mark = false, tab7, script = [], listed = true, sessionFails } = {}) => boot({
     indexedDB: b.indexedDB, from: b.old.bg, hash: b.hash, script, keepSnapshots: true, listed, sessionFails,
-    ...(mark ? { session: structuredClone(b.old.bg.sessionStore) } : {}),
+    session: mark ? structuredClone(b.old.bg.sessionStore) : {},
     extraTabs: tab7 ? [{ id: 7, windowId: 3, active: false, url: tab7, title: "Seven" }] : [],
 });
 
@@ -1574,12 +1574,14 @@ test("restart: a saved run, no tab holds its id: interrupted with no tab; the fi
     assert.equal(r.rows().get(r.hash)?.status, "interrupted");
     assert.equal(r.rows().get(r.hash)?.page?.tabId, undefined);
     const since = r.bg.tabMessages.length;
+    await resumeHeld(r);   // the chat page's first message to it: resume with no tab, then send (`resumesOnSend`)
     const res = await send(r, "go on");
     assert.equal(res.ok, true, JSON.stringify(res));
     const notes = notesOf(r.bodies().at(-1));
     assert.equal(notes.length, 1, JSON.stringify(notes));
-    assert.ok(notes[0].startsWith(RESTART_HEAD), notes[0]);
-    assert.ok(!notes[0].includes("is not open"), notes[0]);
+    // Byte for byte: the restart sentence in the closed tab's place, then the clauses a resume with no tab gives (its
+    // read-only exec, its Python names gone with the browser, navigate).
+    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs a read-only script with no \`document\`: the run's own context and its pointers. Its Python namespace was not kept: names defined in earlier cells are gone. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
     assert.deepEqual(r.bg.tabMessages.slice(since).filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" || m?.type === "ADOPT_RUN_NOW"), [], "no tab reached");
     const again = await send(r, "and again", 2);
     assert.equal(again.ok, true, JSON.stringify(again));
@@ -1589,6 +1591,7 @@ test("restart: a saved run, no tab holds its id: interrupted with no tab; the fi
 test("restart: a saved run stopped before its first step completed (a snapshot, no stored history): the send starts the turn again from its task", T, async () => {
     const b = await liveAtRestart({ holdAt: 0 });
     const r = await afterRestart(b);
+    await resumeHeld(r);   // the chat page's first message to it: resume with no tab, then send (`resumesOnSend`)
     const res = await send(r, "go on");
     assert.equal(res.ok, true, `not refused as not-found: ${JSON.stringify(res)}`);
     const sent = r.bodies().at(-1);
@@ -1601,6 +1604,7 @@ test("restart: a call in flight when the browser closed: the resumed model is se
     assert.equal(b.old.bg.localStore[`ml_bgrun_${b.hash}`]?.inFlight?.tool, "click", "the snapshot names the call in flight");
     const r = await afterRestart(b);
     const since = r.bg.tabMessages.length;
+    await resumeHeld(r);   // the chat page's first message to it: resume with no tab, then send (`resumesOnSend`)
     const res = await send(r, "go on");
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.ok(toolResults(r.bodies().at(-1)).includes(CUT_RESULT), toolResults(r.bodies().at(-1)).join("\n"));
@@ -1621,9 +1625,10 @@ test("restart: an unsaved run's snapshot (a page's run, no row) is deleted at th
     const b = await liveAtRestart({ keep: false });
     const r = await afterRestart(b, { listed: false });
     assert.ok(await until(() => !r.bg.localStore[`ml_bgrun_${r.hash}`]), "the snapshot is deleted");
-    let rec;
-    for (let i = 0; i < 200 && !rec; i++) { rec = (r.bg.sessionStore.ml_hk_log ?? []).find((e) => e.subsystem === "run-state" && e.kind === "drop" && e.key === r.hash); await tick(); }
-    assert.ok(rec, JSON.stringify(r.bg.sessionStore.ml_hk_log));
+    // The housekeeping log as its panel reads it (DUMP_HOUSEKEEPING flushes what is buffered).
+    const { data } = await r.bg.send({ type: "DUMP_HOUSEKEEPING", payload: {} }, { url: "chrome-extension://test/sidebar/devtools.html" });
+    const rec = data.find((e) => e.subsystem === "run-state" && e.kind === "drop" && e.key === r.hash);
+    assert.ok(rec, JSON.stringify(data));
     assert.equal(rec.reason, "restarted");
 });
 
