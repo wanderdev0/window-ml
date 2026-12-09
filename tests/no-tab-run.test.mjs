@@ -1525,11 +1525,11 @@ const RESTART_HEAD = `[this session was resumed with no tab: the browser restart
  * holds a page tool. Its snapshot is in local storage, and a saved one's row and history in the store.
  * @returns the old worker, its store, and the run's hash
  */
-async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec } = {}) {
+async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec, detached = false } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const indexedDB = new IDBFactory();
     const never = new Promise(() => { /* the browser closed: this call never answers */ });
-    const old = await run({ first, indexedDB, keep, holdFirst: onExec ? undefined : never, holdAt, onExec });
+    const old = await run({ first, indexedDB, keep, holdFirst: onExec ? undefined : never, holdAt, onExec, detached });
     if (onExec) assert.ok(await until(() => old.pageCalls().length >= 1), "the page tool is out");
     else assert.ok(await until(() => old.bodies().length >= holdAt + 1), "the held model call is out");
     assert.ok(await until(() => !!old.bg.localStore[`ml_bgrun_${old.hash}`]), "the run's snapshot is stored");
@@ -1538,6 +1538,8 @@ async function liveAtRestart({ keep = true, holdAt = 1, first = [click], onExec 
     return { old, indexedDB, hash: old.hash };
 }
 
+/** Whether a stored snapshot is held with no tab (no-tab.ts NO_TAB). */
+const isNoTabSnap = (snap) => snap?.tabId === -1;
 /** The worker the restarted browser starts, over `b`'s storage; `mark` keeps `chrome.storage.session` (an eviction instead). */
 const afterRestart = (b, { mark = false, tab7, script = [], listed = true, sessionFails } = {}) => boot({
     indexedDB: b.indexedDB, from: b.old.bg, hash: b.hash, script, keepSnapshots: true, listed, sessionFails,
@@ -1596,7 +1598,7 @@ test("restart: a saved run stopped before its first step completed (a snapshot, 
     assert.equal(res.ok, true, `not refused as not-found: ${JSON.stringify(res)}`);
     const sent = r.bodies().at(-1);
     assert.ok(sent, "a model call");
-    assert.ok(sent.messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("probe")), `the turn's task is in the request: ${JSON.stringify(sent.messages.filter((m) => m.role !== "system"))}`);
+    assert.equal(sent.messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("probe")).length, 1, `the turn's task is in the request once: ${JSON.stringify(sent.messages.filter((m) => m.role !== "system"))}`);
 });
 
 test("restart: a call in flight when the browser closed: the resumed model is sent the resume's result for it, as after an eviction", T, async () => {
@@ -1621,10 +1623,76 @@ test("restart: brought to a tab instead, the run moves there and is not resumed 
     assert.equal(r.live(), false, "no turn runs");
 });
 
+test("restart: brought to a tab, then detached and resumed: the model is told of the detach, not of the restart", T, async () => {
+    const b = await liveAtRestart();
+    const r = await afterRestart(b);
+    assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+    assert.deepEqual(await r.bg.send({ type: "DETACH_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+    await resumeHeld(r);
+    assert.equal((await send(r, "go on")).ok, true);
+    const body = r.bodies().at(-1);
+    assert.equal(detachedNotes(body).length, 1, "the detach note");
+    assert.equal(notesOf(body).filter((n) => n.includes("the browser restarted")).length, 0, "no restart note");
+});
+
+test("restart twice before it is resumed: the restart note is given once", T, async () => {
+    const b = await liveAtRestart();
+    const first = await afterRestart(b);
+    assert.ok(await until(() => isNoTabSnap(first.bg.localStore[`ml_bgrun_${first.hash}`])), "held with no tab, stored");
+    // The browser restarts again: a new worker over the same storage, storage.session empty.
+    const r = await boot({ indexedDB: b.indexedDB, from: first.bg, hash: b.hash, keepSnapshots: true, session: {} });
+    await resumeHeld(r);
+    assert.equal((await send(r, "go on")).ok, true);
+    assert.equal(notesOf(r.bodies().at(-1)).filter((n) => n.includes("the browser restarted")).length, 1);
+});
+
+test("restart, then an eviction in the same browser session with a tab holding id 7: the run stays held with no tab", T, async () => {
+    const b = await liveAtRestart();
+    const r = await afterRestart(b);
+    assert.ok(await until(() => isNoTabSnap(r.bg.localStore[`ml_bgrun_${r.hash}`])), "the held snapshot is stored with no tab");
+    const again = await boot({ indexedDB: b.indexedDB, from: r.bg, hash: b.hash, keepSnapshots: true, session: structuredClone(r.bg.sessionStore), extraTabs: [{ id: 7, windowId: 3, active: false, url: SITE_URL, title: "Seven" }] });
+    const calls = again.bodies().length;
+    await pageLoadsOn7(again, SITE_URL);
+    assert.equal(again.bodies().length, calls, "no model call");
+    assert.deepEqual(again.bg.tabMessages.filter(([t, m]) => t === 7 && (m?.type === "ADOPT_RUN_NOW" || m?.type === "RUN_TOOL_IN_PAGE")), [], "nothing of the run reached tab 7");
+});
+
+test("restart: a saved run already held with no tab when the browser restarted is resumed with the ordinary no-tab note, not the restart one", T, async () => {
+    // Cut after its first step, so its saved history exists (one cut before has none to resume from).
+    const b = await liveAtRestart({ detached: true });
+    const r = await afterRestart(b);
+    assert.ok(!r.bg.localStore[`ml_bgrun_${r.hash}`]?.restarted, "not marked restarted");
+    await resumeHeld(r);
+    assert.equal((await send(r, "go on")).ok, true);
+    const notes = notesOf(r.bodies().at(-1));
+    assert.ok(notes.every((n) => !n.includes("the browser restarted")), JSON.stringify(notes));
+});
+
+test("an eviction, the mark present, of an unsaved run (no row lists it): its snapshot is kept and it is re-adopted on its tab", T, async () => {
+    const b = await liveAtRestart({ keep: false });
+    const r = await afterRestart(b, { mark: true, tab7: SITE_URL, listed: false });
+    for (let i = 0; i < 200; i++) await tick();
+    assert.ok(r.bg.localStore[`ml_bgrun_${r.hash}`], "the snapshot is kept");
+    await pageLoadsOn7(r, SITE_URL);
+    assert.ok(await until(() => r.bodies().length >= 1), "the re-adopted run calls the model");
+});
+
+test("restart: resumed onto a tab with no stored history (cut before its first step), the chat page is told there is none, and the run stays held with no tab", T, async () => {
+    const b = await liveAtRestart({ holdAt: 0 });
+    const r = await afterRestart(b);
+    const res = await r.command({ type: "session.resume", session: session(r.hash), target: { kind: "tab", tabId: 8 } });
+    assert.deepEqual(res, { ok: false, error: { code: "not-found", message: "this browser kept no history for that session" } });
+    for (let i = 0; i < 200; i++) await tick();
+    assert.equal(r.bodies().length, 0, "no model call");
+    assert.equal(r.bg.localStore[`ml_bgrun_${r.hash}`]?.tabId, -1, "still held with no tab");
+    assert.equal(r.bg.localStore[`ml_bgrun_${r.hash}`]?.restarted, true, "and still held since the restart, for a resume with no tab");
+});
+
 test("restart: an unsaved run's snapshot (a page's run, no row) is deleted at the worker's start, with a housekeeping record", T, async () => {
     const b = await liveAtRestart({ keep: false });
     const r = await afterRestart(b, { listed: false });
     assert.ok(await until(() => !r.bg.localStore[`ml_bgrun_${r.hash}`]), "the snapshot is deleted");
+    assert.ok(!r.bg.context.__mlRunStateForTest().bgRuns.includes(r.hash), "and the worker holds it in memory no longer");
     // The housekeeping log as its panel reads it (DUMP_HOUSEKEEPING flushes what is buffered).
     const { data } = await r.bg.send({ type: "DUMP_HOUSEKEEPING", payload: {} }, { url: "chrome-extension://test/sidebar/devtools.html" });
     const rec = data.find((e) => e.subsystem === "run-state" && e.kind === "drop" && e.key === r.hash);
