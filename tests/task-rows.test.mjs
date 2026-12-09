@@ -37,6 +37,16 @@ test("task rows: a kind outside the four draws as its own text, an Object member
     assert.deepEqual(T.filterTasks(odd, { statuses: new Set(), text: "nothing" }), []);
 });
 
+test("task rows: a row with NO kind, or one that is not text, draws a fixed word, never \"undefined\", \"null\" or an object's text, and the filter still answers", () => {
+    for (const kind of [undefined, null, "", "   ", 5, {}, ["sh"]]) {
+        assert.equal(T.taskToolName(kind), T.TASK_TOOL_UNKNOWN, `kind ${JSON.stringify(kind) ?? "undefined"}`);
+    }
+    assert.equal(T.TASK_TOOL_UNKNOWN, "unknown tool");
+    const odd = [row({ id: "a", kind: undefined, summary: "x" }), row({ id: "b", kind: "sh", summary: "y" })];
+    assert.deepEqual(T.filterTasks(odd, { statuses: new Set(), text: "unknown" }).map((r) => r.id), ["a"]);
+    assert.deepEqual(T.filterTasks(odd, { statuses: new Set(), text: "undefined" }), []);
+});
+
 test("task rows: every stop cost has words, and the Python one names what is lost", () => {
     for (const c of ["kills-process", "may-reset-python", "aborts-request", "stops-waiting"]) assert.ok(T.STOP_COST_WORDS[c], c);
     assert.match(T.STOP_COST_WORDS["may-reset-python"], /Python names are lost/);

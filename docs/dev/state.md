@@ -165,6 +165,14 @@ The questions for persisting per run are in the spec's "Python state persists pe
 - **Approvals:** the real gates (`pendingApprovals`) against the derived `Indexed.gates` and
   `SessionSummary.pendingApprovals`, which diverge after a worker eviction.
 - **Page:** `tabPageUrl` against `p.pageUrl` against `SessionSummary.page`.
+- **Which tab a session is on, two:** the snapshot's `tabId` (`bgRuns`) and the index's owner binding (`Indexed.owner`,
+  with `SessionSummary.page.tabId`). The index moves the owner on a run event from a new tab, and on a move by the
+  person through `onTab`, which `placeOnTab` (move-run.ts) calls at the one place a snapshot gets a real tab: a move
+  between turns emits no event, and before `onTab` the row kept naming the tab it left. A late worker event from that
+  tab does not move it back (`leftOwner`). `tabOf` (session-commands.ts) prefers the binding and reads the snapshot only
+  when the binding names no tab, so the binding is the copy a chat page's send goes by. A covered destination's row
+  names the tab and no URL or title. A stored row an older build wrote after a move still names the tab it left,
+  until the session's next move or turn.
 - **Value claims:** a `ml-values` row's `sessions` (persistent) against `tokensByRun` (memory): after an eviction a row
   stays claimed by a session whose pointers are gone, until release or the idle sweep. An attached file's rows are
   the exception: its pointer is in the run's payload (`run.files`), so a new store puts it back.

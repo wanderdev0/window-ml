@@ -26,7 +26,7 @@ import { cleanTitle, titleMessages } from "../session/session-title";
 import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
 import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
-import { detachRun, moveRun, setOnDetached } from "./move-run";
+import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
@@ -1271,6 +1271,7 @@ export function sessionPageGone(tabId: number, opts: { closed: boolean; noTab?: 
 }
 // A run detached from its tab (move-run.ts `detachRun`): its row stops naming the tab, saved as a closed tab's is.
 setOnDetached((hash) => { const row = sessionServer.leftTab(hash); if (row?.saved) sessionStore?.putSummary(row); });
+setOnPlaced((hash, tabId, page) => { const row = sessionServer.onTab(hash, tabId, page); if (row?.saved) sessionStore?.putSummary(row); });
 
 /** Fold one debug event into the index, and save it when the session is one we keep. Never throws: a malformed event
  *  must not break the relay it rides beside, and a full disk must not stop a run.

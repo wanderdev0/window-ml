@@ -16,7 +16,7 @@ import { relayDebugEvent } from "./sw-debug";
 import { defineState } from "../state-registry";
 import { isNoTab, NO_TAB, NO_TAB_NAV_CLAUSE, noteUrl, offNoTab } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
-import { placementRefusal, shownUrl, storedUrlCheck, storedUrlShown } from "./sw-privacy";
+import { coveredNow, placementRefusal, shownUrl, storedUrlCheck, storedUrlShown } from "./sw-privacy";
 import { tabNow } from "./top-frame";
 
 /** The replay ring's cap, as `bufferReplay` keeps it (sw-runs.ts). */
@@ -46,6 +46,9 @@ let onDetached: ((runId: string) => void) | null = null;   // state: plumbing â€
  * @param f called with the run's id once it has no tab
  */
 export function setOnDetached(f: ((runId: string) => void) | null): void { onDetached = f; }
+let onPlaced: ((runId: string, tabId: number, page: { url?: string; title?: string }) => void) | null = null;   // state: plumbing â€” the session server's row update, bound once at worker start
+/** Bind what a move onto a tab tells the session index (sw-sessions.ts): the row names the tab and its page. */
+export function setOnPlaced(f: ((runId: string, tabId: number, page: { url?: string; title?: string }) => void) | null): void { onPlaced = f; }
 
 /** What the person is told when the run they detached from its tab has a turn running. */
 export const DETACH_QUEUED = "The session is running: it leaves this tab when its current step ends.";
@@ -141,14 +144,18 @@ export function takeMovedNote(runId: string): string | undefined {
  * between turns, a live move, a navigate from no tab; tests/no-tab-run.test.mjs pins that no other line assigns one). On a
  * tab it is no longer a run held since a browser restart (sw-runs.ts hydrate), so a later detach and resume is told of the
  * detach, not of the restart.
+ * @param runId the run
  * @param snap the run's snapshot in `bgRuns`
  * @param tabId the tab it is on now
  * @param page the page that tab is on
  */
-function placeOnTab(snap: NonNullable<ReturnType<typeof bgRuns.get>>, tabId: number, page: { origin: string; url: string; title?: string }): void {
+function placeOnTab(runId: string, snap: NonNullable<ReturnType<typeof bgRuns.get>>, tabId: number, page: { origin: string; url: string; title?: string }): void {
     snap.tabId = tabId;
     snap.restarted = false;
     snap.p = { ...offNoTab(snap.p), pageOrigin: page.origin, pageUrl: page.url, pageTitle: page.title };
+    // The session row follows (the index's `onTab`), so the chat page's next send reaches this tab. A tab privacy mode
+    // covers now, or a switch not read, gives the row no URL and no title (`coveredNow` fails closed).
+    onPlaced?.(runId, tabId, coveredNow(tabId) ? {} : { url: page.url, title: page.title });
 }
 /**
  * Re-home a settled run onto another tab, between its turns: its stored snapshot's tab, its replay ring, its arrival
@@ -182,7 +189,7 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
     const left = { url: isNoTab(from) ? storedUrlShown(snap.p.pageUrl ?? "") : shownUrl(from, snap.p.pageUrl ?? "") };
     const origin = new URL(url).origin;
-    placeOnTab(snap, toTabId, { origin, url, title: tab.title || undefined });
+    placeOnTab(runId, snap, toTabId, { origin, url, title: tab.title || undefined });
     // The person choosing the tab is the consent the cross-domain gate asks for (agent-tools.md, "Variant B"). A tab the
     // run's navigate opened is no one's choice: its card granted the page it named, and the page it landed on gets nothing.
     if (!opts.nav) grantRunOrigin(runId, origin);
@@ -401,7 +408,7 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     turn.onPage({ origin, url, title: tab.title || undefined }, !!nav);
     const snap = bgRuns.get(runId);
     if (snap) {
-        placeOnTab(snap, to, { origin, url, title: tab.title || undefined });
+        placeOnTab(runId, snap, to, { origin, url, title: tab.title || undefined });
     }
     // Brought back to a tab it left, that tab is its own again. A first turn has no `bgRuns` entry yet: its turn's end
     // takes them from `firstTurnLeftTabs` (`keptOnRebuild`).
