@@ -55,6 +55,8 @@ const KEY = P.PRIVACY_KEY, MARK = P.PRIVACY_SESSION_KEY;
 /** Wait for the worker's queued writes (privacyState waits for them), then let storage.onChanged's listeners run. */
 /** A few turns of the event loop, for a test that holds the storage read open (flush would wait on it forever). */
 const turns = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
+/** `p`, or a FAILED row after `ms`: a row that holds a storage read must not hold the queue with it. */
+const bounded = (p, what, ms = 2000) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${what} did not settle in ${ms} ms`)), ms); })]).finally(() => clearTimeout(t)); };
 const flush = async () => { await P.privacyState(); for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); await P.privacyState(); };
 const fire = (name, ...a) => { for (const f of listeners[name]) f(...a); };
 /** The person turns the switch to `v`: stored, and told to the worker as the browser does. */
@@ -561,6 +563,135 @@ test("urlCovered: hashes held and no usable salt (absent, too short, not a strin
     assert.equal(await P.urlCovered("https://other.example/"), true, "salt read rejects");
     assert.equal(JSON.stringify(L), before, "storage unchanged");
     assert.equal(writes.length, wrote, "no write");
+});
+
+// --- a run with no live tab: its stored page URL, judged by its hash (storedUrlShown, storedUrlCheck) ---
+
+const OTHER = "https://other.example/doc";
+
+test("storedUrlShown, privacy off: the URL at once, nothing hashed or stored", async () => {
+    await P.privacyState();
+    const before = JSON.stringify(L), wrote = writes.length;
+    assert.equal(P.storedUrlShown(BANK), BANK);
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), BANK);
+    assert.equal(JSON.stringify(L), before, "no salt made");
+    assert.equal(writes.length, wrote);
+});
+
+test("storedUrlShown on a cold worker with the switch on: none before the fill, then the answer by hash", async () => {
+    await P.privacyState();
+    await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
+    P.__resetPrivacyCopy();
+    assert.equal(P.storedUrlShown(BANK), "", "not yet known: none");
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), BANK, "filled: not covered");
+    assert.equal(P.storedUrlShown(OTHER), "", "another URL is not yet known");
+    await P.storedUrlCheck(OTHER);
+    assert.equal(P.storedUrlShown(OTHER), "", "filled: covered by tab 9's hash");
+});
+
+test("storedUrlShown: a URL covered between the fill and the read answers none", async () => {
+    await P.privacyState();
+    await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), BANK, "control");
+    await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) }, pending: [await P.urlHash(BANK)] }));
+    assert.equal(P.storedUrlShown(BANK), "", "the change cleared the answer");
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), "", "and the new one is covered");
+});
+
+test("storedUrlShown: a covered tab navigating to the URL clears the answer at the event, before its hash is written", async () => {
+    await P.privacyState();
+    await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), BANK, "control");
+    // The hash write's read is held, released whatever the assertion does: a held read left behind would hold the
+    // worker's write queue, and every later test's privacyState with it.
+    let release;
+    getGate = new Promise((r) => { release = r; });
+    try {
+        fire("updated", 9, { url: BANK });
+        assert.equal(P.storedUrlShown(BANK), "", "cleared at the navigation");
+    } finally { getGate = null; release(); }
+});
+
+test("storedUrlCheck: a fill begun before a change of the switch keeps no answer", async () => {
+    await P.privacyState();
+    await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
+    let release;
+    getGate = new Promise((r) => { release = r; });
+    const fill = P.storedUrlCheck(BANK);   // waits on the salt's read
+    try {
+        await turns();
+        getGate = null;
+        const old = L[KEY];
+        L[KEY] = on([9], { urls: { 9: await P.urlHash(OTHER) }, pending: [await P.urlHash(BANK)] });
+        fire("changed", { [KEY]: { oldValue: old, newValue: L[KEY] } }, "local");
+    } finally { getGate = null; release(); }
+    await bounded(fill, "the fill");
+    assert.equal(P.storedUrlShown(BANK), "", "the stale fill wrote nothing; not yet known");
+});
+
+test("storedUrlCheck: a fill that read the switch before the URL was covered, and hashes after, keeps no answer", async () => {
+    await P.privacyState();
+    // Hashed before the gate: a hash made inside it would wait on the held salt read, and the gate is released after.
+    const hOther = await P.urlHash(OTHER), hBank = await P.urlHash(BANK);
+    await setSwitch(on([9], { urls: { 9: hOther } }));
+    P.__resetPrivacyCopy();   // no salt held: the fill's hash waits on the salt's read
+    await P.privacyState();
+    let release;
+    getGate = new Promise((r) => { release = r; });
+    const fill = P.storedUrlCheck(BANK);
+    try {
+        await turns();
+        const old = L[KEY];
+        L[KEY] = on([9], { urls: { 9: hOther }, pending: [hBank] });
+        fire("changed", { [KEY]: { oldValue: old, newValue: L[KEY] } }, "local");
+    } finally { getGate = null; release(); }
+    await bounded(fill, "the fill");
+    assert.equal(P.storedUrlShown(BANK), "", "judged against the old switch, BANK read as uncovered: that answer is not kept");
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), "", "filled again: covered");
+});
+
+test("storedUrlCheck: while a covered tab has no hash yet, no answer is kept, since that tab may be on the URL", async () => {
+    await P.privacyState();
+    await setSwitch(on([9], { urls: {} }));
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), "", "not known while tab 9's page is unhashed");
+    await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), BANK, "control: once tab 9 is hashed, an uncovered URL is shown");
+});
+
+test("storedUrlShown with the switch on every tab: no URL, before the fill and after", async () => {
+    await P.privacyState();
+    await setSwitch({ all: true, tabs: [], urls: {}, pending: [] });
+    assert.equal(P.storedUrlShown(BANK), "");
+    await bounded(P.storedUrlCheck(BANK), "the fill");
+    assert.equal(P.storedUrlShown(BANK), "");
+});
+
+test("storedUrlShown with the switch unreadable (a failed read: closed, every tab): no URL, before the fill and after", async () => {
+    getFails = true;
+    P.__resetPrivacyCopy();
+    try {
+        await bounded(P.privacyState(), "the failed read");
+        assert.equal(P.storedUrlShown(BANK), "");
+        await bounded(P.storedUrlCheck(BANK), "the fill");
+        assert.equal(P.storedUrlShown(BANK), "");
+    } finally { getFails = false; }
+});
+
+test("storedUrlShown's answers are bounded: past 64 URLs the oldest is forgotten and reads as none until filled again", async () => {
+    await P.privacyState();
+    await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
+    const urls = Array.from({ length: 65 }, (_, i) => `https://site${i}.example/`);
+    for (const u of urls) await P.storedUrlCheck(u);
+    assert.equal(P.storedUrlShown(urls[0]), "", "the oldest was dropped");
+    assert.equal(P.storedUrlShown(urls[64]), urls[64], "the newest is kept");
 });
 
 // --- gate 1: delegateSend ---
