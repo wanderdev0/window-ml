@@ -48,7 +48,7 @@ import { adoptOnTab } from "./adopt-run";
 import { holdStands } from "./nav-arrival";
 import { toPageUi } from "./sw-side-panel";
 import { resetTaskChain, setTaskTurnHost, taskTurnHasWork } from "./sw-tasks";
-import { isNoTab, NO_TAB_NAV_CLAUSE } from "./no-tab";
+import { isNoTab, NO_TAB_NAV_CLAUSE, noTabExecClause } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { shownUrl } from "./sw-privacy";
 import { placementRefusal } from "./sw-privacy";
@@ -155,7 +155,9 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     let adopted: Awaited<ReturnType<typeof adoptOnTab>>;
     try {
         // No tab: no page to adopt, and the model is told it has none (`NO_TAB_CONTEXT`).
-        adopted = isNoTab(tabId) ? { pageInfo: NO_TAB_CONTEXT + (names.includes("navigate") ? NO_TAB_NAV_CLAUSE : "") } : await adoptOnTab(tabId, runId, rebuild);
+        // Its `exec` is the worker's read-only survey, said only when that answers it (`autoApproveReadonly` on).
+        const execClause = names.includes("exec") && asm.autoRO ? noTabExecClause({ sh: shellOn, python: names.includes("python_exec") }) : "";
+        adopted = isNoTab(tabId) ? { pageInfo: NO_TAB_CONTEXT + execClause + (names.includes("navigate") ? NO_TAB_NAV_CLAUSE : "") } : await adoptOnTab(tabId, runId, rebuild);
         if (adopted.error) throw new Error(`The run could not start on this page: ${adopted.error}.`);
         cfg = await getConfig();
         if (starting.signal.aborted) throw new Error("Cancelled before the run started.");

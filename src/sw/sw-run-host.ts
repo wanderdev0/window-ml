@@ -85,7 +85,7 @@ import { focusLineFor } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
 import { NAV_COMMIT_MS } from "./nav-barrier";
 import { GATED_BUILTINS } from "../tools/tool-registry";
-import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab } from "./no-tab";
+import { isNoTab, needsPage, noPageText, NO_TAB, offNoTab, noTabExecAnswer, noTabExecOff, noTabExecOnly as noTabExecOnlyWrap, type NoTabExecOffer, type NoTabSurvey } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
 import { navigateFromNoTab, NO_TAB_RELATIVE, noTabNavRender, noTabNavTarget } from "./no-tab-nav";
 import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerVerify, VERIFY_REFUSED, VERIFY_WITHHELD, type VerifyOutcome, type WorkerVerify } from "./worker-verify";
@@ -1357,6 +1357,19 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             recordRunLog(runId, { subsystem: "routing", kind: "python-inside", reason: "in-dialect", detail: { tool: "python_exec" } });
             return { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}) };
         };
+        // What a run with no tab is offered that its exec texts may name (no-tab.ts `NoTabExecOffer`): `ml.sh` only when the
+        // run was offered it at its start (the prompt's own condition), and `python_exec` only when its tools hold it.
+        const noTabExecOffer = (): NoTabExecOffer => ({ sh: !!p.shell, python: p.tools.some((t) => t.name === "python_exec") });
+        // With NO tab an exec is the worker's read-only survey or nothing (TABLESS_RUN.md, "Tier 1"): every way the try would
+        // go on to the gate, a card no tab shows, or a page (`null`, or a throw, which the loop sends to the gate) is
+        // answered here instead. Any other call, and an exec of a run on a tab, is the try as it was.
+        type ReadonlyTry = NonNullable<Parameters<typeof runBackgroundAgent>[1]["tryReadonly"]>;
+        // The answer for one of those outcomes (no-tab.ts `noTabExecAnswer`, a pure function), drawn with the script as its In.
+        const noTabAnswer = (t: NoTabSurvey<ToolRunResult>, args: Record<string, unknown>): ToolRunResult =>
+            t.kind === "answered" ? t.result : { ...noTabExecAnswer(t, noTabExecOffer()), ...(typeof args.js === "string" ? { renderIn: execCodeIn(args.js) } : {}) };
+        // The wrapper itself is no-tab.ts `noTabExecOnly`: never `null`, never a throw, for an exec while the run has no tab.
+        const noTabExecOnly = (inner: ReadonlyTry): ReadonlyTry => noTabExecOnlyWrap(() => isNoTab(tabId), inner, noTabAnswer,
+            (e) => recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "no-tab-exec-threw", key: thrownKey(e), detail: { tool: "exec" } }));
         hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }).then(() => { openTaskTable(); return runBackgroundAgent(
             { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
@@ -1896,10 +1909,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 readText: (key) => readStoredText(key, runId),
                 // Pages of an attached PDF this run holds, drawn for `look` at a document. Only a value this run holds.
                 renderPages: async (key, pages) => drawStoredPages(await readStoredBytes(key, runId), pages),
-                tryReadonly: p.autoApproveReadonly || p.autoApprovePython ? async (name, args, live, call) => {
-                    // A run held on its page (nav-arrival.ts) surveys nothing there, and runs no cell: the call goes on to its hold.
+                tryReadonly: p.autoApproveReadonly || p.autoApprovePython ? noTabExecOnly(async (name, args, live, call) => {
+                // A run held on its page (nav-arrival.ts) surveys nothing there, and runs no cell: the call goes on to its hold.
                     await arrivalSettled(tabId);
-                    if (arrivalHold(runId)) return null;
+                    if (arrivalHold(runId)) return isNoTab(tabId) && name === "exec" ? noTabAnswer({ kind: "held" }, args) : null;
                     if (name === "python_exec") return tryPythonInside(args, call?.seq);
                     if (name !== "exec" || !p.autoApproveReadonly) return null;
                     // Every decision below reads `byWorker()`: a navigation's hand-over must be decided first, as delegateTool does.
@@ -1910,7 +1923,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     const world = (args as { world?: unknown }).world ?? undefined;   // null is omitted
                     // A page-built run's exec runs in the page's world or not at all: a world it cannot have is refused in the
                     // precheck below, never surveyed by the page.
-                    const routed = (): null => { noteCell(call?.seq, { why: { kind: "routing" } }); return null; };
+                    const routed = (): ToolRunResult | null => { noteCell(call?.seq, { why: { kind: "routing" } }); return isNoTab(tabId) ? noTabAnswer({ kind: "world-refused" }, args) : null; };
                     if (!byWorker() && pageWorldRefusal(world)) return routed();
                     const worldAsked = byWorker() && world !== undefined;
                     if (worldAsked && (typeof args.js !== "string" || (await execRoute(args.js, world)).where === "refused")) return routed();
@@ -1938,7 +1951,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     let current: import("../agent/current-context").CurrentSnapshot | undefined;
                     try { current = snap && wantsLog ? await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log })), tabId, !!p.autoApproveReadonly, !byWorker())), runId), runId) : undefined; } catch (e) {
                         recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "current-failed", reason: e instanceof Error ? e.message || e.name : String(e), detail: { tool: name } });
-                        return null;
+                        return isNoTab(tabId) ? noTabAnswer({ kind: "declined" }, args) : null;
                     }
                     // ml.sh, for a script that names it: bound to THIS run and the step it runs in, never to anything the script says (the
                     // isolated route's binding, above). A script that has STARTED a program is never run again on any leg: see `stoppedAfterCalls`.
@@ -1965,8 +1978,16 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     if (w.kind !== "needs-page") {
                         recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: w.kind === "answered" ? "no-page-reads" : "out-of-dialect", detail: { tool: name } });
                         noteCell(call?.seq, w.cell);
-                        return w.kind === "answered" ? { result: w.result, renderIn: w.renderIn, renderOut: w.renderOut } : null;
+                        if (w.kind === "answered") return { result: w.result, renderIn: w.renderIn, renderOut: w.renderOut };
+                        // With no tab there is no gate to go to: the model is told why the script is not read-only (`noTabExecOnly`).
+                        if (isNoTab(tabId)) {
+                            const refusal = w.refusal ? (await forModel(w.refusal)).text : "";
+                            return noTabAnswer({ kind: "out-of-dialect", reason: refusal }, args);
+                        }
+                        return null;
                     }
+                    // Nor a page leg with no tab.
+                    if (isNoTab(tabId)) return noTabAnswer({ kind: "needs-page" }, args);
                     if (!scriptLegOk || !pageLegOk) {
                         recordRunLog(runId, { subsystem: "routing", kind: "readonly-worker", reason: scriptLegOk ? "world-isolated" : "script-isolated", detail: { tool: name } });
                         noteCell(call?.seq, { realm: "worker", why: { kind: "routing" } });
@@ -1996,7 +2017,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         abortCtl.signal.removeEventListener("abort", tellStop);
                         if (live) delegateStreams.delete(runId);
                     }
-                } : undefined,
+                }) : undefined,
                 // A tool call that threw (a page's malformed answer, odd arguments) became an error result in the loop; the
                 // execution log is where the person sees what threw. The message is free text, so it goes in `key`, which the
                 // model's view of the log never carries.
@@ -2075,6 +2096,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 },
                 // A page tool of a run with no tab: answered before the gate, which would ask on a card no tab shows.
                 unrunnable: (name, args) => (!isNoTab(tabId) ? null
+                    // `exec` with no tab is the worker's read-only survey and nothing else (`noTabExecOnly`): with
+                    // `autoApproveReadonly` off there is none, so it cannot run. `needsPage` keeps it a page tool for every other check.
+                    : name === "exec" && !p.tools.some((t) => t.name === name && !!t.remote) ? (p.autoApproveReadonly ? null : noTabExecOff(noTabExecOffer()))
                     : needsPage(name, args, p.tools.some((t) => t.name === name && !!t.remote)) ? noPageText(name, p.tools.some((t) => t.name === "navigate"))
                     // A navigate from no tab to a URL it cannot go to (a relative one) is refused before any card (no-tab-nav.ts).
                     : name === "navigate" && !noTabNavTarget(String(args.url ?? "")) ? NO_TAB_RELATIVE : null),

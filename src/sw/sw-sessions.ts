@@ -538,7 +538,9 @@ export function configureSessionCommands(run: RunDeps): void {
             // A stored loss the run was not told is named in the note, and then it is told (`nsToldAt`): its next cell does not say it again.
             const nsLoss = py && "reset" in py && py.reset.at !== p.nsToldAt ? { at: py.reset.at, reason: py.reset.reason } : undefined;
             const snap = bgRuns.get(hash);
-            const note = resumedNoTabNote({ fromUrl: fromUrl ?? p.pageUrl, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate") });
+            // `exec` is answered by the worker's read-only survey only with `autoApproveReadonly` on (sw-run-host.ts `unrunnable`).
+            const exec = offers("exec") && p.autoApproveReadonly ? { sh: !!p.shell, python: offers("python_exec") } : undefined;
+            const note = resumedNoTabNote({ fromUrl: fromUrl ?? p.pageUrl, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}) });
             // Given once: a run told this already, with no tab since (`noTabTold`, cleared by every way onto a tab), is
             // not told it again after each eviction. A note that reads differently (another page, its names gone since) is.
             if (snap && p.noTabTold !== note) { snap.moved = note; snap.p = { ...snap.p, noTabTold: note, ...(nsLoss ? { nsToldAt: nsLoss.at } : {}) }; }
