@@ -822,7 +822,11 @@ test("the type-list reader follows tsc on valid type syntax and JSDoc's forms wi
         "<T extends U = V>() => X", "<const T>() => X", "<in T>() => X", "<out T>() => X", "<in out T>() => X",
         "<T, U extends T[]>(a: T) => U", "{ m<T extends U>(): X }", "{ <T = U>(): X }", "{ new <T extends U>(): X }",
         "new <T extends U>() => X", "(a, ) => X", "{ m(a,): X }", "[A, B,]", "<T>() => X", "<T, U>(a: T) => U", "this []",
-        "{ new <T>(a: T): X }", "{ new: X }", "{ new?(): X }", "A extends B ? .5 : C", "!keyof T", "?keyof T", "!readonly T[]",
+        "{ new <T>(a: T): X }", "{ new: X }", "{ new?(): X }", "A extends B ? .5 : C",
+        // a conditional's true branch opening with each character startsType names, so none of them is unpinned
+        "A extends B ? $C : D", "A extends B ? { a: C } : D", "A extends B ? (C) : D", "A extends B ? <T>() => C : D",
+        "A extends B ? & C : D", "A extends B ? \"c\" : D", "A extends B ? 'c' : D", "A extends B ? `c` : D", "A extends B ? -1 : D",
+        "A extends B ? !C : D", "!keyof T", "?keyof T", "!readonly T[]",
         "!unique symbol", "?infer U",
     ];
     const comparisons = [
