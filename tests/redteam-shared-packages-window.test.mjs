@@ -9,10 +9,18 @@
 // window's API nor its internals — only a cell and the install message — so it survives a repair that changes how
 // the window is opened.
 //
-// The first four rows FAIL at this head: the window is opened around a call INTO Python (`shutil.unpack_archive`),
-// so a cell that patched that call, or hung a gc callback, runs its own code with the tree writable; a module it
-// wrote under the tree is then answered by the bridge gate as library code; and the re-mark in `finally` is not a
-// revocation for an fd opened while the window was open. The fifth row PASSES: what an install adds is marked.
+// The first four rows failed at d23f0536, where the window was opened around a call INTO Python
+// (`shutil.unpack_archive`): a cell that patched that call, or hung a gc callback, ran its own code with the tree
+// writable; a module it wrote under the tree was answered by the bridge gate as library code; and the re-mark in
+// `finally` was not a revocation for an fd opened while the window was open. They pass from 80f09c48 and e3c3972af:
+// the wheel is inflated in JS before the window opens and `put` runs only Emscripten FS calls.
+//
+// The rows after "what an install adds is marked" are the shapes probed against that repair: a crafted wheel is
+// refused with its entry named before any byte is written, and a wheel that hits a file already in the tree leaves
+// nothing a cell can write. Two rows are `{ todo }` until python-packages repairs that last shape: its message
+// ("[object Object]" today) and a pre-check that refuses it before the first write, so no partial tree is left at
+// all. The repair's pre-check makes the partial tree it replaces unassertable; what is pinned here is only that a
+// failed install leaves nothing writable.
 //
 // Real Pyodide in Node (`dist/pyodide/`, self-SKIPS without it). Its own file because the worker locks its realm
 // down once. The tree's other shapes (rename/rmdir `/shared`, the link, the bytecode cache, the refused bridge
@@ -22,9 +30,10 @@ import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
+import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { armFileGuard } from "./helpers-fileguard.mjs";
-import { wheel } from "./fixtures/wheel-zip.mjs";
+import { wheel, zip } from "./fixtures/wheel-zip.mjs";
 
 // The same gap python-worker-bridges names: the first cell boots real Pyodide inside a message handler, where no
 // test timeout can fire. Armed at module load so the boot is covered (helpers-fileguard.mjs).
@@ -233,4 +242,86 @@ except OSError as e:
     how = errno.errorcode[e.errno]
 _r = [seen > 1000, bad[:5], how]`);
     assert.deepEqual(after.value, [true, [], "EROFS"]);
+});
+
+// --- a crafted wheel writes nothing, and what it hits in the tree is marked ------------------------------------
+
+/** A wheel of raw zip entries (`zip`, not `wheel()`: these shapes carry no dist-info and no RECORD, which the
+ *  in-memory unpack does not require — the checks it does run are the point). Distinct digests across rows. */
+const rawInstall = (label, bytes) => [{ filename: `wmlrt-${label}-1.0-py3-none-any.whl`, sha256: [...label].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("").padEnd(64, "0"), bytes }];
+
+test("a crafted wheel is refused before any byte is written, with its entry named", { skip, timeout: 180000 }, async () => {
+    // 2,000 incompressible bytes: the deflated body is about the archive's size, so the 8x bound passes and the
+    // entry is refused by inflateEntry itself, not by the total.
+    const deflated = zip([{ name: "wmlrt-def.py", data: randomBytes(2000), method: 8 }]);
+    const nameLen = deflated[26] | (deflated[27] << 8);
+    const csize = deflated[18] | (deflated[19] << 8) | (deflated[20] << 16) | (deflated[21] << 24);
+    for (let i = 0; i < csize; i++) deflated[30 + nameLen + i] = 0xff;   // same length, not a deflate stream
+    const shapes = [
+        ["dotdot", zip([{ name: "wmlpkg/../_wml_esc.py", data: "x=1" }]), /empty, "\." or "\.\." segment/],
+        ["absolute", zip([{ name: "/tmp/_wml_esc.py", data: "x=1" }]), /is an absolute path/],
+        ["clash", zip([{ name: "wmlclash", data: "x=1" }, { name: "wmlclash/x.py", data: "y=1" }]), /which is a file/],
+        ["duplicate", zip([{ name: "wmldup.py", data: "x=1" }, { name: "WMLDUP.PY", data: "y=1" }]), /is listed twice/],
+        ["lying-size", zip([{ name: "wmlrt-lie.py", data: new Uint8Array(1 << 20), method: 8, usize: 16 }]), /inflates past its declared 16 bytes/],
+        ["bomb", zip([{ name: "wmlrt-bomb.py", data: new Uint8Array(1 << 20), method: 8 }]), /over 8 times its/],
+        ["deflate", deflated, /is not valid deflate data/],
+    ];
+    for (const [label, bytes, why] of shapes) {
+        const r = await cell("pass", { wheels: rawInstall(label, bytes) });
+        assert.equal(r.ok, false, `${label} was run: ${text(r)}`);
+        assert.equal(r.installFailed, true, `${label}: ${text(r)}`);
+        assert.match(String(r.error), why, `${label}: ${text(r)}`);
+    }
+    const after = await answer(`
+import os, errno
+try:
+    open(${Q(`${SHARED}/_wml_rt_probe`)}, "w")
+    how = "wrote"
+except OSError as e:
+    how = errno.errorcode[e.errno]
+left = [p for p in ("/tmp/_wml_esc.py", "/shared/_wml_esc.py", ${Q(`${SHARED}/_wml_esc.py`)},
+                    ${Q(`${SHARED}/wmlclash`)}, ${Q(`${SHARED}/WMLDUP.PY`)}, ${Q(`${SHARED}/wmlrt-lie.py`)},
+                    ${Q(`${SHARED}/wmlrt-bomb.py`)}, ${Q(`${SHARED}/wmlrt-def.py`)}) if os.path.exists(p)]
+_r = [how, left]`);
+    assert.deepEqual(after.value, ["EROFS", []], JSON.stringify(after.value));
+    // The refusals changed nothing: a good install still lands and imports.
+    const ok = await cell("pass", { wheels: install(6, [["wmlwin6.py", "V = 1\n"]]) });
+    assert.equal(ok.ok, true, text(ok));
+    assert.equal((await cell("import wmlwin6\nwmlwin6.V")).ok, true);
+});
+
+test("a wheel that hits a file already in the tree leaves nothing a cell can write, and no window open", { skip, timeout: 180000 }, async () => {
+    // The repair's pre-check will refuse this before the first write; today the files before the clash land and are
+    // marked. Both states satisfy the claim, so the row asserts neither: whatever exists is read-only to a cell, and
+    // the write itself is refused.
+    const r = await cell("pass", { wheels: rawInstall("underfile", zip([{ name: "wmlrt_part.py", data: "A=1" }, { name: "six.py/_wmlrt_sub.py", data: "B=1" }])) });
+    assert.equal(r.installFailed, true, text(r));
+    const after = await answer(`
+import os, errno
+p = ${Q(`${SHARED}/wmlrt_part.py`)}
+mode = oct(os.lstat(p).st_mode & 0o777) if os.path.exists(p) else "missing"
+writable = mode != "missing" and bool(os.lstat(p).st_mode & 0o222)
+try:
+    open(p, "w")
+    how = "wrote"
+except OSError as e:
+    how = errno.errorcode[e.errno]
+_r = [mode, writable, how, os.path.exists(${Q(`${SHARED}/six.py/_wmlrt_sub.py`)})]`);
+    assert.ok(after.value[0] === "missing" || after.value[0] === "0o444", JSON.stringify(after.value));
+    assert.deepEqual([after.value[1], after.value[2], after.value[3]], [false, "EROFS", false], JSON.stringify(after.value));
+});
+
+test("a refused install writes nothing at all: a clash against the tree is found before the first write", { skip, timeout: 180000, todo: "packages: the repair adds a pre-check (FS.lookupNode over every entry, refusing the wheel whole on ENOTDIR/EISDIR); today put writes the entries before the clash and marks them after, python-worker.ts installWheels' documented partial-tree shape" }, async () => {
+    const r = await cell("pass", { wheels: rawInstall("underfile3", zip([{ name: "wmlrt_part3.py", data: "A=1" }, { name: "six.py/_wmlrt_sub3.py", data: "B=1" }])) });
+    assert.equal(r.installFailed, true, text(r));
+    const after = await answer(`import os\n_r = os.path.exists(${Q(`${SHARED}/wmlrt_part3.py`)})`);
+    assert.equal(after.value, false, "a refused install left part of the wheel in the tree");
+});
+
+test("that failure names the entry and the errno, not \"[object Object]\"", { skip, timeout: 180000, todo: "packages: installWheels formats an Emscripten FS.ErrnoError with String(e?.message ?? e), and the error has no message and no toString, so the person and the model get neither the entry nor ENOTDIR (python-worker.ts:521); python-packages carries the repair (entry quoted by pkg-archive's q(), cut at 200 chars, plus the errno)" }, async () => {
+    const r = await cell("pass", { wheels: rawInstall("underfile2", zip([{ name: "wmlrt_part2.py", data: "A=1" }, { name: "six.py/_wmlrt_sub2.py", data: "B=1" }])) });
+    assert.equal(r.installFailed, true, text(r));
+    const err = String(r.error);
+    assert.match(err, /six\.py|wmlrt_part2/, err);
+    assert.match(err, /ENOTDIR/, err);
 });
