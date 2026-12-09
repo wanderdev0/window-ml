@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 import { checkPageTable, PAGE_TABLE_CAPS, PAGE_READ_REFUSED, PAGE_READ_SLOW, PAGE_READ_NO_TAB } from "../src/sw/worker-page-read.ts";
+import { PY_IMAGE_NO_TAB } from "../src/sw/worker-media.ts";
 import { wireCall } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
@@ -163,6 +164,17 @@ test("a python_exec cell's ml.table in a run with NO tab is refused with the no-
     assert.equal(w.pyRuns.length, 1, `the cell ran: ${w.result}`);
     assert.equal(w.answers[0]?.error?.message, `ml.table: ${PAGE_READ_NO_TAB}`, JSON.stringify(w.answers));
     assert.deepEqual(w.reads(), [], "no page was asked");
+});
+
+test("a python_exec with an image in a run with NO tab is refused with the no-tab sentence, and neither the sandbox nor a page is asked", T, async () => {
+    // The image is shot before the cell runs (worker-tools.ts `workerPython`), so the cell never starts.
+    let spin;
+    const before = (bg) => { spin = setInterval(() => { for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true); }, 5); };
+    const w = await run({ name: "python_exec", args: { code: "print(1)", image: "#t" } }, { tabId: -1, waitMs: 8000, before, startOpts: { approvalRouting: "both" } }).finally(() => clearInterval(spin));
+    assert.ok(w.result.includes(PY_IMAGE_NO_TAB), w.result);
+    assert.doesNotMatch(w.result, /Run it again/, w.result);
+    assert.equal(w.pyRuns.length, 0, "the cell did not run");
+    assert.deepEqual(w.bg.tabMessages.filter(([t]) => t === -1), [], "nothing was sent to the sentinel");
 });
 
 // --- fetch_url's session render of the page the run is on runs in the worker ---

@@ -68,7 +68,7 @@ test("a run with no tab: a worker tool answers, and no call fails inside the ext
 
 // --- the state inspector's read of a run with no tab ---
 
-test("a run with no tab: the state inspector's site.levels reads no site, with no error from the sentinel's tabs.get or getFrame", T, async () => {
+test("a run with no tab: the state inspector's site.levels reads no site and run.env no page, with no error from the sentinel's tabs.get or getFrame", T, async () => {
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
         openTabs: [{ id: 8, windowId: 3, active: true, url: "https://other.example/doc", title: "Other" }],
@@ -87,4 +87,8 @@ test("a run with no tab: the state inspector's site.levels reads no site, with n
     assert.equal(entry?.error, undefined, `no error: ${entry?.error}`);
     assert.equal(entry, undefined, "no site");
     assert.equal(dump.data.pageError, undefined, `no page is asked, so none is said closed: ${dump.data.pageError}`);
+    // run.env (ml.current.env) reads the run's tab as -1 too (sw-current-env.ts `currentEnv`): no page, and no error.
+    const env = dump.data.entries.find((e) => e.id === "run.env");
+    assert.equal(env?.error, undefined, `no error: ${env?.error}`);
+    assert.equal(env?.value?.page?.url, "", `no page: ${JSON.stringify(env?.value)}`);
 });
