@@ -202,7 +202,7 @@ export class HubRuntime {
         const publisher = new SessionPublisher(hubPublish(client, Kind.KIND_SESSION_EVENTS), channels, client.principal, now,
             // Never silent: a remote reader misses this event, so the session's own log says so.
             (hash, reason) => this.opts.runLog?.(hash, { subsystem: "hub", kind: "frame-dropped", level: "warn", reason }));
-        const index = new IndexPublisher(principal, (batch) => publisher.publishIndex(batch), undefined, client.limits.maxPayloadBytes);
+        const index = new IndexPublisher(principal, (batch) => publisher.publishIndex(batch));
         // What a streamed run costs over a hub, bounded here rather than at the loop that emits it: a reader in this
         // browser pays a function call per preview and a remote one pays a sealed frame, a ring slot and a queue
         // entry on every subscriber (session-relay.ts `LivePreview`).
