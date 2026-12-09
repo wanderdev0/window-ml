@@ -159,9 +159,19 @@ export function outlineOf(tree: ViewNode, counts?: Map<ViewNode, number>): strin
  */
 export function formatErrors(errors: ViewError[]): string {
     const head = `not compiled, ${errors.length} error${errors.length === 1 ? "" : "s"}`;
-    const shown = errors.slice(0, VIEW_MAX_ERRORS).map(e => `L${e.line}:${e.col} ${e.text}`);
+    const shown = errors.slice(0, VIEW_MAX_ERRORS).map(errorLine);
     const more = errors.length > VIEW_MAX_ERRORS ? [`+${errors.length - VIEW_MAX_ERRORS} more`] : [];
     return [head, ...shown, ...more].join("\n");
+}
+
+/**
+ * One error's line in an answer: its place in the template and its text; an error about the handle (line 0) has no place.
+ *
+ * @param {{ line: number; col: number; text: string }} e The error.
+ * @returns {string} `L3:12 <text>`, or the text alone.
+ */
+export function errorLine(e: { line: number; col: number; text: string }): string {
+    return e.line ? `L${e.line}:${e.col} ${e.text}` : e.text;
 }
 
 /**
