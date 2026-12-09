@@ -25,58 +25,45 @@ export const CHANGE_PX = 60;
 /** How far, in px, a child may move with nothing moving it, or end from its ease's target, and still count as still: the rounding of a measured box. */
 export const KEEP_PX = 2;
 
-/** The properties an animation may drive and still move a box's children rather than resize the box. */
-export const TRANSFORM_PROPS = new Set(["transform", "translate", "scale"]);
+/**
+ * The properties by which an animation changes a box's LAYOUT size: only an animation of one of these explains a height change.
+ * A transform, translate, scale or rotate explains none: it moves or reshapes the box as drawn and leaves the layout where it was,
+ * and nothing on the page animates a height that way. One that does in future fails rule 4b by name, and the rule is extended
+ * then, with that animation's own rows.
+ */
+export const LAYOUT_PROPS = new Set(["height", "max-height", "min-height", "grid-template-rows", "margin-top", "margin-bottom", "padding-top", "padding-bottom", "top", "bottom", "inset"]);
 
 /**
- * Whether an animation that drives `props` scales, rotates or skews its box in the frame its COMPUTED values were read (`scale`,
- * `rotate` and `transform` from getComputedStyle): only then does it change the measured height of the boxes inside it. A translate
- * never does. `transform` is read only in its computed form, `matrix(…)` or `matrix3d(…)`; anything else is not shown to reshape
- * the box, so it explains nothing.
- * @param {string[]} props the size properties the animation drives
- * @param {{ scale?: string, rotate?: string, transform?: string }} shape the box's computed values in that frame
+ * One size animation as the sampler records it for a cell, or one that ended: `kid` is the id of the cell's child it runs on or
+ * inside (null when it runs on the cell itself or around it), `self` that it runs on the cell element itself, `props` the size
+ * properties it drives.
+ * @typedef {{ kid: number | null, self: boolean, props: string[] }} SizeAnim
  */
-export function movesBoxes(props, shape) {
-    if (!props.length || !props.every((p) => TRANSFORM_PROPS.has(p))) return false;
-    const { scale, rotate, transform } = shape;
-    if (scale && scale !== "none" && scale.trim().split(/\s+/).some((v) => Number(v) !== 1)) return true;
-    if (rotate && rotate !== "none" && parseFloat(rotate.trim().split(/\s+/).at(-1)) !== 0) return true;
-    if (!transform || transform === "none") return false;
-    const m = /^matrix(3d)?\(([^()]*)\)$/.exec(transform.trim());
-    if (!m) return false;
-    const v = m[2].split(",").map(Number);
-    if (v.some((x) => !Number.isFinite(x))) return false;
-    if (!m[1]) return v.length === 6 && (v[0] !== 1 || v[1] !== 0 || v[2] !== 0 || v[3] !== 1);
-    const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, null, null, null, 1];   // column-major; 12-14 are the translation
-    return v.length === 16 && v.some((x, i) => id[i] !== null && x !== id[i]);
+
+/**
+ * Whether an animation drives a layout size property ({@link LAYOUT_PROPS}).
+ * @param {{ props: string[] }} an the animation
+ */
+export function resizes(an) {
+    return an.props.some((p) => LAYOUT_PROPS.has(p));
 }
 
 /**
- * One size animation as the sampler records it for a cell: `kid` is the id of the cell's child it runs on or inside (null when
- * it runs on the cell itself or around it), `self` that it runs on the cell element itself, `around` that it runs on the cell
- * or an ancestor of it, `move` that {@link movesBoxes} found it scaling, rotating or skewing its box in the frame it was read. A
- * translate is never `move`: it changes no measured height, so it can excuse none.
- * @typedef {{ kid: number | null, self: boolean, around: boolean, move: boolean }} SizeAnim
- */
-
-/**
- * Whether a size animation explains a change of one child of the cell: it runs on that child or inside it; or it runs on the cell
- * or around it AND scales, rotates or skews it (`move`: that changes every descendant's measured height). A size animation on the
- * cell that RESIZES it (a padding or margin transition, a close) explains the cell's own box, never a child's jump; a translate
- * around it (`chat-tool-in`, `chat-turn-in`) explains nothing.
+ * Whether a size animation explains a change of one child of the cell: it resizes, and runs on that child or inside it. One on the
+ * cell or around it explains no child's jump, whatever it drives.
  * @param {SizeAnim} an the animation
  * @param {number} kid the child's id
  */
 export function explainsChild(an, kid) {
-    return an.kid === kid || (an.around && an.move);
+    return an.kid === kid && resizes(an);
 }
 
 /**
- * Whether a size animation explains the cell's own box (its change less its children's): it runs on the cell element itself.
+ * Whether a size animation explains the cell's own box (its change less its children's): it resizes, and runs on the cell element itself.
  * @param {SizeAnim} an the animation
  */
 export function explainsCell(an) {
-    return an.self;
+    return an.self && resizes(an);
 }
 
 /**
@@ -85,14 +72,14 @@ export function explainsCell(an) {
  *
  * Each frame is `{ t, cells, ended, settled }`. A cell carries its height `h`, its children `ch` (`{ id, cls, h }`, `h` the
  * child's MARGIN box, so a card's margin leaves with the card) and its size animations `anims` (`{ run, fresh }`: each a list of
- * {@link SizeAnim}, those running in that frame and those started since the frame before). `ended` lists the ids of elements
- * whose size animation ran to its end since the frame before; `settled` lists the eases to a px height that ended since the
+ * {@link SizeAnim}, those running in that frame and those started since the frame before). `ended` lists the size animations
+ * that ran to their end since the frame before (`{ id, props }`, the id of the element they ran on); `settled` lists the eases to a px height that ended since the
  * frame before (`{ cell, kid, name, cls, end, h, again }`: the cell and child holding the eased box, where it was going, where it
  * is, and whether a new size animation already moves it).
  *
  * Between two frames, a child whose height moved is explained ({@link explainsChild}) by a size animation running in the earlier
  * frame or started since; one that mounts, by one running in the later frame or started since; one that unmounts, only by its
- * own size animation having run to its end (a close cut short is a snap). An ease that ended short of its box (a stale target)
+ * own animation of a layout size property having run to its end (a close cut short is a snap). An ease that ended short of its box (a stale target)
  * explains nothing: the difference between where it was going and where the box is was drawn in one frame. What no child
  * carries (the cell's padding, gap or border, or a margin that changed by itself: the cell's change less its children's) is
  * explained only by a size animation on the cell itself ({@link explainsCell}). What nothing explains is summed while the cell
@@ -121,7 +108,7 @@ export function unexplainedJump(frames, k, changePx = CHANGE_PX, keepPx = KEEP_P
             const s = stale.find((z) => z.kid === id);
             if (s) { open += s.h - s.end; here.push(`stale target: the ${s.name} on ${s.cls} was going to ${s.end}px and ended with the box at ${s.h}px`); continue; }
             const by = (list) => list.some((an) => explainsChild(an, id));
-            const moved = !y ? b.ended.includes(id) : !x ? (by(ranB) || by(fresh)) : (by(ranA) || by(fresh));
+            const moved = !y ? b.ended.some((e) => e.id === id && resizes(e)) : !x ? (by(ranB) || by(fresh)) : (by(ranA) || by(fresh));
             if (!moved) { open += d; here.push(`${cls} ${!y ? "unmounted" : !x ? "mounted" : "moved"} ${d > 0 ? "+" : ""}${d}px with no size animation on it`); }
         }
         const dh = cb.h - ca.h;

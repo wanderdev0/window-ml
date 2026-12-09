@@ -9,7 +9,7 @@ import { test, expect } from "@playwright/test";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
-import { movesBoxes, unexplainedJump } from "./frame-runs.mjs";
+import { unexplainedJump } from "./frame-runs.mjs";
 
 const pack = (tag) => `let o=[];${Array.from({ length: 14 }, (_, i) => `o.push({k:${i},v:[${i},${i + 1}]});`).join("")}document.title="${tag}";({n:o.length,tag:"${tag}"})`;
 
@@ -73,12 +73,12 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
             const walk = (list) => { for (const r of list) { if (r instanceof CSSKeyframesRule) { const ps = new Set([...r.cssRules].flatMap((k) => [...k.style]).filter((p) => SIZED.has(p))); if (ps.size) sizedKeyframes.set(r.name, [...ps]); } else if (r.cssRules) walk(r.cssRules); } };
             for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch { /* a sheet we may not read */ } }
             const fresh = [];     // size animations started since the last frame: { node, props } (the size properties it drives)
-            const ended = [];     // size animations that ran to their end since the last frame: target ids
+            const ended = [];     // size animations that ran to their end since the last frame: { id, props } (the target's id, the size properties it drove)
             const settled = [];   // eases to a px height that finished since the last frame: { node, end, name }
             document.addEventListener("animationstart", (e) => { if (sizedKeyframes.has(e.animationName)) fresh.push({ node: e.target, props: sizedKeyframes.get(e.animationName) }); }, true);
-            document.addEventListener("animationend", (e) => { if (sizedKeyframes.has(e.animationName)) ended.push(idOf(e.target)); }, true);
+            document.addEventListener("animationend", (e) => { if (sizedKeyframes.has(e.animationName)) ended.push({ id: idOf(e.target), props: sizedKeyframes.get(e.animationName) }); }, true);
             document.addEventListener("transitionrun", (e) => { if (SIZED.has(e.propertyName)) fresh.push({ node: e.target, props: [e.propertyName] }); }, true);
-            document.addEventListener("transitionend", (e) => { if (SIZED.has(e.propertyName)) ended.push(idOf(e.target)); }, true);
+            document.addEventListener("transitionend", (e) => { if (SIZED.has(e.propertyName)) ended.push({ id: idOf(e.target), props: [e.propertyName] }); }, true);
             const animate = Element.prototype.animate;
             Element.prototype.animate = function (frames, opts) {
                 const a = animate.call(this, frames, opts);
@@ -86,21 +86,20 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     const name = (typeof opts === "object" && opts?.id) || "animate";
                     const last = Array.isArray(frames) ? frames.at(-1) : null;
                     const end = typeof last?.height === "string" && /^-?[\d.]+px$/.test(last.height) ? parseFloat(last.height) : null;
-                    fresh.push({ node: this, props: propsOf(a).filter((p) => SIZED.has(p)) });
-                    a.addEventListener("finish", () => { ended.push(idOf(this)); if (end != null) settled.push({ node: this, end, name }); });
+                    const props = propsOf(a).filter((p) => SIZED.has(p));
+                    fresh.push({ node: this, props });
+                    a.addEventListener("finish", () => { ended.push({ id: idOf(this), props }); if (end != null) settled.push({ node: this, end, name }); });
                 }
                 return a;
             };
-            /** A size animation as the sampler records it for rule 4b: which child of the cell it runs on or inside, whether it runs on
-             *  the cell itself or around it, the size properties it drives and its box's COMPUTED scale, rotate and transform in this
-             *  frame. What it explains is decided in frame-runs.mjs (`movesBoxes`, `explainsChild`), not here. Null in another cell. */
+            /** A size animation as the sampler records it for rule 4b (frame-runs.mjs, `SizeAnim`): which child of the cell it runs on or
+             *  inside, whether it runs on the cell itself, and the size properties it drives. What it explains is decided there, not
+             *  here. Null when it runs in no child of this cell and not on it. */
             const sizeAnim = (el, node, props) => {
                 if (!node) return null;
-                const cs = node.isConnected ? getComputedStyle(node) : null;
-                const fact = { props, shape: cs ? { scale: cs.scale, rotate: cs.rotate, transform: cs.transform } : {} };
-                if (node === el || node.contains(el)) return { kid: null, self: node === el, around: true, ...fact };
+                if (node === el) return { kid: null, self: true, props };
                 const c = [...el.children].find((x) => x === node || x.contains(node));
-                return c ? { kid: idOf(c), self: false, around: false, ...fact } : null;
+                return c ? { kid: idOf(c), self: false, props } : null;
             };
             const t0 = performance.now();
             const tick = () => {
@@ -118,9 +117,9 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                         // The cell's own children, each with whether a size animation that can move it ran now (`run`) or started since the last frame (`fresh`).
                         // `h` is the child's MARGIN box, so a card's margin leaves with the card.
                         ch: [...el.children].map((c) => { const cs = getComputedStyle(c); return { id: idOf(c), cls: tag(c), h: Math.round(c.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0)) }; }),
-                        // The size animations running in this cell (on it, inside it, or around it: on an ancestor) and those started since the last frame.
+                        // The size animations running in this cell (on it or inside it) and those started since the last frame.
                         anims: {
-                            run: [...anims, ...document.getAnimations().filter((a) => a.playState === "running" && isSized(a) && a.effect?.target?.contains?.(el) && a.effect.target !== el)].map((a) => sizeAnim(el, a.effect?.target, propsOf(a).filter((p) => SIZED.has(p)))).filter(Boolean),
+                            run: anims.map((a) => sizeAnim(el, a.effect?.target, propsOf(a).filter((p) => SIZED.has(p)))).filter(Boolean),
                             fresh: fresh.map((x) => sizeAnim(el, x.node, x.props)).filter(Boolean),
                         },
                         an: (() => { const n = new Map(); for (const a of [...anims, ...running.filter((x) => !anims.includes(x))]) { const key = `${a.animationName || a.transitionProperty || a.id || "anon"}@${tag(a.effect?.target)}`; n.set(key, (n.get(key) ?? 0) + 1); } return [...n].slice(0, 8).map(([key, c]) => c > 1 ? `${key}x${c}` : key).join(","); })() };
@@ -159,8 +158,6 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         await chat.getByRole("button", { name: /^Approve/ }).last().click();
         await chat.waitForTimeout(4000);
         const [f, seeks] = await chat.evaluate(() => [window.__f, window.__seek]);
-        // Each size animation's `move` (does it reshape the boxes inside it) is decided from what the page recorded, here, not in the page.
-        for (const r of f) for (const c of r.cells) if (c.anims) for (const list of [c.anims.run, c.anims.fresh]) for (const an of list) an.move = movesBoxes(an.props, an.shape);
         expect(errors).toEqual([]);
         const dump = (m) => `${m}\n${f.filter((_, i) => i % 4 === 0).map((r) => `${Math.round(r.t)}ms th=${r.thinking} ` + r.cells.map((c) => `${c.live ? "L" : "S"}(${c.path})[${c.cls}]${c.h}${c.open ? "o" : ""}${c.rail ? "|" : "_"}${c.card ? "$" : ""}`).join(" ")).join("\n")}`;
         /** a seeked curve, as it failed: the animation, its duration and what was read at each tenth of it */

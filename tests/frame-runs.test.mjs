@@ -2,19 +2,22 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unexplainedJump, explainsChild, explainsCell, movesBoxes, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
+import { unexplainedJump, explainsChild, explainsCell, resizes, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
 
-/** size animations as the sampler records them (`SizeAnim`): on or inside a child; on the cell itself; on an ancestor of the cell */
-const on = (id, move = false) => ({ kid: id, self: false, around: false, move });
-const onCell = (move = false) => ({ kid: null, self: true, around: true, move });
-const onAncestor = (move = false) => ({ kid: null, self: false, around: true, move });
+/** size animations as the sampler records them (`SizeAnim`): on or inside a child; on the cell itself. `props` defaults to a layout size property. */
+const on = (id, props = ["height"]) => ({ kid: id, self: false, props });
+const onCell = (props = ["padding-top"]) => ({ kid: null, self: true, props });
+/** what the sampler records for an animation on an ancestor of the cell: in no child, not on the cell (it explains nothing) */
+const onAncestor = (props = ["height"]) => ({ kid: null, self: false, props });
 /**
  * A frame with one cell: its height is its children's margin boxes and its own box (`pad`: padding, gap, border). A child's
  * `run`/`fresh` flag is shorthand for a size animation on it running in that frame or started since; `self` for one on the cell;
  * `anims` adds any others.
  */
 const frame = (t, ch, { ended = [], settled = [], pad = 0, self, anims = {} } = {}) => ({
-    t, ended, settled,
+    t, settled,
+    // an ended entry given as a bare id is a layout animation (a close's height) that ran to its end on that element
+    ended: ended.map((e) => (typeof e === "number" ? { id: e, props: ["height"] } : e)),
     cells: [{
         h: ch.reduce((s, c) => s + c.h, 0) + pad,
         ch: ch.map(({ id, cls, h }) => ({ id, cls, h })),
@@ -101,6 +104,8 @@ test("unexplainedJump: what no child carries (the cell's own padding, gap or a m
     assert.equal(unexplainedJump([at(0, 0), at(16, KEEP_PX)], 0), null, "within KEEP_PX");
     const anc = frame(0, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", 200)], { pad: 0, anims: { run: [onAncestor()] } });
     assert.ok(unexplainedJump([anc, at(16, 100)], 0), "a size animation on an ancestor does not excuse the cell's own box");
+    const spun = frame(0, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", 200)], { pad: 0, anims: { run: [onCell(["transform"])] } });
+    assert.ok(unexplainedJump([spun, at(16, 100)], 0), "nor a transform on the cell itself");
 });
 
 test("unexplainedJump: a turn starts the sum over even when the change that turned was explained", () => {
@@ -121,21 +126,22 @@ test("unexplainedJump: the edges of KEEP_PX and CHANGE_PX, each side", () => {
     assert.equal(unexplainedJump([before, after(1324 - KEEP_PX - 1, { head: 32 + rest })], 0)?.total, CHANGE_PX + 1, `${rest} px of the head and an ease ${KEEP_PX + 1} px short`);
 });
 
-test("explainsChild / explainsCell: a child is moved by what runs on or in it, or by a transform around it; the cell's box, by what runs on the cell", () => {
-    assert.equal(explainsChild(on(BODY), BODY), true, "on or inside the child");
+test("explainsChild / explainsCell: only an animation of a layout size property explains, a child's by one on or in it, the cell's box by one on the cell", () => {
+    assert.equal(explainsChild(on(BODY), BODY), true, "a height animation on or inside the child");
     assert.equal(explainsChild(on(HEAD), BODY), false, "on or inside another child");
-    assert.equal(explainsChild(on(HEAD, true), BODY), false, "a scale on another child moves only that child");
+    for (const t of [["transform"], ["translate"], ["scale"], ["rotate"]]) {
+        assert.equal(explainsChild(on(BODY, t), BODY), false, `a ${t[0]} on the child itself explains no height change`);
+        assert.equal(explainsCell(onCell(t)), false, `nor a ${t[0]} on the cell`);
+    }
     assert.equal(explainsChild(onCell(), BODY), false, "a resizing animation on the cell (a padding transition, a close) moves no child");
-    assert.equal(explainsChild(onCell(true), BODY), true, "a transform on the cell moves every child's box");
     assert.equal(explainsChild(onAncestor(), BODY), false, "nor one on an ancestor");
-    assert.equal(explainsChild(onAncestor(true), BODY), true, "a transform on an ancestor does");
     assert.equal(explainsCell(onCell()), true);
-    assert.equal(explainsCell(onCell(true)), true);
-    assert.equal(explainsCell(onAncestor(true)), false, "the cell's own box changes only by what runs on the cell");
+    assert.equal(explainsCell(onAncestor()), false, "the cell's own box changes only by what runs on the cell");
     assert.equal(explainsCell(on(BODY)), false);
+    assert.equal(resizes({ props: ["height", "transform"] }), true, "one that also resizes does");
 });
 
-test("unexplainedJump: a size animation on the cell does not excuse a child's jump; a transform around the cell does", () => {
+test("unexplainedJump: a size animation on the cell does not excuse a child's jump; one on the child does", () => {
     const at = (t, body, anims) => frame(t, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", body)], { anims });
     for (const [what, an] of [["running", (x) => ({ run: [x] })], ["started", (x) => ({ fresh: [x] })]]) {
         const a = what === "running" ? at(0, 100, an(onCell())) : at(0, 100);
@@ -143,9 +149,9 @@ test("unexplainedJump: a size animation on the cell does not excuse a child's ju
         const j = unexplainedJump([a, b], 0);
         assert.ok(j, `the cell's padding transition ${what}, the body +200 px`);
         assert.match(j.why.join("\n"), /astep-body moved \+200px with no size animation on it/);
-        const ta = what === "running" ? at(0, 100, an(onAncestor(true))) : at(0, 100);
-        const tb = what === "running" ? at(16, 300) : at(16, 300, an(onAncestor(true)));
-        assert.equal(unexplainedJump([ta, tb], 0), null, `an ancestor's transform ${what}`);
+        const ta = what === "running" ? at(0, 100, an(on(BODY))) : at(0, 100);
+        const tb = what === "running" ? at(16, 300) : at(16, 300, an(on(BODY)));
+        assert.equal(unexplainedJump([ta, tb], 0), null, `a height animation on the body itself ${what}`);
     }
 });
 
@@ -162,32 +168,24 @@ test("unexplainedJump: the cell's own box, at its edge, with its sign, and carri
     assert.equal(unexplainedJump(both, 0), null);
 });
 
-test("unexplainedJump: a child's snap during a translate around the cell is a jump: chat-tool-in on the cell, chat-turn-in on the turn", () => {
-    // The sampler reads `move` from the box's computed scale, rotate and matrix: a translate-only animation is recorded with move false.
+test("unexplainedJump: a child's snap during a transform is a jump: chat-tool-in on the cell, chat-turn-in on the turn, a translate on the child, a scale around the cell", () => {
     const at = (t, body, anims) => frame(t, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", body)], { anims });
-    for (const [name, an] of [["chat-tool-in, a translate on the fresh cell", onCell(false)], ["chat-turn-in, a translate on the ancestor .aturn.fresh", onAncestor(false)]]) {
-        const j = unexplainedJump([at(0, 100, { run: [an] }), at(16, 300, { run: [an] })], 0);
-        assert.ok(j, `${name}: the body +200 px`);
-        assert.match(j.why.join("\n"), /astep-body moved \+200px with no size animation on it/);
+    for (const [name, an] of [
+        ["chat-tool-in, a translate on the fresh cell", onCell(["transform"])],
+        ["chat-turn-in, a translate on the ancestor .aturn.fresh", onAncestor(["transform"])],
+        ["a translate on the body itself", on(BODY, ["translate"])],
+        ["a scale around the cell", onAncestor(["scale"])],
+    ]) {
+        for (const [when, a, b] of [["running", at(0, 100, { run: [an] }), at(16, 300, { run: [an] })], ["started", at(0, 100), at(16, 300, { fresh: [an] })]]) {
+            const j = unexplainedJump([a, b], 0);
+            assert.ok(j, `${name}, ${when}: the body +200 px`);
+            assert.match(j.why.join("\n"), /astep-body moved \+200px with no size animation on it/);
+        }
     }
-    assert.equal(unexplainedJump([at(0, 100, { run: [onAncestor(true)] }), at(16, 300)], 0), null, "a scale around it in the same frames does explain it");
 });
 
-test("movesBoxes: a transform animation reshapes its box only by a computed scale, rotate or matrix whose scale part is not 1; a translate never does", () => {
-    const T = ["transform"], none = { scale: "none", rotate: "none" };
-    assert.equal(movesBoxes(T, { ...none, transform: "matrix(1, 0, 0, 1, 0, 6)" }), false, "chat-tool-in's translateY, as computed");
-    assert.equal(movesBoxes(["translate"], { ...none, transform: "none" }), false, "an individual translate");
-    assert.equal(movesBoxes(T, { ...none, transform: "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4, 8, 0, 1)" }), false, "a 3D translate");
-    assert.equal(movesBoxes(T, { ...none, transform: "none" }), false);
-    assert.equal(movesBoxes(T, { ...none, transform: "matrix(1, 0, 0, 1.2, 0, 0)" }), true, "scaleY");
-    assert.equal(movesBoxes(T, { ...none, transform: "matrix(0.98, 0, 0, 0.98, 0, 6)" }), true, "a scale with a translate");
-    assert.equal(movesBoxes(T, { ...none, transform: "matrix(1, 0, 0.2, 1, 0, 0)" }), true, "a skew");
-    assert.equal(movesBoxes(T, { ...none, transform: "matrix3d(1, 0, 0, 0, 0, 0.9, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)" }), true, "a 3D scale");
-    assert.equal(movesBoxes(["scale"], { scale: "1", rotate: "none", transform: "none" }), false, "an individual scale at 1");
-    assert.equal(movesBoxes(["scale"], { scale: "1 1.05", rotate: "none", transform: "none" }), true, "an individual scale off 1");
-    assert.equal(movesBoxes(T, { scale: "none", rotate: "0deg", transform: "none" }), false, "rotate 0");
-    assert.equal(movesBoxes(T, { scale: "none", rotate: "z 10deg", transform: "none" }), true, "an individual rotate");
-    assert.equal(movesBoxes(T, { ...none, transform: "scaleY(1.2)" }), false, "not a computed matrix: not shown to reshape, so it explains nothing");
-    assert.equal(movesBoxes(["height", "transform"], { ...none, transform: "matrix(1, 0, 0, 1.2, 0, 0)" }), false, "an animation that also resizes is no mere transform");
-    assert.equal(movesBoxes([], { ...none, transform: "matrix(1, 0, 0, 1.2, 0, 0)" }), false);
+test("unexplainedJump: a child unmounted after a transform of its own ended is a jump: only a layout close counts", () => {
+    const j = unexplainedJump([before, after(1324, { ended: [BODY, { id: CARD, props: ["transform"] }] })], 0);
+    assert.ok(j);
+    assert.match(j.why.join("\n"), /astep-approve\.closing unmounted -84px/);
 });
