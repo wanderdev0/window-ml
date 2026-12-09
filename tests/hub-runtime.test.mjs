@@ -13,7 +13,8 @@ const { Role } = await import("../src/hub/wire.ts");
 const { HubConnection } = await import("../src/chat/hub-connection.ts");
 const { HubHost } = await import("../src/chat/hub-host.ts");
 const { SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
-const { HubRuntime, rehome } = await import("../src/hub/runtime/hub-runtime.ts");
+const { HubRuntime, rehome, RESULT_TOO_LARGE, answerCommand } = await import("../src/hub/runtime/hub-runtime.ts");
+const { ResultTooLarge } = await import("../src/hub/client.ts");
 
 test("rehome swaps a local runtime id for the principal wherever a `runtime` key holds one, in a copy", () => {
     const before = { type: "upsert", session: { id: { runtime: "local", hash: "a" }, task: "local" }, other: { runtime: "elsewhere" } };
@@ -45,7 +46,7 @@ function side() {
     };
 }
 
-async function world(phoneScopes = [SCOPE.view, SCOPE.drive]) {
+async function world(phoneScopes = [SCOPE.view, SCOPE.drive], s = side()) {
     const hub = await startHub();
     const root = await generateIdentity();
     const runtime = await device(root, Role.ROLE_RUNTIME, [], "Work laptop");
@@ -54,7 +55,6 @@ async function world(phoneScopes = [SCOPE.view, SCOPE.drive]) {
     const other = await device(root, Role.ROLE_CLIENT, phoneScopes, "other");
     const common = { url: hub.url, hubName: HUB, accountRoot: root.publicKey };
     const channelKey = crypto.getRandomValues(new Uint8Array(32));
-    const s = side();
     const membership = { hubUrl: hub.url, hubName: HUB, accountRoot: root.publicKey, chain: runtime.chain, channelKey, pairedAtMs: Date.now() };
     const statuses = [];
     const rt = new HubRuntime({ membership, side: s, connect: () => HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME }), onStatus: (st) => statuses.push(st) });
@@ -515,4 +515,103 @@ test("the revocation list is published signed on the runtime's revocations chann
         const verified = await Promise.all(lists.map((l) => verifyRevocations(w.root.publicKey, l, Date.now(), null)));
         assert.ok(verified.every((v) => v.signer === w.id), "signed by the runtime, which holds may_revoke");
     } finally { admin?.close(); reader?.close(); await w.close(); }
+});
+
+// --- a result larger than the hub takes ---
+
+/** A client whose `result` answers each call with the next of `outcomes` (`"ok"`, `"big"` or `"closed"`), recording bodies. */
+function fakeResultClient(...outcomes) {
+    const sent = [];
+    return {
+        sent,
+        async result(_to, _nonce, body) {
+            sent.push(JSON.parse(new TextDecoder().decode(body)));
+            const o = outcomes.shift();
+            if (o === "big") throw new ResultTooLarge(2_000_000, 1_000_000);
+            if (o === "closed") throw new Error("the connection is closed");
+        },
+    };
+}
+const refusal = { ok: false, error: { code: "failed", message: "" } };
+const to = { principal: new Uint8Array(32), agreementKey: new Uint8Array(32) };
+
+test("answerCommand sends a result that fits once, as it is", async () => {
+    const c = fakeResultClient("ok");
+    await answerCommand(c, to, new Uint8Array(16), { ok: true, data: { x: 1 } });
+    assert.deepEqual(c.sent, [{ ok: true, data: { x: 1 } }]);
+});
+
+test("answerCommand replaces a result too large for the hub with the fixed refusal", async () => {
+    const c = fakeResultClient("big", "ok");
+    await answerCommand(c, to, new Uint8Array(16), { ok: true, data: { x: 1 } });
+    assert.equal(c.sent.length, 2);
+    assert.deepEqual(c.sent[1], { ...refusal, error: { ...refusal.error, message: RESULT_TOO_LARGE } });
+});
+
+test("answerCommand does not throw, and tries once, when even the refusal cannot be sent", async () => {
+    const c = fakeResultClient("big", "big", "ok");
+    await answerCommand(c, to, new Uint8Array(16), { ok: true, data: {} });
+    assert.equal(c.sent.length, 2, "the refusal is tried once, never in a loop");
+    const closed = fakeResultClient("big", "closed");
+    await answerCommand(closed, to, new Uint8Array(16), { ok: true, data: {} });
+    assert.equal(closed.sent.length, 2);
+});
+
+test("answerCommand sends no refusal on a closed connection, and does not throw", async () => {
+    const c = fakeResultClient("closed", "ok");
+    await answerCommand(c, to, new Uint8Array(16), { ok: true, data: {} });
+    assert.equal(c.sent.length, 1, "a closed connection is not answered with a refusal it could not carry either");
+});
+
+/** A side whose `files.list` answers `bytes` characters of names, and whose `tab.screenshot` answers an image of exactly
+ *  the `maxBytes` it was handed (as base64, the way a capture is), recording what it was handed. */
+function bigSide(bytes) {
+    const s = side();
+    const base = s.command;
+    s.ceilings = [];
+    s.command = async (c, from) => {
+        if (c.type === "files.list") { s.commands.push(c); return { ok: true, data: { entries: [{ name: "n".repeat(bytes), kind: "file", size: 1 }], more: false } }; }
+        if (c.type === "tab.screenshot") {
+            s.commands.push(c);
+            s.ceilings.push(c.maxBytes);
+            const raw = Number.isFinite(c.maxBytes) ? c.maxBytes : 4 * 1024 * 1024;
+            return { ok: true, data: { image: `data:image/jpeg;base64,${"A".repeat(Math.ceil(raw / 3) * 4)}`, width: 10, height: 10, ts: 1 } };
+        }
+        return base(c, from);
+    };
+    return s;
+}
+
+test("a result over the hub's payload limit is not sent: the asker gets the fixed sentence, and the runtime stays connected", LIVE, async () => {
+    const w = await world([SCOPE.view, SCOPE.drive], bigSide(2 * 1024 * 1024));
+    try {
+        await poll("the runtime's presence", () => w.conn.peer(w.id));
+        const session = { runtime: w.id, hash: "aaaa0001" };
+        const r = await w.conn.send({ type: "files.list", session, path: "" }, { timeoutMs: 8_000 });
+        assert.equal(r.ok, false, "an oversize answer is refused, not delivered");
+        assert.equal(r.error.code, "failed");
+        assert.equal(r.error.message, RESULT_TOO_LARGE, "the fixed sentence, nothing of the content or its size");
+        assert.doesNotMatch(r.error.message, /\d/, "no size in it");
+        const offlineAfter = w.statuses.slice(w.statuses.findIndex((st) => st.state === "online") + 1).filter((st) => st.state !== "online");
+        assert.deepEqual(offlineAfter, [], "the relay never saw the payload, so it never closed the runtime's connection");
+        const next = await w.conn.send({ type: "runtime.info", runtime: w.id }, { timeoutMs: 8_000 });
+        assert.equal(next.ok, true, "the next command is answered on the same connection");
+    } finally { await w.close(); }
+});
+
+test("a remote tab.screenshot is asked for no more than fits through the hub, and that answer arrives", LIVE, async () => {
+    const w = await world([SCOPE.view, SCOPE.screen], bigSide(0));
+    try {
+        await poll("the runtime's presence", () => w.conn.peer(w.id));
+        const session = { runtime: w.id, hash: "aaaa0001" };
+        const r = await w.conn.send({ type: "tab.screenshot", runtime: w.id, target: { session } }, { timeoutMs: 8_000 });
+        assert.equal(r.ok, true, JSON.stringify(r).slice(0, 300));
+        const limit = w.conn.hubClient.limits.maxPayloadBytes;
+        const [ceiling] = w.s.ceilings;
+        assert.ok(Number.isFinite(ceiling) && ceiling < limit, `the handler was given a ceiling under the hub's limit: ${ceiling}`);
+        assert.ok(ceiling > limit * 0.7, `and not far under it: ${ceiling} of ${limit}`);
+        const asked = await w.conn.send({ type: "tab.screenshot", runtime: w.id, target: { session }, maxBytes: 1000 }, { timeoutMs: 8_000 });
+        assert.equal(asked.ok, true);
+        assert.equal(w.s.ceilings[1], 1000, "a smaller ceiling the asker chose is kept");
+    } finally { await w.close(); }
 });
