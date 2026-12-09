@@ -530,6 +530,7 @@ export function configureSessionCommands(run: RunDeps): void {
             // A run live on a tab when the browser restarted, held with no tab since (sw-runs.ts hydrate): it continues from its
             // snapshot, the newer copy, which names the call it was on (cut-call.ts); one stopped before its first step
             // completed has no messages and starts that turn again from its task. Its note says the browser restarted.
+            // `isNoTab` fails closed: `placeOnTab` (move-run.ts) clears the flag on every way onto a tab, so it decides nothing today.
             const restart = held?.restarted && isNoTab(held.tabId) && !runControllers.has(hash) && !runInboxes.has(hash) ? held : undefined;
             // A run this worker still holds: with no tab it is already where this would put it; on a tab it stays there.
             if (!restart && (held || runControllers.has(hash) || runInboxes.has(hash))) return held && !isNoTab(held.tabId) ? "on-tab" : "held";
@@ -560,6 +561,7 @@ export function configureSessionCommands(run: RunDeps): void {
         },
         restartHeld: (hash) => {
             const held = bgRuns.get(hash);
+            // `isNoTab` fails closed, as in `resumeDetached`: a restarted run on a tab is never offered its snapshot as a history.
             return held?.restarted && isNoTab(held.tabId) ? { kind: "agent", payload: held.p, messages: held.messages } : undefined;
         },
         // DETACH from an open tab (TABLESS_RUN.md, "As built, part 5"), the page chip's way: between turns only.
