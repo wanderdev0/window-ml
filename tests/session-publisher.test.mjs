@@ -268,3 +268,24 @@ test("HubClient.publish itself refuses a payload over the hub's limit, sending n
     client.publish(new Uint8Array(32), Kind.KIND_SESSION_EVENTS, new Uint8Array(LIMIT));
     assert.equal(sent.length, 1, "at the limit it goes");
 });
+
+test("an index snapshot over the hub's limit is dropped and logged once, nothing thrown, no counter spent: the next index frame follows with no hole", async () => {
+    const LIMIT = 64 * 1024;
+    const rt = await device(await generateIdentity(), Role.ROLE_RUNTIME, [], "laptop");
+    const frames = [], drops = [];
+    // HubClient.publish's own rule: over the limit is refused.
+    const hub = { maxPayloadBytes: LIMIT, sender: () => ({ identity: rt.identity, chain: rt.chain }), publish: (_c, p) => { if (p.length > LIMIT) throw new FrameTooLarge(p.length, LIMIT); frames.push(p); } };
+    const pub = new SessionPublisher(hub, await ChannelKey.generate(), rt.principal, Date.now, (h, r) => drops.push([h, r]));
+    const ip = new IndexPublisher("rt", (b) => pub.publishIndex(b));
+    const row = (i, title) => ({ id: { runtime: "rt", hash: `h${i}` }, kind: "agent", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, epoch: "e", cursor: 1, title });
+    await ip.snapshot([row(1, "t".repeat(LIMIT)), row(2, "small")]);   // never rejects
+    assert.deepEqual(drops, [["index", "too-large"]], "one record for the one frame");
+    assert.equal(frames.length, 0);
+    await ip.update({ type: "upsert", session: row(3, "next") });
+    assert.equal(frames.length, 1, "the connection carried the next frame");
+    const s = pub["sessions"].get("index");
+    const reader = new StreamReader({ publisher: rt.principal, publisherKey: rt.identity.publicKey, channel: s.events, key: s.key, fromCounter: 1 });
+    const o = await reader.open(frames[0]);
+    assert.deepEqual([o.counter, o.skipped], [1, 0], "the dropped snapshot spent no counter");
+    assert.equal(JSON.parse(new TextDecoder().decode(o.batch)).session.title, "next");
+});
