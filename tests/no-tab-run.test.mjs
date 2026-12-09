@@ -146,7 +146,7 @@ test("the next message to a run with no tab is a turn with no page: a page tool 
     assert.equal(r.rows().get(r.hash)?.background?.noTab, true, "still held with no tab after the turn");
 });
 
-test("an exec that is not read-only, from a run with no tab (its tab closed, or detached from the start), is answered in the worker and reaches no tab", T, async () => {
+test("an exec that is not read-only, from a run with no tab (its tab closed, detached from the start, or detached between turns), is answered in the worker and reaches no tab", T, async () => {
     // The flipped assertion of tier 1 (TABLESS_RUN.md, "As built, part 7"): this exec read `"exec" needs a page` before.
     // `document.body.remove()` reaches for the page (`document`), so it reads that a script here has none; one that changes
     // nothing of a page but is still not read-only reads why, in the dialect's words.
@@ -163,7 +163,16 @@ test("an exec that is not read-only, from a run with no tab (its tab closed, or 
     await send(closed, "go on");
     const detached = await run({ detached: true, first: [exec, writes] });
     assert.ok(await until(() => !detached.live() && detached.bodies().length >= 3), "the turn ends");
-    for (const [label, r, from, cards] of [["closed", closed, since, cardsBefore], ["detached", detached, 0, 0]]) {
+    // Detached by the person between turns (TABLESS_RUN.md, part 5): its next turn runs with no tab too.
+    const left = await run();
+    assert.ok(await until(() => left.turns() >= 1 && !left.live()));
+    await detach(left);
+    assert.ok(await until(() => left.rows().get(left.hash)?.background?.noTab === true));
+    const leftSince = left.bg.tabMessages.length;
+    const leftCards = allCards(left).length;
+    left.script.push(exec, writes);
+    await send(left, "go on");
+    for (const [label, r, from, cards] of [["closed", closed, since, cardsBefore], ["detached", detached, 0, 0], ["detached between turns", left, leftSince, leftCards]]) {
         const read = toolResults(r.bodies().at(-1));
         assert.ok(read.includes(NO_DOCUMENT), `${label}: ${read.join("\n")}`);
         assert.ok(read.some((t) => t.startsWith(OUTSIDE)), `${label}: ${read.join("\n")}`);

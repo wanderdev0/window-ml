@@ -1985,7 +1985,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         noteCell(call?.seq, w.cell);
                         if (w.kind === "answered") return { result: w.result, renderIn: w.renderIn, renderOut: w.renderOut };
                         // With no tab there is no gate to go to: the model is told why the script is not read-only (`noTabExecOnly`).
-                        if (isNoTab(tabId)) return noTabAnswer({ kind: "out-of-dialect", reason: (await forModel(w.refusal ?? "")).text }, args);
+                        if (isNoTab(tabId)) {
+                            const refusal = w.refusal ? (await forModel(w.refusal)).text : "";
+                            return noTabAnswer({ kind: "out-of-dialect", reason: refusal }, args);
+                        }
                         return null;
                     }
                     // Nor a page leg with no tab.
