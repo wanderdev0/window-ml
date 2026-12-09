@@ -1292,8 +1292,11 @@ async function savedMovedTo8() {
     const indexedDB = new IDBFactory();
     const r = await run({ first: [], indexedDB, keep: true });
     assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+    // The turn's own writes land first: the store holds the index's summary object, so a flush still queued from the
+    // turn would write the moved page whether or not the move asked for one.
+    await new Promise((res) => setTimeout(res, 400));
     assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
-    await new Promise((res) => setTimeout(res, 150));   // the store's queued writes land, as before a restart
+    await new Promise((res) => setTimeout(res, 400));   // the move's write lands, as before a restart
     return { r, indexedDB };
 }
 /** A new worker over `r`'s storage and store, tabs 7 and 8 open (an eviction: the session mark is kept). */
