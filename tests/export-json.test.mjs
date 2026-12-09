@@ -499,3 +499,89 @@ test("resumeResult and neverStarted reach the JSON export; absent, they are not 
     assert.equal("tool" in steps[2], false);
     assert.doesNotMatch(JSON.stringify(sessionToJson(agentSession())), /resumeResult|neverStarted/);
 });
+
+// --- totals.byModel names the model each delegated sub-call went to ---
+
+/** Σ byModel equals the run's own tokens plus its sub-calls' (export-schema.ts `ExportTotals.byModel`). */
+const sumHolds = (t) => {
+    const inOut = t.byModel.reduce((n, m) => n + m.tokensIn + m.tokensOut, 0);
+    assert.equal(inOut, t.tokensIn + t.tokensOut + t.subcallTokens, "Σ byModel = tokensIn + tokensOut + subcallTokens");
+};
+
+test("a sub-call's model gets its own byModel row; tokensIn and tokensOut stay the run's own calls", () => {
+    const s = agentSession();
+    s.steps[1].subUsage = { prompt: 1000, completion: 200, calls: 1, byModel: [{ model: "qwen3-vl:30b", prompt: 1000, completion: 200, calls: 1 }] };
+    const t = sessionToJson(s).session.totals;
+    assert.deepEqual(t.byModel, [
+        { model: "gemma4:31b", calls: 2, tokensIn: 110, tokensOut: 25 },
+        { model: "qwen3-vl:30b", calls: 1, tokensIn: 1000, tokensOut: 200 },
+    ]);
+    assert.equal(t.tokensIn, 110);
+    assert.equal(t.tokensOut, 25);
+    assert.equal(t.subcallTokens, 1200);
+    sumHolds(t);
+});
+
+test("a sub-call to the driver's own model merges into its row, and `calls` counts both", () => {
+    const s = agentSession();
+    s.steps[0].subUsage = { prompt: 50, completion: 5, calls: 1, byModel: [{ model: "gemma4:31b", prompt: 50, completion: 5, calls: 1 }] };
+    s.steps[1].subUsage = { prompt: 300, completion: 40, calls: 2, byModel: [{ model: "utility:4b", prompt: 300, completion: 40, calls: 2 }] };
+    const t = sessionToJson(s).session.totals;
+    assert.deepEqual(t.byModel, [
+        { model: "gemma4:31b", calls: 3, tokensIn: 160, tokensOut: 30 },
+        { model: "utility:4b", calls: 2, tokensIn: 300, tokensOut: 40 },
+    ]);
+    assert.equal(t.tokensIn, 110, "the split stays in tokensIn");
+    sumHolds(t);
+});
+
+test("a sub-call recorded with no byModel goes to \"(unknown)\", so the sum still holds", () => {
+    const s = agentSession();
+    s.steps[1].subUsage = { prompt: 700, completion: 30, calls: 1 };
+    const t = sessionToJson(s).session.totals;
+    assert.deepEqual(t.byModel, [
+        { model: "(unknown)", calls: 1, tokensIn: 700, tokensOut: 30 },
+        { model: "gemma4:31b", calls: 2, tokensIn: 110, tokensOut: 25 },
+    ]);
+    sumHolds(t);
+});
+
+test("UPGRADE: a session stored before the export read sub-calls exports every model it paid for", () => {
+    // FIXTURE: two steps as the old code stored them. The first step's look went to the vision model and recorded it
+    // (SubcallUsage.byModel); the second step's sub-call predates byModel, so it carries only the aggregate.
+    const stored = agentSession({
+        model: "qwen3:32b",
+        steps: [
+            { step: 1, seq: 1, ts: 1_700_000_001_000, tool: "look", arguments: { question: "what is shown" }, result: "a table",
+              usage: usage(400, 40),
+              subUsage: { prompt: 1500, completion: 90, calls: 2, byModel: [{ model: "minicpm-v:8b", prompt: 1500, completion: 90, calls: 2 }],
+                          calls_: [{ model: "minicpm-v:8b", prompt: 800, completion: 50, ts: 1_700_000_001_500 }, { model: "minicpm-v:8b", prompt: 700, completion: 40, ts: 1_700_000_001_800 }] } },
+            { step: 2, seq: 2, ts: 1_700_000_002_000, tool: "fetch_url", arguments: { url: "https://example.com/", ask: "the price" }, result: "12",
+              usage: usage(600, 20), subUsage: { prompt: 900, completion: 15, calls: 1 } },
+        ],
+    });
+    const t = sessionToJson(stored).session.totals;
+    assert.deepEqual(t.byModel, [
+        { model: "(unknown)", calls: 1, tokensIn: 900, tokensOut: 15 },
+        { model: "minicpm-v:8b", calls: 2, tokensIn: 1500, tokensOut: 90 },
+        { model: "qwen3:32b", calls: 2, tokensIn: 1000, tokensOut: 60 },
+    ]);
+    assert.equal(t.tokensIn, 1000);
+    assert.equal(t.subcallTokens, 2505);
+    sumHolds(t);
+});
+
+test("two runs with the same calls in another order and other clocks diff equal on totals: byModel is sorted and not volatile", async () => {
+    const { VOLATILE_FIELDS } = await import("../src/export-schema.ts");
+    assert.ok(!VOLATILE_FIELDS.some((f) => f.startsWith("session.totals.byModel")), "a diff keeps byModel");
+    const a = agentSession();
+    a.steps[0].subUsage = { prompt: 10, completion: 1, calls: 1, byModel: [{ model: "zz-reader", prompt: 10, completion: 1, calls: 1 }] };
+    a.steps[1].subUsage = { prompt: 20, completion: 2, calls: 1, byModel: [{ model: "aa-utility", prompt: 20, completion: 2, calls: 1 }] };
+    const b = agentSession({ createdTs: 1_800_000_000_000, lastTs: 1_800_000_050_000 });
+    b.steps[0].subUsage = { prompt: 20, completion: 2, calls: 1, byModel: [{ model: "aa-utility", prompt: 20, completion: 2, calls: 1 }] };
+    b.steps[1].subUsage = { prompt: 10, completion: 1, calls: 1, byModel: [{ model: "zz-reader", prompt: 10, completion: 1, calls: 1 }] };
+    const ta = sessionToJson(a).session.totals, tb = sessionToJson(b).session.totals;
+    const { wallMs: _wa, ...ka } = ta, { wallMs: _wb, ...kb } = tb;
+    assert.deepEqual(ka, kb, "after the volatile wallMs, the totals of the two runs are equal");
+    assert.deepEqual(ta.byModel.map((m) => m.model), ["aa-utility", "gemma4:31b", "zz-reader"]);
+});
