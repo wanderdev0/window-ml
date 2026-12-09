@@ -42,10 +42,11 @@ test("runConfig hands run-once noTab only for a task that sets it", () => {
 
 // --- refusing what the harness cannot honour, before anything launches ---
 
-test("runOnce refuses a run with no tab that has no surface or names a start page, and a shell that approves another tool", async () => {
+test("runOnce refuses a run with no tab that has no surface, names a start page or a crash, and a shell that approves another tool", async () => {
     assert.equal(NO_TAB, -1, "the browser's chrome.tabs.TAB_ID_NONE, as no-tab.ts names it");
     await assert.rejects(runOnce({ noTab: true }), /`noTab` needs a UI `surface`/);
     await assert.rejects(runOnce({ noTab: true, surface: "hud", start: "/step3" }), /`noTab` with a `start` page/);
+    await assert.rejects(runOnce({ noTab: true, surface: "hud", crashAt: 1, crashHint: false }), /`noTab` with `crashAt`: a run with no tab has no page to crash/);
     await assert.rejects(runOnce({ surface: "hud", shell: { approve: ["click"] } }), /`shell.approve` names only exec and python_exec/);
     await assert.rejects(runOnce({ surface: "hud", shell: { approve: [] } }), /`shell.approve` names only/);
 });

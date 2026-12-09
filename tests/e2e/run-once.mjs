@@ -525,6 +525,7 @@ export async function runOnce(cfg = {}) {
     // A run with no tab: refused before anything starts (the fake model, the page server, a browser).
     if (noTab && !surface) throw new Error("runOnce: `noTab` needs a UI `surface`: a run with no tab is one the worker built");
     if (noTab && cfg.start != null) throw new Error("runOnce: `noTab` with a `start` page: a run with no tab is never on a page");
+    if (noTab && crashAt != null) throw new Error("runOnce: `noTab` with `crashAt`: a run with no tab has no page to crash");
     // Refused before anything starts, never run without: a cell measured with no crash, or as the wrong arm, would be
     // scored as if it had been.
     if (crashAt != null) {
