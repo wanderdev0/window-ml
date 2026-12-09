@@ -166,6 +166,9 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
     const left = { url: snap.p.pageUrl };
     snap.tabId = toTabId;
+    // On a tab now: no longer a run held since a browser restart (sw-runs.ts hydrate), so a later detach and resume is told
+    // of the detach, not of the restart.
+    snap.restarted = false;
     const origin = new URL(url).origin;
     snap.p = { ...offNoTab(snap.p), pageOrigin: origin, pageUrl: url, pageTitle: tab.title || undefined };
     // The person choosing the tab is the consent the cross-domain gate asks for (agent-tools.md, "Variant B"). A tab the
