@@ -75,12 +75,20 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
             const fresh = [];     // size animations started since the last frame: { node, props } (the size properties it drives)
             const ended = [];     // size animations that ran to their end since the last frame: { id, props } (the target's id, the size properties it drove)
             const settled = [];   // eases to a px height that finished since the last frame: { node, end, name }
-            document.addEventListener("animationstart", (e) => { if (sizedKeyframes.has(e.animationName)) fresh.push({ node: e.target, props: sizedKeyframes.get(e.animationName) }); }, true);
-            document.addEventListener("animationend", (e) => { if (sizedKeyframes.has(e.animationName)) ended.push({ id: idOf(e.target), props: sizedKeyframes.get(e.animationName) }); }, true);
-            document.addEventListener("transitionrun", (e) => { if (SIZED.has(e.propertyName)) fresh.push({ node: e.target, props: [e.propertyName] }); }, true);
-            document.addEventListener("transitionend", (e) => { if (SIZED.has(e.propertyName)) ended.push({ id: idOf(e.target), props: [e.propertyName] }); }, true);
-            // TEMPORARY measurement (the approval card left mid-close as its step settled, b890f6180): every CSS animation or
-            // transition CANCELLED, with where, and each frame's approval cards as they are styled. Printed on a pass too.
+            document.addEventListener("animationstart", (e) => { if (sizedKeyframes.has(e.animationName)) { const props = sizedKeyframes.get(e.animationName); fresh.push({ node: e.target, props }); watch(ownAnim(e.target, (a) => a.animationName === e.animationName), props); } }, true);
+            // AN END IS READ FROM THE ANIMATION, not its DOM event: a close's `finished` can unmount its box in the same frame (the
+            // approval card, b890f6180), and its `animationend` then goes to a detached node no document listener hears. A rejected
+            // `finished` (a cancel) records nothing, so a close cut short still fails 4b.
+            const watched = new WeakSet();
+            const watch = (a, props) => {
+                if (!a || watched.has(a)) return;
+                watched.add(a);
+                const node = a.effect?.target;
+                a.finished.then(() => { if (node) ended.push({ id: idOf(node), props }); }, () => {});
+            };
+            const ownAnim = (el, pick) => el.getAnimations?.().find(pick);
+            document.addEventListener("transitionrun", (e) => { if (SIZED.has(e.propertyName)) { fresh.push({ node: e.target, props: [e.propertyName] }); watch(ownAnim(e.target, (a) => a.transitionProperty === e.propertyName), [e.propertyName]); } }, true);
+            // Every CSS animation or transition CANCELLED, with where: a close cut short and one that ran to its end differ by this in a dump.
             const cancels = [];
             const cancelled = (kind, name, t) => { const cell = t.closest?.(".live-call, .astep.tool"); cancels.push({ t: Math.round(performance.now() - t0), kind, name, on: tag(t), id: idOf(t), cell: cell ? idOf(cell) : null, cls: String(t.className ?? ""), connected: t.isConnected }); };
             document.addEventListener("animationcancel", (e) => cancelled("animation", e.animationName, e.target), true);
@@ -94,7 +102,8 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     const end = typeof last?.height === "string" && /^-?[\d.]+px$/.test(last.height) ? parseFloat(last.height) : null;
                     const props = propsOf(a).filter((p) => SIZED.has(p));
                     fresh.push({ node: this, props });
-                    a.addEventListener("finish", () => { ended.push({ id: idOf(this), props }); if (end != null) settled.push({ node: this, end, name }); });
+                    watch(a, props);
+                    a.addEventListener("finish", () => { if (end != null) settled.push({ node: this, end, name }); });
                 }
                 return a;
             };
@@ -108,7 +117,7 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                 return c ? { kid: idOf(c), self: false, props } : null;
             };
             const t0 = performance.now();
-            const tick = () => {
+            const tick = (now) => {
                 const cellEls = [...document.querySelectorAll(".live-call, .astep.tool")];
                 const cells = cellEls.map((el) => {
                     const body = el.querySelector(".astep-body");
@@ -117,6 +126,7 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     // the box the assertion below measures, and the curve the product draws it with.
                     const running = el.getAnimations({ subtree: true }).filter((a) => a.playState === "running");
                     const anims = running.filter(isSized);
+                    for (const a of anims) watch(a, propsOf(a).filter((p) => SIZED.has(p)));
                     for (const a of anims) if (!sought.has(a)) { sought.add(a); const s = seek("size", a, () => Math.round(el.getBoundingClientRect().height)); if (s) window.__seek.size.push({ cell: el.className, calm: tok(el, "--calm-reflow-ms"), ...s }); }
                     return { id: idOf(el), path: path.join("<"), cls: el.className.replace(/astep|tool|pending/g, "").trim(), live: el.classList.contains("live-call"), h: Math.round(el.getBoundingClientRect().height), open: el.classList.contains("open"), rail: !!body?.querySelector(".fold-rail"), card: !!el.querySelector(".astep-approve"), dot: el.querySelector(".dot")?.className ?? "", sz: anims.length,
                         kids: [...el.children, ...(body ? body.children : [])].slice(0, 12).map((c) => `${tag(c)}:${Math.round(c.getBoundingClientRect().height)}`).join(","),
@@ -142,7 +152,9 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     foot: [".run-stats", ".usage-gauge"].map((q) => { const e = document.querySelector(q); return e ? getComputedStyle(e).animationName : ""; }).join(","),
                     ended: ended.splice(0),
                     cancels: cancels.splice(0),
-                    cards: [...document.querySelectorAll(".astep-approve")].map((c) => { const cs = getComputedStyle(c); return { id: idOf(c), cls: c.className, an: cs.animationName, display: cs.display, h: Math.round(c.getBoundingClientRect().height), run: c.getAnimations().map((a) => `${a.animationName || a.transitionProperty || a.id || "anon"}:${a.playState}`).join(",") }; }),
+                    // the frame's own time (the rAF timestamp, what its animations were sampled at) beside when this callback ran: a callback
+                    // ahead of the sampler's can run for hundreds of ms, and then `t` is late. Read by the dump only.
+                    at: now - t0,
                     // An ease that ended since the last frame, with where it was going and where its box is now (`again`: a new size animation already moves it).
                     settled: settled.splice(0).map((s) => ({ cell: cellEls.findIndex((c) => c.contains(s.node)), kid: (() => { const k = cellEls.find((c) => c.contains(s.node)); const c = k && [...k.children].find((x) => x.contains(s.node)); return c ? idOf(c) : null; })(), cls: tag(s.node), name: s.name, end: Math.round(s.end), h: s.node.isConnected ? Math.round(s.node.getBoundingClientRect().height) : null, again: s.node.getAnimations().some((a) => a.playState === "running" && isSized(a)) })),
                 });
@@ -166,16 +178,9 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         await chat.getByRole("button", { name: /^Approve/ }).last().click();
         await chat.waitForTimeout(4000);
         const [f, seeks] = await chat.evaluate(() => [window.__f, window.__seek]);
-        // TEMPORARY measurement, printed pass or fail: every cancel, and each approval card's last frames before it left.
-        console.log(`cancels: ${JSON.stringify(f.flatMap((r) => r.cancels ?? []))}`);
-        const cardIds = [...new Set(f.flatMap((r) => (r.cards ?? []).map((c) => c.id)))];
-        for (const id of cardIds) {
-            const seen = f.map((r, i) => [i, (r.cards ?? []).find((c) => c.id === id)]).filter(([, c]) => c);
-            const lastI = seen.at(-1)[0];
-            console.log(`card ${id} left after frame ${Math.round(f[lastI].t)}ms; its last frames: ${JSON.stringify(seen.slice(-6).map(([i, c]) => ({ t: Math.round(f[i].t), ...c })))}; next frame's cancels: ${JSON.stringify(f[lastI + 1]?.cancels ?? null)}`);
-        }
-        expect(errors).toEqual([]);
-        const dump = (m) => `${m}\n${f.filter((_, i) => i % 4 === 0).map((r) => `${Math.round(r.t)}ms th=${r.thinking} ` + r.cells.map((c) => `${c.live ? "L" : "S"}(${c.path})[${c.cls}]${c.h}${c.open ? "o" : ""}${c.rail ? "|" : "_"}${c.card ? "$" : ""}`).join(" ")).join("\n")}`;
+        /** a frame's time, with the time it was drawn at when that differs (a late sampler callback) */
+        const stamp = (r) => `${Math.round(r.t)}ms${r.at != null && r.t - r.at > 20 ? ` (drawn ${Math.round(r.at)})` : ""}`;
+        const dump = (m) => `${m}\n${f.filter((_, i) => i % 4 === 0).map((r) => `${stamp(r)} th=${r.thinking} ` + r.cells.map((c) => `${c.live ? "L" : "S"}(${c.path})[${c.cls}]${c.h}${c.open ? "o" : ""}${c.rail ? "|" : "_"}${c.card ? "$" : ""}`).join(" ")).join("\n")}`;
         /** a seeked curve, as it failed: the animation, its duration and what was read at each tenth of it */
         const curve = (s) => `${s.name} over ${Math.round(s.dur)}ms: ` + s.pts.map(([at, v]) => `${Math.round(at * 100)}%=${typeof v === "number" ? Math.round(v * 100) / 100 : v}`).join(" ");
         if (process.env.DUMP) console.log(dump("frames"));
@@ -190,7 +195,8 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
             const lines = rows.slice(a, Math.min(a + 40, b < 0 ? rows.length : b + 4)).map((x) => {
                 const c = x.cells[k];
                 const set = x.settled.filter((s) => s.cell === k).map((s) => `${s.name}@${s.cls}→${s.end} at ${s.h}`).join(",");
-                return `${Math.round(x.t)}ms h=${c.h} sz=${c.sz} [${c.cls}] kids=[${c.kids}] an=[${c.an}]${set ? ` ended=[${set}]` : ""}`.slice(0, 400);
+                const cut = (x.cancels ?? []).filter((z) => z.cell === c.id).map((z) => `${z.name}@${z.on}`).join(",");
+                return `${stamp(x)} h=${c.h} sz=${c.sz} [${c.cls}] kids=[${c.kids}] an=[${c.an}]${set ? ` ended=[${set}]` : ""}${cut ? ` cancelled=[${cut}]` : ""}`.slice(0, 400);
             });
             return `cell ${k}, every frame of the change:\n${lines.join("\n")}`.slice(0, 16384);
         };

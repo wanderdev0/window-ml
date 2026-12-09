@@ -312,16 +312,18 @@ test("unexplainedJump: a frame with no cell at the place does not break the chai
 
 // --- real-page instances the rule caught ---
 
-test("unexplainedJump: the approval card removed 80 ms into its close as the step settled (b890f6180, run 48326323604, e2e 1/3, 9485 → 9536 ms) is a jump", () => {
-    // chat-step-close (height, padding) running on the card at 82 px (94 with its margin); in the next frame the card is gone and no end was seen
+test("unexplainedJump: the approval card's close across a 360 ms frame (b890f6180, run 48326323604, e2e 1/3): its end recorded from `finished` explains the unmount; a rejected `finished` records nothing and fails as a close cut short", () => {
+    // chat-step-close (height, padding) running on the card at 82 px (94 with its margin) in a frame drawn ~135 ms into the close; the
+    // next frame came after the 0.4 s close had ended, its `finished` had unmounted the card, and its `animationend` went to a detached node
     const a = frame(9485, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body.railed", 1169, true), kid(CARD, "astep-approve.closing", 94, true)], { pad: 3 });
     const b = frame(9536, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body.railed", 1169, true)], { pad: 3 });
     assert.equal(a.cells[0].h, 1298);
     assert.equal(b.cells[0].h, 1204);
+    // `finished` rejected (a cancel): no end recorded
     const j = unexplainedJump([a, b], 0);
     assert.equal(j?.total, 94);
     assert.deepEqual(j.why, ["9536ms: astep-approve.closing unmounted -94px with no size animation on it"]);
-    // the same unmount with the close's end seen between the two frames is excused: what fails is the end never coming
+    // `finished` resolved between the two frames: the sampler records the end on the card's id, attached or not
     const done = frame(9536, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body.railed", 1169, true)], { pad: 3, ended: [CARD] });
     assert.equal(unexplainedJump([a, done], 0), null);
 });
