@@ -268,6 +268,12 @@ scrubs those values. A secret fixture is a fixed fake string, never a real crede
 `display` sets the viewport and device pixel ratio, and a cell's `startParams` adds query parameters to the start route
 (a page drawn per cell); both are also `apply` effects. `specs/secrets.bench.ts` and `specs/marker.bench.ts` use them.
 
+A `surface` task can also cap its steps (`maxSteps`, the start request's budget) and crash its tab: `crashAt: N` sends
+CDP `Page.crash` when the run's Nth page tool call starts (`bench/crash-arm.mjs` `PAGE_TOOLS`), and the run writes
+`crash.json`. A crash cell must be built as the arm it names (`__CRASH_ERROR_HINT__`, read back from the bundle), or
+run-once refuses it. Both fields are part of the cache key only when set. `specs/crash-arms.bench.ts` uses them, scored
+by `crash-extract.mjs` and `check-crash.mjs` (notebooks/move-run/crash-arms/README.md).
+
 `incognito: true` on a task (or a cell's `apply`) turns on the extension's "Allow in Incognito" before the run. A
 fresh install has it off, and so does every other run here: a private rendered fetch (`fetch_url({ rendered: true })`
 without credentials) then returns guidance instead of the page, so a task about rendering MUST set it or it measures
