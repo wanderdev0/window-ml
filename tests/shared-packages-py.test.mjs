@@ -439,9 +439,25 @@ test("an engine message past 200 characters is cut at 200 with the count", { ski
     assert.deepEqual(e, { message: `"wmllongmsg.py" could not be written (${"m".repeat(200)}…(+100 chars))${STAY}`, clash: false });
 });
 
-test("a wheel whose own entries clash (a file, then a path under it) answers the engine's code and is no clash with what is installed", { skip }, () => {
+test("a wheel whose own entries clash (a file, then a path under it) answers the engine's code and is no clash with what is installed", { skip }, async () => {
     const e = putThrew([["wmlself", bytes("")], ["wmlself/b.py", bytes("")]]);
     assert.deepEqual(e, { message: `"wmlself/b.py" could not be written (ENOTDIR)${STAY}`, clash: false });
+    assert.equal(sizeAt("wmlself"), 0, "the first entry, written, is on disk");
+    assert.equal(py.FS.isFile(py.FS.stat(`${SHARED_PACKAGES}/wmlself`).mode), true);
+    assert.equal(sizeAt("wmlself/b.py"), null, "the second entry is absent");
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmlself`)}, "w")`, `${SHARED_PACKAGES}/wmlself`, "the first entry the failure left is marked");
+});
+
+test("a failure that creates nothing of its own entry still says what the wheel wrote before it stays: an earlier entry is on disk and marked", { skip }, async () => {
+    // `wmlA/` exists before the put, so the failing entry creates no directory: only the earlier write keys the clause.
+    assert.equal(putThrew([["wmlA/keep.py", bytes("K = 1\n")]]), null);
+    const before = treeDigest();
+    const e = failing("open", `${SHARED_PACKAGES}/wmlA/b.py`, "ENOSPC", () => putThrew([["wmlA/a.py", bytes("A = 1\n")], ["wmlA/b.py", bytes("B = 1\n")]]));
+    assert.deepEqual(e, { message: `"wmlA/b.py" could not be written (ENOSPC)${STAY}`, clash: false });
+    assert.notEqual(treeDigest(), before);
+    assert.equal(sizeAt("wmlA/a.py"), 6, "the earlier entry is on disk, whole");
+    assert.equal(sizeAt("wmlA/b.py"), null);
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmlA/a.py`)}, "w")`, `${SHARED_PACKAGES}/wmlA/a.py`, "the earlier entry is marked");
 });
 
 test("a refused entry's name is quoted on one line and cut at 200 characters with the count", { skip }, () => {

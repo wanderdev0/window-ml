@@ -246,6 +246,13 @@ test("cutText: a surrogate pair across the cut is kept out whole, never split", 
     assert.ok(cut.isWellFormed(), "a lone surrogate was left");
 });
 
+test("cutText: a surrogate pair that ends at the cut is kept whole, not dropped", () => {
+    const s = `${"a".repeat(198)}\u{1F600}${"b".repeat(10)}`;   // the pair is characters 199 and 200
+    const cut = cutText(s);
+    assert.equal(cut, `${"a".repeat(198)}\u{1F600}…(+10 chars)`);
+    assert.ok(cut.isWellFormed(), "a lone surrogate was left");
+});
+
 // --- rowsFromAnswer: valid lists ---
 
 test("rowsFromAnswer: a valid list gives fresh equal rows", () => {
