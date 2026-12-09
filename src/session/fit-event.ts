@@ -169,8 +169,8 @@ const MAX_HOST = 253;
 /**
  * A URL too long for the hub, cut so that what is left still names the SAME site and says it was cut: an http(s) URL
  * keeps its origin (`https://host/…`), a `data:` URL its media type (`data:image/png;base64,…`), a URL whose origin is
- * opaque its scheme (`chrome-extension:…`), and a host longer than a real one, or anything unparseable, only "…". A
- * reader that takes a host from it (`hostOf`, page-chip.tsx, ListScreen.tsx) gets the real host, or none.
+ * opaque or not its own its scheme (`chrome-extension:…`, `blob:…`), and a host longer than a real one, or anything
+ * unparseable, only "…". A reader that takes a host from it (`hostOf`, page-chip.tsx, ListScreen.tsx) gets the real host, or none.
  */
 export function cutUrl(url: string): string {
     const data = /^data:([^,]{0,64}),/i.exec(url);
@@ -179,7 +179,8 @@ export function cutUrl(url: string): string {
     try { u = new URL(url); } catch { return "…"; }
     if (u.origin === "null") return /^[a-z][a-z0-9+.-]{0,31}:$/i.test(u.protocol) ? `${u.protocol}…` : "…";
     if (u.hostname.length > MAX_HOST) return "…";
-    return `${u.origin}/…`;
+    // A blob: URL's origin is the page that made it, not a site the row was on: keep only the scheme.
+    return u.origin.startsWith(u.protocol) ? `${u.origin}/…` : `${u.protocol}…`;
 }
 
 /**
@@ -216,7 +217,13 @@ export function fitSummary(row: SessionSummary, maxBytes: number): SessionSummar
         const key = longest.path.join(".");
         const v = read(out, longest.path) as string;
         if (ROW_URLS.has(key)) { write(longest.path, cutUrl(v)); cut.add(key); }   // once: what is left is the site
-        else write(longest.path, `${v.slice(0, Math.floor(v.length / 2))}…`);
+        else {
+            // Never end on half of an astral character (an emoji): a lone surrogate is not text.
+            let half = v.slice(0, Math.floor(v.length / 2));
+            const last = half.charCodeAt(half.length - 1);
+            if (last >= 0xd800 && last <= 0xdbff) half = half.slice(0, -1);
+            write(longest.path, `${half}…`);
+        }
         if (short(out) && jsonBytes(out) <= maxBytes) break;
     }
     return out as unknown as SessionSummary;
