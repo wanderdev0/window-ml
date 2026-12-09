@@ -310,6 +310,11 @@ test("C3's reason is folded, loses its trailing stop, and is cut to NO_TAB_REASO
     const reason = long.slice(C3_HEAD.length, long.indexOf(". Use"));
     assert.equal(reason.length, nt.NO_TAB_REASON_MAX, reason);
     assert.ok(reason.endsWith("…"), reason);
+    // At the cap exactly, the reason comes back whole: no ellipsis, nothing lost (`<=`, not `<`).
+    const atCap = "y".repeat(nt.NO_TAB_REASON_MAX);
+    assert.equal(nt.noTabExecOutside(atCap, o), C3(atCap));
+    // One past it is cut.
+    assert.notEqual(nt.noTabExecOutside(atCap + "y", o), C3(atCap + "y"));
 });
 
 // --- RED TEAM: what a run with no tab must not get from its exec (tier 1's routing pass) ---
@@ -398,6 +403,29 @@ test("RED TEAM: C3's reason never carries a registered secret from the script, a
     assert.ok(reason.includes("aaaa"), `control: the long token is in the reason: ${reason.slice(0, 80)}`);
     assert.ok(reason.length <= nt.NO_TAB_REASON_MAX, `the reason is ${reason.length} characters`);
     assert.ok(reason.endsWith("…"), reason.slice(-20));
+});
+
+test("RED TEAM: a registered secret placed ACROSS C3's cut leaves no prefix of itself in the reason, at every offset", T, async () => {
+    // The scrub runs before the cut (sw-run-host.ts, `forModel` on the refusal). Were it dropped, the cut would hand the
+    // model a PREFIX of the value whenever the value straddles NO_TAB_REASON_MAX; a value near the start (the row above)
+    // never meets the cut. So the value is slid across the boundary, one offset per exec.
+    const VALUE = "Zq9SecretValue7731";
+    const nt = await import("../src/sw/no-tab.ts");
+    const ks = Array.from({ length: VALUE.length + 4 }, (_, i) => i);
+    // A run takes at most 20 steps (`maxSteps`), so the sweep is split over runs of 11.
+    for (let at = 0; at < ks.length; at += 11) {
+        const part = ks.slice(at, at + 11);
+        const r = await run({ local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: VALUE }] },
+            calls: part.map((k) => exec("1 " + "c".repeat(nt.NO_TAB_REASON_MAX - 2 - k) + VALUE + "d".repeat(50))) });
+        const out = r.results();
+        assert.equal(out.length, part.length, "every exec answered");
+        for (const [i, t] of out.entries()) {
+            assert.ok(t.startsWith(C3_HEAD), `k=${part[i]} refused as out of the dialect: ${t.slice(0, 120)}`);
+            assert.ok(t.includes("cccc"), `control, k=${part[i]}: the reason carries the script's token: ${t.slice(0, 120)}`);
+            assert.ok(!t.includes(VALUE.slice(0, 4)), `k=${part[i]}: a prefix of the registered value reached the model: …${t.slice(-80)}`);
+        }
+        reachedNothing(r, "a secret across the cut");
+    }
 });
 
 test("RED TEAM: one no-tab run's survey reaches no other run's context: not its task, not its hash, not its pointers", T, async () => {
