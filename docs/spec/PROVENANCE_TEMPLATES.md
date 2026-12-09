@@ -1,7 +1,9 @@
 # Spec: provenance templates, views the model compiles and the data fills
 
-**Status: slice 1 in progress (the `templates` lane, 2026-12-05): its PR 1 builds the grammar and level 1 in
-`src/view/`, which nothing a run can reach calls yet ([Slice 1's level 1, as built](#slice-1s-level-1-as-built)).
+**Status: slice 1 in progress (the `templates` lane, 2026-12-05): its PR 1 built the grammar and level 1 in
+`src/view/`, and its PR 2 level 2, the reference render and the worker's side of compiling, none of which anything a
+run can reach calls yet ([Slice 1's level 1, as built](#slice-1s-level-1-as-built); [level 2, as
+built](#slice-1s-level-2-and-the-worker-entry-as-built)).
 Proposed 2026-12-02.** From Shane's idea of 2026-12-02. The design positions
 are the coordinator's, discussed with Shane; the decisions below are Shane's. Every claim about the existing code was
 read on main at the time of writing; where it was not, the text says "not checked". Names (`compile_view`, `@view:`,
@@ -445,6 +447,41 @@ PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refu
 - The outline's form: `Name[...]` for an element, children joined by `; ` in a block and by `, ` in a text-bearing
   component, `lit` for LITERAL text, `Link(<href>)` and `Image(<src>)` with the chain or `lit`, and `<El> per <chain>:
   ...` for an iteration, with the item count after the chain once level 2 knows it.
+
+### Slice 1's level 2 and the worker entry, as built
+
+Built in slice 1's PR 2, each with rows in `tests/view-value.test.mjs`, `tests/view-render.test.mjs`,
+`tests/view-refusals.test.mjs` or `tests/view-compile-worker.test.mjs`. Nothing a run can reach calls any of it yet.
+
+- Every error spans the node it names: `line`, `col`, `endLine` and `endCol`, 1-based, the end just past the node's
+  last character. A column counts UTF-16 code units, a tab as one; lines end at LF, CRLF, a lone CR, U+2028 and
+  U+2029. A `syntax` error is the one that may name a point rather than a span. An absent type (`data.a as }`) is a
+  `syntax` error, as `tsc` reads it, so every other refusal quotes text of the template.
+- One compile reports every error in one pass, in position order: a refused construct's insides are still checked
+  (the receiver, the arguments and a `.map` body), and the chains in it are still collected for level 2. A call with
+  type arguments is checked as the same call without them, so `data.x.toFixed<number>(2)` names `generic-call` and
+  `toFixed`. Ten errors are listed and the rest counted (`+N more`).
+- Each erased form (kinds 11 and 13) is recorded by key in position order, `erased:paren`, `erased:as`,
+  `erased:satisfies`, `erased:non-null`, `erased:param-type` and `erased:return-type`, for the bench to count beside
+  the refusal keys; parentheses around JSX are not recorded.
+- Level 2 (`src/view/view-value.ts`) resolves each chain over the value's own keys only, so `__proto__` or
+  `constructor` is a key only where the JSON wrote it. A missing or null link before `?.` is ABSENT; one elsewhere is
+  an error naming the keys at that level, or the kind and the item count, never a value. `.length` is refused (slice
+  6 draws it as COMPUTED). An `src` takes an http(s) URL or a `data:image/` URL; an `href` an http(s) URL. An
+  iteration's count in `draws` is the total of its items over every place it iterates, so a nested `.map` counts its
+  items in all its parents. `requires` gives the value's own kind at each leaf.
+- The worker's side (`src/sw/sw-view-compile.ts`) takes one `@tool:<id>` string as the handle and reads it only
+  through the run's own pointers and the stored values the run holds. A handle the run does not hold, another run's,
+  a forged one, or a stored value the claim refuses or that is gone, answers the one text `unknown handle <h>`, so the
+  answer is no oracle for what exists. A handle that is not JSON names its kind; JSON that does not parse says so
+  without the parser's message, which would quote the value. Level 1's errors come back beside an error about the
+  handle; level 2 runs only on a value the run holds. The stored whole is read before the fuller capture, and that
+  before what the model saw.
+- The view id is `@view:` and `toolToken("<run hash>:view:<seq>", n)`, with `n` the call's index within its cell:
+  deterministic, so a replay mints it again, and never a pointer's id. The module keeps no state: the compiled tree
+  and shape are recomputed from the source, and the id is derived.
+- The answer's types are `ViewCompiled` and `ViewNotCompiled` in `src/contract/contract-view.ts`; neither carries a
+  byte of the bound value.
 
 ### What the prior costs
 
