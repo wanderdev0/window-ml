@@ -3,6 +3,7 @@
 import { defineState } from "../state-registry";
 import { noteRunMechanic } from "./sw-runs";
 import { recordRunLog } from "./sw-run-log";
+import { tabNow } from "./top-frame";
 
 /** The one `chrome.storage.local` key. No key means off. */
 export const PRIVACY_KEY = "privacyMode";
@@ -231,7 +232,7 @@ export const privacyTabAt = (tabId: number, url: string): Promise<void> => editS
  */
 const privacyTabFill = (tabId: number): Promise<void> => editState(async (s) => {
     if (!s.tabs.includes(tabId) || s.urls[tabId]) return null;
-    const t = await Promise.resolve(chrome.tabs.get(tabId)).catch(() => null);
+    const t = await tabNow(tabId);
     const url = t ? urlOf(t) : "";
     return url ? bind(s, tabId, await urlHash(url)) : null;
 });
