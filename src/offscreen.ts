@@ -58,6 +58,7 @@ import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
+import { JsHost, type JsWorkerLike } from "./js-sandbox/js-host";
 import { shownText } from "./python/pkg-card";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
@@ -874,6 +875,42 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
         ensureImageWorker().postMessage({ id, url: msg.url });
         return true;
     }
+    return undefined;
+});
+
+// ---- The JS sandbox (js-host.ts, docs/spec/JS_SANDBOX.md): an approved script of a run with no page ----
+// One js-worker per run; its `ml` calls go out as Python's do, stamped HERE with the step's client handle, and their
+// answers come back through `wireByClient`, so `ML_ANSWER` and `postWireAnswer` serve both sandboxes.
+const jsHost = new JsHost({   // state: plumbing — its workers die with this document
+    newWorker: () => new Worker(chrome.runtime.getURL("js-worker.js"), { name: "js" }) as unknown as JsWorkerLike,
+    bindWire: (wire, post, cellId) => {
+        const stamp: WireStamp = { client: wire.client, run: wire.run, worker: true };
+        wireByClient.set(wire.client, { post, runMsgId: cellId, principal: `run:${wire.run}`, fakeKey: fakeKeyOf(stamp, wire.client), calls: new Map() });
+    },
+    unbindWire: (wire) => { wireByClient.delete(wire.client); },
+    relay: (wire, { seq, call, args }, failed) => {
+        wireByClient.get(wire.client)?.calls.set(seq, call);
+        chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args })
+            .then((answer: { seq?: number; ask?: unknown } | undefined) => {
+                if (answer && typeof answer === "object" && "ask" in answer) return;   // the later ML_ANSWER resolves it
+                return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
+            })
+            .catch((err: unknown) => failed(String((err as Error)?.message || err)));
+    },
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    now: () => performance.now(),
+});
+
+chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
+    // The service worker's word only: a run's approved cell (JS_RUN), and a run's end (JS_END_RUN).
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
+    if (msg?.type === "JS_RUN" && typeof msg.run === "string" && msg.run && typeof msg.script === "string") {
+        const wire = msg.wire && typeof msg.wire.client === "string" ? { client: String(msg.wire.client), run: msg.run } : undefined;
+        void jsHost.runCell(msg.run, msg.script, wire).then(sendResponse);
+        return true;
+    }
+    if (msg?.type === "JS_END_RUN" && typeof msg.run === "string") jsHost.endRun(msg.run);
     return undefined;
 });
 
