@@ -105,6 +105,14 @@ own code, and a worker-driven loop is woken by things the person does not see.
      worker was down (during the reload) leaves the stored hash stale, so a differing hash does not mean a different
      tab, and re-matching would move the cover off the tab the person chose.
   6. The cold-start gate waits for this query and match as it waits for the first read.
+  7. A LOST SALT (`privacyModeSalt` absent, shorter than 32 characters, not a string, or its read failing) while the
+     switch holds a hash, bound or pending, covers every tab until the switch is reset, as a value that cannot be read
+     does; nothing is rewritten. A new salt would match none of the hashes made with the lost one, so a salt is made
+     only while no hash is held (the first cover). The match answers this before it sets the marker, so a worker after
+     an eviction matches again and stays closed rather than trusting last session's tab ids. Mid-session, a navigation
+     or a new cover makes no salt over held hashes: the tab-id cover holds, and pending entries stop matching for that
+     session. Turning the switch off writes a value with no hash, and the next cover makes a fresh salt; until the
+     control ships (build order, step 3) the person has no way to do that.
 
   The two costs, accepted by Shane (2026-12-03): every tab on the covered URL is covered, since two restored tabs on
   one URL cannot be told apart (no API ties a restored tab to its old one: `tab.sessionId` is absent on live tabs,
@@ -254,6 +262,10 @@ None of these reaches a page or names a URL.
   a pointer read it asks for from that moment are each refused; and its stream after that point reaches nothing.
 - A bad value: a malformed `privacyMode` covers every tab and is never rewritten by the worker; a storage read that
   fails covers every tab.
+- A lost salt, each way (absent, short, not a string, its read failing), with a bound and with a pending entry: after
+  a restart every tab is covered, nothing is written, and an eviction keeps it so; mid-session a navigation or a new
+  cover makes no salt and the worker's copy stays as stored. A salt is made at the first cover, and at a restart whose
+  switch holds no hash yet.
 - "All tabs": a rendered or a credentialed `fetch_url` and a Sheets read answer the fixed text; the Sheets title read
   makes no request and answers null; a plain fetch runs.
 - The focus line with a covered tab in front: no line, the same as unknown focus.
