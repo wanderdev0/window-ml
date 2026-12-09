@@ -236,6 +236,14 @@ margin before the cell's kill, counted from the cell's start: the rule #2318 bui
 is answered as declined, and the call throws `Denied` in the script. Row: a cell whose `ml.sh` call asks and is never
 answered ends by the ask's deadline, before the cell's kill, with the call thrown as `Denied` and nothing started.
 
+**A cell's wall time is bounded (ruled 2026-12-09).** The offscreen document counts a cell's ENGINE time from the
+worker's marks (`run` while QuickJS executes, `wait` while it waits on an `ml` answer) and ends the worker once that
+time reaches `JS_CELL_MS + JS_KILL_MS`, however the script splits it into bursts between calls. Waits are not counted,
+but each is bounded by its call's own end (an ask's deadline, a wire call's answer), and a cell makes at most
+`STEP_BUDGET` wire calls. So a cell's wall time is at most `JS_CELL_MS + JS_KILL_MS` of engine time plus `STEP_BUDGET`
+waits, each within its ask's deadline. The marks are posted by the worker's own code around the engine, never by
+anything the realm can call (red-team part B).
+
 A cell's pending jobs end with it: when the script's promise settles, or a bound stops it, the runtime is disposed, so
 a callback the script scheduled never runs after its result is sent.
 

@@ -91,6 +91,40 @@ test("time the engine waits on an ml answer is not the cell's: the kill counts r
     assert.equal((await p).stop, "kill");
 });
 
+test("engine bursts between many ml waits SUM: the kill lands once their total reaches cellMs + killMs", async () => {
+    const { host, workers, advance } = rig();
+    const p = host.runCell("A", "for (;;) await ml.getModel()", { client: "c1", run: "A" });
+    for (let i = 0; i < 10; i++) {          // 10 bursts of 10 ms of engine time, each followed by a long wait
+        advance(10);
+        workers[0].say({ id: 1, engine: "wait" });
+        advance(5_000);
+        workers[0].say({ id: 1, engine: "run" });
+    }
+    assert.equal(workers[0].terminated, false, "100 ms of engine time: under the 110 ms bound");
+    advance(9);
+    assert.equal(workers[0].terminated, false);
+    advance(1);
+    assert.equal(workers[0].terminated, true, "the 110th ms of engine time, whatever the waits between");
+    assert.equal((await p).stop, "kill");
+});
+
+test("a repeated mark changes nothing: run after run does not re-arm a fresh budget, wait after wait does not refund", async () => {
+    const { host, workers, advance } = rig();
+    const p = host.runCell("A", "x", { client: "c1", run: "A" });
+    advance(50);
+    workers[0].say({ id: 1, engine: "run" });
+    workers[0].say({ id: 1, engine: "run" });
+    advance(30);
+    workers[0].say({ id: 1, engine: "wait" });
+    workers[0].say({ id: 1, engine: "wait" });
+    workers[0].say({ id: 1, engine: "run" });
+    advance(29);
+    assert.equal(workers[0].terminated, false);
+    advance(1);
+    assert.equal(workers[0].terminated, true, "50 + 30 + 30 = 110");
+    assert.equal((await p).stop, "kill");
+});
+
 test("a cell queued behind a killed one runs on a fresh worker", async () => {
     const { host, workers, advance } = rig();
     const p1 = host.runCell("A", "for(;;){}"), p2 = host.runCell("A", "return 2");
