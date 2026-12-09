@@ -265,7 +265,10 @@ class Parser {
         this.ws();
         const from = this.i;
         this.skipType(stops, arrow, stopAtEq);
-        return this.node("Type", from, { text: this.src.slice(from, this.i).trimEnd() });
+        const text = this.src.slice(from, this.i).trimEnd();
+        // an absent type is a syntax error, as tsc reads it ("Type expected"): there is no type to name a refusal by
+        if (!text) this.stop(from, this.eof() ? "the template ends where a type was expected" : "expected a type");
+        return this.node("Type", from, { text });
     }
 
     /** Skip a type annotation up to one of `stops` at depth 0 (or `=>` when `arrow`, or a default's `=` when

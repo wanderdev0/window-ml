@@ -947,7 +947,11 @@ test("type words outside the form: true and false are literal types; never, void
     // a keyword takes no generic arguments and no dotted tail (a name does): the keyword list is what tells them apart
     refused(slot("{data.a as string<number>}"), "type:other");
     refused(slot("{data.a as any.x}"), "type:other");
-    refused(slot("{data.a as }"), "type:other");
+    // an absent type is a syntax error, as tsc reads it ("Type expected"), at the place the type was expected
+    for (const src of [slot("{data.a as }"), slot("{data.a satisfies }"), "({ data }: ) => <Text>a</Text>", "({ data }) => <List>{data.a.map((i: ) => <Li>{i}</Li>)}</List>"]) {
+        const r = refused(src, "syntax");
+        assert.deepEqual(r.errors.map(e => e.text), ["expected a type"], src);
+    }
 });
 
 test("type arguments on a call are refused by name; only the receiver and the arguments are read as chains", () => {
