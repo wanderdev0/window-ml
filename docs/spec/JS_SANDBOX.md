@@ -1,11 +1,16 @@
 # Spec: JavaScript in a run with no page (the JS sandbox, tier 2)
 
-**Status: PROPOSED (2026-12-08). Nothing built.** Shane decided on 2026-12-08 (the coordinator's session) that a run
+**Status: ACCEPTED (2026-12-09); being built. P1, the engine alone and reachable from no run, is in (`src/js-sandbox/`,
+`tests/js-sandbox.test.mjs`).** Shane accepted the engine dependency on 2026-12-09 in the coordinator's session (QuickJS-ng,
+the read-only evaluator first and the engine as the fall-through); the coordinator accepted the build plan the same day:
+P1 the engine, P2 its host and its `ml`, `fetch` on the wire in packages' lane, the routing rows, then the routing (P3).
+
+Written 2026-12-08: Shane decided on 2026-12-08 (the coordinator's session) that a run
 with no tab gets JavaScript with `ml.sh`. It comes in two tiers. Tier 1 is [`TABLESS_RUN.md`](TABLESS_RUN.md)'s: a
 detached run is offered `exec`, answered by the worker's read-only survey with no `document`. This file is tier 2: where
 an APPROVED script outside the read-only dialect runs when there is no page, and with which `ml`. Facts about the code
 were read from main at dc14fb1f; the package figures were read from the npm registry on 2026-12-08. A claim marked
-"not checked" was not. The engine dependency below is not yet accepted by Shane; nothing is built until it is.
+"not checked" was not. The engine dependency below is accepted (above); the figures P1 checked say so.
 
 ## What it is
 
@@ -44,7 +49,9 @@ sqlite-wasm and pdf.js. No CSP changes.
 | Packages | `quickjs-emscripten-core` 0.32.0 (the TypeScript binding) and `@jitl/quickjs-ng-wasmfile-release-sync` 0.32.0 (the engine) | `@jitl/quickjs-wasmfile-release-sync` 0.32.0 |
 | Licence | MIT (both packages; QuickJS and QuickJS-ng are MIT) | MIT |
 | The `.wasm` | 528,551 bytes (`dist/emscripten-module.wasm`) | 503,134 bytes |
-| Package size, unpacked | the binding 794,874 bytes; the engine: not checked (the Bellard engine's is 649,548) | |
+| Package size, unpacked | the binding 794,874 bytes; the engine 675,582 bytes (checked by P1 from the registry; the Bellard engine's is 649,548) | |
+| Engine version embedded | QuickJS-ng v0.12.1 (checked by P1: the package's README and the string in the `.wasm`) | not checked (not taken) |
+| Brought in with them | `@jitl/quickjs-ffi-types` 0.32.0 (MIT, 79,995 bytes unpacked, types and constants for the binding), a dependency of both packages at that exact version | |
 | npm integrity | engine `sha512-XAX2jjZWWh3M0YaRqi82xMKNW/gkF6mo3MpW3UY2cmVxnQai1JuboVsJQVoLU629iEL4XWvHtO4h5lo7NRnAcg==` | `sha512-BKNDI/TPBfGlLNGYpLrhcDGXmIk4xHm4MRAisOBnOzpXVn9HZWsfmMAc9WMBrAHjvvds6HOikKeaOBKdPdpVrg==` |
 | Upstream | github.com/justjake/quickjs-emscripten, release of 2026-02-16 | same |
 
@@ -54,8 +61,8 @@ host hands the script a QuickJS promise, resolves it when the wire answers, and 
 script writes `await ml.sh.run([...])`, as it would on a page.
 
 **Why QuickJS-ng over Bellard's:** it is the one of the two with regular releases and current ECMAScript support, for 25
-KB more. Not checked: which upstream engine version each 0.32.0 package embeds, and the ng fork's release cadence beyond
-the package dates. Either serves this spec; the choice is Shane's.
+KB more. The ng package embeds QuickJS-ng v0.12.1 (checked by P1). Not checked: the Bellard package's embedded version (not
+taken), and the ng fork's release cadence beyond the package dates.
 
 **How it is pinned and shipped.** As `hash-wasm`, `jsqr` and `pdfjs-dist` are: exact versions in `package.json` (no
 caret), the lockfile's integrity checked by `npm ci`. `build.mjs` copies the one `.wasm` file next to the worker's bundle,
@@ -189,9 +196,26 @@ Constants in one module of the sandbox's own (proposed: a `limits.ts` in a new `
 | `JS_CELL_MS` | 15,000 ms of running time (as `PY_TIMEOUT_MS`) | the engine's interrupt handler, checked by deadline; time spent waiting on an `ml` call is not counted | "The script ran past 15 s and was stopped." |
 | `JS_KILL_MS` | 1,000 ms past an interrupt that did not land | the offscreen document terminates the worker | "The script did not stop when asked and its sandbox was ended." |
 | `JS_MEMORY_BYTES` | 256 MiB (as the Python dialect's byte cap) | `runtime.setMemoryLimit` | "The script ran out of memory (256 MiB) and was stopped." |
-| `JS_STACK_BYTES` | 1 MiB | `runtime.setMaxStackSize` | QuickJS's own `RangeError`, as the script would see it |
+| `JS_STACK_BYTES` | 32 KiB (measured by P1; proposed at 1 MiB) | `runtime.setMaxStackSize` | QuickJS's own `RangeError`, as the script would see it |
 | output | `OUTPUT_CAP.exec` (500 by default, 8,000 ceiling) | as an exec today: the rest is held as a pointer | as an exec today |
 | the wire | `STEP_BUDGET` a cell | the client | `OverBudget`, as for Python |
+
+**The stack bound is under the build's own C stack (measured by P1).** QuickJS checks its stack against the bound, but a
+native recursion (`JSON.stringify` of a deep array, the parser on a deeply nested script, `Array.prototype.sort` calling back)
+runs in the wasm build's own C stack. A bound past that stack lets the recursion overrun it before the check fires, and the
+module aborts. On the 0.32.0 sync build, 128 KiB and more aborted in `JSON.stringify` and 48 KiB in the parser; 32 KiB held on
+every deep native path tried (the row "the stack bound"). The cost: plain JS recursion runs about 200 frames deep at 32 KiB (measured: 200 calls of a one-line function, 165 with a `try` in each). A deeper stack needs a build of the engine with a larger C stack, which no 0.32.0 package ships (Open).
+
+**Two more ends, with their words** (P1; they come to the coordinator with the rest of the text):
+
+- A promise nothing can settle: with no job left and the script's promise pending, the cell ends at once, "The script's
+  promise never settled: nothing it was waiting for can answer." Once the script has `ml` (P2), a call the wire has not
+  answered yet is something that can answer, and the cell waits for it.
+- The engine itself failing (a wasm abort, which the stack bound exists to prevent): "The script's sandbox failed and was
+  restarted; nothing of the script was kept." The module is not used again; the worker loads it anew for the next cell.
+- A result `JSON` cannot write (a cycle, a `BigInt`, a nesting past the stack) is said so, "The script's result could
+  not be read as JSON: <the error>", never handed back as something else. The result is written by the realm's own
+  `JSON.stringify` and only PARSED in the worker, as data.
 
 **A cell waiting on the person.** `JS_CELL_MS` does not count time spent in an `ml` call, so a nested ask (an `ml.sh`
 call or an `ml.fetch` no policy decides) is bounded by its own deadline, not by the cell's. The cell holds a lease as a
@@ -247,10 +271,14 @@ Tier 1 as built (`detached-exec`, move-run's branch at e9ce3147, not merged when
 | Outcome | Tier 1 | With this built |
 | --- | --- | --- |
 | answered (inside the dialect, no page read) | the survey's value | unchanged: the sandbox never sees it |
-| needs-page (the script reaches `document` or another page member), or `world: "page"` | C2, "this run has no tab, so a script here has no `document` or page …" | unchanged: no realm without a page has a `document`, so asking the person would ask about a script that cannot work |
+| needs-page (the script reaches `document` or another page member), or `world: "page"` | C2, "this run has no tab, so a script here has no `document` or page …" | unchanged, BEFORE the gate (ruled by the coordinator, 2026-12-09): no realm without a page has a `document`, so asking the person would ask about a script that cannot work |
 | out-of-dialect (not read-only, reaches no page: `JSON.parse = null`, `eval`, a C-style `for`) | C3, "… and this one is not: <reason>. Use `python_exec` …" | goes to the approval gate; approved, it runs here; denied, nothing runs |
 | any exec with `autoApproveReadonly` off | C4, "… \"Auto-approve read-only exec calls\" is off in Settings …" | every exec goes to the gate; approved, a script inside the dialect is still answered by the survey, anything else runs here |
-| held, threw | C2 | unchanged; neither is reachable with no tab today (pinned on the pure row only) |
+| held, threw, declined | C2 | unchanged, before the gate (the same ruling); held and threw are not reachable with no tab today (pinned on the pure row only) |
+
+**With `autoApproveReadonly` off** (ruled 2026-12-09), every exec asks first, and after the person approves, the survey's
+classification still runs: a script inside the dialect is answered by the survey, a needs-page script gets C2 without
+running, and anything else runs in the sandbox. A row pins the approved needs-page case.
 
 C3 and C4 are retired in the same PR, with the tier 1 rows that pin them replaced by rows pinning the gate and the
 sandbox. C2 stays, and its pointer to `python_exec` stays true. The start clause (`noTabExecClause`, which names `ml.sh`
@@ -268,6 +296,10 @@ only when the run is offered it) is replaced by the one under "The text".
   route.
 
 ## Open
+
+- **A deeper stack.** 32 KiB allows about 200 frames of plain recursion. Raising it needs the engine built with a larger
+  C stack (emscripten's `STACK_SIZE`), which is a build of our own rather than the npm package: the Pyodide core's kind of
+  recipe ([`docs/dev/pyodide-build.md`](../dev/pyodide-build.md)). Worth it only if real scripts meet the bound.
 
 - **State across cells.** Python's worker-hosted run keeps one namespace; this spec keeps none. Whether a JS run wants
   one is [`REPL_STATE_SLOT.md`](REPL_STATE_SLOT.md)'s kind of question and is not decided here.

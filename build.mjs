@@ -46,6 +46,9 @@ const ENTRIES = {
     // PDFs read page by page and drawn (pdf.js, the legacy build, in-thread with its worker half bundled in: no nested worker),
     // a dedicated worker the same offscreen document starts. Its wasm decoders, cmaps and fonts go to dist/pdfjs/ (copyPdfjs).
     "pdf-worker": "src/pdf/pdf-worker.ts",
+    // The JS sandbox (QuickJS-ng, WASM), a dedicated worker for an approved script in a run with no page
+    // (docs/spec/JS_SANDBOX.md). Its quickjs-ng.wasm is copied next to it (copyQuickjs). Nothing starts it yet.
+    "js-worker": "src/js-sandbox/js-worker.ts",
     // Content-script shell (hosts the iframe) + the Preact app that runs inside
     // the sidebar.html iframe.
     "sidebar-shell": "src/sidebar/shell.ts",
@@ -185,6 +188,11 @@ function copySqlite() {
     cpSync("node_modules/@sqlite.org/sqlite-wasm/dist/sqlite3.wasm", `${BUILD_DIR}/sqlite3.wasm`);
 }
 
+/** The JS sandbox's engine (QuickJS-ng, the sync release build), beside js-worker.js as `JS_WASM_FILE` names it. */
+function copyQuickjs() {
+    cpSync("node_modules/@jitl/quickjs-ng-wasmfile-release-sync/dist/emscripten-module.wasm", `${BUILD_DIR}/quickjs-ng.wasm`);
+}
+
 /** libwebp's encoder, both builds, beside image-worker.js: it picks the SIMD one where the engine has SIMD. */
 function copyWebp() {
     for (const f of ["webp_enc.wasm", "webp_enc_simd.wasm"]) cpSync(`node_modules/@jsquash/webp/codec/enc/${f}`, `${BUILD_DIR}/${f}`);
@@ -268,7 +276,7 @@ if (watch) {
     const sidebarCtx = await esbuild.context({ ...base, entryPoints: uiEntries, minify: true, plugins: [copyPlugin] });
     await coreCtx.watch();
     await sidebarCtx.watch();
-    copyPyodide(); copyKatexFonts(); copySqlite(); copyWebp(); copyPdfjs();   // once — static, not worth recopying on every rebuild
+    copyPyodide(); copyKatexFonts(); copySqlite(); copyQuickjs(); copyWebp(); copyPdfjs();   // once — static, not worth recopying on every rebuild
     console.log(`watching… (${OUTDIR}/)`);
 } else {
     try {
@@ -283,6 +291,7 @@ if (watch) {
     copyPyodide();
     copyKatexFonts();
     copySqlite();
+    copyQuickjs();
     copyWebp();
     copyPdfjs();
     // Regenerate the standalone visual previews (gitignored build artifacts): locate's canvas
