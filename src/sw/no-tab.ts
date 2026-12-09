@@ -128,7 +128,7 @@ export function noTabExecAnswer<R extends { result: string }>(t: NoTabSurvey<R>,
  * @param noTab whether the run has no tab now (read per call: a run moves)
  * @param inner the read-only try
  * @param answer the result for an outcome ({@link noTabExecAnswer}, drawn by the run host)
- * @param onThrew told what the try threw, for the run log
+ * @param onThrew told what the try threw, for the run log; a throw of its own is dropped
  * @returns the wrapped try
  */
 export function noTabExecOnly<R extends { result: string }, P extends unknown[]>(
@@ -141,7 +141,7 @@ export function noTabExecOnly<R extends { result: string }, P extends unknown[]>
         if (!noTab() || name !== "exec") return inner(name, args, ...rest);
         let r: R | null;
         try { r = await inner(name, args, ...rest); } catch (e) {
-            onThrew?.(e);
+            try { onThrew?.(e); } catch { /* a log that fails must not send the call on to the gate */ }
             return answer({ kind: "threw" }, args);
         }
         return r ?? answer({ kind: "declined" }, args);

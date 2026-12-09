@@ -19,6 +19,11 @@ test("noTabExecOnly: an exec with no tab whose try throws is answered C2, with t
     assert.deepEqual(told, ["boom"]);
 });
 
+test("noTabExecOnly: an exec with no tab whose try throws, and whose onThrew throws too, is still answered C2", async () => {
+    const wrapped = nt.noTabExecOnly(() => true, async () => { throw new Error("boom"); }, answer, () => { throw new Error("log down"); });
+    assert.deepEqual(await wrapped("exec", { js: "1" }), { result: C2 });
+});
+
 test("noTabExecOnly: an exec with no tab whose try answers null is answered C2, never null", async () => {
     const wrapped = nt.noTabExecOnly(() => true, async () => null, answer);
     assert.deepEqual(await wrapped("exec", { js: "1" }), { result: C2 });

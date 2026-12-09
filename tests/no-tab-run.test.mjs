@@ -28,11 +28,12 @@ const shellOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE_URL, 
 
 /**
  * A worker-built run on tab 7 ("Site"), with tab 8 ("Other") open. `script` is the model's replies (tool calls, then
- * "done" once it runs out). `onExec(tab, msg)` answers a page exec (default "ran on <tab>").
+ * "done" once it runs out). `onReply(step)` is told each reply as it is served (`undefined` for "done"). `onExec(tab, msg)`
+ * answers a page exec (default "ran on <tab>").
  * @returns the worker, the run id, `script`, `turns()`, `pageCalls()` (every RUN_TOOL_IN_PAGE call that is not a
  *  preview), `bodies()` (every model request), `rows()` (the session list as a chat page sees it)
  */
-async function run({ first = [exec], onExec, indexedDB, keep = false, detached = false, openCreated = false, deniedOrigins = [], holdFirst, onAdopt, req = {}, local, redirectTo, ask, holdAt = 0 } = {}) {
+async function run({ first = [exec], onReply, onExec, indexedDB, keep = false, detached = false, openCreated = false, deniedOrigins = [], holdFirst, onAdopt, req = {}, local, redirectTo, ask, holdAt = 0 } = {}) {
     const script = [...first];
     let bg;
     let modelCalls = 0;
@@ -53,6 +54,7 @@ async function run({ first = [exec], onExec, indexedDB, keep = false, detached =
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             if (modelCalls++ === holdAt && holdFirst) await holdFirst;
             const step = script.shift();
+            onReply?.(step);
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${Math.random()}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }] });
         },
@@ -180,6 +182,33 @@ test("an exec that is not read-only, from a run with no tab (its tab closed, det
         assert.deepEqual(r.bg.tabMessages.slice(from).filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE"), [], `${label}: a message reached a tab`);
         assert.equal(allCards(r).length, cards, `${label}: a card was raised`);
     }
+});
+
+test("an exec of a run with no tab whose read-only try throws is answered C2 in the worker, logged once, with no card and no tab reached", T, async () => {
+    // The try's own awaits are not all guarded: its default-world check reads the settings (sw-run-host.ts, `getConfig`).
+    // The storage double rejects the first settings read made from inside the try (its stack runs through `tryReadonly`)
+    // once the exec is served; the wrapper (no-tab.ts `noTabExecOnly`) answers it, where the loop would have sent the
+    // throw on to the gate. A double, not a hook: nothing in the product is told it is under test.
+    const NO_DOCUMENT = "Error: this run has no tab, so a script here has no `document` or page. `exec` runs a read-only script of the run's own context and its pointers; use `python_exec` for anything else. The person can bring this session to a tab.";
+    let armed = false;
+    const r = await run({ detached: true, first: [], onReply: (step) => { armed = step?.name === "exec"; } });
+    assert.ok(await until(() => !r.live() && r.bodies().length >= 1), "the first turn ends");
+    const sync = r.bg.context.chrome.storage.sync;
+    const get = sync.get.bind(sync);
+    sync.get = (...a) => {
+        if (!armed || !/\btryReadonly\b/.test(new Error().stack)) return get(...a);
+        armed = false;
+        return Promise.reject(new Error("storage unavailable"));
+    };
+    const cardsBefore = allCards(r).length;
+    r.script.push({ name: "exec", args: { js: "1 + 1" } });
+    await send(r, "go on");
+    assert.deepEqual(toolResults(r.bodies().at(-1)), [NO_DOCUMENT]);
+    const threw = (await r.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "routing" && e.kind === "no-tab-exec-threw");
+    assert.equal(threw.length, 1, JSON.stringify(threw));
+    assert.equal(threw[0].detail?.tool, "exec");
+    assert.deepEqual(r.bg.tabMessages.filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE"), [], "a message reached a tab");
+    assert.equal(allCards(r).length, cardsBefore, "a card was raised");
 });
 
 test("a RUNNING turn whose tab closes goes on with no tab: its next page tool is answered, the turn ends as itself, not interrupted", T, async () => {
