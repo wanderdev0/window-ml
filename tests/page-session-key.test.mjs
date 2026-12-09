@@ -36,6 +36,11 @@ test("the tests' CommonJS pageKey (helpers.js) is the worker's pageSessionKey", 
     for (const [o, h] of [[A, "c1"], [B, "0".repeat(64)], ["https://x.example:8443", "ABC_def-1"]]) assert.equal(pageKey(o, h), await pageSessionKey(o, h));
 });
 
+test("the e2e harness's pageSessionKeyOf, which the chat-page specs find a page's row by, is the worker's pageSessionKey", async () => {
+    const { pageSessionKeyOf } = await import("./e2e/harness.mjs");
+    for (const [o, h] of [[A, "c1"], ["http://127.0.0.1:41234", "0123456789abcdef0123456789abcdef"], ["https://x.example:8443", "ABC_def-1"]]) assert.equal(pageSessionKeyOf(o, h), await pageSessionKey(o, h));
+});
+
 // --- a page's event ---
 
 test("a page's event is filed under its origin's key: session.hash, an id naming the session, and forkOf", async () => {

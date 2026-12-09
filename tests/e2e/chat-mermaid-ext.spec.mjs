@@ -2,7 +2,7 @@
 // `sandbox` page under its own strict CSP (no inline script, no eval), which the web build cannot test. Both surfaces a
 // reply reaches: the chat page tab, and the sidebar overlay inside an ordinary page.
 import { test, expect } from "@playwright/test";
-import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, openRunInSidebar, pageSessionKeyOf } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 
@@ -27,7 +27,7 @@ test("a reply's diagram is drawn in the extension's chat page and in the page's 
         const errors = [];
         chat.on("pageerror", (e) => errors.push(e.message));
         await chat.goto(`chrome-extension://${ext.extensionId}/chat.html`);
-        await chat.locator(`.chat-row[data-session="local:${hash}"]`).click();
+        await chat.locator(`.chat-row[data-session="local:${pageSessionKeyOf(new URL(site.url).origin, hash)}"]`).click();
         const block = chat.locator(".chat-main .mmd");
         await expect(block).toHaveAttribute("data-mmd", "done", { timeout: 15_000 });
         expect(await block.locator("img.mmd-img").evaluate((i) => i.complete && i.naturalWidth > 50)).toBe(true);

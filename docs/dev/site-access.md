@@ -530,7 +530,7 @@ A page still sends its own session events (a run or chat it hosts). What it may 
 is `pageMayWrite(kind, claim)` (`src/event-admission.ts`): nothing for a run the worker built (`owns`), only `agent`,
 `agent-say` and `agent-result` for a run the page built that the worker hosts (`hosts`), anything for a session the
 worker has no part in. The shell answers `claim` from the worker's events it has seen on the tab; the worker, before
-the index or a DevTools panel (`workerClaimOf` in background.ts), from `isWorkerRun`, `bgRuns` and the index. A
+the index or a DevTools panel (`workerClaimOf` in sw-sessions.ts), from `isWorkerRun`, `bgRuns` and the index. A
 background session whose run the worker no longer holds counts as `owns`. The shell claims a run before its id reaches the
 page: `ADOPT_RUN_NOW` and `RUN_TOOL_IN_PAGE`, which content.ts relays to the page with the id, reach the shell in the
 same dispatch first (`claimForWorker`). And if the page still wrote to a session before the worker's start arrived,

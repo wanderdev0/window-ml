@@ -8,6 +8,8 @@ import { createRequire } from "node:module";
 import { SessionStore, indexedDbBackend } from "../src/session/session-store.ts";
 import { SessionIndex } from "../src/session/session-index.ts";
 import { WORKER_RUN_REFUSED } from "../src/sw/page-session-map.ts";
+import { parseRoute, formatRoute } from "../src/chat/route.ts";
+import { parseSessionKey } from "../src/session/session-host.ts";
 
 const require = createRequire(import.meta.url);
 const { loadBackground } = require("./helpers");
@@ -93,4 +95,17 @@ test("UPGRADE: a store row the old unarchive merged two sessions into reads with
     const idx = new SessionIndex({ runtime: "local" });
     assert.equal(idx.restore([{ summary: row.summary, count: row.count }]).length, 1);
     assert.equal(idx.get("m1").kind, "agent");
+});
+
+test("UPGRADE: a chat-page address kept from before (#/s/local:<raw hash>) still opens its session: the row stays under the raw hash", () => {
+    // Nothing is migrated: a page's session from before keeps the raw hash the old code filed it under, so an address,
+    // a pin or a bookmark naming it reaches the same row. Only sessions made after the upgrade are named local:pg_….
+    const idx = new SessionIndex({ runtime: "local" });
+    idx.restore([{ summary: summary("oldaddr01", { kind: "chat", page: { url: SITE } }), count: 0 }]);
+    for (const address of ["#/s/local%3Aoldaddr01", "#s=local%3Aoldaddr01"]) {
+        const id = parseSessionKey(parseRoute(address).session);
+        assert.deepEqual(id, { runtime: "local", hash: "oldaddr01" }, address);
+        assert.equal(idx.get(id.hash)?.id.hash, "oldaddr01", `${address} names no row`);
+    }
+    assert.equal(formatRoute({ session: "local:oldaddr01" }), "#/s/local%3Aoldaddr01", "the address the chat page writes for it is the one kept");
 });

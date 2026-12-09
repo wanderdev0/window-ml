@@ -142,10 +142,19 @@ Left raw, and why: the panel relay (`relayDebugEvent`) shows the tab's own page 
 worker's id for a run; the worker-made id handed to a page for tool plumbing (`ADOPT_RUN_NOW`, `RUN_READOPTED`,
 `PAGE_TOOL_STREAM`, `VALUE_COLUMNS`) is unchanged, since it names a run the worker holds and the page cannot claim
 (`isWorkerRun`). A run a page built that the worker hosts keeps the page's id too, and its row carries the site's origin.
+The page announces such a run (`agent`) before its `START_RUN` arrives, so that event is first filed under the page's
+key; the run's start moves what the sender origin's own key holds into the run's row (`refilePageStart`, in the tab's
+event order), and an event mapped after the worker took the hash goes to the run only when the run is the sender
+origin's (`runOriginOf`). Without both, the chat list showed the run twice, once stuck in flight.
 
-Going back to a page: `ML_SESSION_TO_PAGE` (from the worker and from the DevTools composer) names a session only to a
-tab on the row's origin, and then by `rawHash` (`pageHashFor`, `page-session-map.ts`); a row with no origin, which is a
-session the person started or one written before the field, is never named.
+Going back to a page: `ML_SESSION_TO_PAGE` (from the worker and from the DevTools composer) and the Run state panel's
+`RUN_STATE_IN_PAGE` for a run the page hosts name a session only to a tab on the row's origin, and then by `rawHash`
+(`pageHashFor`, `page-session-map.ts`); a row with no origin, which is a session the person started or one written
+before the field, is never named.
+
+The chat page's address for a page's session is its key (`#/s/local:pg_…`). A session from before keeps the raw hash
+it was filed under, so an address, pin or link kept from then opens it as before. A page that builds a chat-page link
+from its own hash points at nothing: the page never learns its key.
 
 **One refusal.** Every refusal of a run id whose holder is not the caller's own origin is the one literal: `WORKER_RUN_REFUSED` for
 `START_RUN` and `RESUME_RUN`, `{ data: false }` for a steer or a wait for the person. An unknown id answers the same

@@ -25,7 +25,7 @@ const live = (bg, runId) => state(bg).controllers.includes(runId);
 const indexed = (bg, id) => state(bg).sessions.includes(id);
 const pageEv = (kind, hash, over = {}) => ({ kind, id: hash, ts: 1, save: false, session: { hash, turn: 0 }, ...over });
 const startEv = (hash, over = {}) => pageEv("agent", hash, { task: "t", model: "m", maxSteps: 3, config: null, ...over });
-const startReq = (runId) => ({ type: "START_RUN", payload: { runId, task: "t", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 2, surface: "off", autoApprovePython: false, autoApproveReadonly: false } });
+const startReq = (runId, surface = "off") => ({ type: "START_RUN", payload: { runId, task: "t", systemPrompt: "S", tools: TOOLS, model: "m", think: null, maxSteps: 2, surface, autoApprovePython: false, autoApproveReadonly: false } });
 /** The say events the worker showed a tab (`pageInject` fans each to the page's own UI). */
 const says = (bg) => bg.tabMessages.map(([, m]) => m).filter((m) => m?.type === "ML_DEBUG_TO_PAGE" && /say$/.test(m.event?.kind ?? "")).map((m) => m.event);
 
@@ -46,8 +46,15 @@ function indexRows(bg) {
     };
 }
 
-/** Origin A's page on tab 7 starts run `runId`; its first model call is held, so the run is live when a row acts. */
-async function livePageRun(runId) {
+/** A session's events as an extension page reads them over the `ml-sessions` port (the ring's backfill). */
+function eventsOf(bg, hash) {
+    const port = bg.connect("ml-sessions", PAGE);
+    port.send({ type: "events", sub: 1, hash });
+    return port.messages.filter((m) => m.type === "stream" && m.message?.type === "event").map((m) => m.message.event);
+}
+
+/** A worker whose first model call is held, so a run a row starts stays live while the row looks at it. */
+function heldWorker(onTabMessage = async () => undefined) {
     let release;
     const held = new Promise((r) => { release = r; });
     let first = true;
@@ -60,8 +67,14 @@ async function livePageRun(runId) {
             if (first) { first = false; await held; }
             return jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
-        onTabMessage: async () => undefined,
+        onTabMessage,
     });
+    return { bg, bodies, release: () => release() };
+}
+
+/** Origin A's page on tab 7 starts run `runId`; its first model call is held, so the run is live when a row acts. */
+async function livePageRun(runId) {
+    const { bg, bodies, release } = heldWorker();
     const done = bg.send(startReq(runId), pageOf(7, A));
     assert.ok(await until(() => live(bg, runId)), "the page's run is live");
     return { bg, bodies, finish: async () => { release(); await done.catch(() => undefined); } };
@@ -131,4 +144,84 @@ test("another origin's START_RUN under a live run id whose index row a flood dro
     assert.match(mine?.error ?? "", /belongs to another tab/, `A's own page on another tab: ${JSON.stringify(mine)}`);
     assert.ok(live(r.bg, "floodrun1"), "A's run is untouched");
     await r.finish();
+});
+
+// --- a page's own start event for a run the worker is about to host ---
+// The page announces its run (`agent`, ml-agent-run.ts) before its START_RUN reaches the worker. While the worker has no
+// claim on the hash, that event is the page's own and is filed under its origin's key; once the run is the worker's, it
+// belongs in the run's row. Found by CI e2e (chat-page.spec.mjs:982, stream-watch.spec.mjs:73), not by a unit row: the
+// chat list showed the run twice, once under its id and once under the page's key, stuck "In flight".
+
+/** The page's start events for `hash` carrying `task`, in the run's row. */
+const startsIn = (bg, hash, task) => eventsOf(bg, hash).filter((e) => e.kind === "agent" && e.task === task).length;
+
+for (const [order, before] of [["before", true], ["after", false]]) {
+    test(`a page's start event sent ${order} its START_RUN lands in the run's row once, and no row is left under the page's key`, T, async () => {
+        const { bg, release } = heldWorker();
+        const rows = indexRows(bg);
+        const announce = () => void bg.send({ type: "ML_SESSION_EVENT", event: startEv("runord01", { task: `PAGE START ${order}` }) }, pageOf(7, A));
+        let done;
+        if (before) {
+            announce();
+            assert.ok(await until(() => rows().has(pageKey(A, "runord01"))), "precondition: the start was filed under the page's key while the worker had no claim");
+            done = bg.send(startReq("runord01", "devtools"), pageOf(7, A));
+        } else {
+            done = bg.send(startReq("runord01", "devtools"), pageOf(7, A));
+            announce();
+        }
+        assert.ok(await until(() => live(bg, "runord01")), "the run is live");
+        await until(() => startsIn(bg, "runord01", `PAGE START ${order}`) > 0 && !rows().has(pageKey(A, "runord01")));
+        assert.ok(rows().has("runord01"), "the run has its row under its id");
+        assert.equal(rows().has(pageKey(A, "runord01")), false, "a second row for the run stayed under the page's key");
+        assert.equal(startsIn(bg, "runord01", `PAGE START ${order}`), 1, "the page's start event is in the run's row exactly once");
+        release(); await done.catch(() => undefined);
+    });
+}
+
+test("another origin's event naming a run's id stays in its own namespace: the run's start does not take it, and it never enters the run", T, async () => {
+    const { bg, release } = heldWorker();
+    const rows = indexRows(bg);
+    // B's page names the id first, A's page then starts a run under it: A's START_RUN moves only A's own key's row.
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("runord03", { task: "B START" }) }, pageOf(8, B));
+    assert.ok(await until(() => rows().has(pageKey(B, "runord03"))), "precondition: B's event is filed under B's key");
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("runord03", { task: "A START" }) }, pageOf(7, A));
+    const done = bg.send(startReq("runord03", "devtools"), pageOf(7, A));
+    assert.ok(await until(() => live(bg, "runord03")), "A's run is live");
+    await until(() => startsIn(bg, "runord03", "A START") > 0);
+    // And B again, while A's run is live and the worker hosts the id.
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("runord03", { task: "B LATE" }) }, pageOf(8, B));
+    void bg.send({ type: "ML_DEBUG_EVENT", event: startEv("runord03", { task: "B LATE" }) }, pageOf(8, B));
+    for (let i = 0; i < 50; i++) await tick();
+    assert.equal(startsIn(bg, "runord03", "A START"), 1, "A's own start is in its run");
+    assert.ok(rows().has(pageKey(B, "runord03")), "B's own row was taken by A's run start");
+    assert.equal(startsIn(bg, pageKey(B, "runord03"), "B START"), 1, "B's own row lost its event");
+    for (const t of ["B START", "B LATE"]) assert.equal(startsIn(bg, "runord03", t), 0, `B's event "${t}" entered A's run`);
+    assert.equal(rows().has(pageKey(A, "runord03")), false, "A's start stayed under A's key");
+    release(); await done.catch(() => undefined);
+});
+
+// --- the run state of a run the page hosts ---
+
+test("the Run state panel asks a page-hosted run's page with the page's own hash, and shows what the page answers", T, async () => {
+    const asked = [];
+    const { bg } = heldWorker(async (tabId, m) => {
+        if (m?.type !== "RUN_STATE_IN_PAGE") return undefined;
+        asked.push(m.payload?.runId);
+        return m.payload?.runId === "pagehost1" ? { members: [{ id: "run.messages", describe: "the page loop's context", audience: "human" }], entries: [{ id: "run.messages", value: ["FROM THE PAGE"] }] } : null;
+    });
+    const rows = indexRows(bg);
+    // A run the page hosts: its events reach the index from the page's own bus, and the worker holds nothing for it.
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("pagehost1", { task: "count in the page" }) }, pageOf(7, A));
+    const key = pageKey(A, "pagehost1");
+    assert.ok(await until(() => rows().has(key)), "the page's run has its row");
+    const dump = await bg.send({ type: "DUMP_RUN_STATE", payload: { run: key } }, PAGE);
+    assert.deepEqual(asked, ["pagehost1"], `the page was asked under ${JSON.stringify(asked)}`);
+    assert.equal(dump?.data?.pageError, undefined, `the page's answer was lost: ${JSON.stringify(dump?.data?.pageError)}`);
+    assert.deepEqual(dump?.data?.entries.find((e) => e.id === "run.messages")?.value, ["FROM THE PAGE"]);
+    // Another origin's tab is never asked about it: B's tab holds a page-hosted run of its own under the same raw hash.
+    asked.length = 0;
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("pagehost1", { task: "B's own" }) }, pageOf(8, B));
+    assert.ok(await until(() => rows().has(pageKey(B, "pagehost1"))));
+    await bg.send({ type: "DUMP_RUN_STATE", payload: { run: key } }, PAGE);
+    assert.deepEqual(asked, ["pagehost1"], "only A's tab, under A's hash");
 });

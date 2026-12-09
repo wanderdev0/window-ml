@@ -10,6 +10,8 @@ import { CONSOLE_STEPS, evalConsole, evalWatch, stateTree, treeShape, WATCH_STEP
 import { evalReadonly, NeedsPage } from "../readonly-exec";
 import { runLog } from "./sw-run-log";
 import { sessionServer } from "./sw-sessions";
+import { pageHashFor, tabOriginOf } from "./page-session-map";
+import { pageBuilder } from "./page-route";
 import { withUserWatches } from "./sw-shared-watches";
 
 /** A declared member, whether or not it holds anything for this run, so the pane can show an empty one as empty. */
@@ -100,7 +102,12 @@ async function snapshot(run: string): Promise<{ members: StateMember[]; entries:
     const pageHosts = binding?.hostedBy === "page";
     const tabId = key.tabId ?? (pageHosts ? binding?.tabId : undefined);
     if (tabId == null) return { members, entries };
-    const page = await askPage(tabId, run);
+    // A run the page hosts is the page's session, which the index files under its origin's key: the page knows it by its
+    // own hash, and is asked under that, and only on the origin that made it (page-session-map.ts pageHashFor). A run
+    // the worker hosts keeps its id on both sides.
+    const asked = pageHosts ? await pageHashFor(await tabOriginOf(tabId), run, (h) => sessionServer.index.get(h) ?? undefined, pageBuilder) : run;
+    if (!asked) return { members, entries };
+    const page = await askPage(tabId, asked);
     if ("error" in page) return { members, entries, pageError: page.error };
     const merged = withPageState({ members, entries }, page.raw, pageHosts);
     if (!merged) return { members, entries, pageError: "the page's answer was not a state snapshot" };

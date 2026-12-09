@@ -39,7 +39,7 @@ import { executeServerTool, serverToolResult } from "./sw/sw-tools";   // run ON
 import { fetchOllamaInfo, getConfig, fetchLLM, streamLLM, prepareRequest, observeRequests, modelCapabilities, listAvailableModels, listServerTools, setModel, listLoadedModels, unloadModels, modelCapabilitiesBatch, embedTexts } from "./sw/sw-llm";   // LLM request/response layer (config, per-format request build, chat calls, model plumbing)
 import { subscribeResourceEvents, recentFrames, resourceStreamStatus } from "./sw/sw-events";
 import { energyRequest, cutOpenStretches, watchPower } from "./sw/sw-energy";
-import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, saveChatSession, senderPage, serveSessionsPort, sessionServer, sessionStorageStats, sessionStore, storageReport } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
+import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
 import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHubRuntime } from "./sw/sw-hub";   // this browser as a runtime on a hub
@@ -382,22 +382,6 @@ async function navigationRefusal(message: { type?: unknown; payload?: { runId?: 
     return START_REFUSED.openedByAgent;
 }
 
-/**
- * What the worker knows about its part in a page-sent event's session, for `pageMayWrite` (event-admission.ts). A run
- * the worker built is its alone; a run it hosts for a page that built it takes the page's lifecycle events and nothing
- * else; a background session the worker no longer holds the run of (it ended, or the worker restarted) is treated as
- * its alone, since the page that built it, if one did, has nothing left to report.
- * @param ev the event a page sent
- * @returns the worker's claim on its session
- */
-function workerClaimOf(ev: unknown): WorkerClaim {
-    const h = eventSession(ev);
-    if (!h) return "none";
-    if (isWorkerRun(h)) return "owns";
-    if (bgRuns.has(h) || runControllers.has(h)) return "hosts";
-    return sessionServer.index.binding(h)?.hostedBy === "background" ? "owns" : "none";
-}
-
 /** What SAVE_SESSION and GET_SESSION answer for a hash `shortHash` could not have made (HASH_RE): checked before the
  *  hash is mapped, so no shape the page invents reaches a storage key. */
 const SESSION_HASH_REFUSED = "Refused: a session hash is 1 to 64 letters, digits, '-' or '_'.";
@@ -421,6 +405,15 @@ function indexPageEvent(ev: unknown, claim: WorkerClaim, sender: chrome.runtime.
     if ("refused" in g) return;
     void inTabOrder(tabId, async () => {
         const { event, rawHash } = await mapPageEvent(ev, g.origin, (h) => sessionServer.index.get(h)?.origin === g.origin);
+        // Read again after the digest: the worker may have taken the hash since the event was relayed (the page's
+        // START_RUN registered its run meanwhile). A run it holds for THIS origin gets the event, bounded as the relay
+        // bounds one; another origin's run under the same raw hash does not, and the event stays in this origin's namespace.
+        const now = workerClaimOf(ev);
+        const raw = eventSession(ev);
+        if (now !== "none" && raw && runOriginOf(raw) === g.origin) {
+            if (pageMayWrite((ev as { kind?: unknown } | null)?.kind, now)) notePageChat(ingestSessionEvent(ev, { tabId, trusted: false, page }), sender);
+            return;
+        }
         notePageChat(ingestSessionEvent(event, { tabId, trusted: false, page, origin: g.origin, ...(rawHash ? { rawHash } : {}) }), sender, rawHash);
     });
 }

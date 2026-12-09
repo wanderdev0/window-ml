@@ -74,7 +74,7 @@ import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
 import { WORKER_ONLY_TOOLS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
-import { ingestSessionEvent, pageMayClaim, saveRunHistory, sessionServer } from "./sw-sessions";
+import { ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
@@ -101,7 +101,7 @@ import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { PrivacyRefused, privacyRefusal, shownUrl, tabCovered } from "./sw-privacy";
-import { WORKER_RUN_REFUSED } from "./page-session-map";
+import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
@@ -301,6 +301,8 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         // A run id another origin's session, or the person's, holds is not this page's to start or continue: refused
         // before anything is written for it, with the one answer every such refusal gives (sw-sessions.ts pageMayClaim).
         if (origin && !(await pageMayClaim(String(runId), origin))) { answer({ error: WORKER_RUN_REFUSED }); return; }
+        // The page announced this run before its START_RUN arrived, under its own origin's key: that row is the run's.
+        if (origin && message.type === "START_RUN") await inTabOrder(tabId, () => refilePageStart(origin, String(runId), tabId, senderPage(sender.tab)));
         if (startCancelled()) { answer(cancelledStart()); return; }
         const docId = typeof sender.documentId === "string" ? sender.documentId : undefined;
         if (message.type !== "START_RUN") {
@@ -343,7 +345,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             const owner = typeof runId === "string" ? runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId : undefined;
             if (owner != null && owner !== tabId) {
                 // The older per-tab text only for this origin's own run; another origin's gets the one refusal.
-                const holder = typeof runId === "string" ? approvalFor(runId)?.origin ?? sessionServer.index.get(runId)?.origin : undefined;
+                const holder = typeof runId === "string" ? runOriginOf(runId) : undefined;
                 answer({ error: origin && holder !== origin ? WORKER_RUN_REFUSED : `Run "${String(runId)}" belongs to another tab.` }); return;
             }
             if (running()) { answer({ error: RUNNING }); return; }
@@ -880,6 +882,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     let endSession: ((error: string) => void) | undefined;
     try {
         runControllers.set(runId, abortCtl);
+        // A site's start the page announced after the START_RUN was checked: the run's now, so it goes in the run's row.
+        if (site) void inTabOrder(tabId, () => refilePageStart(site.origin, runId, tabId));
         // A turn runs on a tab: a release deadline its tab's closing set is void (a turn's end sets a new one if it ends tabless).
         void cancelRelease(runId);
         // The live controller takes over from any start registration: from here a CANCEL_RUN finds this one.

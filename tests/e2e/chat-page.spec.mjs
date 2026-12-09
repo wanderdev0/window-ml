@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, pageSessionKeyOf } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 
@@ -43,7 +43,7 @@ test("a page's own chat appears in the extension's chat page, and can be answere
             return c.hash;
         });
 
-        const row = chat.locator(`.chat-row[data-session="local:${hash}"]`);
+        const row = chat.locator(`.chat-row[data-session="local:${pageSessionKeyOf(new URL(site.url).origin, hash)}"]`);
         await expect(row).toBeVisible();
         await row.click();
         await expect(chat.locator(".chat-main")).toContainText("the first answer");
@@ -1474,7 +1474,7 @@ test("a window-ml: link in a reply on the chat page opens that settings section"
             await c.chat("where do programs go?");
             return c.hash;
         });
-        await chat.locator(`.chat-row[data-session="local:${hash}"]`).click();
+        await chat.locator(`.chat-row[data-session="local:${pageSessionKeyOf(new URL(site.url).origin, hash)}"]`).click();
         const link = chat.locator(".chat-main button.md-addr", { hasText: "Programs" });
         await expect(link).toBeVisible();
         await link.click();
@@ -1483,7 +1483,7 @@ test("a window-ml: link in a reply on the chat page opens that settings section"
 
         // The way back from the link is to the session it was clicked in, by the browser's Back and by Settings' own
         // back arrow, never to the list.
-        const inSession = new RegExp(`#/s/local%3A${hash}$`);
+        const inSession = new RegExp(`#/s/local%3A${encodeURIComponent(pageSessionKeyOf(new URL(site.url).origin, hash))}$`);
         await chat.goBack();
         await expect(chat.locator(".settings")).toHaveCount(0);
         await expect(link).toBeVisible();

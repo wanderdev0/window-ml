@@ -6,7 +6,7 @@ import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
-import { hintSession, type SentFile } from "../contract/contract-run";
+import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
 import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-files";
 import { type MlDebugEvent } from "../contract/contract-debug";
 import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
@@ -45,7 +45,7 @@ import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
-import { PAGE_KEY_PREFIX } from "../session/page-session-key";
+import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
 import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
 import { pageBuilder } from "./page-route";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
@@ -60,6 +60,8 @@ import { keptEvent } from "./sw-asks";
 import { onRegistryChanged } from "./sw-secret-registry";
 import { placementRefusal } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
+import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
+import { approvalFor } from "./sw-start-approval";
 
 /**
  * Ask a tab's page something, PUTTING THE CONTENT SCRIPT BACK if it is not there.
@@ -1310,6 +1312,55 @@ export async function pageMayClaim(hash: string, origin: string): Promise<boolea
     try { return (await archiveCall<unknown>("read", { hash })) == null; } catch { return false; }
 }
 
+/**
+ * The site a run the worker holds was started for: its start approval's origin, else its index row's. Undefined for a
+ * run no site started (the person's, or a worker-built one). The one reading of "whose run is this" for a page's event
+ * and for the other-tab refusal (sw-run-host.ts).
+ * @param hash the run id
+ * @returns the origin, or undefined
+ */
+export function runOriginOf(hash: string): string | undefined {
+    return approvalFor(hash)?.origin ?? sessionServer.index.get(hash)?.origin;
+}
+
+/**
+ * File a page's own early events for a run it is starting under the run's id. The page announces its run (`agent`,
+ * ml-agent-run.ts) before its START_RUN reaches the worker, so that event is indexed while the worker has no claim on the
+ * hash, under the page origin's key (`pageSessionKey`), where it would stand as a second row for the run, stuck in flight
+ * (docs/dev/state.md, "A page's sessions: its origin's namespace"). Nothing is dropped: each event the key's row holds is
+ * ingested again under the run id, as the page's (untrusted, from its tab, on its origin), in the order the row held
+ * them, admitted by `pageMayWrite` against the worker's claim now, and only then does the key's row go. The index keeps
+ * one start per session, so the run's row shows the start once.
+ * Only the START_RUN sender's OWN key is read: another origin's session under the same raw hash is never touched. A row
+ * the page saved is left as it is (its events are on disk under the key). Run in the tab's event order (`inTabOrder`), so
+ * the events the tab sent before are mapped first.
+ * @param origin the START_RUN sender's origin, from `sender`
+ * @param runId the run id the page named
+ * @param tabId the sender's tab
+ * @param page the sender's page, for a row this creates
+ */
+export async function refilePageStart(origin: string, runId: string, tabId: number, page?: IngestSource["page"]): Promise<void> {
+    if (!HASH_RE.test(runId) || runId.startsWith(PAGE_KEY_PREFIX)) return;
+    const key = await pageSessionKeyCached(origin, runId);
+    const row = sessionServer.index.get(key);
+    if (!row || row.origin !== origin || row.saved) return;
+    const held = sessionServer.index.heldEvents(key)?.events ?? [];
+    sessionServer.remove(row.id);
+    for (const ev of held) {
+        const back = underRunId(ev, key, runId);
+        if (pageMayWrite(back.kind, workerClaimOf(back))) ingestSessionEvent(back, { tabId, trusted: false, page, origin });
+    }
+}
+
+/** A page's event as it was filed under its key `key`, named by the run id again: the inverse of `mapPageEvent` for the
+ *  session's own name (a fork's parent keeps the key it was mapped to, as the run's own start maps it). A copy. */
+function underRunId(ev: MlDebugEvent, key: string, runId: string): MlDebugEvent {
+    const out = { ...ev } as MlDebugEvent & { id?: unknown; session?: { hash?: unknown } };
+    if (out.id === key) out.id = runId;
+    if (out.session && typeof out.session === "object" && out.session.hash === key) out.session = { ...out.session, hash: runId };
+    return out;
+}
+
 /** The sender tab's URL and title, as the browser reports them. */
 export function senderPage(tab: chrome.tabs.Tab | undefined): IngestSource["page"] {
     return tab?.url ? { url: tab.url, ...(tab.title ? { title: tab.title } : {}) } : undefined;
@@ -1371,3 +1422,19 @@ try {
     });
     void chrome.alarms?.get(SNAPSHOT_ALARM).then((a) => { if (!a) void chrome.alarms.create(SNAPSHOT_ALARM, { periodInMinutes: SNAPSHOT_CHECK_MIN }); }).catch(() => {});
 } catch { /* no alarms (a test harness) */ }
+
+/**
+ * What the worker knows about its part in a page-sent event's session, for `pageMayWrite` (event-admission.ts). A run
+ * the worker built is its alone; a run it hosts for a page that built it takes the page's lifecycle events and nothing
+ * else; a background session the worker no longer holds the run of (it ended, or the worker restarted) is treated as
+ * its alone, since the page that built it, if one did, has nothing left to report.
+ * @param ev the event a page sent
+ * @returns the worker's claim on its session
+ */
+export function workerClaimOf(ev: unknown): WorkerClaim {
+    const h = eventSession(ev);
+    if (!h) return "none";
+    if (isWorkerRun(h)) return "owns";
+    if (bgRuns.has(h) || runControllers.has(h)) return "hosts";
+    return sessionServer.index.binding(h)?.hostedBy === "background" ? "owns" : "none";
+}
