@@ -98,6 +98,14 @@ export const MAX_QUEUED_EVENTS = 4_096;
 /** How many sent commands' refs are remembered for an `Error` about one. */
 const MAX_REFS = 1024;
 
+/** A published frame over the hub's `max_payload_bytes`; the relay would close the connection on it, so it is not sent. */
+export class FrameTooLarge extends Error {
+    constructor(readonly size: number, readonly limit: number) {
+        super(`a frame of ${size} bytes is over the hub's limit of ${limit}`);
+        this.name = "FrameTooLarge";
+    }
+}
+
 /** A command result whose sealed form is over the hub's `max_payload_bytes`; the relay would close the connection on it,
  *  so it is refused here and never sent. */
 export class ResultTooLarge extends Error {
@@ -400,6 +408,10 @@ export class HubClient {
 
     /** Publish on a channel of this principal's. `coalesce` marks telemetry a newer one may supersede. */
     publish(channel: Bytes, kind: Kind, payload: Bytes, coalesce: Bytes = new Uint8Array()): void {
+        // The backstop: whoever builds a frame fits it first (fit-event.ts); one that still does not fit is refused here,
+        // sending nothing, rather than closing the connection for everything else it carries.
+        const limit = this.limits.maxPayloadBytes;
+        if (limit > 0 && payload.length > limit) throw new FrameTooLarge(payload.length, limit);
         this.send([{ envelope: { channel, kind, payload, coalesce, sender: new Uint8Array(), seq: 0, epoch: 0, ref: 0 } }]);
     }
 
