@@ -60,3 +60,22 @@ test("a failed write: this worker reads a new session, and the next one does aga
     const next = await worker({ store: w.store });
     assert.deepEqual(await next.m.browserSession(), { fresh: true, unread: false }, "never \"seen\" from a mark not written");
 });
+
+// --- the eviction hook is the reset's only caller ---
+
+test("__resetBrowserSessionForTest is a module export called only by the eviction hook, never put on globalThis or a message path", async () => {
+    const { readdirSync, readFileSync, statSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const files = [];
+    const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.(ts|tsx|mjs|js)$/.test(f) && !/\.gen\.ts$/.test(f)) files.push(p); } };   // generated files are not source
+    walk(new URL("../src", import.meta.url).pathname);
+    const uses = files.flatMap((p) => readFileSync(p, "utf8").split("\n").map((line, i) => ({ p: p.replace(/.*\/src\//, "src/"), i: i + 1, line })).filter((u) => u.line.includes("__resetBrowserSessionForTest")));
+    const calls = uses.filter((u) => /__resetBrowserSessionForTest\(\)/.test(u.line) && !/=>/.test(u.line));
+    assert.deepEqual(calls.map((u) => u.p), ["src/background.ts"], JSON.stringify(uses));
+    assert.ok(uses.every((u) => !/globalThis|\bself\b|type:\s*"/.test(u.line)), JSON.stringify(uses));
+    assert.deepEqual([...new Set(uses.map((u) => u.p))].sort(), ["src/background.ts", "src/sw/browser-session.ts"], JSON.stringify(uses));
+    // The call sits inside the eviction hook's body.
+    const bg = readFileSync(new URL("../src/background.ts", import.meta.url), "utf8");
+    const hook = bg.slice(bg.indexOf("__mlEvictForTest = async"), bg.indexOf("};", bg.indexOf("__mlEvictForTest = async")));
+    assert.ok(hook.includes("__resetBrowserSessionForTest();"), "called in __mlEvictForTest");
+});

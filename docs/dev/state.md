@@ -175,7 +175,13 @@ The questions for persisting per run are in the spec's "Python state persists pe
 Open approval gates (the loop awaiting them is orphaned); every grant held in memory (`consentedOrigins`,
 `approvedSheets`, `pendingGrants`, `fetchConsent`, `credFetchGrants`); `tokensByRun`, so pointers in a resumed context
 DANGLE; queued steering (`runInboxes`); completed runs' `bgRuns` entries (a follow-up fails unless the session was
-saved); `tabPageUrl`; unsaved sessions' index rows; ephemeral worker chats; the unflushed tail of the logs.
+saved); `tabPageUrl`; unsaved sessions' index rows; ephemeral worker chats; the unflushed tail of the logs; the answer
+to "a new browser session?" (`browserSession`, read again from its mark).
+
+The unit tests play an eviction with `__mlEvictForTest` (background.ts), which drops the worker's memory in place and
+hydrates again. **Per-worker memory added to the worker is dropped by that hook in the same PR**, or the hook stops being
+an eviction: the browser-session memo it did not drop made an eviction read as a restart (`__resetBrowserSessionForTest`,
+whose only caller is that hook).
 
 ## Never shown
 

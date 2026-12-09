@@ -33,3 +33,10 @@ export function browserSession(): Promise<BrowserSession> {
     })();
     return answer;
 }
+
+/**
+ * Forget this worker's answer, as an eviction does: the next call reads the mark again. It writes nothing. Tests only, and
+ * called only by the worker's eviction hook (`__mlEvictForTest`, background.ts), which must drop every piece of
+ * per-worker memory to stay an eviction.
+ */
+export const __resetBrowserSessionForTest = (): void => { answer = null; };
