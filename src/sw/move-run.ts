@@ -137,6 +137,20 @@ export function takeMovedNote(runId: string): string | undefined {
 }
 
 /**
+ * Put a held run's snapshot on the real tab `tabId`, on `page`: the one place a snapshot is given a real tab id (a move
+ * between turns, a live move, a navigate from no tab; tests/no-tab-run.test.mjs pins that no other line assigns one). On a
+ * tab it is no longer a run held since a browser restart (sw-runs.ts hydrate), so a later detach and resume is told of the
+ * detach, not of the restart.
+ * @param snap the run's snapshot in `bgRuns`
+ * @param tabId the tab it is on now
+ * @param page the page that tab is on
+ */
+function placeOnTab(snap: NonNullable<ReturnType<typeof bgRuns.get>>, tabId: number, page: { origin: string; url: string; title?: string }): void {
+    snap.tabId = tabId;
+    snap.restarted = false;
+    snap.p = { ...offNoTab(snap.p), pageOrigin: page.origin, pageUrl: page.url, pageTitle: page.title };
+}
+/**
  * Re-home a settled run onto another tab, between its turns: its stored snapshot's tab, its replay ring, its arrival
  * watcher, its start origin, and a note for the model. Nothing else filed under the old tab moves, and nothing filed
  * under the new tab is overwritten; the old tab is left as it is. The caller has proved the person asked
@@ -165,9 +179,8 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     // A page-built run is the worker's from here on, as at a navigation onto a site that may not use window.ml.
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
     const left = { url: snap.p.pageUrl };
-    snap.tabId = toTabId;
     const origin = new URL(url).origin;
-    snap.p = { ...offNoTab(snap.p), pageOrigin: origin, pageUrl: url, pageTitle: tab.title || undefined };
+    placeOnTab(snap, toTabId, { origin, url, title: tab.title || undefined });
     // The person choosing the tab is the consent the cross-domain gate asks for (agent-tools.md, "Variant B"). A tab the
     // run's navigate opened is no one's choice: its card granted the page it named, and the page it landed on gets nothing.
     if (!opts.nav) grantRunOrigin(runId, origin);
@@ -385,8 +398,7 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     turn.onPage({ origin, url, title: tab.title || undefined }, !!nav);
     const snap = bgRuns.get(runId);
     if (snap) {
-        snap.tabId = to;
-        snap.p = { ...offNoTab(snap.p), pageOrigin: origin, pageUrl: url, pageTitle: tab.title || undefined };
+        placeOnTab(snap, to, { origin, url, title: tab.title || undefined });
     }
     // Brought back to a tab it left, that tab is its own again. A first turn has no `bgRuns` entry yet: its turn's end
     // takes them from `firstTurnLeftTabs` (`keptOnRebuild`).
