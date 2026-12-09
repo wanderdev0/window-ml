@@ -187,6 +187,22 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   since `dirs` holds paths: the hub never reads it, and a hint its ring replays costs only a re-list. Additive: a client
   that does not know the type ignores it and loses nothing but freshness.
 
+- **`omitted`: what a hub left out of an event so it fits one hub message.** The hub closes a connection that sends a
+  payload over its limit, and one screenshot step can be larger, so over a hub every event, live and in a
+  `session.backfill` page, goes through one rule (`fitEvent`, `src/session/fit-event.ts`) at one budget (the hub's
+  `max_payload_bytes` less a fixed room), and the two copies of an event agree. Measured in UTF-8 bytes of the JSON.
+  Every picture (`data:image/`, anywhere in the event) goes first and `omitted` is `["images"]`; then the largest other
+  top-level fields, the text last, each named in `omitted`. A field a reader dereferences without a guard (`request`)
+  is reduced to a skeleton of the same shape, never removed. The fields an approval card needs (`arguments`, `askWhy`,
+  `asks`, the step's identity) are never dropped one at a time: a gate is whole, or it is the STUB, `omitted: "all"`,
+  which keeps only which event it is, carries `approvalOnComputer: true` IN PLACE OF `awaitingApproval`, and is drawn
+  "This approval waits on the computer" with no buttons; a client released before `omitted` reads a running step, never
+  a gate it could approve without its arguments. A site's start card (`agent-start-ask`) has no stub and is not sent
+  when it cannot fit whole. An event even the stub cannot fit is not sent, and the session's execution log records
+  `hub frame-dropped (too-large)`. A client draws "Too large to show over the hub; open this session on the computer."
+  beside a slimmed event. Slimming is on the wire only: the store, the export, the archive and the model's reads hold
+  the whole event. Additive: an older client ignores `omitted` and draws what arrived.
+
 ## Render descriptors: new kinds and fallbacks
 
 Tool output reaches a client as render descriptors (`renderIn` / `renderOut` on a step, `RenderDescriptor` in
@@ -259,6 +275,12 @@ It reads UPWARDS — the page ending just before `before`, oldest-first within t
 scrolls a transcript back. `before` and `from` are positions in the SESSION'S OWN HISTORY, 0 being its first event
 ever, and deliberately not the stream cursor: a cursor counts across every session on a runtime and is not kept for
 an event once it is on disk. A client pages by handing back the `from` it was given.
+
+**Over a hub a page is cut by BYTES as well as by count.** The runtime hands the handler its own budget
+(`CommandFrom.resultBytes`, from the hub's limit and the sealed result's overhead; never read from the command), each
+event is fitted as on the live stream (`omitted`, above), and whole events are packed newest first until the next would
+not fit. A page always carries at least one event, so `from` always moves down, and a page of screenshots that would be
+tens of megabytes arrives as several pages. A local caller gets the count alone and whole events.
 
 **Where the first page starts.** A subscription says where its events begin: `backfilled.from` is the history
 position of the contiguous run of events the stream ended with, and each event may carry its own `pos`. A client's
