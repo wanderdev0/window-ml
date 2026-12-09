@@ -18,6 +18,8 @@
 // WHAT IT CHECKS, and deliberately not more:
 //
 //   - ORPHANED  a doc block immediately followed by another doc block. Nothing can be documenting nothing.
+//   - ORPHANED  (stranded) ANY doc block with only whitespace before the next `/**`, @param or not; the file's
+//               module header is exempt. Ratcheted by LINE under `--new`, not by file (see there).
 //   - UNKNOWN   `@param foo` where `foo` appears nowhere in the declaration below it.
 //   - TYPE      `@param {string} x` where `x: number` — only when BOTH are concrete primitives that disagree.
 //
@@ -92,7 +94,27 @@ function declarationBelow(lines, i) {
     return { text: out.join("\n"), orphaned: false, alias: false };
 }
 
-/** Each `/** … *\/` block in a file, with the line it starts on and the declaration under it. */
+/**
+ * The doc block that follows the one ending on line `end` when only whitespace separates them: its first and
+ * last line (1-based), or `null`. A `//` or `/* *\/` line in between makes it `null` — that is the
+ * `@param` ORPHANED case, which `declarationBelow` looks through.
+ */
+function nextBlockSpan(lines, end) {
+    if (lines[end].slice(lines[end].indexOf("*/") + 2).trim()) return null;
+    let j = end + 1;
+    while (j < lines.length && !lines[j].trim()) j++;
+    if (j >= lines.length || !lines[j].trimStart().startsWith("/**")) return null;
+    let k = j;
+    while (k < lines.length && !lines[k].includes("*/")) k++;
+    return { from: j + 1, to: Math.min(k, lines.length - 1) + 1 };
+}
+
+/**
+ * Each `/** … *\/` block in a file, with the line it starts on and the declaration under it. `stranded` (and
+ * `next`, the following block's span) is set when another doc block follows with only whitespace between,
+ * except for the module header: the first block of a file preceded by nothing but blanks and `//` lines and
+ * followed by a blank line, which AGENTS.md asks for so it is not read as the first declaration's doc.
+ */
 function blocks(rel) {
     const lines = readFileSync(path.join(ROOT, rel), "utf8").split("\n");
     const out = [];
@@ -100,7 +122,11 @@ function blocks(rel) {
         if (!lines[i].includes("/**")) continue;
         const start = i;
         while (i < lines.length && !lines[i].includes("*/")) i++;
-        out.push({ line: start + 1, doc: lines.slice(start, i + 1).join("\n"), ...declarationBelow(lines, i + 1) });
+        const end = Math.min(i, lines.length - 1);
+        let next = nextBlockSpan(lines, end);
+        if (next && !out.length && next.from > end + 2
+            && lines.slice(0, start).every((l) => !l.trim() || l.trimStart().startsWith("//"))) next = null;
+        out.push({ line: start + 1, doc: lines.slice(start, end + 1).join("\n"), stranded: !!next, next, ...declarationBelow(lines, end + 1) });
     }
     return out;
 }
@@ -111,6 +137,14 @@ function check(rel) {
     for (const b of blocks(rel)) {
         const params = [...b.doc.matchAll(/@param\s+(?:\{([^}]*)\}\s*)?\[?([A-Za-z_$][\w$.]*)/g)]
             .map((m) => ({ type: (m[1] || "").trim(), name: m[2] }));
+        if (b.stranded) {
+            found.push({
+                rel, line: b.line, kind: "ORPHANED",
+                detail: `stranded: documents nothing, the next thing is another doc block (line ${b.next.from}); fold it back onto its declaration`,
+                ...(params.length ? {} : { span: [b.line, b.next.to] }),
+            });
+            continue;
+        }
         if (!params.length) continue;
         if (b.orphaned) {
             found.push({ rel, line: b.line, kind: "ORPHANED", detail: "documents nothing — the next thing is another doc block" });
@@ -149,6 +183,23 @@ function check(rel) {
     return found;
 }
 
+/**
+ * The new-side line numbers a `--unified=0` diff ADDS, by file: each `@@ -a,b +c,d @@` header gives the line
+ * `c` the following `+` lines start at.
+ */
+function addedLinesByFile(diff) {
+    const out = new Map();
+    let file = "", n = 0;
+    for (const line of diff.split("\n")) {
+        const f = /^\+\+\+ b\/(.+)$/.exec(line);
+        if (f) { file = f[1]; out.set(file, new Set()); continue; }
+        const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+        if (h) { n = Number(h[1]); continue; }
+        if (line.startsWith("+") && !line.startsWith("+++") && out.has(file)) out.get(file).add(n++);
+    }
+    return out;
+}
+
 const all = sources().flatMap(check);
 
 if (flag("new")) {
@@ -168,15 +219,23 @@ if (flag("new")) {
     }
     // Which FILES this change touches, and which @param lines it ADDS. A finding counts when the change either
     // introduced the line or edited the file the finding is in — a ratchet, so the backlog is nobody's problem.
+    //
+    // A stranded block with no @param is the exception: dozens of them sat on main when it was added, so the file rule would
+    // fail an unrelated change for editing a file that already had one. It counts only when the change ADDED a
+    // line inside its span (the stranded block's first line through the next block's last), which is what an
+    // insertion between a doc and its declaration, or a doc written above a doc, does.
     const touched = new Set();
     const addedDocs = new Set();
+    const addedLines = addedLinesByFile(diff);
     let file = "";
     for (const line of diff.split("\n")) {
         const f = /^\+\+\+ b\/(.+)$/.exec(line);
         if (f) { file = f[1]; touched.add(file); continue; }
         if (line.startsWith("+") && !line.startsWith("+++") && /@param|\/\*\*/.test(line)) addedDocs.add(file);
     }
-    const hits = all.filter((h) => touched.has(h.rel) && addedDocs.has(h.rel));
+    const hits = all.filter((h) => h.span
+        ? [...(addedLines.get(h.rel) || [])].some((n) => n >= h.span[0] && n <= h.span[1])
+        : touched.has(h.rel) && addedDocs.has(h.rel));
     if (hits.length) {
         for (const h of hits) console.log(`${h.rel}:${h.line}\t${h.kind}\t${h.detail}`);
         console.error(`\n${hits.length} JSDoc finding(s) in documentation this change touches. TypeScript does not`

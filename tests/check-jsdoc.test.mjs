@@ -7,7 +7,7 @@
 // verbatim into what the model reads, so a wrong @param there ships a wrong API reference.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -32,6 +32,8 @@ function fixture(files) {
         stop: () => rmSync(root, { recursive: true, force: true }),
     };
 }
+
+// --- what the check reports, and what it leaves alone ---
 
 test("check-jsdoc: a @param naming something the function does not take is reported", async () => {
     const fx = fixture({
@@ -137,4 +139,153 @@ export function doIt(amount: number) { return amount; }
     try {
         assert.equal(fx.run().filter((r) => r[1] === "UNKNOWN").length, 1, "the declaration is still found");
     } finally { fx.stop(); }
+});
+
+// --- a stranded doc block: another doc block next, only whitespace between ---
+
+const orphans = (fx) => fx.run().filter((r) => r[1] === "ORPHANED");
+
+test("check-jsdoc: a stranded block with no @param is reported, and the repaired shape is clean (the MlFs shape)", async () => {
+    const stranded = `/** The full surface. */
+/** \`ml.fs\`: files. */
+export interface MlFs { readFile(p: string): Promise<string>; }
+
+export interface MlApi { readonly fs?: MlFs; }
+`;
+    const repaired = `/** \`ml.fs\`: files. */
+export interface MlFs { readFile(p: string): Promise<string>; }
+
+/** The full surface. */
+export interface MlApi { readonly fs?: MlFs; }
+`;
+    const fx = fixture({ "src/a.ts": stranded });
+    const ok = fixture({ "src/a.ts": repaired });
+    try {
+        const hits = orphans(fx);
+        assert.equal(hits.length, 1);
+        assert.match(hits[0][0], /^src\/a\.ts:1$/);
+        assert.match(hits[0][2], /stranded/);
+        assert.match(hits[0][2], /fold it back/);
+        assert.deepEqual(ok.run().filter((r) => r[1]), []);
+    } finally { fx.stop(); ok.stop(); }
+});
+
+test("check-jsdoc: the module header is exempt: a first block, then a blank line", async () => {
+    const fx = fixture({
+        "src/file.ts": `/** @file the module header */
+
+/** A documented thing. */
+export const A = 1;
+`,
+        "src/opfs.ts": `// opfs.ts — what it is for.
+
+/** Prose about the module. */
+
+/** A documented thing. */
+export const B = 2;
+`,
+    });
+    try {
+        assert.deepEqual(orphans(fx), []);
+    } finally { fx.stop(); }
+});
+
+test("check-jsdoc: a non-first block, blank line, another block is reported (the deleted-constant shape)", async () => {
+    const fx = fixture({
+        "src/a.ts": `/** The first. */
+export const A = 1;
+
+/** Its constant was deleted. */
+
+/** The next. */
+export const B = 2;
+`,
+    });
+    try {
+        const hits = orphans(fx);
+        assert.equal(hits.length, 1);
+        assert.match(hits[0][0], /^src\/a\.ts:4$/);
+    } finally { fx.stop(); }
+});
+
+test("check-jsdoc: a `//` or `/* */` line between two blocks leaves a no-@param block alone", async () => {
+    const fx = fixture({
+        "src/a.ts": `/** First. */
+// an aside
+/** Second. */
+export const A = 1;
+`,
+        "src/b.ts": `/** First. */
+/* an aside */
+/** Second. */
+export const B = 1;
+`,
+    });
+    try {
+        assert.deepEqual(orphans(fx), []);
+    } finally { fx.stop(); }
+});
+
+test("check-jsdoc: overload signatures each with their own doc block are not stranded", async () => {
+    const fx = fixture({
+        "src/a.ts": `/** a */
+export function f(x: string): void;
+/** b */
+export function f(x: number): void;
+export function f(x: string | number): void { void x; }
+`,
+    });
+    try {
+        assert.deepEqual(orphans(fx), []);
+    } finally { fx.stop(); }
+});
+
+// The ratchet is by LINE for a stranded block without @param: a change counts it only when it ADDED a line
+// inside the span, so editing a file that already holds one is not a failure.
+function gitFixture(base) {
+    const fx = fixture({ "src/a.ts": base });
+    const git = (...a) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a],
+        { cwd: fx.root, encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    const sha = git("rev-parse", "HEAD");
+    return { fx, git, sha, newSince: () => spawnSync(process.execPath, ["scripts/check-jsdoc.mjs", "--new", sha],
+        { cwd: fx.root, encoding: "utf8" }) };
+}
+
+test("check-jsdoc: --new counts a stranded block only when the change adds a line inside its span", async () => {
+    const base = `/** Stranded. */
+/** Documented. */
+export const A = 1;
+
+export const MID = 0;
+`;
+    const far = gitFixture(base);
+    try {
+        writeFileSync(join(far.fx.root, "src/a.ts"), base + "\n/** A new function. */\nexport function g() { return 1; }\n");
+        far.git("commit", "-q", "-am", "far");
+        const r = far.newSince();
+        assert.equal(r.status, 0, r.stdout + r.stderr);
+        assert.doesNotMatch(r.stdout, /stranded/);
+    } finally { far.fx.stop(); }
+
+    const near = gitFixture(`/** Doc for A. */
+export const A = 1;
+
+export const MID = 0;
+`);
+    try {
+        writeFileSync(join(near.fx.root, "src/a.ts"), `/** Doc for A. */
+/** A new one. */
+export const NEW = 1;
+export const A = 1;
+
+export const MID = 0;
+`);
+        near.git("commit", "-q", "-am", "near");
+        const r = near.newSince();
+        assert.equal(r.status, 1, r.stdout + r.stderr);
+        assert.match(r.stdout, /src\/a\.ts:1\tORPHANED\tstranded/);
+    } finally { near.fx.stop(); }
 });
