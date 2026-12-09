@@ -585,3 +585,47 @@ test("two runs with the same calls in another order and other clocks diff equal 
     assert.deepEqual(ka, kb, "after the volatile wallMs, the totals of the two runs are equal");
     assert.deepEqual(ta.byModel.map((m) => m.model), ["aa-utility", "gemma4:31b", "zz-reader"]);
 });
+
+// --- totals.byModel from a stored sub-call record that is malformed (a restore, the archive): never throws, never invents ---
+
+/** Every number in `totals`, at any depth, is finite and >= 0. */
+const allFiniteNonNeg = (t) => {
+    const walk = (v, at) => {
+        if (typeof v === "number") assert.ok(Number.isFinite(v) && v >= 0, `${at} = ${v}`);
+        else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+    };
+    walk(t, "totals");
+};
+
+/** A one-step run on model `m` (own usage 10/1) whose step carries `sub` as its stored subUsage. */
+const oddRun = (model, sub) => agentSession({
+    model,
+    steps: [{ step: 1, seq: 1, ts: 1_700_000_001_000, tool: "look", arguments: {}, result: "r", usage: usage(10, 1), ...(sub ? { subUsage: sub } : {}) }],
+});
+const M = { model: "m", calls: 1, tokensIn: 10, tokensOut: 1 };
+const UNKNOWN_WHOLE = { model: "(unknown)", calls: 1, tokensIn: 5, tokensOut: 1 };
+const agg = (byModel) => ({ prompt: 5, completion: 1, calls: 1, byModel });
+
+for (const [name, model, sub, want] of [
+    ["a driver model named __proto__ is an ordinary row", "__proto__", undefined, [{ model: "__proto__", calls: 1, tokensIn: 10, tokensOut: 1 }]],
+    ["a sub-call model named __proto__ is an ordinary row", "m", agg([{ model: "__proto__", prompt: 5, completion: 1, calls: 1 }]), [{ model: "__proto__", calls: 1, tokensIn: 5, tokensOut: 1 }, M]],
+    ["a sub-call model \"\" is \"(unknown)\"", "m", agg([{ model: "", prompt: 5, completion: 1, calls: 1 }]), [UNKNOWN_WHOLE, M]],
+    ["NaN counts in an entry are 0, the rest of the aggregate under \"(unknown)\"", "m", agg([{ model: "v", prompt: NaN, completion: 1, calls: NaN }]), [{ model: "(unknown)", calls: 1, tokensIn: 5, tokensOut: 0 }, M, { model: "v", calls: 0, tokensIn: 0, tokensOut: 1 }]],
+    ["negative counts in an entry are 0: no negative figure is exported", "m", agg([{ model: "v", prompt: -3, completion: 1, calls: -1 }]), [{ model: "(unknown)", calls: 1, tokensIn: 5, tokensOut: 0 }, M, { model: "v", calls: 0, tokensIn: 0, tokensOut: 1 }]],
+    ["entries naming more than the aggregate: the whole sub-call is \"(unknown)\"", "m", agg([{ model: "v", prompt: 9, completion: 1, calls: 1 }]), [UNKNOWN_WHOLE, M]],
+    ["a byModel that is a plain object is absent", "m", agg({ model: "v", prompt: 5, completion: 1, calls: 1 }), [UNKNOWN_WHOLE, M]],
+    ["a byModel that is a string is absent, not read by character", "m", agg("v"), [UNKNOWN_WHOLE, M]],
+    ["a null entry is skipped", "m", agg([null]), [UNKNOWN_WHOLE, M]],
+    ["an entry whose model is not a string is skipped", "m", agg([{ model: 7, prompt: 5, completion: 1, calls: 1 }]), [UNKNOWN_WHOLE, M]],
+    ["a NaN aggregate prompt is 0", "m", { prompt: NaN, completion: 1, calls: 1 }, [{ model: "(unknown)", calls: 1, tokensIn: 0, tokensOut: 1 }, M]],
+    ["a negative aggregate is 0, and entries it contradicts are \"(unknown)\"", "m", { prompt: -4, completion: 1, calls: 1, byModel: [{ model: "v", prompt: 2, completion: 1, calls: 1 }] }, [{ model: "(unknown)", calls: 1, tokensIn: 0, tokensOut: 1 }, M]],
+]) {
+    test(`odd stored sub-call: ${name}`, () => {
+        let t;
+        assert.doesNotThrow(() => { t = sessionToJson(oddRun(model, sub)).session.totals; });
+        assert.deepEqual(t.byModel, want);
+        sumHolds(t);
+        allFiniteNonNeg(t);
+        for (const r of t.byModel) assert.equal(Object.getPrototypeOf(r), Object.prototype, "a row is a plain object");
+    });
+}
