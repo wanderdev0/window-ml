@@ -259,12 +259,15 @@ export interface ExportTotals {
      */
     wallMs: number;
     /** Per-model breakdown, so a sweep can attribute cost when a run used several
-     *  (a driver plus a utility reader, say). */
+     *  (a driver plus a utility reader, say). It counts the run's own calls AND its delegated sub-calls, each under
+     *  the model it went to, so its rows sum to tokensIn + tokensOut + subcallTokens; a sub-call recorded with no
+     *  model is under "(unknown)". The run's own calls alone are tokensIn and tokensOut. */
     byModel: ExportModelUsage[];
 }
 
 export interface ExportModelUsage {
     model: string;
+    /** Calls to this model: the run's own and its sub-calls together, when the driver's model also served a sub-call. */
     calls: number;
     tokensIn: number;
     tokensOut: number;

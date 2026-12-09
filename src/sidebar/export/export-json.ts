@@ -248,27 +248,42 @@ function agentMessages(s: Session): ExportMessage[] {
     return msgs;
 }
 
-/** Sum a run's own model calls, keeping a per-model breakdown so a sweep can attribute
- *  cost when a run used several (a driver plus a utility reader). */
+/** Sum a run's own model calls and its delegated sub-calls, keeping a per-model breakdown of both so a sweep can
+ *  attribute cost when a run used several (a driver plus a utility reader). */
 function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportTotals {
     const byModel = new Map<string, ExportModelUsage>();
     let tokensIn = 0, tokensOut = 0, subcallTokens = 0;
 
+    const tally = (model: string | undefined, calls: number, inTok: number, outTok: number) => {
+        const key = model || "(unknown)";
+        const e = byModel.get(key) || { model: key, calls: 0, tokensIn: 0, tokensOut: 0 };
+        e.calls += calls;
+        e.tokensIn += inTok;
+        e.tokensOut += outTok;
+        byModel.set(key, e);
+    };
     const add = (model: string | undefined, u: TokenUsage | undefined) => {
         if (!u) return;
         tokensIn += u.promptTokens || 0;
         tokensOut += u.completionTokens || 0;
-        const key = model || "(unknown)";
-        const e = byModel.get(key) || { model: key, calls: 0, tokensIn: 0, tokensOut: 0 };
-        e.calls++;
-        e.tokensIn += u.promptTokens || 0;
-        e.tokensOut += u.completionTokens || 0;
-        byModel.set(key, e);
+        tally(model, 1, u.promptTokens || 0, u.completionTokens || 0);
+    };
+    // A step's sub-calls by the model each went to; what its byModel does not name (a record from before it
+    // existed) goes to "(unknown)", so the rows still sum to tokensIn + tokensOut + subcallTokens.
+    const addSub = (sub: NonNullable<ExportStep["subUsage"]>) => {
+        const p = sub.prompt || 0, c = sub.completion || 0;
+        subcallTokens += p + c;
+        let restP = p, restC = c, restN = sub.calls || 0;
+        for (const m of sub.byModel || []) {
+            tally(m.model, m.calls || 0, m.prompt || 0, m.completion || 0);
+            restP -= m.prompt || 0; restC -= m.completion || 0; restN -= m.calls || 0;
+        }
+        if (restP > 0 || restC > 0) tally(undefined, Math.max(0, restN), Math.max(0, restP), Math.max(0, restC));
     };
 
     for (const st of steps) {
         add(s.model ?? undefined, st.usage);
-        if (st.subUsage) subcallTokens += (st.subUsage.prompt || 0) + (st.subUsage.completion || 0);
+        if (st.subUsage) addSub(st.subUsage);
     }
     // A chat session has no steps; its usage rides the assistant messages.
     if (!steps.length) for (const m of msgs) if (m.role === "assistant") add(m.model, m.usage);

@@ -199,7 +199,10 @@ The agreed exception to "raw only". Three consumers immediately want these, and 
 format omits them each one recomputes them slightly differently and they stop agreeing:
 
 - `step.durationMs` — from `toolMs`.
-- `session.totals` — `{ steps, turnsRun, tokensIn, tokensOut, subcallTokens, wallMs, byModel: { "<model>": { calls, tokensIn, tokensOut } } }`.
+- `session.totals` — `{ steps, turnsRun, tokensIn, tokensOut, subcallTokens, wallMs, byModel: [{ model, calls, tokensIn, tokensOut }] }`.
+  `byModel` counts the run's own calls and its delegated sub-calls, each under the model it went to (a sub-call
+  recorded with no model under `"(unknown)"`), so its rows sum to `tokensIn + tokensOut + subcallTokens`; a model that
+  served both has one row whose `calls` counts both. The run's own calls alone are `tokensIn` and `tokensOut`.
 - `session.outcome` — the flags above, gathered in one object rather than scattered as
   optional booleans.
 - `session.events` — the timeline, above.
