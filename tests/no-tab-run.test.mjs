@@ -1607,6 +1607,27 @@ test("privacy: detached from a covered tab, a relative fetch_url is refused as h
     assert.deepEqual(namesSite(r, from), []);
 });
 
+test("privacy: detached from a covered tab, a person's allow policy for the covered site does not judge a relative fetch_url: it still asks", T, async () => {
+    const r = await run({ first: [] });
+    assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+    // The worker reads the saved policies once at load and replaces its list: let that land before adding one.
+    for (let i = 0; i < 40; i++) await new Promise((res) => setTimeout(res, 0));
+    const added = await r.bg.send({ type: "POLICIES", payload: { op: "add", effect: "allow", source: '(c) => c.host === "site.example"', label: "Read site.example" } }, { url: "chrome-extension://test/sidebar.html" });
+    assert.ok(!added?.error, JSON.stringify(added));
+    await cover7(r);
+    await detach(r);
+    const from = r.bodies().length;
+    r.script.push(relFetch);
+    r.port.send({ type: "cmd", id: 70, command: { type: "session.send", session: session(r.hash), text: "go on" } });
+    // Judged against the covered page, "/secret" would be site.example's and the allow would skip the card.
+    const card = await answerCard(r, "fetch_url", "approve");
+    assert.ok(!JSON.stringify(card).includes("site.example"), JSON.stringify(card));
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    const log = (await r.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "policy");
+    assert.ok(!JSON.stringify(log).includes("site.example"), JSON.stringify(log));
+    assert.deepEqual(namesSite(r, from), []);
+});
+
 test("privacy off: a detached run's relative fetch_url resolves against its stored page as on main, the first call after a cold worker too", T, async () => {
     for (const evict of [false, true]) {
         // A session resumed after an eviction is a saved one.

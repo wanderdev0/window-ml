@@ -632,6 +632,38 @@ test("storedUrlCheck: a fill begun before a change of the switch keeps no answer
     assert.equal(P.storedUrlShown(BANK), "", "the stale fill wrote nothing; not yet known");
 });
 
+test("storedUrlCheck: a fill that read the switch before the URL was covered, and hashes after, keeps no answer", async () => {
+    await P.privacyState();
+    // Hashed before the gate: a hash made inside it would wait on the held salt read, and the gate is released after.
+    const hOther = await P.urlHash(OTHER), hBank = await P.urlHash(BANK);
+    await setSwitch(on([9], { urls: { 9: hOther } }));
+    P.__resetPrivacyCopy();   // no salt held: the fill's hash waits on the salt's read
+    await P.privacyState();
+    let release;
+    getGate = new Promise((r) => { release = r; });
+    const fill = P.storedUrlCheck(BANK);
+    try {
+        await turns();
+        const old = L[KEY];
+        L[KEY] = on([9], { urls: { 9: hOther }, pending: [hBank] });
+        fire("changed", { [KEY]: { oldValue: old, newValue: L[KEY] } }, "local");
+    } finally { getGate = null; release(); }
+    await Promise.race([fill, new Promise((_, rej) => setTimeout(() => rej(new Error("the fill never settled")), 2000))]);
+    assert.equal(P.storedUrlShown(BANK), "", "judged against the old switch, BANK read as uncovered: that answer is not kept");
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), "", "filled again: covered");
+});
+
+test("storedUrlCheck: while a covered tab has no hash yet, no answer is kept, since that tab may be on the URL", async () => {
+    await P.privacyState();
+    await setSwitch(on([9], { urls: {} }));
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), "", "not known while tab 9's page is unhashed");
+    await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
+    await P.storedUrlCheck(BANK);
+    assert.equal(P.storedUrlShown(BANK), BANK, "control: once tab 9 is hashed, an uncovered URL is shown");
+});
+
 test("storedUrlShown's answers are bounded: past 64 URLs the oldest is forgotten and reads as none until filled again", async () => {
     await P.privacyState();
     await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
