@@ -197,8 +197,12 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   `asks`, the step's identity) are never dropped one at a time: a gate is whole, or it is the STUB, `omitted: "all"`,
   which keeps only which event it is, carries `approvalOnComputer: true` IN PLACE OF `awaitingApproval`, and is drawn
   "This approval waits on the computer" with no buttons; a client released before `omitted` reads a running step, never
-  a gate it could approve without its arguments. A site's start card (`agent-start-ask`) has no stub and is not sent
-  when it cannot fit whole. An event even the stub cannot fit is not sent, and the session's execution log records
+  a gate it could approve without its arguments. A site's start ask (`agent-start-ask`) that cannot fit keeps its kind
+  and its `ask`, cut to a skeleton (the site's `task`, `instructions` and tool `lines` emptied), with
+  `approvalOnComputer: true`; no client over a hub draws a start card's buttons (SITE_ACCESS_SLICE3.md, Q7). An index
+  row (`upsert`, and each row of a `snapshot`, which is one frame) is fitted the same way by cutting its free text
+  (`page.url`, `page.title`, `currentPage.url`, `title`, `task`, `model`) in half, longest first, ending in "…": never a
+  row or a field removed. An event even the stub cannot fit is not sent, and the session's execution log records
   `hub frame-dropped (too-large)`. A client draws "Too large to show over the hub; open this session on the computer."
   beside a slimmed event. Slimming is on the wire only: the store, the export, the archive and the model's reads hold
   the whole event. Additive: an older client ignores `omitted` and draws what arrived.
