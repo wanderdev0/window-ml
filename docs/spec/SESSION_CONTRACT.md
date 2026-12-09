@@ -200,9 +200,12 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   a gate it could approve without its arguments. A site's start ask (`agent-start-ask`) that cannot fit keeps its kind
   and its `ask`, cut to a skeleton (the site's `task`, `instructions` and tool `lines` emptied), with
   `approvalOnComputer: true`; no client over a hub draws a start card's buttons (SITE_ACCESS_SLICE3.md, Q7). An index
-  row (`upsert`, and each row of a `snapshot`, which is one frame) is fitted the same way by cutting its free text
-  (`page.url`, `page.title`, `currentPage.url`, `title`, `task`, `model`) in half, longest first, ending in "…": never a
-  row or a field removed. An event even the stub cannot fit is not sent, and the session's execution log records
+  row is fitted the same way, never a row or a field removed: its free text (`page.title`, `title`, `task`, `model`,
+  `startedBy.name`, `lineage.request`) is halved, longest first, ending in "…", and a URL (`page.url`,
+  `currentPage.url`) is cut once to what names its site (`https://host/…`, `data:image/png;base64,…`, else `…`), so a
+  reader that takes a host from it gets the real one or none. A `snapshot` is one frame: each row is fitted to an equal
+  share of it, never less than 2 KiB (above the 1.5 KiB the fixed fields of a row can come to), and rows that do not
+  fit follow at once as `upsert`s, which a reader applies after it. An upsert fitted to the frame goes whole. An event even the stub cannot fit is not sent, and the session's execution log records
   `hub frame-dropped (too-large)`. A client draws "Too large to show over the hub; open this session on the computer."
   beside a slimmed event. Slimming is on the wire only: the store, the export, the archive and the model's reads hold
   the whole event. Additive: an older client ignores `omitted` and draws what arrived.
@@ -726,4 +729,8 @@ capabilities get protobuf messages with the hub; the event payload moves to prot
 - **The local runtime's id** before the extension has a key, and how the chat page avoids showing the same browser
   twice once it also connects to the hub.
 - **`session.send` for a chat** needs a background-hosted chat, which does not exist yet.
-- **Index size**: whether a snapshot pages once a runtime has thousands of saved sessions.
+- **Index size**: whether a snapshot pages once a runtime has thousands of saved sessions. Over a hub it spills into
+  upserts past about 500 rows of 2 KiB (`omitted`, above); a reader whose ring has lost the snapshot reads no complete
+  index until the next.
+- **A site's start ask is not shown on the chat page or the phone**, whole or cut to fit a hub (`omitted`, above):
+  SITE_ACCESS_SLICE3.md, Q7. Whether a phone should say that a start request waits on the computer is open.
