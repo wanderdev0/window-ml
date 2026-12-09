@@ -109,7 +109,6 @@ import { tabNow, topFrame } from "./top-frame";
 const CDP_EXEC_CAP = 500;
 
 /** The answer to a page's START_RUN, RESUME_RUN or steer for a run the worker holds. */
-
 export const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";
 
 /** How long a page's START_RUN or RESUME_RUN waits for the worker to restore its runs before it is refused. */
