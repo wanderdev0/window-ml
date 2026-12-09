@@ -54,13 +54,13 @@ function eventsOf(bg, hash) {
 }
 
 /** A worker whose first model call is held, so a run a row starts stays live while the row looks at it. */
-function heldWorker(onTabMessage = async () => undefined) {
+function heldWorker(onTabMessage = async () => undefined, openTabs = TABS) {
     let release;
     const held = new Promise((r) => { release = r; });
     let first = true;
     const bodies = [];
     const bg = loadBackground({
-        siteGate: true, config, local: { ...lists }, openTabs: TABS,
+        siteGate: true, config, local: { ...lists }, openTabs,
         onFetch: async (call) => {
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             bodies.push(JSON.stringify(call.body ?? ""));
@@ -224,4 +224,24 @@ test("the Run state panel asks a page-hosted run's page with the page's own hash
     assert.ok(await until(() => rows().has(pageKey(B, "pagehost1"))));
     await bg.send({ type: "DUMP_RUN_STATE", payload: { run: key } }, PAGE);
     assert.deepEqual(asked, ["pagehost1"], "only A's tab, under A's hash");
+});
+
+test("the Run state panel says the run's tab is closed once it is gone, for a run the page built and announced", T, async () => {
+    // Found by CI e2e (chat-page.spec.mjs:608). The page announces its run before START_RUN, and that start, filed into the
+    // run's row, makes the row the page's (`hostedBy: "page"`, as on main): the panel then reads the page's own hash from
+    // the tab, which a closed tab has none of. The tab's state is still the answer.
+    const tabs = TABS.map((t) => ({ ...t }));
+    const asked = [];
+    const { bg, release } = heldWorker(async (tabId, m) => { if (m?.type === "RUN_STATE_IN_PAGE") asked.push(m.payload?.runId); return null; }, tabs);
+    void bg.send({ type: "ML_SESSION_EVENT", event: startEv("closedrun1", { task: "count the widgets" }) }, pageOf(7, A));
+    const done = bg.send(startReq("closedrun1"), pageOf(7, A));
+    assert.ok(await until(() => live(bg, "closedrun1")), "the run is live");
+    release(); await done.catch(() => undefined);
+    await until(() => !live(bg, "closedrun1"));
+    tabs.splice(tabs.findIndex((t) => t.id === 7), 1);
+    bg.closeTab(7);
+    for (let i = 0; i < 20; i++) await tick();
+    const dump = await bg.send({ type: "DUMP_RUN_STATE", payload: { run: "closedrun1" } }, PAGE);
+    assert.equal(dump?.data?.pageError, "the run's tab is closed", `the panel was told ${JSON.stringify(dump?.data?.pageError)}`);
+    assert.deepEqual(asked, [], "a closed tab was asked");
 });
