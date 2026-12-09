@@ -160,31 +160,12 @@ export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | nul
 }
 
 /** The strings of an index row that a page or a site writes and that nothing bounds (a `data:` URL, a page's title). */
-const ROW_TEXTS: readonly (readonly string[])[] = [["page", "url"], ["page", "title"], ["currentPage", "url"], ["title"], ["task"], ["model"], ["startedBy", "name"], ["lineage", "request"]];
-/** Of those, the ones holding a URL: cut by `cutUrl`, never halved. */
-const ROW_URLS = new Set(["page.url", "currentPage.url"]);
-
-/**
- * A URL too long for the hub, cut so that what is left still names the SAME site and says it was cut: an http(s) URL
- * keeps its origin (`https://host/…`), a `data:` URL its media type (`data:image/png;base64,…`), anything else only "…".
- * A reader that takes a host from it (`hostOf`, page-chip.tsx, ListScreen.tsx) gets the real host, or none.
- */
-export function cutUrl(url: string): string {
-    const data = /^data:([^,]{0,64})[,]/i.exec(url);
-    if (data) return `data:${data[1]},…`;
-    try {
-        const u = new URL(url);
-        if (u.host) return `${u.origin}/…`;
-        return /^[a-z][a-z0-9+.-]{0,31}:/i.test(url) ? `${u.protocol}…` : "…";
-    } catch { return "…"; }
-}
+const ROW_TEXTS: readonly (readonly string[])[] = [["page", "url"], ["page", "title"], ["currentPage", "url"], ["title"], ["task"], ["model"]];
 
 /**
  * An index row as it may go over the hub in at most `maxBytes` of JSON: itself when it fits, else a copy whose longest
- * free-text strings are cut, longest first, until it fits or none is left to cut: a URL once, to what names its site
- * (`cutUrl`), any other text in half, ending in "…", down to 16 characters. Never a field removed: every client, old ones
- * included, reads the same shape. May still be over `maxBytes` when its fixed fields are; the caller packs by size. On the
- * wire only.
+ * free-text strings are cut in half, longest first, each ending in "…", until it fits or none is longer than 16
+ * characters. Never a field removed: every client, old ones included, reads the same shape. On the wire only.
  */
 export function fitSummary(row: SessionSummary, maxBytes: number): SessionSummary {
     if (jsonBytes(row) <= maxBytes) return row;
@@ -194,19 +175,15 @@ export function fitSummary(row: SessionSummary, maxBytes: number): SessionSummar
         const key = path[path.length - 1];
         return { get: () => parent?.[key], set: (v) => { if (parent) parent[key] = v; } };
     };
-    const cut = new Set<string>();
     for (;;) {
         let longest: { path: readonly string[]; len: number } | null = null;
         for (const path of ROW_TEXTS) {
             const v = at(path).get();
-            if (cut.has(path.join("."))) continue;
             if (typeof v === "string" && v.length > 16 && (!longest || v.length > longest.len)) longest = { path, len: v.length };
         }
         if (!longest) break;
-        const key = longest.path.join(".");
         const v = at(longest.path).get() as string;
-        if (ROW_URLS.has(key)) { at(longest.path).set(cutUrl(v)); cut.add(key); }   // once: what is left is the site
-        else at(longest.path).set(`${v.slice(0, Math.floor(v.length / 2))}…`);
+        at(longest.path).set(`${v.slice(0, Math.floor(v.length / 2))}…`);
         if (jsonBytes(out) <= maxBytes) break;
     }
     return out as unknown as SessionSummary;
