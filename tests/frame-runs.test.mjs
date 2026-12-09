@@ -294,8 +294,34 @@ test("unexplainedJump: a frame with no cell at the place does not break the chai
     // what ended in a frame with no cell still counts: a card whose close ended there unmounted cleanly
     const card = (t, withCard) => frame(t, [kid(100, "astep-body", 100), ...(withCard ? [kid(101, "astep-approve", 84, true)] : [])], { cell: 1 });
     assert.equal(unexplainedJump([card(0, true), none(16, { ended: [{ id: 101, props: ["height"] }] }), card(32, false)], 0), null);
+    // a stale target that settled in the frame with no cell still counts
+    const eased = (t, h, opts) => frame(t, [kid(100, "astep-body", h)], { cell: 1, ...opts });
+    const st = unexplainedJump([eased(0, 100, { anims: { run: [on(100)] } }), none(16, { settled: [{ cell: 0, kid: 100, name: "ease", cls: "astep-body", end: 100, h: 200, again: false }] }), eased(32, 200)], 0);
+    assert.equal(st?.stale, true, "the ease ended 100 px short of its box in the gap");
+    // a swap after a frame with no cell: compared with the nearest frame that had one at the place
+    const sw = unexplainedJump([one(0, 1, 100), none(16), one(32, 2, 400)], 0);
+    assert.match(sw?.why.join("\n") ?? "", /the cell was replaced and its height changed \+300px/);
+    assert.deepEqual(cellSwaps([one(0, 1, 100), none(16), one(32, 2, 400)], 0), [{ t: 32, from: 100, to: 400, dh: 300 }]);
+    // …and a gap then a cell inserted ahead of one that stays is still a mount
+    assert.equal(unexplainedJump([one(0, 1, 100), none(16), cellsOf(one(32, 2, 400), one(32, 1, 100))], 0), null);
     // the bound: LOOKBACK_FRAMES back is still found; one more is not, and the cell is not judged
     const gap = (n) => [one(0, 1, 100), ...Array.from({ length: n }, (_, i) => none(16 * (i + 1))), one(16 * (n + 1), 1, 300)];
     assert.ok(unexplainedJump(gap(LOOKBACK_FRAMES - 1), 0), "LOOKBACK_FRAMES back");
     assert.equal(unexplainedJump(gap(LOOKBACK_FRAMES), 0), null, "past the bound");
+});
+
+// --- real-page instances the rule caught ---
+
+test("unexplainedJump: the approval card removed 80 ms into its close as the step settled (b890f6180, run 48326323604, e2e 1/3, 9485 → 9536 ms) is a jump", () => {
+    // chat-step-close (height, padding) running on the card at 82 px (94 with its margin); in the next frame the card is gone and no end was seen
+    const a = frame(9485, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body.railed", 1169, true), kid(CARD, "astep-approve.closing", 94, true)], { pad: 3 });
+    const b = frame(9536, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body.railed", 1169, true)], { pad: 3 });
+    assert.equal(a.cells[0].h, 1298);
+    assert.equal(b.cells[0].h, 1204);
+    const j = unexplainedJump([a, b], 0);
+    assert.equal(j?.total, 94);
+    assert.deepEqual(j.why, ["9536ms: astep-approve.closing unmounted -94px with no size animation on it"]);
+    // the same unmount with the close's end seen between the two frames is excused: what fails is the end never coming
+    const done = frame(9536, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body.railed", 1169, true)], { pad: 3, ended: [CARD] });
+    assert.equal(unexplainedJump([a, done], 0), null);
 });

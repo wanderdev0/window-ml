@@ -73,7 +73,7 @@ export const LOOKBACK_FRAMES = 60;
 /**
  * What frame `i`'s cell at place `k` is compared with: the same element in the nearest earlier frame that holds it, at most
  * {@link LOOKBACK_FRAMES} back, wherever it sat (`a` that frame, `ca` that cell, `ended`/`settled` everything that ended since).
- * A cell no earlier frame holds REPLACED the cell at its place in the frame before, if that one is gone from frame `i`; if it is
+ * A cell no earlier frame holds REPLACED the cell at its place in the nearest earlier frame with one there (same bound), if that one is gone from frame `i`; if it is
  * still drawn (pushed down a place), the new cell MOUNTED, and there is nothing to compare: null. A cell with no id is compared
  * with the cell at its place in the nearest earlier frame that has one.
  */
@@ -81,13 +81,15 @@ function stepOf(frames, i, k) {
     const b = frames[i], cb = b.cells[k];
     if (!cb) return null;
     const since = (j) => ({ ended: frames.slice(j + 1, i + 1).flatMap((f) => f.ended ?? []), settled: frames.slice(j + 1, i + 1).flatMap((f) => f.settled ?? []) });
+    let held = -1;   // the nearest earlier frame with a cell at place k
     for (let j = i - 1; j >= Math.max(0, i - LOOKBACK_FRAMES); j--) {
         const ca = cb.id != null ? frames[j].cells.find((c) => c.id === cb.id) : frames[j].cells[k];
         if (ca) return { a: frames[j], ca, ...since(j) };
+        if (held < 0 && frames[j].cells[k]) held = j;
     }
-    const a = frames[i - 1], ca = a?.cells[k];
+    const ca = held < 0 ? null : frames[held].cells[k];
     if (!ca || b.cells.some((c) => c.id === ca.id)) return null;
-    return { a, ca, ...since(i - 1) };
+    return { a: frames[held], ca, ...since(held) };
 }
 
 /**
