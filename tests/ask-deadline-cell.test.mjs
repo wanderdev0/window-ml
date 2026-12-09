@@ -47,7 +47,7 @@ async function askFromCell(caller, leftMs) {
         finally { Date.now = realNow; }
     };
     try {
-        const r = await runPython({ code: "print(1)" }, `req-${n}`, { ownSurface: false, untrusted: async () => true, disclose: false, tabUrl: () => "", runGated: true, wireRun: runId, ...caller });
+        const r = await runPython({ code: "print(1)" }, `req-${n}`, { ownSurface: false, untrusted: async () => true, pyCodeOk: (c) => c === "print(1)", disclose: false, tabUrl: () => "", runGated: true, wireRun: runId, ...caller });
         assert.equal(r.error, undefined, "the cell was sent");
     } finally { onPyRun = async () => {}; unhost(); }
     assert.ok(got, "positive control: the PY_RUN reached the fake document with a client");
@@ -167,7 +167,7 @@ test("a cold start longer than the margin: before PY_STARTED the open-time deadl
         } finally { Date.now = realNow; globalThis.setTimeout = realSetTimeout; }
     };
     try {
-        const r = await runPython({ code: "print(1)" }, `req-${n}`, { ownSurface: false, untrusted: async () => true, disclose: false, tabUrl: () => "", runGated: true, wireRun: runId });
+        const r = await runPython({ code: "print(1)" }, `req-${n}`, { ownSurface: false, untrusted: async () => true, pyCodeOk: (c) => c === "print(1)", disclose: false, tabUrl: () => "", runGated: true, wireRun: runId });
         assert.equal(r.error, undefined, "the cell was sent");
     } finally { onPyRun = async () => {}; unhost(); }
     assert.deepEqual([before.state, before.waitedMs], ["timeout", 0], "before the start: refused at once by the open-time deadline (conservative)");
