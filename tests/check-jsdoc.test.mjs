@@ -471,3 +471,18 @@ export const MID = 0;
     assert.equal(r.status, 1, r.out);
     assert.match(r.out, /src\/a\.ts:1\tORPHANED\tstranded/);
 });
+
+test("check-jsdoc: --new FILE rule for a stranded block with @param: a plain edit far away passes, a doc added there fails", async () => {
+    const base = `/** @param x the x */
+/** Documented. */
+export function f(x: number) { return x; }
+
+export const MID = 0;
+`;
+    const plain = newAfter({ "src/a.ts": base }, { "src/a.ts": base + "\nexport const FAR = 1;\n" });
+    assert.equal(plain.status, 0, plain.out);
+    assert.doesNotMatch(plain.out, /stranded/);
+    const doc = newAfter({ "src/a.ts": base }, { "src/a.ts": base + "\n/** Far. */\nexport const FAR = 1;\n" });
+    assert.equal(doc.status, 1, doc.out);
+    assert.match(doc.out, /src\/a\.ts:1\tORPHANED\tstranded/);
+});
