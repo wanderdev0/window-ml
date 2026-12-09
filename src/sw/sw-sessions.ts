@@ -25,7 +25,7 @@ import type { NeutralMessage } from "../contract/contract-chat";
 import { cleanTitle, titleMessages } from "../session/session-title";
 import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
-import { bgRuns, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, moveRun, setOnDetached } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
 import { isExtensionSender } from "./sw-site-access";
@@ -42,6 +42,7 @@ import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
+import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
@@ -525,11 +526,19 @@ export function configureSessionCommands(run: RunDeps): void {
         // when the offscreen side holds no namespace for it, that its Python names are gone (`resumedNoTabNote`).
         resumeDetached: async (hash, history, fromUrl, python) => {
             if (history.kind !== "agent" || !history.payload) return "none";
-            // A run this worker still holds: with no tab it is already where this would put it; on a tab it stays there.
             const held = bgRuns.get(hash);
-            if (held || runControllers.has(hash) || runInboxes.has(hash)) return held && !isNoTab(held.tabId) ? "on-tab" : "held";
-            const p = history.payload;
-            bgRuns.set(hash, { p, tabId: NO_TAB, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) });
+            // A run live on a tab when the browser restarted, held with no tab since (sw-runs.ts hydrate): it continues from its
+            // snapshot, the newer copy, which names the call it was on (cut-call.ts); one stopped before its first step
+            // completed has no messages and starts that turn again from its task. Its note says the browser restarted.
+            // `isNoTab` fails closed: `placeOnTab` (move-run.ts) clears the flag on every way onto a tab, so it decides nothing today.
+            const restart = held?.restarted && isNoTab(held.tabId) && !runControllers.has(hash) && !runInboxes.has(hash) ? held : undefined;
+            // A run this worker still holds: with no tab it is already where this would put it; on a tab it stays there.
+            if (!restart && (held || runControllers.has(hash) || runInboxes.has(hash))) return held && !isNoTab(held.tabId) ? "on-tab" : "held";
+            const p = restart ? restart.p : history.payload;
+            if (restart) {
+                restart.restarted = false;
+                if (!restart.messages.length) restart.messages = [{ role: "user", content: p.task }];
+            } else bgRuns.set(hash, { p, tabId: NO_TAB, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) });
             makeWorkerRun(hash);
             const offers = (name: string): boolean => (p.tools ?? []).some((t) => t.name === name);
             // The divider's answer, asked once by the command (`pythonState`); asked here only when the caller had none.
@@ -543,12 +552,17 @@ export function configureSessionCommands(run: RunDeps): void {
             // A page privacy mode covers reads as no page (gate 6): with no tab to key on, by its URL's hash (`urlCovered`).
             const lastUrl = fromUrl ?? p.pageUrl;
             const shownLast = lastUrl && !(await urlCovered(lastUrl)) ? lastUrl : undefined;
-            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}) });
+            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}) });
             // Given once: a run told this already, with no tab since (`noTabTold`, cleared by every way onto a tab), is
             // not told it again after each eviction. A note that reads differently (another page, its names gone since) is.
             if (snap && p.noTabTold !== note) { snap.moved = note; snap.p = { ...snap.p, noTabTold: note, ...(nsLoss ? { nsToldAt: nsLoss.at } : {}) }; }
             void refreshTaskRow(hash);
             return "held";
+        },
+        restartHeld: (hash) => {
+            const held = bgRuns.get(hash);
+            // `isNoTab` fails closed, as in `resumeDetached`: a restarted run on a tab is never offered its snapshot as a history.
+            return held?.restarted && isNoTab(held.tabId) ? { kind: "agent", payload: held.p, messages: held.messages } : undefined;
         },
         // DETACH from an open tab (TABLESS_RUN.md, "As built, part 5"), the page chip's way: between turns only.
         detachFromTab: async (hash) => {
@@ -847,6 +861,9 @@ if (sessionStore) {
             const openTabs = await tabsOfThisBrowser().catch(() => undefined);
             const restored = sessionServer.index.restore(rows.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
             sessionServer.restored(restored);
+            // A page's own run (never saved, so no row lists it) live when the browser restarted: nobody can reach it, and its
+            // snapshot holds page content, so it is deleted (TABLESS_RUN.md, "A run live when the browser restarted").
+            void hydrationDone.then(() => { for (const [runId, held] of [...bgRuns]) if (held.restarted && !sessionServer.index.get(runId)?.saved) dropUnlistedRestart(runId); });
             // A dropped id is written back, or the next start in this browser restores it again, onto whatever tab holds it then.
             const stale = new Set(rows.filter((r) => r.summary.page?.tabId != null).map((r) => r.summary.id?.hash));
             for (const row of restored) if (stale.has(row.id.hash) && row.page?.tabId == null) store.putSummary(row);
@@ -859,19 +876,24 @@ if (sessionStore) {
         .catch(() => { /* no storage: the list is whatever this worker sees from now on */ });
 }
 
-/** The storage.session key a worker sets once it has started in this browser: it outlives an eviction, never a restart. */
-const BROWSER_SEEN_KEY = "ml_sessions_browser_seen";
-
 /**
- * The ids of every tab open now, for `SessionIndex.restore`; EMPTY when the browser restarted since the rows were
- * saved, because tab ids start over then and an open tab may hold a closed one's id. A worker that was only evicted
- * finds its own mark in storage.session and checks the ids against the open tabs instead.
+ * The ids of every tab open now, for `SessionIndex.restore`; EMPTY in a new browser session (browser-session.ts, the answer
+ * hydrate reads too), because tab ids start over then and an open tab may hold a closed one's id; a mark that cannot be
+ * read counts as one. A worker that was only evicted checks the ids against the open tabs instead.
  */
 async function tabsOfThisBrowser(): Promise<ReadonlySet<number>> {
-    const seen = (await chrome.storage.session.get(BROWSER_SEEN_KEY))[BROWSER_SEEN_KEY] === true;
-    const open = new Set((await chrome.tabs.query({})).flatMap((t) => (typeof t.id === "number" ? [t.id] : [])));
-    await chrome.storage.session.set({ [BROWSER_SEEN_KEY]: true });
-    return seen ? open : new Set();
+    if ((await browserSession()).fresh) return new Set();
+    return new Set((await chrome.tabs.query({})).flatMap((t) => (typeof t.id === "number" ? [t.id] : [])));
+}
+
+/**
+ * Delete the snapshot of a run from before the browser restarted that no session row lists, with a housekeeping record.
+ * @param runId the run
+ */
+function dropUnlistedRestart(runId: string): void {
+    bgRuns.delete(runId);
+    deleteRun(runId);
+    recordHousekeeping({ subsystem: "run-state", kind: "drop", reason: "restarted", key: runId });
 }
 
 /** Read the session settings once (retention, budget, titles); never rejects, since a worker without storage keeps

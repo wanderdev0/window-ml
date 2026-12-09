@@ -105,6 +105,7 @@ page-hosted one. Several stores exist once per host.
 | Page registries of runs and handles | `agentRegistry`, `handleRegistry` (`bus.ts`) | no; they never shrink, so finished runs stay resumable for the page's life |
 | Reader-triggered model calls (titles, summaries, annotations) | `asides` (`store.ts`), client-side | no |
 | The title | owned by the worker (`titleSession`, `sw-sessions.ts`): kept in the session index, asked of the utility model once; every surface asks it (`SESSION_TITLE`, or `side.call` with purpose `title`) | in `ml-saved-sessions` if saved. A rename on the chat page does not yet reach a sidebar that already shows the old one |
+| Whether a worker has already started in this browser session (an eviction) or not (a restart, a disable and enable) | `browserSession` (`browser-session.ts`): one promise per worker, read by hydrate (`sw-runs.ts`) and the session index's restore (`tabsOfThisBrowser`, `sw-sessions.ts`) | `ml_sessions_browser_seen` in `chrome.storage.session`, set at every worker start; survives a worker eviction, not a browser restart, which is what it tells apart; a failed read answers "new". Privacy mode's `privacyModeSession` is a separate mark on purpose: privacy reads its own lazily at its first gate and this one is read at every worker start, so one shared mark would read "seen" to privacy after a worker that never ran its restart match |
 | Who built a page-built run or chat: its tab and that tab's top-frame origin (`run.builder`) | `ml_pagebuilt` in `chrome.storage.session` (`page-route.ts`), written once from the browser's stamp at the page's START_RUN or first session event | survives a worker eviction, not a browser restart; dropped when its tab closes, when the session is forgotten, and oldest first past 500 |
 | The Python packages a run installed (`python.run-installs`) | `ml_pkginstalls` in `chrome.storage.session` (`sw-pkg-installs.ts`), appended when an install's candidate passes; every cell of the run carries it to the run's worker | survives a worker eviction, not a browser restart; dropped with the run's namespace (`deletePythonRun`) |
 | Which sessions' file trees to hint when a hiding rule changes, and what their rules were when last listed | `ml_files_listed` in `chrome.storage.session` (`sw-files-hide.ts`): `[hash, fingerprint]` pairs, a 53-bit hash of each session's resolved rules, never a rule's source; written at every `files.list` and compared at every policy change | survives a worker eviction, not a browser restart; the 256 most recently listed, oldest dropped |
@@ -174,7 +175,13 @@ The questions for persisting per run are in the spec's "Python state persists pe
 Open approval gates (the loop awaiting them is orphaned); every grant held in memory (`consentedOrigins`,
 `approvedSheets`, `pendingGrants`, `fetchConsent`, `credFetchGrants`); `tokensByRun`, so pointers in a resumed context
 DANGLE; queued steering (`runInboxes`); completed runs' `bgRuns` entries (a follow-up fails unless the session was
-saved); `tabPageUrl`; unsaved sessions' index rows; ephemeral worker chats; the unflushed tail of the logs.
+saved); `tabPageUrl`; unsaved sessions' index rows; ephemeral worker chats; the unflushed tail of the logs; the answer
+to "a new browser session?" (`browserSession`, read again from its mark).
+
+The unit tests play an eviction with `__mlEvictForTest` (background.ts), which drops the worker's memory in place and
+hydrates again. **Per-worker memory added to the worker is dropped by that hook in the same PR**, or the hook stops being
+an eviction: the browser-session memo it did not drop made an eviction read as a restart (`__resetBrowserSessionForTest`,
+whose only caller is that hook).
 
 ## Never shown
 

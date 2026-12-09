@@ -34,6 +34,7 @@ import { releaseShOutputs } from "./sw-shell-call";
 import { forgetArrivalRun } from "./nav-arrival";
 import { isExtensionSender } from "./sw-site-access";
 import { isNoTab, NO_TAB } from "./no-tab";
+import { browserSession } from "./browser-session";
 
 // Design A: the AbortController for each live background run, keyed by runId, so a CANCEL_RUN message
 // (the HUD's "Cancel agent run") stops the loop at the next boundary AND kills a slow in-flight model
@@ -108,7 +109,7 @@ export function startingOwnedBy(runId: unknown, tabId: number | undefined): bool
 // finish-then-follow-up flow); an evicted run reports an actionable error and the caller starts fresh.
 // `moved`: the note a move between turns left for the model (move-run.ts), taken by the next turn's first call;
 // `leftTabs`: the tabs the person moved it off, so a message from one is told where the session went.
-export const bgRuns = new Map<string, { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; moved?: string; leftTabs?: number[]; inFlight?: InFlightCall }>();
+export const bgRuns = new Map<string, { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; moved?: string; leftTabs?: number[]; inFlight?: InFlightCall; restarted?: boolean }>();
 /**
  * Whether a run offers a tool by name, as its payload lists it: the settled run's, or during its first turn the live one's.
  * @param runId the run
@@ -269,7 +270,9 @@ export function withoutWorkerSession<T extends { hint?: { session?: unknown } | 
 // RESUME (still eviction-bound, as before). Snapshot shape == a bgRuns entry.
 // `inFlight`: the call the run was on when this snapshot was written (cut-call.ts), set as it starts to run (past its gate) and gone from the next
 // write, which comes once its result is in `messages`. Read once, by the resume that repairs the history after a cut.
-type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall };
+// `restarted`: the run was live on a tab when the browser restarted (browser-session.ts): held with no tab since, and its next
+// turn is told so (no-tab.ts `resumedNoTabNote`).
+type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall; restarted?: boolean };
 
 const BGRUN_KEY = (runId: string): string => `ml_bgrun_${runId}`;
 defineState({
@@ -382,6 +385,9 @@ defineState({
  *  rather than lost. Awaited through `hydrationDone` by anything that would otherwise read an empty map. */
 export async function hydratePersistedRuns(): Promise<void> {
     try {
+        // A new browser session (TABLESS_RUN.md, "A run live when the browser restarted"): tab ids start over, so a snapshot
+        // naming one is never bound to the tab that holds that id now. Asked before storage is read, as the session index asks.
+        const { fresh } = await browserSession();
         const all = await chrome.storage.local.get(null);
         for (const [k, v] of Object.entries(all)) {
             if (!k.startsWith("ml_bgrun_") || !v) continue;
@@ -392,6 +398,15 @@ export async function hydratePersistedRuns(): Promise<void> {
             // delete the storage key and never resume it. Un-stamped legacy snapshots fail the version check
             // here too — the self-heal for zombies written before this guard existed.
             if (!bgRunResumable(snap, EXT_VERSION, Date.now())) { deleteRun(runId); continue; }
+            if (fresh && !isNoTab(snap.tabId)) {
+                // Held with no tab, tracked against none and not in `hydratedRuns`, so no page's CONTENT_READY re-adopts or
+                // resumes it: only the person continues it. Stored so, with its own `ts`, so a later eviction in this browser
+                // session restores it with no tab too and the stale rule still counts from its last checkpoint.
+                const held = { ...snap, tabId: NO_TAB, restarted: true };
+                bgRuns.set(runId, held);
+                void Promise.resolve(chrome.storage.local.set({ [k]: held })).catch(() => undefined);
+                continue;
+            }
             bgRuns.set(runId, snap);
             hydratedRuns.add(runId);
             if (snap.p.crossPage !== false) trackRun(snap.tabId, runId, snap.p.rebuild);
