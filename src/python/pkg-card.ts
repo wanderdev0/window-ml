@@ -69,6 +69,15 @@ export function shownText(s: string): { text: string; hidden: string[] } {
     return { text, hidden };
 }
 
+/**
+ * Text cut to `max` characters with the cut shown: what is left, then `…(+N chars)`.
+ * @param s the text
+ * @param max how many characters to keep
+ */
+export function cutText(s: string, max = 200): string {
+    return s.length <= max ? s : `${s.slice(0, max)}…(+${s.length - max} chars)`;
+}
+
 /** A string field of an answer's row, or `undefined` when it is not a string of at most `max` characters. */
 function str(v: unknown, max: number): string | undefined {
     return typeof v === "string" && v.length <= max ? v : undefined;

@@ -9,6 +9,9 @@
 // or patched module can run while it is open, and it holds no fd when it closes. It takes bytes, never a function, so
 // no caller can put Python inside it.
 
+import { q } from "./pkg-archive";
+import { cutText, shownText } from "./pkg-card";
+
 /** Where the installed packages live once `sharePackages` has run. */
 export const SHARED_PACKAGES = "/shared/packages";
 
@@ -109,14 +112,81 @@ function aliasLoadedLibraries(mod: any, sitePackages: string): void {
     }
 }
 
+/** A node's type bits (`st_mode & S_IFMT`): a directory, a link. */
+const S_IFMT = 0o170000, S_IFDIR = 0o040000, S_IFLNK = 0o120000;
+
+/**
+ * The first entry of a wheel that cannot be written without changing what is installed: a part of its path is a file
+ * already there (ENOTDIR), or the entry names a directory already there (EISDIR). Lookups only, run before the window
+ * opens: no write, no fd, no Python. A link on the path is not followed; the write answers for what is past it.
+ * @param FS Emscripten's FS
+ * @param root the node of `/shared/packages`
+ * @param files the wheel's entries, relative to the root
+ * @returns the entry and its code, or null when none clashes
+ */
+function clashOf(FS: any, root: any, files: ReadonlyArray<readonly [string, Uint8Array]>): { rel: string; code: "ENOTDIR" | "EISDIR" } | null {
+    for (const [rel] of files) {
+        const parts = rel.split("/");
+        let node = root;
+        for (let i = 0; i < parts.length; i++) {
+            let child: any;
+            try { child = FS.lookupNode(node, parts[i]); } catch { break; }   // absent: the write creates it
+            const kind = child.mode & S_IFMT;
+            if (kind === S_IFLNK) break;
+            const last = i === parts.length - 1;
+            if (!last && kind !== S_IFDIR) return { rel, code: "ENOTDIR" };
+            if (last && kind === S_IFDIR) return { rel, code: "EISDIR" };
+            node = child;
+        }
+    }
+    return null;
+}
+
+/**
+ * What a throw from the window's FS calls says: an errno's name (its number when the table has none), or the
+ * message of anything else (a RangeError when the heap cannot grow).
+ * @param FS Emscripten's FS
+ * @param codes Pyodide's ERRNO_CODES, name to number
+ * @param e what was thrown
+ */
+function errnoOf(FS: any, codes: Record<string, number>, e: unknown): { code: string } | { text: string } {
+    if (e instanceof FS.ErrnoError) {
+        const n = (e as { errno: number }).errno;
+        return { code: Object.keys(codes).find((k) => codes[k] === n) ?? String(n) };
+    }
+    return { text: String((e as Error)?.message ?? e) };
+}
+
+/** The two codes the pre-check refuses with, in words: each is a clash with a package already installed. */
+const CLASH_WORDS: Record<string, string> = {
+    ENOTDIR: "ENOTDIR: a part of its path is a file already installed",
+    EISDIR: "EISDIR: a directory of that name is already installed",
+};
+
+/**
+ * The error `put` throws, built after the window has closed. One line: the entry is quoted by `q` (each control,
+ * bidi or invisible character shown as U+FFFD and listed) and cut at 200 characters; a message from the engine is
+ * shown the same way. `clash` says the wheel clashes with what is installed, so trying again fails the same way.
+ * @param rel the entry
+ * @param why its code, or the engine's message
+ * @param wrote whether files of the wheel were written before the failure
+ */
+function writeError(rel: string, why: { code: string } | { text: string }, wrote: boolean): Error & { clash: boolean } {
+    const reason = "code" in why ? CLASH_WORDS[why.code] ?? why.code : cutText(shownText(why.text).text);
+    const after = wrote ? ", and the files of it written before the failure stay, read-only" : "";
+    return Object.assign(new Error(`${q(cutText(rel))} could not be written (${reason})${after}`), { clash: "code" in why && why.code in CLASH_WORDS });
+}
+
 /** What `sharePackages` hands the worker. */
 export type SharedPackages = {
     /** Where the packages are now: `/shared/packages`. */
     root: string;
     /**
      * Write `files` (paths relative to `root`, as `unpackWheel` gives them) with the tree writable, then mark what was
-     * added; a file already there is written over. The window's only body: see the header. A throw from an FS call
-     * leaves the files written before it in place, and they are marked as the window closes.
+     * added; a file already there is written over. The window's only body: see the header. Before the window opens,
+     * an entry that clashes with what is installed (ENOTDIR, EISDIR) refuses the whole wheel and nothing is written. A
+     * throw from an FS call inside it leaves the files written before it in place, and they are marked as the window
+     * closes. Either way the error is one line naming the entry, built after the window has closed.
      */
     put(files: ReadonlyArray<readonly [string, Uint8Array]>): void;
 };
@@ -133,7 +203,8 @@ export type SharedPackages = {
  */
 export function sharePackages(py: any, sitePackages: string, readOnly: boolean): SharedPackages {
     const FS = py.FS;
-    const EROFS: number = py.ERRNO_CODES.EROFS;
+    const codes: Record<string, number> = py.ERRNO_CODES;
+    const EROFS: number = codes.EROFS;
     FS.mkdir("/shared");   // writable until the move; the mark makes it 0555
     FS.rename(sitePackages, SHARED_PACKAGES);
     FS.symlink(SHARED_PACKAGES, sitePackages);
@@ -145,23 +216,36 @@ export function sharePackages(py: any, sitePackages: string, readOnly: boolean):
         markTree(FS, EROFS, FS.lookupPath(sitePackages, { follow: false }).node);
     };
     mark();
+    const root = FS.lookupPath(SHARED_PACKAGES).node;   // the tree's top: put renames and deletes nothing, so it stays
     return {
         root: SHARED_PACKAGES,
         put(files) {
+            // Before the window opens: an entry that clashes with what is installed refuses the wheel whole.
+            const clash = clashOf(FS, root, files);
+            if (clash) throw writeError(clash.rel, { code: clash.code }, false);
             const state = readOnly ? readOnlyState(FS, EROFS) : null;
+            let failed: { rel: string; e: unknown; wrote: number } | null = null, wrote = 0;
             if (state) state.writing++;
             try {
                 for (const [rel, data] of files) {
+                    failed = { rel, e: null, wrote };
                     const at = `${SHARED_PACKAGES}/${rel}`;
                     FS.mkdirTree(at.slice(0, at.lastIndexOf("/")));
                     // Not `FS.writeFile`: it has no `finally`, so a write that throws would leave its stream open after
                     // the window closes, an fd a cell could write the marked file through.
                     const stream = FS.open(at, "w");
                     try { FS.write(stream, data, 0, data.length); } finally { FS.close(stream); }
+                    wrote++;
                 }
+                failed = null;
+            } catch (e) {
+                if (failed) failed.e = e;
+                else throw e;
             } finally {
                 if (state) { state.writing--; mark(); }
             }
+            // After the window has closed: the error's words are built outside it.
+            if (failed) throw writeError(failed.rel, errnoOf(FS, codes, failed.e), failed.wrote > 0);
         },
     };
 }

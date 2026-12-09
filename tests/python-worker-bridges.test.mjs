@@ -160,7 +160,7 @@ test("a wheel whose put throws inside installWheels fails the cell, names the wh
     const r = await cell("print('RAN')", { wheels: [a, b] });
     assert.equal(r.ok, false, JSON.stringify(r));
     assert.equal(r.installFailed, true, JSON.stringify(r));
-    assert.match(String(r.error), /wmlxfile-1\.0-py3-none-any\.whl could not be unpacked/, JSON.stringify(r));
+    assert.equal(String(r.error), 'Not run: a package this run installed could not be put in place: wmlxfile-1.0-py3-none-any.whl: "wmlx" could not be written (EISDIR: a directory of that name is already installed). Nothing of the cell ran; this wheel clashes with a package already installed in this run, so trying again fails the same way.', JSON.stringify(r));
     assert.doesNotMatch(text(r), /RAN/);
     // Not counted installed: the next cell is handed it again and fails again, rather than running as if it were there.
     const again = await cell("print('RAN')", { wheels: [a, b] });
@@ -194,6 +194,7 @@ test("a wheel holding a file and a directory of the same name is refused before 
     const r = await cell("print('RAN')", { wheels: [{ filename: "wmlclash-1.0-py3-none-any.whl", sha256: "2".repeat(64), bytes }] });
     assert.equal(r.ok, false, JSON.stringify(r));
     assert.match(text(r), /could not be unpacked/, JSON.stringify(r));
+    assert.match(String(r.error), /\. Nothing of the cell ran; the next cell tries again\.$/, "a refusal that is no clash with the tree keeps the old ending");
     assert.doesNotMatch(text(r), /RAN/);
     const left = await cell("import os\nprint('LEFT', os.path.exists('/shared/packages/wmlclash'))");
     assert.match(text(left), /LEFT False/, JSON.stringify(left));

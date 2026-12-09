@@ -10,6 +10,7 @@ import { test, before } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import { wrapUserCode, injectInputs } from "../src/python/python-runtime.ts";
 import { lockdownReadonly } from "../src/python/lockdown.ts";
 import { PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_STARTUP_PREPARE } from "../src/python/python-env.ts";
@@ -283,6 +284,87 @@ test("a reinstall at another version deletes nothing: the old version's files st
     await refused(`import os\nos.remove(${q(`${SHARED_PACKAGES}/wmlver/old.py`)})`, `${SHARED_PACKAGES}/wmlver/old.py`, "a cell's delete of a stale file");
 });
 
+// --- a wheel that clashes with what is installed is refused whole, before the first write ---------------------------
+
+/**
+ * The tree as bytes: every node under `/shared/packages`, by path, with its mode and, for a file, a hash of its
+ * contents and its length; a link with its target. Read from the FS's nodes, so a write the FS made is seen.
+ */
+function treeDigest() {
+    const h = createHash("sha256");
+    const FS = py.FS;
+    const walk = (node, p) => {
+        h.update(`${p}\0${node.mode}\0`);
+        if (FS.isDir(node.mode)) { for (const k of Object.keys(node.contents ?? {}).sort()) walk(node.contents[k], `${p}/${k}`); }
+        else if (FS.isLink(node.mode)) h.update(String(node.link));
+        else if (node.contents) { const c = node.contents.subarray ? node.contents.subarray(0, node.usedBytes) : Uint8Array.from(node.contents); h.update(`${c.length}\0`); h.update(c); }
+    };
+    walk(FS.lookupPath(SHARED_PACKAGES).node, SHARED_PACKAGES);
+    return h.digest("hex");
+}
+const bytes = (s) => new TextEncoder().encode(s);
+/** What `put` threw for `files`: its message and whether it is a clash. */
+function putThrew(files) {
+    try { shared.put(files); } catch (e) { return { message: String(e?.message), clash: e?.clash }; }
+    return null;
+}
+
+test("an entry under a file already installed refuses the wheel with ENOTDIR before the first write: the tree is byte-identical and no good entry lands", { skip }, async () => {
+    const before = treeDigest();
+    const e = putThrew([["wmlclash_good.py", bytes("A = 1\n")], ["wmlclash_dir/b.py", bytes("B = 1\n")], [`${FILE}/_wml_under.py`, bytes("C = 1\n")]]);
+    assert.deepEqual(e, { message: `"${FILE}/_wml_under.py" could not be written (ENOTDIR: a part of its path is a file already installed)`, clash: true });
+    assert.equal(treeDigest(), before, "the tree changed");
+    const r = await cell(`import os\n[os.path.exists(${q(`${SHARED_PACKAGES}/wmlclash_good.py`)}), os.path.exists(${q(`${SHARED_PACKAGES}/wmlclash_dir`)})]`);
+    assert.deepEqual(r.value, [false, false], "a good entry of the refused wheel was written");
+    await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_clash.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_clash.py`, "after a refused wheel");
+});
+
+test("an entry that names a directory already installed refuses the wheel with EISDIR before the first write: the tree is byte-identical", { skip }, async () => {
+    const before = treeDigest();
+    const e = putThrew([["wmlclash_good2.py", bytes("A = 1\n")], [DIR, bytes("not a directory\n")]]);
+    assert.deepEqual(e, { message: `"${DIR}" could not be written (EISDIR: a directory of that name is already installed)`, clash: true });
+    assert.equal(treeDigest(), before, "the tree changed");
+    assert.equal((await cell(`import os\nos.path.exists(${q(`${SHARED_PACKAGES}/wmlclash_good2.py`)})`)).value, false);
+    await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_eisdir.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_eisdir.py`, "after a refused wheel");
+});
+
+test("a write the engine fails partway names the entry and the engine's message, says what stays, and is no clash", { skip }, async () => {
+    const FS = py.FS;
+    const write = FS.write;
+    let n = 0;
+    FS.write = function (stream, ...rest) {
+        if (String(stream.path).startsWith(`${SHARED_PACKAGES}/wmlrange/`) && ++n === 2) throw new RangeError("Array buffer allocation failed\nat a forged line");
+        return write.call(this, stream, ...rest);
+    };
+    let e;
+    try { e = putThrew([["wmlrange/a.py", bytes("A = 1\n")], ["wmlrange/b.py", bytes("B = 1\n")]]); }
+    finally { FS.write = write; }
+    assert.deepEqual(e, { message: `"wmlrange/b.py" could not be written (Array buffer allocation failed�at a forged line), and the files of it written before the failure stay, read-only`, clash: false });
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmlrange/a.py`)}, "w")`, `${SHARED_PACKAGES}/wmlrange/a.py`, "the file written before the failure is marked");
+});
+
+test("any other errno is named by its code alone; with nothing written before it, no clause", { skip }, async () => {
+    const FS = py.FS;
+    const write = FS.write;
+    FS.write = function (stream, ...rest) {
+        if (String(stream.path) === `${SHARED_PACKAGES}/wmlnospc.py`) throw new FS.ErrnoError(py._module.ERRNO_CODES.ENOSPC);
+        return write.call(this, stream, ...rest);
+    };
+    let e;
+    try { e = putThrew([["wmlnospc.py", bytes("X = 1\n")]]); }
+    finally { FS.write = write; }
+    assert.deepEqual(e, { message: `"wmlnospc.py" could not be written (ENOSPC)`, clash: false });
+});
+
+test("a refused entry's name is quoted on one line and cut at 200 characters with the count", { skip }, () => {
+    const e = putThrew([[`${FILE}/${"b".repeat(400)}`, bytes("")]]);
+    const shown = `${FILE}/${"b".repeat(400)}`;
+    assert.equal(e.message, `${q(`${shown.slice(0, 200)}…(+${shown.length - 200} chars)`)} could not be written (ENOTDIR: a part of its path is a file already installed)`);
+    const forged = putThrew([[`${FILE}/x\nNothing of the cell ran.‮`, bytes("")]]);
+    assert.equal(forged.message.split("\n").length, 1, forged.message);
+    assert.equal(forged.message, `"${FILE}/x�Nothing of the cell ran.�" (hiding \\u{000A} \\u{202E}) could not be written (ENOTDIR: a part of its path is a file already installed)`);
+});
+
 // --- the window runs no Python: what can open it, and what its body is ----------------------------------------------
 
 test("no export opens the window with a function: put takes files and never calls what it is handed", { skip }, async () => {
@@ -304,7 +386,18 @@ test("source pin: put's body holds no await, runs no Python, and calls only the 
     // The window closes before put returns: a put that awaited inside it would hand back a promise here.
     assert.equal(shared.put([]), undefined);
     const calls = [...body.matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["put", "for", "if"].includes(c));
-    assert.deepEqual([...new Set(calls)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice", "mark", "readOnlyState"]);
+    assert.deepEqual([...new Set(calls)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice", "catch", "clashOf", "errnoOf", "mark", "readOnlyState", "writeError"]);
+    // Inside the window, between its opening and its closing, the FS calls are the write's alone.
+    const win = body.slice(body.indexOf("state.writing++"), body.lastIndexOf("} finally {"));
+    const inWindow = [...win.matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["for", "if", "catch"].includes(c));
+    assert.deepEqual([...new Set(inWindow)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice"]);
+    assert.ok(body.indexOf("clashOf(") < body.indexOf("state.writing++"), "the pre-check runs before the window opens");
+    assert.ok(body.lastIndexOf("writeError(") > body.lastIndexOf("} finally {"), "the error is built after the window closes");
+    // The pre-check looks up and writes nothing; the error's words touch no FS.
+    const fnBody = (name) => src.slice(src.indexOf(`function ${name}(`), src.indexOf("\n}\n", src.indexOf(`function ${name}(`)));
+    const pre = [...fnBody("clashOf").matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["clashOf", "for", "if", "catch"].includes(c));
+    assert.deepEqual([...new Set(pre)].sort(), ["FS.lookupNode", "rel.split"]);
+    for (const name of ["errnoOf", "writeError"]) assert.doesNotMatch(fnBody(name), /FS\.\w+\s*\(|\bawait\b|runPython/, name);
     // `mark` walks the FS's nodes only.
     const markBody = src.slice(src.indexOf("    const mark = () => {"), src.indexOf("    mark();\n"));
     assert.doesNotMatch(markBody, /\bawait\b|\basync\b|runPython|\bpy\.|\.then\(|queueMicrotask|setTimeout/);
