@@ -339,11 +339,15 @@ outside it, so the session costs never add up to a bill.
 ## 10. Security and privacy
 
 - The spot body is public data, but it arrives from the box, so it is parsed as untrusted. Bounds, each with a row
-  (section 11): a body size cap; a cap on the count of periods (a few days of quarters); every price a finite number;
-  every period start a whole multiple of its granularity on the contract's clock; no duplicate period. A body that
-  breaks a bound prices nothing and leaves a housekeeping line, as a hash mismatch does today. Today `refresh` reads a
-  source body with no size cap (`await raw.arrayBuffer()`, `src/sw/sw-prices.ts`, line 87); the cap belongs there or in
-  the spot parser.
+  (section 11): a body of at most 256 KiB, measured before it is parsed; at most 1,000 points in one body (about ten
+  days of quarters); every price a finite number; every point on a whole quarter of the contract's clock; no duplicate
+  point. The two figures are `MAX_SPOT_BODY_BYTES` and `MAX_SPOT_POINTS` in `src/spend/electricity-price.ts`, whose
+  parser checks all five. A body that breaks a bound prices nothing: the parser returns the refusal, and the reader of
+  the spot source writes it as a housekeeping line, as a hash mismatch is written. The size cap is also checked where
+  the body is stored: `refresh` (`src/sw/sw-prices.ts`) stops reading a spot body once more than the cap has arrived,
+  whatever its stated length, stores none of it, keeps the previous body, and writes a housekeeping line; a spot body
+  over the cap stored before the cap existed is evicted on the next refresh. Every other source's body is stored as
+  before, with no cap.
 - Nothing about the person's usage leaves the machine. The extension asks the box's price service for the same two
   paths it asks today; the box fetches the feed on its own schedule.
 - No new host in the extension, and no new message type: the figures reach the page through the existing

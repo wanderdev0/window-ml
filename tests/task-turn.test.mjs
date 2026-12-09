@@ -12,7 +12,14 @@ const sessionStore = {};
 const tabs = new Map([[7, { id: 7, url: "https://site.example/page" }]]);
 globalThis.chrome = {
     runtime: { id: "ext-id", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => p },
-    tabs: { get: async (id) => { const t = tabs.get(id); if (!t) throw new Error("No tab with id"); return { ...t }; } },
+    // A tab id below 0 throws SYNCHRONOUSLY, as Chrome's argument check does (tabs.json: minimum 0).
+    tabs: {
+        get: (id) => {
+            if (!(Number.isInteger(id) && id >= 0)) throw new Error("Error in invocation of tabs.get(integer tabId, optional function callback): Error at parameter 'tabId': Value must be at least 0.");
+            const t = tabs.get(id);
+            return t ? Promise.resolve({ ...t }) : Promise.reject(new Error("No tab with id"));
+        },
+    },
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         sync: { get: async (d) => { const o = { ...(d ?? {}) }; for (const [k, v] of Object.entries(sync)) if (v !== undefined) o[k] = v; return o; }, set: async () => {} },
@@ -145,6 +152,17 @@ test("no tab: the result parks with a run-log record, no turn and no line", T, a
     a.end();
     await until(async () => (await w.reasons()).includes("no-tab"));
     assert.equal(w.starts.length, 0);
+    assert.deepEqual(w.lines, []);
+    await endTasks(w.runId);
+});
+
+test("a run with no tab (TABLESS_RUN.md): its task's result parks as no-tab, with no turn and no line, and nothing throws", T, async () => {
+    reset();
+    const w = world({ tabId: -1 });
+    const a = w.detach();
+    a.end();
+    await until(async () => (await w.reasons()).includes("no-tab"));
+    assert.equal(w.starts.length, 0, "a task does not start a turn for a run with no tab");
     assert.deepEqual(w.lines, []);
     await endTasks(w.runId);
 });

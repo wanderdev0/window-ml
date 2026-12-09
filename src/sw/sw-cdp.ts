@@ -9,6 +9,7 @@ import { OUTPUT_CEILING, ceilingNote, pageWorldResult, CONSOLE_FORWARDS } from "
 import { noteRunMechanic } from "./sw-runs";
 import { coveredBy, onPrivacyChange, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { cdpClickPlan, cdpTypePlan } from "../input-dispatch";
+import { topFrame } from "./top-frame";
 
 /** Is the `debugger` permission held? It's declared at INSTALL time (in `permissions`, not optional) —
  *  Chrome forbids `debugger` as a runtime-optional grant (`permissions.request` rejects it: "Only permissions
@@ -543,6 +544,6 @@ export async function cdpKeyType(tabId: number, text: string, submit = false): P
 
 /** Whether the tab's top frame still holds `documentId` (the browser's answer; unknown reads as no). */
 export async function stillOn(tabId: number, documentId: string): Promise<boolean> {
-    const f = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string } | null;
+    const f = await topFrame(tabId) as { documentId?: string } | null;
     return f?.documentId === documentId;
 }
