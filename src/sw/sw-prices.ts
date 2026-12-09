@@ -11,6 +11,7 @@ import { defineJob } from "../job-registry";
 import type { PriceRef, TokenUsage } from "../contract/contract-chat";
 import { priceBook, callCost, type PriceOf, type CallCost, type CallToPrice } from "../spend/price-book";
 import { electricityPriceSet, isOffPeak, MAX_SPOT_BODY_BYTES, SPOT_SOURCE } from "../spend/electricity-price";
+import { readCapped } from "./body-read";
 import { bytesToB64 } from "../contract/bytes-b64";
 
 /** How old the snapshot may get before a call asks the service again (it refreshes hourly). */
@@ -49,32 +50,6 @@ async function store(name: string, mode: IDBTransactionMode): Promise<IDBObjectS
     return d ? d.transaction(name, mode).objectStore(name) : null;
 }
 
-/** A response's body, or null once more than `max` bytes have arrived: the read stops there, whatever length the
- *  response states. */
-async function readCapped(res: Response, max: number): Promise<ArrayBuffer | null> {
-    const reader = res.body?.getReader();
-    if (!reader) {
-        const all = await res.arrayBuffer();
-        return all.byteLength > max ? null : all;
-    }
-    const parts: Uint8Array[] = [];
-    let n = 0;
-    for (;;) {
-        const { done: end, value } = await reader.read();
-        if (end) break;
-        n += value.byteLength;
-        if (n > max) {
-            await reader.cancel().catch(() => undefined);
-            return null;
-        }
-        parts.push(value);
-    }
-    const out = new Uint8Array(n);
-    let at = 0;
-    for (const p of parts) { out.set(p, at); at += p.byteLength; }
-    return out.buffer;
-}
-
 /** Lowercase hex sha256 of some bytes. */
 async function sha256(bytes: ArrayBuffer): Promise<string> {
     return [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -99,6 +74,7 @@ async function refresh(base: string): Promise<{ sources: number; fetched: number
     const latest = await res.json() as { fetched_at?: string; sources?: Record<string, { sha256?: string; content_type?: string }> };
     const sources: Record<string, string> = {};
     const now = Date.now();
+    const before = (current ?? await store(META, "readonly").then((st) => st ? done(st.get("current")) as Promise<typeof current> : null).catch(() => null))?.ref.sources ?? {};
     let fetched = 0;
     for (const [name, s] of Object.entries(latest.sources ?? {})) {
         const sha = String(s?.sha256 || "").toLowerCase();
@@ -117,11 +93,20 @@ async function refresh(base: string): Promise<{ sources: number; fetched: number
         }
         const raw = await fetch(`${base}/raw/${sha}`, { credentials: "omit" });
         if (!raw.ok) continue;
-        const bytes = name === SPOT_SOURCE ? await readCapped(raw, MAX_SPOT_BODY_BYTES) : await raw.arrayBuffer();
-        if (!bytes) {
+        const capped = name === SPOT_SOURCE ? await readCapped(raw, MAX_SPOT_BODY_BYTES) : null;
+        if (capped?.truncated) {
             recordHousekeeping({ level: "warn", subsystem: "prices", kind: "too-large", key: name, detail: { why: `the spot price body was over the ${MAX_SPOT_BODY_BYTES}-byte cap, so it was not stored; the one stored before it is kept` } });
+            // The snapshot keeps naming the body the last one named while it is still held (and under the cap): its hours
+            // keep their prices. An hour it does not hold stays unpriced, never given a last known value.
+            const prev = before[name];
+            const held = prev ? await store(BODIES, "readonly").then((st) => st ? done(st.get(prev)) as Promise<BodyRow | undefined> : undefined) : undefined;
+            if (held && held.bytes.byteLength <= MAX_SPOT_BODY_BYTES) {
+                await store(BODIES, "readwrite").then((st) => st && done(st.put({ ...held, lastSeen: now })));
+                sources[name] = prev;
+            }
             continue;
         }
+        const bytes = capped ? capped.bytes.slice().buffer : await raw.arrayBuffer();
         if (await sha256(bytes) !== sha) {
             recordHousekeeping({ level: "warn", subsystem: "prices", kind: "hash-mismatch", key: name, detail: { why: "the body did not match the hash the price service gave for it, so it was not stored" } });
             continue;

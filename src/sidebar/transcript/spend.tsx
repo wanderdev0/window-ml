@@ -94,8 +94,8 @@ export function SpendChip({ s }: { s: Session }) {
     if (!costs) return null;
     const sum = summarize(costs);
     const c = config.value;
-    const spendOn = !!String(c.priceSnapshotUrl || "").trim() || electricityPriceSet(c);
-    const noPower = spendOn && sum.local > 0 && !electricityPriceSet(c);
+    // A warning needs spend tracking on (the price service set), a call on a local model, and no electricity price.
+    const noPower = !!String(c.priceSnapshotUrl || "").trim() && sum.local > 0 && !electricityPriceSet(c);
     const money = sum.reported + sum.computed > 0;
     if (!money && !noPower) return null;
     const find = services().findSetting;

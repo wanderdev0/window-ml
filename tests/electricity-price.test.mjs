@@ -43,6 +43,13 @@ test("a missing quarter makes the hour unknown, never a mean of three; the hours
     assert.equal(dynamicPerKwh(s, PLAIN_DAY + H, 0, 0), null);
 });
 
+test("an hour missing its LAST quarter is unknown too: every one of the four is checked", () => {
+    const text = JSON.parse(body(PLAIN_DAY, 8));
+    text.unix_seconds.splice(3, 1);
+    text.price.splice(3, 1);
+    assert.deepEqual([...parseSpot(JSON.stringify(text), TZ).perKwh.keys()], [PLAIN_DAY + H]);
+});
+
 test("an hour whose quarters start mid-hour is unknown: only an hour starting at local minute 0 is a period", () => {
     const s = parseSpot(body(PLAIN_DAY + Q, 8), TZ);
     assert.deepEqual([...s.perKwh.keys()], [PLAIN_DAY + H]);
@@ -118,6 +125,14 @@ test("a body over MAX_SPOT_BODY_BYTES prices nothing; one at the cap parses", ()
     assert.ok(!("refused" in parseSpot(pad(fill), TZ)));
     assert.deepEqual(parseSpot(pad(fill + 1), TZ), { refused: "too-large" });
     assert.deepEqual(parseSpot(new TextEncoder().encode(pad(fill + 1)), TZ), { refused: "too-large" }, "as bytes");
+});
+
+test("the size cap counts BYTES, not characters: a string under the cap in characters but over it in UTF-8 prices nothing", () => {
+    const base = body(PLAIN_DAY, 4);
+    const pad = (n) => base.slice(0, -1) + ',"x":"' + "é".repeat(n) + '"}';
+    const n = Math.ceil((MAX_SPOT_BODY_BYTES - pad(0).length) / 2) + 1;
+    assert.ok(pad(n).length <= MAX_SPOT_BODY_BYTES && new TextEncoder().encode(pad(n)).length > MAX_SPOT_BODY_BYTES);
+    assert.deepEqual(parseSpot(pad(n), TZ), { refused: "too-large" });
 });
 
 test("a body of more than MAX_SPOT_POINTS points prices nothing; one of exactly that many parses", () => {
