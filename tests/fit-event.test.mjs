@@ -105,7 +105,6 @@ test("every event kind the contract defines, padded far past the budget in every
     for (const kind of KINDS) {
         const huge = base(kind, { step: 1, seq: 1, tool: "exec", pending: true, awaitingApproval: true, text: "t".repeat(20_000), task: "k".repeat(20_000), result: "r".repeat(20_000), arguments: { a: "a".repeat(20_000) }, images: [img(20_000)], request: { messages: [{ content: "c".repeat(20_000) }] }, extra: { deep: "e".repeat(20_000) } });
         const out = fitEvent(huge, BUDGET);
-        if (kind === "agent-start-ask") { assert.equal(out, null, "a start card has no stub: it is not sent, and the caller records that"); continue; }
         assert.notEqual(out, null, kind);
         assert.ok(jsonBytes(out) <= BUDGET, `${kind}: ${jsonBytes(out)}`);
         assert.equal(out.kind, kind);
@@ -135,11 +134,16 @@ test("a chat event's request is reduced to a skeleton of the same shape, never r
     assert.deepEqual(stub.request, { model: "m", messages: [] });
 });
 
-test("a site's start card whose ask is over the budget is not sent at all, never a stub; with room for its ask it keeps it whole", () => {
-    const ask = { requestId: "r1", kind: "start", origin: "https://a.example", task: "t".repeat(5_000) };
-    assert.equal(fitEvent(base("agent-start-ask", { ask }), 1_000), null);
-    const small = { ...ask, task: "read it" };
-    const out = fitEvent(base("agent-start-ask", { ask: small, extra: "e".repeat(5_000) }), 1_000);
-    assert.deepEqual(out.ask, small);
-    assert.deepEqual(out.omitted, ["extra"]);
+test("a site's start ask over the budget keeps its kind and the ask's shape, its site's words cut, and is answered on the computer", () => {
+    const ask = { requestId: "r1", kind: "start", origin: "https://a.example", task: "t".repeat(5_000), instructions: "i".repeat(5_000), lines: [{ text: "l".repeat(3_000) }], model: "m", budget: 5, pageTurns: 3, since: 1, expiresMs: 60_000 };
+    const out = fitEvent(base("agent-start-ask", { ask }), 1_000);
+    assert.equal(out.kind, "agent-start-ask");
+    assert.deepEqual(out.ask, { requestId: "r1", kind: "start", origin: "https://a.example", task: "", lines: [], model: "m", budget: 5, pageTurns: 3, since: 1, expiresMs: 60_000 });
+    assert.equal(out.approvalOnComputer, true);
+    assert.deepEqual(out.omitted, ["ask"]);
+    const small = { requestId: "r2", kind: "start", origin: "https://a.example", task: "read it", lines: [], model: "m", budget: 5, pageTurns: 3, since: 1, expiresMs: 60_000 };
+    const whole = fitEvent(base("agent-start-ask", { ask: small, extra: "e".repeat(5_000) }), 1_000);
+    assert.deepEqual(whole.ask, small, "with room for its ask, the ask is whole and something else goes");
+    assert.deepEqual(whole.omitted, ["extra"]);
+    assert.equal(whole.approvalOnComputer, undefined, "whole, it is the ordinary event");
 });

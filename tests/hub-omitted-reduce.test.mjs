@@ -13,7 +13,7 @@ const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-person
 const ident = (hash, kind) => ({ kind, id: hash, ts: 2000, save: true, session: { hash, turn: 0 }, step: 1, seq: 1 });
 const pad = "x".repeat(50_000);
 /** The stub fitEvent itself makes of a kind, from an event with every field it could carry, far over the budget. */
-const stubOf = (hash, kind) => fitEvent({ ...ident(hash, kind), tool: "exec", pending: true, awaitingApproval: true, arguments: { a: pad }, text: pad, request: { model: "m", messages: [{ role: "user", content: pad }] }, config: { pad } }, 600);
+const stubOf = (hash, kind) => fitEvent({ ...ident(hash, kind), tool: "exec", pending: true, awaitingApproval: true, arguments: { a: pad }, text: pad, request: { model: "m", messages: [{ role: "user", content: pad }] }, config: { pad }, ...(kind === "agent-start-ask" ? { ask: { requestId: "r1", kind: "start", origin: "https://a.example", task: pad, lines: [], model: "m", budget: 5, pageTurns: 3, since: 1, expiresMs: 60_000 } } : {}) }, 900);
 /** How an app released before `omitted` existed decides a gate is answerable (step-needs-person.ts as it was). */
 const oldOwnGateWaiting = (st) => !!st.awaitingApproval && !!st.pending;
 const agentStart = (hash) => ({ kind: "agent", id: hash, ts: 1000, save: true, session: { hash, turn: 0 }, task: "do it", model: "m", maxSteps: 5, config: {} });
@@ -26,7 +26,6 @@ for (const kind of KINDS) {
         const a = `a${kind}`.slice(0, 16), b = `b${kind}`.slice(0, 16);
         forgetSessionReduced(a); forgetSessionReduced(b);
         const stub = stubOf(a, kind);
-        if (kind === "agent-start-ask") { assert.equal(stub, null, "no stub: it is not sent"); return; }
         assert.equal(stub.omitted, "all");
         onDebug(kind.startsWith("chat") ? chatStart(a) : agentStart(a));
         onDebug(stub);
@@ -72,4 +71,21 @@ test("a say slimmed of its picture keeps its words and says what it lost", () =>
     const say = sessionMap.get(h).says.at(-1);
     assert.equal(say.text, "look");
     assert.deepEqual(say.omitted, ["images"]);
+});
+
+// --- a site's start ask, cut: inert in every app over a hub ---
+
+test("a start ask cut to fit is reduced like any start ask, and no app over a hub draws its buttons: the chat page has no answerStart", async () => {
+    const { hostServices } = await import("../src/chat/host-services.ts");
+    const h = "startcut";
+    forgetSessionReduced(h);
+    const ev = stubOf(h, "agent-start-ask");
+    assert.equal(ev.approvalOnComputer, true);
+    onDebug(ev);
+    assert.equal(sessionMap.get(h).startAsk.ask.requestId, "r1");
+    // card-start.tsx draws the card only `if (s.startAsk && services().answerStart)`, and only the extension's services
+    // provide answerStart (services-ext.ts): what an app of every version reads over a hub has none.
+    // The services the chat page, the web build and the phone's embed install (client.tsx, web.tsx, native-embed.tsx).
+    const any = new Proxy(() => {}, { get: (t, k) => (k === "then" ? undefined : any), apply: () => any });
+    assert.equal(hostServices(any, any).answerStart, undefined);
 });

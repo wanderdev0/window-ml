@@ -8,6 +8,7 @@
 // with some of its arguments. Slimming is on the wire only: the store, the export and the model see the whole event.
 
 import type { MlDebugEvent } from "../contract";
+import type { SessionSummary } from "./session-host";
 
 const encoder = new TextEncoder();
 
@@ -38,17 +39,26 @@ const IDENTITY_FIELDS = ["kind", "id", "ts", "save", "session", "step", "localSt
 
 /** Everything an approval card (a tool gate, or a site's start card) needs to be answered from a phone: never dropped
  *  one at a time. */
-export const CARD_FIELDS: readonly string[] = [...IDENTITY_FIELDS, "awaitingApproval", "arguments", "askWhy", "asks", "argIssues", "ask"];
+export const CARD_FIELDS: readonly string[] = [...IDENTITY_FIELDS, "awaitingApproval", "arguments", "askWhy", "asks", "argIssues"];
 
 /** Fields a reader dereferences without a guard, today and in every phone app already installed: reduced to a skeleton
  *  of the same shape rather than removed. */
 const SKELETONS: Record<string, (v: unknown) => unknown> = {
     request: (v) => ({ model: (v as { model?: unknown } | null)?.model ?? null, messages: [] }),
+    // A site's start ask: its site's own words (`task`, `instructions`) and the tool lines quoting them are the bulk; what
+    // says which ask it is, and the numbers, stay. Cut, it is answered on the computer (`approvalOnComputer`); no client
+    // over a hub draws a start card's buttons at all (card-start.tsx, `answerStart`, SITE_ACCESS_SLICE3.md Q7).
+    ask: (v) => {
+        const a = { ...(v as Record<string, unknown>) };
+        a.task = "";
+        delete a.instructions;
+        a.lines = [];
+        return a;
+    },
 };
 
-/** Kinds with no stub: a reader cannot draw one without the fields the stub would drop, so one that cannot be fitted
- *  with its card whole is not sent at all (the caller records it). A site's start card is the one. */
-const NO_STUB = new Set(["agent-start-ask"]);
+/** Skeletons that leave something a person decides unanswerable here: the event then says it is answered on the computer. */
+const DECISION_SKELETONS = new Set(["ask"]);
 
 /** Text a person reads: dropped only once nothing else is left to drop. */
 const TEXT_FIELDS = new Set(["thought", "text", "task", "content", "error", "message"]);
@@ -103,19 +113,50 @@ export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | nul
     // Largest first, the text after everything else; ties by name, so the order never depends on how keys were added.
     droppable.sort((a, b) => Number(TEXT_FIELDS.has(a)) - Number(TEXT_FIELDS.has(b)) || size(b) - size(a) || (a < b ? -1 : a > b ? 1 : 0));
     for (const k of droppable) {
-        if (k in SKELETONS) out[k] = SKELETONS[k](out[k]);
-        else delete out[k];
+        if (k in SKELETONS) {
+            out[k] = SKELETONS[k](out[k]);
+            if (DECISION_SKELETONS.has(k)) out.approvalOnComputer = true;
+        } else delete out[k];
         omitted.push(k);
         out.omitted = [...omitted];
         if (jsonBytes(out) <= maxBytes) return out as unknown as MlDebugEvent;
     }
     // Only the card is left and it is still over: the stub, never a card missing part of what it asks about.
-    if (NO_STUB.has(ev.kind)) return null;
     const whole = ev as unknown as Record<string, unknown>;
     const stub: Record<string, unknown> = {};
     for (const k of IDENTITY_FIELDS) if (whole[k] !== undefined) stub[k] = whole[k];
     for (const k of Object.keys(SKELETONS)) if (whole[k] !== undefined) stub[k] = SKELETONS[k](whole[k]);
-    if (whole.awaitingApproval) stub.approvalOnComputer = true;
+    if (whole.awaitingApproval || whole.ask !== undefined) stub.approvalOnComputer = true;
     stub.omitted = "all";
     return jsonBytes(stub) <= maxBytes ? (stub as unknown as MlDebugEvent) : null;
+}
+
+/** The strings of an index row that a page or a site writes and that nothing bounds (a `data:` URL, a page's title). */
+const ROW_TEXTS: readonly (readonly string[])[] = [["page", "url"], ["page", "title"], ["currentPage", "url"], ["title"], ["task"], ["model"]];
+
+/**
+ * An index row as it may go over the hub in at most `maxBytes` of JSON: itself when it fits, else a copy whose longest
+ * free-text strings are cut in half, longest first, each ending in "…", until it fits or none is longer than 16
+ * characters. Never a field removed: every client, old ones included, reads the same shape. On the wire only.
+ */
+export function fitSummary(row: SessionSummary, maxBytes: number): SessionSummary {
+    if (jsonBytes(row) <= maxBytes) return row;
+    const out = structuredClone(row) as unknown as Record<string, Record<string, unknown> | unknown>;
+    const at = (path: readonly string[]): { get: () => unknown; set: (v: string) => void } => {
+        const parent = path.length === 2 ? (out[path[0]] as Record<string, unknown> | undefined) : (out as Record<string, unknown>);
+        const key = path[path.length - 1];
+        return { get: () => parent?.[key], set: (v) => { if (parent) parent[key] = v; } };
+    };
+    for (;;) {
+        let longest: { path: readonly string[]; len: number } | null = null;
+        for (const path of ROW_TEXTS) {
+            const v = at(path).get();
+            if (typeof v === "string" && v.length > 16 && (!longest || v.length > longest.len)) longest = { path, len: v.length };
+        }
+        if (!longest) break;
+        const v = at(longest.path).get() as string;
+        at(longest.path).set(`${v.slice(0, Math.floor(v.length / 2))}…`);
+        if (jsonBytes(out) <= maxBytes) break;
+    }
+    return out as unknown as SessionSummary;
 }
