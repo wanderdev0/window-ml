@@ -193,30 +193,30 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   `max_payload_bytes` less a fixed room), and the two copies of an event agree. Measured in UTF-8 bytes of the JSON.
   Every picture (`data:image/`, anywhere in the event except in the card of an event a person may answer: a gate's
   `arguments`, `askWhy`, `argIssues`, a step's `asks`, a start `ask`, whose card is whole or the stub) goes first and
-  `omitted` is `["images"]`; then the largest other top-level fields, the text last, each named in `omitted`. A field
-  a reader dereferences without a guard (`request`) is reduced to a skeleton of the same shape, never removed. The
-  fields an approval card needs (`arguments`, `askWhy`, `asks`, the step's identity) are never dropped one at a time: a gate is whole, or it is the STUB, `omitted: "all"`,
-  which keeps only which event it is, carries `approvalOnComputer: true` IN PLACE OF `awaitingApproval`, and is drawn
-  "This approval waits on the computer" with no buttons; a client released before `omitted` reads a running step, never
-  a gate it could approve without its arguments. A site's start ask (`agent-start-ask`) that cannot fit keeps its kind
-  and its `ask`, cut to a skeleton (the site's `task`, `instructions` and tool `lines` emptied), with
-  `approvalOnComputer: true`; no client over a hub draws a start card's buttons (SITE_ACCESS_SLICE3.md, Q7). An index
-  row is fitted the same way, never a row or a field removed: its free text (`page.title`, `title`, `task`, `model`,
-  `startedBy.name`, `lineage.request`) is halved, longest first, ending in "…", and a URL (`page.url`,
-  `currentPage.url`) is cut once to what names its site (`https://host/…`, `data:image/png;base64,…`, else `…`), so a
-  reader that takes a host from it gets the real one or none. A `snapshot` is one frame: each row is fitted to an equal
-  share of it, never less than 2 KiB (above the 1.5 KiB the fixed fields of a row can come to), and rows that do not
-  fit follow at once as `upsert`s. Such a snapshot carries `total`, the index's row count, and `spill`, a number its
-  upserts carry too; a reader counts toward `total` only rows carrying that `spill` (a session created meanwhile is not
-  counted, a row sent twice counts once), and passes on ONE snapshot once all have arrived, with the updates that came
-  meanwhile applied on top. Cut off before that, the reader has no complete index until the next snapshot, never a
-  list with rows missing; the runtime sends one on every connection and after 256 updates, and a reader holding a
-  spill through more live updates than that drops it and waits for that snapshot. An older reader (the phone app 1.0.0)
-  swaps its list for the snapshot's first rows and fills in as the upserts land. An upsert fitted to the frame goes
-  whole. An event even the stub cannot fit is not sent, and the session's execution log records
-  `hub frame-dropped (too-large)`. A client draws "Too large to show over the hub; open this session on the computer."
-  beside a slimmed event. Slimming is on the wire only: the store, the export, the archive and the model's reads hold
-  the whole event. Additive: an older client ignores `omitted` and draws what arrived.
+  `omitted` is `["images"]`; then the largest other top-level fields, the text last, each named in `omitted`. A field a
+  reader dereferences without a guard (`request`) is reduced to a skeleton of the same shape, never removed. The fields
+  an approval card needs (`arguments`, `askWhy`, `asks`, the step's identity) are never dropped one at a time: a gate is
+  whole, or it is the STUB, `omitted: "all"`, which keeps only which event it is, carries `approvalOnComputer: true` IN
+  PLACE OF `awaitingApproval`, and is drawn "This approval waits on the computer" with no buttons; a client released
+  before `omitted` reads a running step, never a gate it could approve without its arguments. A site's start ask
+  (`agent-start-ask`) that cannot fit keeps its kind and its `ask`, cut to a skeleton (the site's `task`, `instructions`
+  and tool `lines` emptied), with `approvalOnComputer: true`; no client over a hub draws a start card's buttons
+  (SITE_ACCESS_SLICE3.md, Q7). An index row is fitted the same way, never a row or a field removed: its free text
+  (`page.title`, `title`, `task`, `model`, `startedBy.name`, `lineage.request`) is halved, longest first, ending in "…",
+  and a URL (`page.url`, `currentPage.url`) is cut once to what names its site (`https://host/…`,
+  `data:image/png;base64,…`, else `…`), so a reader that takes a host from it gets the real one or none. A `snapshot` is
+  one frame: each row is fitted to an equal share of it, never less than 2 KiB (above the 1.5 KiB the fixed fields of a
+  row can come to), and rows that do not fit follow at once as `upsert`s. Such a snapshot carries `total`, the index's
+  row count, and `spill`, a number its upserts carry too; a reader counts toward `total` only rows carrying that `spill`
+  (a session created meanwhile is not counted, a row sent twice counts once), and passes on ONE snapshot once all have
+  arrived, with the updates that came meanwhile applied on top. Cut off before that, the reader has no complete index
+  until the next snapshot, never a list with rows missing; the runtime sends one on every connection and after 256
+  updates, and a reader holding a spill through more live updates than that drops it and waits for that snapshot. An
+  older reader (the phone app 1.0.0) swaps its list for the snapshot's first rows and fills in as the upserts land. An
+  upsert fitted to the frame goes whole. An event even the stub cannot fit is not sent, and the session's execution log
+  records `hub frame-dropped (too-large)`. A client draws "Too large to show over the hub; open this session on the
+  computer." beside a slimmed event. Slimming is on the wire only: the store, the export, the archive and the model's
+  reads hold the whole event. Additive: an older client ignores `omitted` and draws what arrived.
 
 ## Render descriptors: new kinds and fallbacks
 
