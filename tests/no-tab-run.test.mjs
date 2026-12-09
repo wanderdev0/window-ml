@@ -1661,3 +1661,38 @@ test("restart: a failed write of the mark: the next worker reads a new browser s
     assert.equal(again.bodies().length, calls, "not re-adopted");
     assert.equal(again.rows().get(b.hash)?.page?.tabId, undefined);
 });
+
+// --- privacy mode: a resumed session's last page, covered, reads as no page (PRIVACY_MODE.md, gate 6) ---
+
+const { createHash } = require("node:crypto");
+const SALT = "a".repeat(64);
+/** The switch's hash of `url` under {@link SALT} (sw-privacy.ts `urlHash`). */
+const hashOf = (url) => createHash("sha256").update(`${SALT}\n${url}`).digest("hex");
+
+/** A saved session on tab 7 whose turn ended, the browser restarted, and `privacy` the stored switch (with its salt). */
+async function restartedCovered(privacy) {
+    const { IDBFactory } = require("fake-indexeddb");
+    const indexedDB = new IDBFactory();
+    const first = await run({ first: [], indexedDB, keep: true });
+    assert.ok(await until(() => !first.live() && first.bodies().length >= 1), "the first turn settles");
+    assert.ok(await storedRow(indexedDB, first.hash), "the session is in the store");
+    if (privacy) Object.assign(first.bg.localStore, { privacyMode: privacy, privacyModeSalt: SALT });
+    return boot({ indexedDB, from: first.bg, hash: first.hash });
+}
+
+test("privacy: a session resumed with no tab whose last page privacy mode covers is told of no page by its URL; an uncovered one still is", T, async () => {
+    for (const [label, privacy, covered] of [
+        ["covered (\"this tab\", pending after the restart)", { all: false, tabs: [7], urls: { 7: hashOf(SITE_URL) }, pending: [] }, true],
+        ["another page covered", { all: false, tabs: [7], urls: { 7: hashOf(OTHER_URL) }, pending: [] }, false],
+        ["off", undefined, false],
+    ]) {
+        const r = await restartedCovered(privacy);
+        const res = await r.command({ type: "session.resume", session: session(r.hash), target: { kind: "detached" } });
+        assert.equal(res.ok, true, `${label}: ${JSON.stringify(res)}`);
+        r.port.send({ type: "cmd", id: 1, command: { type: "session.send", session: session(r.hash), text: "go on" } });
+        assert.ok(await until(() => r.bodies().length >= 1 && !r.live()), `${label}: the turn runs`);
+        const note = noteOf(r.bodies().at(-1));
+        assert.ok(note.startsWith(covered ? "[this session was resumed with no tab: the tab it ran on is not open." : `[this session was resumed with no tab: the tab it ran on (${SITE_URL}) is not open.`), `${label}: ${note}`);
+        if (covered) assert.ok(!note.includes("site.example"), `${label}: ${note}`);
+    }
+});

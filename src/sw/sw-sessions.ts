@@ -56,7 +56,7 @@ import { shellCapabilities, refreshShell, onShellStatus, hostMissing, hostIsOutd
 import { folderRecordFits, type SessionFolder } from "../archive/folder-record";
 import { keptEvent } from "./sw-asks";
 import { onRegistryChanged } from "./sw-secret-registry";
-import { placementRefusal } from "./sw-privacy";
+import { placementRefusal, urlCovered } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 
 /**
@@ -548,7 +548,10 @@ export function configureSessionCommands(run: RunDeps): void {
             const snap = bgRuns.get(hash);
             // `exec` is answered by the worker's read-only survey only with `autoApproveReadonly` on (sw-run-host.ts `unrunnable`).
             const exec = offers("exec") && p.autoApproveReadonly ? { sh: !!p.shell, python: offers("python_exec") } : undefined;
-            const note = resumedNoTabNote({ fromUrl: fromUrl ?? p.pageUrl, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}) });
+            // A page privacy mode covers reads as no page (gate 6): with no tab to key on, by its URL's hash (`urlCovered`).
+            const lastUrl = fromUrl ?? p.pageUrl;
+            const shownLast = lastUrl && !(await urlCovered(lastUrl)) ? lastUrl : undefined;
+            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}) });
             // Given once: a run told this already, with no tab since (`noTabTold`, cleared by every way onto a tab), is
             // not told it again after each eviction. A note that reads differently (another page, its names gone since) is.
             if (snap && p.noTabTold !== note) { snap.moved = note; snap.p = { ...snap.p, noTabTold: note, ...(nsLoss ? { nsToldAt: nsLoss.at } : {}) }; }
