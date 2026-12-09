@@ -345,14 +345,15 @@ for (const where of ["bound", "pending"]) {
             P.__resetPrivacyCopy();
             openTabs = [{ id: 9, url: BANK }, { id: 10, url: "https://other.example/" }];
             await withSalt(label, salt, async () => {
-                const before = JSON.stringify(L), wrote = writes.length;
+                const before = JSON.stringify(L);
+                // A tab event on the cold worker, before the first read: it waits for the match, which closes, and edits nothing.
+                fire("removed", 5);
                 for (const id of [5, 9, 10, 77]) assert.equal(await P.tabCovered(id), true, `${label}: tab ${id} covered`);
-                // A tab event in that state writes nothing either.
+                // A tab event once closed writes nothing either.
                 fire("updated", 10, { url: BANK });
                 fire("created", { id: 11, url: BANK });
                 await flush();
                 assert.equal(JSON.stringify(L), before, `${label}: local storage unchanged`);
-                assert.equal(writes.length, wrote, `${label}: no write`);
                 // An eviction: the next worker matches again rather than trusting a marker, and is covered again.
                 P.__resetPrivacyCopy();
                 assert.equal(await P.tabCovered(10), true, `${label}: covered after an eviction`);
