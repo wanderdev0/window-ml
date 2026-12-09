@@ -165,3 +165,37 @@ test("a site's start ask over the budget keeps its kind and the ask's shape, its
     assert.deepEqual(whole.omitted, ["extra"]);
     assert.equal(whole.approvalOnComputer, undefined, "whole, it is the ordinary event");
 });
+
+// --- the exact boundary, and the room HUB_EVENT_ROOM leaves, measured through a real seal ---
+
+const { HUB_EVENT_ROOM, hubEventBudget } = await import("../src/session/fit-event.ts");
+
+test("an event of exactly the budget is returned as it is: the bound is inclusive", () => {
+    const ev = base("agent-say", { text: "é".repeat(500) });
+    assert.equal(fitEvent(ev, jsonBytes(ev)), ev, "at the budget: whole, the same object");
+    assert.notEqual(fitEvent(ev, jsonBytes(ev) - 1), ev, "one byte under: slimmed");
+});
+
+test("an event filled to exactly hubEventBudget(limit), sealed by SessionPublisher, is a frame within the limit: HUB_EVENT_ROOM is enough, measured", async () => {
+    const { device } = await import("./fixtures/hub-harness.mjs");
+    const { generateIdentity } = await import("../src/hub/keys.ts");
+    const { ChannelKey } = await import("../src/hub/seal.ts");
+    const { Role } = await import("../src/hub/wire.ts");
+    const { FrameTooLarge } = await import("../src/hub/client.ts");
+    const { SessionPublisher } = await import("../src/hub/runtime/session-publisher.ts");
+    const LIMIT = 64 * 1024;
+    const rt = await device(await generateIdentity(), Role.ROLE_RUNTIME, [], "laptop");
+    const frames = [], drops = [];
+    // The hub's own rule, as HubClient.publish applies it: over the limit is refused.
+    const hub = { maxPayloadBytes: LIMIT, sender: () => ({ identity: rt.identity, chain: rt.chain }), publish: (_c, p) => { if (p.length > LIMIT) throw new FrameTooLarge(p.length, LIMIT); frames.push(p); } };
+    const pub = new SessionPublisher(hub, await ChannelKey.generate(), rt.principal, Date.now, (h, r) => drops.push([h, r]));
+    const event = base("agent-say", { text: "" });
+    event.text = "é".repeat(Math.floor((hubEventBudget(LIMIT) - jsonBytes(event)) / 2));
+    assert.ok(jsonBytes(event) <= hubEventBudget(LIMIT) && jsonBytes(event) > hubEventBudget(LIMIT) - 2, "the event is at the budget");
+    await pub.publish("aaaa0001", { type: "event", v: 1, session: { runtime: "rt", hash: "aaaa0001" }, epoch: "w1.0", cursor: 1, event });
+    assert.deepEqual(drops, [], "sent, not dropped");
+    assert.equal(frames.length, 1);
+    assert.ok(frames[0].length <= LIMIT, `${frames[0].length} of ${LIMIT}`);
+    const overhead = frames[0].length - jsonBytes(event);
+    assert.ok(overhead > 0 && overhead * 4 < HUB_EVENT_ROOM, `the seal and the stream message add ${overhead} bytes; the room is ${HUB_EVENT_ROOM}`);
+});
