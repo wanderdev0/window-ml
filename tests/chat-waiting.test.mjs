@@ -96,6 +96,22 @@ test("waiting: closing the session, or opening another, takes it back and stops 
     assert.equal(store.waiting.value.size, 0);
 });
 
+test("waiting: closing a session and opening the SAME one again stops the old timers: the reopened one waits on its own clock", (t) => {
+    const { store } = world(t);
+    store.open(KEY);
+    t.mock.timers.tick(WAIT_SLOW_MS - 1000);
+    store.close();
+    store.open(KEY);
+    t.mock.timers.tick(1000);
+    assert.equal(store.waiting.value.get(KEY), undefined, "the first open's 4 s timer did not fire on the reopened session");
+    t.mock.timers.tick(WAIT_SILENT_MS - WAIT_SLOW_MS);
+    assert.equal(store.waiting.value.get(KEY), "slow", "nor its 15 s one: the reopened session is slow on its own clock, not silent");
+    t.mock.timers.tick(WAIT_SLOW_MS - 1000 - 1);
+    assert.equal(store.waiting.value.get(KEY), "slow");
+    t.mock.timers.tick(1);
+    assert.equal(store.waiting.value.get(KEY), "silent", "silent WAIT_SILENT_MS after the reopen");
+});
+
 test("waiting: Retry subscribes this session again and does nothing else: no command, the old subscription released", (t) => {
     const { host, store } = world(t);
     store.open(KEY);
@@ -177,4 +193,15 @@ test("waiting, shown: a hostile runtime name is inert text, bounded, and cannot 
         assert.equal(root.querySelector("[title], [data-tip]"), null, "the name is not put in a tooltip");
     }
     assert.equal(globalThis.hit, undefined);
+});
+
+test("waiting, shown: the name is cut by whole characters, never inside one, and a name of exactly WAIT_NAME_MAX is not cut", () => {
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const astral = "\u{1F600}".repeat(60);
+    const cut = mount(h(SessionWaiting, { wait: "slow", name: astral, onRetry: () => {} })).querySelector("bdi").textContent;
+    assert.equal([...cut].length, WAIT_NAME_MAX + 1, "WAIT_NAME_MAX characters and the ellipsis");
+    assert.equal(cut, "\u{1F600}".repeat(WAIT_NAME_MAX) + "…");
+    assert.equal(loneSurrogate.test(cut), false, "no half of a character");
+    const exact = "B".repeat(WAIT_NAME_MAX);
+    assert.equal(mount(h(SessionWaiting, { wait: "silent", name: exact, onRetry: () => {} })).querySelector("bdi").textContent, exact, "exactly WAIT_NAME_MAX: as written, no ellipsis");
 });
