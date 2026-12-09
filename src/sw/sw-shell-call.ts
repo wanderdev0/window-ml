@@ -498,7 +498,7 @@ const denyText = (by: unknown): string => `the policy "${(by as { label?: string
  * @param ctx the step
  * @param f the call's facts
  */
-async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
+export async function decide(ctx: ShCallContext, f: ShFacts): Promise<{ by: string; policy?: string; waitedMs?: number; askId?: string } | { refused: string }> {
     const j = judgeCall(ctx.runId, "sh", asPolicyFacts(f), f.placement);
     if (j.decision === "deny") return { refused: `ml.sh: ${denyText(j.by)}` };
     if (j.decision === "allow") {
@@ -842,7 +842,7 @@ export async function shPut(ctx: ShCallContext, args: readonly unknown[]): Promi
  * @param ctx the step
  * @param f the put's facts
  */
-async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
+export async function decidePut(ctx: ShCallContext, f: PutFacts): Promise<{ by: string; policy?: string; askId?: string } | { refused: string }> {
     const c = f as unknown as Record<string, unknown> & { effects: EffectsData };
     const j = judgeCall(ctx.runId, "sh", c, f.placement);
     if (j.decision === "deny") return { refused: `ml.sh.put: ${denyText(j.by)}; nothing was written` };
