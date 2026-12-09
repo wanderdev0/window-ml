@@ -113,7 +113,10 @@ for (const kind of KINDS) {
                 const hash = `d${kind}${budget}`.replace(/[^a-z0-9]/g, "").slice(0, 16);
                 forgetSessionReduced(hash);
                 onDebug(kind.startsWith("chat") ? chatStart(hash) : agentStart(hash));
-                const ev = { ...ident(hash, kind), tool: "exec", pending: true, result: "r".repeat(3_000), ...fields };
+                // Each kind with what its reducer needs to read it at all (a start ask its `ask`, a chat its `request`).
+                const needs = kind === "agent-start-ask" ? { ask: { requestId: "r1", kind: "start", origin: "https://a.example", task: "t", lines: [], model: "m", budget: 5, pageTurns: 3, since: 1, expiresMs: 60_000 } }
+                    : kind === "chat" ? { streaming: false, config: {}, request: { model: "m", messages: [] } } : {};
+                const ev = { ...ident(hash, kind), tool: "exec", pending: true, result: "r".repeat(3_000), ...needs, ...fields };
                 const out = fitEvent(ev, budget);
                 if (out === null) continue;
                 onDebug(out);
