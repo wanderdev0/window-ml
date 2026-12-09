@@ -40,8 +40,9 @@ export interface DebugChatRequest {
 /** The session's creation config — the options passed to createChat (à la
  *  `ml.createChat({ think: true })`). This is what the sidebar shows as the
  *  "options" block, kept distinct from the per-turn request + message history
- *  (full history is a separate export feature). */
-/** @unstable INTERNAL, and reachable from the published JSON export — a new variant/member may
+ *  (full history is a separate export feature).
+ *
+ *  @unstable INTERNAL, and reachable from the published JSON export — a new variant/member may
  *  appear in any release, so the generated `docs/spec/export.schema.json` marks it open rather
  *  than pinning it. Adding to it is NOT a breaking export change. */
 export interface DebugSessionConfig {
@@ -92,11 +93,9 @@ export interface DebugChatStream extends DebugBase { kind: "chat-stream"; conten
      *  on `agent-stream`. Absent means nothing was dropped. */
     elided?: number; }
 
-/** ml.agent runs: a run-start, one event per step (a thought OR a tool call +
- *  result), then a result. `elements` is a COUNT — real DOM nodes can't cross the
- *  window bus (they reach the console via onStep instead). */
-/** The agent run's resolved setup — for the sidebar's "agent options" block. */
-/** @unstable INTERNAL, and reachable from the published JSON export — a new variant/member may
+/** The agent run's resolved setup — for the sidebar's "agent options" block.
+ *
+ *  @unstable INTERNAL, and reachable from the published JSON export — a new variant/member may
  *  appear in any release, so the generated `docs/spec/export.schema.json` marks it open rather
  *  than pinning it. Adding to it is NOT a breaking export change. */
 export interface DebugAgentConfig {
@@ -104,8 +103,9 @@ export interface DebugAgentConfig {
     system: string;
     /** caller supplied their own `system` (vs the built-in preamble) */
     customSystem: boolean;
-    /** description/parameters let the sidebar show the FULL tool definitions (a JSON tree), not just names. */
-    /** The run's resolved toolset. `remote` is present when a tool dispatches somewhere else — the single
+    /** description/parameters let the sidebar show the FULL tool definitions (a JSON tree), not just names.
+     *
+     *  The run's resolved toolset. `remote` is present when a tool dispatches somewhere else — the single
      *  most important fact about one in a RECORD of a run, since an export listing it beside the local tools
      *  cannot otherwise say that its arguments left the machine. */
     tools: { name: string; requiresApproval: boolean; vision?: boolean; description?: string; parameters?: JsonSchema; summary?: string; remote?: RemoteToolTarget }[];
@@ -181,7 +181,11 @@ export interface LiveToolCall {
  *  supersedes the earlier one. Cleared when the step lands. */
 export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: number; localStep?: number; phases?: GenPhase[]; }
 
-/** `pageUrl`/`pageTitle` are where the run STARTED. Recorded because "which page" is close to a primary
+/** ml.agent runs: a run-start, one event per step (a thought OR a tool call +
+ *  result), then a result. `elements` is a COUNT — real DOM nodes can't cross the
+ *  window bus (they reach the console via onStep instead).
+ *
+ *  `pageUrl`/`pageTitle` are where the run STARTED. Recorded because "which page" is close to a primary
  *  key when comparing runs, and was otherwise recoverable only by regexing it back out of the system
  *  prompt — prose, and only present when `env` was on. A run that navigates ends somewhere else. */
 export interface DebugAgentStart extends DebugBase { kind: "agent"; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
@@ -410,7 +414,6 @@ export interface DebugAgentSay extends DebugBase { kind: "agent-say"; text: stri
  *  reorders), so the reducer converges either way. */
 export interface DebugAgentSaySeen extends DebugBase { kind: "agent-say-seen"; sayId: string; }
 
-/** The event stream injected.js emits over window.postMessage for the sidebar. */
 /**
  * A saved session picked up again on a different page (`session.resume`). The FIRST event of the new turn, and a
  * fact about the session rather than something anybody said: the log draws it as a divider, and the model is told
@@ -448,7 +451,9 @@ export type SessionResumedPython =
     | { reset: { at: number; reason: string; names?: string[]; total?: number } }
     | { gone: true };
 
-/** Every event the debug stream carries about a session: a chat's turns, an agent run's lifecycle and live previews. */
+/** The event stream injected.js emits over window.postMessage for the sidebar.
+ *
+ *  Every event the debug stream carries about a session: a chat's turns, an agent run's lifecycle and live previews. */
 export type MlDebugEvent = DebugChatStart | DebugChatResult | DebugChatError | DebugChatStream
     | DebugAgentStart | DebugAgentStep | DebugAgentResult | DebugAgentCap | DebugAgentConfigWire | DebugAgentSay | DebugAgentSaySeen | DebugAgentStream | DebugAgentTurn
     | DebugSessionResumed;
