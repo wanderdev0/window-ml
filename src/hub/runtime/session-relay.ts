@@ -126,8 +126,7 @@ export class IndexPublisher {
             if (i > 0 && used + b > room) break;
             used += b;
         }
-        if (i === rows.length) return [{ ...u, sessions: rows }];
-        return [{ ...u, sessions: rows.slice(0, i), total: rows.length }, ...rows.slice(i).map((session): SessionIndexUpdate => ({ type: "upsert", session }))];
+        return [{ ...u, sessions: rows.slice(0, i) }, ...rows.slice(i).map((session): SessionIndexUpdate => ({ type: "upsert", session }))];
     }
 
     private emit(u: SessionIndexUpdate): Promise<void> {
@@ -149,51 +148,20 @@ export class IndexPublisher {
  */
 export class IndexReader {
     private seen = false;
-    /** A snapshot that said it spilled (`total`), held until every row of it has arrived: rows by hash, and how many. */
-    private held: { u: Extract<SessionIndexUpdate, { type: "snapshot" }>; rows: Map<string, SessionSummary>; total: number } | null = null;
 
-    /** Has a complete index arrived? False until a snapshot has, with every row it names: a spilled snapshot whose
-     *  upserts were cut off (the connection dropped between them) is not complete, and the next snapshot starts over. */
+    /** Has a complete index arrived? False until the first snapshot, whatever else has been read. */
     get complete(): boolean {
-        return this.seen && !this.held;
+        return this.seen;
     }
 
-    /**
-     * One opened frame, as the updates a client should apply: none, or the one it carried. A snapshot that spilled is
-     * passed on only once its last row has arrived, as ONE snapshot holding them all, so a client never replaces what it
-     * holds with part of an index; until then nothing is passed on. One that never completes is replaced by the next
-     * snapshot, which the runtime sends on every connection. A snapshot without `total` (an older runtime, or one that
-     * fit) is passed on at once.
-     */
+    /** One opened frame, as the updates a client should apply: none, or the one it carried. */
     read(batch: Bytes): SessionIndexUpdate[] {
         const u = decodeIndexFrame(batch);
         if (!u) return [];
-        if (u.type === "snapshot") {
-            const total = typeof u.total === "number" && Number.isSafeInteger(u.total) ? u.total : 0;
-            this.held = null;
-            if (total > u.sessions.length) {
-                this.held = { u, rows: new Map(u.sessions.map((r) => [idKey(r.id), r])), total };
-                return [];
-            }
-            this.seen = true;
-            return [u];
-        }
-        if (this.held) {
-            const h = this.held;
-            if (u.type === "upsert") h.rows.set(idKey(u.session.id), u.session);
-            else if (h.rows.delete(idKey(u.id))) h.total--;   // a row not yet here: wait for it, or the next snapshot
-            if (h.rows.size < h.total) return [];
-            this.held = null;
-            this.seen = true;
-            const { total: _t, ...rest } = h.u;
-            return [{ ...rest, sessions: [...h.rows.values()] }];
-        }
+        if (u.type === "snapshot") { this.seen = true; return [u]; }
         return this.seen ? [u] : [];
     }
 }
-
-/** A session id as one string, to count rows by. */
-const idKey = (id: { runtime?: unknown; hash?: unknown }): string => JSON.stringify([id?.runtime, id?.hash]);
 
 /* ------------------------------ one session's event stream ------------------------------ */
 

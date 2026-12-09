@@ -309,36 +309,6 @@ test("a snapshot of more sessions than one frame holds goes as a snapshot and th
     assert.ok([...got.values()].every((r) => new URL(r.page.url).host.startsWith("site")), "each keeps its own site");
 });
 
-test("a spilled snapshot cut off after its first frame is never a complete index with rows missing: not complete, then complete with every row after the reconnect's snapshot", async () => {
-    const LIM = (1 << 20) - 1024;
-    const rows = Array.from({ length: 3_000 }, (_, i) => ({ id: { runtime: "rt", hash: `h${String(i).padStart(7, "0")}` }, kind: "agent", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, epoch: "e", cursor: 1, task: "t".repeat(280), page: { url: `https://site${i}.example/${"p".repeat(5_000)}`, title: "T".repeat(300) } }));
-    const first = [];
-    await new IndexPublisher("rt", async (b) => { first.push(b); }, 1_000_000, LIM).snapshot(rows);
-    const head = JSON.parse(new TextDecoder().decode(first[0]));
-    assert.equal(head.type, "snapshot");
-    assert.equal(head.total, 3_000, "a snapshot that spills says how many rows the index holds");
-    assert.ok(head.sessions.length < 3_000 && first.length > 1);
-    const ix = new IndexReader();
-    const applied = [];
-    const read = (b) => { for (const u of ix.read(b)) applied.push(u); };
-    read(first[0]);                                  // the connection drops here: none of the spilled upserts arrive
-    for (const b of first.slice(1, -1)) read(b);     // or all but the last
-    assert.equal(ix.complete, false, "not complete while a row of the snapshot is missing");
-    assert.deepEqual(applied, [], "and nothing reaches the client, so it never replaces its list with part of the index");
-    const again = [];                                // the reconnect: the runtime publishes the snapshot again
-    await new IndexPublisher("rt", async (b) => { again.push(b); }, 1_000_000, LIM).snapshot(rows);
-    for (const b of again) read(b);
-    assert.equal(ix.complete, true);
-    assert.equal(applied.length, 1, "one snapshot, holding every row");
-    assert.equal(applied[0].type, "snapshot");
-    assert.equal(applied[0].total, undefined);
-    assert.deepEqual(applied[0].sessions.map((r) => r.id.hash).sort(), rows.map((r) => r.id.hash).sort());
-    const old = new IndexReader();                   // a snapshot with no total (an older runtime, or one that fit) goes at once
-    const fits = { type: "snapshot", runtime: "rt", sessions: rows.slice(0, 2) };
-    assert.deepEqual(old.read(new TextEncoder().encode(JSON.stringify(fits))), [fits]);
-    assert.equal(old.complete, true);
-});
-
 // --- who reads a row's URL on the chat page and the phone ---
 
 test("every reader of a row's page.url or currentPage.url on the chat page and the phone draws text or a host, never an href, a key or a tab match", async () => {
