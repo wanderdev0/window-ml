@@ -187,8 +187,8 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   since `dirs` holds paths: the hub never reads it, and a hint its ring replays costs only a re-list. Additive: a client
   that does not know the type ignores it and loses nothing but freshness.
 
-- **`omitted`: what a hub left out of an event so it fits one hub message.** The hub closes a connection that sends a
-  payload over its limit, and one screenshot step can be larger, so over a hub every event, live and in a
+- **`omitted`: what the runtime left out of an event so it fits one hub message.** The hub closes a connection that
+  sends a payload over its limit, and one screenshot step can be larger, so over a hub every event, live and in a
   `session.backfill` page, goes through one rule (`fitEvent`, `src/session/fit-event.ts`) at one budget (the hub's
   `max_payload_bytes` less a fixed room), and the two copies of an event agree. Measured in UTF-8 bytes of the JSON.
   Every picture (`data:image/`, anywhere in the event) goes first and `omitted` is `["images"]`; then the largest other
@@ -211,7 +211,8 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   meanwhile applied on top. Cut off before that, the reader has no complete index until the next snapshot, never a
   list with rows missing; the runtime sends one on every connection and after 256 updates, and a reader holding a
   spill through more live updates than that drops it and waits for that snapshot. An older reader (the phone app 1.0.0)
-  swaps its list for the snapshot's first rows and fills in as the upserts land. An upsert fitted to the frame goes whole. An event even the stub cannot fit is not sent, and the session's execution log records
+  swaps its list for the snapshot's first rows and fills in as the upserts land. An upsert fitted to the frame goes
+  whole. An event even the stub cannot fit is not sent, and the session's execution log records
   `hub frame-dropped (too-large)`. A client draws "Too large to show over the hub; open this session on the computer."
   beside a slimmed event. Slimming is on the wire only: the store, the export, the archive and the model's reads hold
   the whole event. Additive: an older client ignores `omitted` and draws what arrived.
