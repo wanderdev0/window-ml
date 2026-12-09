@@ -1053,6 +1053,30 @@ test("a detach queued in the turn's last model call, which answers with no tool:
     assert.equal(log.filter((e) => e.kind === "move-dropped").length, 0, JSON.stringify(log));
 });
 
+test("a move queued in the turn's last model call, to a tab that closes before the turn ends: dropped after the turn and logged, the run left where it was", T, async () => {
+    // The turn's settle makes a queued move (move-run.ts `moveAfterTurn`); one it cannot make is logged `move-dropped` /
+    // `after-turn`. A queued DETACH has no refusal reachable there: settle clears the turn's controller and inbox first, the
+    // worker's snapshot is still held, and the detach was queued only for a worker-built run.
+    let release;
+    const held = new Promise((res) => { release = res; });
+    const r = await run({ first: [], holdAt: 0, holdFirst: held });
+    assert.ok(await until(() => r.live() && r.bodies().length >= 1), "the turn's only model call is out, and held");
+    const res = await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8));
+    assert.match(res.data?.queued ?? "", /when its current step ends/, `queued: ${JSON.stringify(res)}`);
+    // Closed: the browser answers no such tab from now on (the harness's `closeTab` fires the event only).
+    const get = r.bg.context.chrome.tabs.get;
+    r.bg.context.chrome.tabs.get = (id) => (id === 8 ? Promise.reject(new Error("No tab with id: 8.")) : get(id));
+    r.bg.closeTab(8);
+    release();
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    let log = [];
+    for (let i = 0; i < 200 && !log.some((e) => e.kind === "move-dropped"); i++) { log = await tabLog(r); await tick(); }
+    assert.deepEqual(log.filter((e) => e.kind === "move-dropped").map((e) => [e.reason, e.detail?.to]), [["after-turn", 8]], JSON.stringify(log));
+    assert.equal(log.filter((e) => e.kind === "moved").length, 0, "nothing moved");
+    assert.notEqual(r.rows().get(r.hash)?.background?.noTab, true, "the run has its tab");
+    assert.equal(r.rows().get(r.hash)?.page?.tabId, 7, "still on tab 7");
+});
+
 test("a detach queued in a turn, then the worker evicted before the step ends: the restored run is still on its tab, nothing queued", T, async () => {
     // The queued detach is the queued move's entry (`run.queuedMove`), worker memory only (lostOn worker-eviction): the
     // turn's checkpoint must not carry it either, or a new worker would detach a run nobody is watching any more.
