@@ -15,7 +15,13 @@ import type { DerefRead } from "./contract-pointers";
 import type { NeutralMessage } from "./contract-chat";
 import type { AnswerMedia, RenderDescriptor, ToolFeedback, ToolRenderInput, TokenRender } from "./contract-render";
 
-/** What ONE tool call returns. `content` is the string the MODEL sees and is the only required field; every
+/** A tool's return: a string, or an envelope also carrying live DOM nodes
+ *  (`elements`, debug-only) and/or a screenshot (`image`, inline vision). A tool
+ *  that computes its own visualization (e.g. `locate`'s badged Set-of-Marks
+ *  image) returns a `render` descriptor directly — shown in the sidebar but, unlike
+ *  `image`, NOT injected into the model's history (it's a debug artifact).
+ *
+ *  What ONE tool call returns. `content` is the string the MODEL sees and is the only required field; every
  *  other field is for the humans watching -- the nodes it designated, their serialized visuals, and the
  *  descriptor that draws a pretty view. Whatever is drawn, `content` stays recoverable beside it. */
 export interface ToolResult {

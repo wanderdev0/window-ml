@@ -228,11 +228,6 @@ export interface FetchResult {
     };
 }
 
-/** A serializable description of how to render a tool step in the debug sidebar.
- *  Data, never code — it crosses the window bus and the sidebar owns the actual
- *  UI (safe: only known `type`s render; unknown/absent → the default In:/Out:
- *  view). A tool's `render` produces one page-side; built-ins auto-derive
- *  image/elements from the envelope. */
 /** Where a `python_exec` DataFrame came from — for the debug render's source label + tooltip.
  *  `dom` = a table on the current page (label = the selector); `sheet-current` = the Google Sheet
  *  you're on (label = its page title); `sheet-external` = a Google Sheet fetched by URL with the
