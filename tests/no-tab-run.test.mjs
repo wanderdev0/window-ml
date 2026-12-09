@@ -1538,3 +1538,105 @@ test("privacy: a session resumed with no tab whose last page privacy mode covers
         if (covered) assert.ok(!note.includes("site.example"), `${label}: ${note}`);
     }
 });
+
+
+// --- privacy mode: the page a run left, or has with no tab, reads as none when covered (PRIVACY_MODE.md, gate 6) ---
+
+/** "This tab" on tab 7, set after the run's first turn as the person's switch would: stored, and storage.onChanged fires. */
+async function cover7(r) {
+    await r.bg.context.chrome.storage.local.set({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    // The worker hashes the newly covered tab's URL (privacyTabFill); wait for that write.
+    assert.ok(await until(() => /^[0-9a-f]{64}$/.test(r.bg.localStore.privacyMode?.urls?.[7] ?? "")), "tab 7's URL is hashed");
+}
+/** The texts the model was sent after `from` that name the covered page. */
+const namesSite = (r, from) => r.bodies().slice(from).map((b) => readText(b)).filter((t) => t.includes("site.example"));
+/** The requests the worker made to the covered page's origin. */
+const siteRequests = (r) => r.bg.calls.filter((c) => /^https?:\/\/site\.example\//.test(c.url)).map((c) => c.url);
+/** A relative fetch_url, which only a page could resolve. */
+const relFetch = { name: "fetch_url", args: { url: "/secret" } };
+
+test("privacy: detached from a covered tab, the detach note names no page; uncovered, it names it", T, async () => {
+    for (const covered of [true, false]) {
+        const r = await run({ first: [] });
+        assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+        if (covered) await cover7(r);
+        const from = r.bodies().length;
+        await detach(r);
+        await send(r, "go on");
+        const notes = detachedNotes(r.bodies().at(-1));
+        assert.equal(notes.length, 1, `${covered}: ${JSON.stringify(notes)}`);
+        if (covered) {
+            assert.match(notes[0].content, /^\[the person detached this run from its tab: it has no tab now\./);
+            assert.deepEqual(namesSite(r, from), [], "nothing the model was sent names the covered page");
+        } else assert.match(notes[0].content, /^\[the person detached this run from its tab \(https:\/\/site\.example\/page\)/);
+    }
+});
+
+test("privacy: moved off a covered tab to tab 8, the moved note names no page it left; uncovered, it names it", T, async () => {
+    for (const covered of [true, false]) {
+        const r = await run({ first: [] });
+        assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+        if (covered) await cover7(r);
+        const from = r.bodies().length;
+        assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+        // The next turn from the HUD on tab 8 (the chat page's send after a move between open tabs is the row PR's).
+        await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "go on", surface: "hud" });
+        assert.ok(await until(() => r.bodies().length > from && !r.live()));
+        const moved = (r.bodies().at(-1)?.messages ?? []).filter((m) => m.role === "system" && /moved this run/.test(String(m.content)));
+        assert.equal(moved.length, 1, `${covered}: ${JSON.stringify(moved)}`);
+        assert.match(moved[0].content, covered ? /^\[the person moved this run from a tab to the tab at https:\/\/other\.example\/doc;/ : /from the tab at https:\/\/site\.example\/page to the tab at https:\/\/other\.example\/doc;/);
+        if (covered) assert.deepEqual(namesSite(r, from), []);
+    }
+});
+
+test("privacy: detached from a covered tab, a relative fetch_url is refused as having no page: no request leaves for the covered page, and the text names none", T, async () => {
+    const r = await run({ first: [] });
+    assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+    await cover7(r);
+    await detach(r);
+    const from = r.bodies().length, calls = r.bg.calls.length;
+    r.script.push(relFetch);
+    r.port.send({ type: "cmd", id: 70, command: { type: "session.send", session: session(r.hash), text: "go on" } });
+    // With no page, "/secret" is on no page's origin, so the call asks the person as any fetch would; the card names none.
+    const card = await answerCard(r, "fetch_url", "approve");
+    assert.ok(!JSON.stringify(card).includes("site.example"), JSON.stringify(card));
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), [], "no request for the resolved URL: " + JSON.stringify({ calls: r.bg.calls.slice(calls).map((c) => c.url), results: toolResults(r.bodies().at(-1)), priv: r.bg.localStore.privacyMode }));
+    const results = toolResults(r.bodies().at(-1));
+    assert.ok(results.some((t) => t.includes('"/secret" is a relative URL, and this call has no page to resolve it against. Give the full URL')), JSON.stringify(results));
+    assert.deepEqual(namesSite(r, from), []);
+});
+
+test("privacy off: a detached run's relative fetch_url resolves against its stored page as on main, the first call after a cold worker too", T, async () => {
+    for (const evict of [false, true]) {
+        // A session resumed after an eviction is a saved one.
+        const { IDBFactory } = require("fake-indexeddb");
+        const r = await run({ first: [], ...(evict ? { indexedDB: new IDBFactory(), keep: true } : {}) });
+        assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+        await detach(r);
+        if (evict) {
+            await r.bg.context.__mlEvictForTest();
+            // A run held with no tab after an eviction is resumed with no tab before its first send, as the chat page does.
+            r.port.send({ type: "cmd", id: 71, command: { type: "session.resume", session: session(r.hash), target: { kind: "detached" } } });
+            assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 71)), "the resume is answered");
+        }
+        const calls = r.bg.calls.length;
+        r.script.push(relFetch);
+        const sent = await send(r, "go on", 72);
+        assert.equal(sent.ok, true, JSON.stringify({ evict, sent, resumed: r.port.messages.find((m) => m.type === "result" && m.id === 71)?.result }));
+        assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), ["https://site.example/secret"], `evict=${evict}: the relative URL resolved against the stored page and was fetched`);
+    }
+});
+
+test("privacy on for another tab only: a detached run's relative fetch_url resolves against its stored page as on main", T, async () => {
+    const r = await run({ first: [] });
+    assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+    // Tab 8 covered, not tab 7: the stored page is not covered, and must not read as none.
+    await r.bg.context.chrome.storage.local.set({ privacyMode: { all: false, tabs: [8], urls: {}, pending: [] } });
+    assert.ok(await until(() => /^[0-9a-f]{64}$/.test(r.bg.localStore.privacyMode?.urls?.[8] ?? "")), "tab 8's URL is hashed");
+    await detach(r);
+    const calls = r.bg.calls.length;
+    r.script.push(relFetch);
+    assert.equal((await send(r, "go on")).ok, true);
+    assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), ["https://site.example/secret"]);
+});
