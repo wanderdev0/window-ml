@@ -750,6 +750,28 @@ const execsTo = (r, tab) => r.bg.tabMessages.filter(([t, m]) => t === tab && m?.
 /** The chat-completion bodies the worker sent, in order. */
 const modelBodies = (bg) => bg.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => c.body);
 
+test("a LIVE move: once the turn takes it, the session row names the new tab and its page, never the old one after, and the chat page's send after the turn goes there", T, async () => {
+    const r = await heldTurn();
+    const c = chatPort(r.bg);
+    assert.ok(await until(() => c.row(r.hash)), "listed");
+    const before = c.upserts(r.hash).length;
+    assert.ok("queued" in ((await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8))).data ?? {}), "queued for the step");
+    r.release();
+    await turnEnds(r);
+    for (let i = 0; i < 200; i++) await tick();
+    const after = c.upserts(r.hash).slice(before);
+    const first8 = after.findIndex((s) => s.page?.tabId === 8);
+    assert.ok(first8 >= 0, `an upsert names tab 8: ${JSON.stringify(after.map((s) => s.page))}`);
+    assert.deepEqual(after[first8].page, { url: OTHER_URL, title: "Other", tabId: 8 }, "the move's upsert names the new tab and its page");
+    assert.deepEqual(after.slice(first8).filter((s) => s.page?.tabId !== 8).map((s) => s.page), [], "no later upsert names another tab");
+    const since = r.bg.tabMessages.length;
+    assert.equal((await chatSend(c, r.hash)).ok, true);
+    assert.ok(await until(() => idle(r)), "the turn it started ends");
+    const sent = r.bg.tabMessages.slice(since);
+    assert.ok(sent.some(([t, m]) => t === 8 && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result"), "its result went to tab 8");
+    assert.deepEqual(sent.filter(([t]) => t === 7).map(([, m]) => m?.type), [], "nothing of it went to tab 7");
+});
+
 test("a move asked for while a page call is out is queued, and the turn's next page call goes to the new tab", T, async () => {
     const r = await heldTurn();
     const res = await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8));
