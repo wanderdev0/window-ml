@@ -127,8 +127,8 @@ export async function urlCovered(url: string): Promise<boolean> {
         if (!held.size || !url) return false;
         // Read only: the hashes held were made with the stored salt, and one minted here would match none of them. No usable
         // salt is covered.
-        const got = salt ?? (await chrome.storage.local.get(PRIVACY_SALT_KEY))?.[PRIVACY_SALT_KEY];
-        if (typeof got !== "string" || got.length < 32) return true;
+        const got = salt ?? (await readSalt());
+        if (!got) return true;
         return held.has(await digestWith(got, url));
     } catch { return true; }
 }
@@ -197,8 +197,9 @@ export async function refuseIfCovered(gate: PrivacyGate, tabId: number | null | 
 function editState(edit: (s: PrivacyState) => PrivacyState | null | Promise<PrivacyState | null>): Promise<void> {
     queued++;
     const run = writes.then(async () => {
-        // On a cold worker the restart match runs first: an event's write must not stand in for it.
-        await current();
+        // On a cold worker the restart match runs first: an event's write must not stand in for it. A switch it closed
+        // (a lost salt) is not edited either: the stored value stays for the match to read again.
+        if ((await current()) === CLOSED) return;
         const s = parsePrivacy((await chrome.storage.local.get(PRIVACY_KEY))?.[PRIVACY_KEY]);
         if (s === CLOSED || s === OFF) return;   // never rewrite a value we cannot read, nor write one where there was none
         const next = await edit(s);
@@ -241,7 +242,7 @@ export const privacyTabOpened = (tabId: number, opener: number | undefined): Pro
 export const privacyTabAt = (tabId: number, url: string): Promise<void> => editState(async (s) => {
     const listed = s.tabs.includes(tabId);
     if (!listed && !s.pending.length) return null;
-    const h = await urlHash(url);
+    const h = await urlHash(url, s);
     if (listed) return s.urls[tabId] === h ? null : bind(s, tabId, h);
     return s.pending.includes(h) ? bind(s, tabId, h) : null;
 });
@@ -256,21 +257,25 @@ const privacyTabFill = (tabId: number): Promise<void> => editState(async (s) => 
     if (!s.tabs.includes(tabId) || s.urls[tabId]) return null;
     const t = await tabNow(tabId);
     const url = t ? urlOf(t) : "";
-    return url ? bind(s, tabId, await urlHash(url)) : null;
+    return url ? bind(s, tabId, await urlHash(url, s)) : null;
 });
 
 // state: cache — the salt, read once per worker.
 let salt: string | null = null;
 /**
  * A URL as the switch keeps it: SHA-256 of a per-profile salt and the URL, so the stored value names no page. The salt
- * is made on first use and kept in `chrome.storage.local`.
+ * is kept in `chrome.storage.local` and made only while the switch holds no hash (the first cover): with a hash held,
+ * a new salt would match none of the hashes made with the lost one, so it throws instead and the caller writes nothing.
  * @param url the URL
+ * @param held the switch the hash is for; omitted, a missing salt is made
  * @returns the hex digest
  */
-export async function urlHash(url: string): Promise<string> {
+export async function urlHash(url: string, held?: PrivacyState): Promise<string> {
     if (!salt) {
-        const got = (await chrome.storage.local.get(PRIVACY_SALT_KEY))?.[PRIVACY_SALT_KEY];
-        if (typeof got === "string" && got.length >= 32) salt = got;
+        // A read that rejects throws here: a salt that could not be read is not one to make over.
+        const got = await readSalt();
+        if (got) salt = got;
+        else if (held && holdsHash(held)) throw new Error("privacy mode: the salt is lost while hashes are held");
         else {
             salt = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
             await chrome.storage.local.set({ [PRIVACY_SALT_KEY]: salt });
@@ -278,6 +283,19 @@ export async function urlHash(url: string): Promise<string> {
     }
     return digestWith(salt, url);
 }
+
+/**
+ * The stored salt when it is usable (a string of at least 32 characters), else null. Never makes one; a read that
+ * fails rejects.
+ * @returns the salt, or null
+ */
+async function readSalt(): Promise<string | null> {
+    const got = (await chrome.storage.local.get(PRIVACY_SALT_KEY))?.[PRIVACY_SALT_KEY];
+    return typeof got === "string" && got.length >= 32 ? got : null;
+}
+
+/** Whether the switch holds a URL hash, bound to a tab or pending: one made with the stored salt. */
+const holdsHash = (s: PrivacyState): boolean => Object.keys(s.urls).length > 0 || s.pending.length > 0;
 
 /** SHA-256 of a salt and a URL, as {@link urlHash} stores it, in hex. */
 async function digestWith(saltValue: string, url: string): Promise<string> {
@@ -303,6 +321,10 @@ async function startOfSession(): Promise<PrivacyState> {
     let unread = false;
     const seen = await Promise.resolve(chrome.storage.session?.get(PRIVACY_SESSION_KEY)).then((r) => !!r?.[PRIVACY_SESSION_KEY], () => { unread = true; return false; });
     if (seen || s === CLOSED || s === OFF) return s;
+    // Hashes held and no usable salt (lost, or its read failing): nothing can be matched, so every tab is covered, as for a
+    // value that cannot be read. Before the marker is set, so that the next worker, after an eviction, matches again and
+    // closes again rather than reading "seen" and trusting last session's tab ids. Nothing is written.
+    if (holdsHash(s) && !(salt ?? (await readSalt().catch(() => null)))) return CLOSED;
     await Promise.resolve(chrome.storage.session.set({ [PRIVACY_SESSION_KEY]: true })).catch(() => undefined);
     if (!s.tabs.length) {
         if (!s.pending.length || unread) return s;
@@ -311,7 +333,7 @@ async function startOfSession(): Promise<PrivacyState> {
         return cleared;
     }
     const open = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
-    const hashed = await Promise.all(open.filter((t) => t.id != null && urlOf(t)).map(async (t) => ({ id: t.id!, h: await urlHash(urlOf(t)) })));
+    const hashed = await Promise.all(open.filter((t) => t.id != null && urlOf(t)).map(async (t) => ({ id: t.id!, h: await urlHash(urlOf(t), s) })));
     let next: PrivacyState = { ...s, tabs: [], urls: {}, pending: [] };
     const pending = new Set<string>(unread ? s.pending : []);
     for (const id of s.tabs) {
