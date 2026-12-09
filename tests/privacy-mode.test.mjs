@@ -318,6 +318,105 @@ test("restart: with the session marker present nothing is re-matched", async () 
     assert.deepEqual(stored(), on([5], { urls: { 5: h } }));
 });
 
+// --- a lost salt: hashes held and no usable salt cover every tab, and no salt is made over them ---
+
+/** A hash as the switch holds one; with the salt lost, nothing can make it again. */
+const HELD = "a".repeat(64);
+/** The ways a salt is lost: absent, too short, not a string, its read failing. */
+const LOST = [["absent", undefined], ["too short", "abc"], ["not a string", 12345], ["read rejects", "s".repeat(64)]];
+/** The switch holding HELD, bound to tab 5 or pending. */
+const holding = (where) => (where === "bound" ? on([5], { urls: { 5: HELD } }) : on([], { pending: [HELD] }));
+/**
+ * Run `fn` with the salt as `salt`, its read rejecting for "read rejects" (the switch's own read still answers).
+ * @returns what fn returns
+ */
+const withSalt = async (label, salt, fn) => {
+    if (salt === undefined) delete L[P.PRIVACY_SALT_KEY]; else L[P.PRIVACY_SALT_KEY] = salt;
+    const local = chrome.storage.local, get = local.get;
+    if (label === "read rejects") local.get = async (k) => ([].concat(k).includes(P.PRIVACY_SALT_KEY) ? Promise.reject(new Error("storage unavailable")) : get(k));
+    try { return await fn(); } finally { local.get = get; }
+};
+
+for (const where of ["bound", "pending"]) {
+    test(`lost salt, ${where} entry: after a restart every tab is covered, the switch is not rewritten, no salt is made, and an eviction keeps it so`, async () => {
+        for (const [label, salt] of LOST) {
+            L = { [KEY]: holding(where) };
+            S = {};
+            P.__resetPrivacyCopy();
+            openTabs = [{ id: 9, url: BANK }, { id: 10, url: "https://other.example/" }];
+            await withSalt(label, salt, async () => {
+                const before = JSON.stringify(L);
+                // A tab event on the cold worker, before the first read: it waits for the match, which closes, and edits nothing.
+                fire("removed", 5);
+                for (const id of [5, 9, 10, 77]) assert.equal(await P.tabCovered(id), true, `${label}: tab ${id} covered`);
+                // A tab event once closed writes nothing either.
+                fire("updated", 10, { url: BANK });
+                fire("created", { id: 11, url: BANK });
+                await flush();
+                assert.equal(JSON.stringify(L), before, `${label}: local storage unchanged`);
+                // An eviction: the next worker matches again rather than trusting a marker, and is covered again.
+                P.__resetPrivacyCopy();
+                assert.equal(await P.tabCovered(10), true, `${label}: covered after an eviction`);
+                assert.equal(JSON.stringify(L), before, `${label}: still unchanged after an eviction`);
+            });
+        }
+    });
+
+    test(`lost salt mid-session, ${where} entry: a navigation makes no salt, the switch and the worker's copy stay as stored`, async () => {
+        for (const [label, salt] of LOST) {
+            L = { [KEY]: holding(where) };
+            S = { [MARK]: true };
+            P.__resetPrivacyCopy();
+            openTabs = [{ id: 5, url: BANK }, { id: 9, url: BANK }];
+            await withSalt(label, salt, async () => {
+                await P.privacyState();
+                const before = JSON.stringify(L), wrote = writes.length;
+                fire("updated", 5, { url: "https://bank.example/next" });
+                fire("updated", 9, { url: BANK });
+                await flush();
+                assert.equal(JSON.stringify(L), before, `${label}: local storage unchanged`);
+                assert.equal(writes.length, wrote, `${label}: no write`);
+                // The dropped write leaves the worker's copy where storage is.
+                assert.deepEqual(await P.privacyState(), stored(), `${label}: the copy is not ahead of storage`);
+                if (where === "bound") assert.equal(await P.tabCovered(5), true, `${label}: the tab's id still covers it`);
+            });
+        }
+    });
+}
+
+test("lost salt mid-session: a tab the person covers beside a hashed one gets no hash, and no salt is made", async () => {
+    L = { [KEY]: on([5], { urls: { 5: HELD } }) };
+    openTabs = [{ id: 5, url: BANK }, { id: 6, url: "https://other.example/" }];
+    await P.privacyState();
+    await setSwitch(on([5, 6], { urls: { 5: HELD } }));
+    await flush();
+    assert.equal(P.PRIVACY_SALT_KEY in L, false, "no salt");
+    assert.deepEqual(stored().urls, { 5: HELD }, "tab 6 has no hash");
+    assert.equal(await P.tabCovered(6), true, "tab 6 is covered by its id");
+});
+
+test("the first cover, with no hash held anywhere, makes exactly one salt and hashes with it", async () => {
+    openTabs = [{ id: 5, url: BANK }];
+    await P.privacyState();
+    await setSwitch(on([5]));
+    await flush();
+    const salts = writes.filter((w) => P.PRIVACY_SALT_KEY in JSON.parse(w));
+    assert.equal(salts.length, 1, "one salt written");
+    assert.equal(typeof L[P.PRIVACY_SALT_KEY], "string");
+    assert.deepEqual(stored().urls, { 5: await P.urlHash(BANK) });
+});
+
+test("a restart whose switch lists a tab with no hash yet still matches: no hash held, so the salt is made", async () => {
+    L = { [KEY]: on([5]) };
+    S = {};
+    P.__resetPrivacyCopy();
+    openTabs = [{ id: 5, url: BANK }];
+    assert.equal(await P.tabCovered(5), true);
+    assert.equal(typeof L[P.PRIVACY_SALT_KEY], "string", "the salt is made");
+    assert.deepEqual(stored().urls, { 5: await P.urlHash(BANK) });
+    assert.equal(S[MARK], true, "the session is marked seen");
+});
+
 // --- a gate asked while a tab event's write is in flight waits for it ---
 
 test("a gate asked right after a tab opens from a covered tab answers covered, with no wait in between", async () => {
@@ -396,6 +495,72 @@ test("PRIVACY_REFUSAL names no tab, URL or gate; privacyRefusal returns it; refu
     assert.ok(e instanceof P.PrivacyRefused);
     assert.equal(e.message, P.PRIVACY_REFUSAL);
     assert.equal(await P.refuseIfCovered("capture", 8), undefined, "an uncovered tab passes");
+});
+
+// --- a URL with no live tab to key on: urlCovered (a session resumed with no tab names its last page) ---
+
+test("urlCovered: off, nothing is covered and nothing is hashed (no salt is made)", async () => {
+    assert.equal(await P.urlCovered(BANK), false);
+    assert.equal(P.PRIVACY_SALT_KEY in L, false, "no salt written");
+});
+
+test("urlCovered: \"all tabs\" covers every URL, the empty one too", async () => {
+    L[KEY] = { all: true, tabs: [], urls: {}, pending: [] };
+    assert.equal(await P.urlCovered(BANK), true);
+    assert.equal(await P.urlCovered(""), true);
+});
+
+test("urlCovered: a bound tab's hash covers its URL, the exact string as the restart match hashes it; another URL is not covered", async () => {
+    L[KEY] = on([7], { urls: { 7: await P.urlHash(BANK) } });
+    P.__resetPrivacyCopy();
+    assert.equal(await P.urlCovered(BANK), true);
+    // The hash is of the exact string (urlHash, as the gates' restart match uses it): a variant is another page to it.
+    for (const other of ["https://bank.example/account?id=124", `${BANK}#top`, "HTTPS://bank.example/account?id=123", "https://other.example/"]) {
+        assert.equal(await P.urlCovered(other), false, other);
+    }
+});
+
+test("urlCovered: a pending hash (an entry not yet matched after a restart) covers its URL", async () => {
+    L[KEY] = on([], { pending: [await P.urlHash(BANK)] });
+    P.__resetPrivacyCopy();
+    assert.equal(await P.urlCovered(BANK), true);
+    assert.equal(await P.urlCovered("https://other.example/"), false, "positive control");
+});
+
+test("urlCovered: a switch that cannot be read covers every URL (fails closed)", async () => {
+    getFails = true;
+    assert.equal(await P.urlCovered("https://other.example/"), true);
+    getFails = false;
+    P.__resetPrivacyCopy();
+    L[KEY] = "not the switch";
+    assert.equal(await P.urlCovered("https://other.example/"), true, "an unreadable value is on everywhere");
+    // The switch read, the hash not: its salt's read fails.
+    L[KEY] = on([], { pending: [await P.urlHash(BANK)] });
+    P.__resetPrivacyCopy();
+    await P.privacyState();
+    getFails = true;
+    assert.equal(await P.urlCovered("https://other.example/"), true, "a hash that cannot be made is covered");
+});
+
+test("urlCovered: hashes held and no usable salt (absent, too short, not a string, its read failing) is covered, and nothing is written", async () => {
+    const held = on([], { pending: ["a".repeat(64)] });
+    for (const [label, salt] of [["absent", undefined], ["too short", "abc"], ["not a string", 12345]]) {
+        L = { [KEY]: structuredClone(held), ...(salt === undefined ? {} : { [P.PRIVACY_SALT_KEY]: salt }) };
+        P.__resetPrivacyCopy();
+        const before = JSON.stringify(L), wrote = writes.length;
+        assert.equal(await P.urlCovered("https://other.example/"), true, label);
+        assert.equal(JSON.stringify(L), before, `${label}: storage unchanged`);
+        assert.equal(writes.length, wrote, `${label}: no write`);
+    }
+    // The switch read, the salt's read failing.
+    L = { [KEY]: structuredClone(held), [P.PRIVACY_SALT_KEY]: "s".repeat(64) };
+    P.__resetPrivacyCopy();
+    await P.privacyState();
+    const before = JSON.stringify(L), wrote = writes.length;
+    getFails = true;
+    assert.equal(await P.urlCovered("https://other.example/"), true, "salt read rejects");
+    assert.equal(JSON.stringify(L), before, "storage unchanged");
+    assert.equal(writes.length, wrote, "no write");
 });
 
 // --- gate 1: delegateSend ---
