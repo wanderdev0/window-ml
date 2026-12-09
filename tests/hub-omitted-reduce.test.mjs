@@ -144,3 +144,33 @@ test("an app released before `omitted` (1.0.0) given a whole gate with a picture
     assert.equal(oldOwnGateWaiting(st), true);
     assert.deepEqual(st.arguments, gate.arguments);
 });
+
+// --- the stub says "waits on the computer" only while an answer is awaited ---
+
+
+test("a stub says it waits on the computer only while an answer is awaited: never for a step whose asks are all settled, nor for a decided start", () => {
+    const states = [
+        ["running, its ask approved", true, "approved", false],
+        ["running, its ask denied", true, "denied", false],
+        ["running, its ask expired", true, "expired", false],
+        ["done, its ask approved", false, "approved", false],
+        ["running, its ask pending", true, "pending", true],
+    ];
+    for (const [what, pending, state, waits] of states) {
+        const hash = ("s" + what).replace(/[^a-z]/g, "").slice(0, 16);
+        forgetSessionReduced(hash);
+        onDebug(agentStart(hash));
+        const ev = { ...ident(hash, "agent-step"), tool: "exec", pending, arguments: { a: pad }, asks: [ASK({ state, facts: { argv: ["x".repeat(5_000)] } })] };
+        const out = fitEvent(ev, 900);
+        assert.equal(out.omitted, "all", `${what}: the stub`);
+        assert.equal(out.approvalOnComputer === true, waits, `${what}: approvalOnComputer`);
+        onDebug(out);
+        const st = sessionMap.get(hash).steps.find((s) => s.seq === 1);
+        assert.equal(gateOnComputer(st), waits, `${what}: the phone's note`);
+    }
+    // A start ask's answer travels on its own event (agent-start-decided); the ask event itself never carries one.
+    for (const outcome of ["allowed", "denied", "expired"]) {
+        const out = fitEvent({ ...ident("decided000000001", "agent-start-decided"), requestId: "r1", outcome, extra: pad }, 900);
+        assert.equal(out.approvalOnComputer, undefined, `a start ${outcome}: no note`);
+    }
+});
