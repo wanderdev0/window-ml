@@ -132,6 +132,7 @@ function clashOf(FS: any, root: any, files: ReadonlyArray<readonly [string, Uint
             let child: any;
             try { child = FS.lookupNode(node, parts[i]); } catch { break; }   // absent: the write creates it
             const kind = child.mode & S_IFMT;
+            // No row reaches this: the tree holds no link, since Pyodide's packages ship none and `unpackWheel` writes files only.
             if (kind === S_IFLNK) break;
             const last = i === parts.length - 1;
             if (!last && kind !== S_IFDIR) return { rel, code: "ENOTDIR" };
@@ -142,39 +143,63 @@ function clashOf(FS: any, root: any, files: ReadonlyArray<readonly [string, Uint
     return null;
 }
 
+/** How much of an entry's path is on disk: the parts that exist, and the file's size when the entry itself does. */
+type Foot = { depth: number; size: number | null };
+
+/**
+ * How much of `rel` exists under the root, by lookups only: read before the window opens and again after a failure,
+ * so the error can say whether the failing entry created anything or cut an installed file short.
+ * @param FS Emscripten's FS
+ * @param root the node of `/shared/packages`
+ * @param rel the entry
+ */
+function footOf(FS: any, root: any, rel: string): Foot {
+    const parts = rel.split("/");
+    let node = root, depth = 0;
+    for (const part of parts) {
+        try { node = FS.lookupNode(node, part); } catch { return { depth, size: null }; }
+        depth++;
+    }
+    const kind = node.mode & S_IFMT;
+    return { depth, size: kind === S_IFDIR || kind === S_IFLNK ? null : Number(node.usedBytes ?? node.contents?.length ?? 0) };
+}
+
 /**
  * What a throw from the window's FS calls says: an errno's name (its number when the table has none), or the
- * message of anything else (a RangeError when the heap cannot grow).
+ * message of anything else (a RangeError when the heap cannot grow), shown on one line and cut at 200.
  * @param FS Emscripten's FS
  * @param codes Pyodide's ERRNO_CODES, name to number
  * @param e what was thrown
  */
-function errnoOf(FS: any, codes: Record<string, number>, e: unknown): { code: string } | { text: string } {
+function errnoOf(FS: any, codes: Record<string, number>, e: unknown): string {
     if (e instanceof FS.ErrnoError) {
         const n = (e as { errno: number }).errno;
-        return { code: Object.keys(codes).find((k) => codes[k] === n) ?? String(n) };
+        return Object.keys(codes).find((k) => codes[k] === n) ?? String(n);
     }
-    return { text: String((e as Error)?.message ?? e) };
+    return cutText(shownText(String((e as Error)?.message ?? e)).text);
 }
 
 /** The two codes the pre-check refuses with, in words: each is a clash with a package already installed. */
-const CLASH_WORDS: Record<string, string> = {
+const CLASH_WORDS: Record<"ENOTDIR" | "EISDIR", string> = {
     ENOTDIR: "ENOTDIR: a part of its path is a file already installed",
     EISDIR: "EISDIR: a directory of that name is already installed",
 };
 
 /**
- * The error `put` throws, built after the window has closed. One line: the entry is quoted by `q` (each control,
- * bidi or invisible character shown as U+FFFD and listed) and cut at 200 characters; a message from the engine is
- * shown the same way. `clash` says the wheel clashes with what is installed, so trying again fails the same way.
+ * The error `put` throws, built outside the window. One line: the entry is quoted by `q` (each control, bidi or
+ * invisible character shown as U+FFFD and listed) and cut at 200 characters. `clash` is set by the pre-check alone:
+ * the wheel clashes with what is installed, so trying again fails the same way.
  * @param rel the entry
- * @param why its code, or the engine's message
- * @param wrote whether files of the wheel were written before the failure
+ * @param reason the pre-check's words, the errno's name, or the engine's message as `errnoOf` shows it
+ * @param left what the failure left: anything of the wheel created or written (the failing entry included), and
+ *   whether the failing entry was an installed file the write cut short
+ * @param clash whether the pre-check refused it
  */
-function writeError(rel: string, why: { code: string } | { text: string }, wrote: boolean): Error & { clash: boolean } {
-    const reason = "code" in why ? CLASH_WORDS[why.code] ?? why.code : cutText(shownText(why.text).text);
-    const after = wrote ? ", and the files of it written before the failure stay, read-only" : "";
-    return Object.assign(new Error(`${q(cutText(rel))} could not be written (${reason})${after}`), { clash: "code" in why && why.code in CLASH_WORDS });
+function writeError(rel: string, reason: string, left: { any: boolean; broken: boolean }, clash: boolean): Error & { clash: boolean } {
+    const name = q(cutText(rel));
+    const after = left.any ? ", and what of it was created or written before the failure stays, read-only" : "";
+    const broken = left.broken ? `; ${name} was already installed and is now incomplete, so the package it belongs to may be broken` : "";
+    return Object.assign(new Error(`${name} could not be written (${reason})${after}${broken}`), { clash });
 }
 
 /** What `sharePackages` hands the worker. */
@@ -185,8 +210,9 @@ export type SharedPackages = {
      * Write `files` (paths relative to `root`, as `unpackWheel` gives them) with the tree writable, then mark what was
      * added; a file already there is written over. The window's only body: see the header. Before the window opens,
      * an entry that clashes with what is installed (ENOTDIR, EISDIR) refuses the whole wheel and nothing is written. A
-     * throw from an FS call inside it leaves the files written before it in place, and they are marked as the window
-     * closes. Either way the error is one line naming the entry, built after the window has closed.
+     * throw from an FS call inside it leaves what was created or written before it in place, the failing entry's file
+     * included, and it is marked as the window closes. Either way the error is one line naming the entry, built after
+     * the window has closed, and it says when an installed file was cut short.
      */
     put(files: ReadonlyArray<readonly [string, Uint8Array]>): void;
 };
@@ -222,20 +248,22 @@ export function sharePackages(py: any, sitePackages: string, readOnly: boolean):
         put(files) {
             // Before the window opens: an entry that clashes with what is installed refuses the wheel whole.
             const clash = clashOf(FS, root, files);
-            if (clash) throw writeError(clash.rel, { code: clash.code }, false);
+            if (clash) throw writeError(clash.rel, CLASH_WORDS[clash.code], { any: false, broken: false }, true);
+            const feet = files.map(([rel]) => footOf(FS, root, rel));
             const state = readOnly ? readOnlyState(FS, EROFS) : null;
-            let failed: { rel: string; e: unknown; wrote: number } | null = null, wrote = 0;
+            let failed: { at: number; e: unknown; opened: boolean } | null = null;
             if (state) state.writing++;
             try {
-                for (const [rel, data] of files) {
-                    failed = { rel, e: null, wrote };
+                for (let i = 0; i < files.length; i++) {
+                    const [rel, data] = files[i];
+                    failed = { at: i, e: null, opened: false };
                     const at = `${SHARED_PACKAGES}/${rel}`;
                     FS.mkdirTree(at.slice(0, at.lastIndexOf("/")));
                     // Not `FS.writeFile`: it has no `finally`, so a write that throws would leave its stream open after
                     // the window closes, an fd a cell could write the marked file through.
                     const stream = FS.open(at, "w");
+                    failed.opened = true;   // "w" has created or truncated it
                     try { FS.write(stream, data, 0, data.length); } finally { FS.close(stream); }
-                    wrote++;
                 }
                 failed = null;
             } catch (e) {
@@ -244,8 +272,13 @@ export function sharePackages(py: any, sitePackages: string, readOnly: boolean):
             } finally {
                 if (state) { state.writing--; mark(); }
             }
-            // After the window has closed: the error's words are built outside it.
-            if (failed) throw writeError(failed.rel, errnoOf(FS, codes, failed.e), failed.wrote > 0);
+            // After the window has closed: what the failure left is looked up, and the error's words are built, outside it.
+            if (failed) {
+                const rel = files[failed.at][0], was = feet[failed.at], now = footOf(FS, root, rel);
+                const broken = was.size !== null && (failed.opened || now.size !== was.size);
+                const left = { any: failed.at > 0 || now.depth > was.depth || broken, broken };
+                throw writeError(rel, errnoOf(FS, codes, failed.e), left, false);
+            }
         },
     };
 }

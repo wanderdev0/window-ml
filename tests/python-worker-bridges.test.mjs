@@ -169,6 +169,14 @@ test("a wheel whose put throws inside installWheels fails the cell, names the wh
     assert.match(text(left), /LEFT True False/, JSON.stringify(left));
 });
 
+test("a failed wheel's filename past 200 characters is cut at 200 with the count in the cell's error", { skip, timeout: 180000 }, async () => {
+    const a = { filename: "wmlcut-1.0-py3-none-any.whl", sha256: "6".repeat(64), bytes: wheel([["wmlcut/__init__.py", "A = 1\n"]], { dist: "wmlcut-1.0.dist-info" }) };
+    const long = `wmlcut${"x".repeat(300)}-1.0-py3-none-any.whl`;
+    const b = { filename: long, sha256: "7".repeat(64), bytes: wheel([["wmlcut", "B = 2\n"]], { dist: "wmlcutx-1.0.dist-info" }) };
+    const r = await cell("print('RAN')", { wheels: [a, b] });
+    assert.equal(String(r.error), `Not run: a package this run installed could not be put in place: ${long.slice(0, 200)}…(+${long.length - 200} chars): "wmlcut" could not be written (EISDIR: a directory of that name is already installed). Nothing of the cell ran; this wheel clashes with a package already installed in this run, so trying again fails the same way.`, JSON.stringify(r));
+});
+
 test("a deflated wheel installs after the lockdown strip has taken DecompressionStream from the global", { skip, timeout: 180000 }, async () => {
     // In Chromium the strip deletes every global outside ALLOWED_GLOBALS from the worker's own scope, so a
     // `DecompressionStream` read at install time is gone (measured 2026-12-07: every deflated lock wheel failed with

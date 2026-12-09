@@ -70,12 +70,15 @@ export function shownText(s: string): { text: string; hidden: string[] } {
 }
 
 /**
- * Text cut to `max` characters with the cut shown: what is left, then `…(+N chars)`.
+ * Text cut to `max` characters with the cut shown: what is left, then `…(+N chars)`. The cut falls on a code point,
+ * never between the halves of a surrogate pair, so it may keep one character fewer.
  * @param s the text
  * @param max how many characters to keep
  */
 export function cutText(s: string, max = 200): string {
-    return s.length <= max ? s : `${s.slice(0, max)}…(+${s.length - max} chars)`;
+    if (s.length <= max) return s;
+    const c = s.charCodeAt(max - 1), end = c >= 0xd800 && c <= 0xdbff ? max - 1 : max;
+    return `${s.slice(0, end)}…(+${s.length - end} chars)`;
 }
 
 /** A string field of an answer's row, or `undefined` when it is not a string of at most `max` characters. */

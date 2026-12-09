@@ -303,6 +303,7 @@ function treeDigest() {
     return h.digest("hex");
 }
 const bytes = (s) => new TextEncoder().encode(s);
+const STAY = ", and what of it was created or written before the failure stays, read-only";
 /** What `put` threw for `files`: its message and whether it is a clash. */
 function putThrew(files) {
     try { shared.put(files); } catch (e) { return { message: String(e?.message), clash: e?.clash }; }
@@ -339,21 +340,108 @@ test("a write the engine fails partway names the entry and the engine's message,
     let e;
     try { e = putThrew([["wmlrange/a.py", bytes("A = 1\n")], ["wmlrange/b.py", bytes("B = 1\n")]]); }
     finally { FS.write = write; }
-    assert.deepEqual(e, { message: `"wmlrange/b.py" could not be written (Array buffer allocation failed�at a forged line), and the files of it written before the failure stay, read-only`, clash: false });
+    assert.deepEqual(e, { message: `"wmlrange/b.py" could not be written (Array buffer allocation failed�at a forged line)${STAY}`, clash: false });
     await refused(`open(${q(`${SHARED_PACKAGES}/wmlrange/a.py`)}, "w")`, `${SHARED_PACKAGES}/wmlrange/a.py`, "the file written before the failure is marked");
 });
 
-test("any other errno is named by its code alone; with nothing written before it, no clause", { skip }, async () => {
-    const FS = py.FS;
-    const write = FS.write;
+/**
+ * Fail one FS call on one path with an errno, for the length of `body`.
+ * @param name the FS function ("open" or "write")
+ * @param at the absolute path it fails on
+ * @param errno the code's name
+ * @param body what runs while it fails
+ */
+function failing(name, at, errno, body) {
+    const FS = py.FS, real = FS[name];
+    FS[name] = function (target, ...rest) {
+        if (String(typeof target === "string" ? target : target?.path) === at) throw new FS.ErrnoError(py._module.ERRNO_CODES[errno]);
+        return real.call(this, target, ...rest);
+    };
+    try { return body(); } finally { FS[name] = real; }
+}
+/** The size of a file under the tree, or null when it is absent. */
+const sizeAt = (rel) => { try { return py.FS.stat(`${SHARED_PACKAGES}/${rel}`).size; } catch { return null; } };
+
+test("any other errno is named by its code alone; a failed write's file was created, so the clause says it stays and it is marked", { skip }, async () => {
+    const e = failing("write", `${SHARED_PACKAGES}/wmlnospc.py`, "ENOSPC", () => putThrew([["wmlnospc.py", bytes("X = 1\n")]]));
+    assert.deepEqual(e, { message: `"wmlnospc.py" could not be written (ENOSPC)${STAY}`, clash: false });
+    assert.equal(sizeAt("wmlnospc.py"), 0, "the file \"w\" created is on disk, empty");
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmlnospc.py`)}, "w")`, `${SHARED_PACKAGES}/wmlnospc.py`, "the empty file the failure left is marked");
+});
+
+test("a failed write that creates nothing (the open itself refused, no new directory) has no clause", { skip }, () => {
+    const before = treeDigest();
+    const e = failing("open", `${SHARED_PACKAGES}/wmlnoopen.py`, "ENOSPC", () => putThrew([["wmlnoopen.py", bytes("X = 1\n")]]));
+    assert.deepEqual(e, { message: `"wmlnoopen.py" could not be written (ENOSPC)`, clash: false });
+    assert.equal(treeDigest(), before, "the tree changed, yet the text says nothing was left");
+});
+
+test("a failed open under a new directory says what it created stays", { skip }, () => {
+    const e = failing("open", `${SHARED_PACKAGES}/wmlnewdir/x.py`, "ENOSPC", () => putThrew([["wmlnewdir/x.py", bytes("X = 1\n")]]));
+    assert.deepEqual(e, { message: `"wmlnewdir/x.py" could not be written (ENOSPC)${STAY}`, clash: false });
+    assert.equal(py.FS.isDir(py.FS.stat(`${SHARED_PACKAGES}/wmlnewdir`).mode), true);
+});
+
+test("a failed write over a file already installed names it as installed and now incomplete, and it is on disk cut short", { skip }, async () => {
+    assert.equal(putThrew([["wmlinst/x.py", bytes("X = 1\n")]]), null);
+    const e = failing("write", `${SHARED_PACKAGES}/wmlinst/x.py`, "ENOSPC", () => putThrew([["wmlinst2.py", bytes("Y = 1\n")], ["wmlinst/x.py", bytes("X = 2\n")]]));
+    assert.deepEqual(e, { message: `"wmlinst/x.py" could not be written (ENOSPC)${STAY}; "wmlinst/x.py" was already installed and is now incomplete, so the package it belongs to may be broken`, clash: false });
+    assert.equal(sizeAt("wmlinst/x.py"), 0, "the installed file is not cut short, yet the text says so");
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmlinst/x.py`)}, "w")`, `${SHARED_PACKAGES}/wmlinst/x.py`, "the cut-short file is marked");
+});
+
+test("a write that fails with the installed file back at its old size still says it is incomplete: the open truncated it", { skip }, () => {
+    assert.equal(putThrew([["wmlsame.py", bytes("X = 1\n")]]), null);
+    const FS = py.FS, write = FS.write;
+    FS.write = function (stream, buf, off, len, ...rest) {
+        if (String(stream.path) !== `${SHARED_PACKAGES}/wmlsame.py`) return write.call(this, stream, buf, off, len, ...rest);
+        write.call(this, stream, buf, off, 6);   // as many bytes as the old file, then the disk is full
+        throw new FS.ErrnoError(py._module.ERRNO_CODES.ENOSPC);
+    };
+    let e;
+    try { e = putThrew([["wmlsame.py", bytes("X = 222222\n")]]); }
+    finally { FS.write = write; }
+    assert.equal(sizeAt("wmlsame.py"), 6);
+    assert.deepEqual(e, { message: `"wmlsame.py" could not be written (ENOSPC)${STAY}; "wmlsame.py" was already installed and is now incomplete, so the package it belongs to may be broken`, clash: false });
+});
+
+test("an open that truncates an installed file and then throws says it is incomplete: the size tells", { skip }, () => {
+    assert.equal(putThrew([["wmltrunc.py", bytes("X = 1\n")]]), null);
+    const FS = py.FS, open = FS.open, at = `${SHARED_PACKAGES}/wmltrunc.py`;
+    FS.open = function (target, ...rest) {
+        if (target !== at) return open.call(this, target, ...rest);
+        FS.truncate(at, 0);
+        throw new FS.ErrnoError(py._module.ERRNO_CODES.EMFILE);
+    };
+    let e;
+    try { e = putThrew([["wmltrunc.py", bytes("X = 2\n")]]); }
+    finally { FS.open = open; }
+    assert.equal(sizeAt("wmltrunc.py"), 0);
+    assert.deepEqual(e, { message: `"wmltrunc.py" could not be written (EMFILE)${STAY}; "wmltrunc.py" was already installed and is now incomplete, so the package it belongs to may be broken`, clash: false });
+});
+
+test("an open refused on a file already installed leaves it whole, and the text says nothing of it", { skip }, () => {
+    assert.equal(putThrew([["wmlinst3.py", bytes("Z = 1\n")]]), null);
+    const e = failing("open", `${SHARED_PACKAGES}/wmlinst3.py`, "EACCES", () => putThrew([["wmlinst3.py", bytes("Z = 2\n")]]));
+    assert.deepEqual(e, { message: `"wmlinst3.py" could not be written (EACCES)`, clash: false });
+    assert.equal(sizeAt("wmlinst3.py"), 6);
+});
+
+test("an engine message past 200 characters is cut at 200 with the count", { skip }, () => {
+    const FS = py.FS, write = FS.write, long = "m".repeat(300);
     FS.write = function (stream, ...rest) {
-        if (String(stream.path) === `${SHARED_PACKAGES}/wmlnospc.py`) throw new FS.ErrnoError(py._module.ERRNO_CODES.ENOSPC);
+        if (String(stream.path) === `${SHARED_PACKAGES}/wmllongmsg.py`) throw new RangeError(long);
         return write.call(this, stream, ...rest);
     };
     let e;
-    try { e = putThrew([["wmlnospc.py", bytes("X = 1\n")]]); }
+    try { e = putThrew([["wmllongmsg.py", bytes("X = 1\n")]]); }
     finally { FS.write = write; }
-    assert.deepEqual(e, { message: `"wmlnospc.py" could not be written (ENOSPC)`, clash: false });
+    assert.deepEqual(e, { message: `"wmllongmsg.py" could not be written (${"m".repeat(200)}…(+100 chars))${STAY}`, clash: false });
+});
+
+test("a wheel whose own entries clash (a file, then a path under it) answers the engine's code and is no clash with what is installed", { skip }, () => {
+    const e = putThrew([["wmlself", bytes("")], ["wmlself/b.py", bytes("")]]);
+    assert.deepEqual(e, { message: `"wmlself/b.py" could not be written (ENOTDIR)${STAY}`, clash: false });
 });
 
 test("a refused entry's name is quoted on one line and cut at 200 characters with the count", { skip }, () => {
@@ -386,17 +474,20 @@ test("source pin: put's body holds no await, runs no Python, and calls only the 
     // The window closes before put returns: a put that awaited inside it would hand back a promise here.
     assert.equal(shared.put([]), undefined);
     const calls = [...body.matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["put", "for", "if"].includes(c));
-    assert.deepEqual([...new Set(calls)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice", "catch", "clashOf", "errnoOf", "mark", "readOnlyState", "writeError"]);
+    assert.deepEqual([...new Set(calls)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice", "catch", "clashOf", "errnoOf", "files.map", "footOf", "mark", "readOnlyState", "writeError"]);
     // Inside the window, between its opening and its closing, the FS calls are the write's alone.
     const win = body.slice(body.indexOf("state.writing++"), body.lastIndexOf("} finally {"));
     const inWindow = [...win.matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["for", "if", "catch"].includes(c));
     assert.deepEqual([...new Set(inWindow)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice"]);
     assert.ok(body.indexOf("clashOf(") < body.indexOf("state.writing++"), "the pre-check runs before the window opens");
     assert.ok(body.lastIndexOf("writeError(") > body.lastIndexOf("} finally {"), "the error is built after the window closes");
+    assert.ok(body.indexOf("footOf(") < body.indexOf("state.writing++") && body.lastIndexOf("footOf(") > body.lastIndexOf("} finally {"), "what is on disk is looked up before the window and after it, never inside");
     // The pre-check looks up and writes nothing; the error's words touch no FS.
     const fnBody = (name) => src.slice(src.indexOf(`function ${name}(`), src.indexOf("\n}\n", src.indexOf(`function ${name}(`)));
     const pre = [...fnBody("clashOf").matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["clashOf", "for", "if", "catch"].includes(c));
     assert.deepEqual([...new Set(pre)].sort(), ["FS.lookupNode", "rel.split"]);
+    const foot = [...fnBody("footOf").matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["footOf", "for", "if", "catch", "Number"].includes(c));
+    assert.deepEqual([...new Set(foot)].sort(), ["FS.lookupNode", "rel.split"]);
     for (const name of ["errnoOf", "writeError"]) assert.doesNotMatch(fnBody(name), /FS\.\w+\s*\(|\bawait\b|runPython/, name);
     // `mark` walks the FS's nodes only.
     const markBody = src.slice(src.indexOf("    const mark = () => {"), src.indexOf("    mark();\n"));
