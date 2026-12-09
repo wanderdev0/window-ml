@@ -796,6 +796,17 @@ test("spans: every construct a refusal row answered spans text of the template (
     assert.ok(SPANS.size >= 120, `construct keys seen: ${SPANS.size}`);
 });
 
+test("spans: a line ends at LF, CRLF, a lone CR, U+2028 and U+2029, each one break, and a column counts from the break", () => {
+    for (const [name, br] of [["LF", "\n"], ["CRLF", "\r\n"], ["CR", "\r"], ["U+2028", "\u2028"], ["U+2029", "\u2029"]]) {
+        const src = `({ data }) =>${br}<Stack>${br}<Text>{data.x.toFixed(2)}</Text></Stack>`;
+        const e = refused(src, "toFixed", name).errors.find(x => x.construct === "toFixed");
+        assert.deepEqual([e.line, e.col, e.endLine, e.endCol], [3, 15, 3, 22], name);
+    }
+    // a CR and an LF apart are two breaks; CRLF is one
+    const e = refused("({ data }) =>\r\r\n<Text>{data.x.toFixed(2)}</Text>", "toFixed").errors.find(x => x.construct === "toFixed");
+    assert.deepEqual([e.line, e.col], [3, 15]);
+});
+
 test("spans: each kind of node an error names spans exactly that node", () => {
     const at = (src, key) => { const r = checkTemplate(src); const e = r.errors.find(x => x.construct === key); assert.ok(e, `${src}: ${key} in ${JSON.stringify(r.errors)}`); return spanText(src, e); };
     assert.equal(at(slot("{data.a ? data.b : data.c}"), "ternary"), "data.a ? data.b : data.c");

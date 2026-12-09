@@ -179,6 +179,14 @@ test("an inline link keeps the JSX whitespace around it: on one line the spaces 
     assert.deepEqual(JSON.parse(JSON.stringify(d.children[1].attrs)), { href: { cls: "verbatim", text: "https://a.example/", chain: "data.u" } });
 });
 
+test("a fragment draws as a Stack at the root, and its children stand in place when it is nested", () => {
+    const shape = (d) => "name" in d ? `${d.name}[${d.children.map(shape).join(",")}]` : d.text ?? d.cls;
+    const one = (src) => { const l1 = checkTemplate(src); assert.deepEqual(checkAgainst(l1, { n: 1 }).errors, [], src); return shape(renderView(l1.tree, { n: 1 })); };
+    assert.equal(one("({ data }) => <><Text>a</Text><Text>{data.n}</Text></>"), "Stack[Text[a],Text[1]]");
+    assert.equal(one("({ data }) => <Stack><><Text>a</Text><Text>b</Text></></Stack>"), "Stack[Text[a],Text[b]]");
+    assert.equal(one("({ data }) => <><Text>a</Text><><Text>b</Text></></>"), "Stack[Text[a],Text[b]]");
+});
+
 test("the render refuses to draw past a failed level 2, never drawing a partial view", () => {
     const l1 = checkTemplate("({ data }) => <Text>{data.a}</Text>");
     for (const v of [{}, { a: { b: 1 } }, { a: [1] }]) assert.throws(() => renderView(l1.tree, v), /the level-2 check did not pass/);

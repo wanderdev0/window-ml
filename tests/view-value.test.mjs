@@ -114,6 +114,15 @@ test("level 2 runs over the chains a refused template could read; both kinds of 
     for (const e of [...r.errors, ...q.errors]) assert.ok(e.endLine >= e.line, "every error has a span");
 });
 
+test("the errors of both levels are sorted by position, not listed level by level", () => {
+    // the level-2 error (line 2) stands before the level-1 error (line 3): concatenation order would list them reversed
+    const r = check(`({ data }) => <Stack>\n<Text>{data.zz}</Text>\n<Text>{data.a.toFixed(2)}</Text>\n</Stack>`, { a: 1 });
+    assert.deepEqual(r.errors.map(e => [e.line, e.construct]), [[2, "level-2"], [3, "toFixed"]]);
+    // and within a line, by column
+    const q = check(T("{data.zz}{data.a.toFixed(2)}{data.yy}"), { a: 1 });
+    assert.deepEqual(q.errors.map(e => e.construct), ["level-2", "toFixed", "level-2"]);
+});
+
 // --- the success answer: the value's kinds and the counts ---
 
 test("on success, requires prints the value's own kind at each leaf and draws the count of each iteration", () => {
