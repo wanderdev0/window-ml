@@ -2,24 +2,32 @@
 // assumptions the extension relies on (routes, capability metadata), which is
 // where most real-world breakage has come from.
 //
-//   OPENWEBUI_URL=http://localhost:3000 OPENWEBUI_KEY=sk-... npm test
+// `npm test` NEVER runs them, even with a .env on the machine: the gate is
+// LIVE=1, read before loadDotEnv() can refill anything from a file.
+// `npm run test:live` sets it (scripts/test.mjs, for the live genre); by hand:
+//
+//   LIVE=1 npm run test:live
+//   LIVE=1 OPENWEBUI_URL=http://localhost:3000 OPENWEBUI_KEY=sk-... node --test tests/live.test.js
 //
 // The chat round-trip additionally requires OPENWEBUI_MODEL (explicit, so a
 // test run never surprise-loads a huge model into VRAM).
 //
 // Values may also be placed in a git-ignored .env at the repo root (see
-// .env.example) — loadDotEnv() reads it; real env vars take precedence.
+// .env.example) — loadDotEnv() reads it once LIVE=1 has armed the rows; real
+// env vars take precedence.
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { loadDotEnv } = require("./helpers");
 
-loadDotEnv();
+const LIVE = process.env.LIVE === "1";
+const { loadDotEnv } = require("./helpers");
+if (LIVE) loadDotEnv();
 
 const BASE = (process.env.OPENWEBUI_URL || "").replace(/\/$/, "");
 const KEY = process.env.OPENWEBUI_KEY;
 const MODEL = process.env.OPENWEBUI_MODEL;
 
-const skipLive = !(BASE && KEY) && "set OPENWEBUI_URL and OPENWEBUI_KEY to run live tests";
+const skipLive = !LIVE ? "the live rows are opt-in: npm run test:live (LIVE=1)"
+    : (!BASE || !KEY) ? "set OPENWEBUI_URL and OPENWEBUI_KEY to run live tests" : false;
 const HEADERS = { "Content-Type": "application/json", "Authorization": `Bearer ${KEY}` };
 
 test("live: /api/models returns a model list", { skip: skipLive }, async () => {
