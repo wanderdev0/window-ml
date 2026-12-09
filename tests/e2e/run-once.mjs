@@ -37,7 +37,7 @@ const MANIFEST_VERSION = await import("node:fs/promises")
 import { launchExtension, configureExtension, waitForMl, watchRunEvents, watchSessionEvents, tapPageChannel, setWindow, screencast, inShell, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { wmlhostBinary, registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
-import { shLeaseDecide, SH_OWN_TOOLS, SH_APPROVABLE } from "./bench/sh-lease-approver.mjs";
+import { shellGate, SH_OWN_TOOLS, SH_APPROVABLE } from "./bench/sh-lease-approver.mjs";
 import { crashWatcher, crashRefusal } from "./bench/crash-arm.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
@@ -434,6 +434,23 @@ export const FAKE_MODEL = "fake-model";
 export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"], ["type", "typeTool"]];
 
 /**
+ * Why {@link runOnce} refuses `cfg` before it starts anything: a `shell.approve` the bench cannot honour, or a run with
+ * no tab that could not be one. Pure, so a cell's config (bench/cells.mjs `runConfig`) can be checked without a browser.
+ * @param {any} cfg the runOnce options
+ * @returns {string | null} the refusal, without runOnce's prefix, or null
+ */
+export function shellNoTabRefusal(cfg = {}) {
+    const { shell = null, noTab = false, surface = null, crashAt = null } = cfg;
+    const shellOwn = shell?.approve ?? SH_OWN_TOOLS;
+    if (!Array.isArray(shellOwn) || !shellOwn.length || shellOwn.some((t) => !SH_APPROVABLE.includes(t))) return `\`shell.approve\` names only ${SH_APPROVABLE.join(" and ")}, got ${JSON.stringify(shell?.approve)}`;
+    if (noTab && !surface) return "`noTab` needs a UI `surface`: a run with no tab is one the worker built";
+    if (noTab && cfg.start != null) return "`noTab` with a `start` page: a run with no tab is never on a page";
+    if (noTab && crashAt != null) return "`noTab` with `crashAt`: a run with no tab has no page to crash";
+    if (noTab && shell && !shellOwn.includes("python_exec")) return "`noTab` with `shell` needs `shell.approve` to name python_exec: with no tab, a Python cell is the run's only way to ml.sh, and every other cell would be denied";
+    return null;
+}
+
+/**
  * Drive one agent run end to end and return everything it produced.
  *
  * @param {object} cfg
@@ -490,8 +507,10 @@ export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"]
  *   worker built). The result's `shell` says where it ran and what was stored.
  * @param {boolean} [cfg.noTab] start the run with NO TAB (docs/spec/TABLESS_RUN.md), as "No tab" in the start form does:
  *   on the sentinel host (`NO_TAB`, -1), its events followed on the session channel (a run with no tab feeds no tab).
- *   The page still opens but the run is never on it. Needs a UI `surface`; refuses a task `start` page, which it would not
- *   be on. A `shell` task names in `shell.approve` the step tools approved (python_exec, the only way to ml.sh here).
+ *   The harness still holds one page, the handle every run reads its transcript through, but for a run with no tab it is
+ *   an about:blank tab: never navigated, no window.ml, no sidebar (`focusSidebar` is ignored), and the run is never on it,
+ *   so nothing of the run can reach it. `startUrl` is null. Needs a UI `surface`; refuses a task `start` page, which it
+ *   would not be on, and `crashAt`. A `shell` task must name python_exec in `shell.approve` (the only way to ml.sh here).
  * @param {{ name: string, type: string, text: string }[] | null} [cfg.files] attached to the first message, as from the
  *   HUD (`__mlStartUserRunForTest`'s `files`, the HUD's own attach path). Needs a UI `surface`.
  * @param {{ name: string, value: string }[] | null} [cfg.secrets] put in the secret registry before the run, as Settings,
@@ -522,10 +541,9 @@ export async function runOnce(cfg = {}) {
         crashAt = null, crashHint = null, maxSteps = null,
         log = () => {}, onEvent = null,
     } = cfg;
-    // A run with no tab: refused before anything starts (the fake model, the page server, a browser).
-    if (noTab && !surface) throw new Error("runOnce: `noTab` needs a UI `surface`: a run with no tab is one the worker built");
-    if (noTab && cfg.start != null) throw new Error("runOnce: `noTab` with a `start` page: a run with no tab is never on a page");
-    if (noTab && crashAt != null) throw new Error("runOnce: `noTab` with `crashAt`: a run with no tab has no page to crash");
+    // Refused before anything starts (the fake model, the page server, a browser), and before the crash arm's checks.
+    const refused = shellNoTabRefusal(cfg);
+    if (refused) throw new Error(`runOnce: ${refused}`);
     // Refused before anything starts, never run without: a cell measured with no crash, or as the wrong arm, would be
     // scored as if it had been.
     if (crashAt != null) {
@@ -533,10 +551,6 @@ export async function runOnce(cfg = {}) {
         if (why) throw new Error(`runOnce: ${why}`);
     }
     if (maxSteps != null && !surface) throw new Error("runOnce: `maxSteps` is a UI run's budget; a console run takes `agentOptions.maxSteps`");
-
-    // Refused before anything starts (the fake model, the page server, a browser).
-    const shellOwn = shell?.approve ?? SH_OWN_TOOLS;
-    if (!Array.isArray(shellOwn) || !shellOwn.length || shellOwn.some((t) => !SH_APPROVABLE.includes(t))) throw new Error(`runOnce: \`shell.approve\` names only ${SH_APPROVABLE.join(" and ")}, got ${JSON.stringify(shell?.approve)}`);
 
     if (artDir) await mkdir(artDir, { recursive: true });
     const { dump, settle } = makeDumper(artDir);
@@ -671,7 +685,8 @@ export async function runOnce(cfg = {}) {
             log(`  step ${stepCount}: ${step.tool ? `tool ${step.tool}` : "thought"}${step.result ? ` → ${String(step.result).slice(0, 70)}` : ""}  @ ${url}`);
         });
 
-        const startUrl = site.url + start;
+        // A run with no tab: the harness's page stays on about:blank, never navigated, with no window.ml and no sidebar.
+        const startUrl = noTab ? null : site.url + start;
         const backendLabel = backend ? `${backend.chatUrl} (model ${backend.model})` : "fake-LLM";
         // The three ROLES a run can call on, kept apart rather than folded into one label. "which model
         // answered this" is really three questions — the driver runs the loop, a delegated `look`/`locate`
@@ -683,11 +698,11 @@ export async function runOnce(cfg = {}) {
             vision: backend?.visionModel || null,
             utility: backend?.utilityModel || null,
         };
-        await page.goto(startUrl);
+        if (startUrl != null) await page.goto(startUrl);
         // Once more after a reload before giving up: with a dozen browsers starting at once (a sweep's lanes), `window.ml`
         // has missed waitForMl's 15 s about once in two hundred runs, a run that then measured nothing. A test calls
         // waitForMl directly and still fails at once.
-        try { await waitForMl(page); }
+        if (startUrl != null) try { await waitForMl(page); }
         catch (e) {
             if (!/Timeout/i.test(String(e))) throw e;
             log("  (window.ml did not appear in 15 s; reloading the page and waiting once more)");
@@ -702,6 +717,7 @@ export async function runOnce(cfg = {}) {
 
         // Watch for + resolve approval gates the whole time the run is in flight (a gate can appear at any step).
         const seen = new Set();
+        const shDecide = shellGate(shell);
         const watchGates = async () => {
             while (approvalLoopOn) {
                 let gates = [];
@@ -712,7 +728,7 @@ export async function runOnce(cfg = {}) {
                     const argstr = JSON.stringify(g.arguments ?? {}).slice(0, 200);
                     if (shell) {
                         // The ml.sh rule, and nothing a caller passed: approve the run's own exec step, deny everything else.
-                        const yes = shLeaseDecide(g, shellOwn);
+                        const yes = shDecide(g);
                         log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}${g.askId ? " (nested ask)" : ""} → ${yes ? "APPROVE" : "DENY"}  [shLeaseDecide]`);
                         approvals.push({ tool: g.tool, arguments: g.arguments, decision: yes ? "approved" : "denied", step: g.step, nested: !!g.askId });
                         try { await ext.sw.evaluate(({ key, d }) => globalThis.__mlApprovals.resolve(key, d), { key: g.key, d: yes }); }
@@ -870,7 +886,7 @@ export async function runOnce(cfg = {}) {
             }
         }
 
-        if (focusSidebar) await openSidebarAndFocus(page, artDir, log).catch((e) => log(`  (sidebar focus: ${e})`));
+        if (focusSidebar && !noTab) await openSidebarAndFocus(page, artDir, log).catch((e) => log(`  (sidebar focus: ${e})`));
         const obsErr = await page.evaluate(() => window.__obsErr || null).catch(() => null);
         if (obsErr) log(`  ⚠ run threw: ${obsErr.slice(0, 400)}`);
 

@@ -112,8 +112,9 @@ export function runConfig(cell, env, dir, extra = {}) {
     return {
         task: t.task,
         followup: t.followup || "",
-        // `startParams` (an effect) adds a cell's query parameters to the task's route: a page drawn per cell.
-        start: e.startParams ? `${t.start || "/step3"}${(t.start || "").includes("?") ? "&" : "?"}${new URLSearchParams(Object.entries(e.startParams).map(([k, v]) => [k, String(v)]))}` : (t.start || "/step3"),
+        // `startParams` (an effect) adds a cell's query parameters to the task's route: a page drawn per cell. A task with
+        // no tab has no route unless it names one, which runOnce then refuses.
+        ...(t.noTab && t.start == null ? {} : { start: e.startParams ? `${t.start || "/step3"}${(t.start || "").includes("?") ? "&" : "?"}${new URLSearchParams(Object.entries(e.startParams).map(([k, v]) => [k, String(v)]))}` : (t.start || "/step3") }),
         tools: e.tools !== undefined ? e.tools : (t.tools ?? null),
         python: e.python ?? !!t.python,
         toolTokens: e.toolTokens ?? !!t.toolTokens,

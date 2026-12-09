@@ -20,5 +20,15 @@ export function shLeaseDecide(gate, own = SH_OWN_TOOLS) {
  *  run with no tab needs (its only way to ml.sh is a Python cell outside the dialect, over the wire). Nothing else ever. */
 export const SH_OWN_TOOLS = Object.freeze(["exec"]);
 
+/**
+ * The gate rule of one ml.sh run: {@link shLeaseDecide} over the task's `shell.approve` (`exec` when it names none).
+ * @param {{ approve?: readonly string[] } | null | undefined} shell the task's `shell`
+ * @returns {(gate: any) => boolean} whether to approve a gate
+ */
+export const shellGate = (shell) => {
+    const own = shell?.approve ?? SH_OWN_TOOLS;
+    return (gate) => shLeaseDecide(gate, own);
+};
+
 /** Every tool a task may name in `shell.approve`: the two that reach ml.sh from a step. */
 export const SH_APPROVABLE = Object.freeze(["exec", "python_exec"]);
