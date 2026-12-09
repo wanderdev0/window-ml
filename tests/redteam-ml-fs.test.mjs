@@ -154,6 +154,8 @@ test("RED TEAM: no path spelling reaches another session's file or leaves `/file
         "agent/../../s2/h9/theirs.txt": "ENOENT",
         "attached/h9/theirs.txt": "ENOENT",
         "attached/h1/env.txt/": "ENOENT",
+        "/files/attached/h1/env.txt/": "ENOTDIR",
+        "/files/attached/h1/env.txt/.": "ENOTDIR",
         "attached/h1/env.txt\u0000": "ERR_INVALID_ARG_VALUE",
     };
     for (const [p, code] of Object.entries(REFUSED)) {
