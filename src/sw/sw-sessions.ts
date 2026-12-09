@@ -42,6 +42,7 @@ import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
+import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
@@ -856,19 +857,14 @@ if (sessionStore) {
         .catch(() => { /* no storage: the list is whatever this worker sees from now on */ });
 }
 
-/** The storage.session key a worker sets once it has started in this browser: it outlives an eviction, never a restart. */
-const BROWSER_SEEN_KEY = "ml_sessions_browser_seen";
-
 /**
- * The ids of every tab open now, for `SessionIndex.restore`; EMPTY when the browser restarted since the rows were
- * saved, because tab ids start over then and an open tab may hold a closed one's id. A worker that was only evicted
- * finds its own mark in storage.session and checks the ids against the open tabs instead.
+ * The ids of every tab open now, for `SessionIndex.restore`; EMPTY in a new browser session (browser-session.ts, the answer
+ * hydrate reads too), because tab ids start over then and an open tab may hold a closed one's id; a mark that cannot be
+ * read counts as one. A worker that was only evicted checks the ids against the open tabs instead.
  */
 async function tabsOfThisBrowser(): Promise<ReadonlySet<number>> {
-    const seen = (await chrome.storage.session.get(BROWSER_SEEN_KEY))[BROWSER_SEEN_KEY] === true;
-    const open = new Set((await chrome.tabs.query({})).flatMap((t) => (typeof t.id === "number" ? [t.id] : [])));
-    await chrome.storage.session.set({ [BROWSER_SEEN_KEY]: true });
-    return seen ? open : new Set();
+    if ((await browserSession()).fresh) return new Set();
+    return new Set((await chrome.tabs.query({})).flatMap((t) => (typeof t.id === "number" ? [t.id] : [])));
 }
 
 /** Read the session settings once (retention, budget, titles); never rejects, since a worker without storage keeps
