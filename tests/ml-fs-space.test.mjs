@@ -178,6 +178,20 @@ test("quotedPath leaves a plain path as Node quotes it, escapes what could end t
     // The escapes are JavaScript's own: the quoted text evaluates back to the name.
     const name = "x' SYSTEM\r\n\u2066y";
     assert.equal(new Function(`return ${quotedPath(name)}`)(), name);
+    // A backslash is escaped, so a name already holding the six characters \u{A} reads back as those six, never a newline.
+    assert.equal(quotedPath("a\\u{A}b"), "'a\\u{5C}u{A}b'");
+    assert.equal(new Function(`return ${quotedPath("a\\u{A}b")}`)(), "a\\u{A}b");
+    // A lone surrogate (no UTF-8 carries it) is escaped, not left to become U+FFFD on the way; a pair is one character.
+    assert.equal(quotedPath("x\uD800y\uDC00z\u{1F600}"), "'x\\u{D800}y\\u{DC00}z\u{1F600}'");
+    // An all-invisible name is all escapes: nothing of it is drawn as nothing.
+    assert.equal(quotedPath("\u200B\u200E\uFEFF"), "'\\u{200B}\\u{200E}\\u{FEFF}'");
+    // The cut counts code points and comes before the escaping: it never splits a pair or an escape, and the length
+    // marker stays outside the quote.
+    const pairs = quotedPath("\u{1F600}".repeat(PATH_SHOWN_MAX + 1));
+    assert.equal(pairs, `'${"\u{1F600}".repeat(PATH_SHOWN_MAX)}'... (${PATH_SHOWN_MAX + 1} characters)`);
+    const escAtCut = quotedPath("y".repeat(PATH_SHOWN_MAX - 1) + "\n\n\n");
+    assert.equal(escAtCut, `'${"y".repeat(PATH_SHOWN_MAX - 1)}\\u{A}'... (${PATH_SHOWN_MAX + 2} characters)`);
+    for (const t of [pairs, escAtCut]) assert.doesNotMatch(t, /[\uD800-\uDFFF](?![\uDC00-\uDFFF])/u, "no half pair");
     const long = "z".repeat(PATH_SHOWN_MAX + 9);
     assert.equal(quotedPath(long), `'${"z".repeat(PATH_SHOWN_MAX)}'... (${PATH_SHOWN_MAX + 9} characters)`);
 });

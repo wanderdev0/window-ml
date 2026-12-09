@@ -4,8 +4,9 @@
 import { INVISIBLE } from "../agent/security";
 
 /** What {@link quotedPath} escapes: the quote that delimits the path, the backslash that escapes in it, C0, DEL and C1
- *  controls, the two Unicode line separators, and every character that draws nothing or reorders the text around it. */
-const PATH_ESCAPED = new RegExp(`['\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]|${INVISIBLE.source}`, "gu");
+ *  controls, the two Unicode line separators, a lone surrogate (which no UTF-8 carries), and every character that draws
+ *  nothing or reorders the text around it. */
+const PATH_ESCAPED = new RegExp(`['\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]|\\p{Cs}|${INVISIBLE.source}`, "gu");
 
 /** The most characters of a path {@link quotedPath} shows; the rest is counted, not shown. */
 export const PATH_SHOWN_MAX = 200;
