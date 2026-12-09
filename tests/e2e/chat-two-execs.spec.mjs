@@ -107,7 +107,9 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     return { path: path.join("<"), cls: el.className.replace(/astep|tool|pending/g, "").trim(), live: el.classList.contains("live-call"), h: Math.round(el.getBoundingClientRect().height), open: el.classList.contains("open"), rail: !!body?.querySelector(".fold-rail"), card: !!el.querySelector(".astep-approve"), dot: el.querySelector(".dot")?.className ?? "", sz: anims.length,
                         kids: [...el.children, ...(body ? body.children : [])].slice(0, 12).map((c) => `${tag(c)}:${Math.round(c.getBoundingClientRect().height)}`).join(","),
                         // The cell's own children, each with whether a size animation that can move it ran now (`run`) or started since the last frame (`fresh`).
-                        ch: [...el.children].map((c) => ({ id: idOf(c), cls: tag(c), h: Math.round(c.getBoundingClientRect().height), run: anims.some((a) => near(c, a.effect?.target)), fresh: fresh.some((x) => near(c, x.node)) })),
+                        // `h` is the child's MARGIN box, so a card's margin leaves with the card; `self` is a size animation on the cell element itself.
+                        ch: [...el.children].map((c) => { const cs = getComputedStyle(c); return { id: idOf(c), cls: tag(c), h: Math.round(c.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0)), run: anims.some((a) => near(c, a.effect?.target)), fresh: fresh.some((x) => near(c, x.node)) }; }),
+                        self: { run: anims.some((a) => a.effect?.target === el), fresh: fresh.some((x) => x.node === el) },
                         an: (() => { const n = new Map(); for (const a of [...anims, ...running.filter((x) => !anims.includes(x))]) { const key = `${a.animationName || a.transitionProperty || a.id || "anon"}@${tag(a.effect?.target)}`; n.set(key, (n.get(key) ?? 0) + 1); } return [...n].slice(0, 8).map(([key, c]) => c > 1 ? `${key}x${c}` : key).join(","); })() };
                 });
                 const w = document.querySelector(".live-call .astep-preview.written");
