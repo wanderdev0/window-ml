@@ -640,6 +640,17 @@ test("spend chip: spend on, a local call and no electricity price is a warning t
     assert.equal(w.shadow.querySelector(".set-search")?.value, "Electricity price", "Settings opens filtered to the field");
 });
 
+test("spend chip: spend on, a local call and an electricity price set is no warning; a price of 0 or not a finite number is", async () => {
+    for (const [perKwh, warns] of [[0.27, false], [0, true], [Infinity, true], [NaN, true]]) {
+        const w = await loadSidebarWorld({ priceCalls: priceLikeWorker, sync: { priceSnapshotUrl: "http://box:3002", electricityPerKwh: perKwh } });
+        await w.dispatch(chatStart("lp", 0, "hi", { model: "qwen3:8b" }));
+        await w.dispatch(chatResult("lp", 0, "a", { model: "qwen3:8b", usage: { promptTokens: 80, completionTokens: 20, totalTokens: 100 } }));
+        w.shadow.querySelector(".row").click();
+        await w.tick(); await w.flush(); await w.tick();
+        assert.equal(!!w.shadow.querySelector(".usage-spend .spend-warn"), warns, `electricityPerKwh ${perKwh}`);
+    }
+});
+
 test("composer: typing enables Send and posts sessionSend; an empty box on a running session is the Stop button", async () => {
     const w = await loadSidebarWorld();
     const posted = [];

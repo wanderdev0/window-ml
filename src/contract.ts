@@ -38,10 +38,6 @@ import type { Embedding } from "./ml/embedding";
 import type { AccessAnswer } from "./contract/contract-config";
 import type { JsonPathNode } from "./json-path";
 
-/* ------------------------------- config ------------------------------- */
-
-/* --------------------------- chat wire shapes -------------------------- */
-
 /* ----------------------------- tools / agent --------------------------- */
 
 export interface JsonSchema {
@@ -52,26 +48,8 @@ export interface JsonSchema {
     [k: string]: unknown;
 }
 
-// The slot a descriptor fills is decided by which hook produced it (a tool's `render()`
-// method / run()-returned `renderIn` → the In slot; a run()-returned `render` / an
-// auto-derived image/elements → the Out slot) — not by a field on the descriptor.
-
-/* ----------------------------- call options ---------------------------- */
-
-/* ------------------- relay contract (page ⇄ content ⇄ background) ------------------- */
-
-/* ------------------- design A: background → page tool delegation ------------------- */
-
-/* ------------------- debug sidebar contract (core → sidebar, window bus) ------------------- */
-
 /* ------------------------------ the API ------------------------------- */
 
-/** The full `window.ml` surface — the fixed signature every caller (page
- *  scripts, userscripts, the devtools console) type-checks against, and the
- *  contract the object literal in injected.ts is verified against on build.
- *
- *  Underscore-prefixed members are internal plumbing exposed for debugging;
- *  they are NOT part of the stable public API and may change. */
 /** `ml.fs`: Node's `fs/promises` with this session's files as its disk (MlApi `fs`), under `/files`:
  *  `/files/attached/<handle>/<name>` is each file the person attached, read-only, and `/files/agent/` is yours and the
  *  working directory, where a relative path resolves. Any other absolute path is `ENOENT`. Every member returns a
@@ -154,6 +132,12 @@ export interface MlSh {
     put(file: string, path: string): Promise<{ path: string; root: string; size: number; sha256: string; replaced: boolean }>;
 }
 
+/** The full `window.ml` surface — the fixed signature every caller (page
+ *  scripts, userscripts, the devtools console) type-checks against, and the
+ *  contract the object literal in injected.ts is verified against on build.
+ *
+ *  Underscore-prefixed members are internal plumbing exposed for debugging;
+ *  they are NOT part of the stable public API and may change. */
 export interface MlApi {
     /** The agent's persistent JS scratchpad — a plain object, also injected into every `exec` body as the
      *  lexical `state` variable. Stash reusable functions/results across `exec` calls (the Jupyter/kernel
@@ -295,8 +279,9 @@ export interface MlApi {
      *  (visible-text substring), `:eq(n)` (0-based pick). Playwright-style ENGINES (whole selector):
      *  `text="t"` (smallest text carrier), `role=button[name="Save"]` / `role=heading[level=1]` (ARIA role
      *  + accessible-name substring + state), `label="Username"` (form control by its label/accessible
-     *  name). Use this instead of hand-chaining `.shadowRoot`/`.contentDocument`. Read-only. */
-    /** By default EXCLUDES the extension's own injected UI (the HUD overlay/card/highlight/lightbox); pass
+     *  name). Use this instead of hand-chaining `.shadowRoot`/`.contentDocument`. Read-only.
+     *
+     *  By default EXCLUDES the extension's own injected UI (the HUD overlay/card/highlight/lightbox); pass
      *  `includeExtensionUi: true` to keep their hosts. Their shadow roots are closed, so nothing inside is reachable. */
     queryAll(selector: string, includeExtensionUi?: boolean): Element[];
     /** The screen-reader + actionable view of ONE element, as a single object — the same expertise the
