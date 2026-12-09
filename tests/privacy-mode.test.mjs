@@ -605,10 +605,14 @@ test("storedUrlShown: a covered tab navigating to the URL clears the answer at t
     await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));
     await P.storedUrlCheck(BANK);
     assert.equal(P.storedUrlShown(BANK), BANK, "control");
-    getGate = new Promise(() => { /* the hash write's read is held */ });
-    fire("updated", 9, { url: BANK });
-    assert.equal(P.storedUrlShown(BANK), "", "cleared at the navigation");
-    getGate = null;
+    // The hash write's read is held, released whatever the assertion does: a held read left behind would hold the
+    // worker's write queue, and every later test's privacyState with it.
+    let release;
+    getGate = new Promise((r) => { release = r; });
+    try {
+        fire("updated", 9, { url: BANK });
+        assert.equal(P.storedUrlShown(BANK), "", "cleared at the navigation");
+    } finally { getGate = null; release(); }
 });
 
 test("storedUrlCheck: a fill begun before a change of the switch keeps no answer", async () => {
@@ -617,12 +621,13 @@ test("storedUrlCheck: a fill begun before a change of the switch keeps no answer
     let release;
     getGate = new Promise((r) => { release = r; });
     const fill = P.storedUrlCheck(BANK);   // waits on the salt's read
-    await turns();
-    getGate = null;
-    const old = L[KEY];
-    L[KEY] = on([9], { urls: { 9: await P.urlHash(OTHER) }, pending: [await P.urlHash(BANK)] });
-    fire("changed", { [KEY]: { oldValue: old, newValue: L[KEY] } }, "local");
-    release();
+    try {
+        await turns();
+        getGate = null;
+        const old = L[KEY];
+        L[KEY] = on([9], { urls: { 9: await P.urlHash(OTHER) }, pending: [await P.urlHash(BANK)] });
+        fire("changed", { [KEY]: { oldValue: old, newValue: L[KEY] } }, "local");
+    } finally { getGate = null; release(); }
     await fill;
     assert.equal(P.storedUrlShown(BANK), "", "the stale fill wrote nothing; not yet known");
 });
