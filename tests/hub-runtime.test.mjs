@@ -707,3 +707,18 @@ test("an event that cannot be fitted at all is recorded once in the session's ex
         assert.deepEqual(w.statuses.slice(online + 1).filter((st) => st.state !== "online"), [], "the runtime stayed connected");
     } finally { await w.close(); }
 });
+
+test("a session whose title is larger than the hub takes reaches a phone's index as a cut row, beside the rows that fit: the runtime passes the hub's limit to its index", LIVE, async () => {
+    const s = side();
+    s.list = () => [row("aaaa0001", "read the headline"), { ...row("aaaa0003", "big"), title: "T".repeat(2_000_000) }];
+    const w = await world(undefined, s);
+    try {
+        const got = [];
+        w.host.sessions((u) => got.push(u));
+        const snap = await poll("the snapshot", () => got.find((u) => u.type === "snapshot"));
+        assert.deepEqual(snap.sessions.map((x) => x.id.hash), ["aaaa0001", "aaaa0003"]);
+        const big = snap.sessions[1];
+        assert.ok(big.title.startsWith("TTTT") && big.title.endsWith("…") && big.title.length < 1_000_000, `${big.title.length}`);
+        assert.equal(snap.sessions[0].task, "read the headline", "a row that fits goes as it is");
+    } finally { await w.close(); }
+});

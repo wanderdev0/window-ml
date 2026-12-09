@@ -328,6 +328,27 @@ test("a cut URL names the same site or none, and says it was cut: an origin, a d
     assert.equal(cutUrl(`not a url ${"x".repeat(1_000)}`), "…", "nothing parseable is kept, so no prefix can look like another site");
 });
 
+test("a cut URL of a blob: or other URL whose origin is not its own scheme keeps only that scheme, never the inner site as if the row were on it", () => {
+    assert.equal(cutUrl(`blob:https://good.example/${"0".repeat(1_000)}`), "blob:…");
+    assert.equal(cutUrl(`blob:https://good.example:8443/uuid?${"x".repeat(1_000)}`), "blob:…");
+});
+
+test("a host one character past the longest real one (254) names no site", () => {
+    const host254 = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(62)}`;
+    assert.equal(new URL(`https://${host254}/`).hostname.length, 254, "the URL parser accepts it, so cutUrl is what refuses it");
+    assert.equal(cutUrl(`https://${host254}/${"p".repeat(1_000)}`), "…");
+});
+
+test("a title of astral characters (emoji) cut to any share is never left with half a character: no lone surrogate", () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    for (const title of ["\u{1F600}".repeat(1_000), "a\u{1F600}".repeat(700)]) {
+        for (let share = 200; share <= 3_000; share += 7) {
+            const out = fitSummary(irow(1, { title, task: title }), share);
+            for (const f of ["title", "task"]) assert.ok(!lone.test(out[f]), `${f} at ${share}: ${JSON.stringify(out[f].slice(-3))}`);
+        }
+    }
+});
+
 test("a row is fitted by cutting its free text, longest first, each cut ending in …, never a field removed; the row held is untouched", () => {
     const row = irow(1, { title: "t".repeat(5_000), task: "k".repeat(3_000), model: "m", page: { url: `https://a.example/${"p".repeat(4_000)}`, title: "Mail", tabId: 7 } });
     const held = structuredClone(row);
@@ -369,6 +390,21 @@ test("an upsert is fitted to the whole frame and always fits: a 2 MB title and a
     assert.equal(big.session.page.url, "data:image/png;base64,…");
     assert.ok(big.session.title.endsWith("…"));
     assert.deepEqual(fits.session, small);
+});
+
+test("a snapshot frame keeps room beside its rows: rows each exactly the size of an equal share of the whole budget are cut, and the frame is within the per-event budget", async () => {
+    // A row exactly floor(budget / N) bytes would fit a share computed with no room; N such rows plus the snapshot's
+    // own brackets and commas are over the budget. The frame's room (INDEX_FRAME_ROOM) is what keeps it within.
+    const w = await indexWorld();
+    const N = 800, budget = hubEventBudget(IDX_LIMIT), full = Math.floor(budget / N);
+    const rows = Array.from({ length: N }, (_, i) => { const r = irow(i, { title: "" }); r.title = "t".repeat(full - jsonBytes(r)); return r; });
+    assert.ok(rows.every((r) => jsonBytes(r) === full));
+    await w.ip.snapshot(rows);
+    assert.deepEqual(w.drops, []);
+    const [snap] = await w.open();
+    assert.ok(jsonBytes(snap) <= budget, `${jsonBytes(snap)} of ${budget}`);
+    assert.equal(snap.sessions.length, N);
+    assert.ok(snap.sessions.every((r) => jsonBytes(r) < full && jsonBytes(r) > full / 2 && r.title.endsWith("…")), "each row cut, and cut only as far as its share");
 });
 
 test("the limit: a snapshot whose rows' fixed fields are near their largest does not fit after every cut, and is dropped and logged once, nothing thrown", async () => {
