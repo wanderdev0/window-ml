@@ -443,6 +443,27 @@ test("urlCovered: a switch that cannot be read covers every URL (fails closed)",
     assert.equal(await P.urlCovered("https://other.example/"), true, "a hash that cannot be made is covered");
 });
 
+test("urlCovered: hashes held and no usable salt (absent, too short, not a string, its read failing) is covered, and nothing is written", async () => {
+    const held = on([], { pending: ["a".repeat(64)] });
+    for (const [label, salt] of [["absent", undefined], ["too short", "abc"], ["not a string", 12345]]) {
+        L = { [KEY]: structuredClone(held), ...(salt === undefined ? {} : { [P.PRIVACY_SALT_KEY]: salt }) };
+        P.__resetPrivacyCopy();
+        const before = JSON.stringify(L), wrote = writes.length;
+        assert.equal(await P.urlCovered("https://other.example/"), true, label);
+        assert.equal(JSON.stringify(L), before, `${label}: storage unchanged`);
+        assert.equal(writes.length, wrote, `${label}: no write`);
+    }
+    // The switch read, the salt's read failing.
+    L = { [KEY]: structuredClone(held), [P.PRIVACY_SALT_KEY]: "s".repeat(64) };
+    P.__resetPrivacyCopy();
+    await P.privacyState();
+    const before = JSON.stringify(L), wrote = writes.length;
+    getFails = true;
+    assert.equal(await P.urlCovered("https://other.example/"), true, "salt read rejects");
+    assert.equal(JSON.stringify(L), before, "storage unchanged");
+    assert.equal(writes.length, wrote, "no write");
+});
+
 // --- gate 1: delegateSend ---
 
 test("gate 1: delegateSend to a covered tab rejects with PRIVACY_REFUSAL and never sends", async () => {

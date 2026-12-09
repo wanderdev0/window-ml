@@ -114,8 +114,8 @@ export async function sessionCovered(): Promise<boolean> {
 /**
  * Whether a page's URL is covered where there is no live tab to key on (a session resumed with no tab names the page it
  * was on, from its stored row): "all tabs", or the URL's hash ({@link urlHash}, the exact string, as the restart match
- * hashes it) is one the switch holds, bound to a tab or pending. Fails closed: a switch or a hash that cannot be read is
- * covered. With no hash held, nothing is hashed, so no salt is made.
+ * hashes it) is one the switch holds, bound to a tab or pending. Fails closed: a switch, or a salt, that cannot be read
+ * is covered. It never makes or writes a salt: with hashes held and no usable stored salt, the URL is covered.
  * @param url the page's URL as stored
  * @returns true when the model must not read it
  */
@@ -125,7 +125,11 @@ export async function urlCovered(url: string): Promise<boolean> {
         if (s.all) return true;
         const held = new Set([...Object.values(s.urls), ...s.pending]);
         if (!held.size || !url) return false;
-        return held.has(await urlHash(url));
+        // Read only: the hashes held were made with the stored salt, and one minted here would match none of them. No usable
+        // salt is covered.
+        const got = salt ?? (await chrome.storage.local.get(PRIVACY_SALT_KEY))?.[PRIVACY_SALT_KEY];
+        if (typeof got !== "string" || got.length < 32) return true;
+        return held.has(await digestWith(got, url));
     } catch { return true; }
 }
 
@@ -272,7 +276,12 @@ export async function urlHash(url: string): Promise<string> {
             await chrome.storage.local.set({ [PRIVACY_SALT_KEY]: salt });
         }
     }
-    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}\n${url}`));
+    return digestWith(salt, url);
+}
+
+/** SHA-256 of a salt and a URL, as {@link urlHash} stores it, in hex. */
+async function digestWith(saltValue: string, url: string): Promise<string> {
+    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${saltValue}\n${url}`));
     return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
