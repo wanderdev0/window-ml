@@ -1,8 +1,9 @@
 # Moving a run to another runtime, through the hub
 
 **Status: PROPOSED (2026-12-09). Nothing built.** Written by the `[window-ml move-run-2]` lane from the coordinator's
-brief (D6) and its two rulings of 2026-12-09: the first slice moves a run through the person's device, and a move needs
-`approve` as well as `drive` on both runtimes. A spec only; the PR comes to the coordinator before it merges.
+brief (D6), its two rulings of 2026-12-09 (the first slice moves a run through the person's device; a move needs
+`approve` as well as `drive` on both runtimes), and its four edits to the first draft (the signed release receipt,
+privacy mode, the record of a move, an older runtime). A spec only; the PR comes to the coordinator before it merges.
 
 [`MOVE_RUN.md`](MOVE_RUN.md) moves a run between tabs of ONE browser and names this as its open item: "A move between
 runtimes (another browser through the hub), after this exists." This file is that move. It changes nothing in
@@ -78,7 +79,8 @@ Certificates do not tell a person's device from an agent client: both are `ROLE_
 
 ## Which runtime holds the run, at each moment
 
-Slice 1 is three sealed commands from the device, each declared `approve` (names provisional):
+Slice 1 is four kinds of sealed command from the device, each declared `approve` (names provisional), with
+`file.put` carrying the package's bytes:
 
 | Step | Command (to) | What it does | Who holds the live run after it |
 | --- | --- | --- | --- |
@@ -86,12 +88,50 @@ Slice 1 is three sealed commands from the device, each declared `approve` (names
 | 1 | `run.export` (A) | A checks the run may move, measures it, and if it fits places a HOLD: no turn starts on A while it is held. Answers the package's size, SHA-256 and part count | A, held |
 | 2 | `run.export` with a part index (A) | Each answer is one part of the package, each under one hub message | A, held |
 | 3 | `file.put` chunks, then `run.import` (B) | B checks the SHA-256, checks the package as untrusted input, files the run under a key of its own, INERT ("arriving"): listed, not runnable | A, held; B holds an inert copy |
-| 4 | `run.release` (A), naming the SHA-256 | A ends the hold by giving the run up: its live copy is gone (see "What A keeps") | nobody live; B inert |
-| 5 | `run.activate` (B) | B makes the arriving run a run | B |
+| 4 | `run.release` (A), naming the SHA-256 | A ends the hold by giving the run up: its live copy is gone (see "What A keeps"). Answers a RECEIPT A signs | nobody live; B inert |
+| 5 | `run.activate` (B), carrying the receipt | B verifies the receipt (below) and makes the arriving run a run | B |
 
-That is four kinds where the ruling's summary named two halves; step 5 is what keeps the run from being live twice.
-**Nothing is deleted from A until B has confirmed it holds the whole package (step 3)**, and **B never runs it until
-A has confirmed it gave it up (step 4).**
+The ruling's summary named two halves; there are four kinds because step 5 keeps the run from being live twice.
+**Nothing is deleted from A until B has confirmed it holds the whole package (step 3)**, and **B never runs it until it
+holds A's own signed word that A gave it up (step 4's receipt).** The device's word is not enough. If A's hold lapsed
+instead of being released, A is live again, and only A can say which happened.
+
+### The release receipt
+
+**What it is.** A's answer to `run.release` is a sealed command result, and a sealed result is SIGNED by its sender
+before it is sealed to its recipient (`seal.ts`: `sealBody` signs the `CommandBody` under `LABEL.command`, then seals
+the signed bytes with HPKE). The receipt is that signed result as A sent it: the `CommandBody` (from A, its time, its
+body), A's signature, and A's certificate chain. Its body names the run (A's session key), the package's SHA-256, and
+the time of the release. Reusing the command signature means no new signing label, so no hub change and no new
+vectors. Whether the device's opener hands the signed bytes back to its caller today is **(unchecked)**: `open` in
+`seal.ts` verifies them, and the build may need it to return them as well.
+
+**What B checks before `run.activate` makes the run live**, every one or nothing happens:
+
+- the chain verifies under the account's root, as any sealed command's does (`verifyChain`), and the allowlist does
+  not revoke it;
+- the leaf is a runtime (`ROLE_RUNTIME`), and its principal is the runtime the package came from, as B recorded it at
+  `run.import`;
+- the signature verifies under that leaf over the body (`LABEL.command`);
+- the body is a result (no scope) of a `run.release`, and its run and SHA-256 are those of an inert copy B holds.
+
+B does not apply the 60-second clock window here (`CLOCK_WINDOW_MS`): a receipt may be carried hours later. A receipt
+is used once: it activates the one inert copy it names, and after that copy is activated or dropped it matches
+nothing. A receipt from another runtime, for another run or another SHA-256, or for a copy B already dropped, is
+refused as "This is not the receipt for <run>." Because A's receipt names the SHA-256 of what A exported, a package
+a device made up matches no real receipt.
+
+**`run.release` is idempotent** for the same hold and SHA-256: asked again, by the same device or another one that
+holds `approve` and `drive` on A, it answers the same receipt again (signed again: the same run, SHA-256 and release time). A device that
+lost the receipt asks A again.
+
+**What A keeps.** After the release A keeps a small record of the run: its key, the SHA-256, B's principal and label,
+and the time. That record is the "Moved to <B>" row and what lets A answer the receipt again; it holds no run
+content (proposed).
+
+**What the device keeps to resume.** The receipt and the move's ids (A, B, the run's key, the SHA-256), stored on the
+device until B confirms the activation, then deleted. None of it is run content, which is still never stored. A
+device that lost them, or another device of the person's, finishes the move from A's "Moved to <B>" record.
 
 Reusing `file.put`/`file.have` for step 3 (proposed) buys their window of `FILE_PUT_WINDOW` (4), their resume and their
 "done is the runtime's `complete`, never all sent" rule (`file-frame.ts`, `docs/dev/hub-client.md`). `file.put` is
@@ -108,11 +148,12 @@ declared `drive` (`session-host.ts`), so the chunks need `drive`; `run.import`, 
 | step 3 | B refuses, or the package is cut | A, whole, held; B holds nothing (a partial upload is kept only as `file.put` keeps one) | the device tells A to drop the hold (`run.export` cancel), or it lapses |
 | between 3 and 4 | the device or the hub drops out | A, whole, held; B, an inert copy | the device resumes from step 4 when it is back; if the hold lapses first, B's inert copy is dropped when the device next speaks to B, or by the person on B |
 | step 4 | A refuses (the hold lapsed, or the person cancelled on A) | A, whole and live again; B, an inert copy | the device tells B to drop the inert copy; the move did not happen |
-| between 4 and 5 | the device or the hub drops out | A, nothing live; B, an inert copy | the device resumes from step 5; on B the person sees "arriving from <A>" and can make it a run themselves (it is B's person's action, on B's own surface) |
+| between 4 and 5 | the device or the hub drops out | A, nothing live (its "Moved to <B>" record); B, an inert copy | the device resumes from step 5 with the receipt it stored; a device without it asks A for it again (`run.release` is idempotent). On B the person sees "Arriving from <A>"; "Make it a run here" is offered only once B holds a valid receipt |
+| step 5 | B refuses the receipt | as above | the device asks A for the receipt again; B never makes the run live on the device's word |
 
 **The one rule under the table:** the run is live on at most one runtime, and the person can always reach a whole copy.
-A move that cannot finish leaves the run on A, or inert on B with the person able to finish it there; never half moved,
-never on both.
+A move that cannot finish leaves the run live on A, or released by A and inert on B with A's receipt able to finish it;
+never half moved, never on both.
 
 A hold on A, and an inert copy on B, are both visible to the person and both cancellable by them, so neither depends
 on the device coming back.
@@ -137,8 +178,56 @@ B's registry is B's own; a secret the run needs on B is registered there by the 
 kept (the `gone` line already says so); earlier `@tool:` values are not held; it has no tab. The note names no tab of
 A, by URL or by title (`MOVE_RUN.md` names each tab by bounded URL only, and A's tabs are not B's to name at all).
 
+**Privacy mode.** Slice 1 REFUSES a covered run before the hold (see "What is refused"); it does not carry one in a
+stored form (proposed, to be ruled). The stored form privacy mode has, a salted hash of a covered tab's URL keyed by
+tab id (`privacyMode.urls`, salt `privacyModeSalt`), is A's own and means nothing on B; carrying it would move no
+protection with the run. So no covered URL leaves A in a move: the covered tab's URL is never in the package (a moved
+run arrives with no tab and the package names no tab of A), and a run whose transcript holds a covered tab's reads is
+the covered run itself, which is refused. A URL an UNCOVERED run read before the person covered that tab stays in its
+transcript, as it does in an export: privacy mode stops new reads and leaves what a run already read readable
+(`PRIVACY_MODE.md`, "What it does not do"). The red-team row holds the refusal.
+
 **The model's model.** B keeps the run's model id. If B's backend has no such model, or B's `modelFilter` refuses it,
 B's resolver says so at the next turn as for any run **(unchecked: what a resume does with an unknown model today)**.
+
+## The record of a move
+
+Each runtime records the move in its run log (`recordRunLog`, `docs/dev/run-log.md`) and in the session's transcript
+(proposed), each entry with the other runtime's label and the time:
+
+| Event | Run log on A (`subsystem: "move"`) | Run log on B (`subsystem: "move"`) | The transcript shows |
+| --- | --- | --- | --- |
+| A places the hold | `kind: "held"` | | on A: "Being moved to <B>" |
+| the hold ends without a release (lapsed, cancelled, "Keep it here") | `kind: "kept"`, with why | | on A: "Kept here (<why>)" |
+| B files the inert copy | | `kind: "arrived"` | on B: "Arriving from <A>" |
+| A releases | `kind: "released"` | | on A: "Moved to <B>" |
+| B activates | | `kind: "activated"` | on B: the seam "Moved from <A> at <time>" |
+| B drops the inert copy | | `kind: "dropped"`, with why | on B: the copy and its entry go |
+
+`subsystem` and `kind` are lowercase slugs: the execution log drops a record silently otherwise (AGENTS.md, Traps).
+No entry carries a URL, a title or a session's raw hash; the run's key and the SHA-256 identify the move.
+
+**Both exports carry the note the model was told on B, as it read it** (AGENTS.md, "Showing a run": the log and the
+export always carry what the model actually saw): the Markdown and the JSON export each record the move's seam and
+the exact note text. Where the export already has a place for a resume's note (`resumes[]` in the JSON export, beside
+`python`), the move's note goes there **(unchecked: whether `resumes[]` is the right home or a `moves[]` is needed)**.
+
+## A runtime that does not know the commands
+
+An older build answers a command type it does not know with `unsupported`, "this runtime does not know that
+command" (`hub-runtime.ts`, before the scope check). A move is never started against a runtime that cannot finish it:
+
+- **The device asks first.** `runtime.info` answers `capabilities` (`RuntimeCapabilities`, `session-host.ts`), and a
+  runtime that can move runs adds `moveRun: { version: 1 }` (proposed). The device offers "Move to another browser…"
+  for a run only when the run's runtime AND at least one destination report it, and lists only destinations that do.
+  Both are asked before step 1, so an older A or B is found before a hold is placed.
+- **If the capability lies or is stale** (A or B was downgraded between the ask and the move), the first command it
+  does not know answers `unsupported`. On A that is step 1, before any hold. On B it is `run.import` at step 3, while A
+  is held and whole; the device ends A's hold and nothing was moved.
+- **What the person reads.** In the menu, a destination that cannot take runs is not listed. When no browser can: the
+  entry is absent, and the session's details say "<B> cannot receive a moved run: its window.ml is older. Update it to
+  move runs there." On a late `unsupported`: "Not moved: <B> cannot receive a moved run (its window.ml is older). It is
+  still on <A>."
 
 ## A page's session, and the raw hash
 
@@ -181,8 +270,11 @@ session key's `pg_` form after #2310.
 
 **On B** (the browser it arrives at):
 
-- From step 3: the session is listed as "Arriving from <A>", not runnable, with "Drop it" and, after step 4,
-  "Make it a run here".
+- From step 3: the session is listed as "Arriving from <A>", not runnable, with "Drop it". "Make it a run here" is
+  offered only once B holds a receipt from A that passed every check (B acts on a `run.activate` itself, so this is
+  the case where it verified a receipt and did not finish, its worker evicted mid-way, say); without one, "Drop it" is the only action, and its confirmation says "If <A> already gave
+  this run up, this copy is the only one. Finish the move from <A> instead." (A's "Moved to <B>" record offers
+  "Finish the move" to a device that holds the scopes.)
 - After step 5: an ordinary paused session with no tab, its transcript with a seam "Moved from <A> at <time>", and the
   Python line `gone`. "Bring it to a tab" is the same-runtime move.
 
@@ -199,6 +291,10 @@ Each refusal comes before A places a hold, so a refused move leaves nothing to u
 - **A run with a detached task still running** (`ASYNC_CALLS.md`): "<name> has a task still running…". The task is A's
   worker's and cannot follow.
 - **A page-started run** (above).
+- **A run privacy mode covers** ([`PRIVACY_MODE.md`](PRIVACY_MODE.md)), refused before the hold: a run on a tab
+  covered by "This tab", and every run while "All tabs" is on. The person reads their own switch, named, in the words
+  `placementRefusal` (`sw-privacy.ts`) already uses: "Privacy mode is on for this tab: no run can use it until it is
+  turned off." (or "…for all tabs…"), answered `forbidden`. See "Privacy mode" under "What moves".
 - **A run already held** (a second device, or a second move): `conflict`.
 - **A run too large for the hub**: refused before anything is taken out of A, with its size and the bound.
 - **The same runtime as destination**: "That is the browser it is on; use Move to tab." (The device should never offer
@@ -266,6 +362,17 @@ page rows in `tests/redteam.test.js`.
 17. **A device revoked during a move**: its next command is refused ("this device was revoked", `hub-runtime.ts`); the
     run is left as the failure table says for that step.
 18. **A runtime label with markup or control characters**: shown as text on the device, A and B.
+19. **`run.activate` with no receipt**: refused; the copy stays inert and B offers only "Drop it".
+20. **A receipt for another SHA-256, or for another run** of A: refused; nothing activated.
+21. **A receipt signed by a principal that is not A**: another runtime of the account, the device itself, or a
+    principal of another account; refused, whatever the body says.
+22. **A replayed receipt for a run B already dropped** (or already activated): matches no inert copy; refused, and no
+    run is filed again.
+23. **A receipt signed by A after A was revoked**: refused (the allowlist's revocation, as for any command).
+24. **A run privacy mode covers**, by "This tab" and by "All tabs": refused before the hold, with the person's sentence,
+    and nothing of it (no URL, no tab id) in any command or result of the move.
+25. **An older runtime** (one that does not know the commands) as A or as B: it answers `unsupported`; with B older,
+    A's hold is ended and A's run is whole.
 
 ## The hub side
 
@@ -300,6 +407,8 @@ door on it.
 5. Slice 2, if the measurement says the device's crossings cost too much.
 
 ## Open
+
+- Whether a covered run is refused (this spec) or carried in a stored form: to be ruled.
 
 - Moving a page-started run, after #2310.
 - Whether `file.put` carries the package or the package gets a store of its own.
