@@ -218,6 +218,24 @@ without a result after it**, and the model is never told a call ran when it may 
   is written; its unanswered calls are only left out. The images a call returns (`pushToolImages`) are snapshotted at the
   next thought.
 
+## A browser restart
+
+The rule and what the model reads: TABLESS_RUN.md, "A run live when the browser restarted".
+
+- **The mark** (`browserSession`, browser-session.ts): `ml_sessions_browser_seen` in `chrome.storage.session`, read
+  and set once per worker, one promise for every caller: `{ fresh, unread }`. A failed read is `fresh`; a failed set
+  is not retried. Privacy mode's `privacyModeSession` is a separate mark on purpose (state.md).
+- **Hydrate** (`hydratePersistedRuns`, sw-runs.ts): when `fresh`, a snapshot becomes `{ ...snap, tabId: NO_TAB,
+  restarted: true }`, written back with its original `ts`, and is neither tracked against a tab nor added to
+  `hydratedRuns`.
+- **The resume** (`resumeDetached`, sw-sessions.ts): a held run with `restarted`, no controller and no inbox continues
+  from its snapshot, which keeps `inFlight` for the cut-call repair; `restarted` is cleared once resumed. With no
+  stored history, `session-commands.ts` takes the snapshot's payload through the `restartHeld` dep, and an empty
+  `messages` starts the turn from `[{ role: "user", content: p.task }]`. The note is `resumedNoTabNote` with
+  `restarted` (no-tab.ts); its URL goes through `urlCovered` like today's form.
+- **An unlisted one** (`dropUnlistedRestart`, sw-sessions.ts): after the index is restored, a `restarted` run no saved
+  row lists is deleted (`deleteRun`) with `run-state/drop`, reason `restarted`.
+
 ## Rate-limit backoff
 
 - **Rate-limit backoff (`prepareRequest`'s `send`, `background.ts`).** A 429 with a `Retry-After`
