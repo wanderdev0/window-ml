@@ -12,7 +12,7 @@ type At = { line: number; col: number };
 type RNode =
     | { k: "obj"; props: Map<string, { n: RNode | null; opt: boolean }>; at: At }
     | { k: "arr"; el: RNode | null; at: At }
-    | { k: "leaf"; need: "scalar" | "url"; at: At };
+    | { k: "leaf"; need: "scalar" | "url"; at: At; path: string };
 
 const IDENT_KEY = /^[A-Za-z_$][\w$]*$/;
 
@@ -31,6 +31,19 @@ function absSteps(chain: Chain, scope: { param: string; over: Chain }[]): Step[]
     return steps;
 }
 
+/**
+ * A chain's absolute path from `data` as one string, the same for every chain that reads the same place (`data.items`
+ * then `item.price` and `data.items[0].price` differ: an "each" step is not an index). The level-2 check keys the
+ * value's own kinds by it.
+ *
+ * @param {Chain} chain The chain.
+ * @param {{ param: string, over: Chain }[]} scope The `.map` scopes it is inside, outermost first.
+ * @returns {string} The path's key.
+ */
+export function stepsKey(chain: Chain, scope: { param: string; over: Chain }[]): string {
+    return absSteps(chain, scope).map(s => s.t === "key" ? `.${JSON.stringify(s.key)}` : s.t === "idx" ? "[#]" : "[*]").join("");
+}
+
 const kindWord = (n: RNode): string => n.k === "obj" ? "an object" : n.k === "arr" ? "an array" : "a value";
 
 /**
@@ -40,7 +53,7 @@ const kindWord = (n: RNode): string => n.k === "obj" ? "an object" : n.k === "ar
  * @param {ChainUse[]} uses The chains the level-1 check recorded.
  * @returns {{ text: string, errors: ViewError[] }} The shape, and any conflict found.
  */
-export function requiresOf(uses: ChainUse[]): { text: string; errors: ViewError[] } {
+export function requiresOf(uses: ChainUse[], leafKinds?: Map<string, string>): { text: string; errors: ViewError[] } {
     const errors: ViewError[] = [];
     const holder: { n: RNode | null } = { n: null };
     for (const u of uses) {
@@ -49,7 +62,7 @@ export function requiresOf(uses: ChainUse[]): { text: string; errors: ViewError[
         const need: ChainNeed = u.need;
         const at = { line: u.chain.line, col: u.chain.col };
         const conflict = (have: RNode, wanted: RNode["k"]) => errors.push({
-            line: at.line, col: at.col, construct: "shape-conflict",
+            line: at.line, col: at.col, endLine: u.chain.endLine, endCol: u.chain.endCol, construct: "shape-conflict",
             text: `${u.chain.text} reads ${wanted === "obj" ? "an object" : wanted === "arr" ? "an array" : "a value"} where L${have.at.line}:${have.at.col} reads ${kindWord(have)}`,
         });
         // A slot is where a node hangs: the root, an object's key, an array's element. Walk the steps through slots,
@@ -75,21 +88,22 @@ export function requiresOf(uses: ChainUse[]): { text: string; errors: ViewError[
             }
         }
         if (!ok) continue;
-        const fresh: RNode = need === "array" ? { k: "arr", el: null, at } : { k: "leaf", need: need === "scalar" ? "scalar" : "url", at };
+        const fresh: RNode = need === "array" ? { k: "arr", el: null, at } : { k: "leaf", need: need === "scalar" ? "scalar" : "url", at, path: stepsKey(u.chain, u.scope) };
         const have = slot.get();
         if (!have) slot.set(fresh);
         else if (have.k !== fresh.k) conflict(have, fresh.k);
         else if (have.k === "leaf" && fresh.k === "leaf" && have.need !== fresh.need) have.need = "url"; // a URL is a scalar string
     }
-    return { text: holder.n ? render(holder.n) : "{}", errors };
+    return { text: holder.n ? render(holder.n, leafKinds) : "{}", errors };
 }
 
-function render(n: RNode | null): string {
+/** The shape in the `schema` notation; with `leafKinds`, each leaf the value was checked at prints the value's kinds. */
+function render(n: RNode | null, leafKinds?: Map<string, string>): string {
     if (!n) return "unknown";
-    if (n.k === "leaf") return n.need;
-    if (n.k === "arr") return `${n.el ? render(n.el) : "unknown"}[]`;
+    if (n.k === "leaf") return leafKinds?.get(n.path) ?? n.need;
+    if (n.k === "arr") return `${n.el ? render(n.el, leafKinds) : "unknown"}[]`;
     if (!n.props.size) return "{}";
-    const parts = [...n.props].map(([k, v]) => `${IDENT_KEY.test(k) ? k : JSON.stringify(k)}${v.opt ? "?" : ""}: ${render(v.n)}`);
+    const parts = [...n.props].map(([k, v]) => `${IDENT_KEY.test(k) ? k : JSON.stringify(k)}${v.opt ? "?" : ""}: ${render(v.n, leafKinds)}`);
     return `{ ${parts.join(", ")} }`;
 }
 
@@ -145,9 +159,19 @@ export function outlineOf(tree: ViewNode, counts?: Map<ViewNode, number>): strin
  */
 export function formatErrors(errors: ViewError[]): string {
     const head = `not compiled, ${errors.length} error${errors.length === 1 ? "" : "s"}`;
-    const shown = errors.slice(0, VIEW_MAX_ERRORS).map(e => `L${e.line}:${e.col} ${e.text}`);
+    const shown = errors.slice(0, VIEW_MAX_ERRORS).map(errorLine);
     const more = errors.length > VIEW_MAX_ERRORS ? [`+${errors.length - VIEW_MAX_ERRORS} more`] : [];
     return [head, ...shown, ...more].join("\n");
+}
+
+/**
+ * One error's line in an answer: its place in the template and its text; an error about the handle (line 0) has no place.
+ *
+ * @param {{ line: number; col: number; text: string }} e The error.
+ * @returns {string} `L3:12 <text>`, or the text alone.
+ */
+export function errorLine(e: { line: number; col: number; text: string }): string {
+    return e.line ? `L${e.line}:${e.col} ${e.text}` : e.text;
 }
 
 /**

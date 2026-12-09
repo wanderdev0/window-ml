@@ -10,7 +10,7 @@ import { VIEW_MAX_DEPTH } from "./view-node";
 import { readsAsTypeList } from "./view-type";
 
 /** A node of the parsed template, before the level-1 check: JS expressions, patterns and JSX, each with its position. */
-export type PNode = { type: string; line: number; col: number; [k: string]: any };
+export type PNode = { type: string; line: number; col: number; endLine: number; endCol: number; [k: string]: any };
 
 /** Parsing stopped: the text is not something the parser reads. Carries the place and the model-facing reason. */
 export class ViewParseStop extends Error {
@@ -110,7 +110,18 @@ class Parser {
         while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (this.lineStarts[mid] <= off) lo = mid; else hi = mid - 1; }
         return { line: lo + 1, col: off - this.lineStarts[lo] + 1 };
     }
-    node(type: string, off: number, rest: Record<string, any> = {}): PNode { return { type, ...this.pos(off), ...rest }; }
+    /** A node starting at `off` and ending where the parser stands now, less trailing whitespace: `endLine`/`endCol`
+     *  name the position just past its last character, in the same units as `line`/`col`. */
+    node(type: string, off: number, rest: Record<string, any> = {}): PNode {
+        const e = this.pos(this.endAt(off));
+        return { type, ...this.pos(off), endLine: e.line, endCol: e.col, ...rest };
+    }
+    /** The offset just past the last non-whitespace character read since `off` (never before `off`). */
+    endAt(off: number): number {
+        let e = Math.min(this.i, this.src.length);
+        while (e > off && /\s/.test(this.src[e - 1])) e--;
+        return e;
+    }
     stop(off: number, text: string): never { const p = this.pos(off); throw new ViewParseStop(p.line, p.col, text); }
 
     peek(k = 0): string { return this.src[this.i + k] ?? ""; }
@@ -254,7 +265,10 @@ class Parser {
         this.ws();
         const from = this.i;
         this.skipType(stops, arrow, stopAtEq);
-        return this.node("Type", from, { text: this.src.slice(from, this.i).trimEnd() });
+        const text = this.src.slice(from, this.i).trimEnd();
+        // an absent type is a syntax error, as tsc reads it ("Type expected"): there is no type to name a refusal by
+        if (!text) this.stop(from, this.eof() ? "the template ends where a type was expected" : "expected a type");
+        return this.node("Type", from, { text });
     }
 
     /** Skip a type annotation up to one of `stops` at depth 0 (or `=>` when `arrow`, or a default's `=` when
@@ -644,9 +658,11 @@ class Parser {
     }
 
     /** A JSX name: an identifier (hyphens allowed), a member name `A.B`, or a namespaced name `a:b`. */
-    jsxName(): { kind: "ident" | "member" | "ns"; text: string; line: number; col: number } {
+    jsxName(): { kind: "ident" | "member" | "ns"; text: string; line: number; col: number; endLine: number; endCol: number } {
         this.ws();
-        const p = this.pos(this.i);
+        const p0 = this.pos(this.i);
+        const at = this.i;
+        const p = () => { const e = this.pos(this.endAt(at)); return { ...p0, endLine: e.line, endCol: e.col }; };
         const part = (): string => {
             this.ws();
             const s = this.i;
@@ -656,10 +672,10 @@ class Parser {
             return this.src.slice(s, this.i);
         };
         let text = part();
-        if (this.peek() === ":") { this.i++; text += ":" + part(); return { kind: "ns", text, ...p }; }
+        if (this.peek() === ":") { this.i++; text += ":" + part(); return { kind: "ns", text, ...p() }; }
         let kind: "ident" | "member" = "ident";
         while (this.peek() === ".") { this.i++; text += "." + part(); kind = "member"; }
-        return { kind, text, ...p };
+        return { kind, text, ...p() };
     }
 
     /** One JSX attribute: `name`, `name="…"`, `name={…}`, `name=<el/>`, or a spread `{...x}`. */
@@ -763,6 +779,10 @@ export function parseTemplate(src: string): { root: PNode | null; extra: PNode |
         try { extra = p.expression(); } catch { extra = p.node("Unknown", at); }
         if (!extra) extra = p.node("Unknown", at);
         extra.line = p.pos(at).line; extra.col = p.pos(at).col;
+        // everything after the first expression is the second one's span, however far it parsed
+        p.i = src.length;
+        const e = p.pos(p.endAt(at));
+        extra.endLine = e.line; extra.endCol = e.col;
     }
     return { root, extra, statement: null };
 }

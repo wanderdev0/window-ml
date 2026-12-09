@@ -15,13 +15,15 @@ declare namespace JSX {
 }
 type Scalar = string | number | boolean | null | undefined;
 type Cells = Scalar | Scalar[];
+/** Text and Li also hold an inline Link (Shane, 2026-12-08): every component returns JSX.Element, so the type admits any element; the check is what refuses the others. */
+type Inline = Scalar | JSX.Element | (Scalar | JSX.Element)[];
 type Block = JSX.Element | JSX.Element[] | string;
 type Blocks = Block | Block[];
 declare function Stack(p: { children?: Blocks }): JSX.Element;
 declare function Row(p: { children?: Blocks }): JSX.Element;
-declare function Text(p: { children?: Cells }): JSX.Element;
+declare function Text(p: { children?: Inline }): JSX.Element;
 declare function List(p: { children?: Blocks }): JSX.Element;
-declare function Li(p: { children?: Cells }): JSX.Element;
+declare function Li(p: { children?: Inline }): JSX.Element;
 declare function Link(p: { href: string; children?: Cells }): JSX.Element;
 declare function Image(p: { src: string; alt?: string }): JSX.Element;
 `;
