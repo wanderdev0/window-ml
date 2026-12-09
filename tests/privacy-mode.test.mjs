@@ -666,6 +666,25 @@ test("storedUrlCheck: while a covered tab has no hash yet, no answer is kept, si
     assert.equal(P.storedUrlShown(BANK), BANK, "control: once tab 9 is hashed, an uncovered URL is shown");
 });
 
+test("storedUrlShown with the switch on every tab: no URL, before the fill and after", async () => {
+    await P.privacyState();
+    await setSwitch({ all: true, tabs: [], urls: {}, pending: [] });
+    assert.equal(P.storedUrlShown(BANK), "");
+    await bounded(P.storedUrlCheck(BANK), "the fill");
+    assert.equal(P.storedUrlShown(BANK), "");
+});
+
+test("storedUrlShown with the switch unreadable (a failed read: closed, every tab): no URL, before the fill and after", async () => {
+    getFails = true;
+    P.__resetPrivacyCopy();
+    try {
+        await bounded(P.privacyState(), "the failed read");
+        assert.equal(P.storedUrlShown(BANK), "");
+        await bounded(P.storedUrlCheck(BANK), "the fill");
+        assert.equal(P.storedUrlShown(BANK), "");
+    } finally { getFails = false; }
+});
+
 test("storedUrlShown's answers are bounded: past 64 URLs the oldest is forgotten and reads as none until filled again", async () => {
     await P.privacyState();
     await setSwitch(on([9], { urls: { 9: await P.urlHash(OTHER) } }));

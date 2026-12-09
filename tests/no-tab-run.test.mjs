@@ -1884,6 +1884,26 @@ test("privacy: moved off a covered tab to tab 8, the moved note names no page it
     }
 });
 
+test("privacy: detached from a covered tab, then moved to tab 8, the moved note names no page it left; on but not covering it, it names it", T, async () => {
+    for (const covered of [true, false]) {
+        const r = await run({ first: [] });
+        assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+        // Uncovered, the switch is still on (a pending hash of another page), so the answer comes from the move's own fill.
+        if (covered) await cover7(r);
+        else await r.bg.context.chrome.storage.local.set({ privacyModeSalt: SALT, privacyMode: { all: false, tabs: [], urls: {}, pending: [hashOf(UNRELATED_URL)] } });
+        assert.deepEqual(await detach(r), { data: true });
+        const from = r.bodies().length;
+        // From no tab, the page it left is its stored URL, judged by its hash (move-run.ts `storedUrlCheck`, `storedUrlShown`).
+        assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+        await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "go on", surface: "hud" });
+        assert.ok(await until(() => r.bodies().length > from && !r.live()));
+        const moved = (r.bodies().at(-1)?.messages ?? []).filter((m) => m.role === "system" && /moved this run/.test(String(m.content)));
+        assert.equal(moved.length, 1, `${covered}: ${JSON.stringify(moved)}`);
+        assert.match(moved[0].content, covered ? /^\[the person moved this run from a tab to the tab at https:\/\/other\.example\/doc;/ : /from the tab at https:\/\/site\.example\/page to the tab at https:\/\/other\.example\/doc;/);
+        if (covered) assert.deepEqual(namesSite(r, from), []);
+    }
+});
+
 test("privacy: detached from a covered tab, a relative fetch_url is refused as having no page: no request leaves for the covered page, and the text names none", T, async () => {
     const r = await run({ first: [] });
     assert.ok(await until(() => r.turns() >= 1 && !r.live()));
