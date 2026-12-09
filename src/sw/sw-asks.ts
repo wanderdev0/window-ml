@@ -37,6 +37,23 @@ export interface AskOutcome { allowed: boolean; state: Exclude<AskState, "pendin
  *  does not). Five minutes, the `ml` wire's ASK_TIMEOUT_MS. */
 export const ASK_WAIT_MS = 5 * 60_000;
 
+/** How long before its caller's kill an ask ends, so the call is refused and answered while the code that made it is
+ *  still alive to read the refusal: a cell's kill does not wait for a card. */
+export const ASK_DEADLINE_MARGIN_MS = 5_000;
+
+/**
+ * The note an ask ends with when its caller's time limit, not the person, ended the wait: on the card, in both exports,
+ * and after `ml.sh: ` in what the model reads. It names no decision, because nobody made one.
+ * @param limitMs the caller's whole time limit, as the person set it
+ * @param raised whether a card was shown before the limit came near; false when it was too near to show one
+ */
+export function deadlineNote(limitMs: number, raised: boolean): string {
+    const limit = limitMs % 60_000 === 0 ? `${limitMs / 60_000} min` : `${Math.round(limitMs / 1000)} s`;
+    return raised
+        ? `not answered before this cell's time limit (${limit}) was near; nobody declined it`
+        : `not asked: this cell's time limit (${limit}) was too near to wait for an answer; nobody declined it`;
+}
+
 /** The most asks one step may raise. Each waits for the person in turn, so a script looping over a call would otherwise
  *  stack cards without end; past it the call is refused without one. */
 export const MAX_ASKS_PER_STEP = 64;
@@ -133,7 +150,10 @@ export const canAsk = (runId: string): boolean => runs.has(runId);
 
 /** What a consumer asks: the kind of call and its facts. A call a policy store judges names its consumer, and then its
  *  facts must carry `effects` (sw-consent.ts, PendingApprovalDescriptor). */
-export type AskRequest = { kind: string; placement?: Placement; why?: import("../contract").AskWhy } & (
+export type AskRequest = { kind: string; placement?: Placement; why?: import("../contract").AskWhy;
+    /** When the code making the call will be killed (epoch ms), and that code's whole limit: the wait ends
+     *  {@link ASK_DEADLINE_MARGIN_MS} before it, so the call is refused before the kill. Absent: no kill to beat. */
+    deadline?: { at: number; limitMs: number } } & (
     | { consumer: PolicyConsumer; facts: Record<string, unknown> & { effects: EffectsData } }
     | { consumer?: undefined; facts: Record<string, unknown> }
 );
@@ -188,6 +208,12 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
         recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "ask", reason: "limit", detail: { kind: entry.kind, seq } });
         return Promise.resolve(ended("limit", `this step already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one step`));
     }
+    // The caller's kill comes before the person could answer: refused at once, with no card and nothing on the step.
+    const room = ask.deadline ? ask.deadline.at - ASK_DEADLINE_MARGIN_MS - raisedAt : Infinity;
+    if (room <= 0) {
+        recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "ask", reason: "timeout", detail: { kind: entry.kind, seq } });
+        return Promise.resolve(ended("timeout", deadlineNote(ask.deadline!.limitMs, false)));
+    }
     list.push(entry);
     if (run.unattended) return Promise.resolve(settle(entry, "unattended", "this run has nobody to ask", true));
     rawFacts.set(entry, facts);
@@ -205,7 +231,10 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
             void withKept(run, note, note && "[withheld: the registered secrets could not be read]", (n) => resolve(settle(entry, state, n)));
         };
         const onAbort = (): void => finish("cancelled", "the run was cancelled");
-        const timer = setTimeout(() => finish("timeout", "nobody answered in time"), run.waitMs ?? ASK_WAIT_MS);
+        const wait = run.waitMs ?? ASK_WAIT_MS;
+        const timer = room < wait
+            ? setTimeout(() => finish("timeout", deadlineNote(ask.deadline!.limitMs, true)), room)
+            : setTimeout(() => finish("timeout", "nobody answered in time"), wait);
         run.signal.addEventListener("abort", onAbort);
         enders.set(key, finish);
         // `arguments` is what a reader of the pending gates gets (`run.approvals`, which the model may read, and the

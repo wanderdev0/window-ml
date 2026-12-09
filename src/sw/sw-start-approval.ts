@@ -23,6 +23,7 @@ import { relayDebugEvent } from "./sw-debug";
 import { editSiteAccess, siteLevels } from "./sw-site-access";
 import { runInboxes } from "./sw-runs";
 import { toPageUi } from "./sw-side-panel";
+import { topFrame } from "./top-frame";
 
 /** The session-storage key of the approvals. */
 export const APPROVALS_KEY = "ml_start_approved";
@@ -164,7 +165,7 @@ const ending = new Map<number, Promise<void>>();   // state: plumbing (a few mil
 
 /** The tab's top-frame document now, as the browser reports it. */
 async function currentDoc(tabId: number): Promise<string | undefined> {
-    const f = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string } | null;
+    const f = await topFrame(tabId) as { documentId?: string } | null;
     return typeof f?.documentId === "string" ? f.documentId : undefined;
 }
 

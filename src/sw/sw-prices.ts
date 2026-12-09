@@ -9,7 +9,9 @@
 import { recordHousekeeping } from "./sw-housekeeping";
 import { defineJob } from "../job-registry";
 import type { PriceRef, TokenUsage } from "../contract/contract-chat";
-import { priceBook, callCost, type PriceOf, type CallCost, type CallToPrice, isOffPeak } from "../spend/price-book";
+import { priceBook, callCost, type PriceOf, type CallCost, type CallToPrice } from "../spend/price-book";
+import { electricityPriceSet, isOffPeak, MAX_SPOT_BODY_BYTES, SPOT_SOURCE } from "../spend/electricity-price";
+import { readCapped } from "./body-read";
 import { bytesToB64 } from "../contract/bytes-b64";
 
 /** How old the snapshot may get before a call asks the service again (it refreshes hourly). */
@@ -72,11 +74,18 @@ async function refresh(base: string): Promise<{ sources: number; fetched: number
     const latest = await res.json() as { fetched_at?: string; sources?: Record<string, { sha256?: string; content_type?: string }> };
     const sources: Record<string, string> = {};
     const now = Date.now();
+    const before = (current ?? await store(META, "readonly").then((st) => st ? done(st.get("current")) as Promise<typeof current> : null).catch(() => null))?.ref.sources ?? {};
     let fetched = 0;
     for (const [name, s] of Object.entries(latest.sources ?? {})) {
         const sha = String(s?.sha256 || "").toLowerCase();
         if (!/^[0-9a-f]{64}$/.test(sha)) continue;
         const have = await store(BODIES, "readonly").then((st) => st ? done(st.get(sha)) as Promise<BodyRow | undefined> : undefined);
+        if (have && name === SPOT_SOURCE && have.bytes.byteLength > MAX_SPOT_BODY_BYTES) {
+            // Stored before the cap existed: evicted, so no reader ever parses it.
+            await store(BODIES, "readwrite").then((st) => st && done(st.delete(sha)));
+            recordHousekeeping({ subsystem: "prices", kind: "evict", reason: "too-large", key: name, bytes: have.bytes.byteLength, detail: { why: `a spot price body over the ${MAX_SPOT_BODY_BYTES}-byte cap, stored before the cap existed` } });
+            continue;
+        }
         if (have) {
             await store(BODIES, "readwrite").then((st) => st && done(st.put({ ...have, lastSeen: now })));
             sources[name] = sha;
@@ -84,7 +93,20 @@ async function refresh(base: string): Promise<{ sources: number; fetched: number
         }
         const raw = await fetch(`${base}/raw/${sha}`, { credentials: "omit" });
         if (!raw.ok) continue;
-        const bytes = await raw.arrayBuffer();
+        const capped = name === SPOT_SOURCE ? await readCapped(raw, MAX_SPOT_BODY_BYTES) : null;
+        if (capped?.truncated) {
+            recordHousekeeping({ level: "warn", subsystem: "prices", kind: "too-large", key: name, detail: { why: `the spot price body was over the ${MAX_SPOT_BODY_BYTES}-byte cap, so it was not stored; the one stored before it is kept` } });
+            // The snapshot keeps naming the body the last one named while it is still held (and under the cap): its hours
+            // keep their prices. An hour it does not hold stays unpriced, never given a last known value.
+            const prev = before[name];
+            const held = prev ? await store(BODIES, "readonly").then((st) => st ? done(st.get(prev)) as Promise<BodyRow | undefined> : undefined) : undefined;
+            if (held && held.bytes.byteLength <= MAX_SPOT_BODY_BYTES) {
+                await store(BODIES, "readwrite").then((st) => st && done(st.put({ ...held, lastSeen: now })));
+                sources[name] = prev;
+            }
+            continue;
+        }
+        const bytes = capped ? capped.bytes.slice().buffer : await raw.arrayBuffer();
         if (await sha256(bytes) !== sha) {
             recordHousekeeping({ level: "warn", subsystem: "prices", kind: "hash-mismatch", key: name, detail: { why: "the body did not match the hash the price service gave for it, so it was not stored" } });
             continue;
@@ -133,7 +155,7 @@ defineJob({
     id: "prices.refresh",
     title: "Price snapshot refresh",
     trigger: "on a model call while spend tracking is on and the price snapshot is over an hour old",
-    log: { subsystem: "prices", start: "refresh", done: ["refresh-done"], failed: ["refresh-failed"], also: ["hash-mismatch", "evict"] },
+    log: { subsystem: "prices", start: "refresh", done: ["refresh-done"], failed: ["refresh-failed"], also: ["hash-mismatch", "too-large", "evict"] },
     live: () => ({ running: refreshing != null }),
 });
 
@@ -188,8 +210,8 @@ export async function spendForCall(config: { priceSnapshotUrl?: unknown } & Elec
 /** The electricity price a call runs under, or null when none is set: the rate in effect at `now`, and for a two-rate
  *  tariff the whole tariff. */
 export function electricityForCall(config: ElectricityConfig, now: Date = new Date()): NonNullable<TokenUsage["electricity"]> | null {
+    if (!electricityPriceSet(config)) return null;
     const perKwh = Number(config.electricityPerKwh);
-    if (!(Number.isFinite(perKwh) && perKwh > 0)) return null;
     const currency = String(config.electricityCurrency || "").trim().toUpperCase();
     const offPeak = Number(config.electricityOffPeakPerKwh);
     if (Number.isFinite(offPeak) && offPeak > 0) {

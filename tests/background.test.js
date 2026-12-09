@@ -4285,6 +4285,195 @@ test("protobuf stream: a stream CUT mid-frame is an error, not a short answer", 
     assert.equal(client.messages.find(m => m.type === "done"), undefined);
 });
 
+// --- a stream that closes before its end marker (sw-llm.ts `streamEnd`) ---
+
+const EARLY = /^The server closed the answer before saying it was finished, after \d+ bytes of it had arrived\.$/;
+const sseText = (t) => `data: {"choices":[{"delta":{"content":${JSON.stringify(t)}}}]}\n`;
+const SSE_FINISH = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n';
+const SSE_DONE = "data: [DONE]\n";
+const HOST = "http://host/api/chat/completions";
+/** The memory's key for a (chat URL, model) pair, as sw-llm.ts `streamEnd` writes it. */
+const pairKey = (url, model) => JSON.stringify([url, model]);
+/** One LLM_STREAM call through `bg` (with `model`, that model; else the config's `default-model`): its done message's
+ *  content, or its error's text. */
+async function streamOnce(bg, model) {
+    const client = bg.connect("LLM_STREAM");
+    client.send({ payload: { messages: [{ role: "user", content: "q" }], ...(model ? { model } : {}) } });
+    await settle();
+    const done = client.messages.find((m) => m.type === "done");
+    const err = client.messages.find((m) => m.type === "error");
+    return done ? { content: done.content } : { error: err?.error };
+}
+/** A worker whose backend answers each streamed call with the next of `bodies`. */
+const endWorld = (bodies, { config = {}, local = {} } = {}) => {
+    let i = 0;
+    return loadBackground({ config: { ...baseConfig(), ...config }, local, onFetch: () => bodies[i++]() });
+};
+
+test("SSE, a server not yet seen to send an end marker (old state has none stored): a clean close mid-answer is accepted as the answer, as before", async () => {
+    const bg = endWorld([() => streamResponse([sseText("Hel"), sseText("lo")])]);
+    assert.deepEqual(await streamOnce(bg), { content: "Hello" });
+    assert.equal(bg.localStore.ml_stream_end_seen, undefined, "a close with no marker teaches nothing");
+});
+
+test("SSE, a server seen to end with its marker: a later clean close mid-answer is StreamEndedEarly, never the partial text", async () => {
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel"), sseText("lo")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    const r = await streamOnce(bg);
+    assert.match(r.error || "", EARLY);
+    assert.match(r.error, /after \d+ bytes/);
+    assert.doesNotMatch(r.error, /http:\/\/host|network error/, "no URL, and not called a network error");
+});
+
+test("SSE: a finish_reason without [DONE] is a whole answer, and marks the server as one that ends", async () => {
+    // A proxy that drops the sentinel keeps the finish_reason: keying on [DONE] alone would fail every answer from it.
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    assert.match((await streamOnce(bg)).error || "", EARLY);
+});
+
+test("SSE: [DONE] with no finish_reason is a whole answer, and marks the server too", async () => {
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    assert.match((await streamOnce(bg)).error || "", EARLY);
+});
+
+test("SSE: the memory is per server, stored, and read by the next worker (an eviction does not forget it)", async () => {
+    const bg = endWorld([() => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]), () => streamResponse([sseText("Hel")])]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    await settle();
+    assert.deepEqual(bg.localStore.ml_stream_end_seen, [pairKey(HOST, "default-model")], "kept by server AND model");
+    // Another server is not held to it.
+    const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://other/v1/chat/completions" }, local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
+    assert.deepEqual(await streamOnce(other), { content: "Hel" });
+    // A new worker over the same storage holds the same server to it at once.
+    const next = endWorld([() => streamResponse([sseText("Hel")])], { local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
+    assert.match((await streamOnce(next)).error || "", EARLY);
+});
+
+test("SSE: a marker from one model never holds another model behind the same URL to it", async () => {
+    // One OpenWebUI URL fronts many models and upstreams: a local Ollama that ends with a marker says nothing about a
+    // cloud model behind the same proxy that may never send one.
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg, "model-a"), { content: "one" });
+    assert.deepEqual(await streamOnce(bg, "model-b"), { content: "Hel" }, "model B is unseen: its close is its answer");
+    assert.match((await streamOnce(bg, "model-a")).error || "", EARLY, "model A is held to it");
+});
+
+test("SSE: two pairs whose joined text is the same are two pairs: one's marker never holds the other to it", async () => {
+    // `|` is legal in a URL and in a model name: (`…/x`, `y|z`) and (`…/x|y`, `z`) join to the same `…/x|y|z`.
+    const seen = endWorld([() => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]), () => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://a/x" } });
+    assert.deepEqual(await streamOnce(seen, "y|z"), { content: "one" });
+    await settle();
+    const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://a/x|y" }, local: { ml_stream_end_seen: seen.localStore.ml_stream_end_seen } });
+    assert.deepEqual(await streamOnce(other, "z"), { content: "Hel" }, "the other pair's marker does not arm this one");
+    assert.match((await streamOnce(seen, "y|z")).error || "", EARLY, "the pair that sent it is held");
+});
+
+test("SSE: the memory keeps at most STREAM_END_SEEN_MAX pairs, dropping the first seen, which reads as unseen again", async () => {
+    const { STREAM_END_SEEN_MAX } = await import("../src/sw/sw-llm.ts");
+    const full = [pairKey(HOST, "default-model"), ...Array.from({ length: STREAM_END_SEEN_MAX - 1 }, (_, i) => pairKey(`http://s${i}/v1/chat/completions`, "m"))];
+    const bg = endWorld([
+        () => streamResponse([sseText("Hel")]),
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+    ], { local: { ml_stream_end_seen: full } });
+    assert.match((await streamOnce(bg)).error || "", EARLY, "at the bound, the first pair is still held");
+    assert.deepEqual(await streamOnce(bg, "newer"), { content: "one" }, "the bound plus one");
+    await settle();
+    const kept = bg.localStore.ml_stream_end_seen;
+    assert.equal(kept.length, STREAM_END_SEEN_MAX);
+    assert.ok(!kept.includes(pairKey(HOST, "default-model")), "the first seen was dropped");
+    assert.equal(kept.at(-1), pairKey(HOST, "newer"));
+    assert.deepEqual(await streamOnce(bg), { content: "Hel" }, "the dropped pair is unseen again: safe, never a false failure");
+});
+
+test("SSE: a body with no bytes at all keeps its own handling, even from a server seen to end", async () => {
+    const bg = endWorld([() => streamResponse([])], { local: { ml_stream_end_seen: [pairKey(HOST, "default-model")] } });
+    const r = await streamOnce(bg);
+    assert.doesNotMatch(r.error || "", EARLY);
+});
+
+test("NDJSON (Ollama's own route) defines its end: a clean close before `done: true` fails even from a server never seen", async () => {
+    const line = (o) => JSON.stringify(o) + "\n";
+    const ollama = { apiFormat: "ollama", chatUrl: "http://host/api/chat" };
+    const whole = endWorld([() => streamResponse([line({ message: { content: "Hel" } }), line({ message: { content: "lo" }, done: true, done_reason: "stop" })])], { config: ollama });
+    assert.deepEqual(await streamOnce(whole), { content: "Hello" });
+    const cut = endWorld([() => streamResponse([line({ message: { content: "Hel" } })])], { config: ollama });
+    assert.match((await streamOnce(cut)).error || "", EARLY);
+    assert.equal(cut.localStore.ml_stream_end_seen, undefined, "only SSE is remembered");
+});
+
+test("protobuf defines its end: whole frames with no `End` fail even from a server never seen", async () => {
+    const bg = endWorld([() => binaryStreamResponse([[...pbStart("chatcmpl-1", "m"), ...pbDelta("Hel"), ...pbDelta("lo")]])], { config: { protoStream: "auto" } });
+    const r = await streamOnce(bg);
+    assert.match(r.error || "", EARLY);
+});
+
+test("a run's streamed turn closed before its marker fails like a cut, and Retry asks the call again and finishes", async () => {
+    // StreamEndedEarly is a StreamCut: the run's error, what is stored and what Retry resumes from are the cut's (#2297).
+    const bodies = [];
+    const bg = loadBackground({
+        config: baseConfig(),
+        local: { ml_stream_end_seen: [pairKey(HOST, "m")] },
+        onFetch: (c) => {
+            bodies.push(c.body);
+            return bodies.length === 1 ? streamResponse([sseText("PARTIAL")]) : streamResponse([sseText("RESUMED"), SSE_FINISH, SSE_DONE]);
+        },
+    });
+    const first = await bg.send({ type: "START_RUN", payload: {
+        runId: "re1", task: "say it", systemPrompt: "SYS", env: false, tools: [], model: "m", think: null, stream: true,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+    assert.match(first.error || "", /closed the answer before saying it was finished/);
+    const retry = await bg.send({ type: "RESUME_RUN", payload: { runId: "re1", task: "" } }, { tab: { id: 9 } });
+    assert.ok(!retry.error, retry.error);
+    assert.equal(bodies.length, 2, "one more call");
+    assert.equal(bodies[1].messages.at(-1).role, "user", "the same request again, ending on the person's message");
+    assert.doesNotMatch(JSON.stringify(bodies[1].messages), /PARTIAL/, "no partial answer was added to it");
+});
+
+/** A START_RUN (stream:true, model "m") through a worker on `config` whose backend answers with `body()`: the run's
+ *  reply. */
+const runEndOnce = (config, body) => {
+    const bg = loadBackground({ config: { ...baseConfig(), ...config }, onFetch: () => body() });
+    return bg.send({ type: "START_RUN", payload: {
+        runId: "re2", task: "say it", systemPrompt: "SYS", env: false, tools: [], model: "m", think: null, stream: true,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+};
+
+test("a run's turn over protobuf: whole frames with no `End` fail the turn even from a server never seen, and an `End` finishes it", async () => {
+    const frames = [...pbStart("chatcmpl-1", "m"), ...pbDelta("Hel"), ...pbDelta("lo")];
+    const whole = await runEndOnce({ protoStream: "auto" }, () => binaryStreamResponse([[...frames, ...pbEnd("stop", 5, 2)]]));
+    assert.ok(!whole.error, whole.error);
+    const cut = await runEndOnce({ protoStream: "auto" }, () => binaryStreamResponse([frames]));
+    assert.match(cut.error || "", /closed the answer before saying it was finished/);
+});
+
+test("a run's turn on Ollama's own route: a clean close before `done: true` fails the turn even from a server never seen", async () => {
+    // Read as SSE, an unseen server's close would be accepted: the run path must judge NDJSON by its own wire.
+    const line = (o) => JSON.stringify(o) + "\n";
+    const ollama = { apiFormat: "ollama", chatUrl: "http://host/api/chat" };
+    const whole = await runEndOnce(ollama, () => streamResponse([line({ message: { role: "assistant", content: "Hel" } }), line({ message: { role: "assistant", content: "lo" }, done: true, done_reason: "stop" })]));
+    assert.ok(!whole.error, whole.error);
+    const cut = await runEndOnce(ollama, () => streamResponse([line({ message: { role: "assistant", content: "Hel" } })]));
+    assert.match(cut.error || "", /closed the answer before saying it was finished/);
+});
+
 test("protobuf stream: a backend that answers SSE anyway is parsed as SSE", async () => {
     // THE MISS IS THE FALLBACK. We ask hopefully; an older build, a proxy that drops the header, or a stock
     // server all answer with what they always did, and asking cost one header rather than a probe request.

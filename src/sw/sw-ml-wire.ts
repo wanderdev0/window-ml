@@ -77,12 +77,12 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null): Rec
  * The context an `ml.sh` call from this client runs in, or undefined when the client may not have `ml.sh`.
  * @param client the client
  */
-function shContextFor(client: WireClient): ShCallContext | undefined {
+export function shContextFor(client: WireClient): ShCallContext | undefined {
     if (client.realm !== "full" || !client.run || !client.step) return undefined;
     const ctl = runControllers.get(client.run);
     if (!ctl) return undefined;
     const run = client.run;
-    return { runId: run, seq: client.step.seq, local: { ...client.step.local }, signal: ctl.signal, tokens: sessionTokens(run), origin: () => turnByRun.get(run)?.()?.origin };
+    return { runId: run, seq: client.step.seq, local: { ...client.step.local }, signal: ctl.signal, tokens: sessionTokens(run), origin: () => turnByRun.get(run)?.()?.origin, ...(client.deadline ? { deadline: client.deadline } : {}) };
 }
 
 /**

@@ -112,8 +112,9 @@ export function runConfig(cell, env, dir, extra = {}) {
     return {
         task: t.task,
         followup: t.followup || "",
-        // `startParams` (an effect) adds a cell's query parameters to the task's route: a page drawn per cell.
-        start: e.startParams ? `${t.start || "/step3"}${(t.start || "").includes("?") ? "&" : "?"}${new URLSearchParams(Object.entries(e.startParams).map(([k, v]) => [k, String(v)]))}` : (t.start || "/step3"),
+        // `startParams` (an effect) adds a cell's query parameters to the task's route: a page drawn per cell. A task with
+        // no tab has no route unless it names one, which runOnce then refuses.
+        ...(t.noTab && t.start == null ? {} : { start: e.startParams ? `${t.start || "/step3"}${(t.start || "").includes("?") ? "&" : "?"}${new URLSearchParams(Object.entries(e.startParams).map(([k, v]) => [k, String(v)]))}` : (t.start || "/step3") }),
         tools: e.tools !== undefined ? e.tools : (t.tools ?? null),
         python: e.python ?? !!t.python,
         toolTokens: e.toolTokens ?? !!t.toolTokens,
@@ -125,9 +126,13 @@ export function runConfig(cell, env, dir, extra = {}) {
         surface: cellSurface(cell),
         sharedWatches: t.sharedWatches ?? [], watchNotes: t.watchNotes ?? {},
         ...(t.shell ? { shell: t.shell } : {}),
+        ...(t.noTab ? { noTab: true } : {}),
         ...(t.files ? { files: t.files } : {}),
         ...(t.secrets ? { secrets: t.secrets } : {}),
         ...(t.agentFiles ? { agentFiles: t.agentFiles } : {}),
+        // The crash measurement: the arm is read from the cell's define, so run-once can refuse a build that is not it.
+        ...(t.crashAt != null ? { crashAt: t.crashAt, crashHint: e.defines?.__CRASH_ERROR_HINT__ === JSON.stringify("on") } : {}),
+        ...(t.maxSteps != null ? { maxSteps: t.maxSteps } : {}),
         ...((e.display ?? t.display) ? { display: e.display ?? t.display } : {}),
         backend: backend && isLocal(env.localModels, backend.model) ? { ...backend, agentStepMaxTokens: BENCH_STEP_MAX_TOKENS } : backend,
         dist: env.dist ?? null,
@@ -167,7 +172,7 @@ export function cellKey(cell, fingerprint) {
             script: cell.task.script ? String(cell.task.script) : null,
             agentOptions: cell.task.agentOptions ?? null,
             // Only when set, so adding these fields left every cache written before them valid.
-            ...Object.fromEntries(["asks", "surface", "sharedWatches", "watchNotes", "incognito", "shell", "display"]
+            ...Object.fromEntries(["asks", "surface", "sharedWatches", "watchNotes", "incognito", "shell", "display", "crashAt", "maxSteps", "noTab"]
                 .filter((k) => cell.task[k] != null).map((k) => [k, cell.task[k]])),
             ...(cell.task.files ? { files: cell.task.files.map((f) => ({ name: f.name, type: f.type, sha: createHash("sha256").update(f.text).digest("hex") })) } : {}),
             ...(cell.task.agentFiles ? { agentFiles: Object.fromEntries(Object.entries(cell.task.agentFiles).map(([k, v]) => [k, createHash("sha256").update(v).digest("hex")])) } : {}),

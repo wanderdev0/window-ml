@@ -14,6 +14,8 @@ import { pageHashFor } from "./page-session-map";
 import { originOf } from "../site-access";
 import { pageBuilder } from "./page-route";
 import { withUserWatches } from "./sw-shared-watches";
+import { isNoTab } from "./no-tab";
+import { tabNow } from "./top-frame";
 
 /** A declared member, whether or not it holds anything for this run, so the pane can show an empty one as empty. */
 export type RunStateMember = StateMember;
@@ -44,7 +46,7 @@ export interface RunStateDump {
 /** Ask the run's tab what its page holds for run `run`. Never wakes a discarded tab: reading state must not reload a
  *  page, which is what a delegated tool send does (`delegateSend`). */
 async function askPage(tabId: number, run: string, pageHosts: boolean): Promise<{ raw: unknown } | { error: string }> {
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const tab = await tabNow(tabId);
     if (!tab) return { error: "the run's tab is closed" };
     if (tab.discarded) return { error: "the run's tab is asleep (discarded by the browser); it is not woken to be read" };
     // A run the page hosts is the page's session, which the index may file under its origin's key: the page knows it by
@@ -107,7 +109,8 @@ async function snapshot(run: string): Promise<{ members: StateMember[]; entries:
     const binding = sessionServer.index.binding(run);
     const pageHosts = binding?.hostedBy === "page";
     const tabId = key.tabId ?? (pageHosts ? binding?.tabId : undefined);
-    if (tabId == null) return { members, entries };
+    // A run with no tab has no page to ask: its page section is absent, not "the run's tab is closed".
+    if (tabId == null || isNoTab(tabId)) return { members, entries };
     const page = await askPage(tabId, run, pageHosts);
     if ("error" in page) return { members, entries, pageError: page.error };
     const merged = withPageState({ members, entries }, page.raw, pageHosts);

@@ -53,6 +53,32 @@ test("a deflated wheel installs and imports in a candidate worker after the lock
             "_seen = sorted(n for n in _names if 'ecompress' in n or 'nflate' in n)",
             "if _seen:",
             "    raise RuntimeError('reached: ' + ','.join(_seen))",
+            // By identity, not by key: every function on globalThis's prototype chain (own names, enumerable or not, at
+            // every level) is read and its own `.name` compared, so the constructor held under another key is found too.
+            "from pyodide.ffi import jsnull",
+            "_keys, _o = set(), js.globalThis",
+            "while _o is not None and _o is not jsnull:",   // the chain's end is JS null, which Pyodide gives as jsnull
+            "    _keys |= set(js.Object.getOwnPropertyNames(_o))",
+            "    _o = js.Object.getPrototypeOf(_o)",
+            "_fns, _held = 0, []",
+            "for _k in sorted(_keys):",
+            "    try:",
+            "        _v = getattr(js.globalThis, _k)",
+            "    except Exception:",
+            "        continue",
+            "    if not callable(_v):",
+            "        continue",
+            "    _fns += 1",
+            "    try:",
+            "        _n = _v.name",
+            "    except Exception:",
+            "        continue",
+            "    if _n == 'DecompressionStream':",
+            "        _held.append(_k)",
+            "if _held:",
+            "    raise RuntimeError('held under: ' + ','.join(_held))",
+            "if _fns < 10 or 'Object' not in _keys:",
+            "    raise RuntimeError('the walk saw too little to mean anything: %d functions' % _fns)",
         ].join("\n") + "\n" + "# padding, so the entry deflates\n".repeat(64));
         const stored = await ext.sw.evaluate(async (w) => {
             const db = await new Promise((res, rej) => { const q = indexedDB.open("ml-pkg-mirror", 1); q.onupgradeneeded = () => q.result.createObjectStore("wheels", { keyPath: "sha256" }); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });

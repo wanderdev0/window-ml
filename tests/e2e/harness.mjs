@@ -531,6 +531,34 @@ export async function tapPageChannel(page, onEvent) {
 }
 
 /**
+ * Follow a run's events over the SESSION channel (`ml-sessions`, the one the chat page reads), from a watcher window of
+ * its own. A run with no tab has no tab feed at all (sw-debug.ts relays nothing for `NO_TAB`), so this is where its
+ * events are. Nothing is followed until `follow(hash)`; the subscription's backfill then sends what came before it.
+ * @param {any} ext the launched extension
+ * @param {(ev: any) => void} onEvent called with each event of the followed run, in order
+ * @returns {Promise<{ follow: (hash: string) => Promise<void>, close: () => Promise<void> }>}
+ */
+export async function watchSessionEvents(ext, onEvent) {
+    const popup = `chrome-extension://${ext.extensionId}/popup.html`;
+    const opened = ext.context.waitForEvent("page", { predicate: (/** @type {any} */ p) => p.url().startsWith(popup) });
+    await ext.sw.evaluate((/** @type {string} */ u) => chrome.windows.create({ url: u, focused: false }), popup);
+    const watcher = await opened;
+    await watcher.waitForLoadState();
+    await watcher.exposeFunction("__onSessionEvent", (/** @type {any} */ ev) => onEvent(ev));
+    await watcher.evaluate(() => {
+        const w = /** @type {any} */ (window);
+        w.__mlSessions = chrome.runtime.connect({ name: "ml-sessions" });
+        w.__mlSessions.onMessage.addListener((/** @type {any} */ m) => {
+            if (m?.type === "stream" && m.message?.type === "event") w.__onSessionEvent(m.message.event);
+        });
+    });
+    return {
+        follow: (hash) => watcher.evaluate((/** @type {string} */ h) => { /** @type {any} */ (window).__mlSessions.postMessage({ type: "events", sub: 1, hash: h }); }, hash),
+        close: () => watcher.close(),
+    };
+}
+
+/**
  * WATCH A TAB'S RUN EVENTS from outside the page, the way the DevTools panel does: an extension page holds the
  * `ml-devtools` port for `page`'s tab and hands every event to `onEvent`, in Node, in the order it was fanned.
  *
