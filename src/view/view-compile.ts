@@ -86,6 +86,8 @@ class Checker {
             && p[0].props[0].shorthand && !p[0].props[0].computed && !p[0].props[0].dflt
             && p[0].props[0].key.type === "Ident" && p[0].props[0].key.name === "data" && !p[0].props[0].key.escaped;
         if (!ok) this.err(p[0] ?? root, `the one parameter is \`{ data }\`; ${SHAPE}`, "parameter");
+        // a default would run wherever data is missing: code the view's author wrote, outside every check
+        else if (p[0].dflt) this.err(p[0].dflt, `a default on the parameter is not in the view language; ${SHAPE}`, "parameter");
         if (root.block) { this.err(root.body, `a block body is not in the view language; a view is one expression with no state; ${SHAPE}`, "block-body"); return; }
         const body = this.erase(root.body);
         if (body.type !== "JSXElement" && body.type !== "JSXFragment") {
@@ -164,7 +166,7 @@ class Checker {
             if (/^on/i.test(an) && an.length > 2) { this.err(a.name, `${an} is not in the view language; a view has no behaviour`, "event-handler"); this.collectValue(a.value, scope); continue; }
             if (Object.hasOwn(VIEW_REFUSED_ATTRS, an)) { this.err(a.name, `${an} is not in the view language; ${VIEW_REFUSED_ATTRS[an]}`, `attribute:${an}`); this.collectValue(a.value, scope); continue; }
             if (!spec) { this.collectValue(a.value, scope); continue; }
-            const kind = spec.attrs[an];
+            const kind = Object.hasOwn(spec.attrs, an) ? spec.attrs[an] : undefined;
             if (!kind) {
                 const takes = Object.keys(spec.attrs);
                 this.err(a.name, `<${tag}> takes no attribute ${an}${takes.length ? ` (it takes ${takes.join(", ")})` : ""}`, `attribute:${an}`);
@@ -424,7 +426,9 @@ class Checker {
             }
             // parentheses anywhere between two links end an optional chain (`(data?.a)!.b`); a `!` alone does not
             // (`data?.a!.b` is `data?.a.b`, as tsc emits it)
-            for (let w = n.object; w.type === "Paren" || w.type === "TSAs" || w.type === "TSNonNull"; w = w.expr) if (w.type === "Paren") closed = true;
+            // (`as` and `satisfies` bind looser than a member, so one stands before a link only inside parentheses,
+            // which already close the chain: the walk need not pass through them)
+            for (let w = n.object; w.type === "Paren" || w.type === "TSNonNull"; w = w.expr) if (w.type === "Paren") closed = true;
             n = this.erase(n.object);
         }
         const root = n;
@@ -453,6 +457,8 @@ class Checker {
         const before = this.errors.length;
         this.refuseOnce(e, scope, need);
         // A refused construct always says so: a slot that compiles with no error and draws nothing is the worst outcome.
+        // No input reaches this today: every expression type the parser builds has a case in refuseOnce that reports,
+        // and no caller hands refuse an admitted chain (each tests isChainShape first). It guards a case added later.
         if (this.errors.length === before) this.err(e, "this construct is not in the view language", `other:${e.type}`);
     }
 
@@ -499,6 +505,8 @@ class Checker {
                 this.collectAll(e, scope);
                 return;
             case "Member": case "Ident": this.chain(e, scope, need); return; // a chain whose root is refused
+            // unreachable today for the same reason as refuse's own guard: Spread and Hole stand only in a list of
+            // arguments or items, Unknown only as the second expression, Block only as an arrow's body
             default: say(e, "this construct is not in the view language", `other:${e.type}`); this.collectAll(e, scope);
         }
     }
@@ -506,6 +514,14 @@ class Checker {
     /** A call where a value is drawn: name the method or function, and record what its receiver needs. */
     refuseCall(e: PNode, scope: Scope[]): void {
         const callee = this.erase(e.callee);
+        if (e.typeArgs) {
+            // `.map<Item>(...)`, `f<T>()`: named for itself; the method or function name is not a data key, so only
+            // the receiver and the arguments are read
+            this.err(e.typeArgs, "a type argument on a call is not in the view language; write the call without <...>", "generic-call");
+            this.collectAll(callee.type === "Member" ? callee.object : callee, scope);
+            for (const a of e.args) this.collectAll(a, scope);
+            return;
+        }
         if (callee.type === "Member" && !callee.computed) {
             const m: string = callee.prop.name;
             const obj = this.erase(callee.object);
@@ -561,10 +577,11 @@ class Checker {
         }
     }
 
-    /** A chain without reporting anything: null when it is not one the check admits. */
+    /** A chain without reporting anything: null when it is not one the check admits. `e` is a Member or an Ident
+     *  (collectAll's only call), so erased syntax stands only between its links. */
     chainQuiet(e: PNode): Chain | null {
         const parts: ChainPart[] = [];
-        let n = strip(e);
+        let n = e;
         while (n.type === "Member") {
             const p = n.prop;
             if (!n.computed) { if (p.escaped) return null; parts.unshift({ key: p.name, optional: n.optional }); }
@@ -636,7 +653,7 @@ function strip(e: PNode): PNode {
 }
 
 function isMapCall(e: PNode): boolean {
-    if (e.type !== "Call") return false;
+    if (e.type !== "Call" || e.typeArgs) return false;
     const c = strip(e.callee);
     return c.type === "Member" && !c.computed && c.prop.name === "map";
 }
