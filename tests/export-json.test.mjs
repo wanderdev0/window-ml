@@ -613,6 +613,7 @@ for (const [name, model, sub, want] of [
     ["NaN counts in an entry are 0, the rest of the aggregate under \"(unknown)\"", "m", agg([{ model: "v", prompt: NaN, completion: 1, calls: NaN }]), [{ model: "(unknown)", calls: 1, tokensIn: 5, tokensOut: 0 }, M, { model: "v", calls: 0, tokensIn: 0, tokensOut: 1 }]],
     ["negative counts in an entry are 0: no negative figure is exported", "m", agg([{ model: "v", prompt: -3, completion: 1, calls: -1 }]), [{ model: "(unknown)", calls: 1, tokensIn: 5, tokensOut: 0 }, M, { model: "v", calls: 0, tokensIn: 0, tokensOut: 1 }]],
     ["entries naming more than the aggregate: the whole sub-call is \"(unknown)\"", "m", agg([{ model: "v", prompt: 9, completion: 1, calls: 1 }]), [UNKNOWN_WHOLE, M]],
+    ["entries naming more COMPLETION than the aggregate: the whole sub-call is \"(unknown)\"", "m", agg([{ model: "v", prompt: 5, completion: 3, calls: 1 }]), [UNKNOWN_WHOLE, M]],
     ["a byModel that is a plain object is absent", "m", agg({ model: "v", prompt: 5, completion: 1, calls: 1 }), [UNKNOWN_WHOLE, M]],
     ["a byModel that is a string is absent, not read by character", "m", agg("v"), [UNKNOWN_WHOLE, M]],
     ["a null entry is skipped", "m", agg([null]), [UNKNOWN_WHOLE, M]],
@@ -675,4 +676,31 @@ test("Infinity never reaches the JSON: no totals figure serialises as null", () 
     const totals = JSON.parse(serializeSessionJson(s)).session.totals;
     assert.doesNotMatch(JSON.stringify(totals), /null/);
     allFiniteNonNeg(totals);
+});
+
+// --- totals.byModel: counts and sums stay safe integers; no empty row (second review of #2345) ---
+
+test("counts at Number.MAX_VALUE are capped, and no sum passes MAX_SAFE_INTEGER, so nothing serialises as null", () => {
+    const BIG = Number.MAX_VALUE;
+    const s = oddRun("m", { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: 1 }] });
+    s.steps[0].usage = { promptTokens: BIG, completionTokens: BIG };
+    s.steps.push({ step: 2, seq: 2, ts: 1_700_000_002_000, tool: "look", arguments: {}, result: "r", usage: { promptTokens: BIG, completionTokens: BIG },
+        subUsage: { prompt: BIG, completion: BIG, calls: 1, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: 1 }] } });
+    const totals = JSON.parse(serializeSessionJson(s)).session.totals;
+    assert.doesNotMatch(JSON.stringify(totals), /null/);
+    allFiniteNonNeg(totals);
+    const walk = (v, at) => {
+        if (typeof v === "number") assert.ok(v <= Number.MAX_SAFE_INTEGER, `${at} = ${v}`);
+        else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+    };
+    walk(totals, "totals");
+    assert.equal(totals.tokensIn, Number.MAX_SAFE_INTEGER, "a total past the cap is clamped to it");
+});
+
+test("a byModel with no aggregate fields leaves no all-zero \"(unknown)\" row", () => {
+    const t = sessionToJson(oddRun("m", { byModel: [{ model: "v", prompt: 5, completion: 1, calls: 1 }] })).session.totals;
+    assert.deepEqual(t.byModel, [M]);
+    assert.equal(t.subcallTokens, 0);
+    sumHolds(t);
+    assert.ok(t.byModel.every((r) => r.calls || r.tokensIn || r.tokensOut), "no row whose calls and tokens are all zero");
 });
