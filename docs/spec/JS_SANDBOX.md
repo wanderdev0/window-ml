@@ -196,7 +196,7 @@ Constants in one module of the sandbox's own (proposed: a `limits.ts` in a new `
 | `JS_CELL_MS` | 15,000 ms of running time (as `PY_TIMEOUT_MS`) | the engine's interrupt handler, checked by deadline; time spent waiting on an `ml` call is not counted | "The script ran past 15 s and was stopped." |
 | `JS_KILL_MS` | 1,000 ms past an interrupt that did not land | the offscreen document terminates the worker | "The script did not stop when asked and its sandbox was ended." |
 | `JS_MEMORY_BYTES` | 256 MiB (as the Python dialect's byte cap) | `runtime.setMemoryLimit` | "The script ran out of memory (256 MiB) and was stopped." |
-| `JS_STACK_BYTES` | 32 KiB (measured by P1; proposed at 1 MiB) | `runtime.setMaxStackSize` | QuickJS's own `RangeError`, as the script would see it |
+| `JS_STACK_BYTES` | 32 KiB (measured by P1; proposed at 1 MiB): plain recursion runs about 200 frames deep; a deeper stack needs our own build of the engine (Open) | `runtime.setMaxStackSize` | QuickJS's own `RangeError`, as the script would see it: "RangeError: Maximum call stack size exceeded", one line |
 | output | `OUTPUT_CAP.exec` (500 by default, 8,000 ceiling) | as an exec today: the rest is held as a pointer | as an exec today |
 | the wire | `STEP_BUDGET` a cell | the client | `OverBudget`, as for Python |
 
@@ -206,16 +206,17 @@ runs in the wasm build's own C stack. A bound past that stack lets the recursion
 module aborts. On the 0.32.0 sync build, 128 KiB and more aborted in `JSON.stringify` and 48 KiB in the parser; 32 KiB held on
 every deep native path tried (the row "the stack bound"). The cost: plain JS recursion runs about 200 frames deep at 32 KiB (measured: 200 calls of a one-line function, 165 with a `try` in each). A deeper stack needs a build of the engine with a larger C stack, which no 0.32.0 package ships (Open).
 
-**Two more ends, with their words** (P1; they come to the coordinator with the rest of the text):
+**Three more ends, with their words** (P1; accepted by the coordinator, 2026-12-09):
 
 - A promise nothing can settle: with no job left and the script's promise pending, the cell ends at once, "The script's
   promise never settled: nothing it was waiting for can answer." Once the script has `ml` (P2), a call the wire has not
   answered yet is something that can answer, and the cell waits for it.
 - The engine itself failing (a wasm abort, which the stack bound exists to prevent): "The script's sandbox failed and was
   restarted; nothing of the script was kept." The module is not used again; the worker loads it anew for the next cell.
-- A result `JSON` cannot write (a cycle, a `BigInt`, a nesting past the stack) is said so, "The script's result could
-  not be read as JSON: <the error>", never handed back as something else. The result is written by the realm's own
-  `JSON.stringify` and only PARSED in the worker, as data.
+- A result that cannot be read as JSON (a cycle, a `BigInt`, a nesting past the stack, a forged `JSON.stringify`) ends
+  with one fixed sentence, "The script's result could not be read as JSON." (ruled 2026-12-09), never an error's own
+  message, which can quote the value. The result is written by the realm's own `JSON.stringify` and only PARSED in the
+  worker, as data.
 
 **A cell waiting on the person.** `JS_CELL_MS` does not count time spent in an `ml` call, so a nested ask (an `ml.sh`
 call or an `ml.fetch` no policy decides) is bounded by its own deadline, not by the cell's. The cell holds a lease as a

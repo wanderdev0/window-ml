@@ -42,16 +42,24 @@ test("a script that throws, or does not parse, ends with its own error as it rea
     assert.equal((await run("throw 'a string'")).message, "a string");
 });
 
-test("a result JSON cannot write is said so, never returned as something else", async () => {
-    for (const [script, why] of [["const a = {}; a.a = a; return a", /^TypeError: /], ["return 10n", /^TypeError: /]]) {
+test("a result JSON cannot write ends with one fixed sentence, never an error's own words, which can quote the value", async () => {
+    assert.equal(UNREADABLE, "The script's result could not be read as JSON.");
+    const VALUE = "Zq9SecretValue7731";
+    for (const script of [
+        "const a = {}; a.a = a; return a",
+        "return 10n",
+        // A forged stringify whose text makes the host's parser quote it, with a value in it.
+        `JSON.stringify = () => '{"a": ${VALUE}'; return 1`,
+        `JSON.stringify = () => '${VALUE}'; return 1`,
+        // A stringify that throws its own error carrying the value.
+        `JSON.stringify = () => { throw new Error('${VALUE}') }; return 1`,
+        `return { toJSON() { throw new TypeError('${VALUE}') } }`,
+    ]) {
         const r = await run(script);
-        assert.equal(r.stop, "threw", script);
-        assert.ok(r.message.startsWith(`${UNREADABLE}: `), r.message);
-        assert.match(r.message.slice(UNREADABLE.length + 2), why, r.message);
+        assert.deepEqual([r.ok, r.stop, r.message], [false, "threw", UNREADABLE], script);
+        assert.ok(!JSON.stringify(r).includes(VALUE.slice(0, 4)), `${script}: ${JSON.stringify(r)}`);
     }
     // The script may replace the realm's JSON: what it hands back is still only parsed here, as data.
-    const forged = await run("JSON.stringify = () => '{not json'; return 1");
-    assert.deepEqual([forged.stop, forged.message], ["threw", `${UNREADABLE}: it is not JSON`]);
     const proto = await run("JSON.stringify = () => '{\"__proto__\":{\"polluted\":1}}'; return 1");
     assert.equal(({}).polluted, undefined, "a parsed result reached the host's prototypes");
     assert.equal(Object.getPrototypeOf(proto.value), Object.prototype);
@@ -106,9 +114,13 @@ test("the stack bound: every deep native path ends in QuickJS's own RangeError a
         assert.equal(r.stop, "threw", `${script}: ${r.message}`);
         assert.match(r.message, /^RangeError: Maximum call stack size exceeded/, script);
     }
+    // What the model reads at the bound is QuickJS's own text: one line, and it names the stack.
+    const words = (await runCell(mod, deep[0])).message;
+    assert.equal(words, "RangeError: Maximum call stack size exceeded");
+    assert.ok(!words.includes("\n") && /stack/.test(words), words);
     // A deep RESULT (one the script returns) is a value JSON cannot write, said so.
     const ret = await runCell(mod, "let a = []; for (let i = 0; i < 1e5; i++) a = [a]; return a");
-    assert.ok(ret.message.startsWith(UNREADABLE), ret.message);
+    assert.equal(ret.message, UNREADABLE);
     assert.equal((await runCell(mod, "return 1")).value, 1, "the module still runs a cell");
 });
 

@@ -102,7 +102,8 @@ function settle(ctx: QuickJSContext, promise: QuickJSHandle, interrupted: () => 
 }
 
 /** The script's result as plain data: `JSON.stringify` inside the realm, parsed here. A value `JSON` cannot write (a
- *  cycle, a `BigInt`, a nesting past the stack) is said so, never returned as something else. */
+ *  cycle, a `BigInt`, a nesting past the stack), or text that is not JSON, ends the cell with one fixed sentence: never an
+ *  error's own message, which can quote the value. */
 function readResult(ctx: QuickJSContext, h: QuickJSHandle, interrupted: () => boolean, held: QuickJSHandle[]):
     { ok: true; value: unknown } | { ok: false; stop: CellStop; message: string } {
     if (ctx.typeof(h) === "undefined") return { ok: true, value: undefined };
@@ -113,19 +114,19 @@ function readResult(ctx: QuickJSContext, h: QuickJSHandle, interrupted: () => bo
     if (r.error) {
         held.push(r.error);
         const f = failure(ctx, r.error, interrupted());
-        return f.stop === "threw" ? { ...f, message: `${UNREADABLE}: ${f.message}` } : f;
+        return f.stop === "threw" ? { ...f, message: UNREADABLE } : f;
     }
     held.push(r.value);
     if (ctx.typeof(r.value) !== "string") return { ok: true, value: undefined };
     try {
         return { ok: true, value: JSON.parse(ctx.getString(r.value)) };
     } catch {
-        return { ok: false, stop: "threw", message: `${UNREADABLE}: it is not JSON` };
+        return { ok: false, stop: "threw", message: UNREADABLE };
     }
 }
 
-/** How a result `JSON` cannot write begins: the script's own error follows. */
-export const UNREADABLE = "The script's result could not be read as JSON";
+/** What the model reads for a result that cannot be read as JSON, whatever the reason: one fixed sentence. */
+export const UNREADABLE = "The script's result could not be read as JSON.";
 
 /** A failure the binding threw rather than the script: a wasm abort is a crash; otherwise the bound that stopped it. */
 function hostFailure(e: unknown, interrupted: boolean): { ok: false; stop: CellStop; message: string } {
