@@ -685,7 +685,7 @@ test("counts at Number.MAX_VALUE are capped, and no sum passes MAX_SAFE_INTEGER,
     const s = oddRun("m", { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: 1 }] });
     s.steps[0].usage = { promptTokens: BIG, completionTokens: BIG };
     s.steps.push({ step: 2, seq: 2, ts: 1_700_000_002_000, tool: "look", arguments: {}, result: "r", usage: { promptTokens: BIG, completionTokens: BIG },
-        subUsage: { prompt: BIG, completion: BIG, calls: 1, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: 1 }] } });
+        subUsage: { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: 1 }] } });
     const totals = JSON.parse(serializeSessionJson(s)).session.totals;
     assert.doesNotMatch(JSON.stringify(totals), /null/);
     allFiniteNonNeg(totals);
@@ -703,4 +703,12 @@ test("a byModel with no aggregate fields leaves no all-zero \"(unknown)\" row", 
     assert.equal(t.subcallTokens, 0);
     sumHolds(t);
     assert.ok(t.byModel.every((r) => r.calls || r.tokensIn || r.tokensOut), "no row whose calls and tokens are all zero");
+});
+
+test("entries that together pass an aggregate already at the cap are not believed: the whole sub-call is \"(unknown)\"", () => {
+    const CAP = Number.MAX_SAFE_INTEGER;
+    const t = sessionToJson(oddRun("m", { prompt: CAP, completion: 1, calls: 2, byModel: [
+        { model: "v", prompt: CAP, completion: 0, calls: 1 }, { model: "w", prompt: CAP, completion: 0, calls: 1 }] })).session.totals;
+    assert.deepEqual(t.byModel, [{ model: "(unknown)", calls: 2, tokensIn: CAP, tokensOut: 1 }, M]);
+    allFiniteNonNeg(t);
 });
