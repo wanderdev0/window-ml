@@ -70,6 +70,39 @@ test("afterOwnAnimations: a close cancelled and started again holds the element 
     assert.equal(n, 1, "it leaves when the restarted close ends");
 });
 
+test("afterOwnAnimations: a cancel stops the look chain it lands in: the restarted close, still moving, is never read as standing still", async (t) => {
+    // with its stall timer pending (a look already taken), and with its frame pending (no look yet)
+    const f = drawn(t);
+    for (const lookFirst of [true, false]) {
+        const a = anim(), e = live([a]);
+        let n = 0;
+        afterOwnAnimations(e, () => n++, 30);
+        if (lookFirst) f.draw();
+        a.cancel();
+        const b = anim(); e.anims = [b];
+        await later(0);
+        f.draw();
+        for (let i = 0; i < 5; i++) { b.currentTime += 10; await later(35); f.draw(); }
+        assert.equal(n, 0, lookFirst ? "the stall timer of the old chain" : "the pending frame of the old chain");
+        b.finish();
+        await later(0);
+        assert.equal(n, 1);
+    }
+});
+
+test("afterOwnAnimations: a restarted close whose time stops is let go by the stall check", async (t) => {
+    const f = drawn(t);
+    const a = anim(), e = live([a]);
+    let n = 0;
+    afterOwnAnimations(e, () => n++, 30);
+    a.cancel();
+    e.anims = [anim()];   // never advances
+    await later(0);
+    for (let i = 0; i < 4 && n === 0; i++) { f.draw(); await later(40); }
+    f.draw();
+    assert.equal(n, 1, "within four frames, as at the start");
+});
+
 test("afterOwnAnimations: a cancel with nothing started after it lets go on the next drawn frame, not in the cancel's microtask", async (t) => {
     const f = drawn(t);
     const a = anim(), e = live([a]);
