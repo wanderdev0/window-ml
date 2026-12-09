@@ -211,7 +211,7 @@
     },
     "DebugSessionConfig": {
       "type": "object",
-      "description": "@unstable INTERNAL, and reachable from the published JSON export — a new variant/member may appear in any release, so the generated `docs/spec/export.schema.json` marks it open rather than pinning it. Adding to it is NOT a breaking export change. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+      "description": "The session's creation config — the options passed to createChat (à la `ml.createChat({ think: true })`). This is what the sidebar shows as the \"options\" block, kept distinct from the per-turn request + message history (full history is a separate export feature). @unstable INTERNAL, and reachable from the published JSON export — a new variant/member may appear in any release, so the generated `docs/spec/export.schema.json` marks it open rather than pinning it. Adding to it is NOT a breaking export change. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
       "x-unstable": true,
       "properties": {
         "system": {
@@ -267,7 +267,7 @@
     },
     "DebugAgentConfig": {
       "type": "object",
-      "description": "@unstable INTERNAL, and reachable from the published JSON export — a new variant/member may appear in any release, so the generated `docs/spec/export.schema.json` marks it open rather than pinning it. Adding to it is NOT a breaking export change. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+      "description": "The agent run's resolved setup — for the sidebar's \"agent options\" block. @unstable INTERNAL, and reachable from the published JSON export — a new variant/member may appear in any release, so the generated `docs/spec/export.schema.json` marks it open rather than pinning it. Adding to it is NOT a breaking export change. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
       "x-unstable": true,
       "properties": {
         "system": {
@@ -279,7 +279,7 @@
           "type": "boolean"
         },
         "tools": {
-          "description": "The run's resolved toolset. `remote` is present when a tool dispatches somewhere else — the single most important fact about one in a RECORD of a run, since an export listing it beside the local tools cannot otherwise say that its arguments left the machine.",
+          "description": "description/parameters let the sidebar show the FULL tool definitions (a JSON tree), not just names. The run's resolved toolset. `remote` is present when a tool dispatches somewhere else — the single most important fact about one in a RECORD of a run, since an export listing it beside the local tools cannot otherwise say that its arguments left the machine.",
           "type": "array",
           "items": {
             "type": "object",
