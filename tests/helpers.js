@@ -166,7 +166,10 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
     // chrome.runtime.connectNative: each host name asked for, in order. With `onNative(name, end)`, the test plays the
     // native host: `end.send(msg)` delivers a message to the worker's port, `end.close(why)` disconnects it, and the
     // returned function receives what the worker posts. Without it, every connect fails the way an uninstalled host does.
+    // `nativePorts` has one record per connect, in order: `disconnects` counts the worker's `port.disconnect()` calls,
+    // `goneFirst` is set when the far end closed it before the worker did.
     const nativeConnects = [];
+    const nativePorts = [];
     const captures = [];        // captureVisibleTab arg lists, for screenshot tests
     const tabMessages = [];     // chrome.tabs.sendMessage arg lists, for reverse-channel tests
     const tabsCreated = [];     // chrome.tabs.create props, for the PDF-print tab flow
@@ -392,11 +395,14 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                 lastError: undefined,
                 connectNative: (name) => {
                     nativeConnects.push(name);
+                    const rec = { name, disconnects: 0, goneFirst: false };
+                    nativePorts.push(rec);
                     const onMsg = [], onDisc = [];
                     let closed = false;
                     const close = (why) => {
                         if (closed) return;
                         closed = true;
+                        rec.goneFirst = true;
                         setTimeout(() => {
                             context.chrome.runtime.lastError = why ? { message: why } : undefined;
                             for (const fn of onDisc) fn();
@@ -409,7 +415,7 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
                     return {
                         name,
                         postMessage: (m) => { if (closed) throw new Error("Attempting to use a disconnected port object"); receive?.(JSON.parse(JSON.stringify(m))); },
-                        disconnect: () => { closed = true; },
+                        disconnect: () => { closed = true; rec.disconnects++; },
                         onMessage: { addListener: (fn) => onMsg.push(fn) },
                         onDisconnect: { addListener: (fn) => onDisc.push(fn) },
                     };
@@ -602,7 +608,7 @@ function loadBackground({ config = {}, local = {}, session = {}, onFetch, onCapt
     return {
         calls,
         badges,   // tabId → { text, title } the toolbar button shows there (chrome.action)
-        nativeConnects,
+        nativeConnects, nativePorts,
         captures,
         tabMessages,
         tabsCreated,

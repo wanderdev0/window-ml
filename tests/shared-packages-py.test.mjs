@@ -1,0 +1,317 @@
+// shared-packages-py.test.mjs — the installed packages are read-only to a cell and show at `/shared/packages/`
+// (FILE_ATTACHMENTS.md, "`/shared/packages/`"): a cell's write, create, rename, delete or mode change under the tree
+// fails with EROFS and the path. What the bridge gate claims is not this file's: the import routes only
+// (PYODIDE_LOCKDOWN.md, step 2).
+//
+// Real Pyodide in Node (`dist/pyodide/`, self-SKIPS without it), booted in the readonly worker's order: packages,
+// `sharePackages`, their `prepare`, `lockdownReadonly`, then cells through `wrapUserCode`. Its own file because
+// `lockdown()` is once per realm.
+import { test, before } from "node:test";
+import assert from "node:assert";
+import path from "node:path";
+import fs from "node:fs";
+import { wrapUserCode, injectInputs } from "../src/python/python-runtime.ts";
+import { lockdownReadonly } from "../src/python/lockdown.ts";
+import { PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_STARTUP_PREPARE } from "../src/python/python-env.ts";
+import { sharePackages, SHARED_PACKAGES } from "../src/python/shared-packages.ts";
+import { unpackWheel } from "../src/python/pkg-archive.ts";
+
+const PYODIDE_DIR = path.resolve(import.meta.dirname, "../dist/pyodide");
+const hasPyodide = fs.existsSync(path.join(PYODIDE_DIR, "pyodide.mjs"));
+const skip = hasPyodide ? false : "no dist/pyodide — run `npm run fetch-pyodide` to enable";
+
+let py = null;
+/** The harness module `lockdownReadonly` captured at boot; re-bound into every cell by `injectInputs`. */
+let harness = null;
+/** `site.getsitepackages()[0]` as the worker reads it at boot: after `sharePackages`, a link to `/shared/packages`. */
+let sitePackages = "";
+/** What `sharePackages` returned: the root and the one writer's window. */
+let shared = null;
+
+before(async () => {
+    if (!hasPyodide) return;
+    const { loadPyodide } = await import(path.join(PYODIDE_DIR, "pyodide.mjs"));
+    py = await loadPyodide({ indexURL: PYODIDE_DIR });
+    py.setStdout({ batched: () => {} });
+    py.setStderr({ batched: () => {} });
+    await py.loadPackage(PY_PACKAGE_LOADS);
+    if (PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+    sitePackages = String(py.runPython("import site\nsite.getsitepackages()[0]"));
+    shared = sharePackages(py, sitePackages, true);
+    if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
+    ({ harness = null } = await lockdownReadonly(py, {}));
+}, { timeout: 180000 });
+
+/** Run one approved cell the way the readonly worker does. `{ error, value }`. */
+async function cell(code) {
+    injectInputs(py.globals, null, harness);
+    await py.runPythonAsync(wrapUserCode(code, true));
+    const err = py.globals.get("_err");
+    const jr = py.globals.get("_json_result");
+    let value;
+    try { value = JSON.parse(jr); } catch { value = jr === undefined ? null : String(jr); }
+    return { error: err ? String(err) : null, value };
+}
+
+/** A cell's attempt as Python: the errno's name it raised and the path it names, or "ok". */
+const attempt = (body) => `import errno as _e\ntry:\n${body.split("\n").map((l) => "    " + l).join("\n")}\n    _r = "ok"\nexcept OSError as _x:\n    _r = _e.errorcode.get(_x.errno, str(_x.errno)) + ":" + str(_x.filename)\n_r`;
+
+/** Assert a cell's attempt fails with EROFS naming `p`. */
+async function refused(body, p, what) {
+    const r = await cell(attempt(body));
+    assert.equal(r.error, null, `setup: the cell ran, got ${r.error}`);
+    assert.equal(r.value, `EROFS:${p}`, `${what}: got ${r.value}`);
+}
+
+const q = JSON.stringify;
+/** A file and a directory of an installed package, and the two roots the tree is reached by. */
+const FILE = "six.py";
+const DIR = "pandas/io";
+const roots = () => [SHARED_PACKAGES, sitePackages];
+
+// --- the premise: a cell cannot write into site-packages ---------------------------------------------------------
+
+test("a cell cannot create a file in site-packages: EROFS naming the path", { skip }, async () => {
+    const target = `${sitePackages}/_wml_probe_write.py`;
+    await refused(`open(${q(target)}, "w").write("X = 1\\n")`, target, "a cell's write under site-packages");
+});
+
+// --- each writer, on both paths: EROFS and the path ---------------------------------------------------------------
+
+test("open for write, append and truncate-on-open of an installed file: EROFS, by either path", { skip }, async () => {
+    for (const r of roots()) for (const mode of ["w", "a", "r+"]) {
+        const p = `${r}/${FILE}`;
+        await refused(`open(${q(p)}, ${q(mode)})`, p, `open(..., ${mode})`);
+    }
+});
+
+test("create: a new file, a directory and a symlink in the tree: EROFS, by either path", { skip }, async () => {
+    for (const r of roots()) {
+        await refused(`open(${q(`${r}/_wml_new.py`)}, "x")`, `${r}/_wml_new.py`, "create a file");
+        await refused(`import os\nos.mkdir(${q(`${r}/_wml_dir`)})`, `${r}/_wml_dir`, "mkdir");
+        await refused(`import os\nos.symlink("/tmp", ${q(`${r}/_wml_link`)})`, "/tmp", "symlink");
+    }
+});
+
+test("rename onto the tree, out of it and within it: EROFS, by either path", { skip }, async () => {
+    await cell(`open("/tmp/_wml_src.py", "w").write("import js\\n")`);
+    for (const r of roots()) {
+        await refused(`import os\nos.rename("/tmp/_wml_src.py", ${q(`${r}/_wml_new.py`)})`, "/tmp/_wml_src.py", "rename onto");
+        await refused(`import os\nos.rename("/tmp/_wml_src.py", ${q(`${r}/${FILE}`)})`, "/tmp/_wml_src.py", "rename over an installed file");
+        await refused(`import os\nos.rename(${q(`${r}/${FILE}`)}, "/tmp/_wml_out.py")`, `${r}/${FILE}`, "rename out of");
+        await refused(`import os\nos.rename(${q(`${r}/${FILE}`)}, ${q(`${r}/_wml_new.py`)})`, `${r}/${FILE}`, "rename within");
+    }
+});
+
+test("delete: a file, a directory and a tree: EROFS, by either path", { skip }, async () => {
+    for (const r of roots()) {
+        await refused(`import os\nos.remove(${q(`${r}/${FILE}`)})`, `${r}/${FILE}`, "remove");
+        await refused(`import os\nos.rmdir(${q(`${r}/${DIR}`)})`, `${r}/${DIR}`, "rmdir");
+        const t = await cell(`import shutil\ntry:\n    shutil.rmtree(${q(`${r}/${DIR}`)})\n    _r = "ok"\nexcept OSError as e:\n    _r = e.errno\n_r`);
+        assert.equal(t.value, py.runPython("import errno; errno.EROFS"), `rmtree: got ${t.value}`);
+    }
+    assert.ok(py.runPython(`import os; os.path.isfile(${q(`${SHARED_PACKAGES}/${FILE}`)}) and os.path.isdir(${q(`${SHARED_PACKAGES}/${DIR}`)})`), "the tree is whole");
+});
+
+test("chmod, utime and truncate: EROFS, by either path", { skip }, async () => {
+    for (const r of roots()) {
+        const p = `${r}/${FILE}`;
+        await refused(`import os\nos.chmod(${q(p)}, 0o777)`, p, "chmod");
+        await refused(`import os\nos.chmod(${q(`${r}/${DIR}`)}, 0o777)`, `${r}/${DIR}`, "chmod a directory");
+        await refused(`import os\nos.utime(${q(p)}, (0, 0))`, p, "utime");
+        await refused(`import os\nos.truncate(${q(p)}, 0)`, p, "truncate");
+    }
+});
+
+test("an fd opened for reading cannot change the file: fchmod is EROFS, ftruncate EINVAL (Emscripten's answer) and write EBADF", { skip }, async () => {
+    const p = `${SHARED_PACKAGES}/${FILE}`;
+    const r = await cell(`import os, errno\nfd = os.open(${q(p)}, os.O_RDONLY)\nout = []\nfor f in (lambda: os.fchmod(fd, 0o777), lambda: os.ftruncate(fd, 0), lambda: os.write(fd, b"x")):\n    try:\n        f()\n        out.append("ok")\n    except OSError as e:\n        out.append(errno.errorcode[e.errno])\nos.close(fd)\nout`);
+    assert.deepEqual(r.value, ["EROFS", "EINVAL", "EBADF"]);
+});
+
+// --- `/shared` and the old path's link are pinned --------------------------------------------------------------
+
+test("/shared and the old path's link cannot be renamed, removed or replaced: EROFS", { skip }, async () => {
+    await cell(`import os\nos.makedirs("/tmp/_wml_d", exist_ok=True)`);
+    await refused(`import os\nos.rename("/shared", "/tmp/_wml_shared")`, "/shared", "rename /shared");
+    await refused(`import os\nos.rmdir("/shared")`, "/shared", "rmdir /shared");
+    await refused(`import os\nos.rename("/tmp/_wml_d", "/shared")`, "/tmp/_wml_d", "rename a directory onto /shared");
+    await refused(`import os\nos.rename(${q(SHARED_PACKAGES)}, "/tmp/_wml_pk")`, SHARED_PACKAGES, "rename /shared/packages");
+    await refused(`import os\nos.mkdir("/shared/notes")`, "/shared/notes", "a new entry in /shared");
+    await refused(`import os\nos.remove(${q(sitePackages)})`, sitePackages, "remove the link");
+    await refused(`import os\nos.rename(${q(sitePackages)}, "/tmp/_wml_sp")`, sitePackages, "rename the link");
+    await refused(`import os\nos.rename("/tmp/_wml_d", ${q(sitePackages)})`, "/tmp/_wml_d", "rename a directory onto the link");
+    const r = await cell(`import os\n[os.path.realpath(${q(sitePackages)}), sorted(os.listdir("/shared"))]`);
+    assert.deepEqual(r.value, [SHARED_PACKAGES, ["packages"]]);
+});
+
+// --- what a listing shows agrees with the refusal ------------------------------------------------------------------
+
+test("stat shows 0444 files in 0555 directories, and os.access says not writable", { skip }, async () => {
+    const r = await cell(`import os, stat\n[oct(stat.S_IMODE(os.stat(p).st_mode)) for p in (${q(`${SHARED_PACKAGES}/${FILE}`)}, ${q(`${sitePackages}/${DIR}`)}, ${q(SHARED_PACKAGES)}, "/shared")] + [os.access(${q(`${SHARED_PACKAGES}/${FILE}`)}, os.W_OK), os.access(${q(SHARED_PACKAGES)}, os.W_OK), os.access(${q(`${SHARED_PACKAGES}/${FILE}`)}, os.R_OK)]`);
+    assert.deepEqual(r.value, ["0o444", "0o555", "0o555", "0o555", false, false, true]);
+});
+
+test("every node under /shared is marked: no file has a write bit, no directory either", { skip }, async () => {
+    const r = await cell(`import os, stat\nbad, seen = [], []\nfor d, ds, fs in os.walk("/shared"):\n    for n in [d] + [os.path.join(d, f) for f in fs]:\n        m = os.lstat(n).st_mode\n        seen.append(n)\n        if not stat.S_ISLNK(m) and m & 0o222:\n            bad.append(n)\n[len(seen) > 1000, bad[:5]]`);
+    assert.deepEqual(r.value, [true, []], "the walk saw the tree, and no node in it has a write bit");
+});
+
+// --- the path: what imports and tracebacks name --------------------------------------------------------------------
+
+test("the installed packages import from /shared/packages, and nothing imported keeps the old path", { skip }, async () => {
+    const r = await cell(`import sys, numpy, pandas\n[numpy.__file__, pandas.__file__, ${q(SHARED_PACKAGES)} in sys.path, ${q(sitePackages)} in sys.path, sorted(k for k, m in list(sys.modules.items()) if str(getattr(m, "__file__", "") or "").startswith(${q(sitePackages + "/")}))]`);
+    assert.deepEqual(r.value, [`${SHARED_PACKAGES}/numpy/__init__.py`, `${SHARED_PACKAGES}/pandas/__init__.py`, true, false, []]);
+});
+
+test("a compiled library loaded at boot is not compiled again when imported from /shared/packages", { skip }, async () => {
+    // Emscripten finds a loaded library by the path string it was loaded under; importing by the new path would
+    // otherwise compile it again (pandas' import took twice as long, measured 2026-12-05).
+    const libs = py._module.LDSO.loadedLibsByName;
+    const distinct = () => new Set(Object.values(libs)).size;
+    const n = distinct();
+    const r = await cell(`import scipy.linalg, scipy.sparse\nscipy.linalg.__file__`);
+    assert.match(String(r.value), new RegExp(`^${SHARED_PACKAGES}/scipy/`), JSON.stringify(r));
+    assert.equal(distinct(), n, "no library was loaded a second time");
+});
+
+test("a traceback from an installed package names /shared/packages, a file the cell can open", { skip }, async () => {
+    const r = await cell(`import traceback, pandas\ntry:\n    pandas.DataFrame({"a": [1]})["zz"]\nexcept KeyError:\n    fs = [f.filename for f in traceback.extract_tb(__import__("sys").exc_info()[2])]\n[f for f in fs if "pandas" in f][-1:] + [open([f for f in fs if "pandas" in f][-1]).read(0)]`);
+    assert.match(r.value?.[0] ?? "", new RegExp(`^${SHARED_PACKAGES}/pandas/`), JSON.stringify(r));
+    assert.equal(r.value[1], "");
+});
+
+test("upgrade: the old path still reads the same file, so a stored cell that reads by it works", { skip }, async () => {
+    const r = await cell(`a = open(${q(`${sitePackages}/${FILE}`)}).read()\nb = open(${q(`${SHARED_PACKAGES}/${FILE}`)}).read()\n[len(a) > 0, a == b]`);
+    assert.deepEqual(r.value, [true, true]);
+});
+
+// --- the one writer: an install lands, is marked and imports ---------------------------------------------------------
+
+/** A wheel built in the interpreter: `<name>.py` (or `files`), and its dist-info. Its bytes. */
+function wheel(name, files = { [`${name}.py`]: "X = 1\n" }, version = "1.0") {
+    const body = Object.entries(files).map(([f, c]) => `z.writestr(${q(f)}, ${q(c)})`).join("\n    ");
+    return py.runPython(`import io, zipfile\nb = io.BytesIO()\nwith zipfile.ZipFile(b, "w") as z:\n    ${body}\n    z.writestr("${name}-${version}.dist-info/METADATA", "Name: ${name}\\nVersion: ${version}\\n")\n    z.writestr("${name}-${version}.dist-info/WHEEL", "Wheel-Version: 1.0\\n")\n    z.writestr("${name}-${version}.dist-info/RECORD", "")\nb.getvalue()`).toJs();
+}
+
+/** Install a wheel the way installWheels does: unpacked in memory, then `put`. */
+async function install(bytes) {
+    const u = await unpackWheel(bytes);
+    assert.equal(u.ok, true, JSON.stringify(u));
+    shared.put(u.files);
+}
+
+test("an install unpacks in memory, is put through the window, is marked read-only, and imports", { skip }, async () => {
+    await install(wheel("wmlpkg"));
+    const r = await cell(`import wmlpkg\nwmlpkg.__file__, wmlpkg.X`);
+    assert.deepEqual(r.value, [`${SHARED_PACKAGES}/wmlpkg.py`, 1]);
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmlpkg.py`)}, "w")`, `${SHARED_PACKAGES}/wmlpkg.py`, "the new file is marked");
+    await refused(`import os\nos.rmdir(${q(`${SHARED_PACKAGES}/wmlpkg-1.0.dist-info`)})`, `${SHARED_PACKAGES}/wmlpkg-1.0.dist-info`, "the new directory is marked");
+});
+
+test("a cell suspended at an await while an install is put cannot write when it resumes", { skip }, async () => {
+    // `put` opens and closes the window inside one synchronous call; the cell resumes only from the event loop, after it.
+    const u = await unpackWheel(wheel("wmlmid"));
+    injectInputs(py.globals, null, harness);
+    const running = py.runPythonAsync(wrapUserCode(attempt(`import asyncio\nawait asyncio.sleep(0.05)\nopen(${q(`${SHARED_PACKAGES}/_wml_mid.py`)}, "w")`), true));
+    await new Promise((r) => setTimeout(r, 10));
+    shared.put(u.files);
+    await running;
+    assert.equal(String(py.globals.get("_json_result")), q(`EROFS:${SHARED_PACKAGES}/_wml_mid.py`));
+});
+
+test("a put that throws partway leaves what it wrote, marked, and closes the window", { skip }, async () => {
+    // The second path runs through the first, a file: the FS call throws ENOTDIR after `wmlhalf/a.py` is written.
+    const data = new TextEncoder().encode("A = 1\n");
+    assert.throws(() => shared.put([["wmlhalf/a.py", data], ["wmlhalf/a.py/b.py", data]]));
+    const r = await cell(`import wmlhalf.a\nwmlhalf.a.A`);
+    assert.equal(r.value, 1, "the file written before the throw is in place");
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmlhalf/a.py`)}, "w")`, `${SHARED_PACKAGES}/wmlhalf/a.py`, "the half-written wheel is marked");
+    await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_throw.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_throw.py`, "after a put threw");
+});
+
+test("a put whose write throws closes its stream: no fd under the tree outlives the window, and a cell's write on it fails", { skip }, async () => {
+    // Reviewer's probe on 80f09c48: `FS.writeFile` has no `finally`, so a write that threw left fd open on a marked file.
+    const FS = py.FS;
+    const write = FS.write;
+    let fd = null;
+    FS.write = function (stream, ...rest) {
+        if (fd === null && String(stream.path).startsWith(`${SHARED_PACKAGES}/`)) {
+            fd = stream.fd;
+            throw new FS.ErrnoError(py._module.ERRNO_CODES.ENOSPC);
+        }
+        return write.call(this, stream, ...rest);
+    };
+    try {
+        assert.throws(() => shared.put([["wmlfd.py", new TextEncoder().encode("X = 1\n")]]));
+    } finally {
+        FS.write = write;
+    }
+    assert.notEqual(fd, null, "the patched write was reached");
+    const open = FS.streams.filter((st) => st && String(st.path).startsWith(`${SHARED_PACKAGES}/`)).map((st) => [st.fd, st.path]);
+    assert.deepEqual(open, [], "no stream under the tree is left open");
+    const r = await cell(`import os, errno\ntry:\n    os.write(${fd}, b"X = 2\\n")\n    _r = "wrote"\nexcept OSError as e:\n    _r = errno.errorcode[e.errno]\n[_r, open(${q(`${SHARED_PACKAGES}/wmlfd.py`)}).read()]`);
+    assert.equal(r.error, null, String(r.error));
+    assert.deepEqual(r.value, ["EBADF", ""]);
+});
+
+test("the same wheel put twice lands over itself inside the window, imports, and is marked", { skip }, async () => {
+    // The recovery installWheels' comment names: a wheel half put in place is written over by the next cell, which
+    // truncates the files already there (a setattr) inside the window.
+    const bytes = wheel("wmltwice");
+    await install(bytes);
+    await install(bytes);
+    const r = await cell(`import wmltwice\nwmltwice.__file__, wmltwice.X`);
+    assert.deepEqual(r.value, [`${SHARED_PACKAGES}/wmltwice.py`, 1]);
+    await refused(`open(${q(`${SHARED_PACKAGES}/wmltwice.py`)}, "w")`, `${SHARED_PACKAGES}/wmltwice.py`, "the file put twice");
+});
+
+test("a reinstall at another version deletes nothing: the old version's files stay, as Pyodide's unpackArchive left them", { skip }, async () => {
+    const v1 = wheel("wmlver", { "wmlver/__init__.py": "V = 1\n", "wmlver/old.py": "" }, "1.0");
+    const v2 = wheel("wmlver", { "wmlver/__init__.py": "V = 2\n" }, "2.0");
+    await install(v1);
+    await install(v2);
+    const left = (root) => py.runPython(`import os\nsorted(os.path.relpath(os.path.join(d, f), ${q(root)}) for d, _, fs in os.walk(${q(root)}) for f in fs if "wmlver" in d)`).toJs();
+    // The same two wheels through Pyodide's own unpack, into a folder outside the tree: the files it leaves.
+    py.FS.mkdirTree("/tmp/wmlver-ref");
+    py.unpackArchive(v1, "wheel", { extractDir: "/tmp/wmlver-ref" });
+    py.unpackArchive(v2, "wheel", { extractDir: "/tmp/wmlver-ref" });
+    const ours = left(SHARED_PACKAGES);
+    assert.deepEqual(ours, left("/tmp/wmlver-ref"));
+    assert.ok(ours.includes("wmlver/old.py") && ours.includes("wmlver-1.0.dist-info/METADATA"), JSON.stringify(ours));
+    assert.equal((await cell(`import wmlver\nwmlver.V`)).value, 2);
+    await refused(`import os\nos.remove(${q(`${SHARED_PACKAGES}/wmlver/old.py`)})`, `${SHARED_PACKAGES}/wmlver/old.py`, "a cell's delete of a stale file");
+});
+
+// --- the window runs no Python: what can open it, and what its body is ----------------------------------------------
+
+test("no export opens the window with a function: put takes files and never calls what it is handed", { skip }, async () => {
+    const mod = await import("../src/python/shared-packages.ts");
+    assert.deepEqual(Object.keys(mod).sort(), ["SHARED_PACKAGES", "sharePackages"]);
+    assert.deepEqual(Object.keys(shared).sort(), ["put", "root"]);
+    let called = false;
+    assert.throws(() => shared.put(() => { called = true; }));
+    assert.equal(called, false);
+    await refused(`open(${q(`${SHARED_PACKAGES}/_wml_after_fn.py`)}, "w")`, `${SHARED_PACKAGES}/_wml_after_fn.py`, "after put was handed a function");
+});
+
+test("source pin: put's body holds no await, runs no Python, and calls only the FS and the mark", { skip }, () => {
+    const src = fs.readFileSync(path.resolve(import.meta.dirname, "../src/python/shared-packages.ts"), "utf8");
+    const at = src.indexOf("        put(files) {");
+    assert.ok(at > 0, "put is where this pin reads it");
+    const body = src.slice(at, src.indexOf("\n        },", at));
+    assert.doesNotMatch(body, /\bawait\b|\basync\b|runPython|\bpy\.|\.then\(/);
+    // The window closes before put returns: a put that awaited inside it would hand back a promise here.
+    assert.equal(shared.put([]), undefined);
+    const calls = [...body.matchAll(/([A-Za-z_][\w.]*)\s*\(/g)].map((m) => m[1]).filter((c) => !["put", "for", "if"].includes(c));
+    assert.deepEqual([...new Set(calls)].sort(), ["FS.close", "FS.mkdirTree", "FS.open", "FS.write", "at.lastIndexOf", "at.slice", "mark", "readOnlyState"]);
+    // `mark` walks the FS's nodes only.
+    const markBody = src.slice(src.indexOf("    const mark = () => {"), src.indexOf("    mark();\n"));
+    assert.doesNotMatch(markBody, /\bawait\b|\basync\b|runPython|\bpy\.|\.then\(|queueMicrotask|setTimeout/);
+});
+
+test("the completer's load writes nothing after boot: its packages are in place already", { skip }, async () => {
+    await py.loadPackage(PY_LAZY_LOADS);
+    const r = await cell(`import jedi\njedi.__file__`);
+    assert.equal(r.value, `${SHARED_PACKAGES}/jedi/__init__.py`);
+});
