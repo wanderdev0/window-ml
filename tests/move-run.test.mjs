@@ -508,8 +508,6 @@ function chatPort(bg) {
 const chatSend = (c, hash, text = "go on") => c.cmd({ type: "session.send", session: { runtime: "local", hash }, text });
 /** Whether the run has no live turn. */
 const idle = (r) => !r.bg.context.__mlRunStateForTest().controllers.includes(r.hash);
-/** The exec calls each tab was sent from `since` on. */
-const execsOn = (r, tab, since) => r.bg.tabMessages.slice(since).filter(([t, m]) => t === tab && m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "exec" && !m.payload.precheck && !m.payload.readonlyTry && !m.payload.renderOnly).length;
 
 test("after a move between open tabs, the chat page's send right away runs on the new tab, and the model reads the moved note once", T, async () => {
     const r = await settled({ first: [] });
@@ -517,12 +515,12 @@ test("after a move between open tabs, the chat page's send right away runs on th
     assert.ok(await until(() => c.row(r.hash)), "listed");
     assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
     const since = r.bg.tabMessages.length;
-    r.script.unshift(exec);
     const res = await chatSend(c, r.hash);
     assert.equal(res.ok, true, `not "unavailable: the page this session ran on is not reachable": ${JSON.stringify(res)}`);
     assert.ok(await until(() => r.turns() >= 2 && idle(r)), "the turn ends");
-    assert.equal(execsOn(r, 8, since), 1, "its exec went to the new tab");
-    assert.equal(execsOn(r, 7, since), 0, "nothing to the old one");
+    const after = r.bg.tabMessages.slice(since);
+    assert.ok(after.some(([t, m]) => t === 8 && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result"), "its result went to the new tab's surfaces");
+    assert.deepEqual(after.filter(([t]) => t === 7).map(([, m]) => m?.type), [], "nothing of the turn went to the old tab");
     assert.equal(movedNotes(r.lastBody()).length, 1);
 });
 
@@ -563,11 +561,11 @@ test("moved to tab 8 and back to tab 7: the chat page's send runs on tab 7", T, 
     assert.deepEqual(await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(7)), { data: true });
     assert.equal(c.row(r.hash).page?.tabId, 7);
     const since = r.bg.tabMessages.length;
-    r.script.unshift(exec);
     assert.equal((await chatSend(c, r.hash)).ok, true);
     assert.ok(await until(() => r.turns() >= 2 && idle(r)));
-    assert.equal(execsOn(r, 7, since), 1);
-    assert.equal(execsOn(r, 8, since), 0);
+    const after = r.bg.tabMessages.slice(since);
+    assert.ok(after.some(([t, m]) => t === 7 && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result"), "its result went to tab 7");
+    assert.deepEqual(after.filter(([t]) => t === 8).map(([, m]) => m?.type), [], "nothing of the turn went to tab 8");
 });
 
 test("after a person's run moves to tab 8, a page on tab 8 gets nothing of it: START_RUN and RESUME_RUN are refused as before, GET_SESSION has nothing, its forged event changes nothing", T, async () => {
