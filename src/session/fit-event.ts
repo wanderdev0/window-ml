@@ -1,0 +1,121 @@
+// fit-event.ts — a session event slimmed to fit a byte budget on the hub's wire, the one rule the live stream and
+// `session.backfill` both follow, so a live copy and a backfilled copy of one event are the same.
+//
+// The hub closes a connection that sends a payload over its limit, and one screenshot step can be larger than that.
+// What goes, in order: every picture (a `data:image/` string, anywhere in the event), then the largest other top-level
+// fields, the text last. The fields an approval card needs (`CARD_FIELDS`) are never dropped one by one: a gate is
+// answerable whole, or it becomes the stub (`omitted: "all"`) and a client says it waits on the computer. Never a card
+// with some of its arguments. Slimming is on the wire only: the store, the export and the model see the whole event.
+
+import type { MlDebugEvent } from "../contract";
+
+const encoder = new TextEncoder();
+
+/** The UTF-8 length of a value's JSON: what the hub measures, after sealing adds its own part. */
+export function jsonBytes(v: unknown): number {
+    return encoder.encode(JSON.stringify(v)).length;
+}
+
+/** What a client draws for an event a hub slimmed (`omitted` set), wherever the event is shown. */
+export const OMITTED_NOTE = "Too large to show over the hub; open this session on the computer.";
+/** What a client draws in place of approve/deny for a gate that arrived as the stub (`omitted: "all"`). */
+export const GATE_ON_COMPUTER = "This approval waits on the computer";
+
+/** Room an event leaves in a hub payload for what goes around it: the stream message's own fields, the sealed frame's
+ *  nonce, tag and signature, and a backfill page's keys. Measured well under this (`tests/fit-event.test.mjs`). */
+export const HUB_EVENT_ROOM = 16 * 1024;
+
+/** The most bytes one event may take on the hub's wire, for a hub whose payload limit is `maxPayloadBytes`. The live
+ *  stream and a backfill page both fit an event to this, so the two copies of one event agree. */
+export function hubEventBudget(maxPayloadBytes: number): number {
+    return Math.max(0, maxPayloadBytes - HUB_EVENT_ROOM);
+}
+
+/** Fields that say WHICH event this is and where it goes: kept even in the stub. `awaitingApproval` is not among them:
+ *  a stub of a gate carries `approvalOnComputer` instead, so a client too old to know `omitted` reads a running step,
+ *  never a gate it could approve without seeing its arguments. */
+const IDENTITY_FIELDS = ["kind", "id", "ts", "save", "session", "step", "localStep", "seq", "turn", "sayId", "requestId", "pending", "tool", "approval"] as const;
+
+/** Everything an approval card (a tool gate, or a site's start card) needs to be answered from a phone: never dropped
+ *  one at a time. */
+export const CARD_FIELDS: readonly string[] = [...IDENTITY_FIELDS, "awaitingApproval", "arguments", "askWhy", "asks", "argIssues", "ask"];
+
+/** Fields a reader dereferences without a guard, today and in every phone app already installed: reduced to a skeleton
+ *  of the same shape rather than removed. */
+const SKELETONS: Record<string, (v: unknown) => unknown> = {
+    request: (v) => ({ model: (v as { model?: unknown } | null)?.model ?? null, messages: [] }),
+};
+
+/** Kinds with no stub: a reader cannot draw one without the fields the stub would drop, so one that cannot be fitted
+ *  with its card whole is not sent at all (the caller records it). A site's start card is the one. */
+const NO_STUB = new Set(["agent-start-ask"]);
+
+/** Text a person reads: dropped only once nothing else is left to drop. */
+const TEXT_FIELDS = new Set(["thought", "text", "task", "content", "error", "message"]);
+
+const isPicture = (v: unknown): boolean => typeof v === "string" && v.startsWith("data:image/");
+
+/** A copy with every picture taken out, and whether one was. A property that held only pictures is removed. */
+function withoutPictures(v: unknown): { value: unknown; dropped: boolean; remove: boolean } {
+    if (isPicture(v)) return { value: undefined, dropped: true, remove: true };
+    if (Array.isArray(v)) {
+        let dropped = false;
+        const out: unknown[] = [];
+        for (const x of v) {
+            const r = withoutPictures(x);
+            dropped ||= r.dropped;
+            if (!r.remove) out.push(r.value);
+        }
+        return { value: out, dropped, remove: dropped && out.length === 0 && v.length > 0 };
+    }
+    if (v && typeof v === "object") {
+        let dropped = false;
+        const out: Record<string, unknown> = {};
+        for (const [k, x] of Object.entries(v)) {
+            const r = withoutPictures(x);
+            dropped ||= r.dropped;
+            if (!r.remove) out[k] = r.value;
+        }
+        return { value: dropped ? out : v, dropped, remove: false };
+    }
+    return { value: v, dropped: false, remove: false };
+}
+
+/**
+ * `ev` as it may go over the hub in at most `maxBytes` of JSON: itself when it fits, else a copy with `omitted` naming
+ * what was left out (`"images"` for every picture, a field's name for a field), or the stub (`omitted: "all"`) holding
+ * only its identity. Null when even the stub is over: the caller drops the event and records it. Deterministic, so the
+ * same event and budget give the same answer wherever it is asked.
+ */
+export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | null {
+    if (jsonBytes(ev) <= maxBytes) return ev;
+    const omitted: string[] = [];
+    const pics = withoutPictures(ev);
+    let out = pics.value as Record<string, unknown>;
+    if (pics.dropped) {
+        omitted.push("images");
+        out = { ...out, omitted: [...omitted] };
+        if (jsonBytes(out) <= maxBytes) return out as unknown as MlDebugEvent;
+    } else out = { ...out };
+    const card = new Set(CARD_FIELDS);
+    const size = (k: string): number => jsonBytes(out[k]);
+    const droppable = Object.keys(out).filter((k) => !card.has(k) && k !== "omitted" && out[k] !== undefined);
+    // Largest first, the text after everything else; ties by name, so the order never depends on how keys were added.
+    droppable.sort((a, b) => Number(TEXT_FIELDS.has(a)) - Number(TEXT_FIELDS.has(b)) || size(b) - size(a) || (a < b ? -1 : a > b ? 1 : 0));
+    for (const k of droppable) {
+        if (k in SKELETONS) out[k] = SKELETONS[k](out[k]);
+        else delete out[k];
+        omitted.push(k);
+        out.omitted = [...omitted];
+        if (jsonBytes(out) <= maxBytes) return out as unknown as MlDebugEvent;
+    }
+    // Only the card is left and it is still over: the stub, never a card missing part of what it asks about.
+    if (NO_STUB.has(ev.kind)) return null;
+    const whole = ev as unknown as Record<string, unknown>;
+    const stub: Record<string, unknown> = {};
+    for (const k of IDENTITY_FIELDS) if (whole[k] !== undefined) stub[k] = whole[k];
+    for (const k of Object.keys(SKELETONS)) if (whole[k] !== undefined) stub[k] = SKELETONS[k](whole[k]);
+    if (whole.awaitingApproval) stub.approvalOnComputer = true;
+    stub.omitted = "all";
+    return jsonBytes(stub) <= maxBytes ? (stub as unknown as MlDebugEvent) : null;
+}

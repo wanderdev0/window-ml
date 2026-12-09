@@ -1,0 +1,145 @@
+// fitEvent (src/session/fit-event.ts): a session event slimmed to a byte budget for the hub's wire, the one function
+// both the live stream and session.backfill go through. Bytes are UTF-8 of the JSON; pictures go first, then the largest
+// other fields, the text last; an approval card is whole or replaced by a stub that says it waits on the computer.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const { fitEvent, jsonBytes, CARD_FIELDS } = await import("../src/session/fit-event.ts");
+
+const base = (kind, over = {}) => ({ kind, id: "aaaa0001", ts: 5, save: true, session: { hash: "aaaa0001", turn: 0 }, ...over });
+const img = (n) => `data:image/png;base64,${"A".repeat(n)}`;
+
+// --- measured in bytes ---
+
+test("jsonBytes is the UTF-8 length of the JSON, not its character count", () => {
+    assert.equal(jsonBytes({ t: "é" }), Buffer.byteLength(JSON.stringify({ t: "é" }), "utf8"));
+    assert.equal(jsonBytes({ t: "😀" }), 12);
+});
+
+test("an event that fits by characters but not by bytes is slimmed", () => {
+    const ev = base("agent-say", { text: "hi", result: "é".repeat(600) });
+    const chars = JSON.stringify(ev).length;
+    assert.ok(jsonBytes(ev) > chars);
+    const budget = chars + 10;
+    const out = fitEvent(ev, budget);
+    assert.ok(jsonBytes(out) <= budget, `${jsonBytes(out)} > ${budget}`);
+    assert.deepEqual(out.omitted, ["result"]);
+});
+
+test("an event that fits is returned as it is, the same object, with no omitted", () => {
+    const ev = base("agent-say", { text: "hi" });
+    assert.equal(fitEvent(ev, 10_000), ev);
+});
+
+// --- pictures first, the text last ---
+
+test("a say with a picture too large keeps its text and loses the picture", () => {
+    const ev = base("agent-say", { text: "look at this", images: [img(50_000)] });
+    const out = fitEvent(ev, 2_000);
+    assert.equal(out.text, "look at this");
+    assert.equal(out.images, undefined);
+    assert.deepEqual(out.omitted, ["images"]);
+    assert.equal(ev.images.length, 1, "the original is untouched");
+});
+
+test("pictures nested anywhere (a chat request's messages, a step's render) are dropped before any field", () => {
+    const chat = base("chat", { streaming: false, config: {}, request: { model: "m", messages: [{ role: "user", content: "what is this", images: [img(40_000)] }] } });
+    const out = fitEvent(chat, 2_000);
+    assert.equal(out.request.messages[0].content, "what is this");
+    assert.equal(out.request.messages[0].images, undefined, "a property that held only pictures is removed, as at the top");
+    assert.deepEqual(out.omitted, ["images"]);
+    const step = base("agent-step", { step: 2, seq: 2, tool: "look", thought: "checking", renderOut: { kind: "image", src: img(40_000) }, result: "ok" });
+    const s = fitEvent(step, 2_000);
+    assert.equal(s.thought, "checking");
+    assert.equal(s.result, "ok");
+    assert.equal(s.renderOut.src, undefined);
+    assert.deepEqual(s.omitted, ["images"]);
+});
+
+test("with the pictures gone and still too large, the largest other fields go first and the text last", () => {
+    const ev = base("agent-step", { step: 3, seq: 3, tool: "exec", thought: "t".repeat(800), result: "r".repeat(3_000), modelResult: "m".repeat(2_000), reasoning: "z".repeat(500) });
+    const out = fitEvent(ev, 1_500);
+    assert.ok(jsonBytes(out) <= 1_500);
+    assert.deepEqual(out.omitted, ["result", "modelResult"], "the largest first, and only as many as it takes");
+    assert.equal(out.thought, ev.thought, "the text is kept while anything else can go");
+    const tight = fitEvent(ev, 700);
+    assert.deepEqual(tight.omitted, ["result", "modelResult", "reasoning", "thought"], "the text goes only after everything else");
+});
+
+// --- an approval is answerable whole, or says it waits on the computer ---
+
+test("a pending gate keeps every field its card needs, whatever else goes", () => {
+    const gate = base("agent-step", { step: 4, seq: 4, pending: true, awaitingApproval: true, tool: "exec", arguments: { code: "document.title" }, askWhy: { kind: "policy", text: "why" }, result: "r".repeat(5_000), thought: "x".repeat(2_000) });
+    const out = fitEvent(gate, 900);
+    for (const k of ["seq", "step", "pending", "awaitingApproval", "tool", "arguments", "askWhy"]) assert.deepEqual(out[k], gate[k], k);
+    assert.notEqual(out.omitted, "all");
+});
+
+test("a gate whose card alone is over the budget becomes the stub: no arguments, omitted all, still pending at its seq", () => {
+    const gate = base("agent-step", { step: 4, seq: 4, pending: true, awaitingApproval: true, tool: "exec", arguments: { code: "x".repeat(5_000) } });
+    const out = fitEvent(gate, 600);
+    assert.equal(out.omitted, "all");
+    assert.equal(out.arguments, undefined, "never a card with SOME of its arguments");
+    assert.equal(out.awaitingApproval, undefined, "an app too old to know `omitted` must not read an answerable gate");
+    assert.equal(out.approvalOnComputer, true);
+    assert.equal(out.pending, true);
+    assert.equal(out.seq, 4);
+    assert.equal(out.tool, "exec");
+});
+
+test("fields kept for the card are never in omitted unless the whole payload went", () => {
+    const gate = base("agent-step", { step: 4, seq: 4, pending: true, awaitingApproval: true, tool: "exec", arguments: { code: "a" }, result: "r".repeat(5_000) });
+    for (let budget = 300; budget < 6_000; budget += 97) {
+        const out = fitEvent(gate, budget);
+        if (out === null || out.omitted === "all" || out.omitted === undefined) continue;
+        for (const k of CARD_FIELDS) assert.ok(!out.omitted.includes(k), `${k} dropped at ${budget}`);
+    }
+});
+
+// --- every kind, never over ---
+
+const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
+
+test("every event kind the contract defines, padded far past the budget in every field, comes out within it", () => {
+    const BUDGET = 1_000;
+    for (const kind of KINDS) {
+        const huge = base(kind, { step: 1, seq: 1, tool: "exec", pending: true, awaitingApproval: true, text: "t".repeat(20_000), task: "k".repeat(20_000), result: "r".repeat(20_000), arguments: { a: "a".repeat(20_000) }, images: [img(20_000)], request: { messages: [{ content: "c".repeat(20_000) }] }, extra: { deep: "e".repeat(20_000) } });
+        const out = fitEvent(huge, BUDGET);
+        if (kind === "agent-start-ask") { assert.equal(out, null, "a start card has no stub: it is not sent, and the caller records that"); continue; }
+        assert.notEqual(out, null, kind);
+        assert.ok(jsonBytes(out) <= BUDGET, `${kind}: ${jsonBytes(out)}`);
+        assert.equal(out.kind, kind);
+        assert.equal(out.id, "aaaa0001");
+        assert.deepEqual(out.session, huge.session);
+    }
+});
+
+test("the same event and budget give the same answer every time, so a live copy and a backfilled copy agree", () => {
+    const ev = base("agent-step", { step: 2, seq: 2, tool: "look", thought: "t", renderOut: { src: img(9_000) }, result: "r".repeat(4_000) });
+    assert.deepEqual(fitEvent(ev, 1_200), fitEvent(structuredClone(ev), 1_200));
+});
+
+test("an event whose bare identity is over the budget cannot be fitted, and says so with null", () => {
+    assert.equal(fitEvent(base("agent", { id: "x".repeat(5_000) }), 1_000), null);
+});
+
+// --- what every reader, old ones included, dereferences ---
+
+test("a chat event's request is reduced to a skeleton of the same shape, never removed, in a slim copy and in the stub", () => {
+    const chat = base("chat", { streaming: false, config: { c: "c".repeat(3_000) }, request: { model: "m", messages: [{ role: "user", content: "x".repeat(5_000) }] } });
+    const slim = fitEvent(chat, 800);
+    assert.equal(slim.request.model, "m");
+    assert.deepEqual(slim.request.messages, []);
+    const stub = fitEvent({ ...chat, arguments: { a: "y".repeat(2_000) } }, 650);
+    assert.equal(stub.omitted, "all");
+    assert.deepEqual(stub.request, { model: "m", messages: [] });
+});
+
+test("a site's start card whose ask is over the budget is not sent at all, never a stub; with room for its ask it keeps it whole", () => {
+    const ask = { requestId: "r1", kind: "start", origin: "https://a.example", task: "t".repeat(5_000) };
+    assert.equal(fitEvent(base("agent-start-ask", { ask }), 1_000), null);
+    const small = { ...ask, task: "read it" };
+    const out = fitEvent(base("agent-start-ask", { ask: small, extra: "e".repeat(5_000) }), 1_000);
+    assert.deepEqual(out.ask, small);
+    assert.deepEqual(out.omitted, ["extra"]);
+});
