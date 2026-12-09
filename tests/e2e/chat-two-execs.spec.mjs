@@ -79,6 +79,12 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
             document.addEventListener("animationend", (e) => { if (sizedKeyframes.has(e.animationName)) ended.push({ id: idOf(e.target), props: sizedKeyframes.get(e.animationName) }); }, true);
             document.addEventListener("transitionrun", (e) => { if (SIZED.has(e.propertyName)) fresh.push({ node: e.target, props: [e.propertyName] }); }, true);
             document.addEventListener("transitionend", (e) => { if (SIZED.has(e.propertyName)) ended.push({ id: idOf(e.target), props: [e.propertyName] }); }, true);
+            // TEMPORARY measurement (the approval card left mid-close as its step settled, b890f6180): every CSS animation or
+            // transition CANCELLED, with where, and each frame's approval cards as they are styled. Printed on a pass too.
+            const cancels = [];
+            const cancelled = (kind, name, t) => { const cell = t.closest?.(".live-call, .astep.tool"); cancels.push({ t: Math.round(performance.now() - t0), kind, name, on: tag(t), id: idOf(t), cell: cell ? idOf(cell) : null, cls: String(t.className ?? ""), connected: t.isConnected }); };
+            document.addEventListener("animationcancel", (e) => cancelled("animation", e.animationName, e.target), true);
+            document.addEventListener("transitioncancel", (e) => cancelled("transition", e.propertyName, e.target), true);
             const animate = Element.prototype.animate;
             Element.prototype.animate = function (frames, opts) {
                 const a = animate.call(this, frames, opts);
@@ -135,6 +141,8 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     written: w ? parseFloat(getComputedStyle(w).opacity) : null,
                     foot: [".run-stats", ".usage-gauge"].map((q) => { const e = document.querySelector(q); return e ? getComputedStyle(e).animationName : ""; }).join(","),
                     ended: ended.splice(0),
+                    cancels: cancels.splice(0),
+                    cards: [...document.querySelectorAll(".astep-approve")].map((c) => { const cs = getComputedStyle(c); return { id: idOf(c), cls: c.className, an: cs.animationName, display: cs.display, h: Math.round(c.getBoundingClientRect().height), run: c.getAnimations().map((a) => `${a.animationName || a.transitionProperty || a.id || "anon"}:${a.playState}`).join(",") }; }),
                     // An ease that ended since the last frame, with where it was going and where its box is now (`again`: a new size animation already moves it).
                     settled: settled.splice(0).map((s) => ({ cell: cellEls.findIndex((c) => c.contains(s.node)), kid: (() => { const k = cellEls.find((c) => c.contains(s.node)); const c = k && [...k.children].find((x) => x.contains(s.node)); return c ? idOf(c) : null; })(), cls: tag(s.node), name: s.name, end: Math.round(s.end), h: s.node.isConnected ? Math.round(s.node.getBoundingClientRect().height) : null, again: s.node.getAnimations().some((a) => a.playState === "running" && isSized(a)) })),
                 });
@@ -158,6 +166,14 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         await chat.getByRole("button", { name: /^Approve/ }).last().click();
         await chat.waitForTimeout(4000);
         const [f, seeks] = await chat.evaluate(() => [window.__f, window.__seek]);
+        // TEMPORARY measurement, printed pass or fail: every cancel, and each approval card's last frames before it left.
+        console.log(`cancels: ${JSON.stringify(f.flatMap((r) => r.cancels ?? []))}`);
+        const cardIds = [...new Set(f.flatMap((r) => (r.cards ?? []).map((c) => c.id)))];
+        for (const id of cardIds) {
+            const seen = f.map((r, i) => [i, (r.cards ?? []).find((c) => c.id === id)]).filter(([, c]) => c);
+            const lastI = seen.at(-1)[0];
+            console.log(`card ${id} left after frame ${Math.round(f[lastI].t)}ms; its last frames: ${JSON.stringify(seen.slice(-6).map(([i, c]) => ({ t: Math.round(f[i].t), ...c })))}; next frame's cancels: ${JSON.stringify(f[lastI + 1]?.cancels ?? null)}`);
+        }
         expect(errors).toEqual([]);
         const dump = (m) => `${m}\n${f.filter((_, i) => i % 4 === 0).map((r) => `${Math.round(r.t)}ms th=${r.thinking} ` + r.cells.map((c) => `${c.live ? "L" : "S"}(${c.path})[${c.cls}]${c.h}${c.open ? "o" : ""}${c.rail ? "|" : "_"}${c.card ? "$" : ""}`).join(" ")).join("\n")}`;
         /** a seeked curve, as it failed: the animation, its duration and what was read at each tenth of it */
