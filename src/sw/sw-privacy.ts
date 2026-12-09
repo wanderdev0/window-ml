@@ -112,6 +112,24 @@ export async function sessionCovered(): Promise<boolean> {
 }
 
 /**
+ * Whether a page's URL is covered where there is no live tab to key on (a session resumed with no tab names the page it
+ * was on, from its stored row): "all tabs", or the URL's hash ({@link urlHash}, the exact string, as the restart match
+ * hashes it) is one the switch holds, bound to a tab or pending. Fails closed: a switch or a hash that cannot be read is
+ * covered. With no hash held, nothing is hashed, so no salt is made.
+ * @param url the page's URL as stored
+ * @returns true when the model must not read it
+ */
+export async function urlCovered(url: string): Promise<boolean> {
+    try {
+        const s = await privacyState();
+        if (s.all) return true;
+        const held = new Set([...Object.values(s.urls), ...s.pending]);
+        if (!held.size || !url) return false;
+        return held.has(await urlHash(url));
+    } catch { return true; }
+}
+
+/**
  * Record a refusal in the run log (the tab id and the gate, never the URL) and return the fixed text the model reads.
  * @param gate the choke point
  * @param at the tab the call was for, and the run when the caller knows it
