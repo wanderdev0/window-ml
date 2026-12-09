@@ -255,22 +255,27 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
     let tokensIn = 0, tokensOut = 0, subcallTokens = 0;
 
     // Every figure here is read from stored data (a restore, the archive), so it is read defensively: a count is a
-    // finite number >= 0 or 0 (never a string concatenated in), and a model that is not a non-empty string is
-    // "(unknown)" (the sort's localeCompare needs strings).
-    const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+    // finite number >= 0 or 0 (never a string concatenated in), capped at MAX_SAFE_INTEGER, and every sum is clamped
+    // there too (`plus`), so no total is Infinity (which serialises as null) or an inexact integer. A model that is
+    // not a non-empty string is "(unknown)" (the sort's localeCompare needs strings), and a row whose calls and tokens
+    // would all be zero is not made.
+    const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? Math.min(x, Number.MAX_SAFE_INTEGER) : 0);
+    const plus = (a: number, b: number): number => Math.min(a + b, Number.MAX_SAFE_INTEGER);
     const tally = (model: unknown, calls: number, inTok: number, outTok: number) => {
         const key = typeof model === "string" && model ? model : "(unknown)";
-        const e = byModel.get(key) || { model: key, calls: 0, tokensIn: 0, tokensOut: 0 };
-        e.calls += calls;
-        e.tokensIn += inTok;
-        e.tokensOut += outTok;
-        byModel.set(key, e);
+        const e = byModel.get(key);
+        if (!e && !calls && !inTok && !outTok) return;
+        const row = e || { model: key, calls: 0, tokensIn: 0, tokensOut: 0 };
+        row.calls = plus(row.calls, calls);
+        row.tokensIn = plus(row.tokensIn, inTok);
+        row.tokensOut = plus(row.tokensOut, outTok);
+        byModel.set(key, row);
     };
     const add = (model: unknown, u: TokenUsage | undefined) => {
         if (!u) return;
         const p = count(u.promptTokens), c = count(u.completionTokens);
-        tokensIn += p;
-        tokensOut += c;
+        tokensIn = plus(tokensIn, p);
+        tokensOut = plus(tokensOut, c);
         tally(model, 1, p, c);
     };
     // A step's sub-calls by the model each went to; what its byModel does not name (a record from before it
@@ -279,12 +284,12 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
     // more than the aggregate are not believed: the whole sub-call goes to "(unknown)".
     const addSub = (sub: NonNullable<ExportStep["subUsage"]>) => {
         const p = count(sub.prompt), c = count(sub.completion), n = count(sub.calls);
-        subcallTokens += p + c;
+        subcallTokens = plus(subcallTokens, plus(p, c));
         const named = (Array.isArray(sub.byModel) ? (sub.byModel as unknown[]) : [])
             .filter((m): m is { model: string; prompt?: unknown; completion?: unknown; calls?: unknown } =>
                 !!m && typeof m === "object" && typeof (m as { model?: unknown }).model === "string")
             .map((m) => ({ model: m.model, p: count(m.prompt), c: count(m.completion), n: count(m.calls) }));
-        const sumP = named.reduce((t, m) => t + m.p, 0), sumC = named.reduce((t, m) => t + m.c, 0), sumN = named.reduce((t, m) => t + m.n, 0);
+        const sumP = named.reduce((t, m) => plus(t, m.p), 0), sumC = named.reduce((t, m) => plus(t, m.c), 0), sumN = named.reduce((t, m) => plus(t, m.n), 0);
         if (sumP > p || sumC > c || sumN > n) { tally(undefined, n, p, c); return; }
         for (const m of named) tally(m.model, m.n, m.p, m.c);
         if (p - sumP > 0 || c - sumC > 0) tally(undefined, n - sumN, p - sumP, c - sumC);
