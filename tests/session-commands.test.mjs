@@ -931,6 +931,22 @@ test("an oversize event backfilled over the hub is the copy the live stream sent
     assert.deepEqual(r.data.events.at(-1), fitEvent(huge[94], hubEventBudget(LIMIT)), "what SessionPublisher.publish sends for it (session-publisher.ts)");
 });
 
+test("an event between the hub's event budget and the page's room, with no picture, is backfilled as the live copy: the per-event cut is the smaller of the two", async () => {
+    const { fitEvent, hubEventBudget } = await import("../src/session/fit-event.ts");
+    const LIMIT = (1 << 20) - 1024;
+    const PAGE = LIMIT - 5_000;
+    const big = ev("aaaa0001", "agent-step", { step: 95, seq: 95, tool: "exec", thought: "ran it", result: "r".repeat(LIMIT - 12_000) });
+    assert.ok(utf8(big) > hubEventBudget(LIMIT) && utf8(big) < PAGE - 1024, `${utf8(big)} lies between ${hubEventBudget(LIMIT)} and ${PAGE - 1024}`);
+    const events = SHOTS(10).map((e, i) => (i === 94 ? big : e));
+    const w = world({ storedEvents: async () => events });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, { via: "hub", scopes: ["view"], resultBytes: PAGE, hubPayloadBytes: LIMIT });
+    const live = fitEvent(big, hubEventBudget(LIMIT));
+    assert.deepEqual(live.omitted, ["result"], "the live stream slims it");
+    assert.deepEqual(r.data.events.at(-1), live, "and the backfill page carries the same copy, not the whole event that would fit its page");
+});
+
 test("a session this runtime does not KEEP is paged out of the ring it is still holding", async () => {
     // It was never written anywhere, so the ring IS its history. Answering an empty page threw away events the
     // runtime still had, which is what left a phone that joined a run late looking at a transcript with no start.
