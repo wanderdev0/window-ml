@@ -123,6 +123,24 @@ test("the errors of both levels are sorted by position, not listed level by leve
     assert.deepEqual(q.errors.map(e => e.construct), ["level-2", "toFixed", "level-2"]);
 });
 
+test("no error is listed twice: each node a template names is checked once at each level", async () => {
+    // every template the level-1 rows build, against values that fail many of their chains
+    const { ACCEPTED } = await import("./fixtures/view/accepted.mjs");
+    const templates = [
+        ...ACCEPTED.map(a => a.template),
+        T("{data.zz}{data.zz}"), T("{data.zz.toFixed(2)}"), T("{(data.zz).toFixed<number>(2)}"),
+        "({ data }) => <Stack>{data.zz.map(i => <Text>{i.q}</Text>)}</Stack>",
+        "({ data }) => <Stack>{data.zz?.map(i => <Text>{i}</Text>)}</Stack>",
+        "({ data }) => <Text>a</Text>\n({ data }) => <Text>{data.zz}</Text>",
+        "({ data }) => <Link href={data.zz}>{data.zz}</Link>",
+        "({ data }) => <Text>{data.a < data.zz > (data.e)}</Text>",
+    ];
+    for (const src of templates) for (const v of [{}, { a: 1, zz: [{}] }, null, [1], "x"]) {
+        const keys = check(src, v).errors.map(e => `${e.line}:${e.col}:${e.text}`);
+        assert.equal(new Set(keys).size, keys.length, `${JSON.stringify(src)} against ${JSON.stringify(v)}`);
+    }
+});
+
 // --- the success answer: the value's kinds and the counts ---
 
 test("on success, requires prints the value's own kind at each leaf and draws the count of each iteration", () => {

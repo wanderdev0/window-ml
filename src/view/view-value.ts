@@ -176,7 +176,7 @@ export function checkAgainst(l1: Level1, value: unknown): Level2 {
             errors.push({ line: c.line, col: c.col, endLine: c.endLine, endCol: c.endCol, text: failed, construct: "level-2" });
         }
     }
-    const all = dedupe([...l1.errors, ...errors]).sort((a, b) => a.line - b.line || a.col - b.col);
+    const all = [...l1.errors, ...errors].sort((a, b) => a.line - b.line || a.col - b.col);
     const counts = new Map<ViewNode, number>();
     if (l1.tree) countMaps(l1.tree, [], counts, rootBindings);
     if (all.length || !l1.tree) return { errors: all, counts };
@@ -194,7 +194,3 @@ function countMaps(n: ViewNode, scope: ChainUse["scope"], counts: Map<ViewNode, 
     } else if (n.k === "el") for (const c of n.children) countMaps(c, scope, counts, rootBindings);
 }
 
-function dedupe(errs: ViewError[]): ViewError[] {
-    const seen = new Set<string>();
-    return errs.filter(e => { const k = `${e.line}:${e.col}:${e.text}`; if (seen.has(k)) return false; seen.add(k); return true; });
-}
