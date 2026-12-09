@@ -243,7 +243,7 @@ export function f(x: string | number): void { void x; }
 // The ratchet is by LINE for a stranded block without @param: a change counts it only when it ADDED a line
 // inside the span, so editing a file that already holds one is not a failure.
 function gitFixture(base) {
-    const fx = fixture({ "src/a.ts": base });
+    const fx = fixture(typeof base === "string" ? { "src/a.ts": base } : base);
     const git = (...a) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a],
         { cwd: fx.root, encoding: "utf8" }).trim();
     git("init", "-q");
@@ -252,6 +252,19 @@ function gitFixture(base) {
     const sha = git("rev-parse", "HEAD");
     return { fx, git, sha, newSince: () => spawnSync(process.execPath, ["scripts/check-jsdoc.mjs", "--new", sha],
         { cwd: fx.root, encoding: "utf8" }) };
+}
+
+/**
+ * Commit `base`, then commit `change` (each a map of path to body) on top, and return what `--new <base>` says.
+ */
+function newAfter(base, change) {
+    const g = gitFixture(base);
+    try {
+        for (const [rel, body] of Object.entries(change)) writeFileSync(join(g.fx.root, rel), body);
+        g.git("commit", "-q", "-am", "change");
+        const r = g.newSince();
+        return { status: r.status, out: r.stdout + r.stderr };
+    } finally { g.fx.stop(); }
 }
 
 test("check-jsdoc: --new counts a stranded block only when the change adds a line inside its span", async () => {
@@ -288,4 +301,173 @@ export const MID = 0;
         assert.equal(r.status, 1, r.stdout + r.stderr);
         assert.match(r.stdout, /src\/a\.ts:1\tORPHANED\tstranded/);
     } finally { near.fx.stop(); }
+});
+
+test("check-jsdoc: the first block after code is not a module header (an import, a block, a blank, a block)", async () => {
+    const fx = fixture({
+        "src/a.ts": `import { x } from "./x";
+/** Prose that lost its declaration. */
+
+/** A. */
+export const A = x;
+`,
+    });
+    try {
+        const hits = orphans(fx);
+        assert.equal(hits.length, 1);
+        assert.match(hits[0][0], /^src\/a\.ts:2$/);
+    } finally { fx.stop(); }
+});
+
+test("check-jsdoc: a `//` line that mentions `/**` above the module header does not cost it the exemption", async () => {
+    // The `//` line is read as a block of its own; the header after it is still preceded only by `//` and blanks.
+    const fx = fixture({
+        "src/a.ts": `// a.ts — what it is for; its blocks open with /** and close with */.
+
+/** Prose about the module. */
+
+/** A. */
+export const A = 1;
+`,
+    });
+    try {
+        assert.deepEqual(orphans(fx), []);
+    } finally { fx.stop(); }
+});
+
+test("check-jsdoc: a one-line block with code after its `*/` documents that code, so the block below is not stranding it", async () => {
+    const fx = fixture({
+        "src/a.ts": `/** a */ export const x = 1;
+/** b */
+export const y = 2;
+`,
+    });
+    try {
+        assert.deepEqual(orphans(fx), []);
+    } finally { fx.stop(); }
+});
+
+test("check-jsdoc: end of file: blank lines after a block are not a next block, and a next block that ends the file is", async () => {
+    const fx = fixture({
+        "src/a.ts": `/** A. */
+export const A = 1;
+
+/** Trailing prose. */
+
+
+`,
+        "src/b.ts": `/** Stranded. */
+/** The last thing in the file. */`,
+    });
+    try {
+        assert.deepEqual(orphans(fx).map((r) => r[0]), ["src/b.ts:1"]);
+    } finally { fx.stop(); }
+});
+
+// --- --new: which added lines count against a stranded block ---
+
+test("check-jsdoc: --new reads every hunk of a file: only the SECOND hunk touches the span, and it counts", async () => {
+    const base = `export const TOP = 0;
+
+export const P1 = 1;
+export const P2 = 2;
+export const P3 = 3;
+
+/** Doc for A. */
+export const A = 1;
+`;
+    const r = newAfter({ "src/a.ts": base }, {
+        "src/a.ts": base.replace("export const TOP = 0;\n", "export const TOP = 0;\nexport const TOP2 = 0;\n")
+            .replace("/** Doc for A. */\n", "/** Doc for A. */\n/** New. */\nexport const NEW = 1;\n"),
+    });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /src\/a\.ts:8\tORPHANED\tstranded/);
+});
+
+test("check-jsdoc: --new reads every file of a diff: the span is in the SECOND file, and it counts", async () => {
+    const b = `export const B = 0;\n`;
+    const c = `/** Doc for C. */
+export const C = 1;
+`;
+    const r = newAfter({ "src/b.ts": b, "src/c.ts": c }, {
+        "src/b.ts": b + "export const B2 = 0;\n",
+        "src/c.ts": `/** Doc for C. */
+/** New. */
+export const NEW = 1;
+export const C = 1;
+`,
+    });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /src\/c\.ts:1\tORPHANED\tstranded/);
+    assert.doesNotMatch(r.out, /src\/b\.ts/);
+});
+
+test("check-jsdoc: --new counts the hunk's later added lines: the only one inside the span is not the hunk's first", async () => {
+    const base = `export const Z = 0;
+/** Doc for A. */
+export const A = 1;
+`;
+    const r = newAfter({ "src/a.ts": base }, {
+        "src/a.ts": base.replace("export const Z = 0;\n", "export const Z = 0;\nexport const Y = 0;\n/** New. */\n"),
+    });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /src\/a\.ts:3\tORPHANED\tstranded/);
+});
+
+test("check-jsdoc: --new span's lower bound: a line added just above the stranded block does not count, one ON its first line does", async () => {
+    const base = `export const Z = 0;
+/** Stranded. */
+/** Documented. */
+export const A = 1;
+`;
+    const above = newAfter({ "src/a.ts": base }, {
+        "src/a.ts": base.replace("export const Z = 0;\n", "export const Z = 0;\nexport const Y = 0;\n"),
+    });
+    assert.equal(above.status, 0, above.out);
+    assert.doesNotMatch(above.out, /stranded/);
+    const on = newAfter({ "src/a.ts": base }, {
+        "src/a.ts": base.replace("/** Stranded. */", "/** Stranded, and edited. */"),
+    });
+    assert.equal(on.status, 1, on.out);
+    assert.match(on.out, /src\/a\.ts:2\tORPHANED\tstranded/);
+});
+
+test("check-jsdoc: --new span's upper bound is the next block's LAST line: a multi-line next block edited only there counts", async () => {
+    const base = `/** Stranded. */
+/**
+ * Documented.
+ */
+export const A = 1;
+`;
+    const r = newAfter({ "src/a.ts": base }, {
+        "src/a.ts": base.replace(" */\nexport", " * More. */\nexport"),
+    });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /src\/a\.ts:1\tORPHANED\tstranded/);
+});
+
+test("check-jsdoc: --new counts an added line whose own text starts with `++`, so the lines after it keep their numbers", async () => {
+    const base = `let i = 0;
+/** Doc for A. */
+export const A = i;
+`;
+    const r = newAfter({ "src/a.ts": base }, {
+        "src/a.ts": base.replace("let i = 0;\n", "let i = 0;\n++i;\n/** New. */\n"),
+    });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /src\/a\.ts:3\tORPHANED\tstranded/);
+});
+
+test("check-jsdoc: --new keeps the FILE rule for a stranded block with @param: a doc added far away in that file counts it", async () => {
+    const base = `/** @param x the x */
+/** Documented. */
+export function f(x: number) { return x; }
+
+export const MID = 0;
+`;
+    const r = newAfter({ "src/a.ts": base }, {
+        "src/a.ts": base + "\n/** A new function. */\nexport function g() { return 1; }\n",
+    });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /src\/a\.ts:1\tORPHANED\tstranded/);
 });
