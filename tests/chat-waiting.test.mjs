@@ -1,0 +1,180 @@
+// chat-waiting.test.mjs — an opened session whose runtime has sent nothing says so (session-waiting.tsx, ChatStore.waiting):
+// "Loading…", then that it is waiting, then that the runtime has not answered, with a Retry that only subscribes again.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import { createRequire } from "node:module";
+
+const dom = new JSDOM("<body></body>", { pretendToBeVisual: true });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, getComputedStyle: dom.window.getComputedStyle, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event });
+const { h, render } = createRequire(import.meta.url)("preact");
+
+const { ChatStore, WAIT_SLOW_MS, WAIT_SILENT_MS } = await import("../src/chat/chat-store.ts");
+const { SessionWaiting, WAIT_NAME_MAX } = await import("../src/chat/session-waiting.tsx");
+const { sessionMap } = await import("../src/sidebar/store.ts");
+const { SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
+
+const KEY = "laptop:aaaa0001";
+const ID = { runtime: "laptop", hash: "aaaa0001" };
+const rt = { id: "laptop", name: "Work laptop", kind: "browser", online: true, contractVersion: SESSION_CONTRACT_VERSION, grants: [{ scope: "control" }], capabilities: { chat: true } };
+const agentStart = { kind: "agent", id: "aaaa0001", ts: 1000, save: true, session: { hash: "aaaa0001", turn: 0 }, task: "t", model: "m", maxSteps: 10, config: null };
+
+/** A host that answers nothing on its own: every subscription is held for the test to speak through, and every command is counted. */
+function quietHost() {
+    const subs = [], sent = [];
+    return {
+        subs, sent,
+        status: (fn) => { fn({ state: "online" }); return () => {}; },
+        runtimes: (fn) => { fn([rt]); return () => {}; },
+        sessions: () => () => {},
+        events: (id, listener, opts) => { const s = { id, listener, opts, off: false }; subs.push(s); return () => { s.off = true; }; },
+        send: async (c) => { sent.push(c.type); return { ok: false, error: { code: "unsupported", message: "no" } }; },
+    };
+}
+const backfilled = { type: "backfilled", session: ID, epoch: "e1", cursor: 0, truncated: false, from: 0 };
+const ticks = async () => { for (let i = 0; i < 6; i++) await null; };
+
+const clocked = new WeakSet();
+/** a fresh store over a quiet host, the clock mocked (once per test) */
+function world(t, opts) {
+    if (!clocked.has(t)) { clocked.add(t); t.mock.timers.enable({ apis: ["setTimeout"] }); }
+    sessionMap.clear();
+    const host = quietHost();
+    const store = new ChatStore(host, opts);
+    store.start();
+    t.after(() => store.dispose());
+    return { host, store };
+}
+
+// --- the store: how long a session has heard nothing ---
+
+test("waiting: a fresh subscription that hears nothing is `slow` at WAIT_SLOW_MS and `silent` at WAIT_SILENT_MS, not a moment before", (t) => {
+    const { store } = world(t);
+    store.open(KEY);
+    assert.equal(store.waiting.value.get(KEY), undefined, "just opened");
+    t.mock.timers.tick(WAIT_SLOW_MS - 1);
+    assert.equal(store.waiting.value.get(KEY), undefined);
+    t.mock.timers.tick(1);
+    assert.equal(store.waiting.value.get(KEY), "slow");
+    t.mock.timers.tick(WAIT_SILENT_MS - WAIT_SLOW_MS - 1);
+    assert.equal(store.waiting.value.get(KEY), "slow");
+    t.mock.timers.tick(1);
+    assert.equal(store.waiting.value.get(KEY), "silent");
+    assert.equal(WAIT_SLOW_MS, 4000);
+    assert.equal(WAIT_SILENT_MS, 15000);
+});
+
+test("waiting: anything the subscription hears clears it, an empty `backfilled` too, and it does not come back", (t) => {
+    const { host, store } = world(t);
+    store.open(KEY);
+    t.mock.timers.tick(WAIT_SLOW_MS);
+    assert.equal(store.waiting.value.get(KEY), "slow");
+    host.subs[0].listener(backfilled);
+    assert.equal(store.waiting.value.has(KEY), false, "an empty session's `backfilled` is an answer");
+    assert.equal(store.loaded.value.has(KEY), true);
+    t.mock.timers.tick(WAIT_SILENT_MS);
+    assert.equal(store.waiting.value.has(KEY), false, "the 15 s timer was stopped");
+
+    const two = world(t);
+    two.store.open(KEY);
+    two.host.subs[0].listener({ type: "event", v: SESSION_CONTRACT_VERSION, session: ID, epoch: "e1", cursor: 1, event: agentStart });
+    t.mock.timers.tick(WAIT_SILENT_MS);
+    assert.equal(two.store.waiting.value.has(KEY), false, "an event before the first timer: never waiting");
+});
+
+test("waiting: closing the session, or opening another, takes it back and stops its timers", (t) => {
+    const { store } = world(t);
+    store.open(KEY);
+    t.mock.timers.tick(WAIT_SLOW_MS);
+    store.open("laptop:aaaa0002");
+    assert.equal(store.waiting.value.has(KEY), false);
+    t.mock.timers.tick(WAIT_SILENT_MS);
+    assert.equal(store.waiting.value.has(KEY), false, "the old session's 15 s timer did not fire");
+    assert.equal(store.waiting.value.get("laptop:aaaa0002"), "silent", "the new one waits on its own clock");
+    store.close();
+    assert.equal(store.waiting.value.size, 0);
+});
+
+test("waiting: Retry subscribes this session again and does nothing else: no command, the old subscription released", (t) => {
+    const { host, store } = world(t);
+    store.open(KEY);
+    t.mock.timers.tick(WAIT_SILENT_MS);
+    assert.equal(store.waiting.value.get(KEY), "silent");
+    const before = [...host.sent];
+    store.retry(KEY);
+    assert.deepEqual(host.sent, before, "a Retry sends no command: nothing that starts, resumes or reaches a run");
+    assert.equal(host.subs.length, 2, "one new subscription");
+    assert.equal(host.subs[0].off, true, "the old one released");
+    assert.deepEqual(host.subs[1].id, ID, "for this session");
+    assert.equal(host.subs[1].opts, undefined, "from the start: nothing had arrived to resume from");
+    assert.equal(store.waiting.value.has(KEY), false, "asking again starts the wait over");
+    t.mock.timers.tick(WAIT_SLOW_MS);
+    assert.equal(store.waiting.value.get(KEY), "slow");
+    store.retry("laptop:aaaa0002");
+    assert.equal(host.subs.length, 2, "a Retry for a session that is not open does nothing");
+});
+
+test("waiting: a session the phone holds a copy of draws from the copy and never waits, however long the runtime is silent", async (t) => {
+    const copy = { v: 1, key: KEY, feed: { epoch: "e1", cursors: [1] }, events: [{ pos: 1, event: agentStart }], earlier: null, truncated: false };
+    const cache = { load: async (k) => (k === KEY ? copy : null), save: async () => {}, drop: async () => {}, clear: async () => {} };
+    const { host, store } = world(t, { cache });
+    store.open(KEY);
+    await ticks();
+    assert.ok(host.subs[0]?.opts?.since, "it resumed from the copy");
+    t.mock.timers.tick(WAIT_SILENT_MS * 2);
+    assert.equal(store.waiting.value.has(KEY), false);
+
+    const empty = { load: async () => null, save: async () => {}, drop: async () => {}, clear: async () => {} };
+    const two = world(t, { cache: empty });
+    two.store.open(KEY);
+    await ticks();
+    t.mock.timers.tick(WAIT_SLOW_MS);
+    assert.equal(two.store.waiting.value.get(KEY), "slow", "with no copy, the phone waits like any other page");
+});
+
+// --- what the page shows ---
+
+const mount = (vnode) => { const root = document.createElement("div"); document.body.appendChild(root); render(vnode, root); return root; };
+const head = (root) => root.querySelector(".chat-wait-head")?.textContent;
+
+test("waiting, shown: Loading…, then waiting for the runtime by name, then that it has not answered, with Retry", () => {
+    assert.equal(mount(h(SessionWaiting, { wait: undefined, name: "Work laptop", onRetry: () => {} })).textContent, "Loading…");
+    const slow = mount(h(SessionWaiting, { wait: "slow", name: "Work laptop", onRetry: () => {} }));
+    assert.equal(head(slow), "Waiting for Work laptop…");
+    assert.equal(slow.querySelector(".chat-wait-note").textContent, "Nothing has arrived from it yet. This fills in as soon as it answers.");
+    assert.equal(slow.querySelector("button"), null, "nothing to press yet");
+    let n = 0;
+    const silent = mount(h(SessionWaiting, { wait: "silent", name: "Work laptop", onRetry: () => { n++; } }));
+    assert.equal(head(silent), "Work laptop hasn't answered.");
+    const b = silent.querySelector("button");
+    assert.equal(b.textContent, "Retry");
+    b.click();
+    assert.equal(n, 1);
+    for (const r of [slow, silent]) assert.equal(r.querySelector(".chat-wait").getAttribute("role"), "status", "read out, not alarmed");
+});
+
+test("waiting, shown: with no runtime name, a fixed phrase", () => {
+    for (const name of [undefined, null, "", "   "]) {
+        assert.equal(head(mount(h(SessionWaiting, { wait: "slow", name, onRetry: () => {} }))), "Waiting for this session's runtime…");
+        assert.equal(head(mount(h(SessionWaiting, { wait: "silent", name, onRetry: () => {} }))), "This session's runtime hasn't answered.");
+    }
+});
+
+test("waiting, shown: a hostile runtime name is inert text, bounded, and cannot reorder the words around it", () => {
+    const name = `<img src=x onerror="globalThis.hit=1"><b>bold</b>‮⁦evil${"A".repeat(500)}`;
+    for (const wait of ["slow", "silent"]) {
+        const root = mount(h(SessionWaiting, { wait, name, onRetry: () => {} }));
+        assert.equal(root.querySelector("img, b"), null, "markup in the name is text");
+        const bdi = root.querySelector("bdi.chat-wait-name");
+        assert.ok(bdi, "the name sits in its own bidi isolate");
+        assert.equal(bdi.children.length, 0, "a text node, nothing else");
+        assert.equal([...bdi.textContent].length, WAIT_NAME_MAX + 1, "cut to WAIT_NAME_MAX characters and an ellipsis");
+        assert.ok(bdi.textContent.endsWith("…"));
+        assert.ok(bdi.textContent.startsWith("<img src=x"), "shown as written, not dropped");
+        const words = head(root).replace(bdi.textContent, "");
+        assert.equal(words, wait === "slow" ? "Waiting for …" : " hasn't answered.", "the words around it are outside the isolate");
+        assert.equal(root.querySelector("[title], [data-tip]"), null, "the name is not put in a tooltip");
+    }
+    assert.equal(globalThis.hit, undefined);
+});
