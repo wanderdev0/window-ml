@@ -1,0 +1,194 @@
+// js-offscreen.test.mjs — the JS sandbox in the REAL offscreen document (docs/spec/JS_SANDBOX.md, P2): the `ml` wire's
+// map shared with Python, one sandbox per handle, an answer that never crosses to the other sandbox's worker, and the
+// handle's entry gone at every end a cell can have. The offscreen document is imported for real under a mocked `chrome`
+// and a fake `Worker`, as tests/python-run-namespace.test.mjs does; that file's wire rows are Python's, unedited.
+// Not here: the offscreen document CLOSING. Its map dies with it, and the service worker's half (the client closed, so
+// a later ML_ANSWER is sent nowhere) is the JS_RUN sender's row, with the service worker.
+
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+
+// --- a fake chrome and Worker around the real offscreen document ---
+
+const listeners = [];
+const sentToWorker = [];
+let sendReply = () => undefined;
+const workers = [];
+class FakeWorker {
+    constructor(url, opts) { this.url = url; this.name = opts?.name; this.posts = []; this.terminated = false; workers.push(this); }
+    postMessage(m) { this.posts.push(m); }
+    terminate() { this.terminated = true; }
+    reply(data) { this.onmessage({ data }); }
+}
+globalThis.Worker = FakeWorker;
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...rest) => { const t = realSetTimeout(fn, ms, ...rest); if (ms >= 60_000) t.unref?.(); return t; };
+globalThis.chrome = {
+    runtime: {
+        id: "test",
+        getURL: (p) => `chrome-extension://test/${p}`,
+        onMessage: { addListener: (fn) => listeners.push(fn) },
+        sendMessage: (m) => { sentToWorker.push(m); return Promise.resolve(sendReply(m)); },
+    },
+};
+await import("../src/offscreen.ts");
+const L = await import("../src/js-sandbox/limits.ts");
+
+const send = (msg, sender = { id: "test" }) => new Promise((resolve) => {
+    let handled = false;
+    for (const fn of listeners) { if (fn(msg, sender, resolve) === true) { handled = true; break; } }
+    if (!handled) resolve(undefined);
+});
+const tick = () => new Promise((r) => realSetTimeout(r, 0));
+const jsWorkers = () => workers.filter((w) => w.url.endsWith("/js-worker.js"));
+const pyWorkers = () => workers.filter((w) => w.url.endsWith("/python-worker.js"));
+const done = (id, extra = {}) => ({ id, ok: true, value: null, logs: [], droppedLogChars: 0, broken: false, ...extra });
+const mlCalls = () => sentToWorker.filter((m) => m.type === "ML_CALL");
+
+/** Start a JS cell for `run` on `client`; resolves once it reached its worker, with that worker and the post. */
+async function jsCell(run, client, sender = { id: "test" }) {
+    const answer = send({ type: "JS_RUN", run, script: "return 1", ...(client ? { wire: { client } } : {}) }, sender);
+    await tick();
+    const w = jsWorkers().find((x) => x.posts.some((p) => p.script !== undefined && !p.answered && (p.answered = true)));
+    return { answer, w, post: w?.posts.findLast((p) => p.script !== undefined) };
+}
+/** Start a Python cell on `client` and leave it running; resolves with its worker and the post. */
+async function pyCell(run, client) {
+    const posted = new Map(workers.map((w) => [w, w.posts.length]));
+    const answer = send({ type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client, run } });
+    await tick();
+    const w = pyWorkers().find((x) => x.posts.length > (posted.get(x) ?? 0));
+    return { answer, w, post: w.posts.at(-1) };
+}
+
+// --- who may start a cell ---
+
+test("JS_RUN is the service worker's word only: a tab's, or another extension's, starts nothing", async () => {
+    const before = jsWorkers().length;
+    assert.equal(await send({ type: "JS_RUN", run: "r0", script: "return 1" }, { id: "test", tab: { id: 1 } }), undefined);
+    assert.equal(await send({ type: "JS_RUN", run: "r0", script: "return 1" }, { id: "other" }), undefined);
+    assert.equal(jsWorkers().length, before);
+});
+
+// --- one sandbox per handle, and answers that never cross ---
+
+test("a JS cell's ml call goes out stamped with its handle and run, and the answer, an ask's later one too, reaches it", async () => {
+    sendReply = (m) => m.type === "ML_CALL" ? (m.call === "gated" ? { seq: m.seq, ask: {} } : { seq: m.seq, value: 7 }) : undefined;
+    try {
+        const { answer, w, post } = await jsCell("r1", "mlw-j1");
+        assert.equal(post.wire, true);
+        assert.ok(!JSON.stringify(post).includes("mlw-j1"), "the handle never reaches the worker");
+        w.reply({ id: post.id, mlCall: { seq: 1, call: "config", args: [], client: "forged", run: "forged" } });
+        await tick();
+        assert.deepEqual([mlCalls().at(-1).client, mlCalls().at(-1).run], ["mlw-j1", "r1"]);
+        assert.deepEqual(w.posts.at(-1), { id: post.id, mlAnswer: { seq: 1, answer: { seq: 1, value: 7 } } });
+        w.reply({ id: post.id, mlCall: { seq: 2, call: "gated", args: [] } });
+        await tick();
+        assert.equal(w.posts.filter((p) => p.mlAnswer?.seq === 2).length, 0);
+        assert.deepEqual(await send({ type: "ML_ANSWER", client: "mlw-j1", answer: { seq: 2, value: "yes" } }), { ok: true });
+        assert.deepEqual(w.posts.at(-1).mlAnswer, { seq: 2, answer: { seq: 2, value: "yes" } });
+        w.reply(done(post.id));
+        assert.equal((await answer).ok, true);
+    } finally { sendReply = () => undefined; }
+});
+
+test("a handle a Python cell holds: a JS cell on it gets no wire, relays nothing, and the answer reaches only Python", async () => {
+    const py = await pyCell("x1", "mlw-same-1");
+    const js = await jsCell("x1j", "mlw-same-1");
+    assert.equal(js.post.wire, false, "the JS cell runs with no wire");
+    const sent = mlCalls().length;
+    js.w.reply({ id: js.post.id, mlCall: { seq: 1, call: "config", args: [] } });
+    await tick();
+    assert.equal(mlCalls().length, sent, "nothing went out on the handle");
+    assert.equal(js.w.posts.at(-1).mlAnswer.answer.error.code, "Refused");
+    const jsPosts = js.w.posts.length;
+    await send({ type: "ML_ANSWER", client: "mlw-same-1", answer: { seq: 9, value: "for-python" } });
+    assert.equal(js.w.posts.length, jsPosts, "the JS worker was posted nothing");
+    assert.deepEqual(py.w.posts.at(-1).mlAnswer, { seq: 9, answer: { seq: 9, value: "for-python" } }, "positive control: Python got it");
+    js.w.reply(done(js.post.id));
+    await js.answer;
+    py.w.reply({ id: py.post.id, ok: true, stdout: "" });
+    await py.answer;
+});
+
+test("a handle a JS cell holds: a Python cell on it relays nothing, and the answer reaches only the JS worker", async () => {
+    const js = await jsCell("x2", "mlw-same-2");
+    assert.equal(js.post.wire, true);
+    const py = await pyCell("x2p", "mlw-same-2");
+    const sent = mlCalls().length;
+    py.w.reply({ id: py.post.id, mlCall: { seq: 1, call: "config", args: [] } });
+    await tick();
+    assert.equal(mlCalls().length, sent, "nothing went out on the handle");
+    assert.equal(py.w.posts.at(-1).mlAnswer.answer.error.code, "Refused");
+    const pyPosts = py.w.posts.length;
+    await send({ type: "ML_ANSWER", client: "mlw-same-2", answer: { seq: 4, value: "for-js" } });
+    assert.equal(py.w.posts.length, pyPosts, "the Python worker was posted nothing");
+    assert.deepEqual(js.w.posts.at(-1).mlAnswer, { seq: 4, answer: { seq: 4, value: "for-js" } }, "positive control: JS got it");
+    py.w.reply({ id: py.post.id, ok: true, stdout: "" });
+    await py.answer;
+    js.w.reply(done(js.post.id));
+    await js.answer;
+});
+
+test("an ML_ANSWER for a handle no cell holds (forged) is posted to no worker", async () => {
+    const js = await jsCell("x3", "mlw-real-3");
+    const counts = workers.map((w) => w.posts.length);
+    assert.equal(await send({ type: "ML_ANSWER", client: "mlw-forged", answer: { seq: 1, value: "x" } }), undefined);
+    assert.deepEqual(workers.map((w) => w.posts.length), counts);
+    js.w.reply(done(js.post.id));
+    await js.answer;
+});
+
+// --- the handle's entry is gone at every end ---
+
+/** After the cell ended, a late answer for its handle reaches no worker, and the handle can be bound afresh. */
+async function assertGone(client) {
+    const counts = workers.map((w) => w.posts.length);
+    assert.equal(await send({ type: "ML_ANSWER", client, answer: { seq: 1, value: "late" } }), undefined, "no entry answers");
+    assert.deepEqual(workers.map((w) => w.posts.length), counts, "no worker was posted the late answer");
+}
+
+const ENDS = [
+    ["a normal return", {}],
+    ["a throw", { ok: false, stop: "threw", message: "Error: x" }],
+    ["the time bound", { ok: false, stop: "time", message: L.JS_BOUND_TEXT.time }],
+    ["the memory bound", { ok: false, stop: "memory", message: L.JS_BOUND_TEXT.memory }],
+    ["a wasm abort (the worker restarts)", { ok: false, stop: "crashed", message: L.JS_BOUND_TEXT.crashed, broken: true }],
+    ["a promise that never settled", { ok: false, stop: "pending", message: "The script's promise never settled: nothing it was waiting for can answer." }],
+];
+for (const [name, outcome] of ENDS) {
+    test(`the handle's entry is gone after ${name}`, async () => {
+        const client = `mlw-end-${name.replace(/\W+/g, "-")}`;
+        const js = await jsCell(`end-${client}`, client);
+        js.w.reply(done(js.post.id, outcome));
+        const got = await js.answer;
+        assert.equal(got.ok, outcome.ok ?? true);
+        await assertGone(client);
+    });
+}
+
+test("the handle's entry is gone after the kill (an interrupt that did not land)", async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+        const js = await jsCell("end-kill", "mlw-end-kill");
+        mock.timers.tick(L.JS_CELL_MS + L.JS_KILL_MS);
+        const got = await js.answer;
+        assert.deepEqual([got.stop, got.message, js.w.terminated], ["kill", L.JS_BOUND_TEXT.kill, true]);
+        await assertGone("mlw-end-kill");
+    } finally { mock.timers.reset(); }
+});
+
+test("the handle's entry is gone after the run ends (JS_END_RUN), and the cell in flight reads the kill", async () => {
+    const js = await jsCell("end-run", "mlw-end-run");
+    assert.equal(await send({ type: "JS_END_RUN", run: "end-run" }), undefined);
+    assert.equal((await js.answer).stop, "kill");
+    assert.equal(js.w.terminated, true);
+    await assertGone("mlw-end-run");
+});
+
+test("the worker's own error is a crash, and the handle's entry is gone", async () => {
+    const js = await jsCell("end-err", "mlw-end-err");
+    js.w.onerror({ message: "boom" });
+    assert.equal((await js.answer).stop, "crashed");
+    await assertGone("mlw-end-err");
+});

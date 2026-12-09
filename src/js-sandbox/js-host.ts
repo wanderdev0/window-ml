@@ -25,10 +25,12 @@ export interface JsHostDeps {
     /** Start a js-worker. */
     newWorker(): JsWorkerLike;
     /** The cell's wire is open: answers posted through `post` reach the cell (offscreen.ts keeps this in `wireByClient`,
-     *  so `ML_ANSWER` and `postWireAnswer` serve the JS worker as they serve Python's). */
-    bindWire(wire: JsWire, post: (m: unknown, transfer?: Transferable[]) => void, cellId: number): void;
-    /** The cell ended: its wire handle answers nothing more. */
-    unbindWire(wire: JsWire): void;
+     *  so `ML_ANSWER` and `postWireAnswer` serve the JS worker as they serve Python's). `false`: the handle is already
+     *  bound (to a Python cell or another JS cell), and the cell runs with no wire, so no answer meant for that handle can
+     *  reach it and none of its calls goes out on it. */
+    bindWire(wire: JsWire, post: (m: unknown, transfer?: Transferable[]) => void, cellId: number): boolean;
+    /** The cell ended: its wire handle answers nothing more. Drops the binding only if it is still this cell's. */
+    unbindWire(wire: JsWire, cellId: number): void;
     /** Send one call over the wire (`ML_CALL`, stamped with the wire's client and run). Its answer comes back through
      *  the `post` given to `bindWire`, or, for an error before the wire answered, as `failed`. */
     relay(wire: JsWire, call: JsMlCall, failed: (message: string) => void): void;
@@ -63,9 +65,9 @@ export class JsHost {
             const start = (rw: RunWorker): void => {
                 const cell: Cell = { id: ++this.seq, run, wire, done, left: this.bounds.cellMs + this.bounds.killMs, runningSince: null, kill: null };
                 rw.cell = cell;
-                if (wire) this.deps.bindWire(wire, (m, t) => { if (rw.cell === cell) rw.w.postMessage(m, t); }, cell.id);
+                if (wire && !this.deps.bindWire(wire, (m, t) => { if (rw.cell === cell) rw.w.postMessage(m, t); }, cell.id)) cell.wire = undefined;
                 this.resume(rw, cell);
-                rw.w.postMessage({ id: cell.id, script, wire: !!wire });
+                rw.w.postMessage({ id: cell.id, script, wire: !!cell.wire });
             };
             const rw = this.worker(run);
             if (rw.cell) rw.queue.push(start); else start(rw);
@@ -127,7 +129,7 @@ export class JsHost {
         if (rw.cell !== cell) return;
         this.pause(cell);
         rw.cell = null;
-        if (cell.wire) this.deps.unbindWire(cell.wire);
+        if (cell.wire) this.deps.unbindWire(cell.wire, cell.id);
         cell.done(answer);
         const next = rw.queue.shift();
         if (next) next(rw);

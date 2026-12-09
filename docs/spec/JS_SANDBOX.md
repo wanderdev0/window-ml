@@ -108,6 +108,16 @@ one table.
 | `fetch` | yes, a NEW wire member, for Python and JS together | performed and judged by the service worker ("`ml.fetch` over the wire", below) |
 | `queryAll`, `a11y`, `answer`, `click`, `chat` | no | they need a page, or carry their own consent path |
 
+**What `table` reaches (ruled 2026-12-09).** An `ml.table` answer over a `/files/` path is read in the offscreen
+document as the run's principal, `run:<run>`: a JS cell reads `/files/` with exactly the reach a Python cell of the same
+run has, and no more.
+
+**One wire map, one sandbox per handle (ruled 2026-12-09).** The offscreen document keeps both sandboxes' wire handles in
+one map (`wireByClient`), so the later `ML_ANSWER` serves both. Each entry names its sandbox; a handle already bound to
+one sandbox is never bound to the other (that cell runs with no wire), and each side relays a call only on an entry of
+its own. An answer therefore never crosses between the two workers even if two handles were ever equal; the service
+worker's handles being unique is a second guard, not the only one. The entry is deleted at every end a cell has.
+
 ## `ml.fetch` over the wire
 
 A new wire member, `fetch`, that a Python cell and this sandbox both get: one server entry, one facade table, no drift

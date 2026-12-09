@@ -21,8 +21,8 @@ function rig(bounds = { cellMs: 100, killMs: 10, idleMs: 1000 }) {
             workers.push(w);
             return w;
         },
-        bindWire(wire, post, cellId) { bound.set(wire.client, { post, cellId }); },
-        unbindWire(wire) { bound.delete(wire.client); },
+        bindWire(wire, post, cellId) { if (bound.has(wire.client)) return false; bound.set(wire.client, { post, cellId }); return true; },
+        unbindWire(wire, cellId) { if (bound.get(wire.client)?.cellId === cellId) bound.delete(wire.client); },
         relay(wire, call, failed) { relayed.push({ wire, call, failed }); },
         setTimer(fn, ms) { const h = { fn, at: t + ms }; timers.add(h); return h; },
         clearTimer(h) { timers.delete(h); },
@@ -167,4 +167,17 @@ test("an answer arriving after its cell ended reaches no later cell", async () =
     assert.equal(workers[0].posted.length, before);
     workers[0].say(ok(2, null));
     await q;
+});
+
+test("a cell whose handle is bound already runs with no wire: its calls are refused here and nothing is relayed", async () => {
+    const { host, workers, relayed, bound } = rig();
+    bound.set("taken", { post() {}, cellId: -1 });
+    const p = host.runCell("A", "s", { client: "taken", run: "A" });
+    assert.deepEqual(workers[0].posted[0], { id: 1, script: "s", wire: false });
+    workers[0].say({ id: 1, mlCall: { seq: 1, call: "config", args: [] } });
+    assert.equal(relayed.length, 0);
+    assert.equal(workers[0].posted.at(-1).mlAnswer.answer.error.code, "Refused");
+    workers[0].say(ok(1, null));
+    await p;
+    assert.equal(bound.get("taken").cellId, -1, "the other binding is left as it was");
 });

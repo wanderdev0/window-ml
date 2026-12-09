@@ -220,7 +220,9 @@ type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // document's to stamp — the worker never sees it (LANE_1_PR2_DESIGN.md "Who stamps the handle"). An
 // `ask` first answer is NOT relayed down: the cell's `send` stays pending until the later `ML_ANSWER`
 // push, matched by `client`, arrives here.
-const wireByClient = new Map<string, { post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string> }>();   // state: plumbing — one in-flight cell each
+// `sandbox` is whose cell the entry serves: one handle is bound to ONE sandbox at a time, and each side relays a call only
+// on an entry that is its own, so even two equal handles never carry one sandbox's answer to the other's worker.
+const wireByClient = new Map<string, { sandbox: "py" | "js"; post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string> }>();   // state: plumbing — one in-flight cell each
 
 /**
  * Post a wire call's final answer to the cell that made it. An `ml.table` answer over a stored table or a `/files/` file
@@ -550,7 +552,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
             const entry = own(e.data.id, "ml-call");
             const wire = entry?.wire;
             const { seq, call, args } = e.data.mlCall as { seq: number; call: string; args: unknown[] };
-            if (!wire) {
+            if (!wire || wireByClient.get(wire.client)?.sandbox !== "py") {
                 w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Refused", message: "this cell has no ml wire" } } } });
                 return;
             }
@@ -792,7 +794,7 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // THE `ml` WIRE: the handle stays HERE. The worker is told only that this run has a wire and which
         // run's namespace it is — never `client` (LANE_1_PR2_DESIGN.md, "Who stamps the handle").
         if ((inside && Array.isArray(libraries?.libraries) && libraries.libraries.length) || libraries?.library) libraryPrincipals.add(principal);
-        if (wire) wireByClient.set(wire.client, { post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map() });
+        if (wire && wireByClient.get(wire.client)?.sandbox !== "js") wireByClient.set(wire.client, { sandbox: "py", post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map() });
         // A leased cell always streams to this document, which keeps its tail; the chunks go on only for a `streamId`.
         w.postMessage({ id, code, image, hardened, stream: stream || cell !== undefined, ...(wire ? { wire: true, run: wire.run } : {}), ...(env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(bench?.persist ? { persist: true } : {}), ...(bench?.reset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}),
             // The person's approved tier 3 libraries ride an inside run; a library op (its card's shape, its load after
@@ -884,12 +886,19 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 const jsHost = new JsHost({   // state: plumbing — its workers die with this document
     newWorker: () => new Worker(chrome.runtime.getURL("js-worker.js"), { name: "js" }) as unknown as JsWorkerLike,
     bindWire: (wire, post, cellId) => {
+        if (wireByClient.has(wire.client)) return false;   // bound already, to either sandbox: this cell gets no wire
         const stamp: WireStamp = { client: wire.client, run: wire.run, worker: true };
-        wireByClient.set(wire.client, { post, runMsgId: cellId, principal: `run:${wire.run}`, fakeKey: fakeKeyOf(stamp, wire.client), calls: new Map() });
+        wireByClient.set(wire.client, { sandbox: "js", post, runMsgId: cellId, principal: `run:${wire.run}`, fakeKey: fakeKeyOf(stamp, wire.client), calls: new Map() });
+        return true;
     },
-    unbindWire: (wire) => { wireByClient.delete(wire.client); },
+    unbindWire: (wire, cellId) => {
+        const entry = wireByClient.get(wire.client);
+        if (entry?.sandbox === "js" && entry.runMsgId === cellId) wireByClient.delete(wire.client);
+    },
     relay: (wire, { seq, call, args }, failed) => {
-        wireByClient.get(wire.client)?.calls.set(seq, call);
+        const entry = wireByClient.get(wire.client);
+        if (entry?.sandbox !== "js") { failed("this cell has no ml wire"); return; }
+        entry.calls.set(seq, call);
         chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args })
             .then((answer: { seq?: number; ask?: unknown } | undefined) => {
                 if (answer && typeof answer === "object" && "ask" in answer) return;   // the later ML_ANSWER resolves it
