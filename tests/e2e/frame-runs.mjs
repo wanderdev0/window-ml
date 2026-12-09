@@ -67,9 +67,27 @@ export function explainsCell(an) {
     return an.self && resizes(an);
 }
 
-/** The cell a frame `a` holds for cell `cb` at place `k` of the next one: the same element wherever it sat, else the one at `k`. */
-function priorOf(a, cb, k) {
-    return (cb.id != null && a.cells.find((c) => c.id === cb.id)) || a.cells[k];
+/** How many frames back a cell is looked for when frames between hold no cell at its place (about a second at 60 Hz). */
+export const LOOKBACK_FRAMES = 60;
+
+/**
+ * What frame `i`'s cell at place `k` is compared with: the same element in the nearest earlier frame that holds it, at most
+ * {@link LOOKBACK_FRAMES} back, wherever it sat (`a` that frame, `ca` that cell, `ended`/`settled` everything that ended since).
+ * A cell no earlier frame holds REPLACED the cell at its place in the frame before, if that one is gone from frame `i`; if it is
+ * still drawn (pushed down a place), the new cell MOUNTED, and there is nothing to compare: null. A cell with no id is compared
+ * with the cell at its place in the nearest earlier frame that has one.
+ */
+function stepOf(frames, i, k) {
+    const b = frames[i], cb = b.cells[k];
+    if (!cb) return null;
+    const since = (j) => ({ ended: frames.slice(j + 1, i + 1).flatMap((f) => f.ended ?? []), settled: frames.slice(j + 1, i + 1).flatMap((f) => f.settled ?? []) });
+    for (let j = i - 1; j >= Math.max(0, i - LOOKBACK_FRAMES); j--) {
+        const ca = cb.id != null ? frames[j].cells.find((c) => c.id === cb.id) : frames[j].cells[k];
+        if (ca) return { a: frames[j], ca, ...since(j) };
+    }
+    const a = frames[i - 1], ca = a?.cells[k];
+    if (!ca || b.cells.some((c) => c.id === ca.id)) return null;
+    return { a, ca, ...since(i - 1) };
 }
 
 /**
@@ -92,7 +110,8 @@ function priorOf(a, cb, k) {
  * frames (its `id`: the live call handed into the transcript), its children are new nodes with nothing to match them to the old
  * ones by, so that step has no child terms: the cell's whole change is one term, explained only by a layout size animation on
  * the new cell or inside it. A cell is compared with the same element in the frame before wherever it sat in the list; only a
- * cell that was not there is a replacement, of the cell at its place. A swap that moves height between children while the cell's own height holds is therefore not seen. What nothing explains is summed while the cell
+ * cell that was not there is a replacement, of the cell at its place, if that one is gone; a cell inserted ahead of one that
+ * stays is a mount, and not judged. A frame with no cell at the place does not break the chain ({@link LOOKBACK_FRAMES}). A swap that moves height between children while the cell's own height holds is therefore not seen. What nothing explains is summed while the cell
  * keeps changing the same way (a still frame or a turn starts the sum over); the change is a jump once the sum's SIZE reaches
  * `changePx`, whichever way it went.
  * @param {any[]} frames the sampled frames, in order
@@ -102,10 +121,9 @@ function priorOf(a, cb, k) {
 export function unexplainedJump(frames, k, changePx = CHANGE_PX, keepPx = KEEP_PX) {
     let acc = 0, accFrom = 0, why = [];
     for (let i = 1; i < frames.length; i++) {
-        const a = frames[i - 1], b = frames[i];
-        const cb = b.cells[k], ca = cb && priorOf(a, cb, k);
-        // no cell at place k, or one with nothing before it (it just mounted, at a place no cell held): nothing to compare
-        if (!ca) continue;
+        const st = stepOf(frames, i, k);
+        if (!st) continue;
+        const b = frames[i], cb = b.cells[k], { a, ca, ended, settled } = st;
         const A = new Map(ca.ch.map((c) => [c.id, c])), B = new Map(cb.ch.map((c) => [c.id, c]));
         const ranA = ca.anims?.run ?? [], ranB = cb.anims?.run ?? [], fresh = cb.anims?.fresh ?? [];
         const dh = cb.h - ca.h;
@@ -116,7 +134,7 @@ export function unexplainedJump(frames, k, changePx = CHANGE_PX, keepPx = KEEP_P
             // inside it (the handoff eases the new body's height from the old one's).
             if (Math.abs(dh) > keepPx && ![...ranB, ...fresh].some((an) => resizes(an) && (an.self || an.kid != null))) { open += dh; here.push(`the cell was replaced and its height changed ${dh > 0 ? "+" : ""}${dh}px`); }
         } else {
-            const stale = b.settled.filter((s) => s.cell === k && s.h != null && !s.again && Math.abs(s.h - s.end) > keepPx);
+            const stale = settled.filter((s) => s.cell === k && s.h != null && !s.again && Math.abs(s.h - s.end) > keepPx);
             let carried = 0;
             for (const id of new Set([...A.keys(), ...B.keys()])) {
                 const x = A.get(id), y = B.get(id);
@@ -127,7 +145,7 @@ export function unexplainedJump(frames, k, changePx = CHANGE_PX, keepPx = KEEP_P
                 const s = stale.find((z) => z.kid === id);
                 if (s) { open += s.h - s.end; here.push(`stale target: the ${s.name} on ${s.cls} was going to ${s.end}px and ended with the box at ${s.h}px`); continue; }
                 const by = (list) => list.some((an) => explainsChild(an, id));
-                const moved = !y ? b.ended.some((e) => e.id === id && resizes(e)) : !x ? (by(ranB) || by(fresh)) : (by(ranA) || by(fresh));
+                const moved = !y ? ended.some((e) => e.id === id && resizes(e)) : !x ? (by(ranB) || by(fresh)) : (by(ranA) || by(fresh));
                 if (!moved) { open += d; here.push(`${cls} ${!y ? "unmounted" : !x ? "mounted" : "moved"} ${d > 0 ? "+" : ""}${d}px with no size animation on it`); }
         }
         const rest = dh - carried;
@@ -150,7 +168,7 @@ export function unexplainedJump(frames, k, changePx = CHANGE_PX, keepPx = KEEP_P
 export function cellSwaps(frames, k) {
     const out = [];
     for (let i = 1; i < frames.length; i++) {
-        const cb = frames[i].cells[k], ca = cb && priorOf(frames[i - 1], cb, k);
+        const st = stepOf(frames, i, k), cb = frames[i].cells[k], ca = st?.ca;
         if (ca && ca.id !== cb.id) out.push({ t: Math.round(frames[i].t), from: ca.h, to: cb.h, dh: cb.h - ca.h });
     }
     return out;

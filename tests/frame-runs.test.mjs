@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unexplainedJump, cellSwaps, explainsChild, explainsCell, resizes, LAYOUT_PROPS, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
+import { unexplainedJump, cellSwaps, explainsChild, explainsCell, resizes, LAYOUT_PROPS, LOOKBACK_FRAMES, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
 
 /** size animations as the sampler records them (`SizeAnim`): on or inside a child; on the cell itself. `props` defaults to a layout size property. */
 const on = (id, props = ["height"]) => ({ kid: id, self: false, props });
@@ -274,4 +274,28 @@ test("unexplainedJump: GIVEN UP: a swap that moves height between children while
     const a = frame(0, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", 200)], { cell: LIVE });
     const b = frame(16, [kid(4, "astep-head", 132), kid(5, "astep-body", 100)], { cell: SETTLED });
     assert.equal(unexplainedJump([a, b], 0), null);
+});
+
+test("unexplainedJump: a cell inserted ahead of one that stays is a MOUNT, not a swap, whatever its height; the one pushed down is judged as itself", () => {
+    const one = (t, cell, h) => frame(t, [kid(cell * 100, "astep-body", h)], { cell });
+    const frames = [one(0, 1, 100), cellsOf(one(16, 2, 400), one(16, 1, 100))];
+    assert.equal(unexplainedJump(frames, 0), null, "the new cell at place 0 mounted; it replaced nothing");
+    assert.deepEqual(cellSwaps(frames, 0), []);
+    assert.equal(unexplainedJump(frames, 1), null);
+    const grew = [one(0, 1, 100), cellsOf(one(16, 2, 400), one(16, 1, 100 + CHANGE_PX))];
+    assert.match(unexplainedJump(grew, 1)?.why.join("\n") ?? "", new RegExp(`astep-body moved \\+${CHANGE_PX}px`));
+});
+
+test("unexplainedJump: a frame with no cell at the place does not break the chain: the cell is looked for up to LOOKBACK_FRAMES back", () => {
+    const one = (t, cell, h, opts) => frame(t, [kid(cell * 100, "astep-body", h)], { cell, ...opts });
+    const none = (t, opts = {}) => ({ t, cells: [], ended: [], settled: [], ...opts });
+    const j = unexplainedJump([one(0, 1, 100), none(16), one(32, 1, 300)], 0);
+    assert.match(j?.why.join("\n") ?? "", /astep-body moved \+200px with no size animation on it/);
+    // what ended in a frame with no cell still counts: a card whose close ended there unmounted cleanly
+    const card = (t, withCard) => frame(t, [kid(100, "astep-body", 100), ...(withCard ? [kid(101, "astep-approve", 84, true)] : [])], { cell: 1 });
+    assert.equal(unexplainedJump([card(0, true), none(16, { ended: [{ id: 101, props: ["height"] }] }), card(32, false)], 0), null);
+    // the bound: LOOKBACK_FRAMES back is still found; one more is not, and the cell is not judged
+    const gap = (n) => [one(0, 1, 100), ...Array.from({ length: n }, (_, i) => none(16 * (i + 1))), one(16 * (n + 1), 1, 300)];
+    assert.ok(unexplainedJump(gap(LOOKBACK_FRAMES - 1), 0), "LOOKBACK_FRAMES back");
+    assert.equal(unexplainedJump(gap(LOOKBACK_FRAMES), 0), null, "past the bound");
 });
