@@ -954,21 +954,29 @@ test("type words outside the form: true and false are literal types; never, void
     }
 });
 
-test("type arguments on a call are refused by name; only the receiver and the arguments are read as chains", () => {
+test("type arguments on a call are refused by name, and the call is checked as written without them in the same pass", () => {
+    // [template, the chains read, every construct refused]: the method or function name is never read as a data key
     const rows = [
-        ["({ data }) => <List>{data.items.map<Item>(i => <Li>{i}</Li>)}</List>", ["data.items"]],
-        ["({ data }) => <List>{data.items.map<Array<Item>>(i => <Li>{i}</Li>)}</List>", ["data.items"]],
-        [slot("{data.a.map<Item>(data.e)}"), ["data.a", "data.e"]],
-        [slot("{data.x.toFixed<number>(2)}"), ["data.x"]],
-        [slot("{data.x?.toFixed<number>(2)}"), ["data.x"]],
-        [slot("{f<T>(data.x)}"), ["data.x"]],
-        // a type kind 13 refuses is still a type: tsc reads the run as type arguments
-        [slot("{data.a<() => never>(data.e)}"), ["data", "data.e"]],
+        // a .map where iteration stands is checked as the iteration it is: its body's chains are read
+        ["({ data }) => <List>{data.items.map<Item>(i => <Li>{i}</Li>)}</List>", ["data.items", "i"], ["generic-call"]],
+        ["({ data }) => <List>{data.items.map<Array<Item>>(i => <Li>{i}</Li>)}</List>", ["data.items", "i"], ["generic-call"]],
+        ["({ data }) => <List>{data.items.map<Item>(i => i.x)}</List>", ["data.items"], ["generic-call", "map-body"]],
+        [slot("{data.items.map<Item>(i => <Li>{i}</Li>)}"), ["data.items", "i"], ["generic-call", "map-placement"]],
+        [slot("{data.a.map<Item>(data.e)}"), ["data.a", "data.e"], ["generic-call", "map-callback", "map-placement"]],
+        // a refused method or function is named beside the type arguments
+        [slot("{data.x.toFixed<number>(2)}"), ["data.x"], ["generic-call", "toFixed"]],
+        [slot("{data.x?.toFixed<number>(2)}"), ["data.x"], ["generic-call", "toFixed"]],
+        [slot("{data.a.filter<T>(f)}"), ["data.a"], ["filter", "generic-call"]],
+        [slot("{Math.random<T>()}"), [], ["generic-call", "random"]],
+        [slot("{f<T>(data.x)}"), ["data.x"], ["call:f", "generic-call"]],
+        // a type kind 13 refuses is still a type: tsc reads the run as type arguments, and `data.a(...)` is a method call
+        [slot("{data.a<() => never>(data.e)}"), ["data", "data.e"], ["generic-call", "method:a"]],
     ];
-    for (const [src, chains] of rows) {
+    for (const [src, chains, keys] of rows) {
         const r = refused(src, "generic-call");
         assert.match(r.errors.find(e => e.construct === "generic-call").text, /^a type argument on a call is not in the view language; write the call without <\.\.\.>$/);
         assert.deepEqual(r.chains.map(c => c.chain.text).sort(), [...chains].sort(), `${src}: the chains`);
+        assert.deepEqual([...new Set(r.errors.map(e => e.construct))].sort(), keys, `${src}: the constructs`);
     }
 });
 

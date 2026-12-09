@@ -287,6 +287,7 @@ class Checker {
             // value-neutral syntax around what stands here is erased (Shane, 2026-12-07); what it holds is checked as written
             const e = this.erase(c.expr);
             if (isMapCall(e)) {
+                if (e.typeArgs) this.genericCall(e);
                 if (spec && !spec.iterates) {
                     this.err(e.callee.prop, tag === "Row"
                         ? "iteration in <Row> comes with slice 3; iterate in a <Stack> or <List>"
@@ -511,17 +512,17 @@ class Checker {
         }
     }
 
+    /** Name a call's type arguments (`.map<Item>(...)`, `f<T>()`); the caller goes on to check the call without them. */
+    genericCall(e: PNode): void {
+        this.err(e.typeArgs, "a type argument on a call is not in the view language; write the call without <...>", "generic-call");
+    }
+
     /** A call where a value is drawn: name the method or function, and record what its receiver needs. */
     refuseCall(e: PNode, scope: Scope[]): void {
         const callee = this.erase(e.callee);
-        if (e.typeArgs) {
-            // `.map<Item>(...)`, `f<T>()`: named for itself; the method or function name is not a data key, so only
-            // the receiver and the arguments are read
-            this.err(e.typeArgs, "a type argument on a call is not in the view language; write the call without <...>", "generic-call");
-            this.collectAll(callee.type === "Member" ? callee.object : callee, scope);
-            for (const a of e.args) this.collectAll(a, scope);
-            return;
-        }
+        // `.toFixed<T>(2)`, `f<T>()`: the type arguments are named for themselves, and the call is then checked as the
+        // same call without them, so one pass also names the method or function (the name is never read as a data key)
+        if (e.typeArgs) this.genericCall(e);
         if (callee.type === "Member" && !callee.computed) {
             const m: string = callee.prop.name;
             const obj = this.erase(callee.object);
@@ -653,7 +654,7 @@ function strip(e: PNode): PNode {
 }
 
 function isMapCall(e: PNode): boolean {
-    if (e.type !== "Call" || e.typeArgs) return false;
+    if (e.type !== "Call") return false;
     const c = strip(e.callee);
     return c.type === "Member" && !c.computed && c.prop.name === "map";
 }
