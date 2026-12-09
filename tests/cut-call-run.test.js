@@ -320,3 +320,51 @@ test("a cancel while a page tool hangs: the snapshot and the saved history hold 
     assert.deepEqual(sentAsst?.tool_calls.map((c) => c.id), ["c1", "c2"], "the request keeps both calls");
     assert.deepEqual(results(sent), want, "and both results");
 });
+
+test("storage writes per step for a reply WITH text: the thought's snapshot, and the saved history's writes", async () => {
+    const { IDBFactory, IDBObjectStore } = require("fake-indexeddb");
+    const indexedDB = new IDBFactory();
+    let n = 0;
+    const bg = loadBackground({
+        config: config(), indexedDB,
+        openTabs: [{ id: 3, windowId: 1, active: true, url: SITE, title: "Site" }],
+        onFetch: (call) => {
+            if (!call.url.includes("/chat/completions")) return jsonResponse({ data: [{ id: "default-model" }] });
+            return ++n === 1
+                ? jsonResponse({ choices: [{ message: { content: "Reading it first.", tool_calls: [{ id: "c1", type: "function", function: { name: "findByText", arguments: "{\"text\":\"a\"}" } }] } }] })
+                : jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: (_t, msg) => {
+            if (msg?.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg?.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (!pageTool(msg) || msg.payload?.finish) return {};
+            return { result: "ok" };
+        },
+    });
+    bg.commit?.(3, { documentId: "doc-3", url: SITE });
+    const events = [];
+    const local = bg.context.chrome.storage.local;
+    const set = local.set.bind(local);
+    local.set = (items, ...rest) => {
+        for (const [k, v] of Object.entries(items ?? {})) if (k.startsWith("ml_bgrun_")) events.push(`snap:${v.inFlight ? "start" : v.messages?.at(-1)?.role ?? "none"}@${n}`);
+        return set(items, ...rest);
+    };
+    // The prototype is the whole process's: only this run's positions are kept (another row's store may still flush).
+    let hash;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (v, k, ...rest) {
+        if (this.name === "history" && hash && k?.[0] === hash) events.push(`hput:${k[1]}:${v?.role}`);
+        return put.call(this, v, k, ...rest);
+    };
+    try {
+        ({ hash } = await bg.context.__mlStartUserRunForTest(3, { task: "go", surface: "hud", maxSteps: 5 }, { keep: true }));
+        const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
+        await settle(() => n >= 2 && !live(), 4000);
+        await new Promise((r) => setTimeout(r, 200));
+        // The snapshot: the turn's start, the step's thought (a reply with text; before the reply is pushed, so the history
+        // still ends at the task), the call's START, and its result. Nothing per streamed chunk, nothing at DONE.
+        assert.deepEqual(events.filter((e) => e.startsWith("snap:")), ["snap:none@0", "snap:user@1", "snap:start@1", "snap:tool@1"], JSON.stringify(events));
+        // The saved history: each position put once, in order, and none put again.
+        assert.deepEqual(events.filter((e) => e.startsWith("hput:")), ["hput:0:system", "hput:1:user", "hput:2:assistant", "hput:3:tool", "hput:4:assistant"], JSON.stringify(events));
+    } finally { IDBObjectStore.prototype.put = put; }
+});
