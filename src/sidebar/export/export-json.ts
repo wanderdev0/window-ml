@@ -269,16 +269,22 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
         tally(model, 1, u.promptTokens || 0, u.completionTokens || 0);
     };
     // A step's sub-calls by the model each went to; what its byModel does not name (a record from before it
-    // existed) goes to "(unknown)", so the rows still sum to tokensIn + tokensOut + subcallTokens.
+    // existed) goes to "(unknown)", so the rows still sum to tokensIn + tokensOut + subcallTokens. The record is
+    // stored data (a restore, the archive), so it is read defensively: a count is a finite number >= 0 or 0, a
+    // byModel that is not an array is absent, an entry that is not an object with a string model is skipped, and
+    // entries that name more than the aggregate are not believed: the whole sub-call goes to "(unknown)".
+    const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
     const addSub = (sub: NonNullable<ExportStep["subUsage"]>) => {
-        const p = sub.prompt || 0, c = sub.completion || 0;
+        const p = count(sub.prompt), c = count(sub.completion), n = count(sub.calls);
         subcallTokens += p + c;
-        let restP = p, restC = c, restN = sub.calls || 0;
-        for (const m of sub.byModel || []) {
-            tally(m.model, m.calls || 0, m.prompt || 0, m.completion || 0);
-            restP -= m.prompt || 0; restC -= m.completion || 0; restN -= m.calls || 0;
-        }
-        if (restP > 0 || restC > 0) tally(undefined, Math.max(0, restN), Math.max(0, restP), Math.max(0, restC));
+        const named = (Array.isArray(sub.byModel) ? (sub.byModel as unknown[]) : [])
+            .filter((m): m is { model: string; prompt?: unknown; completion?: unknown; calls?: unknown } =>
+                !!m && typeof m === "object" && typeof (m as { model?: unknown }).model === "string")
+            .map((m) => ({ model: m.model, p: count(m.prompt), c: count(m.completion), n: count(m.calls) }));
+        const sumP = named.reduce((t, m) => t + m.p, 0), sumC = named.reduce((t, m) => t + m.c, 0), sumN = named.reduce((t, m) => t + m.n, 0);
+        if (sumP > p || sumC > c || sumN > n) { tally(undefined, n, p, c); return; }
+        for (const m of named) tally(m.model, m.n, m.p, m.c);
+        if (p - sumP > 0 || c - sumC > 0) tally(undefined, n - sumN, p - sumP, c - sumC);
     };
 
     for (const st of steps) {

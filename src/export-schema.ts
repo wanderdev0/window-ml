@@ -261,7 +261,7 @@ export interface ExportTotals {
     /** Per-model breakdown, so a sweep can attribute cost when a run used several
      *  (a driver plus a utility reader, say). It counts the run's own calls AND its delegated sub-calls, each under
      *  the model it went to, so its rows sum to tokensIn + tokensOut + subcallTokens; a sub-call recorded with no
-     *  model is under "(unknown)". The run's own calls alone are tokensIn and tokensOut. */
+     *  model, or whose record does not add up, is under "(unknown)". The run's own calls alone are tokensIn and tokensOut. */
     byModel: ExportModelUsage[];
 }
 
