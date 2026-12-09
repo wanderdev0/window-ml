@@ -25,7 +25,7 @@ import { BIN, HAVE_HUB, HUB_TAG, NO_HUB } from "./fixtures/hub-harness.mjs";
 
 const { generateAgreementKey } = await import("../src/hub/hpke.ts");
 const { generateIdentity, issueCertificate, principalId, verifyChain, SCOPE } = await import("../src/hub/keys.ts");
-const { StreamKey, StreamReader, ChannelKey, wrapKey, sealFrame } = await import("../src/hub/seal.ts");
+const { StreamKey, StreamReader, ChannelKey, wrapKey, sealFrame, sealResult } = await import("../src/hub/seal.ts");
 const { HubClient, ConnectError, ResultTooLarge } = await import("../src/hub/client.ts");
 const { Kind, Role } = await import("../src/hub/wire.ts");
 
@@ -326,6 +326,38 @@ test("a result is measured SEALED against the hub's limit: one that would not fi
         await rt.result(to, answers, new TextEncoder().encode("after"));
         const after = await until(ph, "the small result", (e) => (e.kind === "result" ? e.opened : null));
         assert.equal(new TextDecoder().decode(after.body), "after");
+        rt.close();
+        ph.close();
+    } finally {
+        hub.stop();
+    }
+});
+
+test("a result that seals to EXACTLY the hub's limit is sent and arrives; one byte more is refused (the relay closes only on more)", { skip: !HAVE_HUB && NO_HUB, timeout: 30_000 }, async () => {
+    const hub = await startHub();
+    try {
+        const root = await generateIdentity();
+        const runtime = await device(root, Role.ROLE_RUNTIME, []);
+        const phone = await device(root, Role.ROLE_CLIENT, [SCOPE.view]);
+        const common = { url: hub.url, hubName: HUB, accountRoot: root.publicKey };
+        const rt = await HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME });
+        const ph = await HubClient.connect({ ...common, ...phone, role: Role.ROLE_CLIENT });
+        const to = { principal: phone.principal, agreementKey: phone.agreement.publicKey };
+        const answers = new Uint8Array(16);
+        const limit = rt.limits.maxPayloadBytes;
+        // The body whose sealed form is exactly `limit`, found by sealing as `result` does: the overhead is constant but
+        // for the length prefix, so a few lengths around the estimate cover it.
+        const sealedAt = async (n) => (await sealResult(rt.sender(), to, answers, new Uint8Array(n), Date.now())).length;
+        const est = limit - (await rt.resultOverhead(to));
+        let exact = -1;
+        for (let n = est - 8; n <= est + 8; n++) if ((await sealedAt(n)) === limit) { exact = n; break; }
+        assert.ok(exact > 0, "some body seals to exactly the limit");
+        assert.equal(await sealedAt(exact + 1), limit + 1);
+
+        await rt.result(to, answers, new Uint8Array(exact).fill(3));
+        const got = await until(ph, "the result at the limit", (e) => (e.kind === "result" ? e.opened : null));
+        assert.equal(got.body.length, exact, "at the limit is not over it: sent, and the relay kept the connection");
+        await assert.rejects(() => rt.result(to, answers, new Uint8Array(exact + 1)), (e) => e instanceof ResultTooLarge && e.size === limit + 1);
         rt.close();
         ph.close();
     } finally {

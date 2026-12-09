@@ -613,5 +613,10 @@ test("a remote tab.screenshot is asked for no more than fits through the hub, an
         const asked = await w.conn.send({ type: "tab.screenshot", runtime: w.id, target: { session }, maxBytes: 1000 }, { timeoutMs: 8_000 });
         assert.equal(asked.ok, true);
         assert.equal(w.s.ceilings[1], 1000, "a smaller ceiling the asker chose is kept");
+        for (const maxBytes of [2 * limit, 0, -5]) {
+            const r2 = await w.conn.send({ type: "tab.screenshot", runtime: w.id, target: { session }, maxBytes }, { timeoutMs: 8_000 });
+            assert.equal(r2.ok, true, `maxBytes ${maxBytes}`);
+            assert.equal(w.s.ceilings.at(-1), ceiling, `maxBytes ${maxBytes} is handed the same ceiling as none: a larger ask is clamped, a non-positive one means none`);
+        }
     } finally { await w.close(); }
 });
