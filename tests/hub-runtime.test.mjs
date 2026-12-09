@@ -15,6 +15,8 @@ const { HubHost } = await import("../src/chat/hub-host.ts");
 const { SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
 const { HubRuntime, rehome, RESULT_TOO_LARGE, answerCommand } = await import("../src/hub/runtime/hub-runtime.ts");
 const { ResultTooLarge } = await import("../src/hub/client.ts");
+const { fitEvent, hubEventBudget } = await import("../src/session/fit-event.ts");
+const { sanitizeRunReport } = await import("../src/log/run-log.ts");
 
 test("rehome swaps a local runtime id for the principal wherever a `runtime` key holds one, in a copy", () => {
     const before = { type: "upsert", session: { id: { runtime: "local", hash: "a" }, task: "local" }, other: { runtime: "elsewhere" } };
@@ -46,7 +48,7 @@ function side() {
     };
 }
 
-async function world(phoneScopes = [SCOPE.view, SCOPE.drive], s = side()) {
+async function world(phoneScopes = [SCOPE.view, SCOPE.drive], s = side(), extra = {}) {
     const hub = await startHub();
     const root = await generateIdentity();
     const runtime = await device(root, Role.ROLE_RUNTIME, [], "Work laptop");
@@ -57,7 +59,7 @@ async function world(phoneScopes = [SCOPE.view, SCOPE.drive], s = side()) {
     const channelKey = crypto.getRandomValues(new Uint8Array(32));
     const membership = { hubUrl: hub.url, hubName: HUB, accountRoot: root.publicKey, chain: runtime.chain, channelKey, pairedAtMs: Date.now() };
     const statuses = [];
-    const rt = new HubRuntime({ membership, side: s, connect: () => HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME }), onStatus: (st) => statuses.push(st) });
+    const rt = new HubRuntime({ membership, side: s, connect: () => HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME }), onStatus: (st) => statuses.push(st), ...extra });
     const running = rt.run();
     await poll("the runtime to come online", () => statuses.some((st) => st.state === "online"));
 
@@ -450,7 +452,10 @@ test("device.scopes NARROWS at once, from the allowlist, and the certificate is 
         assert.equal((await w.ask(tablet, SCOPE.view, { type: "runtime.info", runtime: w.id })).ok, true, "what is left still works");
         // The scopes handed on with a command are the NARROWED set, so `ml.current.client.may` says what the gate
         // decided and not what the certificate still claims.
-        assert.deepEqual(w.s.froms.at(-1), { via: "hub", scopes: [SCOPE.view] });
+        const { resultBytes, hubPayloadBytes, ...from } = w.s.froms.at(-1);
+        assert.deepEqual(from, { via: "hub", scopes: [SCOPE.view] });
+        assert.equal(hubPayloadBytes, tablet.limits.maxPayloadBytes, "the runtime's own budget, from the hub's limit (one hub, one limit)");
+        assert.ok(resultBytes > 0 && resultBytes < hubPayloadBytes);
 
         // The list says what it may ACTUALLY do, which is the question a person reading it is asking.
         assert.deepEqual(w.devices.list().find((d) => d.label === "tablet").scopes, [SCOPE.view]);
@@ -618,5 +623,87 @@ test("a remote tab.screenshot is asked for no more than fits through the hub, an
             assert.equal(r2.ok, true, `maxBytes ${maxBytes}`);
             assert.equal(w.s.ceilings.at(-1), ceiling, `maxBytes ${maxBytes} is handed the same ceiling as none: a larger ask is clamped, a non-positive one means none`);
         }
+    } finally { await w.close(); }
+});
+
+// --- a live event larger than the hub takes ---
+
+test("a live event too large for the hub reaches a watching phone slimmed, at its own cursor, and the runtime stays connected", LIVE, async () => {
+    const w = await world();
+    try {
+        let runtimes = [];
+        w.host.runtimes((r) => { runtimes = r; });
+        await poll("the runtime", () => runtimes.find((r) => r.id === w.id));
+        const seen = [];
+        w.host.events({ runtime: w.id, hash: "aaaa0001" }, (m) => seen.push(m));
+        const session = { runtime: "local", hash: "aaaa0001" };
+        const big = `data:image/png;base64,${"A".repeat(2 * 1024 * 1024)}`;
+        const say = { kind: "agent-say", id: "aaaa0001", ts: 1, save: true, session: { hash: "aaaa0001", turn: 0 }, text: "look at this", images: [big] };
+        await new Promise((r) => setTimeout(r, 200));
+        w.s.emit((sink) => sink.stream("aaaa0001", { type: "event", v: SESSION_CONTRACT_VERSION, session, epoch: "e1", cursor: 1, event: say }));
+        w.s.emit((sink) => sink.stream("aaaa0001", { type: "event", v: SESSION_CONTRACT_VERSION, session, epoch: "e1", cursor: 2, event: { kind: "agent-result", id: "aaaa0001", ts: 2, session: { hash: "aaaa0001", turn: 0 } } }));
+        const events = await poll("both events", () => { const e = seen.filter((m) => m.type === "event"); return e.length >= 2 && e; });
+        assert.deepEqual(events.map((m) => m.cursor), [1, 2], "no gap: the slimmed event keeps its cursor");
+        assert.equal(events[0].event.text, "look at this", "the text is kept");
+        assert.equal(events[0].event.images, undefined, "the picture is dropped");
+        assert.deepEqual(events[0].event.omitted, ["images"]);
+        const online = w.statuses.findIndex((st) => st.state === "online");
+        assert.deepEqual(w.statuses.slice(online + 1).filter((st) => st.state !== "online"), [], "the runtime never went offline");
+        assert.equal(say.images[0], big, "the event the runtime holds is untouched: slimming is on the wire only");
+        assert.deepEqual(events[0].event, fitEvent(say, hubEventBudget(w.conn.hubClient.limits.maxPayloadBytes)), "the live copy is fitEvent's, the same rule a backfill page follows");
+    } finally { await w.close(); }
+});
+
+/** Watch session aaaa0001 from the phone, emit `events` from the runtime in order, and return what the phone read. */
+async function liveRound(w, events, expect = events.length) {
+    let runtimes = [];
+    w.host.runtimes((r) => { runtimes = r; });
+    await poll("the runtime", () => runtimes.find((r) => r.id === w.id));
+    const seen = [];
+    w.host.events({ runtime: w.id, hash: "aaaa0001" }, (m) => seen.push(m));
+    await new Promise((r) => setTimeout(r, 200));
+    const session = { runtime: "local", hash: "aaaa0001" };
+    events.forEach((event, i) => w.s.emit((sink) => sink.stream("aaaa0001", { type: "event", v: SESSION_CONTRACT_VERSION, session, epoch: "e1", cursor: i + 1, event })));
+    return poll(`${expect} events`, () => { const e = seen.filter((m) => m.type === "event"); return e.length >= expect && e; });
+}
+const stepEv = (over) => ({ kind: "agent-step", id: "aaaa0001", ts: 1, save: true, session: { hash: "aaaa0001", turn: 0 }, step: 1, seq: 1, ...over });
+
+test("a pending gate arriving live keeps its whole card when only its bulk is too large", LIVE, async () => {
+    const w = await world();
+    try {
+        const gate = stepEv({ pending: true, awaitingApproval: true, tool: "exec", arguments: { code: "document.title" }, askWhy: { kind: "policy", text: "why" }, renderIn: { src: `data:image/png;base64,${"A".repeat(2_000_000)}` }, thought: "t".repeat(1_500_000) });
+        const [got] = await liveRound(w, [gate]);
+        for (const k of ["seq", "pending", "awaitingApproval", "tool", "arguments", "askWhy"]) assert.deepEqual(got.event[k], gate[k], k);
+        assert.notEqual(got.event.omitted, "all");
+    } finally { await w.close(); }
+});
+
+test("a pending gate whose card alone is too large arrives live as the stub: no arguments at all, still waiting, at its seq", LIVE, async () => {
+    const w = await world();
+    try {
+        const gate = stepEv({ pending: true, awaitingApproval: true, tool: "exec", arguments: { code: "x".repeat(2_000_000) } });
+        const [got] = await liveRound(w, [gate]);
+        assert.equal(got.event.omitted, "all");
+        assert.equal(got.event.arguments, undefined, "never a card with part of its arguments");
+        assert.equal(got.event.awaitingApproval, undefined, "an older app reads a running step, not a gate it could approve blind");
+        assert.equal(got.event.approvalOnComputer, true);
+        assert.equal(got.event.seq, 1);
+    } finally { await w.close(); }
+});
+
+test("an event that cannot be fitted at all is recorded once in the session's execution log, in slugs the log keeps", LIVE, async () => {
+    const logged = [];
+    const w = await world([SCOPE.view, SCOPE.drive], side(), { runLog: (run, report) => logged.push([run, report]) });
+    try {
+        const got = await liveRound(w, [stepEv({ id: "x".repeat(2_000_000) }), stepEv({ step: 2, seq: 2, thought: "after" })], 1);
+        assert.deepEqual(got.map((m) => [m.cursor, m.event.thought]), [[2, "after"]], "the next event arrives at its own cursor");
+        await poll("the drop's record", () => logged.length >= 1);
+        assert.equal(logged.length, 1);
+        const [run, report] = logged[0];
+        assert.equal(run, "aaaa0001");
+        assert.deepEqual(report, { subsystem: "hub", kind: "frame-dropped", level: "warn", reason: "too-large" });
+        assert.notEqual(sanitizeRunReport({ ...report, run }), null, "the log keeps it: a record it would drop is a silent loss");
+        const online = w.statuses.findIndex((st) => st.state === "online");
+        assert.deepEqual(w.statuses.slice(online + 1).filter((st) => st.state !== "online"), [], "the runtime stayed connected");
     } finally { await w.close(); }
 });

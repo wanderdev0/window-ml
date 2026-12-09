@@ -138,6 +138,8 @@ export class HubRuntime {
             resignCheckMs?: number;
             /** the files being sent in `file.put` chunks. Absent: `file.*` is `unsupported`, and a client sends inline */
             files?: FileChunks;
+            /** where a session event that could not be sent is recorded (the execution log, keyed by the session) */
+            runLog?: (run: string, report: { subsystem: string; kind: string; level: "warn"; reason: string }) => void;
         },
     ) {}
 
@@ -197,7 +199,9 @@ export class HubRuntime {
         const out = <T>(v: T): T => rehome(v, local, principal);
 
         const channels = await ChannelKey.fromBytes(bytes(this.opts.membership.channelKey));
-        const publisher = new SessionPublisher(hubPublish(client, Kind.KIND_SESSION_EVENTS), channels, client.principal, now);
+        const publisher = new SessionPublisher(hubPublish(client, Kind.KIND_SESSION_EVENTS), channels, client.principal, now,
+            // Never silent: a remote reader misses this event, so the session's own log says so.
+            (hash, reason) => this.opts.runLog?.(hash, { subsystem: "hub", kind: "frame-dropped", level: "warn", reason }));
         const index = new IndexPublisher(principal, (batch) => publisher.publishIndex(batch));
         // What a streamed run costs over a hub, bounded here rather than at the loop that emits it: a reader in this
         // browser pays a function call per preview and a remote one pays a sealed frame, a ring slot and a queue
@@ -326,7 +330,11 @@ export class HubRuntime {
                 command = { ...command, maxBytes: typeof asked === "number" && Number.isFinite(asked) && asked > 0 ? Math.min(asked, fits) : fits } as Command;
             }
             try {
-                result = await this.opts.side.command(rehome(command, new Set([principal]), localId), { via: "hub", scopes: granted });
+                result = await this.opts.side.command(rehome(command, new Set([principal]), localId), {
+                    via: "hub", scopes: granted,
+                    resultBytes: Math.max(0, client.limits.maxPayloadBytes - (await client.resultOverhead(replyTo(opened))) - 64),
+                    hubPayloadBytes: client.limits.maxPayloadBytes,
+                });
             } catch (e) {
                 result = { ok: false, error: { code: "failed", message: (e as Error)?.message || String(e) } };
             }

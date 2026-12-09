@@ -152,3 +152,140 @@ test("the index's key reaches a device the same way a session's does, and the li
         assert.deepEqual(applied[0].sessions.map((s) => s.id.hash), ["aaaa0001"]);
     } finally { w.close(); }
 });
+
+// --- an event larger than the hub takes: fitted before it is sealed, and the guard behind it ---
+
+const { FrameTooLarge } = await import("../src/hub/client.ts");
+const { hubEventBudget, jsonBytes } = await import("../src/session/fit-event.ts");
+
+const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
+const LIMIT = 64 * 1024;
+
+/** The world's transport with a smaller limit, recording each frame's size and refusing the ones `refuse` picks. */
+function sized(w, refuse = () => false) {
+    const real = hubPublish(w.rt, Kind.KIND_SESSION_EVENTS);
+    const sizes = [];
+    return {
+        sizes,
+        hub: { ...real, maxPayloadBytes: LIMIT, publish: (channel, payload) => {
+            sizes.push(payload.length);
+            if (payload.length > LIMIT || refuse(channel)) throw new FrameTooLarge(payload.length, LIMIT);
+            real.publish(channel, payload);
+        } },
+    };
+}
+
+test("every event kind, padded far past the hub's limit in every field, is sealed within it: the guard is never reached", LIVE, async () => {
+    const w = await world();
+    try {
+        const t = sized(w);
+        const drops = [];
+        const pub = new SessionPublisher(t.hub, w.channels, w.runtime.principal, Date.now, (h, r) => drops.push([h, r]));
+        let cursor = 0;
+        for (const kind of KINDS) {
+            const pad = "x".repeat(200_000);
+            const event = { kind, id: "aaaa0001", ts: 1, save: true, session: { hash: "aaaa0001", turn: 0 }, step: 1, seq: 1, tool: "exec", pending: true, awaitingApproval: true, text: pad, result: pad, arguments: { a: pad }, images: [`data:image/png;base64,${pad}`], request: { messages: [{ content: pad }] } };
+            await pub.publish("aaaa0001", { type: "event", v: 1, session: { runtime: "rt", hash: "aaaa0001" }, epoch: "w1.0", cursor: ++cursor, event });
+        }
+        assert.equal(t.sizes.length, KINDS.length, "one frame per kind");
+        assert.ok(t.sizes.every((n) => n <= LIMIT), `largest ${Math.max(...t.sizes)} of ${LIMIT}`);
+        assert.deepEqual(drops, [], "every kind fits, the start ask included");
+    } finally { w.close(); }
+});
+
+test("an event of exactly the per-event budget goes out whole, and its sealed frame is within the limit (the room is enough)", LIVE, async () => {
+    const w = await world();
+    try {
+        const t = sized(w);
+        const pub = new SessionPublisher(t.hub, w.channels, w.runtime.principal);
+        const event = { kind: "agent-say", id: "aaaa0001", ts: 1, save: true, session: { hash: "aaaa0001", turn: 0 }, text: "" };
+        event.text = "é".repeat(Math.floor((hubEventBudget(LIMIT) - jsonBytes(event)) / 2));
+        assert.ok(jsonBytes(event) <= hubEventBudget(LIMIT) && jsonBytes(event) > hubEventBudget(LIMIT) - 2);
+        await pub.deviceOnline(w.asDevice);
+        await pub.publish("aaaa0001", { type: "event", v: 1, session: { runtime: "rt", hash: "aaaa0001" }, epoch: "w1.0", cursor: 1, event });
+        assert.ok(t.sizes.at(-1) <= LIMIT, `${t.sizes.at(-1)} of ${LIMIT}`);
+        const read = await readAs({ ...w, pub }, "aaaa0001", 1);
+        assert.equal(read[0].event.text, event.text, "not slimmed");
+        assert.equal(read[0].event.omitted, undefined);
+    } finally { w.close(); }
+});
+
+test("a frame the hub would refuse anyway is not sent: told once, the counter not spent, and the next one reads with no gap", LIVE, async () => {
+    const w = await world();
+    try {
+        const events = hex(await eventsChannel(w.channels, "aaaa0001"));
+        let n = 0;
+        const t = sized(w, (channel) => hex(channel) === events && ++n === 2);
+        const drops = [];
+        const pub = new SessionPublisher(t.hub, w.channels, w.runtime.principal, Date.now, (h, r) => drops.push([h, r]));
+        await pub.deviceOnline(w.asDevice);
+        for (let c = 1; c <= 3; c++) await pub.publish("aaaa0001", msg("aaaa0001", c, `m${c}`));
+        assert.deepEqual(drops, [["aaaa0001", "too-large"]], "one line for the one frame");
+        const read = await readAs({ ...w, pub }, "aaaa0001", 2);
+        assert.deepEqual(read.map((m) => m.event.text), ["m1", "m3"], "the connection carried on");
+        assert.equal(read.frames, 2);
+    } finally { w.close(); }
+});
+
+test("HubClient.publish refuses a frame over the hub's limit, sending nothing, and the connection carries the next", LIVE, async () => {
+    const w = await world();
+    try {
+        const events = await eventsChannel(w.channels, "aaaa0001");
+        assert.throws(() => w.rt.publish(events, Kind.KIND_SESSION_EVENTS, new Uint8Array(w.rt.limits.maxPayloadBytes + 1)), FrameTooLarge);
+        await w.pub.deviceOnline(w.asDevice);
+        await w.pub.publish("aaaa0001", msg("aaaa0001", 1, "after"));
+        const read = await readAs(w, "aaaa0001", 1);
+        assert.deepEqual(read.map((m) => m.event.text), ["after"]);
+    } finally { w.close(); }
+});
+
+// --- the backstop, forced: no hub needed ---
+
+test("when the hub's publish refuses a frame (FrameTooLarge), the publisher records it once, throws nothing, spends no counter, and the next frame follows with no hole", async () => {
+    const LIMIT = 64 * 1024;
+    const rt = await device(await generateIdentity(), Role.ROLE_RUNTIME, [], "laptop");
+    const frames = [], drops = [];
+    let calls = 0;
+    const hub = { maxPayloadBytes: LIMIT, sender: () => ({ identity: rt.identity, chain: rt.chain }), publish: (_c, p) => { if (++calls === 2) throw new FrameTooLarge(LIMIT + 1, LIMIT); frames.push(p); } };
+    const pub = new SessionPublisher(hub, await ChannelKey.generate(), rt.principal, Date.now, (h, r) => drops.push([h, r]));
+    for (let c = 1; c <= 3; c++) await pub.publish("aaaa0001", msg("aaaa0001", c, `m${c}`));   // never rejects
+    assert.deepEqual(drops, [["aaaa0001", "too-large"]], "one record for the one frame");
+    assert.equal(frames.length, 2);
+    const s = pub["sessions"].get("s:aaaa0001");
+    const reader = new StreamReader({ publisher: rt.principal, publisherKey: rt.identity.publicKey, channel: s.events, key: s.key, fromCounter: 1 });
+    const opened = [];
+    for (const f of frames) opened.push(await reader.open(f));
+    assert.deepEqual(opened.map((o) => [o.counter, o.skipped]), [[1, 0], [2, 0]], "the refused frame spent no counter: a reader sees no hole");
+    assert.deepEqual(opened.map((o) => decodeStreamFrame(o.batch).event.text), ["m1", "m3"]);
+});
+
+test("HubClient.publish itself refuses a payload over the hub's limit, sending nothing, and sends one at the limit", async () => {
+    const LIMIT = 4_096;
+    const sent = [];
+    const client = new HubClient({ send: (b) => sent.push(b), close() {} }, {}, new Uint8Array(32), new Uint8Array(32), { maxPayloadBytes: LIMIT }, null);
+    assert.throws(() => client.publish(new Uint8Array(32), Kind.KIND_SESSION_EVENTS, new Uint8Array(LIMIT + 1)), FrameTooLarge);
+    assert.equal(sent.length, 0, "nothing reached the socket");
+    client.publish(new Uint8Array(32), Kind.KIND_SESSION_EVENTS, new Uint8Array(LIMIT));
+    assert.equal(sent.length, 1, "at the limit it goes");
+});
+
+test("an index snapshot over the hub's limit is dropped and logged once, nothing thrown, no counter spent: the next index frame follows with no hole", async () => {
+    const LIMIT = 64 * 1024;
+    const rt = await device(await generateIdentity(), Role.ROLE_RUNTIME, [], "laptop");
+    const frames = [], drops = [];
+    // HubClient.publish's own rule: over the limit is refused.
+    const hub = { maxPayloadBytes: LIMIT, sender: () => ({ identity: rt.identity, chain: rt.chain }), publish: (_c, p) => { if (p.length > LIMIT) throw new FrameTooLarge(p.length, LIMIT); frames.push(p); } };
+    const pub = new SessionPublisher(hub, await ChannelKey.generate(), rt.principal, Date.now, (h, r) => drops.push([h, r]));
+    const ip = new IndexPublisher("rt", (b) => pub.publishIndex(b));
+    const row = (i, title) => ({ id: { runtime: "rt", hash: `h${i}` }, kind: "agent", status: "done", createdTs: 1, lastTs: 1, pendingApprovals: 0, saved: true, epoch: "e", cursor: 1, title });
+    await ip.snapshot([row(1, "t".repeat(LIMIT)), row(2, "small")]);   // never rejects
+    assert.deepEqual(drops, [["index", "too-large"]], "one record for the one frame");
+    assert.equal(frames.length, 0);
+    await ip.update({ type: "upsert", session: row(3, "next") });
+    assert.equal(frames.length, 1, "the connection carried the next frame");
+    const s = pub["sessions"].get("index");
+    const reader = new StreamReader({ publisher: rt.principal, publisherKey: rt.identity.publicKey, channel: s.events, key: s.key, fromCounter: 1 });
+    const o = await reader.open(frames[0]);
+    assert.deepEqual([o.counter, o.skipped], [1, 0], "the dropped snapshot spent no counter");
+    assert.equal(JSON.parse(new TextDecoder().decode(o.batch)).session.title, "next");
+});
