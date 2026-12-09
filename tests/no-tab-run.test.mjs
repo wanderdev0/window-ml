@@ -19,8 +19,10 @@ const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 /** Waits until `done()` holds, for at most `cap` macrotasks. */
 async function until(done, cap = 4000) { for (let i = 0; i < cap && !done(); i++) await tick(); return done(); }
-/** Not read-only, so it goes to the gate and then to the page. */
+/** Not read-only, so it goes to the gate and then to the page. With no tab it is refused as outside the read-only dialect (TABLESS_RUN.md, "As built, part 7"). */
 const exec = { name: "exec", args: { js: "document.body.remove()" } };
+/** A page tool for a run with no tab: answered with how the run gets a page (no-tab.ts `noPageText`). */
+const click = { name: "click", args: { selector: "#go" } };
 const hudOn = (tabId) => ({ tab: { id: tabId, url: OTHER_URL }, url: HUD_URL, frameId: 1 });
 const shellOn = (tabId) => ({ tab: { id: tabId, url: SITE_URL }, url: SITE_URL, origin: "https://site.example", frameId: 0 });
 
@@ -133,28 +135,55 @@ test("the next message to a run with no tab is a turn with no page: a page tool 
     r.bg.closeTab(7);
     assert.ok(await until(() => r.rows().get(r.hash)?.background?.noTab === true));
     const sent = r.pageCalls().length;
-    r.script.push(exec, { name: "agent_api_docs", args: {} });
+    r.script.push(click, { name: "agent_api_docs", args: {} });
     const answer = await send(r, "go on");
     assert.deepEqual(answer, { ok: true, data: { mode: "turn" } }, "the chat page's message is a turn, not 'the tab is closed'");
     assert.equal(r.pageCalls().length, sent, "nothing went to any tab");
     const read = toolResults(r.bodies().at(-1));
-    assert.ok(read.some((t) => /"exec" needs a page, and this run has no tab/.test(t)), "the model is told the page tool needs a page");
+    assert.ok(read.some((t) => /"click" needs a page, and this run has no tab/.test(t)), "the model is told the page tool needs a page");
     assert.ok(read.some((t) => /bring this session to a tab/.test(t)), "and how the run gets one");
     assert.ok(!read.at(-1).includes("needs a page"), "a worker tool after it ran");
     assert.equal(r.rows().get(r.hash)?.background?.noTab, true, "still held with no tab after the turn");
+});
+
+test("an exec that is not read-only, from a run with no tab (its tab closed, or detached from the start), is answered in the worker and reaches no tab", T, async () => {
+    // The flipped assertion of tier 1 (TABLESS_RUN.md, "As built, part 7"): this exec read `"exec" needs a page` before.
+    // `document.body.remove()` reaches for the page (`document`), so it reads that a script here has none; one that changes
+    // nothing of a page but is still not read-only reads why, in the dialect's words.
+    const NO_DOCUMENT = "Error: this run has no tab, so a script here has no `document` or page. `exec` runs a read-only script of the run's own context and its pointers; use `python_exec` for anything else. The person can bring this session to a tab.";
+    const OUTSIDE = "Error: with no tab, `exec` runs only a read-only script, and this one is not: can only assign to an object or array you built — never a DOM node, a page object, or the environment. Use `python_exec` for anything else.";
+    const writes = { name: "exec", args: { js: "JSON.parse = null" } };
+    const closed = await run();
+    assert.ok(await until(() => closed.turns() >= 1 && !closed.live()));
+    closed.bg.closeTab(7);
+    assert.ok(await until(() => closed.rows().get(closed.hash)?.background?.noTab === true));
+    const since = closed.bg.tabMessages.length;
+    const cardsBefore = allCards(closed).length;   // its first turn's exec asked on the tab, before the close
+    closed.script.push(exec, writes);
+    await send(closed, "go on");
+    const detached = await run({ detached: true, first: [exec, writes] });
+    assert.ok(await until(() => !detached.live() && detached.bodies().length >= 3), "the turn ends");
+    for (const [label, r, from, cards] of [["closed", closed, since, cardsBefore], ["detached", detached, 0, 0]]) {
+        const read = toolResults(r.bodies().at(-1));
+        assert.ok(read.includes(NO_DOCUMENT), `${label}: ${read.join("\n")}`);
+        assert.ok(read.some((t) => t.startsWith(OUTSIDE)), `${label}: ${read.join("\n")}`);
+        assert.ok(!read.some((t) => t.includes("needs a page")), `${label}: answered as a page tool`);
+        assert.deepEqual(r.bg.tabMessages.slice(from).filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE"), [], `${label}: a message reached a tab`);
+        assert.equal(allCards(r).length, cards, `${label}: a card was raised`);
+    }
 });
 
 test("a RUNNING turn whose tab closes goes on with no tab: its next page tool is answered, the turn ends as itself, not interrupted", T, async () => {
     let release;
     const held = new Promise((res) => { release = res; });
     let n = 0;
-    const r = await run({ first: [exec, exec], onExec: async (t) => { if (n++ === 0) { await held; return { error: "the tab closed" }; } return { result: `ran on ${t}` }; } });
+    const r = await run({ first: [exec, click], onExec: async (t) => { if (n++ === 0) { await held; return { error: "the tab closed" }; } return { result: `ran on ${t}` }; } });
     assert.ok(await until(() => r.pageCalls().length === 1), "the first exec is out");
     r.bg.closeTab(7);
     release();
     // Its result goes to no tab's surfaces, so the turn is seen to end by the worker: no loop, and the model's last reply read.
     assert.ok(await until(() => !r.live() && r.bodies().length >= 3), "the turn ends");
-    assert.equal(r.pageCalls().length, 1, "the second exec went to no tab");
+    assert.equal(r.pageCalls().length, 1, "the click went to no tab");
     assert.ok(toolResults(r.bodies().at(-1)).some((t) => /needs a page, and this run has no tab/.test(t)));
     const row = r.rows().get(r.hash);
     assert.notEqual(row.status, "interrupted", "it reported its own end");
@@ -212,7 +241,7 @@ test("the runtime says it can start a run with no tab (capabilities.detached)", 
 });
 
 test("agent.start with no tab opens and adopts nothing, tells the model it has no page, answers its page tools, and runs its worker tools", T, async () => {
-    const r = await run({ detached: true, first: [exec, { name: "agent_api_docs", args: {} }] });
+    const r = await run({ detached: true, first: [click, { name: "agent_api_docs", args: {} }] });
     // Its result goes to no tab's surfaces: the turn is seen to end by the worker, with the model's last reply read.
     assert.ok(await until(() => !r.live() && r.bodies().length >= 3), "the turn ends");
     assert.equal(r.bg.tabsCreated.length, 0, "no tab was opened");
@@ -221,7 +250,7 @@ test("agent.start with no tab opens and adopts nothing, tells the model it has n
     const first = JSON.stringify(r.bodies()[0].messages);
     assert.match(first, /This run has no tab: it started with no page/, "the model is told it has no page");
     const read = toolResults(r.bodies().at(-1));
-    assert.ok(read.some((t) => /"exec" needs a page, and this run has no tab/.test(t)), "a page tool is answered with how the run gets a page");
+    assert.ok(read.some((t) => /"click" needs a page, and this run has no tab/.test(t)), "a page tool is answered with how the run gets a page");
     assert.ok(!read.at(-1).includes("needs a page"), "a worker tool ran");
     const row = r.rows().get(r.hash);
     assert.equal(row?.kind, "agent");
@@ -366,7 +395,7 @@ async function stored(w) {
 }
 
 test("session.resume with no tab: a saved session this worker no longer holds is held with no tab, opens nothing, and its next message is a turn with no page", T, async () => {
-    const r = await restarted({ script: [exec] });
+    const r = await restarted({ script: [click] });
     assert.equal(r.rows().get(r.hash)?.page?.tabId, undefined, "control: its tab is gone");
     const res = await r.command({ type: "session.resume", session: session(r.hash), target: { kind: "detached" } });
     assert.equal(res.ok, true, JSON.stringify(res));
@@ -378,7 +407,7 @@ test("session.resume with no tab: a saved session this worker no longer holds is
     assert.ok(await until(() => !r.live() && r.bodies().length >= 2), "the turn ends");
     const read = readText(r.bodies()[0]);
     assert.match(read, /\[this session was resumed with no tab: the tab it ran on \(https:\/\/site\.example\/page\) is not open\. The tools that need a page answer that they need one; the others work\./);
-    assert.ok(toolResults(r.bodies().at(-1)).some((t) => t.startsWith('Error: "exec" needs a page, and this run has no tab.')), "its page tool is answered with no tab");
+    assert.ok(toolResults(r.bodies().at(-1)).some((t) => t.startsWith('Error: "click" needs a page, and this run has no tab.')), "its page tool is answered with no tab");
     assert.ok(!r.bg.tabMessages.some(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" && !m.payload?.finish), "nothing was sent to any tab");
 });
 
@@ -663,22 +692,22 @@ test("navigate from no tab to a site this browser keeps the extension off: the c
 
 test("a tab the navigate opened that does not load: the model is told, and the run keeps no tab", T, async () => {
     // Not `openCreated`: the browser answers no such tab, as for one closed before it loaded.
-    const r = await run({ detached: true, first: [nav(), exec] });
+    const r = await run({ detached: true, first: [nav(), click] });
     await answerCard(r, "navigate", "approve");
     assert.ok(await until(() => !r.live()), "the turn ends");
     assert.equal(r.bg.tabsCreated.length, 1);
     const read = toolResults(r.bodies().at(-1));
     assert.ok(read.some((t) => /did not finish loading\. The run still has no tab/.test(t)), read.join("\n"));
-    assert.ok(read.some((t) => /"exec" needs a page, and this run has no tab/.test(t)), "and its next page tool still needs one");
+    assert.ok(read.some((t) => /"click" needs a page, and this run has no tab/.test(t)), "and its next page tool still needs one");
     assert.ok((await tabLog(r)).some((e) => e.kind === "nav-open-failed"));
 });
 
 test("a tab the navigate opened that will not take the run's tools: the model is told the move did not happen", T, async () => {
-    const r = await run({ detached: true, first: [nav(), exec], openCreated: true, onAdopt: (t) => (t === 4243 ? { error: "no tools here" } : { pageInfo: "" }) });
+    const r = await run({ detached: true, first: [nav(), click], openCreated: true, onAdopt: (t) => (t === 4243 ? { error: "no tools here" } : { pageInfo: "" }) });
     await answerCard(r, "navigate", "approve");
     assert.ok(await until(() => !r.live()), "the turn ends");
     assert.match(readText(r.bodies().at(-1)), /the tab your navigate opened could not take this run \(no-adopt\); the run still has no tab/);
-    assert.ok(toolResults(r.bodies().at(-1)).some((t) => /"exec" needs a page/.test(t)), "its next page tool went to no tab");
+    assert.ok(toolResults(r.bodies().at(-1)).some((t) => /"click" needs a page/.test(t)), "its next page tool went to no tab");
     assert.equal(r.rows().get(r.hash)?.background?.noTab, true);
 });
 
@@ -761,12 +790,12 @@ test("a navigate from no tab whose tab lands on a page a policy denies: held, ne
 
 test("a declined arrival on the tab a navigate from no tab opened: it has no page to go back to, so the run has no tab again and the tab is left as it is", T, async () => {
     const ASK = policy("p-ask", "ask", '(c) => c.host === "landed.example"', "Check with me on landed.example");
-    const r = await run({ detached: true, first: [nav(), { name: "scroll", args: {} }, exec], openCreated: true, redirectTo: LANDED, local: { ml_policies_global: [ASK] }, ask: () => false });
+    const r = await run({ detached: true, first: [nav(), { name: "scroll", args: {} }, click], openCreated: true, redirectTo: LANDED, local: { ml_policies_global: [ASK] }, ask: () => false });
     await answerCard(r, "navigate", "approve");
     assert.ok(await until(() => !r.live()), "the turn ends");
     const read = toolResults(r.bodies().at(-1));
     assert.ok(read.includes("The person declined. The run has no page again."), read.join("\n"));
-    assert.ok(read.some((t) => t.startsWith('Error: "exec" needs a page, and this run has no tab.')), "the next page tool is answered with no tab");
+    assert.ok(read.some((t) => t.startsWith('Error: "click" needs a page, and this run has no tab.')), "the next page tool is answered with no tab");
     assert.ok(!adopted(r), "the page never took the run");
     assert.ok(!r.bg.tabMessages.some(([t, m]) => t === 4243 && m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name && !m.payload.finish), "no call reached the tab");
     assert.deepEqual(r.bg.tabsRemoved ?? [], [], "the tab is left open");
@@ -776,10 +805,10 @@ test("a declined arrival on the tab a navigate from no tab opened: it has no pag
 
 test("Go back on a deny card on the tab a navigate from no tab opened: the run has no tab again, and its next page tool says so", T, async () => {
     const DENY = policy("p-deny", "deny", '(c) => c.host === "landed.example"', "Not landed.example");
-    const r = await run({ detached: true, first: [nav(), { name: "scroll", args: {} }, exec], openCreated: true, redirectTo: LANDED, local: { ml_policies_global: [DENY] }, ask: () => true });
+    const r = await run({ detached: true, first: [nav(), { name: "scroll", args: {} }, click], openCreated: true, redirectTo: LANDED, local: { ml_policies_global: [DENY] }, ask: () => true });
     await answerCard(r, "navigate", "approve");
     assert.ok(await until(() => !r.live()), "the turn ends");
-    assert.ok(toolResults(r.bodies().at(-1)).some((t) => t.startsWith('Error: "exec" needs a page, and this run has no tab.')), toolResults(r.bodies().at(-1)).join("\n"));
+    assert.ok(toolResults(r.bodies().at(-1)).some((t) => t.startsWith('Error: "click" needs a page, and this run has no tab.')), toolResults(r.bodies().at(-1)).join("\n"));
     assert.ok(!r.bg.tabMessages.some(([t, m]) => t === 4243 && m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name && !m.payload.finish), "no call reached the tab");
 });
 
@@ -805,10 +834,10 @@ test("navigate as the turn's last step onto a page a policy denies: the move aft
 });
 
 test("a run with no tab that has navigate is told how it gets a page: at its start, and when a page tool needs one", T, async () => {
-    const r = await run({ detached: true, first: [exec] });
+    const r = await run({ detached: true, first: [click] });
     assert.ok(await until(() => !r.live() && r.bodies().length >= 2), "the turn ends");
     assert.match(readText(r.bodies()[0]), /This run has no tab: it started with no page\. .* `navigate` to an absolute http\(s\) URL opens a tab there once the person approves, and the run goes on there\./);
-    assert.ok(toolResults(r.bodies().at(-1)).includes('Error: "exec" needs a page, and this run has no tab. The tools that need no page still work. A `navigate` to an absolute http(s) URL opens a tab once the person approves, or the person can bring this session to a tab.'));
+    assert.ok(toolResults(r.bodies().at(-1)).includes('Error: "click" needs a page, and this run has no tab. The tools that need no page still work. A `navigate` to an absolute http(s) URL opens a tab once the person approves, or the person can bring this session to a tab.'));
 });
 
 test("a run with no tab and no navigate keeps the page tool's answer as it was: only the person can bring it to a tab", T, async () => {
@@ -886,10 +915,10 @@ test("a detached run's next turn has no page, and the model is told once, by URL
     assert.ok(await until(() => r.turns() >= 1 && !r.live()));
     await detach(r);
     const sent = r.pageCalls().length;
-    r.script.push(exec);
+    r.script.push(click);
     assert.deepEqual(await send(r, "go on"), { ok: true, data: { mode: "turn" } });
     assert.equal(r.pageCalls().length, sent, "nothing went to the tab it left");
-    assert.ok(toolResults(r.bodies().at(-1)).some((t) => /"exec" needs a page, and this run has no tab/.test(t)));
+    assert.ok(toolResults(r.bodies().at(-1)).some((t) => /"click" needs a page, and this run has no tab/.test(t)));
     const notes = detachedNotes(r.bodies().at(-1));
     assert.equal(notes.length, 1);
     assert.match(notes[0].content, /^\[the person detached this run from its tab \(https:\/\/site\.example\/page\): it has no tab now\./);
@@ -948,14 +977,14 @@ test("detach during a turn from the HUD is queued: the step out finishes on the 
     let release;
     const held = new Promise((res) => { release = res; });
     let n = 0;
-    const r = await run({ first: [exec, exec], onExec: async (t) => { if (n++ === 0) await held; return { result: `ran on ${t}` }; } });
+    const r = await run({ first: [exec, click], onExec: async (t) => { if (n++ === 0) await held; return { result: `ran on ${t}` }; } });
     assert.ok(await until(() => r.pageCalls().length === 1), "the first exec is out, its gate answered on the tab");
     const answer = await detach(r);
     assert.match(answer.data?.queued ?? "", /leaves this tab when its current step ends/);
     assert.notEqual(r.rows().get(r.hash)?.background?.noTab, true, "not detached while the step is out");
     release();
     assert.ok(await until(() => !r.live()), "the turn ends");
-    assert.equal(r.pageCalls().length, 1, "the second exec went nowhere");
+    assert.equal(r.pageCalls().length, 1, "the click went nowhere");
     const last = r.bodies().at(-1);
     assert.ok(toolResults(last).some((t) => /needs a page, and this run has no tab/.test(t)));
     assert.equal(detachedNotes(last).length, 1, "the model was told at the step boundary");

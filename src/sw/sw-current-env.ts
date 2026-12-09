@@ -9,6 +9,7 @@ import { defaultExecWorld, type ExecWorld } from "../contract/contract-config";
 import { activeRuns, bgRuns, tabPageUrl } from "./sw-runs";
 import type { CurrentEnv, CurrentSnapshot, ExecWhere } from "../agent/current-context";
 import { tabCovered } from "./sw-privacy";
+import { isNoTab } from "./no-tab";
 
 /** One script for each thing routing tells apart: it reads neither, `ml.current`, or a pointer (execNames). */
 const PROBES = { readsNeither: "document.title", readsCurrent: "ml.current.run.step", readsPointer: "ml.dereference('x')" } as const;
@@ -27,6 +28,8 @@ const whereOf = (r: ExecRoute): ExecWhere => (r.where === "main" ? "page" : r.wh
  * @param pageBuilt a run a page drives: its exec runs in the page's world, so the default world is not used (nor told)
  */
 export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pageBuilt = false): Promise<CurrentEnv> {
+    // A run with NO tab (TABLESS_RUN.md): no page, and no approved exec runs anywhere; its read-only survey is the worker's.
+    if (isNoTab(tabId)) return noTabEnv(readonlyAutoApprove, !!(await getConfig()).cdp);
     // A tab the browser no longer has is not approved on the strength of the URL the worker last saw it at: fail closed.
     // A tab privacy mode covers reads as no page (gate 6): its URL is not the model's to read, nor approved on it.
     const tab = await tabCovered(tabId) ? null : await chrome.tabs.get(tabId).catch(() => null);
@@ -55,6 +58,17 @@ export function envOf(url: string, approved: boolean, isolation: { userScripts: 
         exec: { readsNeither: route(PROBES.readsNeither), readsCurrent: route(PROBES.readsCurrent), readsPointer: route(PROBES.readsPointer) },
         readonlyAutoApprove,
     };
+}
+
+/**
+ * The environment of a run with no tab: `page` null, every exec route `refused` (an approved exec has no page or world to
+ * run in), the browser's isolation as it is.
+ * @param readonlyAutoApprove the run's `autoApproveReadonly`
+ * @param cdp whether Debugger-based actions are on in Settings
+ * @returns the environment
+ */
+async function noTabEnv(readonlyAutoApprove: boolean, cdp: boolean): Promise<CurrentEnv> {
+    return { page: null, isolation: { ...await isolationAvailable(cdp) }, exec: { readsNeither: "refused", readsCurrent: "refused", readsPointer: "refused" }, readonlyAutoApprove };
 }
 
 /**
