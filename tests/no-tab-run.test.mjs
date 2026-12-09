@@ -354,6 +354,9 @@ async function boot({ indexedDB, from, hash, script = [], pyHeld, tab8 = true, e
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const step = script.shift();
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            // `wait`: the call is answered once it settles; `fail`: the call throws it.
+            if (step.wait) await step.wait;
+            if (step.fail) throw step.fail;
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${Math.random()}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }] });
         },
         // Tab 8 takes a run as `run`'s tabs do: it adopts, and a page tool runs there.
@@ -1633,6 +1636,54 @@ test("restart: brought to a tab, then detached and resumed: the model is told of
     const body = r.bodies().at(-1);
     assert.equal(detachedNotes(body).length, 1, "the detach note");
     assert.equal(notesOf(body).filter((n) => n.includes("the browser restarted")).length, 0, "no restart note");
+});
+
+test("restart: a move queued during a live turn of the restarted run, then the turn fails: on its tab it is no longer a restarted run, so a detach and resume is told of the detach", T, async () => {
+    const b = await liveAtRestart();
+    let release;
+    const hold = new Promise((res) => { release = res; });
+    // Every model call after the move fails, retries included.
+    const fail = new Error("the server went away");
+    const r = await afterRestart(b, { script: [{ wait: hold, name: "agent_api_docs", args: {} }, { fail }, { fail }, { fail }, { fail }] });
+    // A send with no resume starts a turn on the restarted run, held with no tab.
+    r.port.send({ type: "cmd", id: 90, command: { type: "session.send", session: session(r.hash), text: "go on" } });
+    assert.ok(await until(() => r.live() && r.bodies().length >= 1), "the turn's first model call is out");
+    assert.ok("queued" in ((await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8))).data ?? {}), "queued for its next step");
+    release();
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    assert.deepEqual((await tabLog(r)).filter((e) => e.kind === "moved").map((e) => [e.detail.from, e.detail.to, e.detail.live]), [[-1, 8, true]], "the live move was made");
+    assert.deepEqual(await r.bg.send({ type: "DETACH_RUN", payload: { runId: r.hash } }, hudOn(8)), { data: true });
+    await resumeHeld(r);
+    r.script.length = 0;
+    assert.equal((await send(r, "and on")).ok, true);
+    const body = r.bodies().at(-1);
+    assert.equal(notesOf(body).filter((n) => n.includes("the browser restarted")).length, 0, `no restart note: ${JSON.stringify(notesOf(body))}`);
+});
+
+test("a snapshot is given a real tab only by placeOnTab, which clears `restarted`; `restarted` is set only on a snapshot held with no tab", async () => {
+    const { readdirSync, readFileSync, statSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const files = [];
+    const walk = (d) => { for (const f of readdirSync(d)) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(f) && !/\.gen\.ts$/.test(f)) files.push(p); } };   // generated files are not source
+    walk(new URL("../src", import.meta.url).pathname);
+    const lines = files.flatMap((p) => readFileSync(p, "utf8").split("\n").map((line) => ({ p: p.replace(/.*\/src\//, "src/"), line: line.trim() })));
+    // Every assignment of a tab id that is not NO_TAB. A new one fails here: say why it is safe, or go through placeOnTab.
+    const real = lines.filter((u) => /\.tabId\s*=\s*(?!=)/.test(u.line) && !/\.tabId\s*=\s*NO_TAB\b/.test(u.line)).map((u) => `${u.p}: ${u.line}`).sort();
+    assert.deepEqual(real, [
+        "src/sw/move-run.ts: snap.tabId = tabId;",   // placeOnTab
+        "src/sw/page-route.ts: for (const b of Object.values(all)) if (b.tabId === from) { b.tabId = to; changed = true; }",   // a page builder's record, not a snapshot
+        // A replaced tab id (a discarded tab restored): only a snapshot already on that real tab, never one held with no tab.
+        "src/sw/sw-runs.ts: for (const snap of bgRuns.values()) if (snap.tabId === from) snap.tabId = to;",
+        "src/sw/sw-runs.ts: inbox.tabId = to;",   // a run's inbox, not a snapshot
+        "src/sw/worker-tools.ts: ctx.tabId = tabId; ctx.tabUrl = tabUrl; ctx.python = names.includes(\"python_exec\");",   // the worker tools' context
+        "src/sw/worker-tools.ts: if (ctx) ctx.tabId = to;",   // the worker tools' context
+        "src/sw/worker-vision.ts: if (tabId !== undefined) c.tabId = tabId;",   // the grounding cache's tab
+    ].sort());
+    const mr = readFileSync(new URL("../src/sw/move-run.ts", import.meta.url), "utf8");
+    const place = mr.slice(mr.indexOf("function placeOnTab("), mr.indexOf("\n}", mr.indexOf("function placeOnTab(")));
+    assert.ok(place.includes("snap.restarted = false;"), "placeOnTab clears the flag");
+    const sets = lines.filter((u) => /restarted:\s*true|\.restarted\s*=\s*true/.test(u.line) && !u.line.includes("resumedNoTabNote(")).map((u) => `${u.p}: ${u.line}`);
+    assert.deepEqual(sets, ["src/sw/sw-runs.ts: const held = { ...snap, tabId: NO_TAB, restarted: true };"], "set only by hydrate, with no tab (the note's option of the same name is not a snapshot)");
 });
 
 test("restart twice before it is resumed: the restart note is given once", T, async () => {
