@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 const require = createRequire(import.meta.url);
 const { loadBackground } = require("./helpers");
 
-/** The one answer a page gets for a run it may not drive (src/sw/sw-run-host.ts), byte-identical for every case. */
+/** The one answer a page gets for a run it may not drive (src/sw/page-session-map.ts), byte-identical for every case. */
 const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";
 
 const T = { timeout: 10000 };
