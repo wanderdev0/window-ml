@@ -18,9 +18,9 @@ export function waitName(name: string | null | undefined): string | null {
  * The runtime's name is its own text: drawn as a text node in a `<bdi>`, so markup in it stays text and a bidi control in it
  * cannot reorder the words around it. With no name, a fixed phrase stands in.
  * @group chat
- * @gallery {"wait":"slow","name":"Work laptop","onRetry":"fn"}
- * @gallery {"wait":"silent","name":"Work laptop","onRetry":"fn"}
- * @gallery {"wait":"silent","onRetry":"fn"}
+ * @gallery {"wait":"slow","name":"Work laptop"}
+ * @gallery {"wait":"silent","name":"Work laptop"}
+ * @gallery {"wait":"silent"}
  */
 export function SessionWaiting({ wait, name, onRetry }: { wait: Waiting | undefined; name?: string | null; onRetry: () => void }) {
     if (!wait) return <div class="empty">Loading…</div>;
