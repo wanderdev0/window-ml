@@ -68,16 +68,16 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
             // the box got there.
             const ids = new WeakMap(); let nextId = 0;
             const idOf = (n) => { if (!ids.has(n)) ids.set(n, ++nextId); return ids.get(n); };
-            /** the @keyframes that move a size property, read once from the page's own sheets */
-            const sizedKeyframes = new Set();
-            const walk = (list) => { for (const r of list) { if (r instanceof CSSKeyframesRule) { if ([...r.cssRules].some((k) => [...k.style].some((p) => SIZED.has(p)))) sizedKeyframes.add(r.name); } else if (r.cssRules) walk(r.cssRules); } };
+            /** the @keyframes that move a size property, with the size properties each drives, read once from the page's own sheets */
+            const sizedKeyframes = new Map();
+            const walk = (list) => { for (const r of list) { if (r instanceof CSSKeyframesRule) { const ps = new Set([...r.cssRules].flatMap((k) => [...k.style]).filter((p) => SIZED.has(p))); if (ps.size) sizedKeyframes.set(r.name, [...ps]); } else if (r.cssRules) walk(r.cssRules); } };
             for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch { /* a sheet we may not read */ } }
-            const fresh = [];     // size animations started since the last frame: { node }
+            const fresh = [];     // size animations started since the last frame: { node, props } (the size properties it drives)
             const ended = [];     // size animations that ran to their end since the last frame: target ids
             const settled = [];   // eases to a px height that finished since the last frame: { node, end, name }
-            document.addEventListener("animationstart", (e) => { if (sizedKeyframes.has(e.animationName)) fresh.push({ node: e.target }); }, true);
+            document.addEventListener("animationstart", (e) => { if (sizedKeyframes.has(e.animationName)) fresh.push({ node: e.target, props: sizedKeyframes.get(e.animationName) }); }, true);
             document.addEventListener("animationend", (e) => { if (sizedKeyframes.has(e.animationName)) ended.push(idOf(e.target)); }, true);
-            document.addEventListener("transitionrun", (e) => { if (SIZED.has(e.propertyName)) fresh.push({ node: e.target }); }, true);
+            document.addEventListener("transitionrun", (e) => { if (SIZED.has(e.propertyName)) fresh.push({ node: e.target, props: [e.propertyName] }); }, true);
             document.addEventListener("transitionend", (e) => { if (SIZED.has(e.propertyName)) ended.push(idOf(e.target)); }, true);
             const animate = Element.prototype.animate;
             Element.prototype.animate = function (frames, opts) {
@@ -86,13 +86,22 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     const name = (typeof opts === "object" && opts?.id) || "animate";
                     const last = Array.isArray(frames) ? frames.at(-1) : null;
                     const end = typeof last?.height === "string" && /^-?[\d.]+px$/.test(last.height) ? parseFloat(last.height) : null;
-                    fresh.push({ node: this });
+                    fresh.push({ node: this, props: propsOf(a).filter((p) => SIZED.has(p)) });
                     a.addEventListener("finish", () => { ended.push(idOf(this)); if (end != null) settled.push({ node: this, end, name }); });
                 }
                 return a;
             };
-            /** one element is, holds or sits inside the other */
-            const near = (k, n) => !!n && (k === n || k.contains(n) || n.contains(k));
+            const MOVE = new Set(["transform", "translate", "scale"]);
+            /** A size animation as rule 4b reads it (frame-runs.mjs, `SizeAnim`): which child of the cell it runs on or inside, whether
+             *  it runs on the cell itself or around it, and whether it only moves boxes. What it explains is decided there, not here.
+             *  Null when it runs in another cell. */
+            const sizeAnim = (el, node, props) => {
+                if (!node) return null;
+                const move = props.length > 0 && props.every((p) => MOVE.has(p));
+                if (node === el || node.contains(el)) return { kid: null, self: node === el, around: true, move };
+                const c = [...el.children].find((x) => x === node || x.contains(node));
+                return c ? { kid: idOf(c), self: false, around: false, move } : null;
+            };
             const t0 = performance.now();
             const tick = () => {
                 const cellEls = [...document.querySelectorAll(".live-call, .astep.tool")];
@@ -107,9 +116,13 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     return { path: path.join("<"), cls: el.className.replace(/astep|tool|pending/g, "").trim(), live: el.classList.contains("live-call"), h: Math.round(el.getBoundingClientRect().height), open: el.classList.contains("open"), rail: !!body?.querySelector(".fold-rail"), card: !!el.querySelector(".astep-approve"), dot: el.querySelector(".dot")?.className ?? "", sz: anims.length,
                         kids: [...el.children, ...(body ? body.children : [])].slice(0, 12).map((c) => `${tag(c)}:${Math.round(c.getBoundingClientRect().height)}`).join(","),
                         // The cell's own children, each with whether a size animation that can move it ran now (`run`) or started since the last frame (`fresh`).
-                        // `h` is the child's MARGIN box, so a card's margin leaves with the card; `self` is a size animation on the cell element itself.
-                        ch: [...el.children].map((c) => { const cs = getComputedStyle(c); return { id: idOf(c), cls: tag(c), h: Math.round(c.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0)), run: anims.some((a) => near(c, a.effect?.target)), fresh: fresh.some((x) => near(c, x.node)) }; }),
-                        self: { run: anims.some((a) => a.effect?.target === el), fresh: fresh.some((x) => x.node === el) },
+                        // `h` is the child's MARGIN box, so a card's margin leaves with the card.
+                        ch: [...el.children].map((c) => { const cs = getComputedStyle(c); return { id: idOf(c), cls: tag(c), h: Math.round(c.getBoundingClientRect().height + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0)) }; }),
+                        // The size animations running in this cell (on it, inside it, or around it: on an ancestor) and those started since the last frame.
+                        anims: {
+                            run: [...anims, ...document.getAnimations().filter((a) => a.playState === "running" && isSized(a) && a.effect?.target?.contains?.(el) && a.effect.target !== el)].map((a) => sizeAnim(el, a.effect?.target, propsOf(a).filter((p) => SIZED.has(p)))).filter(Boolean),
+                            fresh: fresh.map((x) => sizeAnim(el, x.node, x.props)).filter(Boolean),
+                        },
                         an: (() => { const n = new Map(); for (const a of [...anims, ...running.filter((x) => !anims.includes(x))]) { const key = `${a.animationName || a.transitionProperty || a.id || "anon"}@${tag(a.effect?.target)}`; n.set(key, (n.get(key) ?? 0) + 1); } return [...n].slice(0, 8).map(([key, c]) => c > 1 ? `${key}x${c}` : key).join(","); })() };
                 });
                 const w = document.querySelector(".live-call .astep-preview.written");

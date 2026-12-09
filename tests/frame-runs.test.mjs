@@ -2,10 +2,28 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { unexplainedJump, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
+import { unexplainedJump, explainsChild, explainsCell, CHANGE_PX, KEEP_PX } from "./e2e/frame-runs.mjs";
 
-/** a frame with one cell: its height is its children's margin boxes and its own box (`pad`: padding, gap, border) */
-const frame = (t, ch, { ended = [], settled = [], pad = 0, self } = {}) => ({ t, cells: [{ h: ch.reduce((s, c) => s + c.h, 0) + pad, ch, ...(self ? { self } : {}) }], ended, settled });
+/** size animations as the sampler records them (`SizeAnim`): on or inside a child; on the cell itself; on an ancestor of the cell */
+const on = (id, move = false) => ({ kid: id, self: false, around: false, move });
+const onCell = (move = false) => ({ kid: null, self: true, around: true, move });
+const onAncestor = (move = false) => ({ kid: null, self: false, around: true, move });
+/**
+ * A frame with one cell: its height is its children's margin boxes and its own box (`pad`: padding, gap, border). A child's
+ * `run`/`fresh` flag is shorthand for a size animation on it running in that frame or started since; `self` for one on the cell;
+ * `anims` adds any others.
+ */
+const frame = (t, ch, { ended = [], settled = [], pad = 0, self, anims = {} } = {}) => ({
+    t, ended, settled,
+    cells: [{
+        h: ch.reduce((s, c) => s + c.h, 0) + pad,
+        ch: ch.map(({ id, cls, h }) => ({ id, cls, h })),
+        anims: {
+            run: [...ch.filter((c) => c.run).map((c) => on(c.id)), ...(self?.run ? [onCell()] : []), ...(anims.run ?? [])],
+            fresh: [...ch.filter((c) => c.fresh).map((c) => on(c.id)), ...(self?.fresh ? [onCell()] : []), ...(anims.fresh ?? [])],
+        },
+    }],
+});
 const kid = (id, cls, h, run = false, fresh = false) => ({ id, cls, h, run, fresh });
 const HEAD = 1, BODY = 2, CARD = 3;
 
@@ -81,6 +99,8 @@ test("unexplainedJump: what no child carries (the cell's own padding, gap or a m
     assert.equal(unexplainedJump([at(0, 0, { run: true, fresh: false }), at(16, 100)], 0), null, "running on the cell in the frame before");
     assert.equal(unexplainedJump([at(0, 0), at(16, 100, { run: false, fresh: true })], 0), null, "started on the cell since");
     assert.equal(unexplainedJump([at(0, 0), at(16, KEEP_PX)], 0), null, "within KEEP_PX");
+    const anc = frame(0, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", 200)], { pad: 0, anims: { run: [onAncestor()] } });
+    assert.ok(unexplainedJump([anc, at(16, 100)], 0), "a size animation on an ancestor does not excuse the cell's own box");
 });
 
 test("unexplainedJump: a turn starts the sum over even when the change that turned was explained", () => {
@@ -99,4 +119,44 @@ test("unexplainedJump: the edges of KEEP_PX and CHANGE_PX, each side", () => {
     const rest = CHANGE_PX - KEEP_PX;
     assert.equal(unexplainedJump([before, after(1324 - KEEP_PX, { head: 32 + rest })], 0), null, `${rest} px of the head and an ease ${KEEP_PX} px short: the ease's ${KEEP_PX} px are not counted`);
     assert.equal(unexplainedJump([before, after(1324 - KEEP_PX - 1, { head: 32 + rest })], 0)?.total, CHANGE_PX + 1, `${rest} px of the head and an ease ${KEEP_PX + 1} px short`);
+});
+
+test("explainsChild / explainsCell: a child is moved by what runs on or in it, or by a transform around it; the cell's box, by what runs on the cell", () => {
+    assert.equal(explainsChild(on(BODY), BODY), true, "on or inside the child");
+    assert.equal(explainsChild(on(HEAD), BODY), false, "on or inside another child");
+    assert.equal(explainsChild(onCell(), BODY), false, "a resizing animation on the cell (a padding transition, a close) moves no child");
+    assert.equal(explainsChild(onCell(true), BODY), true, "a transform on the cell moves every child's box");
+    assert.equal(explainsChild(onAncestor(), BODY), false, "nor one on an ancestor");
+    assert.equal(explainsChild(onAncestor(true), BODY), true, "a transform on an ancestor does");
+    assert.equal(explainsCell(onCell()), true);
+    assert.equal(explainsCell(onCell(true)), true);
+    assert.equal(explainsCell(onAncestor(true)), false, "the cell's own box changes only by what runs on the cell");
+    assert.equal(explainsCell(on(BODY)), false);
+});
+
+test("unexplainedJump: a size animation on the cell does not excuse a child's jump; a transform around the cell does", () => {
+    const at = (t, body, anims) => frame(t, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", body)], { anims });
+    for (const [what, an] of [["running", (x) => ({ run: [x] })], ["started", (x) => ({ fresh: [x] })]]) {
+        const a = what === "running" ? at(0, 100, an(onCell())) : at(0, 100);
+        const b = what === "running" ? at(16, 300) : at(16, 300, an(onCell()));
+        const j = unexplainedJump([a, b], 0);
+        assert.ok(j, `the cell's padding transition ${what}, the body +200 px`);
+        assert.match(j.why.join("\n"), /astep-body moved \+200px with no size animation on it/);
+        const ta = what === "running" ? at(0, 100, an(onAncestor(true))) : at(0, 100);
+        const tb = what === "running" ? at(16, 300) : at(16, 300, an(onAncestor(true)));
+        assert.equal(unexplainedJump([ta, tb], 0), null, `an ancestor's transform ${what}`);
+    }
+});
+
+test("unexplainedJump: the cell's own box, at its edge, with its sign, and carried by every child", () => {
+    // `rest` (the cell's change less its children's) of exactly KEEP_PX is still, beside CHANGE_PX - KEEP_PX of a child; one more is counted.
+    const two = (t, body, pad) => frame(t, [kid(HEAD, "astep-head", 32), kid(BODY, "astep-body", body)], { pad });
+    assert.equal(unexplainedJump([two(0, 100, 0), two(16, 100 + CHANGE_PX - KEEP_PX, KEEP_PX)], 0), null, "rest of KEEP_PX");
+    assert.equal(unexplainedJump([two(0, 100, 0), two(16, 100 + CHANGE_PX - KEEP_PX, KEEP_PX + 1)], 0)?.total, CHANGE_PX + 1, "rest of KEEP_PX + 1");
+    // Its sign: a child +40 with the box +30 is 70; with the box -30, 10.
+    assert.equal(unexplainedJump([two(0, 100, 30), two(16, 140, 60)], 0)?.total, 70, "+40 and +30");
+    assert.equal(unexplainedJump([two(0, 100, 30), two(16, 140, 0)], 0), null, "+40 and -30");
+    // Every child's change is subtracted, however small: two children moving KEEP_PX each, fifteen frames running, is still.
+    const both = Array.from({ length: 16 }, (_, i) => frame(i * 16, [kid(HEAD, "astep-head", 32 + i * KEEP_PX), kid(BODY, "astep-body", 100 + i * KEEP_PX)]));
+    assert.equal(unexplainedJump(both, 0), null);
 });
