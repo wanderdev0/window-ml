@@ -174,3 +174,53 @@ test("a cold start longer than the margin: before PY_STARTED the open-time deadl
     assert.ok(waited >= PY_TIMEOUT_MS - ASK_DEADLINE_MARGIN_MS - 100 && waited <= PY_TIMEOUT_MS - ASK_DEADLINE_MARGIN_MS, `the card's clamp is the cell's whole limit less the margin: ${waited}`);
     assert.deepEqual([after.allowed, after.state], [true, "allowed"]);
 });
+
+// --- the client's deadline reaches the ask raised through it: ml.sh's context, and ml.table's sheet ask ---
+
+const { shContextFor } = await import("../src/sw/sw-ml-wire.ts");
+const { sheetAsk } = await import("../src/sw/sw-ml-table.ts");
+const { runControllers } = await import("../src/sw/sw-runs.ts");
+const consent = await import("../src/sw/sw-consent.ts");
+
+/** A full client of a running run, opened by its step 4, with `deadline` (or none). */
+function fullClient(runId, deadline) {
+    return openWireClient({ from: { kind: "offscreen" }, run: runId, realm: "full", step: { seq: 4, local: { step: 1, seq: 4 } }, ...(deadline ? { deadline } : {}) });
+}
+
+test("ml.sh's call context carries the client's deadline, as it stands when the call is made (after the start moved it)", () => {
+    const runId = `run-shctx-${++n}`;
+    runControllers.set(runId, new AbortController());
+    const w = fullClient(runId, { at: 1_000 + PY_TIMEOUT_MS, limitMs: PY_TIMEOUT_MS });
+    const none = fullClient(runId);
+    try {
+        assert.deepEqual(shContextFor(wireClient(w.handle)).deadline, { at: 1_000 + PY_TIMEOUT_MS, limitMs: PY_TIMEOUT_MS });
+        anchorDeadline(w.handle, 20_000, 20_000);
+        assert.deepEqual(shContextFor(wireClient(w.handle)).deadline, { at: 20_000 + PY_TIMEOUT_MS, limitMs: PY_TIMEOUT_MS }, "the moved one");
+        const ctx = shContextFor(wireClient(none.handle));
+        assert.ok(ctx, "positive control: a client with no deadline still has ml.sh");
+        assert.equal("deadline" in ctx, false, "and its calls carry none");
+    } finally { w.close(); none.close(); runControllers.delete(runId); }
+});
+
+test("ml.table's sheet ask from a cell whose kill is too near is refused at once with the deadline's text and no card; with no deadline it raises one", async () => {
+    for (const near of [true, false]) {
+        const runId = `run-sheet-${++n}`;
+        const ctl = new AbortController();
+        const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5_000 });
+        const w = fullClient(runId, near ? { at: Date.now() + ASK_DEADLINE_MARGIN_MS - 1_000, limitMs: PY_TIMEOUT_MS } : undefined);
+        try {
+            const p = sheetAsk(wireClient(w.handle), runId, "sheet-id-1", "https://docs.google.com/spreadsheets/d/sheet-id-1/edit");
+            if (near) {
+                await assert.rejects(p, (e) => e.code === "Denied" && e.message.includes(`not approved (${deadlineNote(PY_TIMEOUT_MS, false)})`), "refused with the deadline's text");
+                assert.deepEqual([...consent.pendingApprovals.keys()].filter((k) => k.startsWith(`${runId}:`)), [], "no card");
+            } else {
+                // Positive control: with no deadline a card is raised, and a deny is a decline.
+                let key;
+                for (let i = 0; i < 200 && !key; i++) { [key] = [...consent.pendingApprovals.keys()].filter((k) => k.startsWith(`${runId}:`)); if (!key) await new Promise((r) => setTimeout(r, 5)); }
+                assert.ok(key, "a card is up");
+                consent.resolveApproval(key, { approved: false, source: "user" });
+                await assert.rejects(p, (e) => e.code === "Denied" && /declined/.test(e.message));
+            }
+        } finally { w.close(); unhost(); ctl.abort(); }
+    }
+});

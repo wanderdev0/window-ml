@@ -922,6 +922,65 @@ test("ml.sh.put: another run's handle, a host that cannot take a file, and a fil
     }
 });
 
+// --- 9b. the calling cell's kill reaches the ask: an sh call's and a put's card end before it (sw-asks.ts deadline) ---
+
+const { ASK_DEADLINE_MARGIN_MS, deadlineNote } = await import("../src/sw/sw-asks.ts");
+/** A deadline already inside the margin: the cell is killed before anyone could answer. */
+const tooNear = () => ({ at: Date.now() + ASK_DEADLINE_MARGIN_MS - 1000, limitMs: 15_000 });
+
+test("an sh call that asks, from a cell whose kill is too near, is refused at once with the deadline's text and no card; with no deadline it raises one", T, async () => {
+    releasePolicies();
+    const P = await import("../src/sw/sw-policies.ts");
+    useHost(fakeNativeHost({ facts: gitFacts(true, "7:1:7:1"), done: gitDone }));
+    const ask = P.addGlobalPolicy({ consumer: "sh", effect: "ask", source: '(c) => c.argv.includes("deadline-row")', label: "ask on the deadline row" });
+    try {
+        for (const near of [true, false]) {
+            const runId = `sh-deadline-${near}`;
+            const ctl = new AbortController();
+            const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000 });
+            try {
+                const ctx = { ...ctxFor(runId, ctl.signal), ...(near ? { deadline: tooNear() } : {}) };
+                const p = shRun(ctx, [["git", "status", "deadline-row"]]);
+                if (near) {
+                    const r = await p;
+                    assert.equal(r.code, "Denied", JSON.stringify(r));
+                    assert.ok(r.error.includes(deadlineNote(15_000, false)), `the deadline's text: ${r.error}`);
+                    assert.deepEqual(stepAsks(runId, 3) ?? [], [], "no card, nothing on the step");
+                } else {
+                    // Positive control: the same call with no deadline raises a card.
+                    await answer(runId, { approved: false, source: "user" });
+                    const r = await p;
+                    assert.equal((stepAsks(runId, 3) ?? []).length, 1, "a card was raised");
+                    assert.equal(r.code, "Denied", JSON.stringify(r));
+                }
+            } finally { unhost(); ctl.abort(); }
+        }
+    } finally { P.removePolicy(ask.id); }
+});
+
+test("ml.sh.put of an existing file, from a cell whose kill is too near, is refused at once with the deadline's text, no card and nothing written", T, async () => {
+    releasePolicies();
+    for (const near of [true, false]) {
+        const host = useHost(putHost({ exists: true }));
+        const { ctx, ref, runId, unhost } = await putCtx(bytesOfLen(50));
+        try {
+            const p = shPut({ ...ctx, ...(near ? { deadline: tooNear() } : {}) }, [ref, "r.pdf"]);
+            if (near) {
+                const r = await p;
+                assert.equal(r.code, "Denied", JSON.stringify(r));
+                assert.ok(r.error.includes(deadlineNote(15_000, false)), `the deadline's text: ${r.error}`);
+                assert.deepEqual(asksOf(runId), [], "no card, nothing on the step");
+                assert.deepEqual(host.all.filter((c) => ["write", "commit"].includes(c.call)), [], "nothing was written");
+            } else {
+                // Positive control: with no deadline the existing file raises a card.
+                await answer(runId, { approved: false, source: "user" });
+                await p;
+                assert.equal(asksOf(runId).length, 1, "a card was raised");
+            }
+        } finally { unhost(); }
+    }
+});
+
 // --- 10. UPGRADE: an attachment stored before ml.sh.put (the run's payload and value rows as sw-attach.ts wrote them) ---
 
 test("UPGRADE: a PDF attached before ml.sh.put, its pointer restored from the run's payload after a worker eviction, is written byte for byte", T, async () => {
