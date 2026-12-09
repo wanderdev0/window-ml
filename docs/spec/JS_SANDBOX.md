@@ -5,7 +5,7 @@ with no tab gets JavaScript with `ml.sh`. It comes in two tiers. Tier 1 is [`TAB
 detached run is offered `exec`, answered by the worker's read-only survey with no `document`. This file is tier 2: where
 an APPROVED script outside the read-only dialect runs when there is no page, and with which `ml`. Facts about the code
 were read from main at dc14fb1f; the package figures were read from the npm registry on 2026-12-08. A claim marked
-"not checked" was not.
+"not checked" was not. The engine dependency below is not yet accepted by Shane; nothing is built until it is.
 
 ## What it is
 
@@ -78,6 +78,9 @@ table.
   which is the engine's own business: they reach nothing the script did not already have.
 - **The script is wrapped as an async function body**, as an exec is on a page: its `return` is the result, and a
   top-level `await` works.
+- **The step's record carries the script, its output and each `ml` call the cell made**, as a Python cell's does, in
+  the sidebar and both exports, with the exact arguments and results beside any pretty view (AGENTS.md, "Showing a
+  run").
 
 ## Its `ml`
 
@@ -155,6 +158,8 @@ it is new to either language: the option names and the result's fields are the p
   "Per-call asking"), the refusal of private and local addresses and of every non-http(s) URL, the error scrub
   (`sw-scrub.ts`), and registered values served as fakes (ruling 133). A call from the realm is never judged more
   leniently than `fetch_url` is.
+- **Privacy mode** ([`PRIVACY_MODE.md`](PRIVACY_MODE.md)): a URL privacy mode covers is refused or gated as
+  `fetch_url`'s is, by the same gate, and no covered URL enters the fetch cache or a log in the clear.
 - **Nothing is free for being "the page you are on".** With no page there is no current page (`isCurrentPage` has
   nothing to match), so no URL is free on that ground, in any mode, and no `rendered` read is answered from a live
   DOM.
@@ -166,7 +171,7 @@ it is new to either language: the option names and the result's fields are the p
 - **Red-team scope.** The member is new on the wire, so it gets its own pass: a fetch from the realm must not escape any
   judgement the page path gets (a redirect to a private address, a credentialed mode without its consent, a URL
   smuggled through a hostile `toString`, a scheme other than http(s), the cache answering a different mode, a
-  registered value in the URL or the answer).
+  registered value in the URL or the answer, a URL privacy mode covers answered, cached or logged in the clear).
 
 **Secrets.** What the wire serves reaches the script with registered values as fakes (ruling 133), by the server's code,
 not this worker's. No registered value crosses to the process host beyond the exceptions already ruled for `ml.sh`.
@@ -187,6 +192,14 @@ Constants in one module of the sandbox's own (proposed: a `limits.ts` in a new `
 | `JS_STACK_BYTES` | 1 MiB | `runtime.setMaxStackSize` | QuickJS's own `RangeError`, as the script would see it |
 | output | `OUTPUT_CAP.exec` (500 by default, 8,000 ceiling) | as an exec today: the rest is held as a pointer | as an exec today |
 | the wire | `STEP_BUDGET` a cell | the client | `OverBudget`, as for Python |
+
+**A cell waiting on the person.** `JS_CELL_MS` does not count time spent in an `ml` call, so a nested ask (an `ml.sh`
+call or an `ml.fetch` no policy decides) is bounded by its own deadline, not by the cell's. The cell holds a lease as a
+worker-hosted Python cell does ([`ASYNC_CALLS.md`](ASYNC_CALLS.md), mode 1), and a nested ask raised from it ends a
+margin before the cell's kill, counted from the cell's start: the rule #2318 builds for Python (the ask's deadline in
+`sw-asks.ts`, the lease in `py-lease.ts`; #2318 was not merged when this was written). An ask that reaches its deadline
+is answered as declined, and the call throws `Denied` in the script. Row: a cell whose `ml.sh` call asks and is never
+answered ends by the ask's deadline, before the cell's kill, with the call thrown as `Denied` and nothing started.
 
 A cell's pending jobs end with it: when the script's promise settles, or a bound stops it, the runtime is disposed, so
 a callback the script scheduled never runs after its result is sent.
@@ -218,8 +231,9 @@ The model's and the person's words come to the coordinator before the PR that ca
 prompt-budget item ([`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)).
 
 - **The model, a run with no tab** (`NO_TAB_CONTEXT`, sw-run-start.ts), replacing tier 1's clause (`noTabExecClause`, no-tab.ts), and in the resumed-with-no-tab note where tier 1 puts that clause. As tier 1's, it names `ml.sh` only when the run is offered it. Proposed: "`exec`
-  runs here with no page: a read-only survey answers without asking; anything else asks, then runs in a sandbox with
-  `ml` (including `ml.sh` and `ml.fetch`), no `document`."
+  runs here with no page: a read-only survey answers without asking; anything else asks, then runs in a sandbox with no
+  `document`, where `ml` has `ml.sh`, `ml.fetch` and the pointer members." It comes to the coordinator again, counted,
+  before the PR that carries it.
 - **exec's description** is unchanged. It speaks of the page; the start line above is what tells a run with no page.
 - **The person's card** for an exec in a run with no page. Proposed line: "Run code with no page (sandbox)",
   in place of "Run code on this page" (tool-registry.ts `cardLine`). The card shows the script, as today. The chat page
@@ -248,6 +262,7 @@ only when the run is offered it) is replaced by the one under "The text".
   it runs in the sandbox; denied, nothing runs; with `autoApproveReadonly` off, every exec asks.
 - The `ml` members above: each served one answers; each absent one fails with the wire's own code.
 - Each bound, crossed, with the text the model reads.
+- A cell waiting on an ask that is never answered ends by the ask's deadline, before the cell's kill ("Bounds").
 - The red-team list above.
 - An UPGRADE row: a session saved by tier 1 with a refused exec in its history resumes and its next exec takes the new
   route.
