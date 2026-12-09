@@ -351,7 +351,9 @@ export interface SessionSummary {
 /** A change to the index. A subscription opens with one `snapshot` per runtime it covers, then streams changes.
  *  A `snapshot` REPLACES everything the client holds for that runtime (sent again after a reconnect). */
 export type SessionIndexUpdate =
-    | { type: "snapshot"; runtime: RuntimeId; sessions: SessionSummary[] }
+    /** `total`, when present, is how many rows the whole index holds: a snapshot too large for one hub frame carries
+     *  the first rows and says so, and the rest follow at once as `upsert`s (session-relay.ts, `IndexReader`). */
+    | { type: "snapshot"; runtime: RuntimeId; sessions: SessionSummary[]; total?: number }
     | { type: "upsert"; session: SessionSummary }
     | { type: "remove"; id: SessionId };
 

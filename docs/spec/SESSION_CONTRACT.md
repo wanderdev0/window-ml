@@ -205,7 +205,9 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   `currentPage.url`) is cut once to what names its site (`https://host/…`, `data:image/png;base64,…`, else `…`), so a
   reader that takes a host from it gets the real one or none. A `snapshot` is one frame: each row is fitted to an equal
   share of it, never less than 2 KiB (above the 1.5 KiB the fixed fields of a row can come to), and rows that do not
-  fit follow at once as `upsert`s, which a reader applies after it. An upsert fitted to the frame goes whole. An event even the stub cannot fit is not sent, and the session's execution log records
+  fit follow at once as `upsert`s; such a snapshot carries `total`, the index's row count, and a reader passes it on as one
+  snapshot only once every row has arrived. Cut off before that, the reader has no complete index until the snapshot
+  the runtime sends on its next connection, never a list with rows missing. An upsert fitted to the frame goes whole. An event even the stub cannot fit is not sent, and the session's execution log records
   `hub frame-dropped (too-large)`. A client draws "Too large to show over the hub; open this session on the computer."
   beside a slimmed event. Slimming is on the wire only: the store, the export, the archive and the model's reads hold
   the whole event. Additive: an older client ignores `omitted` and draws what arrived.
