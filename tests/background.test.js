@@ -5110,7 +5110,7 @@ test("FETCH_LLM: two pairs whose joined text is the same are two pairs: one's de
     const bodies = [];
     const strict = ({ body }) => (body.messages.some((m) => "reasoning_content" in m) ? jsonResponse({ error: { message: "unknown field reasoning_content" } }, 400) : jsonResponse({ choices: [{ message: { content: "ok" } }] }));
     let serve = demanding([]);
-    const bg = loadBackground({ config: baseConfig({ chatUrl: "http://a/x" }), onFetch: (c) => serve(c) });
+    const bg = loadBackground({ config: baseConfig({ chatUrl: "http://a/x" }), onFetch: (c) => (c.body ? serve(c) : jsonResponse({ data: [] })) });
     assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }), model: "y|z" } })).data, "ok");
     bg.setSync({ chatUrl: "http://a/x|y" });
     serve = (c) => { bodies.push(c.body); return strict(c); };
