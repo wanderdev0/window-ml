@@ -13,7 +13,7 @@
 import type { SessionIndexUpdate, SessionStreamMessage, SessionSummary } from "../../session/session-host";
 import type { ChannelKey } from "../seal";
 import type { Bytes } from "../hpke";
-import { fitSummary, hubEventBudget } from "../../session/fit-event";
+import { fitSummary, hubEventBudget, jsonBytes } from "../../session/fit-event";
 
 /**
  * How many index updates may go by before the whole index is published again.
@@ -63,6 +63,9 @@ export function decodeIndexFrame(batch: Bytes): SessionIndexUpdate | null {
 
 /** Room an index frame keeps for its own keys around its rows, and a comma per row. */
 const INDEX_FRAME_ROOM = 4096;
+/** The least a snapshot fits a row to, however many rows there are: above the largest a row's fixed fields come to
+ *  (measured in tests/session-publisher.test.mjs), so cutting stops at the free text. */
+export const INDEX_ROW_FLOOR = 2048;
 
 /**
  * The runtime's side: turn index changes into frames, re-publishing the whole index often enough that the ring
@@ -104,22 +107,33 @@ export class IndexPublisher {
         if (++this.sinceSnapshot >= this.snapshotEvery) await this.snapshot();
     }
 
-    /** `u` as it goes over the hub: every row fitted to its share of one payload, the held rows untouched. A snapshot
-     *  of every session is one frame, so each row gets an equal share; the index holds a bounded number of sessions. */
-    private fitted(u: SessionIndexUpdate): SessionIndexUpdate {
-        if (this.maxPayloadBytes <= 0) return u;
+    /**
+     * `u` as the frames that go over the hub, the held rows untouched. An upsert is one row, fitted to a payload. A
+     * snapshot fits each row to an equal share of one payload, or `INDEX_ROW_FLOOR` when the share is smaller, and
+     * packs as many as fit into the snapshot; any left over follow at once as upserts, which a reader applies after it.
+     * So no row is ever dropped, however many sessions the index holds (saved ones are unbounded when the store is).
+     */
+    private frames(u: SessionIndexUpdate): SessionIndexUpdate[] {
+        if (this.maxPayloadBytes <= 0) return [u];
         const room = hubEventBudget(this.maxPayloadBytes) - INDEX_FRAME_ROOM;
-        if (u.type === "upsert") return { ...u, session: fitSummary(u.session, room) };
-        if (u.type === "snapshot") {
-            const share = Math.floor(room / Math.max(1, u.sessions.length));
-            return { ...u, sessions: u.sessions.map((r) => fitSummary(r, share)) };
+        if (u.type === "upsert") return [{ ...u, session: fitSummary(u.session, room) }];
+        if (u.type !== "snapshot") return [u];
+        const per = Math.max(Math.floor(room / Math.max(1, u.sessions.length)), INDEX_ROW_FLOOR);
+        const rows = u.sessions.map((r) => fitSummary(r, per));
+        let used = 0, i = 0;
+        for (; i < rows.length; i++) {
+            const b = jsonBytes(rows[i]) + 1;
+            if (i > 0 && used + b > room) break;
+            used += b;
         }
-        return u;
+        return [{ ...u, sessions: rows.slice(0, i) }, ...rows.slice(i).map((session): SessionIndexUpdate => ({ type: "upsert", session }))];
     }
 
     private emit(u: SessionIndexUpdate): Promise<void> {
-        const batch = encodeIndexFrame(this.fitted(u));
-        this.queue = this.queue.then(() => this.send(batch));
+        for (const f of this.frames(u)) {
+            const batch = encodeIndexFrame(f);
+            this.queue = this.queue.then(() => this.send(batch));
+        }
         return this.queue;
     }
 }
