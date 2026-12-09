@@ -8,7 +8,6 @@
 // with some of its arguments. Slimming is on the wire only: the store, the export and the model see the whole event.
 
 import type { MlDebugEvent } from "../contract";
-import type { SessionSummary } from "./session-host";
 
 const encoder = new TextEncoder();
 
@@ -157,34 +156,4 @@ export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | nul
     if (awaitsAnswer(whole)) stub.approvalOnComputer = true;
     stub.omitted = "all";
     return jsonBytes(stub) <= maxBytes ? (stub as unknown as MlDebugEvent) : null;
-}
-
-/** The strings of an index row that a page or a site writes and that nothing bounds (a `data:` URL, a page's title). */
-const ROW_TEXTS: readonly (readonly string[])[] = [["page", "url"], ["page", "title"], ["currentPage", "url"], ["title"], ["task"], ["model"]];
-
-/**
- * An index row as it may go over the hub in at most `maxBytes` of JSON: itself when it fits, else a copy whose longest
- * free-text strings are cut in half, longest first, each ending in "…", until it fits or none is longer than 16
- * characters. Never a field removed: every client, old ones included, reads the same shape. On the wire only.
- */
-export function fitSummary(row: SessionSummary, maxBytes: number): SessionSummary {
-    if (jsonBytes(row) <= maxBytes) return row;
-    const out = structuredClone(row) as unknown as Record<string, Record<string, unknown> | unknown>;
-    const at = (path: readonly string[]): { get: () => unknown; set: (v: string) => void } => {
-        const parent = path.length === 2 ? (out[path[0]] as Record<string, unknown> | undefined) : (out as Record<string, unknown>);
-        const key = path[path.length - 1];
-        return { get: () => parent?.[key], set: (v) => { if (parent) parent[key] = v; } };
-    };
-    for (;;) {
-        let longest: { path: readonly string[]; len: number } | null = null;
-        for (const path of ROW_TEXTS) {
-            const v = at(path).get();
-            if (typeof v === "string" && v.length > 16 && (!longest || v.length > longest.len)) longest = { path, len: v.length };
-        }
-        if (!longest) break;
-        const v = at(longest.path).get() as string;
-        at(longest.path).set(`${v.slice(0, Math.floor(v.length / 2))}…`);
-        if (jsonBytes(out) <= maxBytes) break;
-    }
-    return out as unknown as SessionSummary;
 }
