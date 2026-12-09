@@ -2,7 +2,7 @@
 // `session.backfill` both follow, so a live copy and a backfilled copy of one event are the same.
 //
 // The hub closes a connection that sends a payload over its limit, and one screenshot step can be larger than that.
-// What goes, in order: every picture (a `data:image/` string, anywhere in the event), then the largest other top-level
+// What goes, in order: every picture (a `data:image/` string, anywhere in the event but a decision's card), then the largest other top-level
 // fields, the text last. The fields an approval card needs (`CARD_FIELDS`) are never dropped one by one: a gate is
 // answerable whole, or it becomes the stub (`omitted: "all"`) and a client says it waits on the computer. Never a card
 // with some of its arguments. Slimming is on the wire only: the store, the export and the model see the whole event.
@@ -63,6 +63,16 @@ const DECISION_SKELETONS = new Set(["ask"]);
 /** Text a person reads: dropped only once nothing else is left to drop. */
 const TEXT_FIELDS = new Set(["thought", "text", "task", "content", "error", "message"]);
 
+/**
+ * Whether an event carries something a person may answer: a tool gate (`awaitingApproval`), an inner call's ask
+ * (`asks`), or a site's start ask (`ask`). Wider than what a reader calls answerable (`ownGateWaiting`,
+ * `stepNeedsPerson`, `isPendingGate`, which also look at `pending`, the ask's state and what was decided), never
+ * narrower: tests/hub-omitted-reduce.test.mjs fails when a reader draws buttons for an event this did not keep whole.
+ */
+export function carriesDecision(ev: Record<string, unknown>): boolean {
+    return Boolean(ev.awaitingApproval) || (Array.isArray(ev.asks) && ev.asks.length > 0) || ev.ask !== undefined;
+}
+
 const isPicture = (v: unknown): boolean => typeof v === "string" && v.startsWith("data:image/");
 
 /** A copy with every picture taken out, and whether one was. A property that held only pictures is removed. */
@@ -100,8 +110,19 @@ function withoutPictures(v: unknown): { value: unknown; dropped: boolean; remove
 export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | null {
     if (jsonBytes(ev) <= maxBytes) return ev;
     const omitted: string[] = [];
-    const pics = withoutPictures(ev);
-    let out = pics.value as Record<string, unknown>;
+    // A decision keeps its card's pictures: one taken out of what a person approves would have them approve something
+    // other than what is shown. Its card is whole, or the whole event is the stub.
+    const whole0 = ev as unknown as Record<string, unknown>;
+    const decision = carriesDecision(whole0);
+    const keep = new Set<string>(decision ? [...CARD_FIELDS, "ask"] : []);
+    const pics = { value: {} as Record<string, unknown>, dropped: false };
+    for (const [k, v] of Object.entries(whole0)) {
+        if (keep.has(k)) { pics.value[k] = v; continue; }
+        const r = withoutPictures(v);
+        pics.dropped ||= r.dropped;
+        if (!r.remove) pics.value[k] = r.value;
+    }
+    let out = pics.value;
     if (pics.dropped) {
         omitted.push("images");
         out = { ...out, omitted: [...omitted] };
@@ -126,7 +147,7 @@ export function fitEvent(ev: MlDebugEvent, maxBytes: number): MlDebugEvent | nul
     const stub: Record<string, unknown> = {};
     for (const k of IDENTITY_FIELDS) if (whole[k] !== undefined) stub[k] = whole[k];
     for (const k of Object.keys(SKELETONS)) if (whole[k] !== undefined) stub[k] = SKELETONS[k](whole[k]);
-    if (whole.awaitingApproval || whole.ask !== undefined) stub.approvalOnComputer = true;
+    if (carriesDecision(whole)) stub.approvalOnComputer = true;
     stub.omitted = "all";
     return jsonBytes(stub) <= maxBytes ? (stub as unknown as MlDebugEvent) : null;
 }

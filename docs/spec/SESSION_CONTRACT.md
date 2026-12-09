@@ -191,8 +191,9 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   sends a payload over its limit, and one screenshot step can be larger, so over a hub every event, live and in a
   `session.backfill` page, goes through one rule (`fitEvent`, `src/session/fit-event.ts`) at one budget (the hub's
   `max_payload_bytes` less a fixed room), and the two copies of an event agree. Measured in UTF-8 bytes of the JSON.
-  Every picture (`data:image/`, anywhere in the event) goes first and `omitted` is `["images"]`; then the largest other
-  top-level fields, the text last, each named in `omitted`. A field a reader dereferences without a guard (`request`)
+  Every picture (`data:image/`, anywhere in the event except in the card of an event a person may answer: a gate's
+  `arguments`, `askWhy`, `argIssues`, a step's `asks`, a start `ask`, whose card is whole or the stub) goes first and
+  `omitted` is `["images"]`; then the largest other top-level fields, the text last, each named in `omitted`. A field a reader dereferences without a guard (`request`)
   is reduced to a skeleton of the same shape, never removed. The fields an approval card needs (`arguments`, `askWhy`,
   `asks`, the step's identity) are never dropped one at a time: a gate is whole, or it is the STUB, `omitted: "all"`,
   which keeps only which event it is, carries `approvalOnComputer: true` IN PLACE OF `awaitingApproval`, and is drawn
