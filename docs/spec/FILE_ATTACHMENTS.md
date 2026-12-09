@@ -1085,7 +1085,7 @@ ask-only: nothing is added to the system prompt.
   files under /files/agent/ (os.remove in Python), or ask the person to free storage in this browser." Both name the
   file by its absolute path. A path in any line the model reads (these, the reader's `EACCES` refusals, and every
   `ml.fs` error, Node's form included) is quoted as Node quotes one, with each quote, backslash, control, line
-  separator and invisible or bidi character written as its JavaScript escape (`\u{A}`), and cut after 256 characters
+  separator and invisible or bidi character written as its JavaScript escape (`\u{A}`), and cut after 200 characters
   with its length said (`quotedPath`, `src/python/files-reader.ts`): a name a script chose cannot start a line or step
   out of the quote. A plain path reads exactly as in Node. Neither tool showed the quota's line before 2026-12-08: a Python cell ended with
   `OSError: [Errno 51] No space left on device` (Pyodide's ENOSPC is 51, not Linux's 28), and `ml.fs` with Node's

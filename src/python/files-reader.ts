@@ -8,7 +8,7 @@ import { INVISIBLE } from "../agent/security";
 const PATH_ESCAPED = new RegExp(`['\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]|${INVISIBLE.source}`, "gu");
 
 /** The most characters of a path {@link quotedPath} shows; the rest is counted, not shown. */
-export const PATH_SHOWN_MAX = 256;
+export const PATH_SHOWN_MAX = 200;
 
 /**
  * A path as a message the model reads may quote it: in single quotes, as Node's own errors quote one, so a plain path
