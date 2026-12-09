@@ -189,7 +189,7 @@ const GENRES = {
             "session-publisher.test.mjs", "session-relay.test.mjs", "session-storage-stats.test.mjs",
             "session-store.test.mjs", "python-ns-dropped-sw.test.mjs", "session-title.test.mjs", "shell-session-relay.test.mjs",
             "background-sessions.test.js", "sw-chat.test.mjs", "reducer-runtime-key.test.mjs",
-            "page-session-key.test.mjs", "page-session-upgrade.test.mjs"],
+            "page-session-key.test.mjs", "page-session-upgrade.test.mjs", "page-session-origin.test.mjs"],
     },
     // The model's proposal tools: a policy or a manifest or library it drafts, the card the person sees, what is stored.
     propose: {

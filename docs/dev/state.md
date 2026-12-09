@@ -151,8 +151,9 @@ session the person started or one written before the field, is never named.
 `START_RUN` and `RESUME_RUN`, `{ data: false }` for a steer or a wait for the person. An unknown id answers the same
 way. A run of the caller's own origin may answer with the older per-case text. The origin is the sender's, never a
 payload's; the boundary is the origin.
-`pageMayClaim` (the index row), `gatePageTurn` (the approval record, which outlives an unsaved run's row across a worker
-restart) and `pageInject` (both branches) each give it, so no answer tells another origin whether an id exists or where
+`pageMayClaim` (the index row), the START path's per-tab check (a run still live after the index dropped its unsaved
+row, which a page can force by filling the index with its own sessions), `gatePageTurn` (the approval record, which
+outlives an unsaved run's row across a worker restart) and `pageInject` (both branches) each give it, so no answer tells another origin whether an id exists or where
 its run is. The cost: a page whose own unsaved run was evicted (no row left) reads the refusal, not "no resumable run … start a
 new run", since without a row the worker cannot tell its id from an unknown one.
 
