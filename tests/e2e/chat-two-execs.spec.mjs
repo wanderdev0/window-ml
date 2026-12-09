@@ -9,7 +9,7 @@ import { test, expect } from "@playwright/test";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
-import { runsOf } from "./frame-runs.mjs";
+import { unexplainedJump } from "./frame-runs.mjs";
 
 const pack = (tag) => `let o=[];${Array.from({ length: 14 }, (_, i) => `o.push({k:${i},v:[${i},${i + 1}]});`).join("")}document.title="${tag}";({n:o.length,tag:"${tag}"})`;
 
@@ -61,9 +61,42 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
             };
             const sought = new Set();
             const tok = (el, name) => +(getComputedStyle(el).getPropertyValue(name).trim() || 0);
+            // What moved each child of a cell between two frames, read without a clock (rule 4b). A loaded runner can draw no
+            // frame for longer than a whole 260 ms ease, so an animation may start and end between two samples: it is caught
+            // by its events (a CSS animation's or transition's start and end, an `Element.animate` call and its finish), not
+            // by being seen running. An ease to a height in px records that height, so the frame after it ends can say whether
+            // the box got there.
+            const ids = new WeakMap(); let nextId = 0;
+            const idOf = (n) => { if (!ids.has(n)) ids.set(n, ++nextId); return ids.get(n); };
+            /** the @keyframes that move a size property, read once from the page's own sheets */
+            const sizedKeyframes = new Set();
+            const walk = (list) => { for (const r of list) { if (r instanceof CSSKeyframesRule) { if ([...r.cssRules].some((k) => [...k.style].some((p) => SIZED.has(p)))) sizedKeyframes.add(r.name); } else if (r.cssRules) walk(r.cssRules); } };
+            for (const sheet of document.styleSheets) { try { walk(sheet.cssRules); } catch { /* a sheet we may not read */ } }
+            const fresh = [];     // size animations started since the last frame: { node }
+            const ended = [];     // size animations that ran to their end since the last frame: target ids
+            const settled = [];   // eases to a px height that finished since the last frame: { node, end, name }
+            document.addEventListener("animationstart", (e) => { if (sizedKeyframes.has(e.animationName)) fresh.push({ node: e.target }); }, true);
+            document.addEventListener("animationend", (e) => { if (sizedKeyframes.has(e.animationName)) ended.push(idOf(e.target)); }, true);
+            document.addEventListener("transitionrun", (e) => { if (SIZED.has(e.propertyName)) fresh.push({ node: e.target }); }, true);
+            document.addEventListener("transitionend", (e) => { if (SIZED.has(e.propertyName)) ended.push(idOf(e.target)); }, true);
+            const animate = Element.prototype.animate;
+            Element.prototype.animate = function (frames, opts) {
+                const a = animate.call(this, frames, opts);
+                if (isSized(a)) {
+                    const name = (typeof opts === "object" && opts?.id) || "animate";
+                    const last = Array.isArray(frames) ? frames.at(-1) : null;
+                    const end = typeof last?.height === "string" && /^-?[\d.]+px$/.test(last.height) ? parseFloat(last.height) : null;
+                    fresh.push({ node: this });
+                    a.addEventListener("finish", () => { ended.push(idOf(this)); if (end != null) settled.push({ node: this, end, name }); });
+                }
+                return a;
+            };
+            /** one element is, holds or sits inside the other */
+            const near = (k, n) => !!n && (k === n || k.contains(n) || n.contains(k));
             const t0 = performance.now();
             const tick = () => {
-                const cells = [...document.querySelectorAll(".live-call, .astep.tool")].map((el) => {
+                const cellEls = [...document.querySelectorAll(".live-call, .astep.tool")];
+                const cells = cellEls.map((el) => {
                     const body = el.querySelector(".astep-body");
                     const path = []; for (let n = el.parentElement; n && path.length < 4; n = n.parentElement) path.push(n.className.toString().split(" ")[0]);
                     // Every size animation that starts in this cell is seeked once, reading the CELL's height at each point: that is
@@ -73,6 +106,8 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     for (const a of anims) if (!sought.has(a)) { sought.add(a); const s = seek("size", a, () => Math.round(el.getBoundingClientRect().height)); if (s) window.__seek.size.push({ cell: el.className, calm: tok(el, "--calm-reflow-ms"), ...s }); }
                     return { path: path.join("<"), cls: el.className.replace(/astep|tool|pending/g, "").trim(), live: el.classList.contains("live-call"), h: Math.round(el.getBoundingClientRect().height), open: el.classList.contains("open"), rail: !!body?.querySelector(".fold-rail"), card: !!el.querySelector(".astep-approve"), dot: el.querySelector(".dot")?.className ?? "", sz: anims.length,
                         kids: [...el.children, ...(body ? body.children : [])].slice(0, 12).map((c) => `${tag(c)}:${Math.round(c.getBoundingClientRect().height)}`).join(","),
+                        // The cell's own children, each with whether a size animation that can move it ran now (`run`) or started since the last frame (`fresh`).
+                        ch: [...el.children].map((c) => ({ id: idOf(c), cls: tag(c), h: Math.round(c.getBoundingClientRect().height), run: anims.some((a) => near(c, a.effect?.target)), fresh: fresh.some((x) => near(c, x.node)) })),
                         an: (() => { const n = new Map(); for (const a of [...anims, ...running.filter((x) => !anims.includes(x))]) { const key = `${a.animationName || a.transitionProperty || a.id || "anon"}@${tag(a.effect?.target)}`; n.set(key, (n.get(key) ?? 0) + 1); } return [...n].slice(0, 8).map(([key, c]) => c > 1 ? `${key}x${c}` : key).join(","); })() };
                 });
                 const w = document.querySelector(".live-call .astep-preview.written");
@@ -85,7 +120,11 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                     grouped: !!document.querySelector(".astreak"), bar: !!document.querySelector(".chat-waiting"), cardSeen: (() => { const c = document.querySelector(".astep-approve:not(.leaving):not(.closing)"); if (!c) return false; const r = c.getBoundingClientRect(); return r.height > 20 && r.top >= 0 && r.bottom <= innerHeight; })(), reply: !!document.querySelector(".msg.asst"), folding: !!document.querySelector(".astep.closing, .astreak-body.closing"), quiet: document.querySelectorAll(".live-call-quiet").length, liveTips: [...document.querySelectorAll(".live-call .dot-tip-line")].map((e) => e.textContent).join("|"), t: performance.now() - t0, cells, thinking: document.querySelectorAll(".athinking").length,
                     written: w ? parseFloat(getComputedStyle(w).opacity) : null,
                     foot: [".run-stats", ".usage-gauge"].map((q) => { const e = document.querySelector(q); return e ? getComputedStyle(e).animationName : ""; }).join(","),
+                    ended: ended.splice(0),
+                    // An ease that ended since the last frame, with where it was going and where its box is now (`again`: a new size animation already moves it).
+                    settled: settled.splice(0).map((s) => ({ cell: cellEls.findIndex((c) => c.contains(s.node)), kid: (() => { const k = cellEls.find((c) => c.contains(s.node)); const c = k && [...k.children].find((x) => x.contains(s.node)); return c ? idOf(c) : null; })(), cls: tag(s.node), name: s.name, end: Math.round(s.end), h: s.node.isConnected ? Math.round(s.node.getBoundingClientRect().height) : null, again: s.node.getAnimations().some((a) => a.playState === "running" && isSized(a)) })),
                 });
+                fresh.length = 0;
                 if (performance.now() - t0 < 22000) requestAnimationFrame(tick);
             };
             requestAnimationFrame(tick);
@@ -112,14 +151,17 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         if (process.env.DUMP) console.log(dump("frames"));
         /** A 4b failure's own frames, every one (the dump above prints every fourth): from four frames before the change to four
          *  after, at most 40 frames, each line at most 400 characters and the whole at most 16 KB. Heights, the step's class,
-         *  its children by class with their heights, and the animations running in it by name and target (size animations
-         *  first, alike ones counted, at most 8): no page text. The cause of the CI failure this rule caught is not known yet;
-         *  the next failure's frames name what grew the cell with nothing running. */
+         *  its children by class with their heights, the animations running in it by name and target (size animations first,
+         *  alike ones counted, at most 8), and any ease that ended since the frame before with where it was going: no page text. */
         const detail = (k, r) => {
             const rows = f.filter((x) => x.cells[k]);
             const a = Math.max(0, rows.findIndex((x) => x.t >= r.startT) - 4);
             const b = rows.findIndex((x) => x.t > r.lastT);
-            const lines = rows.slice(a, Math.min(a + 40, b < 0 ? rows.length : b + 4)).map((x) => { const c = x.cells[k]; return `${Math.round(x.t)}ms h=${c.h} sz=${c.sz} [${c.cls}] kids=[${c.kids}] an=[${c.an}]`.slice(0, 400); });
+            const lines = rows.slice(a, Math.min(a + 40, b < 0 ? rows.length : b + 4)).map((x) => {
+                const c = x.cells[k];
+                const set = x.settled.filter((s) => s.cell === k).map((s) => `${s.name}@${s.cls}→${s.end} at ${s.h}`).join(",");
+                return `${Math.round(x.t)}ms h=${c.h} sz=${c.sz} [${c.cls}] kids=[${c.kids}] an=[${c.an}]${set ? ` ended=[${set}]` : ""}`.slice(0, 400);
+            });
             return `cell ${k}, every frame of the change:\n${lines.join("\n")}`.slice(0, 16384);
         };
 
@@ -181,17 +223,15 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                 expect(Math.sign(hs[i] - hs[i - 1]) || dir, dump(`the cell reversed mid-animation: ${curve(s)}`)).toBe(dir);
             }
         }
-        // 4b. Nothing is drawn at a cell's height from one frame to the next. A piece the frames could not resolve is excused ONLY
-        // when a size animation — one that can move the box — was running inside that cell at every frame of it: an opacity-only
-        // animation excuses nothing, and neither does a snap between two still frames.
+        // 4b. Nothing is drawn at a cell's height from one frame to the next, judged by FRAMES, never by the clock: a loaded runner
+        // can draw no frame for longer than a whole ease, so how long a change took says nothing about whether it was animated.
+        // Every child whose height moved between two frames was moved by a size animation (an opacity-only one excuses nothing);
+        // one that unmounts, only by its own close run to its end; and an ease that ended left its box where it was going, or it
+        // had a stale target and the rest was drawn in one frame. The rule and its two figures: `unexplainedJump` (frame-runs.mjs).
         for (let k = 0; k < 2; k++) {
-            const series = f.filter((r) => r.cells[k]).map((r) => ({ t: r.t, v: r.cells[k].h, sz: r.cells[k].sz }));
-            for (const r of runsOf(series, 1).filter((x) => x.total > 60)) {
-                if (r.duration >= 60) continue;
-                const inside = series.filter((s) => s.t >= r.startT && s.t <= r.lastT);
-                const held = inside.length > 0 && inside.every((s) => s.sz > 0);
-                expect(held, held ? "" : `${dump(`cell ${k}: a ${Math.round(r.total)}px change took ${Math.round(r.duration)}ms with no size animation running (${r.from} → ${r.to})`)}\n${detail(k, r)}`).toBe(true);
-            }
+            const j = unexplainedJump(f, k);
+            const head = j?.stale ? "an ease ended short of its box (a stale target), and " : "";
+            expect(j, j ? `${dump(`cell ${k}: ${head}${j.total}px drawn from one frame to the next with nothing moving it (${j.from} → ${j.to})`)}\n${j.why.join("\n")}\n${detail(k, j)}` : "").toBeNull();
         }
     } finally { await ext.context.close(); await fake.stop(); await site.stop(); }
 });

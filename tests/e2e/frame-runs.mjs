@@ -19,3 +19,53 @@ export function runsOf(series, minDelta = 1) {
     }
     return runs.map((r) => ({ ...r, total: Math.abs(r.to - r.from), duration: r.lastT - r.startT }));
 }
+
+/** The least change, in px, that reads as a jump of a sampled cell: about a card's worth (the approval card is 100 px). */
+export const CHANGE_PX = 60;
+/** How far, in px, a child may move with nothing moving it, or end from its ease's target, and still count as still: the rounding of a measured box. */
+export const KEEP_PX = 2;
+
+/**
+ * The first jump of one sampled cell that no size animation explains, judged by FRAMES, never by the clock: a loaded runner can
+ * draw no frame for longer than a whole ease, so how long a change took says nothing about whether it was animated.
+ *
+ * Each frame is `{ t, cells, ended, settled }`: a cell carries its height `h` and its children `ch` (`{ id, cls, h, run, fresh }`:
+ * a size animation on, in or around the child ran in that frame, or started since the frame before); `ended` lists the ids of
+ * elements whose size animation ran to its end since the frame before; `settled` lists the eases to a px height that ended since
+ * the frame before (`{ cell, kid, name, cls, end, h, again }`: the cell and child holding the eased box, where it was going, where
+ * it is, and whether a new size animation already moves it).
+ *
+ * Between two frames, a child whose height moved is explained by a size animation running for it in the earlier frame or started
+ * since; one that mounts, by one running or started on it; one that unmounts, only by its own size animation having run to its
+ * end (a close cut short is a snap). An ease that ended short of its box (a stale target) explains nothing: the difference
+ * between where it was going and where the box is was drawn in one frame. What nothing explains is summed while the cell keeps
+ * changing the same way; the change is a jump once the sum reaches `changePx`.
+ * @param {any[]} frames the sampled frames, in order
+ * @param {number} k which cell
+ * @returns {null | { total: number, stale: boolean, from: number, to: number, startT: number, lastT: number, why: string[] }} the first jump, or null
+ */
+export function unexplainedJump(frames, k, changePx = CHANGE_PX, keepPx = KEEP_PX) {
+    const rows = frames.filter((r) => r.cells[k]);
+    let acc = 0, accFrom = 0, why = [];
+    for (let i = 1; i < rows.length; i++) {
+        const a = rows[i - 1], b = rows[i];
+        const A = new Map(a.cells[k].ch.map((c) => [c.id, c])), B = new Map(b.cells[k].ch.map((c) => [c.id, c]));
+        const stale = b.settled.filter((s) => s.cell === k && s.h != null && !s.again && Math.abs(s.h - s.end) > keepPx);
+        let open = 0; const here = [];
+        for (const id of new Set([...A.keys(), ...B.keys()])) {
+            const x = A.get(id), y = B.get(id);
+            const d = (y?.h ?? 0) - (x?.h ?? 0);
+            if (Math.abs(d) <= keepPx) continue;
+            const cls = (x ?? y).cls;
+            const s = stale.find((z) => z.kid === id);
+            if (s) { open += s.h - s.end; here.push(`stale target: the ${s.name} on ${s.cls} was going to ${s.end}px and ended with the box at ${s.h}px`); continue; }
+            const moved = !y ? b.ended.includes(id) : !x ? (y.run || y.fresh) : (x.run || y.fresh);
+            if (!moved) { open += d; here.push(`${cls} ${!y ? "unmounted" : !x ? "mounted" : "moved"} ${d > 0 ? "+" : ""}${d}px with no size animation on it`); }
+        }
+        const dh = b.cells[k].h - a.cells[k].h;
+        if (dh === 0 || (acc !== 0 && Math.sign(dh) !== Math.sign(acc))) { acc = 0; why = []; }
+        if (open !== 0) { if (acc === 0) accFrom = a.t; acc += open; why.push(`${Math.round(b.t)}ms: ${here.join("; ")}`); }
+        if (Math.abs(acc) >= changePx) return { total: Math.abs(acc), stale: why.some((w) => w.includes("stale target")), from: a.cells[k].h, to: b.cells[k].h, startT: accFrom, lastT: b.t, why };
+    }
+    return null;
+}
