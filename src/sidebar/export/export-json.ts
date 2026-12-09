@@ -254,26 +254,29 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
     const byModel = new Map<string, ExportModelUsage>();
     let tokensIn = 0, tokensOut = 0, subcallTokens = 0;
 
-    const tally = (model: string | undefined, calls: number, inTok: number, outTok: number) => {
-        const key = model || "(unknown)";
+    // Every figure here is read from stored data (a restore, the archive), so it is read defensively: a count is a
+    // finite number >= 0 or 0 (never a string concatenated in), and a model that is not a non-empty string is
+    // "(unknown)" (the sort's localeCompare needs strings).
+    const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+    const tally = (model: unknown, calls: number, inTok: number, outTok: number) => {
+        const key = typeof model === "string" && model ? model : "(unknown)";
         const e = byModel.get(key) || { model: key, calls: 0, tokensIn: 0, tokensOut: 0 };
         e.calls += calls;
         e.tokensIn += inTok;
         e.tokensOut += outTok;
         byModel.set(key, e);
     };
-    const add = (model: string | undefined, u: TokenUsage | undefined) => {
+    const add = (model: unknown, u: TokenUsage | undefined) => {
         if (!u) return;
-        tokensIn += u.promptTokens || 0;
-        tokensOut += u.completionTokens || 0;
-        tally(model, 1, u.promptTokens || 0, u.completionTokens || 0);
+        const p = count(u.promptTokens), c = count(u.completionTokens);
+        tokensIn += p;
+        tokensOut += c;
+        tally(model, 1, p, c);
     };
     // A step's sub-calls by the model each went to; what its byModel does not name (a record from before it
-    // existed) goes to "(unknown)", so the rows still sum to tokensIn + tokensOut + subcallTokens. The record is
-    // stored data (a restore, the archive), so it is read defensively: a count is a finite number >= 0 or 0, a
-    // byModel that is not an array is absent, an entry that is not an object with a string model is skipped, and
-    // entries that name more than the aggregate are not believed: the whole sub-call goes to "(unknown)".
-    const count = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
+    // existed) goes to "(unknown)", so the rows still sum to tokensIn + tokensOut + subcallTokens. A byModel that is
+    // not an array is absent, an entry that is not an object with a string model is skipped, and entries that name
+    // more than the aggregate are not believed: the whole sub-call goes to "(unknown)".
     const addSub = (sub: NonNullable<ExportStep["subUsage"]>) => {
         const p = count(sub.prompt), c = count(sub.completion), n = count(sub.calls);
         subcallTokens += p + c;
