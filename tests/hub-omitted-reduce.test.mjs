@@ -89,3 +89,55 @@ test("a start ask cut to fit is reduced like any start ask, and no app over a hu
     const any = new Proxy(() => {}, { get: (t, k) => (k === "then" ? undefined : any), apply: () => any });
     assert.equal(hostServices(any, any).answerStart, undefined);
 });
+
+// --- what a reader calls answerable is what the runtime asked, after fitEvent ---
+
+const { isPendingGate } = await import("../src/sidebar/card/card-state.ts");
+const { stepNeedsPerson } = await import("../src/sidebar/step-needs-person.ts");
+const { CARD_FIELDS } = await import("../src/session/fit-event.ts");
+const PIC = `data:image/png;base64,${"A".repeat(50_000)}`;
+const ASK = (over = {}) => ({ id: "a" + "1".repeat(24), kind: "sh", facts: { argv: ["cat", "x"] }, state: "pending", raisedAt: 1, ...over });
+/** Every way a step can be waiting on a person, each with a picture in one field its card draws. */
+const DECISIONS = [
+    ["own gate, picture in arguments", { awaitingApproval: true, arguments: { code: "upload(img)", img: PIC } }],
+    ["own gate, picture in askWhy", { awaitingApproval: true, arguments: { code: "x" }, askWhy: { kind: "policy", text: "t", shown: PIC } }],
+    ["own gate, picture in argIssues", { awaitingApproval: true, arguments: { code: "x" }, argIssues: [{ path: "img", shown: PIC }] }],
+    ["an inner ask, picture in its facts", { arguments: { code: "x" }, asks: [ASK({ facts: { argv: ["upload", PIC] } })] }],
+    ["an inner ask, picture in the step's arguments", { arguments: { code: "x", img: PIC }, asks: [ASK()] }],
+];
+
+for (const kind of KINDS) {
+    test(`${kind}: every event a reader calls answerable after fitEvent has its card exactly as the runtime asked, at every budget`, () => {
+        for (const [what, fields] of DECISIONS) {
+            for (const budget of [1_500, 20_000, 200_000]) {
+                const hash = `d${kind}${budget}`.replace(/[^a-z0-9]/g, "").slice(0, 16);
+                forgetSessionReduced(hash);
+                onDebug(kind.startsWith("chat") ? chatStart(hash) : agentStart(hash));
+                const ev = { ...ident(hash, kind), tool: "exec", pending: true, result: "r".repeat(3_000), ...fields };
+                const out = fitEvent(ev, budget);
+                if (out === null) continue;
+                onDebug(out);
+                const st = sessionMap.get(hash)?.steps?.find((s) => s.seq === 1);
+                if (!st || !(isPendingGate(hash, st) || stepNeedsPerson(st))) continue;
+                // What the card draws: the decision's own fields (a step's identity is the reducer's to rewrite).
+                for (const k of ["tool", ...Object.keys(fields)]) {
+                    assert.ok(CARD_FIELDS.includes(k), `${k} is a card field`);
+                    assert.deepEqual(st[k], ev[k], `${what} at ${budget}: answerable here, but ${k} is not what was asked`);
+                }
+            }
+        }
+    });
+}
+
+test("an app released before `omitted` (1.0.0) given a whole gate with a picture in its arguments draws it as before: answerable, every argument there", () => {
+    const hash = "oldgatepic000001";
+    forgetSessionReduced(hash);
+    onDebug(agentStart(hash));
+    const gate = { ...ident(hash, "agent-step"), tool: "python_exec", pending: true, awaitingApproval: true, arguments: { code: "upload(img)", img: `data:image/png;base64,${"A".repeat(4_000)}` } };
+    const out = fitEvent(gate, 200_000);
+    assert.equal(out, gate, "it fits, so it goes as it is");
+    onDebug(out);
+    const st = sessionMap.get(hash).steps.find((s) => s.seq === 1);
+    assert.equal(oldOwnGateWaiting(st), true);
+    assert.deepEqual(st.arguments, gate.arguments);
+});

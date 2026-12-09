@@ -96,6 +96,24 @@ test("fields kept for the card are never in omitted unless the whole payload wen
     }
 });
 
+test("a decision's card never loses a picture while its buttons stay: every card field holding one, in a gate and in a start ask, is whole or the stub", () => {
+    const pic = img(50_000);
+    const gates = ["arguments", "askWhy", "asks", "argIssues"].map((k) => base("agent-step", { step: 4, seq: 4, pending: true, awaitingApproval: true, tool: "exec", arguments: { code: "x" }, [k]: { shown: pic } }));
+    const ask = base("agent-start-ask", { ask: { requestId: "r1", kind: "start", origin: "https://a.example", task: "read it", lines: [{ text: "l", icon: pic }], model: "m" } });
+    for (const ev of [...gates, ask]) {
+        for (const budget of [1_500, 10_000, 60_000]) {
+            const out = fitEvent(ev, budget);
+            if (out === null) continue;
+            const answerable = out.awaitingApproval === true || (out.ask !== undefined && out.approvalOnComputer !== true);
+            if (!answerable) { assert.ok(out.omitted === "all" || out.approvalOnComputer === true, `${ev.kind} at ${budget}: neither answerable nor on the computer`); continue; }
+            for (const k of [...CARD_FIELDS, "ask"]) assert.deepEqual(out[k], ev[k], `${ev.kind} at ${budget}: ${k} answerable but changed`);
+        }
+    }
+    const done = fitEvent(base("agent-step", { step: 5, seq: 5, tool: "look", arguments: { ref: pic }, result: "ok" }), 1_500);
+    assert.deepEqual(done.omitted, ["images"], "a step that asks nothing still loses its pictures first");
+    assert.equal(done.result, "ok");
+});
+
 // --- every kind, never over ---
 
 const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
