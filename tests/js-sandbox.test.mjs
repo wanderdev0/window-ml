@@ -90,8 +90,13 @@ test("the time bound stops a tight loop and an endless chain of awaits, by the c
 });
 
 test("the memory bound stops an allocation loop and the cell says so", async () => {
-    const r = await run("const a = []; for (;;) a.push('x'.repeat(1e5))", { memoryBytes: 32 << 20 });
-    assert.deepEqual([r.stop, r.message, r.broken], ["memory", L.JS_BOUND_TEXT.memory, false]);
+    // The clock is held still, so the time bound can never end the cell first on a slow machine (CI ran the string loop
+    // past 15 s once): what stops it is the memory bound alone. Buffers fill 32 MiB in milliseconds; the string loop is slow.
+    const still = { now: () => 0, memoryBytes: 32 << 20 };
+    for (const script of ["const a = []; for (;;) a.push(new ArrayBuffer(1 << 20))", "const a = []; for (;;) a.push('x'.repeat(1e5))"]) {
+        const r = await run(script, still);
+        assert.deepEqual([r.stop, r.message, r.broken], ["memory", L.JS_BOUND_TEXT.memory, false], script);
+    }
 });
 
 test("the stack bound: every deep native path ends in QuickJS's own RangeError and the engine survives it", async () => {
