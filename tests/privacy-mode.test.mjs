@@ -55,6 +55,8 @@ const KEY = P.PRIVACY_KEY, MARK = P.PRIVACY_SESSION_KEY;
 /** Wait for the worker's queued writes (privacyState waits for them), then let storage.onChanged's listeners run. */
 /** A few turns of the event loop, for a test that holds the storage read open (flush would wait on it forever). */
 const turns = async () => { for (let i = 0; i < 12; i++) await new Promise((r) => setImmediate(r)); };
+/** `p`, or a FAILED row after `ms`: a row that holds a storage read must not hold the queue with it. */
+const bounded = (p, what, ms = 2000) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${what} did not settle in ${ms} ms`)), ms); })]).finally(() => clearTimeout(t)); };
 const flush = async () => { await P.privacyState(); for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); await P.privacyState(); };
 const fire = (name, ...a) => { for (const f of listeners[name]) f(...a); };
 /** The person turns the switch to `v`: stored, and told to the worker as the browser does. */
@@ -628,7 +630,7 @@ test("storedUrlCheck: a fill begun before a change of the switch keeps no answer
         L[KEY] = on([9], { urls: { 9: await P.urlHash(OTHER) }, pending: [await P.urlHash(BANK)] });
         fire("changed", { [KEY]: { oldValue: old, newValue: L[KEY] } }, "local");
     } finally { getGate = null; release(); }
-    await fill;
+    await bounded(fill, "the fill");
     assert.equal(P.storedUrlShown(BANK), "", "the stale fill wrote nothing; not yet known");
 });
 
@@ -648,7 +650,7 @@ test("storedUrlCheck: a fill that read the switch before the URL was covered, an
         L[KEY] = on([9], { urls: { 9: hOther }, pending: [hBank] });
         fire("changed", { [KEY]: { oldValue: old, newValue: L[KEY] } }, "local");
     } finally { getGate = null; release(); }
-    await Promise.race([fill, new Promise((_, rej) => setTimeout(() => rej(new Error("the fill never settled")), 2000))]);
+    await bounded(fill, "the fill");
     assert.equal(P.storedUrlShown(BANK), "", "judged against the old switch, BANK read as uncovered: that answer is not kept");
     await P.storedUrlCheck(BANK);
     assert.equal(P.storedUrlShown(BANK), "", "filled again: covered");
