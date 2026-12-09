@@ -444,7 +444,10 @@ export function moveAfterTurn(runId: string): void {
     if (!queued) return;
     queuedMoves.delete(runId);
     const to = queued.tab;
-    void moveRun(runId, to, queued.nav ? { nav: queued.nav } : {}).then((r) => {
+    // A detach queued in the turn's last model call (no step boundary after it) is a detach, not a move to a tab: moveRun
+    // would look the sentinel up as a tab and refuse it, leaving the run on the tab the person was told it leaves.
+    const made = isNoTab(to) ? detachRun(runId) : moveRun(runId, to, queued.nav ? { nav: queued.nav } : {});
+    void made.then((r) => {
         if ("refused" in r) recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } });
     }, () => recordRunLog(runId, { level: "warn", subsystem: "tab", kind: "move-dropped", reason: "after-turn", detail: { to } }));
 }
