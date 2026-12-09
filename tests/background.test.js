@@ -5072,6 +5072,54 @@ test("FETCH_LLM: a transcript written before the field existed is resumed with a
     assert.equal(bodies.at(-1).messages[1].reasoning_content, "", "the field is there, empty: nothing was made up for it");
 });
 
+/** The memory's key for an (endpoint, model) pair, as sw-llm.ts writes `ml_wants_reasoning`. */
+const wantPair = (url, model) => JSON.stringify([url, model]);
+const WANT_HOST = "http://host/api/chat/completions";
+
+test("FETCH_LLM upgrade: a record the old build wrote (`url|model`) is dropped on read, so the first request goes bare, is refused once, and the list then holds only the new pair", async () => {
+    // The cost of the new key, in plain words: one refused request per pair the old build had learned.
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: [`${WANT_HOST}|default-model`] }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), [undefined, "r"], "the old record is not read as a pair: sent bare, refused, retried with it");
+    await settle();
+    assert.deepEqual(bg.localStore.ml_wants_reasoning, [wantPair(WANT_HOST, "default-model")], "only the new pair, no old-format string");
+});
+
+test("FETCH_LLM upgrade: a list holding both formats keeps its new pairs, which are sent the field without a refusal", async () => {
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: ["http://other/v1|m", wantPair(WANT_HOST, "default-model")] }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), ["r"], "no refusal: the pair was read");
+});
+
+test("FETCH_LLM: stored entries that are not a pair of strings are ignored, never matched and never thrown on", async () => {
+    const junk = [5, null, "5", "[", '["a","b","c"]', '{"a":1}', '[1,2]', JSON.stringify([WANT_HOST]), JSON.stringify([WANT_HOST, "default-model", "x"])];
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: junk }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok", "the read did not throw");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), [undefined, "r"], "nothing matched: sent bare first");
+    await settle();
+    assert.deepEqual(bg.localStore.ml_wants_reasoning, [wantPair(WANT_HOST, "default-model")], "the junk is gone with the next write");
+});
+
+test("FETCH_LLM: two pairs whose joined text is the same are two pairs: one's demand never sends the field to the other", async () => {
+    // `|` is legal in a URL and a model name: (`…/x`, `y|z`) and (`…/x|y`, `z`) join to the same `…/x|y|z`. A false
+    // send is the costly side: a strict host answers an unknown field with a 400 that nothing retries.
+    const learnt = [];
+    const seen = loadBackground({ config: baseConfig({ chatUrl: "http://a/x" }), onFetch: demanding(learnt) });
+    assert.equal((await seen.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }), model: "y|z" } })).data, "ok");
+    await settle();
+    const bodies = [];
+    const strict = loadBackground({
+        config: baseConfig({ chatUrl: "http://a/x|y" }),
+        local: { ml_wants_reasoning: seen.localStore.ml_wants_reasoning },
+        onFetch: ({ body }) => { bodies.push(body); return body.messages.some((m) => "reasoning_content" in m) ? jsonResponse({ error: { message: "unknown field reasoning_content" } }, 400) : jsonResponse({ choices: [{ message: { content: "ok" } }] }); },
+    });
+    assert.equal((await strict.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }), model: "z" } })).data, "ok");
+    assert.ok(bodies.every((b) => b.messages.every((m) => !("reasoning_content" in m))), "the other pair is never sent the field");
+});
+
 test("FETCH_LLM: a 400 that names reasoning_content is not blamed on the images", async () => {
     const bg = loadBackground({ config: baseConfig(), onFetch: () => jsonResponse(DEMAND, 400) });
     const r = await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: "see", images: ["data:image/png;base64,AAAA"] }] } });
