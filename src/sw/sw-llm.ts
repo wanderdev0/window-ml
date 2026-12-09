@@ -43,11 +43,13 @@ interface ChatBody {
  *  with a 400 — and a metadata field must never cost an answer. Per URL: a refusal is a fact about the far end. */
 const refusesHint = new Set<string>();
 
-/** The endpoint and model pairs (`<chat url>|<model>`) whose server answered a 400 naming `reasoning_content`: a thinking
+/** The endpoint and model pairs (`JSON.stringify([chatUrl, model])`: `|` is legal in both, so a joined string would let
+ *  two pairs collide) whose server answered a 400 naming `reasoning_content`: a thinking
  *  mode that wants the assistant's earlier thinking passed back on every turn that called tools. Learned from the refusal and
  *  never guessed, so a backend that does not ask never receives the field (a strict OpenAI-compatible host answers an unknown
  *  message field with a 400 of its own). Kept in `storage.local`, so a worker the browser evicts does not pay one refused
- *  request again. */
+ *  request again. A record the build before the JSON key wrote (`<chat url>|<model>`) is not a pair and is dropped on
+ *  read: that pair pays one refused request again, and the next write leaves it out. */
 const WANTS_REASONING_KEY = "ml_wants_reasoning";
 // state: cache
 const wantsReasoning = new Set<string>();
@@ -56,9 +58,15 @@ let wantsReasoningRead: Promise<void> | null = null;
 async function readWantsReasoning(): Promise<void> {
     wantsReasoningRead ??= (async () => {
         try { const stored = (await chrome.storage.local.get(WANTS_REASONING_KEY))?.[WANTS_REASONING_KEY];
-        if (Array.isArray(stored)) for (const k of stored) wantsReasoning.add(String(k)); } catch { /* no storage: this worker's memory only */ }
+        if (Array.isArray(stored)) for (const k of stored) if (isPairKey(k)) wantsReasoning.add(k); } catch { /* no storage: this worker's memory only */ }
     })();
     return wantsReasoningRead;
+}
+/** Whether a stored entry is a pair key: a string holding a JSON array of exactly two strings. Anything else (an old
+ *  joined record, a number, a malformed string) is not, and is never matched. */
+function isPairKey(k: unknown): k is string {
+    if (typeof k !== "string") return false;
+    try { const v = JSON.parse(k); return Array.isArray(v) && v.length === 2 && v.every((x) => typeof x === "string"); } catch { return false; }
 }
 async function rememberWantsReasoning(key: string): Promise<void> {
     wantsReasoning.add(key);
@@ -872,7 +880,7 @@ export async function prepareRequest(payload: FetchLlmPayload, signal?: AbortSig
     // has none and is sent an EMPTY string: the server checks that the field is there, and nothing is invented for it.
     const reasoningAt: (string | null)[] = config.apiFormat === "ollama" ? [] : messages.map((m) => m.role === "assistant" && m.tool_calls?.length ? (typeof m.reasoning === "string" ? m.reasoning : "") : null);
     const withReasoning = (b: ChatBody): ChatBody => ({ ...b, messages: (b.messages as any[]).map((m, i) => reasoningAt[i] != null && m?.role === "assistant" ? { ...m, reasoning_content: reasoningAt[i] } : m) as any });
-    const wantKey = `${config.chatUrl}|${model}`;
+    const wantKey = JSON.stringify([config.chatUrl, model]);
 
     const send = async (requestBody: ChatBody, stream = false): Promise<any> => {
         // Rate-limit backoff: a free tier / shared backend answers 429 with a Retry-After (or a "try again in
