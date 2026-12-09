@@ -1696,3 +1696,21 @@ test("privacy: a session resumed with no tab whose last page privacy mode covers
         if (covered) assert.ok(!note.includes("site.example"), `${label}: ${note}`);
     }
 });
+
+test("privacy: a run from before the browser restarted, its last page covered: the restart note names no page; uncovered, it names it", T, async () => {
+    for (const [label, privacy, covered] of [
+        ["covered (\"this tab\", pending after the restart)", { all: false, tabs: [7], urls: { 7: hashOf(SITE_URL) }, pending: [] }, true],
+        ["another page covered", { all: false, tabs: [7], urls: { 7: hashOf(OTHER_URL) }, pending: [] }, false],
+    ]) {
+        const b = await liveAtRestart();
+        Object.assign(b.old.bg.localStore, { privacyMode: privacy, privacyModeSalt: SALT });
+        const r = await afterRestart(b);
+        await resumeHeld(r);   // the chat page's first message to it: resume with no tab, then send (`resumesOnSend`)
+        const res = await send(r, "go on");
+        assert.equal(res.ok, true, `${label}: ${JSON.stringify(res)}`);
+        const notes = notesOf(r.bodies().at(-1));
+        assert.equal(notes.length, 1, `${label}: ${JSON.stringify(notes)}`);
+        assert.ok(notes[0].startsWith(covered ? "[this session was resumed with no tab: the browser restarted after it ran on a tab. " : RESTART_HEAD), `${label}: ${notes[0]}`);
+        if (covered) assert.ok(!notes[0].includes("site.example"), `${label}: ${notes[0]}`);
+    }
+});
