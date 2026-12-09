@@ -25,20 +25,45 @@ export const CHANGE_PX = 60;
 /** How far, in px, a child may move with nothing moving it, or end from its ease's target, and still count as still: the rounding of a measured box. */
 export const KEEP_PX = 2;
 
-/** The properties by which an animation moves a box without resizing it: one on the cell or around it moves every child's measured box. */
-export const MOVE_PROPS = new Set(["transform", "translate", "scale"]);
+/** The properties an animation may drive and still move a box's children rather than resize the box. */
+export const TRANSFORM_PROPS = new Set(["transform", "translate", "scale"]);
+
+/**
+ * Whether an animation that drives `props` scales, rotates or skews its box in the frame its COMPUTED values were read (`scale`,
+ * `rotate` and `transform` from getComputedStyle): only then does it change the measured height of the boxes inside it. A translate
+ * never does. `transform` is read only in its computed form, `matrix(…)` or `matrix3d(…)`; anything else is not shown to reshape
+ * the box, so it explains nothing.
+ * @param {string[]} props the size properties the animation drives
+ * @param {{ scale?: string, rotate?: string, transform?: string }} shape the box's computed values in that frame
+ */
+export function movesBoxes(props, shape) {
+    if (!props.length || !props.every((p) => TRANSFORM_PROPS.has(p))) return false;
+    const { scale, rotate, transform } = shape;
+    if (scale && scale !== "none" && scale.trim().split(/\s+/).some((v) => Number(v) !== 1)) return true;
+    if (rotate && rotate !== "none" && parseFloat(rotate.trim().split(/\s+/).at(-1)) !== 0) return true;
+    if (!transform || transform === "none") return false;
+    const m = /^matrix(3d)?\(([^()]*)\)$/.exec(transform.trim());
+    if (!m) return false;
+    const v = m[2].split(",").map(Number);
+    if (v.some((x) => !Number.isFinite(x))) return false;
+    if (!m[1]) return v.length === 6 && (v[0] !== 1 || v[1] !== 0 || v[2] !== 0 || v[3] !== 1);
+    const id = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, null, null, null, 1];   // column-major; 12-14 are the translation
+    return v.length === 16 && v.some((x, i) => id[i] !== null && x !== id[i]);
+}
 
 /**
  * One size animation as the sampler records it for a cell: `kid` is the id of the cell's child it runs on or inside (null when
  * it runs on the cell itself or around it), `self` that it runs on the cell element itself, `around` that it runs on the cell
- * or an ancestor of it, `move` that every property it drives is in {@link MOVE_PROPS}.
+ * or an ancestor of it, `move` that {@link movesBoxes} found it scaling, rotating or skewing its box in the frame it was read. A
+ * translate is never `move`: it changes no measured height, so it can excuse none.
  * @typedef {{ kid: number | null, self: boolean, around: boolean, move: boolean }} SizeAnim
  */
 
 /**
  * Whether a size animation explains a change of one child of the cell: it runs on that child or inside it; or it runs on the cell
- * or around it AND only moves boxes (a transform moves every descendant's measured box). A size animation on the cell that
- * RESIZES it (a padding or margin transition, a close) explains the cell's own box, never a child's jump.
+ * or around it AND scales, rotates or skews it (`move`: that changes every descendant's measured height). A size animation on the
+ * cell that RESIZES it (a padding or margin transition, a close) explains the cell's own box, never a child's jump; a translate
+ * around it (`chat-tool-in`, `chat-turn-in`) explains nothing.
  * @param {SizeAnim} an the animation
  * @param {number} kid the child's id
  */

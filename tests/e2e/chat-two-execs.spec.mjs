@@ -9,7 +9,7 @@ import { test, expect } from "@playwright/test";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
-import { unexplainedJump } from "./frame-runs.mjs";
+import { movesBoxes, unexplainedJump } from "./frame-runs.mjs";
 
 const pack = (tag) => `let o=[];${Array.from({ length: 14 }, (_, i) => `o.push({k:${i},v:[${i},${i + 1}]});`).join("")}document.title="${tag}";({n:o.length,tag:"${tag}"})`;
 
@@ -91,16 +91,16 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
                 }
                 return a;
             };
-            const MOVE = new Set(["transform", "translate", "scale"]);
-            /** A size animation as rule 4b reads it (frame-runs.mjs, `SizeAnim`): which child of the cell it runs on or inside, whether
-             *  it runs on the cell itself or around it, and whether it only moves boxes. What it explains is decided there, not here.
-             *  Null when it runs in another cell. */
+            /** A size animation as the sampler records it for rule 4b: which child of the cell it runs on or inside, whether it runs on
+             *  the cell itself or around it, the size properties it drives and its box's COMPUTED scale, rotate and transform in this
+             *  frame. What it explains is decided in frame-runs.mjs (`movesBoxes`, `explainsChild`), not here. Null in another cell. */
             const sizeAnim = (el, node, props) => {
                 if (!node) return null;
-                const move = props.length > 0 && props.every((p) => MOVE.has(p));
-                if (node === el || node.contains(el)) return { kid: null, self: node === el, around: true, move };
+                const cs = node.isConnected ? getComputedStyle(node) : null;
+                const fact = { props, shape: cs ? { scale: cs.scale, rotate: cs.rotate, transform: cs.transform } : {} };
+                if (node === el || node.contains(el)) return { kid: null, self: node === el, around: true, ...fact };
                 const c = [...el.children].find((x) => x === node || x.contains(node));
-                return c ? { kid: idOf(c), self: false, around: false, move } : null;
+                return c ? { kid: idOf(c), self: false, around: false, ...fact } : null;
             };
             const t0 = performance.now();
             const tick = () => {
@@ -159,6 +159,8 @@ test("two gated execs in one turn: both cells stay drawn, keep their rail, and f
         await chat.getByRole("button", { name: /^Approve/ }).last().click();
         await chat.waitForTimeout(4000);
         const [f, seeks] = await chat.evaluate(() => [window.__f, window.__seek]);
+        // Each size animation's `move` (does it reshape the boxes inside it) is decided from what the page recorded, here, not in the page.
+        for (const r of f) for (const c of r.cells) if (c.anims) for (const list of [c.anims.run, c.anims.fresh]) for (const an of list) an.move = movesBoxes(an.props, an.shape);
         expect(errors).toEqual([]);
         const dump = (m) => `${m}\n${f.filter((_, i) => i % 4 === 0).map((r) => `${Math.round(r.t)}ms th=${r.thinking} ` + r.cells.map((c) => `${c.live ? "L" : "S"}(${c.path})[${c.cls}]${c.h}${c.open ? "o" : ""}${c.rail ? "|" : "_"}${c.card ? "$" : ""}`).join(" ")).join("\n")}`;
         /** a seeked curve, as it failed: the animation, its duration and what was read at each tenth of it */
