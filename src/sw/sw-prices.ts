@@ -10,7 +10,7 @@ import { recordHousekeeping } from "./sw-housekeeping";
 import { defineJob } from "../job-registry";
 import type { PriceRef, TokenUsage } from "../contract/contract-chat";
 import { priceBook, callCost, type PriceOf, type CallCost, type CallToPrice } from "../spend/price-book";
-import { isOffPeak, MAX_SPOT_BODY_BYTES, SPOT_SOURCE } from "../spend/electricity-price";
+import { electricityPriceSet, isOffPeak, MAX_SPOT_BODY_BYTES, SPOT_SOURCE } from "../spend/electricity-price";
 import { bytesToB64 } from "../contract/bytes-b64";
 
 /** How old the snapshot may get before a call asks the service again (it refreshes hourly). */
@@ -225,8 +225,8 @@ export async function spendForCall(config: { priceSnapshotUrl?: unknown } & Elec
 /** The electricity price a call runs under, or null when none is set: the rate in effect at `now`, and for a two-rate
  *  tariff the whole tariff. */
 export function electricityForCall(config: ElectricityConfig, now: Date = new Date()): NonNullable<TokenUsage["electricity"]> | null {
+    if (!electricityPriceSet(config)) return null;
     const perKwh = Number(config.electricityPerKwh);
-    if (!(Number.isFinite(perKwh) && perKwh > 0)) return null;
     const currency = String(config.electricityCurrency || "").trim().toUpperCase();
     const offPeak = Number(config.electricityOffPeakPerKwh);
     if (Number.isFinite(offPeak) && offPeak > 0) {

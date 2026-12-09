@@ -225,7 +225,7 @@ test("a body that fails its hash is logged with why, not silently stripped of it
 
 // --- the spot source's size cap (docs/spec/DYNAMIC_ELECTRICITY.md, section 10) ---
 
-const CAP = 256 * 1024;
+const { MAX_SPOT_BODY_BYTES: CAP } = await import("../src/spend/electricity-price.ts");
 const SPOT = "energy_charts_dayahead";
 
 /** Store rows in the price database as an earlier worker left them, before the module opens it. */
@@ -275,11 +275,12 @@ test("a spot body over the cap is not stored or named, whatever length it states
         const from = (await housekeeping.all()).length;
         assert.deepEqual(await pricesForCall("http://box:3002"), { fetchedAt: "2026-12-08T10:00:00Z", sources: {} }, `stated length ${length}`);
         assert.equal(await priceBody(h), null, "not stored");
-        assert.ok(served.stats.pulled <= CAP + 16 * 1024, `read ${served.stats.pulled} bytes of ${big.length}`);
+        // The chunk that crosses the cap, plus the one the stream queues ahead of the read: never the whole body.
+        assert.ok(served.stats.pulled <= CAP + 2 * 16 * 1024, `read ${served.stats.pulled} bytes of ${big.length}`);
         assert.equal(Buffer.from((await priceBody(sha(before))).base64, "base64").toString(), before.toString(), "the earlier body stays");
         const line = (await since(from)).recs.find((r) => r.kind === "too-large");
         assert.deepEqual([line.key, line.level], [SPOT, "warn"]);
-        assert.equal(line.detail.why, "the spot price body was over the 262144-byte cap, so it was not stored; the one stored before it is kept");
+        assert.equal(line.detail.why, `the spot price body was over the ${CAP}-byte cap, so it was not stored; the one stored before it is kept`, "the figure follows the cap constant");
     }
 });
 
@@ -309,5 +310,6 @@ test("UPGRADE: a spot body over the cap that the old code stored is evicted on t
     const { recs } = await since(from);
     const ev = recs.find((r) => r.kind === "evict");
     assert.deepEqual([ev.reason, ev.key, ev.bytes], ["too-large", SPOT, CAP + 1]);
+    assert.equal(ev.detail.why, `a spot price body over the ${CAP}-byte cap, stored before the cap existed`, "the figure follows the cap constant");
     assert.deepEqual(recs.map((r) => r.kind).filter((k) => k.startsWith("refresh")), ["refresh", "refresh-done"], "the refresh did not fail");
 });

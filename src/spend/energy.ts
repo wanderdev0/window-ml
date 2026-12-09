@@ -25,7 +25,7 @@
 import type { ElectricityPrice } from "../contract/contract-chat";
 import type { ComputeInfo, ProcessModelResponse, Wire } from "../resource/events-wire";
 import { normModel } from "../resource/resource-model";
-import { J_PER_KWH, rateAt } from "./electricity-price";
+import { costOfJ, rateAt } from "./electricity-price";
 
 /** A power source's energy counter at one reading: its scope, the counter (mJ), where it wraps, and its watts when the
  *  source reports them too. */
@@ -312,8 +312,8 @@ export function priceShare(share: Share, price: ElectricityPrice | null | undefi
     for (const [t, J, above] of share.at) {
         const r = rateAt(price, t);
         if (!(r! > 0)) return none;
-        cost += (J / J_PER_KWH) * r!;
-        if (costAbove != null) costAbove += (Math.max(0, above!) / J_PER_KWH) * r!;
+        cost += costOfJ(J, r!);
+        if (costAbove != null) costAbove += costOfJ(Math.max(0, above!), r!);
     }
     return { cost, costAbove, currency: price.currency || null };
 }

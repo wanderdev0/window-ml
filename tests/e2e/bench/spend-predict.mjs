@@ -16,7 +16,7 @@
 import { existsSync } from "node:fs";
 import { priceBook, callCost, PRICE_CURRENCY } from "../../../src/spend/price-book.ts";
 import { readCalls } from "./spend.mjs";
-import { rateAt } from "../../../src/spend/electricity-price.js";
+import { costOfWh, electricityPriceSet, rateAt } from "../../../src/spend/electricity-price.ts";
 
 /** How many of a model's most recent past runs of an item an estimate averages: recent, because prompts shrink. */
 export const RECENT = 20;
@@ -235,7 +235,7 @@ export function energyForecast(pred, { stateOf, spentOf = () => null, modelOf, c
             else { x.remainingWh += Math.max(0, p.Wh - spent); x.basis[p.basis]++; }
         }
     });
-    const done = (x) => ({ ...x, totalWh: x.spentWh + x.remainingWh, remainingCost: rate > 0 ? (x.remainingWh / 1000) * rate : null });
+    const done = (x) => ({ ...x, totalWh: x.spentWh + x.remainingWh, remainingCost: rate > 0 ? costOfWh(x.remainingWh, rate) : null });
     return { currency: price?.currency ?? null, perKwh: rate > 0 ? rate : null, ...done(total), models: Object.fromEntries([...models].map(([k, v]) => [k, done(v)])) };
 }
 
@@ -251,7 +251,7 @@ export function energyForecastText(f, { start = false } = {}) {
 
 /** The electricity price the runner's settings give the coming runs (run-once's spendFromEnv keys), as calls record it. */
 export function priceFromSettings(b) {
-    if (!(b?.electricityPerKwh > 0)) return null;
+    if (!electricityPriceSet(b)) return null;
     const currency = b.electricityCurrency || "EUR";
     if (!(b.electricityOffPeakPerKwh > 0)) return { perKwh: b.electricityPerKwh, currency };
     const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();

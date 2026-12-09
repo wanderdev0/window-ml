@@ -3,12 +3,6 @@
 // that turns joules or watt-hours into a cost imports from here; no other file holds the formula
 // (docs/spec/DYNAMIC_ELECTRICITY.md). Pure: it imports no chrome, no worker and no storage.
 
-/** The largest spot body read, in bytes: a larger one prices nothing and is not stored (DYNAMIC_ELECTRICITY.md, 10). */
-// electricity-price.ts — the one place energy becomes money: the rate in effect at an instant (flat, two-rate, or an
-// hourly dynamic price), the parser of the day-ahead spot body the dynamic price is read from, and P(h). Every caller
-// that turns joules or watt-hours into a cost imports from here; no other file holds the formula
-// (docs/spec/DYNAMIC_ELECTRICITY.md). Pure: it imports no chrome, no worker and no storage.
-
 import type { ElectricityPrice } from "../contract";
 
 /** The largest spot body read, in bytes: a larger one prices nothing and is not stored (DYNAMIC_ELECTRICITY.md, 10). */
@@ -131,6 +125,11 @@ export function costOfWh(Wh: number, perKwh: number): number {
     return (Wh / 1000) * perKwh;
 }
 
+/** The cost of `J` joules at `perKwh`: the form a call's measured energy is priced in. */
+export function costOfJ(J: number, perKwh: number): number {
+    return (J / J_PER_KWH) * perKwh;
+}
+
 /**
  * Whether a moment falls in a two-rate tariff's off-peak time: all weekend when `weekends`, and the "from-to" hours
  * ("23-7" wraps past midnight). Hours that do not parse mean no off-peak hours. The clock is `tz`'s (an IANA zone, as
@@ -165,6 +164,7 @@ function clockIn(at: Date, tz?: string): { day: number; h: number } {
     return { day: at.getDay(), h: at.getHours() };
 }
 
+/** The joules in one kilowatt-hour. */
 export const J_PER_KWH = 3.6e6;
 
 /** The electricity rate (per kWh) at moment `t` (ms) under a call's recorded price: the tariff's half for that moment. */
