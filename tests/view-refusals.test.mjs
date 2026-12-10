@@ -22,6 +22,9 @@ function refused(src, key, why = src) {
     assert.equal(r.tree, undefined, `${why}: no tree for a refused template`);
     assert.equal(r.requires, undefined);
     const keys = r.errors.map(e => e.construct);
+    // no error is listed twice: level 1 checks each node once and keeps no filter of duplicates
+    const placed = r.errors.map(e => `${e.line}:${e.col}:${e.text}`);
+    assert.equal(new Set(placed).size, placed.length, `${why}: an error is listed twice: ${JSON.stringify(r.errors)}`);
     const hit = keys.some(k => typeof key === "string" ? k === key : key.test(k ?? ""));
     assert.ok(hit, `${why}: expected construct ${key}, got ${JSON.stringify(r.errors)}`);
     for (const e of r.errors) {

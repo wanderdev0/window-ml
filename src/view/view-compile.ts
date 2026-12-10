@@ -716,7 +716,7 @@ export function checkTemplate(src: string): Level1 {
         ck.collectAll(parsed.extra, []);
     }
     const req = requiresOf(ck.chains);
-    const errors = dedupe([...ck.errors, ...req.errors]).sort((a, b) => a.line - b.line || a.col - b.col);
+    const errors = [...ck.errors, ...req.errors].sort((a, b) => a.line - b.line || a.col - b.col);
     const erased = ck.erased.sort((a, b) => a.line - b.line || a.col - b.col).map(e => e.construct);
     if (errors.length || !tree) return { errors, chains: ck.chains, erased };
     return { errors, tree, chains: ck.chains, erased, requires: req.text, draws: outlineOf(tree) };
@@ -730,9 +730,4 @@ function endOf(src: string): { endLine: number; endCol: number } {
         if (c === "\n" || c === "\u2028" || c === "\u2029" || (c === "\r" && src[k + 1] !== "\n")) { line++; start = k + 1; }
     }
     return { endLine: line, endCol: src.length - start + 1 };
-}
-
-function dedupe(errs: ViewError[]): ViewError[] {
-    const seen = new Set<string>();
-    return errs.filter(e => { const k = `${e.line}:${e.col}:${e.text}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
