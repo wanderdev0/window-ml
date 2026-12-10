@@ -403,7 +403,8 @@ class Checker {
     /** Check a member chain (kind 10) and record its use; returns null after reporting why it is not admitted. */
     chain(e: PNode, scope: Scope[], need: ChainNeed): Chain | null {
         const parts: ChainPart[] = [];
-        let n = this.erase(e), ok = true, closed = false;
+        const head = this.erase(e);
+        let n = head, ok = true, closed = false;
         while (n.type === "Member") {
             const prop = n.prop;
             if (n.optional && closed) {
@@ -445,7 +446,7 @@ class Checker {
         }
         if (!ok) return null;
         if (this.mute) return null;
-        const whole = this.erase(e);
+        const whole = head;
         const c: Chain = { root: name, parts, text: chainText(name, parts), line: root.line, col: root.col, endLine: whole.endLine, endCol: whole.endCol };
         this.chains.push({ chain: c, need, scope: scopeFor(name, scope) });
         return c;

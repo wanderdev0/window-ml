@@ -124,6 +124,25 @@ for (const [type, [src, key]] of Object.entries(BY_NODE_TYPE)) {
     test(`node type ${type}: refused where it is not admitted (${key})`, () => refused(src, key));
 }
 
+/** TSAs on a `.map` receiver: the receiver reaches `chain` unerased, which erases it once (reviews-1 on #2350), so a
+ *  refused type there is one error, beside the `.map` refused for its place or for an optional chain. */
+const TSAS_ON_MAP_RECEIVER = [
+    inStack("{(data.items as typeof x).map(i => <Text>{i.a}</Text>)}"),
+    inStack("{(data.items satisfies typeof x).map(i => <Text>{i.a}</Text>)}"),
+    inStack("{((data.items) as typeof x).map(i => <Text>{i.a}</Text>)}"),
+    inStack("{(data.items as typeof x)!.map(i => <Text>{i.a}</Text>)}"),
+    slot("{(data.items as typeof x).map(i => <Text>{i.a}</Text>)}"),
+    "({ data }) => <Row>{(data.items as typeof x).map(i => <Text>{i.a}</Text>)}</Row>",
+    inStack("{(data.items?.x as typeof x).map(i => <Text>{i.a}</Text>)}"),
+];
+
+test("TSAs: a refused type on a .map receiver is listed once, whatever else the .map is refused for", () => {
+    for (const src of TSAS_ON_MAP_RECEIVER) {
+        refused(src, "type:typeof");
+        assert.equal(checkTemplate(src).errors.filter(e => e.construct === "type:typeof").length, 1, src);
+    }
+});
+
 // --- the shapes a model reaches for (the coordinator's list, 2026-12-05) ---
 
 test("spread: an attribute spread, a child spread, a spread inside an array or a call argument", () => {
