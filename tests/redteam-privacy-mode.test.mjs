@@ -318,6 +318,13 @@ const EXT = { url: "chrome-extension://test/sidebar.html" };
 const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 async function until(fn, cap = 8000) { for (let i = 0; i < cap && !(await fn()); i++) await tick(); return fn(); }
+/** Wait until `fn()` holds, by the clock and bounded: a task's decision ends a chain of awaits (the settings, the refused
+ *  start, the placement text), so a fixed sleep before reading it is a race on a loaded runner. Throws naming `what`. */
+async function arrives(fn, what, ms = 5000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); }
+    if (!(await fn())) throw new Error(`never arrived within ${ms} ms: ${what}`);
+}
 const toolTexts = (body) => (body?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
 const leakOf = (text) => ["vault.test", "Vault Secret Page", "T0K3N"].filter((s) => String(text).includes(s));
 const pageSender = (tabId, url, title = TITLE) => ({ tab: { id: tabId, url, title }, url, origin: new URL(url).origin, frameId: 0 });
@@ -530,7 +537,7 @@ test("a task waking a run on a covered tab starts no turn, calls no model, and s
     bg.setLocal({ [KEY]: onTab([7]) });
     const task = bg.context.__mlDetachTaskForTest(hash, "ml.sh");
     task.finish({ text: "built 3 files" });
-    await new Promise((r) => setTimeout(r, 150));
+    await arrives(async () => (await bg.context.__mlRunLog.all()).some((e) => e.run === hash && e.subsystem === "task" && e.kind === "not-started" && e.reason === "privacy"), "the run log's task not-started record with reason privacy");
     assert.equal(completions.length, before, "the wake called the model");
     const sent = pageSends.slice(sends).map(([, ty]) => ty);
     assert.deepEqual(sent.filter((ty) => ty === "RUN_TOOL_IN_PAGE" || ty === "ADOPT_RUN_NOW"), [], "the wake sent the covered page a run or an adopt");
@@ -562,7 +569,8 @@ test("the person is told WHY a task-woken turn did not start", T, async () => {
     bg.setLocal({ [KEY]: onTab([7]) });
     const task = bg.context.__mlDetachTaskForTest(hash, "ml.sh");
     task.finish({ text: "built 3 files" });
-    await new Promise((r) => setTimeout(r, 150));
+    await arrives(async () => JSON.stringify((await bg.context.__mlRunLog.all()).filter((e) => e.run === hash)).includes("Privacy mode is on"), "a run-log record of this run that says \"Privacy mode is on\"");
+    await arrives(() => bg.tabMessages.some(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-note" && m.event.id === hash && String(m.event.text ?? "").includes("Privacy mode is on")), "an agent-note to the run's step list that says \"Privacy mode is on\"");
     const log = await bg.context.__mlRunLog.all();
     const shown = JSON.stringify(log.filter((e) => e.run === hash));
     assert.ok(shown.includes("Privacy mode is on"), `nothing the person can see says why: ${shown.slice(-300)}`);
