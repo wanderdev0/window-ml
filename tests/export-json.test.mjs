@@ -682,10 +682,10 @@ test("Infinity never reaches the JSON: no totals figure serialises as null", () 
 
 test("counts at Number.MAX_VALUE are capped, and no sum passes MAX_SAFE_INTEGER, so nothing serialises as null", () => {
     const BIG = Number.MAX_VALUE;
-    const s = oddRun("m", { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: 1 }] });
+    const s = oddRun("m", { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: BIG }] });
     s.steps[0].usage = { promptTokens: BIG, completionTokens: BIG };
     s.steps.push({ step: 2, seq: 2, ts: 1_700_000_002_000, tool: "look", arguments: {}, result: "r", usage: { promptTokens: BIG, completionTokens: BIG },
-        subUsage: { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: 1 }] } });
+        subUsage: { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: BIG }] } });
     const totals = JSON.parse(serializeSessionJson(s)).session.totals;
     assert.doesNotMatch(JSON.stringify(totals), /null/);
     allFiniteNonNeg(totals);
@@ -695,6 +695,7 @@ test("counts at Number.MAX_VALUE are capped, and no sum passes MAX_SAFE_INTEGER,
     };
     walk(totals, "totals");
     assert.equal(totals.tokensIn, Number.MAX_SAFE_INTEGER, "a total past the cap is clamped to it");
+    assert.equal(totals.byModel.find((r) => r.model === "v")?.calls, Number.MAX_SAFE_INTEGER, "a row's calls past the cap is clamped to it");
 });
 
 test("a byModel with no aggregate fields leaves no all-zero \"(unknown)\" row", () => {
