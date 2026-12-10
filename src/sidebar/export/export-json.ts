@@ -289,7 +289,9 @@ function totals(s: Session, steps: ExportStep[], msgs: ExportMessage[]): ExportT
             .filter((m): m is { model: string; prompt?: unknown; completion?: unknown; calls?: unknown } =>
                 !!m && typeof m === "object" && typeof (m as { model?: unknown }).model === "string")
             .map((m) => ({ model: m.model, p: count(m.prompt), c: count(m.completion), n: count(m.calls) }));
-        const sumP = named.reduce((t, m) => plus(t, m.p), 0), sumC = named.reduce((t, m) => plus(t, m.c), 0), sumN = named.reduce((t, m) => plus(t, m.n), 0);
+        // Plain `+`, not `plus`: the comparison with the aggregate must see the true sum, which past 2^53 is a float
+        // that still compares greater, never one clamped back to the aggregate and believed.
+        const sumP = named.reduce((t, m) => t + m.p, 0), sumC = named.reduce((t, m) => t + m.c, 0), sumN = named.reduce((t, m) => t + m.n, 0);
         if (sumP > p || sumC > c || sumN > n) { tally(undefined, n, p, c); return; }
         for (const m of named) tally(m.model, m.n, m.p, m.c);
         if (p - sumP > 0 || c - sumC > 0) tally(undefined, n - sumN, p - sumP, c - sumC);
