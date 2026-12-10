@@ -24,6 +24,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stalenessReport } from "./check-dist-fresh.mjs";
+import { shouldArm } from "./test-live-arm.mjs";
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, readBaseline, readHistory } from "./test-times.mjs";
@@ -400,8 +401,9 @@ function bootsBundle(file, seen = new Set()) {
 }
 
 /** Asking for `live` (or naming live.test.js in `--files`) is the flag: the rows gate on LIVE=1 and a full run
- *  never asks, so a .env on the machine cannot turn `npm test` into network calls. */
-function armLive(list) { if (list.includes("live.test.js")) process.env.LIVE = "1"; }
+ *  never asks, so a .env on the machine cannot turn `npm test` into network calls. What counts as asking is
+ *  shouldArm's (test-live-arm.mjs), which tests/live-rows.test.mjs enumerates. */
+function armLive(asked) { if (shouldArm(asked)) process.env.LIVE = "1"; }
 
 function runFiles(list) {
     // Slowest first: a long file that starts last decides the wall clock while every other slot has gone idle.
@@ -450,7 +452,7 @@ if (fileArg >= 0) {
     if (!wanted.length) { console.error("scripts/test.mjs: --files needs at least one test file."); process.exit(1); }
     if (missing.length) { console.error(`scripts/test.mjs: no such test file(s): ${missing.join(", ")}`); process.exit(1); }
     console.log(`${wanted.length} file(s), ${JOBS} at a time\n`);
-    armLive(wanted);
+    armLive({ files: wanted });
     runFiles(wanted);
 } else {
 
@@ -464,7 +466,7 @@ for (const n of names) {
 const files = names.length
     ? [...new Set(names.flatMap((n) => GENRES[n].files))].sort()
     : ALL;
-if (names.length) armLive(files);
+armLive({ genres: names });
 console.log(`${names.length ? names.join(" + ") : "all"} — ${files.length} file(s), ${JOBS} at a time\n`);
 runFiles(files);
 }

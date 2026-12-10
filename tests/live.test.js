@@ -6,7 +6,7 @@
 // LIVE=1, read before loadDotEnv() can refill anything from a file.
 // `npm run test:live` sets it (scripts/test.mjs, for the live genre); by hand:
 //
-//   LIVE=1 npm run test:live
+//   npm run test:live
 //   LIVE=1 OPENWEBUI_URL=http://localhost:3000 OPENWEBUI_KEY=sk-... node --test tests/live.test.js
 //
 // The chat round-trip additionally requires OPENWEBUI_MODEL (explicit, so a
