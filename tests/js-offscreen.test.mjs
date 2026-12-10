@@ -192,3 +192,49 @@ test("the worker's own error is a crash, and the handle's entry is gone", async 
     assert.equal((await js.answer).stop, "crashed");
     await assertGone("mlw-end-err");
 });
+
+// --- a table's bytes never move for a JS cell ---
+
+test("a JS cell's ml.table answer that is bytes is Absent before any read: no secret forms asked, no bytes posted", async () => {
+    const H = await import("../src/js-sandbox/js-host.ts");
+    for (const data of [{ kind: "value", key: "tbl-1", label: "t" }, { kind: "file", path: "/files/a.parquet" }]) {
+        sendReply = (m) => m.type === "ML_CALL" ? { seq: m.seq, value: { data, source: { label: "s" } } } : undefined;
+        try {
+            const client = `mlw-tb-${data.kind}`;
+            const js = await jsCell(`tb-${data.kind}`, client);
+            const before = sentToWorker.length;
+            js.w.reply({ id: js.post.id, mlCall: { seq: 1, call: "table", args: ["s"] } });
+            await tick(); await tick();
+            const after = sentToWorker.slice(before).map((m) => m.type);
+            assert.deepEqual(after, ["ML_CALL"], `${data.kind}: nothing but the call itself left the document (no FILES_SECRET_FORMS)`);
+            const posted = js.w.posts.at(-1);
+            assert.deepEqual(posted.mlAnswer, { seq: 1, answer: { seq: 1, error: { code: "Absent", message: H.JS_TABLE_BYTES } } });
+            assert.equal("buffer" in posted.mlAnswer, false, "no bytes beside the answer");
+            js.w.reply(done(js.post.id));
+            await js.answer;
+        } finally { sendReply = () => undefined; }
+    }
+    // Positive control: the same stored-table answer to a PYTHON cell goes on to read (it asks for the secret forms).
+    sendReply = (m) => m.type === "ML_CALL" ? { seq: m.seq, value: { data: { kind: "value", key: "tbl-1" }, source: { label: "s" } } } : m.type === "FILES_SECRET_FORMS" ? { forms: null } : undefined;
+    try {
+        const py = await pyCell("tb-py", "mlw-tb-py");
+        const before = sentToWorker.length;
+        py.w.reply({ id: py.post.id, mlCall: { seq: 1, call: "table", args: ["s"] } });
+        await tick(); await tick();
+        assert.ok(sentToWorker.slice(before).some((m) => m.type === "FILES_SECRET_FORMS"), "Python's read went ahead");
+        py.w.reply({ id: py.post.id, ok: true, stdout: "" });
+        await py.answer;
+    } finally { sendReply = () => undefined; }
+});
+
+test("a JS cell's ml.table answer of rows passes as it is", async () => {
+    sendReply = (m) => m.type === "ML_CALL" ? { seq: m.seq, value: { rows: [[1, 2]] } } : undefined;
+    try {
+        const js = await jsCell("tb-rows", "mlw-tb-rows");
+        js.w.reply({ id: js.post.id, mlCall: { seq: 1, call: "table", args: ["current"] } });
+        await tick(); await tick();
+        assert.deepEqual(js.w.posts.at(-1).mlAnswer, { seq: 1, answer: { seq: 1, value: { rows: [[1, 2]] } } });
+        js.w.reply(done(js.post.id));
+        await js.answer;
+    } finally { sendReply = () => undefined; }
+});

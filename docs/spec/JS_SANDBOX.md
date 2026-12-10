@@ -111,10 +111,11 @@ one table.
 **What `table` reaches (ruled 2026-12-09).** An `ml.table` answer over a `/files/` path is read in the offscreen
 document as the run's principal, `run:<run>`: a JS cell reads `/files/` with exactly the reach a Python cell of the same
 run has, and no more. As built (P2) it reaches less: an answer that is BYTES (a stored table, any `/files/` file, which
-the Python sandbox reads into a DataFrame) is refused in the realm as `MlError` `Absent`, because this sandbox has no
-reader for Arrow or Parquet. The offscreen document still reads the file and posts its bytes to the js-worker beside
-the answer; the worker passes the JSON on and drops the bytes, so nothing of them reaches the script. A JS reader for
-them is its own step (Open).
+the Python sandbox reads into a DataFrame) is refused as `MlError` `Absent`, because this sandbox has no reader for
+Arrow or Parquet. The refusal is made in the offscreen document BEFORE the read (ruled 2026-12-10): the answer's kind
+(a stored table, a `/files/` path) is known from the wire's answer, so for a JS cell no store, no file and no secret
+form is read, and no byte is posted to the js-worker (`jsTableRefusal`, js-host.ts). The realm's own check of the
+answer's shape stays as a second guard. A JS reader for them is its own step (Open).
 
 **One wire map, one sandbox per handle (ruled 2026-12-09).** The offscreen document keeps both sandboxes' wire handles in
 one map (`wireByClient`), so the later `ML_ANSWER` serves both. Each entry names its sandbox; a handle already bound to

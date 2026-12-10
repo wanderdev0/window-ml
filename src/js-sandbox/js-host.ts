@@ -158,3 +158,18 @@ export class JsHost {
         }
     }
 }
+
+/** What a JS cell reads for an `ml.table` answer whose rows are bytes: this sandbox has no Arrow or Parquet reader. */
+export const JS_TABLE_BYTES = "ml.table over a stored table or a /files/ file answers bytes this sandbox cannot read; use ml.dereference";
+
+/**
+ * A JS cell's `ml.table` answer, refused BEFORE its bytes are read: a stored table (`data.kind` "value") or a `/files/`
+ * file ("file") answers as `Absent`, so the offscreen document reads no store, no file and no secret forms for it.
+ * @param answer the wire's final answer to a `table` call
+ * @returns the refusal to post instead, or null when the answer carries no bytes and passes as it is
+ */
+export function jsTableRefusal(answer: unknown): { seq: unknown; error: { code: "Absent"; message: string } } | null {
+    const a = answer as { seq?: unknown; value?: { data?: { kind?: unknown } } } | null;
+    const kind = a?.value?.data?.kind;
+    return kind === "value" || kind === "file" ? { seq: a!.seq, error: { code: "Absent", message: JS_TABLE_BYTES } } : null;
+}

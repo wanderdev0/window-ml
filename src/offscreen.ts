@@ -58,7 +58,7 @@ import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
-import { JsHost, type JsWorkerLike } from "./js-sandbox/js-host";
+import { JsHost, jsTableRefusal, type JsWorkerLike } from "./js-sandbox/js-host";
 import { shownText } from "./python/pkg-card";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
@@ -236,7 +236,9 @@ async function postWireAnswer(client: string, seq: number, answer: unknown): Pro
     if (!entry) return;
     const call = entry.calls.get(seq);
     entry.calls.delete(seq);
-    const ready = call === "table"
+    // A JS cell has no reader for a table's bytes: refused here, before the store, the file or the secret forms are read.
+    const refusal = call === "table" && entry.sandbox === "js" ? jsTableRefusal(answer) : null;
+    const ready = refusal ? { answer: refusal } : call === "table"
         ? await tableAnswerBytes(answer, {
             stored: async (key) => { const { row, blob } = await store().get(key); return { format: row.format, buffer: await blob.arrayBuffer() }; },
             file: (path) => readWholeFile(entry.principal, path, ML_TABLE_FILE_MAX),
