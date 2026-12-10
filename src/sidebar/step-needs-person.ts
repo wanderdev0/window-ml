@@ -2,8 +2,14 @@
 
 import type { AgentStep } from "./store";
 
-/** Whether the step's OWN approval gate is open: it is running and has said it awaits approval. */
-export const ownGateWaiting = (st: AgentStep): boolean => !!st.awaitingApproval && !!st.pending;
+/** Whether the step's OWN approval gate is open HERE: it is running, has said it awaits approval, and this surface holds
+ *  the whole card. A gate a hub sent as the stub (`omitted: "all"`, fit-event.ts) has no arguments to judge, so it is
+ *  not answerable here: {@link gateOnComputer}. */
+export const ownGateWaiting = (st: AgentStep): boolean => !!st.awaitingApproval && !!st.pending && st.omitted !== "all";
+
+/** Whether the step's gate is open but arrived as the hub's stub (`approvalOnComputer`, fit-event.ts): it waits on the
+ *  computer, and no buttons are drawn. */
+export const gateOnComputer = (st: AgentStep): boolean => !!st.approvalOnComputer && !!st.pending && st.omitted === "all";
 
 /**
  * Whether a person is needed for this step RIGHT NOW, as the run reports it: its own gate is waiting, or a call it is making raised an ask that is.

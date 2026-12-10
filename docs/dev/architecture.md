@@ -122,6 +122,24 @@ requestId), and `background.js` `onConnect`'s `port.onDisconnect` aborts the str
 `closed` guard stops posting to the dead port). Non-streaming `ml.chat`/`ml.step` cancel the same
 way but via `ABORT_TASK` → the `inflight` `FETCH_LLM` controller (no port). Both kill the fetch.
 
+**How a stream ends.** A body read to its end is judged by `streamEnd` (`sw-llm.ts`) before its text is an answer.
+Each wire has an end marker: SSE a `finish_reason` or `data: [DONE]` (either one, since a proxy may drop the sentinel),
+Ollama's NDJSON `done: true`, protobuf the `End` frame. NDJSON and protobuf define their end, so a body that closes
+without it, after at least one byte, fails as `StreamEndedEarly`. SSE is held to its marker only for a `chatUrl` and model
+that have ended a stream with one before (`ml_stream_end_seen` in `chrome.storage.local`, at most 64 pairs with the
+first seen dropped, declared as `llm.streamEndSeen`): one OpenWebUI URL fronts many models and upstreams, and a marker
+from one says nothing about another. So a server that never sends either is never failed. The limit: the first answer
+an unseen pair closes early is accepted as before, and so is one from a pair dropped at the bound. `StreamEndedEarly` is a `StreamCut`: a run fails, stores and retries it exactly as
+a connection cut mid-answer. A cancel is never judged, a body with no bytes keeps its own handling, and the
+protobuf marker was not measured on a real server, being ours by definition.
+
+Measured on mlbox (2026-12-08; qwen3.5:2b; ollama b614c130, llama.cpp 99696f48c, open-webui 594c1297b), a marker was
+seen on all four routes: Ollama `/api/chat` and OpenWebUI's `/ollama/api/chat` end on `"done": true`; Ollama
+`/v1/chat/completions` sends a `finish_reason` chunk, a usage-only chunk (`choices: []`), then `[DONE]`; OpenWebUI's
+`/api/chat/completions` sends one `finish_reason` chunk carrying the usage, then `[DONE]`. Every end measured was
+`length` (an 8-token cap): a natural stop, a tool-call end and an error mid-stream were not, so the SSE rule stays
+"after a marker was seen" rather than "always".
+
 ## Tools (ml.step / toolIds) and cancellation
 
 `FETCH_LLM` payload gained `tools` (client-side defs → `body.tools`), `toolIds`
@@ -199,6 +217,24 @@ without a result after it**, and the model is never told a call ran when it may 
 - **Not covered**: a saved session resumed from its stored history after its snapshot is gone has no mark, so no result
   is written; its unanswered calls are only left out. The images a call returns (`pushToolImages`) are snapshotted at the
   next thought.
+
+## A browser restart
+
+The rule and what the model reads: TABLESS_RUN.md, "A run live when the browser restarted".
+
+- **The mark** (`browserSession`, browser-session.ts): `ml_sessions_browser_seen` in `chrome.storage.session`, read
+  and set once per worker, one promise for every caller: `{ fresh, unread }`. A failed read is `fresh`; a failed set
+  is not retried. Privacy mode's `privacyModeSession` is a separate mark on purpose (state.md).
+- **Hydrate** (`hydratePersistedRuns`, sw-runs.ts): when `fresh`, a snapshot becomes `{ ...snap, tabId: NO_TAB,
+  restarted: true }`, written back with its original `ts`, and is neither tracked against a tab nor added to
+  `hydratedRuns`.
+- **The resume** (`resumeDetached`, sw-sessions.ts): a held run with `restarted`, no controller and no inbox continues
+  from its snapshot, which keeps `inFlight` for the cut-call repair; `restarted` is cleared once resumed. With no
+  stored history, `session-commands.ts` takes the snapshot's payload through the `restartHeld` dep, and an empty
+  `messages` starts the turn from `[{ role: "user", content: p.task }]`. The note is `resumedNoTabNote` with
+  `restarted` (no-tab.ts); its URL goes through `urlCovered` like today's form.
+- **An unlisted one** (`dropUnlistedRestart`, sw-sessions.ts): after the index is restored, a `restarted` run no saved
+  row lists is deleted (`deleteRun`) with `run-state/drop`, reason `restarted`.
 
 ## Rate-limit backoff
 

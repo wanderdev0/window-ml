@@ -23,7 +23,9 @@ import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
-import { shownText } from "./pkg-card";
+import { cutText, shownText } from "./pkg-card";
+import { unpackWheel } from "./pkg-archive";
+import { sharePackages, type SharedPackages } from "./shared-packages";
 
 // Captured BEFORE the lockdown's strip removes `postMessage` from `self` (`STRIPPED_NAMES`). Every reply
 // in this file goes through `post`, never `self.postMessage` — which is gone once `lockdownReadonly` runs
@@ -44,7 +46,8 @@ let cellSeq = 0;   // state: plumbing — counts cells of this worker's one prin
 // The wheels this worker has unpacked, by sha256: a run's installs reach its worker at each cell, and only the missing ones
 // are unpacked. Dies with the worker, whose site-packages dies with it; the next worker is given them again.
 const installedWheels = new Set<string>();   // state: plumbing — the sha256s unpacked into this worker's site-packages
-let sitePackages = "";   // state: plumbing — read once at boot, before the lockdown
+/** `/shared/packages` and its one writer, made once at boot before the lockdown (shared-packages.ts). */
+let packages: SharedPackages | null = null;   // state: plumbing — made once at boot, before the lockdown
 // The interrupt channel the offscreen document sent (a bench Stop writes 2 into its first slot), installed at boot. A
 // stop written while C code ran stays pending and fires on the NEXT bytecode, which would be the next script's:
 // `clearInterrupt` runs before a run touches the interpreter, and `endInterrupt` when it ends
@@ -174,10 +177,12 @@ function getPyodide(by: "prewarm" | "run" = "run"): Promise<any> {
         // after the strip has removed `fetch`, and Pyodide's loader needs it to fetch the wheel. Only readonly
         // workers pay this at boot — a full worker still has `fetch` and can load it on demand.
         if (READONLY && PY_LAZY_LOADS.length) await py.loadPackage(PY_LAZY_LOADS);
+        // The installed packages move to `/shared/packages` before anything imports from them, so every module names
+        // that path; in the readonly worker the tree is read-only to cells from here on (shared-packages.ts).
+        packages = sharePackages(py, String(py.runPython("import site\nsite.getsitepackages()[0]")), READONLY);
         // Before ANY run and before the lockdown: a package that needs the `js` bridge to import (pyarrow's
         // timezone helper) is imported here, where the bridge exists. See python-env.ts `prepare`.
         if (PY_STARTUP_PREPARE) py.runPython(PY_STARTUP_PREPARE);
-        sitePackages = String(py.runPython("import site\nsite.getsitepackages()[0]"));
         if (READONLY) {
             // The readonly worker's security model: ses `lockdown()` + the allow-list strip + the harness's
             // captured refs, once at boot, never undone. `harden()`/`unharden()` no longer gate anything —
@@ -497,19 +502,26 @@ async function complete(code: string, line: number, column: number, bench?: "rea
 }
 
 /**
- * Unpack the wheels this worker lacks into site-packages, after its lockdown, from JS: no cell runs and no `fetch` is
- * needed (measured: notebooks/python-packages/probe-install.mjs). A wheel that fails to unpack may leave part of itself;
- * the next cell is handed it again and unpacks it over that part.
+ * Put the wheels this worker lacks into `/shared/packages`, after its lockdown, from JS: no `fetch` is needed (measured:
+ * notebooks/python-packages/probe-install.mjs). Each wheel is unpacked in memory first (`unpackWheel`: every entry read,
+ * checked and inflated, so a refused wheel writes nothing), then written by `packages.put`, whose window runs no Python
+ * (shared-packages.ts). An entry that clashes with what is installed (a part of its path is a file there, or it names a
+ * directory there) refuses the wheel before anything is written. A write that fails partway for any other reason leaves
+ * part of the wheel, marked; the next cell is handed it again and writes it over that part. A compiled library is
+ * loaded when it is first imported, not here.
  * @param wheels the run's installs, in the order they were installed
- * @returns null when every one is in place, else which one failed and why
+ * @returns null when every one is in place, else which one failed and why, and whether it clashes with a package
+ *  already installed in this run (then the next cell fails the same way)
  */
-async function installWheels(wheels: WheelBytes[]): Promise<string | null> {
+async function installWheels(wheels: WheelBytes[]): Promise<{ text: string; clash: boolean } | null> {
     if (!wheels.some((w) => !installedWheels.has(w.sha256))) return null;
-    const py = await getPyodide();
+    await getPyodide();   // booted, so `packages` is set
     for (const w of wheels) {
         if (installedWheels.has(w.sha256)) continue;
-        try { py.unpackArchive(new Uint8Array(w.bytes), "wheel", { extractDir: sitePackages }); }
-        catch (e) { return shownText(`${w.filename} could not be unpacked (${String((e as Error)?.message ?? e).trim().split("\n").pop()})`).text; }
+        const unpacked = await unpackWheel(new Uint8Array(w.bytes));
+        if (!unpacked.ok) return { text: shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text, clash: false };
+        try { packages!.put(unpacked.files); }
+        catch (e) { return { text: `${cutText(shownText(w.filename).text)}: ${String((e as Error)?.message ?? e)}`, clash: (e as { clash?: unknown })?.clash === true }; }
         installedWheels.add(w.sha256);
     }
     return null;
@@ -664,7 +676,7 @@ function onMessage(e: MessageEvent): void {
     runChain = runChain
         .then(() => { runningId = msg.id; return installWheels(wheels); })
         .then((failed) => failed !== null
-            ? { ok: false, stdout: "", error: `Not run: a package this run installed could not be put in place: ${failed}. Nothing of the cell ran; the next cell tries again.`, installFailed: true } as RunResult
+            ? { ok: false, stdout: "", error: `Not run: a package this run installed could not be put in place: ${failed.text}. Nothing of the cell ran; ${failed.clash ? "this wheel clashes with a package already installed in this run, so trying again fails the same way" : "the next cell tries again"}.`, installFailed: true } as RunResult
             : run(msg.code, msg.image ?? null, msg.hardened !== false, onStdout, msg.persist === true, onStarted, msg.wire === true, msg.run ?? null, msg.id, msg.inside === true, Array.isArray(msg.libraries) ? msg.libraries : [], msg.bridges === true))
         .then(
             (result: RunResult) => {

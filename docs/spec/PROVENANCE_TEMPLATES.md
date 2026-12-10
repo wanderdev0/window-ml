@@ -1,6 +1,10 @@
 # Spec: provenance templates, views the model compiles and the data fills
 
-**Status: proposed, 2026-12-02, nothing built, no owner yet.** From Shane's idea of 2026-12-02. The design positions
+**Status: slice 1 in progress (the `templates` lane, 2026-12-05): its PR 1 built the grammar and level 1 in
+`src/view/`, and its PR 2 level 2, the reference render and the worker's side of compiling, none of which anything a
+run can reach calls yet ([Slice 1's level 1, as built](#slice-1s-level-1-as-built); [level 2, as
+built](#slice-1s-level-2-and-the-worker-entry-as-built)).
+Proposed 2026-12-02.** From Shane's idea of 2026-12-02. The design positions
 are the coordinator's, discussed with Shane; the decisions below are Shane's. Every claim about the existing code was
 read on main at the time of writing; where it was not, the text says "not checked". Names (`compile_view`, `@view:`,
 the component names) are placeholders until slice 1 is built.
@@ -321,7 +325,7 @@ with its row in the proof-obligation table and its adversarial rows.
 
 | # | Node kind | Constraint | Produces |
 | --- | --- | --- | --- |
-| 1 | `ArrowFunctionExpression`, the root only | one parameter, an `ObjectPattern` with the one shorthand property `data`; no type annotation; the body is a JSX node | structure |
+| 1 | `ArrowFunctionExpression`, the root only | one parameter, an `ObjectPattern` with the one shorthand property `data` and no default on it or on the pattern (`({ data } = x)`, `({ data }: P = x)`, `({ data = x })` are refused as `parameter`: a default runs wherever `data` is missing, and nothing checks it); a parameter or return type of kind 13's form is erased; the body is a JSX node | structure |
 | 2 | `JSXElement` | the name is a `JSXIdentifier` in the vocabulary, a component or an admitted HTML element (no `JSXMemberExpression`, no `JSXNamespacedName`); its children fit that element | the element |
 | 3 | `JSXFragment` | its children fit where the fragment stands | structure |
 | 4 | `JSXText` | after JSX's whitespace and entity rules | LITERAL |
@@ -329,9 +333,27 @@ with its row in the proof-obligation table and its adversarial rows.
 | 6 | `JSXAttribute` with a `JSXExpressionContainer` | `href` on `Link` or `a`, `src` on `Image` or `img`, holding kind 10; or `key` on any element, holding kind 10 or the index parameter | VERBATIM (rules 3, 4); nothing for `key` |
 | 7 | `JSXExpressionContainer` holding `JSXEmptyExpression` | a JSX comment | nothing |
 | 8 | `JSXExpressionContainer` holding kind 10 | a child of a text-bearing component | VERBATIM (rules 1, 2), or ABSENT |
-| 9 | `JSXExpressionContainer` holding a `CallExpression` | the callee is kind 10 followed by `.map`; one argument, an `ArrowFunctionExpression` of one or two `Identifier` parameters whose body is one JSX element | iteration |
+| 9 | `JSXExpressionContainer` holding a `CallExpression` | the callee is kind 10 with no optional link anywhere in it, followed by a plain `.map` (`data.items?.map(...)`, `data?.items.map(...)` and `data.items.map?.(...)` are refused: under TSX each draws nothing when a key is missing); one argument, an `ArrowFunctionExpression` of one or two `Identifier` parameters (types of kind 13's form erased) whose body is one JSX element | iteration |
 | 10 | A member chain | an `Identifier` that is `data` or an in-scope `.map` parameter, then any number of `MemberExpression`s: non-computed with an identifier, or computed with a non-negative integer or string `Literal`; any of them optional (inside a `ChainExpression`) | a path |
-| 11 | A `ParenthesizedExpression` | around kind 1's body, kind 9's body, or kind 10 | structure |
+| 11 | A `ParenthesizedExpression` | anywhere around or inside kinds 1, 8, 9, 10 and 12: erased (`(data).name`, `(data.items).map(...)` and `{(data.name)}` check exactly as `data.name`, `data.items.map(...)` and `{data.name}`); it never admits what it holds (`{(data.x + 1)}` is refused as arithmetic); parentheses that close an optional link with more links after them (`(data?.a).b`, `(data?.a)!.b`) are refused: it is the one place parentheses change the value, since they end the optional chain and TSX throws where `a` is missing | structure, erased |
+| 12 | `JSXExpressionContainer` holding a string `Literal` | a child of a text-bearing component; single or double quoted, its escapes decoded | LITERAL, the same node as JSX text |
+| 13 | `TSAsExpression`, `TSSatisfiesExpression`, `TSNonNullExpression`, a parameter's or the arrow's type annotation | around or inside kinds 8 to 12, on a `.map` callee (`data.items.map!(...)`), and on kind 1's and kind 9's parameters and return: erased. A `!` does not end an optional chain (`data?.a!.b` is `data?.a.b`, as `tsc` emits it; the conformance test asserts the emit). The type is a closed form: a keyword (`any`, `unknown`, `string`, `number`, `boolean`, `null`, `undefined`), a name or dotted name with generic arguments of the same form (a keyword takes neither: `string<number>` and `any.x` are refused), an object type of `name: type` and `name?: type` pairs, a union of these, each member held to the same form, any of them followed by `[]` (`src/view/view-type.ts`). Every other type is refused, naming its form: `typeof`, `keyof`, an import type, a template literal type, a conditional type, a function type, an indexed access, a literal type (`true` and `false` included), `never`, `void`, `symbol` and `bigint` (`non-json`: no JSON value has the type), `this` (it names a class instance), and `as const`, which TypeScript allows only on a literal | structure, erased |
+
+Kind 12 is the coordinator's ruling of 2026-12-05, surfaced to Shane: `{" "}` is what a formatter writes for every
+space across a line break, and refusing it costs a retry on a template that is otherwise right; it means exactly what
+JSX text means, so it draws nothing a template could not already draw. The bound is strict, and each neighbour is a
+refusal row (`tests/view-refusals.test.mjs`, "ruling A's bound"): a template literal, even one with no substitution,
+a concatenation, a conditional expression holding a string, a string in braces in `href` or `src`, and a string in
+braces outside a text-bearing component stay refused with their existing reasons. Parentheses around it are erased
+(kind 11), so `{("x")}` is the same LITERAL.
+
+Kinds 11 and 13 are Shane's decision, 2026-12-07, overruling the coordinator's ruling of that day that refused
+parentheses inside a chain: a model writes TSX from a prior of TypeScript React code, so it writes parentheses, type
+annotations, `as` and `!` without meaning anything by them, and refusing syntax that changes no drawn value costs a
+retry for nothing. Erased syntax changes no drawn value: `data.x!.y` is required where `data.x.y` is, and a required
+chain that is missing is a compile error, as it throws under TSX. From slice 1's PR 2 the check will record each erased
+form by key beside the refusal keys, and the bench will count them, so a form models misuse can be refused again
+with evidence; at PR 1 nothing records an erased form.
 
 The parser never compiles or evaluates a string. The text is tokenised and parsed to a syntax tree, and the tree is
 walked against this list: the read-only dialect's rule, and its habit of a parser that is itself the whitelist and
@@ -360,12 +382,14 @@ construct, the error says so in a few words, and the last column says what it th
 | The clock, randomness | `{new Date().getFullYear()}`, `{Math.random()}` | a view draws the same on every machine and every redraw | refused |
 | Object and array literals, spread | `{...data}`, `{[data.a, data.b]}` | name each value in its own slot | no |
 | Hooks, imports, exports, statements | `useState`, `import ...` | a view is one expression with no state | no |
-| A `function` component, type annotations, `as`, generics | `({ data }: Props) =>` | write `({ data }) => ( ... )` | no |
+| Type arguments on a call | `data.items.map<Item>(...)`, `f<T>(data.x)` | write the call without `<...>` | no (`generic-call`); the call is then checked as the same call without `<...>`, in the same pass, so a refused method or function is named beside it (`data.x.toFixed<number>(2)`: `generic-call` and `toFixed`) and a `.map` where iteration stands is checked as that iteration. The method name is not read as a data key; the receiver and the arguments are. A `<...>` run is type arguments only when its whole content reads as a list of types (any type form, kind 13's refused ones included: `data.a<() => never>(x)` is a generic call) and `(` follows its `>`, as tsc reads valid type syntax, JSDoc's `T!`, `!T`, `T?` and `?T` included; anything else is two comparisons (`data.a < data.b - 1 > (data.e)`, `data.a < this.x > (data.e)`), refused by their own names. A run that is not valid type syntax is read as written, which can differ from tsc's recovery (`data.a<new X>(data.e)`); both refuse the view, and the advice may name a comparison where tsc would name a call. A parameter's default is skipped, not parsed, so one that is no expression reads as a type where tsc reads comparisons (`data.a < (a = ;) => X > (data.e)`), and the advice names a call |
+| A `function` component, generics, a type outside kind 13's form | `function View({ data })`, `<T,>({ data }) =>`, `data.x as keyof T` | write `({ data }) => ( ... )`; a type names a keyword, a name or an object type | no |
 | `className`, `class`, `style`, `id` | `<Text style={...}>`, `<td class="x">` | a view controls arrangement, not look; the look is the person's stylesheet | no |
 | Event handlers | `onClick` | a view has no behaviour | no |
 | `dangerouslySetInnerHTML` | | a view draws text only | no |
 | HTML elements outside the admitted list | `<script>`, `<svg>`, `<form>`, `<mark>`, `<title>` | names the reason class ([HTML elements](#html-elements)) and, where there is one, the admitted element to use | no |
 | HTML attributes outside an element's list | `<td dir="rtl">`, `<p hidden>`, `<img alt={data.x}>` | names the attribute; a slot stands only where text is drawn | no |
+| A `Link` inside a `Link`; `Text` or another element inside `Text`, `Li` or `Link` | `<Link href={data.u}>See <Link href={data.v}>x</Link></Link>`, `<Text>a <Text>b</Text></Text>` | a link holds text and slots only; put the element beside the text in a `Row` or `Stack` | no (`link-in-link`, `element-in-text`). A `Link` inside `Text` or `Li` is admitted (Shane, 2026-12-08), replacing ruling C's count |
 
 Model-facing error lines are short and unpadded, for example:
 
@@ -374,6 +398,90 @@ L4:43 .toFixed is not in the view language; slots draw the value as stored (slic
 L6:5 <script> is not in the view language; a view runs and loads nothing
 L3:12 a ternary is not in the view language; a view does not branch on data (slice 6 draws it as COMPUTED)
 ```
+
+### Slice 1's level 1, as built
+
+What the level-1 check decides where this spec was silent, each the narrower reading (fail closed), built in slice 1's
+PR 1 and reported to the coordinator. Each has a refusal row in `tests/view-refusals.test.mjs`.
+
+- Slice 1's vocabulary is `Stack`, `Row`, `Text`, `List`, `Li`, `Link` and `Image`. A component of a later slice is
+  refused naming its slice; an HTML element of slice 2a is refused, naming the slice-1 component that draws the same
+  where there is one (`<a>`: write `<Link>`); an element excluded by rows a to d is refused with its row's reason in
+  every slice.
+- `Text` and `Li` hold text, slots and inline `Link`s, mixed, in any position; `Link` holds text and slots only (Shane,
+  2026-12-08, replacing ruling C). An inline link is held to everything a `Link` beside the text is (its `href`, its
+  attributes, its children), and draws the same marks. JSX's whitespace rules apply around it: `at <Link .../> now`
+  keeps both spaces on one line; across lines they are dropped, and `{" "}` writes one.
+  `Stack` and `Row` hold components other than `Li`; `List` holds `Li` only. A `.map` stands only in `Stack` and
+  `List`; in `Row` it comes with slice 3.
+- A method is refused by its own name exactly when the readonly dialect runs it on a JSON value: its lists for a string,
+  a number and an array (`METHODS_BY_KIND` in `src/readonly-exec/policy.ts`), `toString`, and `toSorted`, which [Sort,
+  filter and slice](#sort-filter-and-slice) admits. The refusal asks of the receiver the kind that has the method, or
+  any kind when a string and an array both do (`slice`, `includes`); the error gives the slice-6 reason, except for
+  the in-place methods (`MUTATING_METHODS`) and the ones that depend on the machine's locale. Any other method is
+  `method:<name>`. Slice 6's evaluator is that dialect in a view realm, so the two lists cannot drift apart.
+- A `.map` whose callee has an optional link anywhere (`data.items?.map(...)`, `data?.items.map(...)`,
+  `data.items.map?.(...)`) is refused: under TSX it draws nothing when a key is missing, which is neither ABSENT nor a value. A `.map` body is one element, not a fragment.
+- A bidi control character (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069) in LITERAL text, in a string
+  in braces or in an attribute string is refused, raw or as a character reference: it would reorder the drawn text
+  around it (row d).
+- A named character reference outside the list in `src/view/view-parse.ts` (`VIEW_ENTITIES`) is refused rather than
+  drawn as written, since TSX would decode it; a name is read as TypeScript reads one (`\w+`), and only the list's own
+  keys are names (`&constructor;` is refused like any unknown one). `&#X41;` is refused, since TSX decodes only a
+  lowercase `x`. A numeric reference to a lone surrogate (U+D800 to U+DFFF) or past U+10FFFF is refused: a view
+  draws well-formed text, and `tsc` draws U+FFFD for some of these and leaves others as written. Whatever the check
+  accepts as LITERAL text draws what `tsc`'s emit draws, case by case: every name in the list, numeric references at
+  the edges, the whitespace rule and string escapes (`tests/view-tsx-parity.test.mjs`, which found `&apos;` missing
+  from the list and the past-U+10FFFF divergence).
+  `>` and `}` in JSX text are refused, as TSX refuses them.
+- Whitespace-only JSX text between blocks draws nothing; a number in braces, an attribute written twice, and an
+  element in braces (`{<Text>a</Text>}`) are refused.
+- Erased syntax (kinds 11 and 13) is erased wherever a chain stands: a slot, `href`, `src`, `key`, a `.map`'s callee,
+  a method's receiver, and inside the chain itself; each erased form checks to the same tree, `requires` and `draws`
+  as the bare template (a row each). What it wraps is checked as written, so `{(data.x).toFixed(2)}` is refused as
+  `.toFixed`. A refused construct always reports an error, and a template with no errors draws every braces container
+  and every `href` and `src` it has (an enumerated test over the accepted fixtures and the erasure rows): a slot that
+  compiled with no error and drew nothing would be the worst outcome the grammar can have.
+- A path the template reads two incompatible ways (`{data.a}` and `{data.a.b}`) is a level-1 error, so the `requires`
+  line never states a shape no value has.
+- The outline's form: `Name[...]` for an element, children joined by `; ` in a block and by `, ` in a text-bearing
+  component, `lit` for LITERAL text, `Link(<href>)` and `Image(<src>)` with the chain or `lit`, and `<El> per <chain>:
+  ...` for an iteration, with the item count after the chain once level 2 knows it.
+
+### Slice 1's level 2 and the worker entry, as built
+
+Built in slice 1's PR 2, each with rows in `tests/view-value.test.mjs`, `tests/view-render.test.mjs`,
+`tests/view-refusals.test.mjs` or `tests/view-compile-worker.test.mjs`. Nothing a run can reach calls any of it yet.
+
+- Every error spans the node it names: `line`, `col`, `endLine` and `endCol`, 1-based, the end just past the node's
+  last character. A column counts UTF-16 code units, a tab as one; lines end at LF, CRLF, a lone CR, U+2028 and
+  U+2029. A `syntax` error is the one that may name a point rather than a span. An absent type (`data.a as }`) is a
+  `syntax` error, as `tsc` reads it, so every other refusal quotes text of the template.
+- One compile reports every error in one pass, in position order: a refused construct's insides are still checked
+  (the receiver, the arguments and a `.map` body), and the chains in it are still collected for level 2. A call with
+  type arguments is checked as the same call without them, so `data.x.toFixed<number>(2)` names `generic-call` and
+  `toFixed`. Ten errors are listed and the rest counted (`+N more`).
+- Each erased form (kinds 11 and 13) is recorded by key in position order, `erased:paren`, `erased:as`,
+  `erased:satisfies`, `erased:non-null`, `erased:param-type` and `erased:return-type`, for the bench to count beside
+  the refusal keys; parentheses around JSX are not recorded.
+- Level 2 (`src/view/view-value.ts`) resolves each chain over the value's own keys only, so `__proto__` or
+  `constructor` is a key only where the JSON wrote it. A missing or null link before `?.` is ABSENT; one elsewhere is
+  an error naming the keys at that level, or the kind and the item count, never a value. `.length` is refused (slice
+  6 draws it as COMPUTED). An `src` takes an http(s) URL or a `data:image/` URL; an `href` an http(s) URL. An
+  iteration's count in `draws` is the total of its items over every place it iterates, so a nested `.map` counts its
+  items in all its parents. `requires` gives the value's own kind at each leaf.
+- The worker's side (`src/sw/sw-view-compile.ts`) takes one `@tool:<id>` string as the handle and reads it only
+  through the run's own pointers and the stored values the run holds. A handle the run does not hold, another run's,
+  a forged one, or a stored value the claim refuses or that is gone, answers the one text `unknown handle <h>`, so the
+  answer is no oracle for what exists. A handle that is not JSON names its kind; JSON that does not parse says so
+  without the parser's message, which would quote the value. Level 1's errors come back beside an error about the
+  handle; level 2 runs only on a value the run holds. The stored whole is read before the fuller capture, and that
+  before what the model saw.
+- The view id is `@view:` and `toolToken("<run hash>:view:<seq>", n)`, with `n` the call's index within its cell:
+  deterministic, so a replay mints it again, and never a pointer's id. The module keeps no state: the compiled tree
+  and shape are recomputed from the source, and the id is derived.
+- The answer's types are `ViewCompiled` and `ViewNotCompiled` in `src/contract/contract-view.ts`; neither carries a
+  byte of the bound value.
 
 ### What the prior costs
 
@@ -711,7 +819,11 @@ draws Stack[Text[lit, data.region]; Table[Th 3; Tr per data.items (50): item.sku
 
 - The view id, minted by the worker.
 - The SHAPE the template requires, in the `schema` stage's notation: the paths and kinds it reads, derived from the
-  template, not from the value.
+  template, not from the value. From the template alone a leaf is `scalar` where a slot draws text and `url` at an
+  `href` or `src`; the compile answer, which has checked the value, prints the value's own kind at each required leaf
+  (`string`, `number`), as the example above does (the coordinator's ruling B, 2026-12-05). The template-only form of
+  the example's line is `requires { region: scalar, updated: scalar, items: { sku: scalar, units: scalar, price:
+  scalar }[] }`.
 - An outline of what will be drawn: the components, JSX text abbreviated to `lit`, each slot as its chain, and a
   count for each iteration.
 
@@ -719,9 +831,22 @@ No error and no outline carries a value from the output. What they do carry abou
 shape: kinds, key names, and array lengths. See the oracle row in the [red-team set](#red-team-set).
 
 The bound that keeps the answer small: the outline is a function of the template's syntax tree plus one kind or count
-per slot and iteration, so its size grows with the template and not with the data. Two caps hold it (figures open,
-decided under [`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)): errors past the first ten are counted, not listed, and a key
-list in an error names at most twenty keys and says how many more there are.
+per slot and iteration, so its size grows with the template and not with the data. Two caps hold it: errors past the
+first ten are counted, not listed, and a key list in an error names at most twenty keys and says how many more there
+are.
+
+### Caps (PROVISIONAL)
+
+The figures are the building lane's, accepted by the coordinator on 2026-12-05 as PROVISIONAL: no measurement chose
+them, and the bench may move them under [`PROMPT_BUDGET.md`](PROMPT_BUDGET.md). Each is a named constant in
+`src/view/view-node.ts`, with a test at the bound and one past it (`tests/view-grammar.test.mjs`, "the caps").
+
+| Cap | Figure | Past it |
+| --- | --- | --- |
+| `VIEW_MAX_CHARS`, the template's length | 8,000 characters | one error naming the cap; nothing is parsed |
+| `VIEW_MAX_DEPTH`, nesting of elements, fragments and `.map` bodies | 24 levels | one error naming the cap |
+| `VIEW_MAX_ERRORS`, errors listed in one answer | 10 | the rest counted, `+N more` |
+| `VIEW_MAX_KEYS`, key names in one error's key list | 20 | the rest counted, `+N more` |
 
 ### Applying a compiled view
 
@@ -1704,7 +1829,7 @@ not automated.
 
 Decided by Shane, 2026-12-03. A hotel's photo is a remote URL in the data. Scope: a remote photo in a view whose `src` is one VERBATIM string. The frame never loads it. The worker fetches it through the existing image path, `FETCH_IMAGE_B64` (`src/sw/sw-image-fetch.ts`: `credentials: "omit"`, a public host's raster image only; the security invariants in AGENTS.md and `docs/dev/site-access.md`), and the view draws the bytes as a `data:` image. A photo on the same host as the call the handle came from is covered by what allowed that call. A photo on another host draws a placeholder naming the host, loaded on the person's click. No CSP change, and nothing else about fetch behaviour changes. A LITERAL or COMPUTED `src` stays as it was.
 
-A `src` that is one VERBATIM string is a URL the DATA chose, never one the model built (no function builds a URL), so loading it cannot carry conversation data out by the model's hand. What loading it does reveal is that this person viewed it, to a host the data source chose, which may differ from the API's host.
+A `src` that is one VERBATIM string is a URL the DATA chose, never one the model built (no function builds a URL), so loading it cannot carry conversation data out by the model's hand. A LITERAL `src` is therefore refused at level 1 in slice 1 (`src="https://..."`, and `src={"..."}`): it is a URL the model wrote, so fetching it would let a template send a request the data did not name (the coordinator's ruling, 2026-12-05). What loading it does reveal is that this person viewed it, to a host the data source chose, which may differ from the API's host.
 
 Requirement on whoever builds it: it is not checked whether today's fetch gate already decides both cases. The building lane checks first and brings any new rule to the coordinator before building.
 
@@ -1715,7 +1840,10 @@ Requirement on whoever builds it: it is not checked whether today's fetch gate a
   set below lands as tests that fail first (`tests/redteam.test.js`, `tests/e2e/site-access.spec.mjs`), per
   `site-access.md`, "Adding a tool, a member or a message".
 - The template grammar is a dialect: its adversarial rows land with it.
-- The conformance test (accepted fixtures type-check and render the same as TSX) lands with the parser.
+- The conformance test (accepted fixtures type-check and render the same as TSX) lands in two parts: the type-check
+  half with the parser (`tests/view-conformance.test.mjs`, slice 1's PR 1: `tsc` 7 has no JS API, so the fixtures and
+  the declaration file are written out and the `tsc` binary checks them), and the reference-render half with the
+  level-2 instantiation (PR 2) (the coordinator's ruling D, 2026-12-05).
 - State goes through the state registry, as in [State](#state). The pin's store is declared with `defineState` and
   classified in the backup inventory (`src/backup/backup-inventory.ts`) in the commit that adds it. A saved template
   is a file and adds no state.

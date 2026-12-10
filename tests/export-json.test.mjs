@@ -499,3 +499,217 @@ test("resumeResult and neverStarted reach the JSON export; absent, they are not 
     assert.equal("tool" in steps[2], false);
     assert.doesNotMatch(JSON.stringify(sessionToJson(agentSession())), /resumeResult|neverStarted/);
 });
+
+// --- totals.byModel names the model each delegated sub-call went to ---
+
+/** Σ byModel equals the run's own tokens plus its sub-calls' (export-schema.ts `ExportTotals.byModel`). */
+const sumHolds = (t) => {
+    const inOut = t.byModel.reduce((n, m) => n + m.tokensIn + m.tokensOut, 0);
+    assert.equal(inOut, t.tokensIn + t.tokensOut + t.subcallTokens, "Σ byModel = tokensIn + tokensOut + subcallTokens");
+};
+
+test("a sub-call's model gets its own byModel row; tokensIn and tokensOut stay the run's own calls", () => {
+    const s = agentSession();
+    s.steps[1].subUsage = { prompt: 1000, completion: 200, calls: 1, byModel: [{ model: "qwen3-vl:30b", prompt: 1000, completion: 200, calls: 1 }] };
+    const t = sessionToJson(s).session.totals;
+    assert.deepEqual(t.byModel, [
+        { model: "gemma4:31b", calls: 2, tokensIn: 110, tokensOut: 25 },
+        { model: "qwen3-vl:30b", calls: 1, tokensIn: 1000, tokensOut: 200 },
+    ]);
+    assert.equal(t.tokensIn, 110);
+    assert.equal(t.tokensOut, 25);
+    assert.equal(t.subcallTokens, 1200);
+    sumHolds(t);
+});
+
+test("a sub-call to the driver's own model merges into its row, and `calls` counts both", () => {
+    const s = agentSession();
+    s.steps[0].subUsage = { prompt: 50, completion: 5, calls: 1, byModel: [{ model: "gemma4:31b", prompt: 50, completion: 5, calls: 1 }] };
+    s.steps[1].subUsage = { prompt: 300, completion: 40, calls: 2, byModel: [{ model: "utility:4b", prompt: 300, completion: 40, calls: 2 }] };
+    const t = sessionToJson(s).session.totals;
+    assert.deepEqual(t.byModel, [
+        { model: "gemma4:31b", calls: 3, tokensIn: 160, tokensOut: 30 },
+        { model: "utility:4b", calls: 2, tokensIn: 300, tokensOut: 40 },
+    ]);
+    assert.equal(t.tokensIn, 110, "the split stays in tokensIn");
+    sumHolds(t);
+});
+
+test("a sub-call recorded with no byModel goes to \"(unknown)\", so the sum still holds", () => {
+    const s = agentSession();
+    s.steps[1].subUsage = { prompt: 700, completion: 30, calls: 1 };
+    const t = sessionToJson(s).session.totals;
+    assert.deepEqual(t.byModel, [
+        { model: "(unknown)", calls: 1, tokensIn: 700, tokensOut: 30 },
+        { model: "gemma4:31b", calls: 2, tokensIn: 110, tokensOut: 25 },
+    ]);
+    sumHolds(t);
+});
+
+test("UPGRADE: a session stored before the export read sub-calls exports every model it paid for", () => {
+    // FIXTURE: two steps as the old code stored them. The first step's look went to the vision model and recorded it
+    // (SubcallUsage.byModel); the second step's sub-call predates byModel, so it carries only the aggregate.
+    const stored = agentSession({
+        model: "qwen3:32b",
+        steps: [
+            { step: 1, seq: 1, ts: 1_700_000_001_000, tool: "look", arguments: { question: "what is shown" }, result: "a table",
+              usage: usage(400, 40),
+              subUsage: { prompt: 1500, completion: 90, calls: 2, byModel: [{ model: "minicpm-v:8b", prompt: 1500, completion: 90, calls: 2 }],
+                          calls_: [{ model: "minicpm-v:8b", prompt: 800, completion: 50, ts: 1_700_000_001_500 }, { model: "minicpm-v:8b", prompt: 700, completion: 40, ts: 1_700_000_001_800 }] } },
+            { step: 2, seq: 2, ts: 1_700_000_002_000, tool: "fetch_url", arguments: { url: "https://example.com/", ask: "the price" }, result: "12",
+              usage: usage(600, 20), subUsage: { prompt: 900, completion: 15, calls: 1 } },
+        ],
+    });
+    const t = sessionToJson(stored).session.totals;
+    assert.deepEqual(t.byModel, [
+        { model: "(unknown)", calls: 1, tokensIn: 900, tokensOut: 15 },
+        { model: "minicpm-v:8b", calls: 2, tokensIn: 1500, tokensOut: 90 },
+        { model: "qwen3:32b", calls: 2, tokensIn: 1000, tokensOut: 60 },
+    ]);
+    assert.equal(t.tokensIn, 1000);
+    assert.equal(t.subcallTokens, 2505);
+    sumHolds(t);
+});
+
+test("two runs with the same calls in another order and other clocks diff equal on totals: byModel is sorted and not volatile", async () => {
+    const { VOLATILE_FIELDS } = await import("../src/export-schema.ts");
+    assert.ok(!VOLATILE_FIELDS.some((f) => f.startsWith("session.totals.byModel")), "a diff keeps byModel");
+    const a = agentSession();
+    a.steps[0].subUsage = { prompt: 10, completion: 1, calls: 1, byModel: [{ model: "zz-reader", prompt: 10, completion: 1, calls: 1 }] };
+    a.steps[1].subUsage = { prompt: 20, completion: 2, calls: 1, byModel: [{ model: "aa-utility", prompt: 20, completion: 2, calls: 1 }] };
+    const b = agentSession({ createdTs: 1_800_000_000_000, lastTs: 1_800_000_050_000 });
+    b.steps[0].subUsage = { prompt: 20, completion: 2, calls: 1, byModel: [{ model: "aa-utility", prompt: 20, completion: 2, calls: 1 }] };
+    b.steps[1].subUsage = { prompt: 10, completion: 1, calls: 1, byModel: [{ model: "zz-reader", prompt: 10, completion: 1, calls: 1 }] };
+    const ta = sessionToJson(a).session.totals, tb = sessionToJson(b).session.totals;
+    const { wallMs: _wa, ...ka } = ta, { wallMs: _wb, ...kb } = tb;
+    assert.deepEqual(ka, kb, "after the volatile wallMs, the totals of the two runs are equal");
+    assert.deepEqual(ta.byModel.map((m) => m.model), ["aa-utility", "gemma4:31b", "zz-reader"]);
+});
+
+// --- totals.byModel from a stored sub-call record that is malformed (a restore, the archive): never throws, never invents ---
+
+/** Every number in `totals`, at any depth, is finite and >= 0. */
+const allFiniteNonNeg = (t) => {
+    const walk = (v, at) => {
+        if (typeof v === "number") assert.ok(Number.isFinite(v) && v >= 0, `${at} = ${v}`);
+        else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+    };
+    walk(t, "totals");
+};
+
+/** A one-step run on model `m` (own usage 10/1) whose step carries `sub` as its stored subUsage. */
+const oddRun = (model, sub) => agentSession({
+    model,
+    steps: [{ step: 1, seq: 1, ts: 1_700_000_001_000, tool: "look", arguments: {}, result: "r", usage: usage(10, 1), ...(sub ? { subUsage: sub } : {}) }],
+});
+const M = { model: "m", calls: 1, tokensIn: 10, tokensOut: 1 };
+const UNKNOWN_WHOLE = { model: "(unknown)", calls: 1, tokensIn: 5, tokensOut: 1 };
+const agg = (byModel) => ({ prompt: 5, completion: 1, calls: 1, byModel });
+
+for (const [name, model, sub, want] of [
+    ["a driver model named __proto__ is an ordinary row", "__proto__", undefined, [{ model: "__proto__", calls: 1, tokensIn: 10, tokensOut: 1 }]],
+    ["a sub-call model named __proto__ is an ordinary row", "m", agg([{ model: "__proto__", prompt: 5, completion: 1, calls: 1 }]), [{ model: "__proto__", calls: 1, tokensIn: 5, tokensOut: 1 }, M]],
+    ["a sub-call model \"\" is \"(unknown)\"", "m", agg([{ model: "", prompt: 5, completion: 1, calls: 1 }]), [UNKNOWN_WHOLE, M]],
+    ["NaN counts in an entry are 0, the rest of the aggregate under \"(unknown)\"", "m", agg([{ model: "v", prompt: NaN, completion: 1, calls: NaN }]), [{ model: "(unknown)", calls: 1, tokensIn: 5, tokensOut: 0 }, M, { model: "v", calls: 0, tokensIn: 0, tokensOut: 1 }]],
+    ["negative counts in an entry are 0: no negative figure is exported", "m", agg([{ model: "v", prompt: -3, completion: 1, calls: -1 }]), [{ model: "(unknown)", calls: 1, tokensIn: 5, tokensOut: 0 }, M, { model: "v", calls: 0, tokensIn: 0, tokensOut: 1 }]],
+    ["entries naming more than the aggregate: the whole sub-call is \"(unknown)\"", "m", agg([{ model: "v", prompt: 9, completion: 1, calls: 1 }]), [UNKNOWN_WHOLE, M]],
+    ["entries naming more COMPLETION than the aggregate: the whole sub-call is \"(unknown)\"", "m", agg([{ model: "v", prompt: 5, completion: 3, calls: 1 }]), [UNKNOWN_WHOLE, M]],
+    ["a byModel that is a plain object is absent", "m", agg({ model: "v", prompt: 5, completion: 1, calls: 1 }), [UNKNOWN_WHOLE, M]],
+    ["a byModel that is a string is absent, not read by character", "m", agg("v"), [UNKNOWN_WHOLE, M]],
+    ["a null entry is skipped", "m", agg([null]), [UNKNOWN_WHOLE, M]],
+    ["an entry whose model is not a string is skipped", "m", agg([{ model: 7, prompt: 5, completion: 1, calls: 1 }]), [UNKNOWN_WHOLE, M]],
+    ["a NaN aggregate prompt is 0", "m", { prompt: NaN, completion: 1, calls: 1 }, [{ model: "(unknown)", calls: 1, tokensIn: 0, tokensOut: 1 }, M]],
+    ["a negative aggregate is 0, and entries it contradicts are \"(unknown)\"", "m", { prompt: -4, completion: 1, calls: 1, byModel: [{ model: "v", prompt: 2, completion: 1, calls: 1 }] }, [{ model: "(unknown)", calls: 1, tokensIn: 0, tokensOut: 1 }, M]],
+]) {
+    test(`odd stored sub-call: ${name}`, () => {
+        let t;
+        assert.doesNotThrow(() => { t = sessionToJson(oddRun(model, sub)).session.totals; });
+        assert.deepEqual(t.byModel, want);
+        sumHolds(t);
+        allFiniteNonNeg(t);
+        for (const r of t.byModel) assert.equal(Object.getPrototypeOf(r), Object.prototype, "a row is a plain object");
+    });
+}
+
+// --- totals.byModel: remainders, string counts, a non-string driver model, Infinity (review of #2345) ---
+
+for (const [name, model, sub, want] of [
+    ["a remainder in prompt only goes to \"(unknown)\"", "m", agg([{ model: "v", prompt: 3, completion: 1, calls: 1 }]), [{ model: "(unknown)", calls: 0, tokensIn: 2, tokensOut: 0 }, M, { model: "v", calls: 1, tokensIn: 3, tokensOut: 1 }]],
+    ["a remainder in completion only goes to \"(unknown)\"", "m", { prompt: 5, completion: 4, calls: 1, byModel: [{ model: "v", prompt: 5, completion: 1, calls: 1 }] }, [{ model: "(unknown)", calls: 0, tokensIn: 0, tokensOut: 3 }, M, { model: "v", calls: 1, tokensIn: 5, tokensOut: 1 }]],
+    ["a partial byModel: the unnamed sub-calls' count is the \"(unknown)\" row's calls", "m", { prompt: 30, completion: 6, calls: 3, byModel: [{ model: "v", prompt: 10, completion: 2, calls: 1 }] }, [{ model: "(unknown)", calls: 2, tokensIn: 20, tokensOut: 4 }, M, { model: "v", calls: 1, tokensIn: 10, tokensOut: 2 }]],
+    ["STRING counts in the aggregate and its entries are 0, never concatenated", "m", { prompt: "10", completion: 1, calls: "1", byModel: [{ model: "v", prompt: "5", completion: 1, calls: 1 }] }, [{ model: "(unknown)", calls: 0, tokensIn: 0, tokensOut: 1 }, M]],
+    ["Infinity in the aggregate or an entry is 0", "m", { prompt: Infinity, completion: 1, calls: 1, byModel: [{ model: "v", prompt: 0, completion: Infinity, calls: 1 }] }, [{ model: "(unknown)", calls: 0, tokensIn: 0, tokensOut: 1 }, M, { model: "v", calls: 1, tokensIn: 0, tokensOut: 0 }]],
+]) {
+    test(`odd stored sub-call: ${name}`, () => {
+        let t;
+        assert.doesNotThrow(() => { t = sessionToJson(oddRun(model, sub)).session.totals; });
+        assert.deepEqual(t.byModel, want);
+        sumHolds(t);
+        allFiniteNonNeg(t);
+    });
+}
+
+test("a driver model that is not a string is \"(unknown)\", and the sort does not throw", () => {
+    for (const model of [7, { name: "m" }, null]) {
+        let t;
+        assert.doesNotThrow(() => { t = sessionToJson(oddRun(model, agg([{ model: "v", prompt: 5, completion: 1, calls: 1 }]))).session.totals; }, String(model));
+        assert.deepEqual(t.byModel, [{ model: "(unknown)", calls: 1, tokensIn: 10, tokensOut: 1 }, { model: "v", calls: 1, tokensIn: 5, tokensOut: 1 }]);
+        sumHolds(t);
+    }
+});
+
+test("the run's OWN usage with a string, negative, NaN or Infinity count is 0, never concatenated", () => {
+    const s = oddRun("m");
+    s.steps[0].usage = { promptTokens: "10", completionTokens: -2, totalTokens: Infinity };
+    s.steps.push({ step: 2, seq: 2, ts: 1_700_000_002_000, tool: "answer", arguments: {}, result: "ok", usage: { promptTokens: Infinity, completionTokens: NaN } });
+    const t = sessionToJson(s).session.totals;
+    assert.equal(t.tokensIn, 0);
+    assert.equal(t.tokensOut, 0);
+    assert.deepEqual(t.byModel, [{ model: "m", calls: 2, tokensIn: 0, tokensOut: 0 }]);
+    sumHolds(t);
+    allFiniteNonNeg(t);
+});
+
+test("Infinity never reaches the JSON: no totals figure serialises as null", () => {
+    const s = oddRun("m", { prompt: Infinity, completion: Infinity, calls: Infinity, byModel: [{ model: "v", prompt: Infinity, completion: 1, calls: Infinity }] });
+    s.steps[0].usage = { promptTokens: Infinity, completionTokens: 1 };
+    const totals = JSON.parse(serializeSessionJson(s)).session.totals;
+    assert.doesNotMatch(JSON.stringify(totals), /null/);
+    allFiniteNonNeg(totals);
+});
+
+// --- totals.byModel: counts and sums stay safe integers; no empty row (second review of #2345) ---
+
+test("counts at Number.MAX_VALUE are capped, and no sum passes MAX_SAFE_INTEGER, so nothing serialises as null", () => {
+    const BIG = Number.MAX_VALUE;
+    const s = oddRun("m", { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: BIG }] });
+    s.steps[0].usage = { promptTokens: BIG, completionTokens: BIG };
+    s.steps.push({ step: 2, seq: 2, ts: 1_700_000_002_000, tool: "look", arguments: {}, result: "r", usage: { promptTokens: BIG, completionTokens: BIG },
+        subUsage: { prompt: BIG, completion: BIG, calls: BIG, byModel: [{ model: "v", prompt: BIG, completion: BIG, calls: BIG }] } });
+    const totals = JSON.parse(serializeSessionJson(s)).session.totals;
+    assert.doesNotMatch(JSON.stringify(totals), /null/);
+    allFiniteNonNeg(totals);
+    const walk = (v, at) => {
+        if (typeof v === "number") assert.ok(v <= Number.MAX_SAFE_INTEGER, `${at} = ${v}`);
+        else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+    };
+    walk(totals, "totals");
+    assert.equal(totals.tokensIn, Number.MAX_SAFE_INTEGER, "a total past the cap is clamped to it");
+    assert.equal(totals.byModel.find((r) => r.model === "v")?.calls, Number.MAX_SAFE_INTEGER, "a row's calls past the cap is clamped to it");
+});
+
+test("a byModel with no aggregate fields leaves no all-zero \"(unknown)\" row", () => {
+    const t = sessionToJson(oddRun("m", { byModel: [{ model: "v", prompt: 5, completion: 1, calls: 1 }] })).session.totals;
+    assert.deepEqual(t.byModel, [M]);
+    assert.equal(t.subcallTokens, 0);
+    sumHolds(t);
+    assert.ok(t.byModel.every((r) => r.calls || r.tokensIn || r.tokensOut), "no row whose calls and tokens are all zero");
+});
+
+test("entries that together pass an aggregate already at the cap are not believed: the whole sub-call is \"(unknown)\"", () => {
+    const CAP = Number.MAX_SAFE_INTEGER;
+    const t = sessionToJson(oddRun("m", { prompt: CAP, completion: 1, calls: 2, byModel: [
+        { model: "v", prompt: CAP, completion: 0, calls: 1 }, { model: "w", prompt: CAP, completion: 0, calls: 1 }] })).session.totals;
+    assert.deepEqual(t.byModel, [{ model: "(unknown)", calls: 2, tokensIn: CAP, tokensOut: 1 }, M]);
+    allFiniteNonNeg(t);
+});

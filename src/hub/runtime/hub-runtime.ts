@@ -13,7 +13,7 @@
 import { COMMAND_SCOPE, type Command, type CommandFrom, type CommandResult, type CommandType, type Scope, type SessionIndexUpdate, type SessionStreamMessage, type SessionSummary } from "../../session/session-host";
 import { SessionPublisher, hubPublish } from "./session-publisher";
 import { IndexPublisher, LivePreview } from "./session-relay";
-import type { HubClient, HubEvent } from "../client";
+import { ResultTooLarge, type HubClient, type HubEvent } from "../client";
 import { bytes, type Bytes } from "../hpke";
 import { encodeChain, issueCertificate, renewalPredecessor, verifyChain, MAX_CERTIFICATE_MS, RENEW_WITHIN_MS } from "../keys";
 import type { Membership } from "../keyring";
@@ -57,7 +57,38 @@ export type HubRuntimeStatus =
     | { state: "offline"; reason: string; retryInMs: number }
     | { state: "stopped" };
 
+/** What a remote device is told when the answer to its command would not fit through the hub. Fixed: nothing of the
+ *  answer, its size or its command is in it. */
+export const RESULT_TOO_LARGE = "The answer was too large to send through the hub, so it was not sent.";
+/** Room left in a result for everything around a screenshot's base64: the JSON keys, width, height and timestamp, and the
+ *  few bytes a longer length prefix adds when sealed. */
+const SCREENSHOT_JSON_ROOM = 256;
+
+/** The largest screenshot, in image bytes, whose answer still fits in one hub payload once it is base64 in JSON and
+ *  sealed: a remote caller's `maxBytes` is clamped to it, so a capture too big for the hub is re-encoded smaller instead
+ *  of refused. */
+export function hubScreenshotCeiling(limit: number, overhead: number): number {
+    return Math.max(0, Math.floor((limit - overhead - SCREENSHOT_JSON_ROOM) / 4) * 3);
+}
+
 const encoder = new TextEncoder();
+
+/**
+ * Send a command's result back to whoever sent it: every result a runtime answers over the hub goes through here. One
+ * too large for the hub (`ResultTooLarge`, which is thrown before anything is sent) is replaced by `RESULT_TOO_LARGE`,
+ * since the relay would close the connection on the original. Never throws: a closed connection, or a refusal that
+ * itself cannot be sent, ends with nothing sent, and the refusal is tried once, never in a loop.
+ */
+export async function answerCommand(client: Pick<HubClient, "result">, to: Parameters<HubClient["result"]>[0], nonce: Bytes, result: CommandResult<any>): Promise<void> {
+    try {
+        await client.result(to, nonce, encoder.encode(JSON.stringify(result)) as Bytes);
+        return;
+    } catch (e) {
+        if (!(e instanceof ResultTooLarge)) return;   // closed
+    }
+    const refused: CommandResult<any> = { ok: false, error: { code: "failed", message: RESULT_TOO_LARGE } };
+    try { await client.result(to, nonce, encoder.encode(JSON.stringify(refused)) as Bytes); } catch { /* closed, or a hub whose limit not even this fits */ }
+}
 const decoder = new TextDecoder();
 const hex = (b: Uint8Array): string => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -107,6 +138,8 @@ export class HubRuntime {
             resignCheckMs?: number;
             /** the files being sent in `file.put` chunks. Absent: `file.*` is `unsupported`, and a client sends inline */
             files?: FileChunks;
+            /** where a session event that could not be sent is recorded (the execution log, keyed by the session) */
+            runLog?: (run: string, report: { subsystem: string; kind: string; level: "warn"; reason: string }) => void;
         },
     ) {}
 
@@ -166,8 +199,10 @@ export class HubRuntime {
         const out = <T>(v: T): T => rehome(v, local, principal);
 
         const channels = await ChannelKey.fromBytes(bytes(this.opts.membership.channelKey));
-        const publisher = new SessionPublisher(hubPublish(client, Kind.KIND_SESSION_EVENTS), channels, client.principal, now);
-        const index = new IndexPublisher(principal, (batch) => publisher.publishIndex(batch));
+        const publisher = new SessionPublisher(hubPublish(client, Kind.KIND_SESSION_EVENTS), channels, client.principal, now,
+            // Never silent: a remote reader misses this event, so the session's own log says so.
+            (hash, reason) => this.opts.runLog?.(hash, { subsystem: "hub", kind: "frame-dropped", level: "warn", reason }));
+        const index = new IndexPublisher(principal, (batch) => publisher.publishIndex(batch), undefined, client.limits.maxPayloadBytes);
         // What a streamed run costs over a hub, bounded here rather than at the loop that emits it: a reader in this
         // browser pays a function call per preview and a remote one pays a sealed frame, a ring slot and a queue
         // entry on every subscriber (session-relay.ts `LivePreview`).
@@ -289,15 +324,24 @@ export class HubRuntime {
             ({ result, rotate } = await this.device(command, principal, opened.chain, hex(opened.from)));
         } else {
             const [localId] = local;
+            if (command.type === "tab.screenshot" && client.limits.maxPayloadBytes > 0) {
+                const fits = hubScreenshotCeiling(client.limits.maxPayloadBytes, await client.resultOverhead(replyTo(opened)));
+                const asked = (command as { maxBytes?: unknown }).maxBytes;
+                command = { ...command, maxBytes: typeof asked === "number" && Number.isFinite(asked) && asked > 0 ? Math.min(asked, fits) : fits } as Command;
+            }
             try {
-                result = await this.opts.side.command(rehome(command, new Set([principal]), localId), { via: "hub", scopes: granted });
+                result = await this.opts.side.command(rehome(command, new Set([principal]), localId), {
+                    via: "hub", scopes: granted,
+                    resultBytes: Math.max(0, client.limits.maxPayloadBytes - (await client.resultOverhead(replyTo(opened))) - 64),
+                    hubPayloadBytes: client.limits.maxPayloadBytes,
+                });
             } catch (e) {
                 result = { ok: false, error: { code: "failed", message: (e as Error)?.message || String(e) } };
             }
             if (result.ok && command.type === "runtime.info") result = remoteDescription(result, !!reg);
             result = rehome(result, local, principal);
         }
-        try { await client.result(replyTo(opened), opened.nonce, encoder.encode(JSON.stringify(result)) as Bytes); } catch { /* closed */ }
+        await answerCommand(client, replyTo(opened), opened.nonce, result);
         // After the answer, never before it: `device.revoke` returns once the allowlist says so. Then the new list goes
         // out, and the connection is dropped so the next starts every stream under a fresh key, granted only to the
         // devices that remain. That IS the rotation: nothing is re-encrypted, and a revoked device holds only old keys.

@@ -1,0 +1,33 @@
+// contract-view.ts — what compiling a view answers: the compiled record a step carries, or the errors.
+//
+// docs/spec/PROVENANCE_TEMPLATES.md, "The shape of the function" and "What the model gets back". Neither form carries a
+// value of the bound output: the record is ids, the shape the template requires and the outline it draws; an error
+// names a place in the template and a cause. Nothing a run can call returns these yet (slice 1, PR 2).
+
+/** A view that compiled: the record the step that compiled it carries, and what the answer prints. */
+export interface ViewCompiled {
+    /** The view's id, `@view:<id>`, minted by the worker from the run's hash and the step's sequence number. */
+    view: string;
+    /** The handle the view was compiled against, `@tool:<id>`. */
+    handle: string;
+    /** The shape the template reads, with the value's own kind at each leaf: `{ region: string, items: { sku: string }[] }`. */
+    requires: string;
+    /** The outline of what is drawn: components, `lit` for the template's own text, each slot as its chain, a count per iteration. */
+    draws: string;
+}
+
+/** One error of a view that did not compile. `line` and `col` are 1-based in the template; 0 for an error about the handle. */
+export interface ViewCompileError {
+    line: number;
+    col: number;
+    text: string;
+}
+
+/** A view that did not compile: the first errors in position order, and how many more there were. */
+export interface ViewNotCompiled {
+    errors: ViewCompileError[];
+    more: number;
+}
+
+/** What compiling a view answers. */
+export type ViewCompileResult = ViewCompiled | ViewNotCompiled;

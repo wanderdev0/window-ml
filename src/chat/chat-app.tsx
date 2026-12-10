@@ -52,6 +52,7 @@ import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, se
 import { SessionList } from "./session-list";
 import { useNarrow } from "./narrow";
 import { keepsFollow, pinGlide } from "./pin-glide";
+import { SessionWaiting } from "./session-waiting";
 
 /** How long after a gesture a scroll still counts as the reader's own. Covers a phone's momentum coasting. */
 const USER_SCROLL_MS = 1200;
@@ -313,6 +314,8 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
     // used to paint the first events, then the rest in further passes, with the scroll position jumping from the top
     // to the end underneath them.
     const ready = !!s && store.loaded.value.has(sessionKey);
+    // Nothing heard from the runtime yet: the page says so, rather than "Loading…" for as long as it takes.
+    const wait = store.waiting.value.get(sessionKey);
     // Everything mounted in that first paint is history, however recent its stamp says it is (history-paint.ts).
     // Flipped in a LAYOUT effect, not a rAF: the flag has to be false before anything else can mount, or a live
     // step that lands in the same frame as the history draw is read as history and never animates in. The first
@@ -549,9 +552,9 @@ export function SessionPane({ store, sessionKey, narrow, extras, native, onGate 
                     {bare ? <Lede title={title} rt={rt} summary={summary} id={id} store={store} sessionKey={sessionKey} native={native || modelBelow} /> : null}
                     <EarlierEdge store={store} sessionKey={sessionKey} scroller={scroller} rtName={rt?.name} truncated={truncated} />
                     {s && ready ? <HistoryPaint.Provider value={firstPaint}><DetailView hash={sessionKey} /></HistoryPaint.Provider>
-                        : s ? <div class="empty">Loading…</div>
+                        : s ? <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />
                         : !summary && !rt ? <div class="empty">Session not found.</div>
-                            : <div class="empty">Loading…</div>}
+                            : <SessionWaiting wait={wait} name={rt?.name} onRetry={() => store.retry(sessionKey)} />}
                 </div>
             </div>
             {/* A run whose page is gone cannot be sent to, so the composer is replaced by the one thing that WOULD

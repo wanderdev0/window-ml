@@ -5,6 +5,7 @@
 
 import { listAvailableModels } from "./sw-llm";
 import { lastFolderReport } from "./sw-archive";
+import { electricityPriceSet } from "../spend/electricity-price";
 
 /** The codes this runtime reports. OPEN on the wire: a client words an unknown one generally. */
 export type AttentionCode =
@@ -64,7 +65,7 @@ export function recomputeAttention(): void {
     const outdated = !!deps.hostOutdated?.();
     if (deps.hostMissing?.() && !outdated) next.push("host-not-connected");
     if (outdated) next.push("host-outdated");
-    if (cfg && cfg.priceSnapshotUrl.trim() && !(cfg.electricityPerKwh > 0)) next.push("spend-no-electricity-price");
+    if (cfg && cfg.priceSnapshotUrl.trim() && !electricityPriceSet(cfg)) next.push("spend-no-electricity-price");
     if (next.join() === codes.join()) return;
     codes = next;
     deps.onChange();

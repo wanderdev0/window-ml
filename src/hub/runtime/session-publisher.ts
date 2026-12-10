@@ -10,6 +10,8 @@
 import { StreamKey, sealFrame, wrapKey, type ChannelKey, type Recipient, type Sender } from "../seal";
 import type { Bytes } from "../hpke";
 import type { SessionStreamMessage } from "../../session/session-host";
+import { FrameTooLarge } from "../client";
+import { fitEvent, hubEventBudget } from "../../session/fit-event";
 import { encodeStreamFrame, eventsChannel, grantees, indexChannel, indexKeysChannel, keysChannel, type Grantee } from "./session-relay";
 
 /** What the publisher needs from a hub connection: to publish a sealed payload on a channel. */
@@ -18,7 +20,12 @@ export interface HubPublish {
     publish(channel: Bytes, payload: Bytes): void;
     /** who this runtime signs as */
     sender(): Sender;
+    /** the hub's payload limit (`Welcome.limits`), when known: each event is fitted to it before it is sealed */
+    maxPayloadBytes?: number;
 }
+
+/** A session event that did not go out because it could not be made to fit the hub's limit: the stream's id, and why. */
+export type DroppedFrame = (hash: string, reason: "too-large") => void;
 
 /** A device the runtime can hand a key to: who it is, where a grant is sealed to, and what its leaf allows. */
 export interface Device extends Grantee {
@@ -61,6 +68,8 @@ export class SessionPublisher {
         /** this runtime's principal: the subject of its index channel */
         private readonly runtimePrincipal: Bytes,
         private readonly now: () => number = Date.now,
+        /** told once for each event that could not be sent; the stream goes on without it, at the next counter */
+        private readonly dropped?: DroppedFrame,
     ) {}
 
     /**
@@ -83,9 +92,23 @@ export class SessionPublisher {
     publish(hash: string, message: SessionStreamMessage): Promise<void> {
         const id = `s:${hash}`;
         return this.enqueue(id, async () => {
+            const limit = this.hub.maxPayloadBytes ?? 0;
+            let m = message;
+            // Fitted on the WIRE only: the caller's event, and so the store's, is never changed (fit-event.ts).
+            if (limit > 0 && m.type === "event") {
+                const event = fitEvent(m.event, hubEventBudget(limit));
+                if (!event) { this.dropped?.(hash, "too-large"); return; }
+                m = { ...m, event };
+            }
             const s = this.sessions.get(id) ?? (await this.start(id, () => eventsChannel(this.channels, hash), () => keysChannel(this.channels, hash)));
-            const frame = await sealFrame(this.hub.sender(), s.events, s.key, ++s.counter, encodeStreamFrame(message));
-            this.hub.publish(s.events, frame);
+            const frame = await sealFrame(this.hub.sender(), s.events, s.key, s.counter + 1, encodeStreamFrame(m));
+            try { this.hub.publish(s.events, frame); }
+            catch (e) {
+                if (!(e instanceof FrameTooLarge)) throw e;
+                this.dropped?.(hash, "too-large");
+                return;   // the counter is not spent, so a reader sees no hole where nothing was sent
+            }
+            s.counter++;
         });
     }
 
@@ -97,8 +120,14 @@ export class SessionPublisher {
     publishIndex(batch: Bytes): Promise<void> {
         return this.enqueue("index", async () => {
             const s = this.sessions.get("index") ?? (await this.start("index", () => indexChannel(this.channels, this.runtimePrincipal), () => indexKeysChannel(this.channels, this.runtimePrincipal)));
-            const frame = await sealFrame(this.hub.sender(), s.events, s.key, ++s.counter, batch);
-            this.hub.publish(s.events, frame);
+            const frame = await sealFrame(this.hub.sender(), s.events, s.key, s.counter + 1, batch);
+            try { this.hub.publish(s.events, frame); }
+            catch (e) {
+                if (!(e instanceof FrameTooLarge)) throw e;
+                this.dropped?.("index", "too-large");
+                return;
+            }
+            s.counter++;
         });
     }
 
@@ -131,9 +160,10 @@ export class SessionPublisher {
 }
 
 /** A hub connection as `SessionPublisher` uses it: every stream it publishes is `KIND_SESSION_EVENTS`. */
-export function hubPublish(client: { publish(channel: Bytes, kind: number, payload: Bytes): void; sender(): Sender }, sessionEventsKind: number): HubPublish {
+export function hubPublish(client: { publish(channel: Bytes, kind: number, payload: Bytes): void; sender(): Sender; limits?: { maxPayloadBytes: number } }, sessionEventsKind: number): HubPublish {
     return {
         publish: (channel, payload) => client.publish(channel, sessionEventsKind, payload),
         sender: () => client.sender(),
+        maxPayloadBytes: client.limits?.maxPayloadBytes,
     };
 }

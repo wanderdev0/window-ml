@@ -39,9 +39,10 @@ import { createServer } from "node:http";
  *   `tool_calls` line is sent once after the last beat. Without `emit`, 8 fragments (fewer if the JSON is shorter).
  *
  * @typedef {object} StreamBeat
- * @property {"think" | "answer" | "call" | "pause" | "drop" | "error"} kind which channel this beat comes out on; `pause` sends nothing
+ * @property {"think" | "answer" | "call" | "pause" | "drop" | "close" | "error"} kind which channel this beat comes out on; `pause` sends nothing
  *   for `ms`, a server gone quiet mid-turn; `drop` destroys the connection there, a server or network lost MID-STREAM
- *   (no final chunk, no `[DONE]`), and nothing after it is sent; `error` writes the server's own error INTO the stream
+ *   (no final chunk, no `[DONE]`), and nothing after it is sent; `close` ENDS the response there in order (no final
+ *   chunk, no `[DONE]`, no `done: true`), a server or proxy that closed the answer before its end marker; `error` writes the server's own error INTO the stream
  *   (`{"error": {"message": text}}`, OpenAI's shape) and ends it, nothing after it sent
  * @property {string} [text] the text, for `think` / `answer`
  * @property {number} [ms] how long a `pause` holds the stream
@@ -188,6 +189,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
             for (const beat of step.emit) {
                 if (beat.kind === "pause") { await sleep(beat.ms || 0); continue; }
                 if (beat.kind === "drop") { res.socket?.destroy(); return; }
+                if (beat.kind === "close") return res.end();
                 if (beat.kind === "error") { res.write(`data: ${JSON.stringify({ error: { message: beat.text || "scripted error" } })}\n\n`); return res.end(); }
                 if (beat.kind === "think") send({ [reasoningKey]: beat.text || "" });
                 else if (beat.kind === "answer") send({ content: beat.text || "" });
@@ -333,6 +335,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
             for (const b of beats) {
                 if (b.kind === "pause") { await sleep(b.ms || 0); continue; }
                 if (b.kind === "drop") { res.socket?.destroy(); return; }
+                if (b.kind === "close") return res.end();
                 if (b.kind === "think") line({ role: "assistant", content: "", thinking: b.text || "" });
                 else if (b.kind === "answer") line({ role: "assistant", content: b.text || "" });
                 else if (deltas && tc) {

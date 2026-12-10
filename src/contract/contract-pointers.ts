@@ -39,6 +39,10 @@ export interface DerefMeta {
 
 // `readColumns` is attached PAGE-SIDE by the resolver of a background-hosted run when `meta.value` names a stored table;
 // it never crosses a message boundary. It is what turns the pointer's table facade into a stored one (asTable).
+/** What a pointer READ returns across the run boundary: the value, plus an optional advisory the caller must
+ *  surface on a SIDE channel. The two exist separately because `ml.dereference` inside `exec` returns a value
+ *  the script then operates on — JSON.parse it, split it, pipe it — so appending a note to `value` would
+ *  corrupt the data. The tool path appends the advisory to its result text; the exec path console.warn()s it. */
 export interface DerefRead { value: string; warning?: string; meta?: DerefMeta; readColumns?: import("../table/table-data").StoredColumnReader }
 
 /**
