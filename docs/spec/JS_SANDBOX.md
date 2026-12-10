@@ -110,7 +110,11 @@ one table.
 
 **What `table` reaches (ruled 2026-12-09).** An `ml.table` answer over a `/files/` path is read in the offscreen
 document as the run's principal, `run:<run>`: a JS cell reads `/files/` with exactly the reach a Python cell of the same
-run has, and no more.
+run has, and no more. As built (P2) it reaches less: an answer that is BYTES (a stored table, any `/files/` file, which
+the Python sandbox reads into a DataFrame) is refused in the realm as `MlError` `Absent`, because this sandbox has no
+reader for Arrow or Parquet. The offscreen document still reads the file and posts its bytes to the js-worker beside
+the answer; the worker passes the JSON on and drops the bytes, so nothing of them reaches the script. A JS reader for
+them is its own step (Open).
 
 **One wire map, one sandbox per handle (ruled 2026-12-09).** The offscreen document keeps both sandboxes' wire handles in
 one map (`wireByClient`), so the later `ML_ANSWER` serves both. Each entry names its sandbox; a handle already bound to
@@ -315,6 +319,9 @@ only when the run is offered it) is replaced by the one under "The text".
   route.
 
 ## Open
+
+- **`ml.table` bytes in JS.** A stored table or a `/files/` file answers Arrow or Parquet bytes, which the JS sandbox
+  refuses (`Absent`). Reading them needs a reader in the realm, or the offscreen document answering rows for a JS cell.
 
 - **A deeper stack.** 32 KiB allows about 200 frames of plain recursion. Raising it needs the engine built with a larger
   C stack (emscripten's `STACK_SIZE`), which is a build of our own rather than the npm package: the Pyodide core's kind of
