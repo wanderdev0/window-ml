@@ -188,8 +188,8 @@ export type ExecWhere = "page" | "isolated" | "refused";
 export interface CurrentEnv {
     /** The page the run's tab holds now. `approved`: whether the person allowed this site to use window.ml (site
      *  access, in Settings). Not `ml.config().pageApprovalAllowed`, which is whether the page may answer approval
-     *  prompts itself. */
-    page: { url: string; approved: boolean };
+     *  prompts itself. `null` when the run has no tab. */
+    page: { url: string; approved: boolean } | null;
     /** What the browser offers for running a script in a world of its own: user scripts (the person allowed them for the
      *  extension) and Debugger-based actions (on in Settings, with the debugger permission). Neither means an exec that
      *  needs isolation is refused. */
@@ -197,7 +197,7 @@ export interface CurrentEnv {
     /** Where an approved `exec` (one that is not read-only, e.g. it clicks) without `world` would run now. It goes by what the script
      *  READS, not by whether it changes the page: one that clicks AND reads `ml.current` is `readsCurrent`.
      *  `readsNeither` reads neither `ml.current` nor a pointer. A read-only survey is none of these: it is read in
-     *  place, without the page's world. */
+     *  place, without the page's world. With no tab (`page` null), each is `refused`; a read-only survey still runs, in the worker. */
     exec: { readsNeither: ExecWhere; readsCurrent: ExecWhere; readsPointer: ExecWhere };
     /** Whether a read-only `exec` (a survey that changes nothing) runs without asking the person. */
     readonlyAutoApprove: boolean;

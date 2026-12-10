@@ -16,7 +16,7 @@ import { relayDebugEvent } from "./sw-debug";
 import { defineState } from "../state-registry";
 import { isNoTab, NO_TAB, NO_TAB_NAV_CLAUSE, noteUrl, offNoTab } from "./no-tab";
 import { refreshTaskRow } from "./sw-task-rows";
-import { placementRefusal } from "./sw-privacy";
+import { coveredNow, placementRefusal, shownUrl, storedUrlCheck, storedUrlShown } from "./sw-privacy";
 import { tabNow } from "./top-frame";
 
 /** The replay ring's cap, as `bufferReplay` keeps it (sw-runs.ts). */
@@ -46,6 +46,9 @@ let onDetached: ((runId: string) => void) | null = null;   // state: plumbing â€
  * @param f called with the run's id once it has no tab
  */
 export function setOnDetached(f: ((runId: string) => void) | null): void { onDetached = f; }
+let onPlaced: ((runId: string, tabId: number, page: { url?: string; title?: string }) => void) | null = null;   // state: plumbing â€” the session server's row update, bound once at worker start
+/** Bind what a move onto a tab tells the session index (sw-sessions.ts): the row names the tab and its page. */
+export function setOnPlaced(f: ((runId: string, tabId: number, page: { url?: string; title?: string }) => void) | null): void { onPlaced = f; }
 
 /** What the person is told when the run they detached from its tab has a turn running. */
 export const DETACH_QUEUED = "The session is running: it leaves this tab when its current step ends.";
@@ -137,6 +140,24 @@ export function takeMovedNote(runId: string): string | undefined {
 }
 
 /**
+ * Put a held run's snapshot on the real tab `tabId`, on `page`: the one place a snapshot is given a real tab id (a move
+ * between turns, a live move, a navigate from no tab; tests/no-tab-run.test.mjs pins that no other line assigns one). On a
+ * tab it is no longer a run held since a browser restart (sw-runs.ts hydrate), so a later detach and resume is told of the
+ * detach, not of the restart.
+ * @param runId the run
+ * @param snap the run's snapshot in `bgRuns`
+ * @param tabId the tab it is on now
+ * @param page the page that tab is on
+ */
+function placeOnTab(runId: string, snap: NonNullable<ReturnType<typeof bgRuns.get>>, tabId: number, page: { origin: string; url: string; title?: string }): void {
+    snap.tabId = tabId;
+    snap.restarted = false;
+    snap.p = { ...offNoTab(snap.p), pageOrigin: page.origin, pageUrl: page.url, pageTitle: page.title };
+    // The session row follows (the index's `onTab`), so the chat page's next send reaches this tab. A tab privacy mode
+    // covers now, or a switch not read, gives the row no URL and no title (`coveredNow` fails closed).
+    onPlaced?.(runId, tabId, coveredNow(tabId) ? {} : { url: page.url, title: page.title });
+}
+/**
  * Re-home a settled run onto another tab, between its turns: its stored snapshot's tab, its replay ring, its arrival
  * watcher, its start origin, and a note for the model. Nothing else filed under the old tab moves, and nothing filed
  * under the new tab is overwritten; the old tab is left as it is. The caller has proved the person asked
@@ -155,7 +176,9 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (!snap) return { refused: "This browser no longer holds that session in memory; resume it instead." };
     const from = snap.tabId;
     if (from === toTabId) return { moved: true };
-    const tab = await tabNow(toTabId);
+    // The page it leaves, as the model may read it (gate 6): from a tab, that tab's cover; from no tab, privacy's answer
+    // for the stored URL, filled here with the tab read so no new await opens a window below.
+    const [tab] = await Promise.all([tabNow(toTabId), isNoTab(from) ? storedUrlCheck(snap.p.pageUrl ?? "") : undefined]);
     // The URL is the browser's; the title is the page's own words, kept for the person's surfaces and never put in the model's note.
     const url = tab?.url || "";
     if (!tab || !/^https?:/i.test(url)) return { refused: "A session can only move to an ordinary web page (http or https)." };
@@ -164,10 +187,9 @@ export async function moveRun(runId: string, toTabId: number, opts: { nav?: NavM
     if (runControllers.has(runId) || bgRuns.get(runId) !== snap) return queueLiveMove(runId, toTabId);
     // A page-built run is the worker's from here on, as at a navigation onto a site that may not use window.ml.
     if (!isWorkerRun(runId)) makeWorkerRun(runId);
-    const left = { url: snap.p.pageUrl };
-    snap.tabId = toTabId;
+    const left = { url: isNoTab(from) ? storedUrlShown(snap.p.pageUrl ?? "") : shownUrl(from, snap.p.pageUrl ?? "") };
     const origin = new URL(url).origin;
-    snap.p = { ...offNoTab(snap.p), pageOrigin: origin, pageUrl: url, pageTitle: tab.title || undefined };
+    placeOnTab(runId, snap, toTabId, { origin, url, title: tab.title || undefined });
     // The person choosing the tab is the consent the cross-domain gate asks for (agent-tools.md, "Variant B"). A tab the
     // run's navigate opened is no one's choice: its card granted the page it named, and the page it landed on gets nothing.
     if (!opts.nav) grantRunOrigin(runId, origin);
@@ -269,7 +291,8 @@ export async function detachRun(runId: string): Promise<MoveOutcome> {
     if (isNoTab(from)) return { moved: true };
     snap.tabId = NO_TAB;
     // The page it was on stays its page (the row and the resume divider say so); the model is told it has none.
-    snap.moved = detachedNote(snap.p.pageUrl, (snap.p.tools ?? []).some((t) => t.name === "navigate"));
+    // Named as the model may read it (gate 6): a covered tab's page reads as none.
+    snap.moved = detachedNote(shownUrl(from, snap.p.pageUrl ?? "") || undefined, (snap.p.tools ?? []).some((t) => t.name === "navigate"));
     snap.leftTabs = [...(snap.leftTabs ?? []).filter((t) => t !== from), from];
     takeTabRing(runId, from);
     releaseRunTab(from, runId);
@@ -385,8 +408,7 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     turn.onPage({ origin, url, title: tab.title || undefined }, !!nav);
     const snap = bgRuns.get(runId);
     if (snap) {
-        snap.tabId = to;
-        snap.p = { ...offNoTab(snap.p), pageOrigin: origin, pageUrl: url, pageTitle: tab.title || undefined };
+        placeOnTab(runId, snap, to, { origin, url, title: tab.title || undefined });
     }
     // Brought back to a tab it left, that tab is its own again. A first turn has no `bgRuns` entry yet: its turn's end
     // takes them from `firstTurnLeftTabs` (`keptOnRebuild`).

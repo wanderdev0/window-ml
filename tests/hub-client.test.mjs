@@ -25,8 +25,8 @@ import { BIN, HAVE_HUB, HUB_TAG, NO_HUB } from "./fixtures/hub-harness.mjs";
 
 const { generateAgreementKey } = await import("../src/hub/hpke.ts");
 const { generateIdentity, issueCertificate, principalId, verifyChain, SCOPE } = await import("../src/hub/keys.ts");
-const { StreamKey, StreamReader, ChannelKey, wrapKey, sealFrame } = await import("../src/hub/seal.ts");
-const { HubClient, ConnectError } = await import("../src/hub/client.ts");
+const { StreamKey, StreamReader, ChannelKey, wrapKey, sealFrame, sealResult } = await import("../src/hub/seal.ts");
+const { HubClient, ConnectError, ResultTooLarge } = await import("../src/hub/client.ts");
 const { Kind, Role } = await import("../src/hub/wire.ts");
 
 const HUB = "hub.test";
@@ -290,6 +290,96 @@ test("presence carries the chain, which is the only way a peer can seal anything
         // And the label, which is where a hub-fronted runtime's display name comes from.
         assert.equal(typeof verified.leaf.label, "string");
 
+        rt.close();
+        ph.close();
+    } finally {
+        hub.stop();
+    }
+});
+
+// --- a result larger than the hub takes ---
+
+test("a result is measured SEALED against the hub's limit: one that would not fit is refused before it is sent, one that fits arrives", { skip: !HAVE_HUB && NO_HUB, timeout: 30_000 }, async () => {
+    const hub = await startHub();
+    try {
+        const root = await generateIdentity();
+        const runtime = await device(root, Role.ROLE_RUNTIME, []);
+        const phone = await device(root, Role.ROLE_CLIENT, [SCOPE.view]);
+        const common = { url: hub.url, hubName: HUB, accountRoot: root.publicKey };
+        const rt = await HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME });
+        const ph = await HubClient.connect({ ...common, ...phone, role: Role.ROLE_CLIENT });
+        const to = { principal: phone.principal, agreementKey: phone.agreement.publicKey };
+        const answers = new Uint8Array(16);
+        const limit = rt.limits.maxPayloadBytes;
+        // under the limit as a BODY, over it once sealed: the case a check on the body would let through
+        await assert.rejects(() => rt.result(to, answers, new Uint8Array(limit - 8)), (e) => e instanceof ResultTooLarge);
+        await assert.rejects(() => rt.result(to, answers, new Uint8Array(limit + 1)), (e) => e instanceof ResultTooLarge);
+
+        const overhead = await rt.resultOverhead(to);
+        assert.ok(overhead > 64, `sealing adds a signature and more: ${overhead}`);
+        // the largest body the overhead says fits (less the few bytes a longer length prefix takes) goes through
+        await rt.result(to, answers, new Uint8Array(limit - overhead - 16).fill(7));
+        const got = await until(ph, "the result that fits", (e) => (e.kind === "result" ? e.opened : null));
+        assert.equal(got.body.length, limit - overhead - 16);
+
+        // and the runtime's connection is still up: a small one follows
+        await rt.result(to, answers, new TextEncoder().encode("after"));
+        const after = await until(ph, "the small result", (e) => (e.kind === "result" ? e.opened : null));
+        assert.equal(new TextDecoder().decode(after.body), "after");
+        rt.close();
+        ph.close();
+    } finally {
+        hub.stop();
+    }
+});
+
+test("a result that seals to EXACTLY the hub's limit is sent and arrives; one byte more is refused (the relay closes only on more)", { skip: !HAVE_HUB && NO_HUB, timeout: 30_000 }, async () => {
+    const hub = await startHub();
+    try {
+        const root = await generateIdentity();
+        const runtime = await device(root, Role.ROLE_RUNTIME, []);
+        const phone = await device(root, Role.ROLE_CLIENT, [SCOPE.view]);
+        const common = { url: hub.url, hubName: HUB, accountRoot: root.publicKey };
+        const rt = await HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME });
+        const ph = await HubClient.connect({ ...common, ...phone, role: Role.ROLE_CLIENT });
+        const to = { principal: phone.principal, agreementKey: phone.agreement.publicKey };
+        const answers = new Uint8Array(16);
+        const limit = rt.limits.maxPayloadBytes;
+        // The body whose sealed form is exactly `limit`, found by sealing as `result` does: the overhead is constant but
+        // for the length prefix, so a few lengths around the estimate cover it.
+        const sealedAt = async (n) => (await sealResult(rt.sender(), to, answers, new Uint8Array(n), Date.now())).length;
+        const est = limit - (await rt.resultOverhead(to));
+        let exact = -1;
+        for (let n = est - 8; n <= est + 8; n++) if ((await sealedAt(n)) === limit) { exact = n; break; }
+        assert.ok(exact > 0, "some body seals to exactly the limit");
+        assert.equal(await sealedAt(exact + 1), limit + 1);
+
+        await rt.result(to, answers, new Uint8Array(exact).fill(3));
+        const got = await until(ph, "the result at the limit", (e) => (e.kind === "result" ? e.opened : null));
+        assert.equal(got.body.length, exact, "at the limit is not over it: sent, and the relay kept the connection");
+        await assert.rejects(() => rt.result(to, answers, new Uint8Array(exact + 1)), (e) => e instanceof ResultTooLarge && e.size === limit + 1);
+        rt.close();
+        ph.close();
+    } finally {
+        hub.stop();
+    }
+});
+
+test("a hub that states no payload limit (0) gets no refusal from result, as from command: the two measure alike", { skip: !HAVE_HUB && NO_HUB, timeout: 30_000 }, async () => {
+    const hub = await startHub();
+    try {
+        const root = await generateIdentity();
+        const runtime = await device(root, Role.ROLE_RUNTIME, []);
+        const phone = await device(root, Role.ROLE_CLIENT, [SCOPE.view]);
+        const common = { url: hub.url, hubName: HUB, accountRoot: root.publicKey };
+        const rt = await HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME });
+        const ph = await HubClient.connect({ ...common, ...phone, role: Role.ROLE_CLIENT });
+        const big = rt.limits.maxPayloadBytes + 10;
+        // A connected client always has the Welcome's limits (connect refuses one without them); 0 is the remaining case.
+        rt.limits = { ...rt.limits, maxPayloadBytes: 0 };
+        ph.limits = { ...ph.limits, maxPayloadBytes: 0 };
+        await rt.result({ principal: phone.principal, agreementKey: phone.agreement.publicKey }, new Uint8Array(16), new Uint8Array(big));
+        await ph.command({ principal: runtime.principal, agreementKey: runtime.agreement.publicKey }, SCOPE.view, new Uint8Array(big));
         rt.close();
         ph.close();
     } finally {

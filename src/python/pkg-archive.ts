@@ -44,7 +44,7 @@ const Inflate: typeof DecompressionStream | undefined = globalThis.Decompression
  * hidden by the name it is about.
  * @param name an entry name or the wheel's filename, as written
  */
-function q(name: string): string {
+export function q(name: string): string {
     const { text, hidden } = shownText(name);
     return `${JSON.stringify(text)}${hidden.length ? ` (hiding ${hidden.join(" ")})` : ""}`;
 }

@@ -855,6 +855,111 @@ test("session.backfill pages a saved session's history upwards, newest page firs
     assert.equal(first.data.truncated, false, "the runtime has the whole history; nothing is missing");
 });
 
+// --- paging history over the hub: cut by bytes, never over the budget ---
+
+const pic = (n) => `data:image/png;base64,${"A".repeat(n)}`;
+/** A saved session of 95 steps, each carrying a screenshot of `n` characters. */
+const SHOTS = (n) => Array.from({ length: 95 }, (_, i) => ev("aaaa0001", "agent-step", { step: i + 1, seq: i + 1, tool: "look", thought: `step ${i + 1}`, renderOut: { src: pic(n) }, result: "seen" }));
+const utf8 = (v) => Buffer.byteLength(JSON.stringify(v), "utf8");
+const HUB = (resultBytes) => ({ via: "hub", scopes: ["view"], resultBytes });
+
+test("over the hub, session.backfill cuts each page by bytes: every answer fits, and paging reaches the start with every event in order", async () => {
+    const w = world({ storedEvents: async () => SHOTS(100_000) });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const BUDGET = 500_000;
+    const seen = [];
+    let before;
+    for (let i = 0; i < 200; i++) {
+        const r = await w.run({ type: "session.backfill", session: sid("aaaa0001"), ...(before != null ? { before } : {}) }, HUB(BUDGET));
+        assert.equal(r.ok, true);
+        assert.ok(utf8(r) <= BUDGET, `page ${i}: ${utf8(r)} bytes`);
+        assert.ok(r.data.events.length >= 1, "a page always carries at least one event, so the cursor moves");
+        seen.unshift(...r.data.events);
+        if (!r.data.more) break;
+        assert.ok(r.data.from < (before ?? Infinity), "the cursor moves down");
+        before = r.data.from;
+    }
+    assert.deepEqual(seen.map((e) => e.step), Array.from({ length: 95 }, (_, i) => i + 1), "the whole history, in order, nothing skipped");
+    assert.ok(seen.every((e) => e.renderOut.src.startsWith("data:image/")), "each 100 KB picture fits on its own, so none was dropped");
+});
+
+test("over the hub, one event larger than the whole budget comes slimmed at its own position, and the next page is below it", async () => {
+    const huge = SHOTS(10).map((e, i) => (i === 94 ? { ...e, renderOut: { src: pic(2_000_000) } } : e));
+    const w = world({ storedEvents: async () => huge });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, HUB(100_000));
+    assert.ok(utf8(r) <= 100_000);
+    const last = r.data.events.at(-1);
+    assert.equal(last.step, 95);
+    assert.equal(last.thought, "step 95", "its text is kept");
+    assert.deepEqual(last.omitted, ["images"]);
+    assert.equal(r.data.events.length, 40, "small events around it still fill the page up to its count");
+});
+
+test("a page's budget counts UTF-8 bytes: text that fits by characters and not by bytes cuts the page sooner", async () => {
+    const wide = Array.from({ length: 95 }, (_, i) => ev("aaaa0001", "agent-step", { step: i + 1, seq: i + 1, tool: "exec", result: "é".repeat(2_000) }));
+    const w = world({ storedEvents: async () => wide });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, HUB(60_000));
+    assert.ok(utf8(r) <= 60_000, `${utf8(r)} bytes`);
+    assert.ok(JSON.stringify(r).length < 60_000 && r.data.events.length < 40);
+    assert.ok(r.data.events.every((e) => e.result === "é".repeat(2_000)), "whole events, cut between them rather than inside");
+});
+
+test("the budget is the runtime's own: a resultBytes sent in the command is ignored, and a local read is the full page", async () => {
+    const w = world({ storedEvents: async () => SHOTS(100_000) });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const sent = await w.run({ type: "session.backfill", session: sid("aaaa0001"), resultBytes: 1_000 }, { via: "this browser" });
+    assert.equal(sent.data.events.length, 40, "a budget in the body is not the runtime's");
+    assert.ok(sent.data.events.every((e) => e.renderOut.src.length === 100_000 + 22 && e.omitted === undefined), "whole, unslimmed");
+    const remote = await w.run({ type: "session.backfill", session: sid("aaaa0001"), resultBytes: 10_000_000 }, HUB(500_000));
+    assert.ok(utf8(remote) <= 500_000, "nor can a remote caller raise its own");
+});
+
+test("a local read of the range a hub page slimmed returns the full event, so the export, archive and model never see a stub", async () => {
+    const huge = SHOTS(10).map((e, i) => (i === 94 ? { ...e, renderOut: { src: pic(2_000_000) } } : e));
+    const w = world({ storedEvents: async () => huge });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const hub = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, HUB(100_000));
+    assert.deepEqual(hub.data.events.at(-1).omitted, ["images"]);
+    const local = await w.run({ type: "session.backfill", session: sid("aaaa0001") });
+    assert.equal(local.data.events.at(-1).renderOut.src.length, 2_000_000 + 22);
+    assert.equal(local.data.events.at(-1).omitted, undefined);
+    assert.equal(huge[94].renderOut.src.length, 2_000_000 + 22, "and the store's copy was never touched");
+});
+
+test("an oversize event backfilled over the hub is the copy the live stream sent: fitEvent at the hub's event budget", async () => {
+    const { fitEvent, hubEventBudget } = await import("../src/session/fit-event.ts");
+    const LIMIT = (1 << 20) - 1024;
+    const huge = SHOTS(10).map((e, i) => (i === 94 ? { ...e, renderOut: { src: pic(2_000_000) } } : e));
+    const w = world({ storedEvents: async () => huge });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, { via: "hub", scopes: ["view"], resultBytes: LIMIT - 5_000, hubPayloadBytes: LIMIT });
+    assert.deepEqual(r.data.events.at(-1), fitEvent(huge[94], hubEventBudget(LIMIT)), "what SessionPublisher.publish sends for it (session-publisher.ts)");
+});
+
+test("an event between the hub's event budget and the page's room, with no picture, is backfilled as the live copy: the per-event cut is the smaller of the two", async () => {
+    const { fitEvent, hubEventBudget } = await import("../src/session/fit-event.ts");
+    const LIMIT = (1 << 20) - 1024;
+    const PAGE = LIMIT - 5_000;
+    const big = ev("aaaa0001", "agent-step", { step: 95, seq: 95, tool: "exec", thought: "ran it", result: "r".repeat(LIMIT - 12_000) });
+    assert.ok(utf8(big) > hubEventBudget(LIMIT) && utf8(big) < PAGE - 1024, `${utf8(big)} lies between ${hubEventBudget(LIMIT)} and ${PAGE - 1024}`);
+    const events = SHOTS(10).map((e, i) => (i === 94 ? big : e));
+    const w = world({ storedEvents: async () => events });
+    w.index.ingest(start("aaaa0001"), { tabId: TAB, trusted: true });
+    w.index.markSaved("aaaa0001");
+    const r = await w.run({ type: "session.backfill", session: sid("aaaa0001") }, { via: "hub", scopes: ["view"], resultBytes: PAGE, hubPayloadBytes: LIMIT });
+    const live = fitEvent(big, hubEventBudget(LIMIT));
+    assert.deepEqual(live.omitted, ["result"], "the live stream slims it");
+    assert.deepEqual(r.data.events.at(-1), live, "and the backfill page carries the same copy, not the whole event that would fit its page");
+});
+
 test("a session this runtime does not KEEP is paged out of the ring it is still holding", async () => {
     // It was never written anywhere, so the ring IS its history. Answering an empty page threw away events the
     // runtime still had, which is what left a phone that joined a run late looking at a transcript with no start.

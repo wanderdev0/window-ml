@@ -112,6 +112,28 @@ export async function sessionCovered(): Promise<boolean> {
 }
 
 /**
+ * Whether a page's URL is covered where there is no live tab to key on (a session resumed with no tab names the page it
+ * was on, from its stored row): "all tabs", or the URL's hash ({@link urlHash}, the exact string, as the restart match
+ * hashes it) is one the switch holds, bound to a tab or pending. Fails closed: a switch, or a salt, that cannot be read
+ * is covered. It never makes or writes a salt: with hashes held and no usable stored salt, the URL is covered.
+ * @param url the page's URL as stored
+ * @returns true when the model must not read it
+ */
+export async function urlCovered(url: string): Promise<boolean> {
+    try {
+        const s = await privacyState();
+        if (s.all) return true;
+        const held = new Set([...Object.values(s.urls), ...s.pending]);
+        if (!held.size || !url) return false;
+        // Read only: the hashes held were made with the stored salt, and one minted here would match none of them. No usable
+        // salt is covered.
+        const got = salt ?? (await readSalt());
+        if (!got) return true;
+        return held.has(await digestWith(got, url));
+    } catch { return true; }
+}
+
+/**
  * Record a refusal in the run log (the tab id and the gate, never the URL) and return the fixed text the model reads.
  * @param gate the choke point
  * @param at the tab the call was for, and the run when the caller knows it
@@ -175,13 +197,15 @@ export async function refuseIfCovered(gate: PrivacyGate, tabId: number | null | 
 function editState(edit: (s: PrivacyState) => PrivacyState | null | Promise<PrivacyState | null>): Promise<void> {
     queued++;
     const run = writes.then(async () => {
-        // On a cold worker the restart match runs first: an event's write must not stand in for it.
-        await current();
+        // On a cold worker the restart match runs first: an event's write must not stand in for it. A switch it closed
+        // (a lost salt) is not edited either: the stored value stays for the match to read again.
+        if ((await current()) === CLOSED) return;
         const s = parsePrivacy((await chrome.storage.local.get(PRIVACY_KEY))?.[PRIVACY_KEY]);
         if (s === CLOSED || s === OFF) return;   // never rewrite a value we cannot read, nor write one where there was none
         const next = await edit(s);
         if (!next) return;
         copy = next;
+        clearStoredCover();
         await chrome.storage.local.set({ [PRIVACY_KEY]: next });
     }).finally(() => { queued--; });
     writes = run.catch(() => undefined);
@@ -219,7 +243,7 @@ export const privacyTabOpened = (tabId: number, opener: number | undefined): Pro
 export const privacyTabAt = (tabId: number, url: string): Promise<void> => editState(async (s) => {
     const listed = s.tabs.includes(tabId);
     if (!listed && !s.pending.length) return null;
-    const h = await urlHash(url);
+    const h = await urlHash(url, s);
     if (listed) return s.urls[tabId] === h ? null : bind(s, tabId, h);
     return s.pending.includes(h) ? bind(s, tabId, h) : null;
 });
@@ -234,27 +258,49 @@ const privacyTabFill = (tabId: number): Promise<void> => editState(async (s) => 
     if (!s.tabs.includes(tabId) || s.urls[tabId]) return null;
     const t = await tabNow(tabId);
     const url = t ? urlOf(t) : "";
-    return url ? bind(s, tabId, await urlHash(url)) : null;
+    return url ? bind(s, tabId, await urlHash(url, s)) : null;
 });
 
 // state: cache — the salt, read once per worker.
 let salt: string | null = null;
 /**
  * A URL as the switch keeps it: SHA-256 of a per-profile salt and the URL, so the stored value names no page. The salt
- * is made on first use and kept in `chrome.storage.local`.
+ * is kept in `chrome.storage.local` and made only while the switch holds no hash (the first cover): with a hash held,
+ * a new salt would match none of the hashes made with the lost one, so it throws instead and the caller writes nothing.
  * @param url the URL
+ * @param held the switch the hash is for; omitted, a missing salt is made
  * @returns the hex digest
  */
-export async function urlHash(url: string): Promise<string> {
+export async function urlHash(url: string, held?: PrivacyState): Promise<string> {
     if (!salt) {
-        const got = (await chrome.storage.local.get(PRIVACY_SALT_KEY))?.[PRIVACY_SALT_KEY];
-        if (typeof got === "string" && got.length >= 32) salt = got;
+        // A read that rejects throws here: a salt that could not be read is not one to make over.
+        const got = await readSalt();
+        if (got) salt = got;
+        else if (held && holdsHash(held)) throw new Error("privacy mode: the salt is lost while hashes are held");
         else {
             salt = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
             await chrome.storage.local.set({ [PRIVACY_SALT_KEY]: salt });
         }
     }
-    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}\n${url}`));
+    return digestWith(salt, url);
+}
+
+/**
+ * The stored salt when it is usable (a string of at least 32 characters), else null. Never makes one; a read that
+ * fails rejects.
+ * @returns the salt, or null
+ */
+async function readSalt(): Promise<string | null> {
+    const got = (await chrome.storage.local.get(PRIVACY_SALT_KEY))?.[PRIVACY_SALT_KEY];
+    return typeof got === "string" && got.length >= 32 ? got : null;
+}
+
+/** Whether the switch holds a URL hash, bound to a tab or pending: one made with the stored salt. */
+const holdsHash = (s: PrivacyState): boolean => Object.keys(s.urls).length > 0 || s.pending.length > 0;
+
+/** SHA-256 of a salt and a URL, as {@link urlHash} stores it, in hex. */
+async function digestWith(saltValue: string, url: string): Promise<string> {
+    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${saltValue}\n${url}`));
     return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -276,6 +322,10 @@ async function startOfSession(): Promise<PrivacyState> {
     let unread = false;
     const seen = await Promise.resolve(chrome.storage.session?.get(PRIVACY_SESSION_KEY)).then((r) => !!r?.[PRIVACY_SESSION_KEY], () => { unread = true; return false; });
     if (seen || s === CLOSED || s === OFF) return s;
+    // Hashes held and no usable salt (lost, or its read failing): nothing can be matched, so every tab is covered, as for a
+    // value that cannot be read. Before the marker is set, so that the next worker, after an eviction, matches again and
+    // closes again rather than reading "seen" and trusting last session's tab ids. Nothing is written.
+    if (holdsHash(s) && !(salt ?? (await readSalt().catch(() => null)))) return CLOSED;
     await Promise.resolve(chrome.storage.session.set({ [PRIVACY_SESSION_KEY]: true })).catch(() => undefined);
     if (!s.tabs.length) {
         if (!s.pending.length || unread) return s;
@@ -284,7 +334,7 @@ async function startOfSession(): Promise<PrivacyState> {
         return cleared;
     }
     const open = await chrome.tabs.query({}).catch(() => [] as chrome.tabs.Tab[]);
-    const hashed = await Promise.all(open.filter((t) => t.id != null && urlOf(t)).map(async (t) => ({ id: t.id!, h: await urlHash(urlOf(t)) })));
+    const hashed = await Promise.all(open.filter((t) => t.id != null && urlOf(t)).map(async (t) => ({ id: t.id!, h: await urlHash(urlOf(t), s) })));
     let next: PrivacyState = { ...s, tabs: [], urls: {}, pending: [] };
     const pending = new Set<string>(unread ? s.pending : []);
     for (const id of s.tabs) {
@@ -325,6 +375,54 @@ export const coveredNow = (tabId: number): boolean => !copy || coveredBy(copy, t
  * @returns the URL, or "" when the tab is covered (or before the first read)
  */
 export const shownUrl = (tabId: number, url: string): string => (coveredNow(tabId) ? "" : url);
+// state: cache — whether a stored page URL is covered, keyed by the exact URL string (the hash the switch keeps is of
+// that string), for a run with no live tab. Memory only, never stored; at most STORED_COVER_MAX entries, the oldest
+// dropped. Cleared on every change of the switch and at a navigation of a covered tab, whose hash follows it.
+const storedCover = new Map<string, boolean>();
+const STORED_COVER_MAX = 64;
+// state: plumbing — bumped at each clear, so a fill that began before a change does not write its stale answer.
+let storedGen = 0;
+/** Forget every stored URL's answer: the switch changed, or a covered tab's URL did. */
+const clearStoredCover = (): void => { storedCover.clear(); storedGen++; };
+
+/**
+ * A run's stored page URL as the MODEL may read it when the run has NO live tab to key {@link shownUrl} on (gate 6): a
+ * detached or restarted run, one whose tab closed. With no wait, for the paths that cannot await (`tabUrlNow`). With
+ * privacy off (or on, covering no tab and holding no hash) the URL as stored. Otherwise the answer {@link storedUrlCheck}
+ * filled, by the URL's hash; with none filled yet, none ("" reads as no page), and a fill is started. "All tabs", or a
+ * switch that cannot be read, is none.
+ * @param url the URL as the run stored it
+ * @returns the URL, or "" when covered or not yet known
+ */
+export function storedUrlShown(url: string): string {
+    if (!url) return "";
+    if (!copy) { void storedUrlCheck(url); return ""; }
+    if (copy.all) return "";
+    if (!copy.tabs.length && !copy.pending.length) return url;
+    const known = storedCover.get(url);
+    if (known === undefined) { void storedUrlCheck(url); return ""; }
+    return known ? "" : url;
+}
+
+/**
+ * Fill {@link storedUrlShown}'s answer for `url` ({@link urlCovered}, by its hash), awaited where the caller can wait: a
+ * turn's start, a detach, a move. A change of the switch while it runs discards its answer.
+ * @param url the URL as stored
+ * @returns when filled
+ */
+export async function storedUrlCheck(url: string): Promise<void> {
+    const gen = storedGen;
+    const s = await privacyState().catch(() => CLOSED);
+    if (!url || s.all || (!s.tabs.length && !s.pending.length)) return;
+    // A tab covered a moment ago has no hash yet: nothing can be judged by URL until it has (its write clears this).
+    if (s.tabs.some((id) => !s.urls[id])) return;
+    const covered = await urlCovered(url);
+    if (gen !== storedGen) return;
+    storedCover.delete(url);
+    storedCover.set(url, covered);
+    while (storedCover.size > STORED_COVER_MAX) storedCover.delete(storedCover.keys().next().value as string);
+}
+
 /** Whether a tab is covered under a given value of the switch, with no read. */
 export const coveredBy = (s: PrivacyState, tabId: number): boolean => s.all || s.tabs.includes(tabId);
 
@@ -332,6 +430,7 @@ if (typeof chrome !== "undefined") {
     chrome.storage?.onChanged?.addListener((changes, area) => {
         if (area !== "local" || !(PRIVACY_KEY in changes)) return;
         copy = parsePrivacy(changes[PRIVACY_KEY].newValue);
+        clearStoredCover();
         for (const fn of onChange) try { fn(copy); } catch { /* one listener's failure is not another's */ }
         // A tab the person just covered has no hash yet: it gets one now, not only at its next navigation, or a restart
         // before that would lose it.
@@ -350,7 +449,12 @@ if (typeof chrome !== "undefined") {
         quiet(privacyTabOpened(tab.id, tab.openerTabId));
         if (url) quiet(privacyTabAt(tab.id, url));
     });
-    chrome.tabs?.onUpdated?.addListener((tabId, change) => { if (change.url && mayEdit()) quiet(privacyTabAt(tabId, change.url)); });
+    chrome.tabs?.onUpdated?.addListener((tabId, change) => {
+        if (!change.url || !mayEdit()) return;
+        // A covered tab's hash follows its navigation: a stored URL judged before it may be covered after it.
+        if (!copy || copy.tabs.includes(tabId)) clearStoredCover();
+        quiet(privacyTabAt(tabId, change.url));
+    });
 }
 
 defineState({
@@ -360,4 +464,4 @@ defineState({
 });
 
 /** Forget the worker's copy, as an eviction does. Tests only. */
-export const __resetPrivacyCopy = (): void => { copy = null; loading = null; salt = null; };
+export const __resetPrivacyCopy = (): void => { copy = null; loading = null; salt = null; clearStoredCover(); };

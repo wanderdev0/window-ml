@@ -94,6 +94,8 @@ interface Indexed {
     lostThrough: number;
     lastCursor: number;
     owner?: number;
+    /** the tab the person last moved the run OFF (`onTab`): a late worker event from it does not move `owner` back */
+    leftOwner?: number;
     hostedBy: "background" | "page";
     hasStart: boolean;
     /** agent: the run finished its latest turn, and the step it finished at */
@@ -220,7 +222,8 @@ export class SessionIndex {
                     reset = true;
                 } else {
                     s.hostedBy = "background";
-                    if (src.tabId != null) s.owner = src.tabId;
+                    // Not from the tab the person moved it off (`onTab`): that tab is no longer the run's.
+                    if (src.tabId != null && src.tabId !== s.leftOwner) s.owner = src.tabId;
                 }
             } else if (s.owner != null ? s.owner !== src.tabId : s.hostedBy === "background") {
                 return { accepted: false, reason: "not-owner" };
@@ -715,6 +718,21 @@ export class SessionIndex {
         if (!s || (s.owner == null && s.summary.page?.tabId == null)) return null;
         s.owner = undefined;
         if (s.summary.page) delete s.summary.page.tabId;
+        s.summaryJson = "";
+        return this.refreshSummary(s) ?? s.summary;
+    }
+
+    /** The person moved a run to another tab (MOVE_RUN.md: a move between turns, a live move, a navigate from no tab): the
+     *  row names that tab and its page, and the binding follows, before any event comes from there. `page` is empty when
+     *  privacy mode covers the tab or the switch could not be read: the row then names the tab and no URL or title. Only
+     *  the owner and the page change. Returns the changed row, or null when the session is not held. */
+    onTab(hash: string, tabId: number, page: { url?: string; title?: string }): SessionSummary | null {
+        const s = this.sessions.get(hash);
+        if (!s) return null;
+        s.leftOwner = s.owner != null && s.owner !== tabId ? s.owner : undefined;
+        s.owner = tabId;
+        s.summary.page = { url: page.url ?? "", ...(page.url && page.title ? { title: page.title } : {}), tabId };
+        delete s.summary.currentPage;
         s.summaryJson = "";
         return this.refreshSummary(s) ?? s.summary;
     }

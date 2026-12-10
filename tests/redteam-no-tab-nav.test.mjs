@@ -319,7 +319,10 @@ test("RED TEAM: a navigate from no tab whose tab lands on a site a policy denies
 
 test("RED TEAM: a declined arrival on the tab a navigate from no tab opened leaves the run with no tab, the tab left as it is, and nothing of the run sent there after", T, async () => {
     const ASK = policy("p-ask-other", "ask", "other.example", "Check with me on other.example");
-    const r = await run({ first: [nav(NEWS), { name: "scroll", args: {} }, exec], policies: [ASK], redirectTo: OTHER });
+    // The sample page tool after the decline is `click`: since TABLESS tier 1 a no-tab `exec` is the worker's read-only
+    // survey, so it no longer reads "needs a page". The destructive exec stays, asserted on its own below, beside one
+    // that reaches no page and is not read-only.
+    const r = await run({ first: [nav(NEWS), { name: "scroll", args: {} }, { name: "click", args: { selector: "#go" } }, exec, { name: "exec", args: { js: "JSON.parse = null" } }], policies: [ASK], redirectTo: OTHER });
     const card = await answerCard(r, "approve");
     assert.equal(card.renderIn?.target, NEWS, "the card named one site");
     assert.ok(await until(() => r.ask("arrival", /other\.example/)), "the person is asked about the site the tab landed on");
@@ -327,8 +330,12 @@ test("RED TEAM: a declined arrival on the tab a navigate from no tab opened leav
     await answerAsk(r, r.ask("arrival", /other\.example/), "deny");
     assert.ok(await until(() => !r.live(), 8000), "the turn ends");
     const read = toolResults(r.bodies().at(-1));
+    // A result near the step budget carries its "[n steps left …]" line after the tool's own text.
+    const own = read.map((t) => t.replace(/\n\[\d+ steps? left[^\]]*\]$/, ""));
     assert.ok(read.includes("The person declined. The run has no page again."), `the model reads the decline:\n${read.join("\n")}`);
-    assert.ok(read.some((t) => t.startsWith('Error: "exec" needs a page, and this run has no tab.')), `the next page tool is answered with no tab:\n${read.join("\n")}`);
+    assert.ok(read.some((t) => t.startsWith('Error: "click" needs a page, and this run has no tab.')), `the next page tool is answered with no tab:\n${read.join("\n")}`);
+    assert.ok(own.includes("Error: this run has no tab, so a script here has no `document` or page. `exec` runs a read-only script of the run's own context and its pointers; use `python_exec` for anything else. The person can bring this session to a tab."), `the destructive exec is told it has no page:\n${read.join("\n")}`);
+    assert.ok(own.includes("Error: with no tab, `exec` runs only a read-only script, and this one is not: " + "can only assign to an object or array you built — never a DOM node, a page object, or the environment. Use `python_exec` for anything else."), `the script that is not read-only is refused by the dialect:\n${read.join("\n")}`);
     assert.equal(r.adoptions(), 0, "the page never took the run");
     assert.equal(r.pageCalls().length, 0, `a call of the run reached the tab after the decline: ${r.pageCalls().map(([, m]) => m.payload?.name).join(", ")}`);
     assert.deepEqual(r.bg.tabsRemoved, [], "the tab is left open");
