@@ -217,7 +217,7 @@ test("the BUILT worker loads its engine from the one wasm file beside it, once, 
     assert.deepEqual(fetched, [`${base}quickjs-ng.wasm`]);
 });
 
-test("no run reaches the sandbox yet: nothing outside src/js-sandbox/ imports it, and no file starts its worker", () => {
+test("no run reaches the sandbox yet: only the offscreen document imports it and starts its worker, and nothing sends it a cell", () => {
     const hits = [];
     const walk = (dir) => {
         for (const name of readdirSync(dir)) {
@@ -229,5 +229,16 @@ test("no run reaches the sandbox yet: nothing outside src/js-sandbox/ imports it
         }
     };
     walk("src");
-    assert.deepEqual(hits, [], "a file outside the sandbox names it");
+    // P2: the offscreen document hosts it (js-host.ts). Until the service worker's sender lands, no file sends JS_RUN.
+    assert.deepEqual(hits, [join("src", "offscreen.ts")], "a file outside the sandbox and its host names it");
+    const senders = [];
+    const scan = (dir) => {
+        for (const name of readdirSync(dir)) {
+            const p = join(dir, name);
+            if (statSync(p).isDirectory()) { scan(p); continue; }
+            if (/\.(ts|tsx|mjs|js)$/.test(name) && p !== join("src", "offscreen.ts") && /["']JS_RUN["']/.test(readFileSync(p, "utf8"))) senders.push(p);
+        }
+    };
+    scan("src");
+    assert.deepEqual(senders, [], "nothing sends a cell yet");
 });
