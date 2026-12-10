@@ -134,6 +134,18 @@ export const ACCEPTED = [
         draws: "Row[Link(data.url)[data.url]]",
     },
     {
+        name: "an inline link in Text and in Li, among text and slots",
+        template: `({ data }) => (
+  <Stack>
+    <Text>See <Link href={data.url}>{data.name}</Link> for {data.n} more</Text>
+    <List>{data.items.map(item => <Li>{item.label}: <Link href={item.url}>open</Link></Li>)}</List>
+  </Stack>
+)`,
+        value: { url: "https://a.example/", name: "the list", n: 3, items: [{ label: "a", url: "https://a.example/a" }] },
+        requires: "{ url: url, name: scalar, n: scalar, items: { label: scalar, url: url }[] }",
+        draws: "Stack[Text[lit, Link(data.url)[data.name], lit, data.n, lit]; List[Li per data.items: item.label, lit, Link(item.url)[lit]]]",
+    },
+    {
         name: "a map whose body reads nothing from the item",
         template: `({ data }) => <List>{data.items.map(item => <Li>one more</Li>)}</List>`,
         value: { items: [1, 2] },

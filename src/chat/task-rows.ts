@@ -42,14 +42,19 @@ export const TASK_STATUSES: readonly TaskStatusName[] = ["running", "done", "fai
 /** The tool each kind of task runs, as the transcript names it. */
 export const TASK_TOOL: Record<TaskRow["kind"], string> = { sh: "ml.sh", python: "python_exec", exec: "exec", fetch: "fetch" };
 
+/** What a row draws for its tool when the feed sent no kind, or one that is not text. */
+export const TASK_TOOL_UNKNOWN = "unknown tool";
+
 /**
  * The tool's name a row draws and the filter matches: `TASK_TOOL`'s for the four kinds, the kind itself as text for any
- * other the feed sends (a newer worker), so the list never throws or draws "undefined" on one. Own keys only, so a kind
- * named like an Object member ("toString") is still just text.
+ * other the feed sends (a newer worker), and {@link TASK_TOOL_UNKNOWN} for a row with no kind, a blank one, or one that is not
+ * text, so the list never throws or draws "undefined" on one. Own keys only, so a kind named like an Object member
+ * ("toString") is still just text.
  * @param kind the row's kind, as the feed sent it
  */
-export function taskToolName(kind: string): string {
-    return Object.hasOwn(TASK_TOOL, kind) ? TASK_TOOL[kind as TaskRow["kind"]] : String(kind);
+export function taskToolName(kind: unknown): string {
+    if (typeof kind !== "string" || !kind.trim()) return TASK_TOOL_UNKNOWN;
+    return Object.hasOwn(TASK_TOOL, kind) ? TASK_TOOL[kind as TaskRow["kind"]] : kind;
 }
 
 /** The tool's tip: how the task came to outlive its turn. */

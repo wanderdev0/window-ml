@@ -90,5 +90,7 @@ test("a run with no tab: the state inspector's site.levels reads no site and run
     // run.env (ml.current.env) reads the run's tab as -1 too (sw-current-env.ts `currentEnv`): no page, and no error.
     const env = dump.data.entries.find((e) => e.id === "run.env");
     assert.equal(env?.error, undefined, `no error: ${env?.error}`);
-    assert.equal(env?.value?.page?.url, "", `no page: ${JSON.stringify(env?.value)}`);
+    // Tier 1 (TABLESS_RUN.md, "As built, part 7"): with no tab `page` is null, and every exec route is refused.
+    assert.equal(env?.value?.page, null, `no page: ${JSON.stringify(env?.value)}`);
+    assert.deepEqual(env?.value?.exec, { readsNeither: "refused", readsCurrent: "refused", readsPointer: "refused" });
 });

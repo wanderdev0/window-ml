@@ -20,7 +20,7 @@ function tree(src) {
 /** The children of the root element of an accepted template. */
 const kids = (src) => tree(src).children;
 /** A node with every source position removed, to compare two spellings of the same tree. */
-const bare = (n) => JSON.parse(JSON.stringify(n, (k, v) => (k === "line" || k === "col") ? undefined : v));
+const bare = (n) => JSON.parse(JSON.stringify(n, (k, v) => (k === "line" || k === "col" || k === "endLine" || k === "endCol") ? undefined : v));
 const wrap = (inner) => `({ data }) => <Text>${inner}</Text>`;
 
 // --- the accepted fixtures: requires and draws ---

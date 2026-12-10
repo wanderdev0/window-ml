@@ -243,7 +243,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         }
         // `ts` is kept because a step is a point on the machine's TIMELINE as well as a row in a transcript: the
         // resource panel's event lane places it against what memory was doing at that moment.
-        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}) };
+        const step = { step: ev.step, localStep: ev.localStep, seq: ev.seq, ...(ev.turn != null ? { turn: ev.turn } : {}), toolMs: ev.toolMs, approveMs: ev.approveMs, remoteMs: ev.remoteMs, shCalls: ev.shCalls, redactions: ev.redactions, strippedInside: ev.strippedInside, cell: ev.cell, ts: ev.ts, pending: ev.pending, awaitingApproval: ev.awaitingApproval, thought: ev.thought, reasoning: ev.reasoning, tool: ev.tool, arguments: ev.arguments, result: ev.result, modelResult: ev.modelResult, streamMarks: ev.streamMarks, token: ev.token, elements: ev.elements, renderIn: ev.renderIn, renderOut: ev.renderOut, feedback: ev.feedback, argIssues: ev.argIssues, approval: ev.approval, usage: ev.usage, subUsage: ev.subUsage, grants: ev.grants, askWhy: ev.askWhy, reused: ev.reused, asks: ev.asks, ...(ev.resumeResult ? { resumeResult: true as const } : {}), ...(ev.neverStarted?.length ? { neverStarted: ev.neverStarted } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}), ...(ev.approvalOnComputer ? { approvalOnComputer: true as const } : {}) };
         const steps = s.steps || [];
         // A step with no `seq` (a thought) cannot be patched, so the same one delivered twice (a replay into an app that
         // already has it, which a page can trigger at will) would show twice. It is the same row if it is the same step at
@@ -370,7 +370,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // shows during a follow-up run (harmless for a mid-run steer, which is already pending). `seen` starts
         // from the drained-id set, so a "seen" event that raced ahead of this bubble already counts.
         const seen = !!(ev.sayId && steerSeen.has(ev.sayId));
-        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), images: ev.images, id: ev.sayId, seen, ...(ev.display ? { display: ev.display } : {}) }];
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), images: ev.images, id: ev.sayId, seen, ...(ev.display ? { display: ev.display } : {}), ...(ev.omitted ? { omitted: ev.omitted } : {}) }];
         s.siteWait = undefined;
         s.status = "pending"; s.ended = false; s.lastTs = ev.ts; rev.value++;
         return;

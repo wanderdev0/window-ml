@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 const { checkTemplate } = await import("../src/view/view-compile.ts");
 const { VIEW_PARSED_BINARY_OPS, VIEW_PARSED_ASSIGN_OPS, VIEW_STATEMENT_WORDS } = await import("../src/view/view-parse.ts");
 const { VIEW_COMPONENTS, VIEW_LATER_COMPONENTS, VIEW_HTML_LATER, VIEW_HTML_EXCLUDED, VIEW_REFUSED_ATTRS } = await import("../src/view/view-node.ts");
+const { METHODS_BY_KIND } = await import("../src/readonly-exec/policy.ts");
 
 /** The template must be refused, with an error whose construct key matches `key` (a string or a RegExp). */
 function refused(src, key, why = src) {
@@ -26,8 +27,33 @@ function refused(src, key, why = src) {
     for (const e of r.errors) {
         assert.ok(e.line >= 1 && e.col >= 1, `${why}: every error has a place`);
         assert.ok(!/ {2}/.test(e.text), `${why}: no padding in "${e.text}"`);
+        const quoted = spanText(src, e);
+        assert.ok(quoted !== null, `${why}: ${e.construct}'s span ${JSON.stringify(e)} lies inside the template`);
+        if (e.construct !== "syntax") assert.ok(quoted.trim().length > 0, `${why}: ${e.construct}'s span is not empty`);
+        assert.equal(quoted, quoted.trim(), `${why}: ${e.construct}'s span neither starts nor ends in whitespace`);
+        SPANS.set(e.construct ?? "", quoted);
     }
     return r;
+}
+/** Every construct key a refusal row answered, with the last span it quoted (read by the last test in this file). */
+const SPANS = new Map();
+/** Offsets of each line's start, split as the view language splits lines (LF, CRLF, lone CR, U+2028, U+2029). */
+function lineStarts(src) {
+    const out = [0];
+    for (let k = 0; k < src.length; k++) {
+        const c = src[k];
+        if (c === "\n" || c === "\u2028" || c === "\u2029" || (c === "\r" && src[k + 1] !== "\n")) out.push(k + 1);
+    }
+    return out;
+}
+/** The text an error's span covers, or null when the span is not a range inside `src`. */
+function spanText(src, e) {
+    for (const k of ["line", "col", "endLine", "endCol"]) if (!Number.isInteger(e[k]) || e[k] < 1) return null;
+    const ls = lineStarts(src);
+    if (e.line > ls.length || e.endLine > ls.length) return null;
+    const a = ls[e.line - 1] + e.col - 1, b = ls[e.endLine - 1] + e.endCol - 1;
+    if (b < a || b > src.length) return null;
+    return src.slice(a, b);
 }
 /** The template must be accepted. */
 function accepted(src, why = src) {
@@ -181,18 +207,30 @@ test("every assignment operator in a slot is refused: a view changes nothing", (
 
 // --- the method lists the error advice names ---
 
-test("each method a model reaches for is refused by name, its receiver still read for level 2", () => {
-    const scalar = ["toFixed", "toPrecision", "toLocaleString", "toLocaleDateString", "toString", "toUpperCase", "toLowerCase", "trim"];
-    const array = ["join", "sort", "reverse", "filter", "slice", "reduce", "find", "some", "every", "includes", "indexOf", "at", "concat", "flat", "flatMap", "toSorted"];
-    for (const m of scalar) {
+test("each method the readonly dialect runs on a JSON value is refused by its own name, its receiver read for level 2", async () => {
+    const { MUTATING_METHODS } = await import("../src/readonly-exec/policy.ts");
+    // read from the dialect's own lists, so a method the dialect gains is refused here by name until slice 6
+    const str = new Set([...METHODS_BY_KIND.string, ...METHODS_BY_KIND.number, "toString"]);
+    const arr = new Set([...METHODS_BY_KIND.array, "toSorted"]);
+    let slice6 = 0;
+    for (const m of new Set([...str, ...arr])) {
+        if (m === "map") continue; // a .map is placement, below
         const r = refused(slot(`{data.x.${m}()}`), m);
-        assert.ok(r.chains.some(c => c.chain.text === "data.x" && c.need === "scalar"), `${m}: the receiver needs a scalar`);
+        const need = str.has(m) && arr.has(m) ? "any" : str.has(m) ? "scalar" : "array";
+        assert.ok(r.chains.some(c => c.chain.text === "data.x" && c.need === need), `${m}: the receiver needs ${need}`);
+        const text = r.errors.find(e => e.construct === m).text;
+        if (MUTATING_METHODS.has(m)) assert.match(text, /in place$/, m);
+        else if (/^toLocale|^localeCompare$/.test(m)) assert.match(text, /the machine's locale$/, m);
+        else { assert.match(text, / \(slice 6 draws it as COMPUTED\)$/, m); slice6++; }
     }
-    for (const m of array) {
-        const r = refused(slot(`{data.x.${m}()}`), m);
-        assert.ok(r.chains.some(c => c.chain.text === "data.x" && c.need === "array"), `${m}: the receiver needs an array`);
-    }
+    assert.ok(slice6 > 40, `most dialect methods get the slice-6 reason (${slice6})`);
+    // the names both a string and an array have read the receiver as either
+    for (const m of ["slice", "includes", "indexOf", "at", "concat"]) assert.ok(str.has(m) && arr.has(m), m);
+    refused(slot("{data.x.map(i => i)}"), "map-placement");
     refused(slot("{data.items.length.toFixed(0)}"), "toFixed");
+    assert.match(refused(slot("{data.t.toLocaleDateString()}"), "method:toLocaleDateString").errors[0].text, /the machine's locale$/);
+    // a method no JSON kind has in the dialect is named generically, its receiver read with need any
+    for (const m of ["frob", "getTime", "has", "querySelector"]) assert.ok(refused(slot(`{data.x.${m}()}`), `method:${m}`).chains.some(c => c.chain.text === "data.x" && c.need === "any"), m);
 });
 
 test("the clock and randomness: a view draws the same on every machine and every redraw", () => {
@@ -294,7 +332,7 @@ const ERASED_ROWS = [
 const bare = (src) => {
     const r = checkTemplate(src);
     return JSON.parse(JSON.stringify({ errors: r.errors, tree: r.tree, requires: r.requires, draws: r.draws,
-        chains: r.chains.map(c => [c.chain.text, c.need]) }, (k, v) => (k === "line" || k === "col") ? undefined : v));
+        chains: r.chains.map(c => [c.chain.text, c.need]) }, (k, v) => (k === "line" || k === "col" || k === "endLine" || k === "endCol") ? undefined : v));
 };
 
 test("each erased form checks exactly as the bare template: the same tree, requires, draws and chains", () => {
@@ -302,6 +340,23 @@ test("each erased form checks exactly as the bare template: the same tree, requi
         accepted(src);
         assert.deepEqual(bare(src), bare(plain), src);
     }
+});
+
+test("each erased form is recorded by key beside the refusal keys; the bare spelling records none", () => {
+    for (const [src, plain] of ERASED_ROWS) {
+        assert.ok(checkTemplate(src).erased.length > 0, `${src}: an erased form recorded`);
+        assert.deepEqual(checkTemplate(plain).erased, [], `${plain}: nothing erased`);
+    }
+    const keys = (src) => checkTemplate(src).erased;
+    assert.deepEqual(keys(slot("{(data.a)}")), ["erased:paren"]);
+    assert.deepEqual(keys(slot("{data.a!}")), ["erased:non-null"]);
+    assert.deepEqual(keys(slot("{data.a as string}")), ["erased:as"]);
+    assert.deepEqual(keys(slot("{data.a satisfies string}")), ["erased:satisfies"]);
+    assert.deepEqual(keys("({ data }: { data: any }): any => <Text>a</Text>"), ["erased:param-type", "erased:return-type"]);
+    // the formatter's parentheses around an element are not a form a model chose
+    assert.deepEqual(keys("({ data }) => (\n  <List>{data.xs.map(x => (<Li>{x}</Li>))}</List>\n)"), []);
+    // inside a refused construct too, once per node, in position order
+    assert.deepEqual(keys(slot("{(data.a as number).toFixed(2)}")), ["erased:paren", "erased:as"]);
 });
 
 test("erasing never admits what it holds: each construct inside parentheses, as or ! is refused by its own name", () => {
@@ -490,8 +545,9 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
         Stack: [...blocks, "mapText"],
         Row: [...blocks],
         List: ["Li", "map"],
-        Text: ["text", "slot", "string"],
-        Li: ["text", "slot", "string"],
+        // an inline Link (Shane, 2026-12-08)
+        Text: ["text", "slot", "string", "Link"],
+        Li: ["text", "slot", "string", "Link"],
         Link: ["text", "slot", "string"],
         Image: [],
     };
@@ -508,12 +564,28 @@ test("child fit: every slice-1 parent against every kind of child, as the spec s
     }
 });
 
-test("a Link inside Text or Li is refused with advice naming what to write (ruling C), counted as link-in-text", () => {
-    for (const p of ["Text", "Li", "Link"]) {
-        const inner = `<${p}${p === "Link" ? ' href="https://a.example/"' : ""}>See <Link href={data.u}>here</Link></${p}>`;
-        const r = refused(p === "Li" ? `({ data }) => <List>${inner}</List>` : `({ data }) => <Stack>${inner}</Stack>`, "link-in-text", p);
-        assert.match(r.errors.find(e => e.construct === "link-in-text").text, /beside the <\w+> in a <Row> or <Stack>/);
+test("an inline Link stands in Text and Li, among text and slots, in any position (Shane, 2026-12-08); never in a Link", () => {
+    for (const p of ["Text", "Li"]) {
+        const wrap = (inner) => p === "Li" ? `({ data }) => <List><Li>${inner}</Li></List>` : `({ data }) => <Stack><Text>${inner}</Text></Stack>`;
+        for (const inner of ['See <Link href={data.u}>here</Link>', '<Link href={data.u}>here</Link> now', 'at <Link href="https://a.example/">{data.n}</Link> now {data.m}',
+            '<Link href={data.u}>a</Link><Link href={data.v}>b</Link>', "{data.a}<Link href={data.u}>{data.b}</Link>{data.c}"])
+            accepted(wrap(inner), `${p}: ${inner}`);
+        // the link inside is held to everything a top-level Link is held to
+        refused(wrap("See <Link>here</Link>"), "missing:href", p);
+        refused(wrap('See <Link href="javascript:alert(1)">here</Link>'), "href-scheme", p);
+        refused(wrap('See <Link href={data.u} target="_blank">here</Link>'), "attribute:target", p);
+        refused(wrap("See <Link href={data.u}><Text>x</Text></Link>"), "element-in-text", p);
+        refused(wrap("See <Link href={data.u}>{data.x.toFixed(2)}</Link>"), "toFixed", p);
     }
+    // a link never holds a link; Text and every other element stand beside a text-bearing element, not in it
+    const ll = refused('({ data }) => <Stack><Link href={data.u}>See <Link href={data.v}>here</Link></Link></Stack>', "link-in-link");
+    assert.equal(ll.errors.find(e => e.construct === "link-in-link").text, "a <Link> inside a <Link> is not in the view language; a link holds text and slots only");
+    refused('({ data }) => <Stack><Text>a<Link href={data.u}>b<Link href={data.v}>c</Link></Link></Text></Stack>', "link-in-link");
+    assert.match(refused("({ data }) => <Stack><Text>a <Text>b</Text></Text></Stack>", "element-in-text").errors[0].text, /^<Text> holds text, slots and <Link> only; put <Text> beside it/);
+    assert.match(refused('({ data }) => <Stack><Link href={data.u}><Text>b</Text></Link></Stack>', "element-in-text").errors[0].text, /^<Link> holds text and slots only; put <Text> beside it/);
+    for (const c of ["Stack", "Row", "List", "Image"]) refused(`({ data }) => <Stack><Text>a <${c} /></Text></Stack>`, "element-in-text", c);
+    refused("({ data }) => <Stack><Text>a <Bogus /></Text></Stack>", "unknown:Bogus");
+    refused('({ data }) => <Stack><Text>a <A.Link href="https://a.example/">b</A.Link></Text></Stack>', "member-tag");
 });
 
 test("an element in a text-bearing component, Li outside a List, text or a slot directly in a block", () => {
@@ -717,6 +789,152 @@ test("text that does not parse is one error at its place, never a crash", () => 
     }
 });
 
+// --- spans: where each error starts and ends ---
+
+test("spans: every construct a refusal row answered spans text of the template (checked in refused(), listed here)", () => {
+    // the rows above reach this many construct keys; a key that never appears is not checked, so the count is held
+    assert.ok(SPANS.size >= 120, `construct keys seen: ${SPANS.size}`);
+});
+
+test("spans: a line ends at LF, CRLF, a lone CR, U+2028 and U+2029, each one break, and a column counts from the break", () => {
+    for (const [name, br] of [["LF", "\n"], ["CRLF", "\r\n"], ["CR", "\r"], ["U+2028", "\u2028"], ["U+2029", "\u2029"]]) {
+        const src = `({ data }) =>${br}<Stack>${br}<Text>{data.x.toFixed(2)}</Text></Stack>`;
+        const e = refused(src, "toFixed", name).errors.find(x => x.construct === "toFixed");
+        assert.deepEqual([e.line, e.col, e.endLine, e.endCol], [3, 15, 3, 22], name);
+    }
+    // a CR and an LF apart are two breaks; CRLF is one
+    const e = refused("({ data }) =>\r\r\n<Text>{data.x.toFixed(2)}</Text>", "toFixed").errors.find(x => x.construct === "toFixed");
+    assert.deepEqual([e.line, e.col], [3, 15]);
+});
+
+test("spans: each kind of node an error names spans exactly that node", () => {
+    const at = (src, key) => { const r = checkTemplate(src); const e = r.errors.find(x => x.construct === key); assert.ok(e, `${src}: ${key} in ${JSON.stringify(r.errors)}`); return spanText(src, e); };
+    assert.equal(at(slot("{data.a ? data.b : data.c}"), "ternary"), "data.a ? data.b : data.c");
+    assert.equal(at(slot("{data.p.toFixed(2)}"), "toFixed"), "toFixed");
+    assert.equal(at(slot("{(data.x + 1)}"), "arithmetic"), "data.x + 1");
+    assert.equal(at(slot("{data[k]}"), "computed-member"), "k");
+    assert.equal(at(slot("{window}"), "free-name:window"), "window");
+    assert.equal(at(`({ data }) => <Stack><Image src={data.p} alt="x"><Text>a</Text></Image></Stack>`, "image-children"), "<Text>a</Text>");
+    assert.equal(at(`({ data }) => <Stack style={{ a: 1 }}><Text>a</Text></Stack>`, "attribute:style"), "style");
+    assert.equal(at(`({ data }) => <Stack><Text>{data.a}</Text></Stack>; <Text>b</Text>`, "second-expression"), "<Text>b</Text>");
+    assert.equal(at("const x = 1", "statement:const"), "const");
+    assert.equal(at(`({ data }) => <Stack>\n  <Text>{data.a &&\n data.b}</Text>\n</Stack>`, "and"), "data.a &&\n data.b");
+    // a span past the BMP counts two units for the astral character, as ViewError states
+    assert.equal(at(slot("😀 {data.a + 1}"), "arithmetic"), "data.a + 1");
+    // a syntax stop is a place: an empty span at the point the parser stopped
+    const r = checkTemplate("({ data }) => <Text>a</Text");
+    assert.equal(r.errors[0].construct, "syntax");
+    assert.equal(spanText("({ data }) => <Text>a</Text", r.errors[0]), "");
+    // the caps span the whole template
+    const big = `({ data }) => <Text>${"a".repeat(9000)}</Text>`;
+    assert.equal(spanText(big, checkTemplate(big).errors[0]), big);
+});
+
+// --- one pass: an error behind a refusal is reported in the same compile ---
+
+const W = "<Bogus />"; // the second error: an unknown tag, nested behind each refused construct
+const T = (inner) => slot(inner);
+/** Each construct key family that can hold a node, with a template holding W behind it. */
+const CARRIERS = {
+    "and": T(`{data.a && ${W}}`), "or": T(`{data.a || ${W}}`), "ternary": T(`{data.a ? ${W} : data.b}`),
+    "default-value": T(`{data.a ?? ${W}}`), "comparison": T(`{data.a === ${W}}`), "arithmetic": T(`{data.a - ${W}}`),
+    "concatenation": T(`{"x" + ${W}}`), "operator": T(`{data.a & ${W}}`), "comma": T(`{data.a, ${W}}`),
+    "template-literal": T(`{\`\${${W}}\`}`), "tagged-template": T(`{f\`\${${W}}\`}`),
+    "array-literal": T(`{[${W}]}`), "object-literal": T(`{{ a: ${W} }}`), "function": T(`{() => ${W}}`),
+    "assignment": T(`{data.a = ${W}}`), "new": T(`{new Thing(${W})}`), "clock": T(`{new Date(${W})}`),
+    "call": T(`{f(${W})}`), "hook": T(`{useMemo(${W})}`), "random": T(`{Math.random(${W})}`),
+    "method": T(`{data.a.frob(${W})}`), "map-placement": T(`{data.xs.map(x => ${W})}`),
+    "computed-member": T(`{data[${W}]}`), "element-in-braces": inStack(`{<Text>${W}</Text>}`),
+    "spread-child": inStack(`{...[${W}]}`), "spread-attribute": `({ data }) => <Stack {...{ a: ${W} }}><Text>a</Text></Stack>`,
+    "event-handler": `({ data }) => <Stack onClick={() => ${W}}><Text>a</Text></Stack>`,
+    "attribute": `({ data }) => <Stack style={{ a: ${W} }}><Text>a</Text></Stack>`,
+    "namespaced-attribute": `({ data }) => <Stack a:b={${W}}><Text>a</Text></Stack>`,
+    "duplicate-attribute": `({ data }) => <Link href="https://a.example" href={${W}}>a</Link>`,
+    "element-attribute": `({ data }) => <Link href=${W}>a</Link>`,
+    "key": `({ data }) => <List>{data.xs.map(x => <Li key={${W}}>{x.a}</Li>)}</List>`,
+    "built-url": `({ data }) => <Link href={"https://a.example/" + ${W}}>a</Link>`,
+    "slot-in-alt": `({ data }) => <Image src={data.p} alt={[${W}]} />`,
+    "map-callback": inStack(`{data.xs.map(${W})}`), "map-body": inStack(`{data.xs.map(x => [${W}])}`),
+    "optional-map": inStack(`{data?.xs.map(x => ${W})}`), "shadow-data": inStack(`{data.xs.map(data => ${W})}`),
+    "list-child": `({ data }) => <List><Stack>${W}</Stack></List>`, "li-outside-list": `({ data }) => <Stack><Li>${W}</Li></Stack>`,
+    "link-in-link": `({ data }) => <Link href="https://a.example"><Link href="https://b.example">${W}</Link></Link>`, "element-in-text": T(`<Stack>${W}</Stack>`),
+    "image-children": `({ data }) => <Image src={data.p} alt="a">${W}</Image>`,
+    "html-a": `({ data }) => <script>${W}</script>`, "html-b": `({ data }) => <svg>${W}</svg>`,
+    "html-c": `({ data }) => <template>${W}</template>`, "html-d": `({ data }) => <bdo>${W}</bdo>`,
+    "html-later": `({ data }) => <div>${W}</div>`, "later": `({ data }) => <Table>${W}</Table>`,
+    "unknown": `({ data }) => <Foo>${W}</Foo>`, "member-tag": `({ data }) => <A.B>${W}</A.B>`,
+    "namespaced-tag": `({ data }) => <a:b>${W}</a:b>`, "not-an-arrow": `<Stack>${W}</Stack>`,
+    "async": `async ({ data }) => <Stack>${W}</Stack>`, "parameter": `({ d }) => <Stack>${W}</Stack>`,
+    "body-not-jsx": `({ data }) => [${W}]`, "second-expression": `({ data }) => <Stack><Text>a</Text></Stack>; ${W}`,
+    "text-in-block": `({ data }) => <Stack>words<Text>${W}</Text></Stack>`,
+    "slot-in-block": `({ data }) => <Stack>{data.a}<Text>${W}</Text></Stack>`,
+};
+// every method the error advice names carries its arguments the same way
+// (each method the readonly dialect runs on a JSON value, read from its own lists, as the refusal is)
+for (const m of new Set([...METHODS_BY_KIND.string, ...METHODS_BY_KIND.number, ...METHODS_BY_KIND.array, "toString", "toSorted"]))
+    if (m !== "map") CARRIERS[m] = T(`{data.a.${m}(${W})}`);
+/** The families that cannot hold a node, each with why. */
+const LEAVES = {
+    "syntax": "nothing past the stop is read", "statement": "nothing after the word is read",
+    "block-body": "a block body is skipped unread", "size-cap": "nothing is parsed", "depth-cap": "the parse stops at the cap",
+    "type": "a type holds no expression", "number-literal": "a leaf", "string-literal": "a leaf", "regex": "a leaf",
+    "bidi": "a leaf", "escaped-name": "a leaf", "free-name": "a leaf", "index-outside-key": "a leaf",
+    "paren-ends-optional": "a chain of names", "missing": "an absent value", "braced-href": "a string",
+    "literal-src": "a string", "href-scheme": "a string", "shape-conflict": "between two chains",
+};
+
+test("one pass: an unknown tag behind every refused construct is reported in the same compile, in source order", () => {
+    for (const [key, src] of Object.entries(CARRIERS)) {
+        const r = checkTemplate(src);
+        const keys = r.errors.map(e => e.construct ?? "");
+        assert.ok(keys.some(k => k === key || k.startsWith(key + ":")), `${src}: ${key} in ${JSON.stringify(keys)}`);
+        assert.ok(keys.includes("unknown:Bogus"), `${src}: the nested error is reported too, got ${JSON.stringify(keys)}`);
+        const pos = r.errors.map(e => [e.line, e.col]);
+        assert.deepEqual(pos, [...pos].sort((a, b) => a[0] - b[0] || a[1] - b[1]), `${src}: errors in source order`);
+        // each node is checked once: no two errors at the same place with the same key
+        assert.equal(new Set(r.errors.map(e => `${e.line}:${e.col}:${e.construct}`)).size, r.errors.length, `${src}: one error per node and key`);
+    }
+});
+
+test("one pass: every construct family a refusal row answered is a carrier with a row above, or a leaf with a reason", () => {
+    for (const k of SPANS.keys()) {
+        const fam = k.split(":")[0];
+        assert.ok(Object.hasOwn(CARRIERS, fam) || Object.hasOwn(LEAVES, fam), `the family ${fam} (from ${k}) has no one-pass row and no leaf reason`);
+    }
+});
+
+test("one pass: a .map over a refused receiver still checks its body, and records none of its chains", () => {
+    const r = checkTemplate(inStack(`{data.xs.slice(0, 3).map(x => <Li><Bogus /></Li>)}`));
+    assert.deepEqual(r.errors.map(e => e.construct), ["slice", "li-outside-list", "element-in-text", "unknown:Bogus"]);
+    const q = checkTemplate(`({ data }) => <List>{data.xs.filter(x => x.ok).map(x => <Li>{x.name.toFixed(1)}</Li>)}</List>`);
+    assert.deepEqual(q.errors.map(e => e.construct), ["filter", "toFixed"]);
+    assert.deepEqual(q.chains.map(c => c.chain.text), ["data.xs"], "only the receiver's chain reaches level 2");
+});
+
+test("one pass: a refused .map callback's parameters stay bound, destructured names too: no free-name error for them", () => {
+    const keys = (src) => checkTemplate(src).errors.map(e => e.construct);
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map(({ a }) => <Li>{a}</Li>)}</List>"), ["map-callback"]);
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map(({ a: { b }, ...r }) => <Li>{b}{r.c}</Li>)}</List>"), ["map-callback"]);
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map(([a, b]) => <Li>{a}{b}</Li>)}</List>"), ["map-callback"]);
+    assert.deepEqual(keys("({ data }) => <List>{data.a.map(i => <><Li>{i}</Li></>)}</List>"), ["map-body"]);
+    // a default is an expression inside the refused callback: collected for level 2 like any other, not bound
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map((a = window) => <Li>{a}</Li>)}</List>"), ["map-callback"]);
+    // and a name the callback does not bind is still refused behind the refusal
+    assert.deepEqual(keys("({ data }) => <List>{data.x.map(({ a }) => <Li>{zz}</Li>)}</List>"), ["map-callback", "free-name:zz"]);
+});
+
+test("one pass: the error bound holds, the rest counted as more (a row at the bound and one past it)", async () => {
+    const { formatErrors } = await import("../src/view/view-outline.ts");
+    const { VIEW_MAX_ERRORS } = await import("../src/view/view-node.ts");
+    const n = (k) => inStack(Array.from({ length: k }, (_, i) => `<Text>{data.a${i} && ${W}}</Text>`).join(""));
+    const at = checkTemplate(n(VIEW_MAX_ERRORS / 2));
+    assert.equal(at.errors.length, VIEW_MAX_ERRORS);
+    assert.ok(!/more/.test(formatErrors(at.errors)), "at the bound: nothing counted");
+    const past = checkTemplate(n(VIEW_MAX_ERRORS / 2 + 1));
+    assert.equal(past.errors.length, VIEW_MAX_ERRORS + 2);
+    assert.match(formatErrors(past.errors), /\+2 more$/);
+});
+
 // --- defaults, type words, type arguments on a call, and names Object.prototype also has ---
 
 test("a default on the root parameter is refused in every place one can stand, as parameter and nothing else", () => {
@@ -740,24 +958,36 @@ test("type words outside the form: true and false are literal types; never, void
     // a keyword takes no generic arguments and no dotted tail (a name does): the keyword list is what tells them apart
     refused(slot("{data.a as string<number>}"), "type:other");
     refused(slot("{data.a as any.x}"), "type:other");
-    refused(slot("{data.a as }"), "type:other");
+    // an absent type is a syntax error, as tsc reads it ("Type expected"), at the place the type was expected
+    for (const src of [slot("{data.a as }"), slot("{data.a satisfies }"), "({ data }: ) => <Text>a</Text>", "({ data }) => <List>{data.a.map((i: ) => <Li>{i}</Li>)}</List>"]) {
+        const r = refused(src, "syntax");
+        assert.deepEqual(r.errors.map(e => e.text), ["expected a type"], src);
+    }
 });
 
-test("type arguments on a call are refused by name; only the receiver and the arguments are read as chains", () => {
+test("type arguments on a call are refused by name, and the call is checked as written without them in the same pass", () => {
+    // [template, the chains read, every construct refused]: the method or function name is never read as a data key
     const rows = [
-        ["({ data }) => <List>{data.items.map<Item>(i => <Li>{i}</Li>)}</List>", ["data.items"]],
-        ["({ data }) => <List>{data.items.map<Array<Item>>(i => <Li>{i}</Li>)}</List>", ["data.items"]],
-        [slot("{data.a.map<Item>(data.e)}"), ["data.a", "data.e"]],
-        [slot("{data.x.toFixed<number>(2)}"), ["data.x"]],
-        [slot("{data.x?.toFixed<number>(2)}"), ["data.x"]],
-        [slot("{f<T>(data.x)}"), ["data.x"]],
-        // a type kind 13 refuses is still a type: tsc reads the run as type arguments
-        [slot("{data.a<() => never>(data.e)}"), ["data", "data.e"]],
+        // a .map where iteration stands is checked as the iteration it is: its body's chains are read
+        ["({ data }) => <List>{data.items.map<Item>(i => <Li>{i}</Li>)}</List>", ["data.items", "i"], ["generic-call"]],
+        ["({ data }) => <List>{data.items.map<Array<Item>>(i => <Li>{i}</Li>)}</List>", ["data.items", "i"], ["generic-call"]],
+        ["({ data }) => <List>{data.items.map<Item>(i => i.x)}</List>", ["data.items"], ["generic-call", "map-body"]],
+        [slot("{data.items.map<Item>(i => <Li>{i}</Li>)}"), ["data.items", "i"], ["generic-call", "map-placement"]],
+        [slot("{data.a.map<Item>(data.e)}"), ["data.a", "data.e"], ["generic-call", "map-callback", "map-placement"]],
+        // a refused method or function is named beside the type arguments
+        [slot("{data.x.toFixed<number>(2)}"), ["data.x"], ["generic-call", "toFixed"]],
+        [slot("{data.x?.toFixed<number>(2)}"), ["data.x"], ["generic-call", "toFixed"]],
+        [slot("{data.a.filter<T>(f)}"), ["data.a"], ["filter", "generic-call"]],
+        [slot("{Math.random<T>()}"), [], ["generic-call", "random"]],
+        [slot("{f<T>(data.x)}"), ["data.x"], ["call:f", "generic-call"]],
+        // a type kind 13 refuses is still a type: tsc reads the run as type arguments, and `data.a(...)` is a method call
+        [slot("{data.a<() => never>(data.e)}"), ["data", "data.e"], ["generic-call", "method:a"]],
     ];
-    for (const [src, chains] of rows) {
+    for (const [src, chains, keys] of rows) {
         const r = refused(src, "generic-call");
         assert.match(r.errors.find(e => e.construct === "generic-call").text, /^a type argument on a call is not in the view language; write the call without <\.\.\.>$/);
         assert.deepEqual(r.chains.map(c => c.chain.text).sort(), [...chains].sort(), `${src}: the chains`);
+        assert.deepEqual([...new Set(r.errors.map(e => e.construct))].sort(), keys, `${src}: the constructs`);
     }
 });
 

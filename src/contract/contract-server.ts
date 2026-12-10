@@ -82,18 +82,16 @@ export function backendStateFrom(input: {
     return proven ? "ok" : "unreachable";
 }
 
-/** Pick a grounding model (the one that answers "where on screen is X" with a box) out of a model list, by
+/** First qwen2.5vl on a server model list (7b → 3b → any qwen*vl) — the grounding
+ *  model auto-detect used when the field is blank. "" if none present. Pure; shared
+ *  by the settings UI and ml.agent so they resolve the same effective model.
+ *
+ *  Pick a grounding model (the one that answers "where on screen is X" with a box) out of a model list, by
  *  preference: the 7B qwen2.5vl, then the 3B, then any qwen VL. Empty string when the server has none, which
  *  is a real answer -- grounded locate is then simply unavailable rather than silently delegated. */
 export const detectGroundingModel = (models: string[]): string =>
     models.find(m => m === "qwen2.5vl:7b") || models.find(m => m === "qwen2.5vl:3b") || models.find(m => /qwen.*vl/i.test(m)) || "";
 
-/** A model resident in Ollama, from OLLAMA_PS. `vramGB` is the portion in VRAM
- *  (null when fully on CPU); `sizeGB` is the total footprint — together they
- *  reveal CPU-only (vram 0) vs partial offload (0 < vram < size) vs full GPU.
- *  `contextLength` is the num_ctx it was LOADED with — Ollama preallocates the
- *  KV cache for the whole window, so it's a big share of `vramGB` (null when the
- *  server is too old to report it). */
 /** How the user can invoke the HUD composer on THIS browser, read at runtime (GET_INVOCATION).
  *  The keyboard shortcut is user-rebindable at <scheme>://extensions/shortcuts, so it must never
  *  be hardcoded in a prompt or doc — `shortcut` is whatever is bound right now, `""` when the user
@@ -115,7 +113,14 @@ export interface LoadedModelGpu { id: string; runner: string; vramBytes: number;
     /** This DEVICE's own memory split, raw from the server (see LoadedModel.memory). */
     memory?: unknown }
 
-/** A model RESIDENT in the server right now, as `/api/ps` reports it: how much it occupies, where, and for
+/** A model resident in Ollama, from OLLAMA_PS. `vramGB` is the portion in VRAM
+ *  (null when fully on CPU); `sizeGB` is the total footprint — together they
+ *  reveal CPU-only (vram 0) vs partial offload (0 < vram < size) vs full GPU.
+ *  `contextLength` is the num_ctx it was LOADED with — Ollama preallocates the
+ *  KV cache for the whole window, so it's a big share of `vramGB` (null when the
+ *  server is too old to report it).
+ *
+ *  A model RESIDENT in the server right now, as `/api/ps` reports it: how much it occupies, where, and for
  *  how much longer. Both rounded GB and exact bytes are carried, because the readouts want the first and the
  *  resource panel bands want the second -- rounding accumulates visible error once you subtract. */
 export interface LoadedModel {

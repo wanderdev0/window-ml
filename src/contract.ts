@@ -28,6 +28,7 @@ export * from "./contract/contract-chat";
 export * from "./contract/contract-config";
 export * from "./contract/contract-pointers";
 export * from "./contract/contract-run";
+export * from "./contract/contract-view";
 import { RebuildConfig } from "./contract/contract-messages";
 import { DerefValue } from "./contract/contract-pointers";
 import { VisionMemory, ShotBox } from "./contract/contract-render";
