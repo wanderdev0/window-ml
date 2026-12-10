@@ -308,6 +308,13 @@ export class SessionServer {
         return row;
     }
 
+    /** The person moved a run to another tab (MOVE_RUN.md); send its row, one upsert, and return it. */
+    onTab(hash: string, tabId: number, page: { url?: string; title?: string }): SessionSummary | null {
+        const row = this.index.onTab(hash, tabId, page);
+        if (row) this.broadcastIndex({ type: "upsert", session: row });
+        return row;
+    }
+
     /** A tab's top frame moved (the browser's report); send the rows whose current page changed, and return them. */
     pageMoved(tabId: number, url: string): SessionSummary[] {
         const rows = this.index.pageMoved(tabId, url);

@@ -23,7 +23,7 @@ import { makeFilesMount, FILES_OPEN_WORDS } from "./files-mount";
 import { restrictedCharge, chargeMemfsListings } from "./listing-charge";
 import { makeRequester, type FilesShared } from "./files-wire";
 import { cellBoundary, cellDropped, onSpending } from "./cell-gate";
-import { shownText } from "./pkg-card";
+import { cutText, shownText } from "./pkg-card";
 import { unpackWheel } from "./pkg-archive";
 import { sharePackages, type SharedPackages } from "./shared-packages";
 
@@ -505,20 +505,23 @@ async function complete(code: string, line: number, column: number, bench?: "rea
  * Put the wheels this worker lacks into `/shared/packages`, after its lockdown, from JS: no `fetch` is needed (measured:
  * notebooks/python-packages/probe-install.mjs). Each wheel is unpacked in memory first (`unpackWheel`: every entry read,
  * checked and inflated, so a refused wheel writes nothing), then written by `packages.put`, whose window runs no Python
- * (shared-packages.ts). A write that fails partway leaves part of the wheel, marked; the next cell is handed it again and
- * writes it over that part. A compiled library is loaded when it is first imported, not here.
+ * (shared-packages.ts). An entry that clashes with what is installed (a part of its path is a file there, or it names a
+ * directory there) refuses the wheel before anything is written. A write that fails partway for any other reason leaves
+ * part of the wheel, marked; the next cell is handed it again and writes it over that part. A compiled library is
+ * loaded when it is first imported, not here.
  * @param wheels the run's installs, in the order they were installed
- * @returns null when every one is in place, else which one failed and why
+ * @returns null when every one is in place, else which one failed and why, and whether it clashes with a package
+ *  already installed in this run (then the next cell fails the same way)
  */
-async function installWheels(wheels: WheelBytes[]): Promise<string | null> {
+async function installWheels(wheels: WheelBytes[]): Promise<{ text: string; clash: boolean } | null> {
     if (!wheels.some((w) => !installedWheels.has(w.sha256))) return null;
     await getPyodide();   // booted, so `packages` is set
     for (const w of wheels) {
         if (installedWheels.has(w.sha256)) continue;
         const unpacked = await unpackWheel(new Uint8Array(w.bytes));
-        if (!unpacked.ok) return shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text;
+        if (!unpacked.ok) return { text: shownText(`${w.filename} could not be unpacked (${unpacked.why})`).text, clash: false };
         try { packages!.put(unpacked.files); }
-        catch (e) { return shownText(`${w.filename} could not be unpacked (${String((e as Error)?.message ?? e).trim().split("\n").pop()})`).text; }
+        catch (e) { return { text: `${cutText(shownText(w.filename).text)}: ${String((e as Error)?.message ?? e)}`, clash: (e as { clash?: unknown })?.clash === true }; }
         installedWheels.add(w.sha256);
     }
     return null;
@@ -673,7 +676,7 @@ function onMessage(e: MessageEvent): void {
     runChain = runChain
         .then(() => { runningId = msg.id; return installWheels(wheels); })
         .then((failed) => failed !== null
-            ? { ok: false, stdout: "", error: `Not run: a package this run installed could not be put in place: ${failed}. Nothing of the cell ran; the next cell tries again.`, installFailed: true } as RunResult
+            ? { ok: false, stdout: "", error: `Not run: a package this run installed could not be put in place: ${failed.text}. Nothing of the cell ran; ${failed.clash ? "this wheel clashes with a package already installed in this run, so trying again fails the same way" : "the next cell tries again"}.`, installFailed: true } as RunResult
             : run(msg.code, msg.image ?? null, msg.hardened !== false, onStdout, msg.persist === true, onStarted, msg.wire === true, msg.run ?? null, msg.id, msg.inside === true, Array.isArray(msg.libraries) ? msg.libraries : [], msg.bridges === true))
         .then(
             (result: RunResult) => {

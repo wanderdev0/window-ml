@@ -27,6 +27,7 @@ you add an emitter.
 | `pyodide/reap` (`key` = principal, `ms` = idle time, `detail.live`) | `offscreen.ts` `reapWorker` | An idle worker was shut (`py-reap.ts`); `detail.live` when it held a run's namespace, which is lost; `detail.between` when that run's turn had ended. |
 | `pyodide/respawn` (`key` = principal, `detail.mode`) | `offscreen.ts` `ensureWorker` | A principal's worker was killed and is starting fresh: its kept bench namespace died with the old worker. |
 | `fetch-cache/evict` (`reason: budget`, `key`, `bytes`) | the page (`injected.ts`, `FetchCache`'s `onEvict`) | Page-origin, so only the tab that fetched the URL reads the key back. |
+| `run-state/drop` (`reason: restarted`, `key` = run id) | the worker (`dropUnlistedRestart`, `sw-sessions.ts`) | A page's run from before the browser restarted: nothing lists it. Its `ml_bgrun_` snapshot is deleted once the session index is restored. |
 | `sessions/evict` (`reason: retention / budget`, `key` = session hash, `bytes`, `detail.outcome`, `detail.idleDays`) | the worker (`SessionStore`'s `onEvicted`, `sw-sessions.ts`) | A saved session the store dropped on its own: past `sessionRetentionDays`, or to fit its size and count caps. Pinned sessions never appear. `outcome` is `deleted` today and will be `archived` once an archive folder exists. A `session.delete` is asked for, so it is not logged. |
 
 `tests/e2e/housekeeping.spec.mjs` covers what only a real browser can: the log surviving a stopped worker (CDP

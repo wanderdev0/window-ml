@@ -61,6 +61,10 @@ interface DebugBase {
     ts: number;
     save: boolean;
     session: SessionRef;
+    /** What a hub left out of this event so it fits one hub message (fit-event.ts): `"images"` for every picture, a
+     *  field's name for that field, or `"all"` for the stub that keeps only which event it is. Set on the WIRE to a
+     *  remote device only; never in the store, an export or what the model reads. Absent: the event is whole. */
+    omitted?: string[] | "all";
 }
 
 /** A chat turn STARTED. Emitted before the request goes out, so a turn is visible while it is still running
@@ -297,6 +301,9 @@ export interface DebugAgentStep extends DebugBase {
     /** Design A:a pending step whose background-hosted tool is BLOCKED on the human gate. The sidebar
      *  renders approve/deny controls (instead of "running…") and posts the decision back via SET_APPROVAL. */
     awaitingApproval?: boolean;
+    /** A gate a hub sent as the stub (`omitted: "all"`, fit-event.ts) in place of `awaitingApproval`: its arguments are
+     *  not here, so it is answered on the computer, and a client draws no buttons for it. */
+    approvalOnComputer?: true;
     /** `thought` = the assistant's user-facing PROSE (content); `reasoning` = its separate thinking
      *  channel (reasoning_content / message.thinking), rendered as a collapsible "think" section. */
     thought?: string; reasoning?: string | null; tool?: string; arguments?: Record<string, unknown>; result?: string;
