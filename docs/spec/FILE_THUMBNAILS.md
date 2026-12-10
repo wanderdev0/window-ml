@@ -43,7 +43,7 @@ A picture drawn on the runtime (proposed). The alternatives, with what each cost
 
 | | Raw bytes to the client | A thumbnail drawn on the runtime |
 | --- | --- | --- |
-| Bytes over the hub for one 3 MB phone photo | 3 MB, and more than one sealed message (below) | under 48 KiB (the cap); typically far less **(unchecked: no measurement of WebP at 160 px)** |
+| Bytes over the hub for one 3 MB phone photo | 3 MB, and more than one sealed message (below) | under 48 KiB (the cap); measured 1.8 to 9.5 KB at quality 0.8 for 14 public-domain photographs and scans (colour photographs 1.8 to 4.6 KB) and 1.6 to 3.6 KB for 6 plots, so the step below 0.8 never ran (`notebooks/thumbs/thumb-figures.ipynb`) |
 | A grid of 30 such photos on a phone on cellular | about 90 MB | at most 1.4 MiB |
 | Fits one `COMMAND_RESULT` | no: one message is at most 1 MiB less 1 KiB (window-ml-hub `crates/relay/src/limits.rs:53`) and the runtime-to-client direction has no chunked path (`file.put` goes client to runtime only, `docs/dev/hub-client.md`, "A PDF, or a text file that will not go whole") | yes, by twenty times |
 | Whose decoder meets a hostile file | the chat page's (a phone's WebView, any browser) | the runtime's, in a worker that is killed on overrun; the client decodes only pixels the runtime re-encoded |
@@ -167,10 +167,10 @@ should wait behind a compaction batch is an open question.
 | Bound | Value | Why this figure |
 | --- | --- | --- |
 | `THUMB_SOURCE_MAX` | 20 MiB of file | the runtime's own file cap for a PDF and the hub's file chunks (`docs/dev/hub-client.md:118`, "the runtime's 20 MiB") |
-| `THUMB_PIXELS_MAX` | 40 megapixels, from the header | 160 MB of RGBA if the decoder materialises the full image; covers a 12 to 24 MP phone photo with room, refuses a 48 MP or larger one **(unchecked: whether Chromium's `createImageBitmap` with `resizeWidth` decodes JPEG at a reduced scale, which would allow a larger bound)** |
+| `THUMB_PIXELS_MAX` | 40 megapixels, from the header | 160 MB of RGBA, and the decoder does materialise the full image: with `resizeWidth` the renderer's peak rise is the same as without it, about 1.07 times the RGBA (205 MB at 48 MP, 461 MB at 108 MP, measured in the offscreen document's worker, Chromium 151, `notebooks/thumbs/thumb-figures.ipynb`), so `resizeWidth` does not allow a larger bound; covers a 12 to 24 MP phone photo with room, refuses a 48 MP or larger one |
 | `THUMB_SIDE` | 160 px longest side | the tile, at about 2x |
 | `THUMB_MAX_BYTES` | 48 KiB of image bytes | 64 KiB as base64: one sixteenth of the hub's message |
-| `THUMB_TIMEOUT_MS` | 5 s for decode and encode | a 20 MiB JPEG should decode in well under a second **(unchecked)**; past it the worker is terminated |
+| `THUMB_TIMEOUT_MS` | 5 s for decode and encode | a 21 MiB JPEG (24 MP) decodes and encodes in at most 146 ms, a 40 MP one in at most 143 ms, about 3% of the bound (`notebooks/thumbs/thumb-figures.ipynb`); past it the worker is terminated |
 | queue on the runtime | 16 waiting; past it `unavailable`, "busy drawing previews, try again" | four in flight from each of a few clients |
 
 Exported constants in one file, so a changed value moves its boundary test with it, as `docs/dev/pdf.md` "The bounds"
@@ -349,9 +349,10 @@ The mounts slice (FILE_ATTACHMENTS.md item 8) extends `mount` when it lists `ml.
 
 ## Open
 
-- **(open) The pixel bound.** 40 MP is a guess. Whether Chromium decodes a JPEG at a reduced DCT scale when
-  `createImageBitmap` is given `resizeWidth` decides whether a 48 MP or 108 MP phone photo can be drawn within a sane
-  memory budget. To measure in the offscreen document before slice 1 fixes the figure.
+- **(open) The pixel bound.** Chromium does not decode a JPEG at a reduced scale when `createImageBitmap` is given
+  `resizeWidth` (measured, "The bounds"), so a decode costs about 4.3 bytes a pixel whatever the thumbnail's size, and
+  the bound is a memory budget: 40 MP is about 170 MB. Whether that budget is right for the offscreen document, and so
+  whether a 48 MP or 108 MP phone photo is refused or drawn, is still open.
 - **(open) Which worker.** The image worker is idle most of the time, but a compaction batch (`sw-image-compact.ts`)
   queues there; a grid's thumbnails behind a batch would wait. A second small worker, or a priority in the one worker.
 - **(open) One file per command, or a batch.** On a phone over cellular each command is a round trip with a sealed
