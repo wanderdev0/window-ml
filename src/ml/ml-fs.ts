@@ -14,8 +14,10 @@
 // member is EROFS without reaching the channel, and every node reads as read-only: `mode`, `access(W_OK)`, `chmod`.
 // `mkdir`, `rm`, `rename` and the rest of the name changes are EROFS until they land.
 
+import { quotedPath, statFsOf, type FsSpace } from "../python/files-reader";
+
 /** The reader's read ops, which the worker forwards (iso-channel.ts) and the offscreen document serves (fs-serve.ts). */
-export const FS_READ_OPS = ["stat", "opendir", "open", "read", "fstat", "close"] as const;
+export const FS_READ_OPS = ["stat", "opendir", "open", "read", "fstat", "close", "statfs"] as const;
 /** One of the reader's read ops: the name an `ml.fs` channel request carries. */
 export type FsReadOp = typeof FS_READ_OPS[number];
 
@@ -58,7 +60,7 @@ const PAGE = 500;
 const DESC: Record<string, string> = {
     ENOENT: "no such file or directory", ENOTDIR: "not a directory", EISDIR: "illegal operation on a directory",
     EBADF: "bad file descriptor", EACCES: "permission denied", EROFS: "read-only file system", EEXIST: "file already exists",
-    ENOSPC: "no space left on device", ENOTEMPTY: "directory not empty", EINVAL: "invalid argument", EIO: "i/o error", EAGAIN: "resource temporarily unavailable",
+    ENOSPC: "no space left on device", ENOTEMPTY: "directory not empty", EINVAL: "invalid argument", EIO: "i/o error", EAGAIN: "resource temporarily unavailable", ENOSYS: "function not implemented",
 };
 
 /** The encodings a read decodes to; anything else is refused by name. */
@@ -87,7 +89,7 @@ const UNSUPPORTED: Record<string, string> = {
     createWriteStream: "use open() with handle.write()",
     watch: "nothing watches the session's files", watchFile: "nothing watches the session's files", unwatchFile: "nothing watches the session's files",
     fchmod: "fs/promises has no fchmod",
-    mkdtemp: "make a folder under /files/agent with mkdir", statfs: "the quota is the filesQuotaMB setting",
+    mkdtemp: "make a folder under /files/agent with mkdir",
 };
 
 /**
@@ -117,7 +119,7 @@ type NodeError = Error & { code: string; syscall?: string; path?: string; dest?:
  * @param dest a two-path call's second path (`link`, `symlink`), as Node's `dest`
  */
 function nodeError(code: string, syscall: string, path?: string, dest?: string): NodeError {
-    const e = new Error(`${code}: ${DESC[code] ?? DESC.EIO}, ${syscall}${path === undefined ? "" : ` '${path}'`}${dest === undefined ? "" : ` -> '${dest}'`}`) as NodeError;
+    const e = new Error(`${code}: ${DESC[code] ?? DESC.EIO}, ${syscall}${path === undefined ? "" : ` ${quotedPath(path)}`}${dest === undefined ? "" : ` -> ${quotedPath(dest)}`}`) as NodeError;
     e.code = code;
     e.syscall = syscall;
     if (path !== undefined) e.path = path;
@@ -250,7 +252,7 @@ function flagSpec(flags: unknown): FlagSpec {
     if (flags === undefined || flags === null || flags === 0) return FLAGS.r;
     if (typeof flags === "number") throw unsupported("a numeric open flag", "use a string flag: 'r', 'r+', 'w', 'wx', 'a', or one with '+'");
     const f = typeof flags === "string" ? FLAGS[flags] : undefined;
-    if (!f) throw codeError("ERR_INVALID_ARG_VALUE", `The argument 'flags' is invalid. Received ${typeof flags === "string" ? `'${flags}'` : String(flags)}`, TypeError);
+    if (!f) throw codeError("ERR_INVALID_ARG_VALUE", `The argument 'flags' is invalid. Received ${typeof flags === "string" ? quotedPath(flags) : String(flags)}`, TypeError);
     return f;
 }
 
@@ -391,7 +393,7 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
         do {
             const page = await ask<{ entries: Array<{ name: string } & ReaderStat>; next?: string }>("opendir", [rel, { limit: PAGE, ...(cursor ? { cursor } : {}) }], "scandir", given);
             out.push(...page.entries);
-            if (out.length > ML_FS_READDIR_MAX) throw codeError("ERR_ML_FS_TOO_MANY", `ml.fs: more than ${ML_FS_READDIR_MAX.toLocaleString("en-US")} entries under '${given}'; list a smaller folder, or page it with opendir().`);
+            if (out.length > ML_FS_READDIR_MAX) throw codeError("ERR_ML_FS_TOO_MANY", `ml.fs: more than ${ML_FS_READDIR_MAX.toLocaleString("en-US")} entries under ${quotedPath(given)}; list a smaller folder, or page it with opendir().`);
             cursor = page.next;
         } while (cursor);
         return out;
@@ -746,7 +748,7 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
                 for (const e of await listAll(r, given)) {
                     const isDir = e.kind === "dir";
                     out.push(o.withFileTypes ? new Dirent(e.name, shown, isDir) : prefix + e.name);
-                    if (out.length > ML_FS_READDIR_MAX) throw codeError("ERR_ML_FS_TOO_MANY", `ml.fs: more than ${ML_FS_READDIR_MAX.toLocaleString("en-US")} entries under '${given}'; list a smaller folder, or page it with opendir().`);
+                    if (out.length > ML_FS_READDIR_MAX) throw codeError("ERR_ML_FS_TOO_MANY", `ml.fs: more than ${ML_FS_READDIR_MAX.toLocaleString("en-US")} entries under ${quotedPath(given)}; list a smaller folder, or page it with opendir().`);
                     // Under `/`, the one root listed (`files`) is the reader's own root, "".
                     if (o.recursive && isDir) await walk(r === null ? "" : r ? `${r}/${e.name}` : e.name, joinPath(shown, e.name), `${prefix}${e.name}/`);
                 }
@@ -763,6 +765,20 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
         },
         async stat(path: unknown) { const given = pathArg(path); return statsOf(await statOf(given, "stat")); },
         async lstat(path: unknown) { const given = pathArg(path); return statsOf(await statOf(given, "lstat")); },
+        // The space this session's files have (FILE_ATTACHMENTS.md, "Space and mounts"): Node's `StatFs` in blocks of one
+        // byte, the same figures for every path under /files, read live. A path that does not exist is ENOENT, as stat.
+        async statfs(path: unknown, options?: unknown) {
+            const given = pathArg(path);
+            const { rel } = locate(given, "statfs");
+            await statOf(given, "statfs");
+            const f = statFsOf(await ask<FsSpace>("statfs", [rel ?? ""], "statfs", given));
+            const big = !!options && typeof options === "object" && (options as { bigint?: unknown }).bigint === true;
+            const out: Record<string, number | bigint> = {};
+            // Node's fields in Node's order; `frsize` is `bsize`, as on Linux.
+            const g = { ...f, frsize: f.bsize };
+            for (const k of ["type", "bsize", "frsize", "blocks", "bfree", "bavail", "files", "ffree"] as const) out[k] = big ? BigInt(g[k]) : g[k];
+            return out;
+        },
         async access(path: unknown, mode: unknown = CONSTANTS.F_OK) {
             const given = pathArg(path);
             const s = await statOf(given, "access");

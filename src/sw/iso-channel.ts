@@ -89,7 +89,7 @@ const whole = (n: unknown): n is number => Number.isSafeInteger(n) && (n as numb
  */
 export function fsArgsOk(op: IsoFsOp, a: unknown[]): boolean {
     switch (op) {
-        case "stat": case "open": return a.length === 1 && typeof a[0] === "string";
+        case "stat": case "open": case "statfs": return a.length === 1 && typeof a[0] === "string";
         case "opendir": {
             const o = a[1] as { limit?: unknown; cursor?: unknown } | null;
             return a.length === 2 && typeof a[0] === "string" && !!o && typeof o === "object" && whole(o.limit) && (o.cursor === undefined || typeof o.cursor === "string") && Object.keys(o).every((k) => k === "limit" || k === "cursor");

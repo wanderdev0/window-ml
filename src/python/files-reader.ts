@@ -1,6 +1,30 @@
 // files-reader.ts — the shape of the ONE ranged reader under `/files`, as its front ends call it (FILE_ATTACHMENTS.md,
 // "`/files/` read by range, and `ml.fs`"; v3 as agreed between the session-store and async lanes, 2026-11-19).
 
+import { INVISIBLE } from "../agent/security";
+
+/** What {@link quotedPath} escapes: the quote that delimits the path, the backslash that escapes in it, C0, DEL and C1
+ *  controls, the two Unicode line separators, and every character that draws nothing or reorders the text around it. */
+const PATH_ESCAPED = new RegExp(`['\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]|${INVISIBLE.source}`, "gu");
+
+/** The most characters of a path {@link quotedPath} shows; the rest is counted, not shown. */
+export const PATH_SHOWN_MAX = 200;
+
+/**
+ * A path as a message the model reads may quote it: in single quotes, as Node's own errors quote one, so a plain path
+ * reads exactly as Node's. Each character that could end the quote, start a line or hide itself is written as its
+ * JavaScript escape (`\u{A}`), so the quoted text is a string literal that names the same file, and a name a script
+ * chose (a page's text it copied, say) can neither forge a second line nor step out of the quote and speak as the
+ * worker. Past {@link PATH_SHOWN_MAX} characters the path is cut, and the line says how long it was.
+ * @param p the path, as written
+ */
+export function quotedPath(p: string): string {
+    const chars = [...p];
+    const shown = (chars.length > PATH_SHOWN_MAX ? chars.slice(0, PATH_SHOWN_MAX).join("") : p)
+        .replace(PATH_ESCAPED, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`);
+    return chars.length > PATH_SHOWN_MAX ? `'${shown}'... (${chars.length} characters)` : `'${shown}'`;
+}
+
 /** A Node-shaped file system error: what every refused call of the reader rejects with, and nothing else. */
 export interface FsError {
     code: FsErrorCode;
@@ -11,7 +35,7 @@ export interface FsError {
 }
 
 /** The error codes the reader answers with; each maps one to one onto an errno in the Python mount. */
-export type FsErrorCode = "ENOENT" | "ENOTDIR" | "EISDIR" | "EBADF" | "EACCES" | "EROFS" | "EEXIST" | "ENOSPC" | "ENOTEMPTY" | "EINVAL" | "EIO" | "EAGAIN";
+export type FsErrorCode = "ENOENT" | "ENOTDIR" | "EISDIR" | "EBADF" | "EACCES" | "EROFS" | "EEXIST" | "ENOSPC" | "ENOTEMPTY" | "EINVAL" | "EIO" | "EAGAIN" | "ENOSYS";
 
 /** What `stat` answers for one path. `hidden` files are listed but their bytes are never read (EACCES). */
 export interface FileStat {
@@ -39,6 +63,38 @@ export interface DirEntryDetail {
     /** a hidden entry's way out: `remove` when the deciding rule is a session `hide` whose source is exactly this entry's
      *  stored path, `show` otherwise (a session `show` on the path then wins) */
     unhide?: "remove" | "show";
+}
+
+/**
+ * What `statfs` answers for a path under `/files` (FILE_ATTACHMENTS.md, "Space and mounts"): this session's quota for
+ * the files its runs make, what they take now with every open file's pending part counted, and the browser's estimate
+ * of the storage it has left, in bytes. A reader with no quota answers ENOSYS instead (only a reader built without one,
+ * in tests: the offscreen document always has one).
+ */
+export interface FsSpace {
+    /** The `filesQuotaMB` setting, in bytes. */
+    quota: number;
+    /** This session's stored files under `agent/`, plus what every file open for writing adds now. */
+    used: number;
+    /** The browser's own estimate of the storage it has left (`navigator.storage.estimate`), rounded by the browser; null
+     *  where it gives none. */
+    browserFree: number | null;
+}
+
+/** Node's `StatFs`, as `ml.fs.statfs` and Python's `os.statvfs` on `/files` give it. */
+export interface StatFsFigures { type: number; bsize: number; blocks: number; bfree: number; bavail: number; files: number; ffree: number }
+
+/**
+ * {@link FsSpace} as a file system's figures, in blocks of one byte so every figure is a byte count. The total is the
+ * quota; what a write may still take is the quota left, or the browser's estimate where that is smaller. With no
+ * estimate it is the quota left, which is exact about the quota. No inode limit, so `files` and `ffree` are 0, as Linux
+ * reports a file system without one.
+ * @param s the reader's answer
+ */
+export function statFsOf(s: FsSpace): StatFsFigures {
+    const left = Math.max(0, s.quota - s.used);
+    const free = Math.floor(s.browserFree === null ? left : Math.min(left, s.browserFree));
+    return { type: 0, bsize: 1, blocks: s.quota, bfree: free, bavail: free, files: 0, ffree: 0 };
 }
 
 /** How `openWrite` starts the pending part: empty, seeded by reference with the version it replaces, or only if new. */
@@ -70,6 +126,8 @@ export interface FilesChannel {
     read(fd: number, position: number, length: number, dest: Uint8Array): Promise<number>;
     fstat(fd: number): Promise<FileStat>;
     close(fd: number): Promise<void>;
+    /** The space this session's files have, for any path under `/files` that exists: {@link FsSpace}. */
+    statfs(path: string): Promise<FsSpace>;
     begin(): Promise<Txn>;
     openWrite(path: string, flags: WriteFlags, txn: Txn): Promise<{ wfd: number; size: number }>;
     /** Write `bytes` (≤ 512 KiB) at `position`; past the end zero-fills. ENOSPC leaves the txn open. */

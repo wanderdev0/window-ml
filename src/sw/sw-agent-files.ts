@@ -20,6 +20,14 @@ defineState({
 });
 
 /**
+ * What a session's run-made files take now, in bytes: the sum the reader's quota checks (agent-files.ts `usage`).
+ * @param hash the session
+ */
+export function agentFilesUsage(hash: string): Promise<number> {
+    return agentFiles().usage(hash);
+}
+
+/**
  * Delete every file a session's runs wrote, and its discard notes: the session was deleted (by the person, or by the
  * store's eviction with nothing archived). Never at a run's end, and not when the session is archived. A failure is a
  * housekeeping record, never a thrown error: the session's delete goes on without it.

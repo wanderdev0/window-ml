@@ -4,7 +4,7 @@
 import { maskName, maskOverlap, type SecretForm } from "../secret-mask";
 import { applySplice, fakeOverlap, fakeSecretBytes, findSlots, resolveSlots, type FakedForm } from "../secret-fake";
 import { holdsShownMarker } from "../secret-scrub";
-import { FILES_CHUNK, type DirPage, type FileStat, type FilesChannel, type FsError, type FsErrorCode, type Txn, type WriteFlags } from "../python/files-reader";
+import { FILES_CHUNK, type DirPage, type FileStat, type FilesChannel, type FsError, type FsErrorCode, type FsSpace, type Txn, type WriteFlags, quotedPath } from "../python/files-reader";
 import { AgentFilesError, type AgentFiles, type AgentOp, type LostWrite } from "./agent-files";
 
 /** One file the person attached to a session, as the shelf holds it: what the reader lists under `attached/<handle>/<name>`. */
@@ -85,7 +85,7 @@ interface Volume {
 /** A Node-shaped error, the only thing a refused call rejects with. Its message names the call and the path as the
  *  caller spelled it, never a key, a server or anything the source said. */
 function fsError(code: FsErrorCode, syscall: string, path?: string, message?: string): FsError {
-    return { code, syscall, ...(path === undefined ? {} : { path }), message: message ?? `${code}: ${syscall}${path === undefined ? "" : ` '${path}'`}` };
+    return { code, syscall, ...(path === undefined ? {} : { path }), message: message ?? `${code}: ${syscall}${path === undefined ? "" : ` ${quotedPath(path)}`}` };
 }
 
 /** Whether a value is an error this module made, so a source's own error is never passed through. */
@@ -180,6 +180,9 @@ export interface RangedReaderDeps {
     agent?: AgentStore;
     /** The most bytes a session's run-made files may take (the `filesQuotaMB` setting), asked at each `openWrite`. */
     quotaBytes?: (session: string) => Promise<number>;
+    /** The browser's estimate of the storage it has left, in bytes (`navigator.storage.estimate`), or null where it gives
+     *  none: what `statfs` caps the quota left with. Absent, `statfs` reports the quota alone. */
+    storageFree?: () => Promise<number | null>;
     /** A file whose pending part was discarded because its channel went with the file not committed. */
     onLost?: (rec: LostWrite) => void;
     /** A commit whose content carried a session's fakes or markers: what was restored, per name, and how many stayed
@@ -190,12 +193,27 @@ export interface RangedReaderDeps {
 /** What one write's splice did (SECRET_HANDLES.md, rulings 100 and 101), for the run log. */
 export interface SpliceRecord { session: string; path: string; restored: Record<string, number>; literal: number; refused?: "changed" }
 
+/** A path as the model writes it, absolute under `/files`: the reader's own (`agent/x`) would read as relative to the
+ *  working directory, `/files/agent`, and name `/files/agent/agent/x`. */
+const absolute = (given: string): string => given.startsWith("/") ? given : `/files/${given}`;
+
 /**
- * What ENOSPC says: the file, the quota, and the two ways out (FILE_ATTACHMENTS.md, "Writes"). The quota is the
- * person's setting, raised only on their word, so the model is told to ask, not to retry.
+ * What ENOSPC says: the file, the quota, where to read what is left, and the two ways out (FILE_ATTACHMENTS.md,
+ * "Writes" and "Space and mounts"). The quota is the person's setting, raised only on their word, so the model is told
+ * to ask, not to retry.
  */
 const noSpace = (w: { given: string; quota: number }): string =>
-    `ENOSPC: '${w.given}' would take this session's files past their quota of ${Math.round(w.quota / 1048576)} MiB. Remove files under /files/agent/ (os.remove in Python), or ask the person to raise filesQuotaMB (change_setting).`;
+    `ENOSPC: ${quotedPath(absolute(w.given))} would take this session's files past their quota of ${Math.round(w.quota / 1048576)} MiB. os.statvfs("/files") in Python or ml.fs.statfs("/files") in exec reads what is left. Remove files under /files/agent/ (os.remove in Python), or ask the person to raise filesQuotaMB (change_setting).`;
+
+/**
+ * What ENOSPC says when the browser's own storage ran out before the session's quota (the store's commit threw
+ * `QuotaExceededError`): nothing was written, and raising the quota would not help.
+ */
+const browserFull = (w: { given: string; quota: number | undefined }): string =>
+    `ENOSPC: the browser's own storage is full, so ${quotedPath(absolute(w.given))} was not written; this session's quota of ${w.quota !== undefined && Number.isFinite(w.quota) ? `${Math.round(w.quota / 1048576)} MiB` : "files"} was not reached. Remove files under /files/agent/ (os.remove in Python), or ask the person to free storage in this browser.`;
+
+/** Whether `e` is the browser refusing a write for want of storage (IndexedDB's `QuotaExceededError`). */
+const isBrowserFull = (e: unknown): boolean => (e as { name?: unknown })?.name === "QuotaExceededError";
 
 /** A write descriptor: its pending part, the transaction it lands with, and what its file took before (for the quota). */
 interface Writer {
@@ -301,6 +319,24 @@ export class RangedReader {
     }
 
     /**
+     * The space `s`'s files have now (FILE_ATTACHMENTS.md, "Space and mounts"): the quota, what is stored with every open
+     * file's pending part counted (as {@link fits} counts it, so two writes in flight are never told the same room), and
+     * the browser's estimate. The stored figure is read fresh, and kept for the quota's next check. A reader with no
+     * quota (built without one: only in tests) answers ENOSYS, never a made-up figure.
+     * @param s the session
+     * @param given the path asked about, for the error
+     */
+    async space(s: string, given: string): Promise<FsSpace> {
+        const q = await (this.deps.quotaBytes ?? (async () => Infinity))(s);
+        if (!Number.isFinite(q)) throw fsError("ENOSYS", "statfs", given, `ENOSYS: the space for ${quotedPath(absolute(given))} cannot be read here: no quota applies to this session's files.`);
+        let used = this.deps.agent ? await this.deps.agent.usage(s) : 0;
+        if (this.deps.agent) this.stored.set(s, used);
+        for (const o of this.writers.get(s) ?? []) used += o.data.size - o.was;
+        const free = this.deps.storageFree ? await this.deps.storageFree().catch(() => null) : null;
+        return { quota: q, used: Math.max(0, used), browserFree: typeof free === "number" && Number.isFinite(free) ? Math.max(0, free) : null };
+    }
+
+    /**
      * A channel on a volume, with no session until the offscreen document sets one.
      * @param volume which tree it reads
      * @param opts `formsOnce`: the secrets' forms are asked once per session for the channel's life, not at each call; for
@@ -367,7 +403,7 @@ export class RangedReader {
                 if (!names.includes(seg)) {
                     forms ??= await formsNow(s);
                     const hits = names.filter((n) => maskName(n, forms!) === seg);
-                    if (hits.length > 1) throw fsError("EACCES", syscall, p, `EACCES: '${p}' is ambiguous, ${hits.length} files`);
+                    if (hits.length > 1) throw fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is ambiguous, ${hits.length} files`);
                     if (hits.length === 1) name = hits[0];
                 }
                 at = at ? `${at}/${name}` : name;
@@ -434,7 +470,7 @@ export class RangedReader {
         };
         const statOf = async (s: string, p: string, n: VNode): Promise<FileStat> =>
             ({ kind: n.kind, size: n.size, mtimeMs: n.mtimeMs, birthtimeMs: n.birthtimeMs, hidden: await isHidden(s, p), readonly: n.readonly });
-        const hiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: '${p}' is hidden`);
+        const hiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is hidden`);
         const wfds = new Map<number, Writer>(); // state: plumbing — the channel's write descriptors, discarded at its end
         const txs = new Map<Txn, TxnState>(); // state: plumbing — what each open transaction will commit
         const agent = reader.deps.agent;
@@ -453,7 +489,7 @@ export class RangedReader {
                 const last = baseName(given);
                 // The static list, whether or not a secret is set (no oracle), and any put the forms carry at this
                 // call besides, so a put added to the scrub before the list still reserves (rule 8; ruling 131).
-                if (holdsShownMarker(last) || (await formsNow(s)).some((f) => !!f.put && last.includes(f.put))) throw fsError("EACCES", syscall, given, `EACCES: '${given}' is reserved: it holds a marker a masked name is shown with`);
+                if (holdsShownMarker(last) || (await formsNow(s)).some((f) => !!f.put && last.includes(f.put))) throw fsError("EACCES", syscall, given, `EACCES: ${quotedPath(given)} is reserved: it holds a marker a masked name is shown with`);
             }
             if (await isHidden(s, p)) throw hiddenRefusal(syscall, given);
             return { path: p, given, node };
@@ -606,6 +642,12 @@ export class RangedReader {
                 return statOf(s, f.path, f.node);
             }),
             close: (fd) => call("close", (s) => { fdOf(s, fd, "close"); fds.delete(fd); }),
+            statfs: (path) => call("statfs", async (s): Promise<FsSpace> => {
+                const p = canonical(path, "statfs");
+                const { node: n } = await lookup(s, p, "statfs");
+                if (!n) throw fsError("ENOENT", "statfs", p);
+                return await reader.space(s, p);
+            }),
             begin: () => call("begin", (s) => { const t = reader.nextId++; txns.set(t, s); return t; }),
             openWrite: (path, flags: WriteFlags, txn) => call("open", async (s) => {
                 const st = stateOf(s, txn, "open");
@@ -706,6 +748,13 @@ export class RangedReader {
                     for (const w of writers) forget(w);
                     if (changed(e)) for (const r of records) report({ ...r, restored: {}, literal: 0, refused: "changed" });
                     if (e instanceof AgentFilesError && e.code === "ENOSPC") throw fsError("ENOSPC", "commit", shownPath(`agent/${e.path}`), noSpace({ given: shownPath(`agent/${e.path}`), quota: quota! }));
+                    // The browser ran out first: the store's transaction aborted, so nothing of it landed. Named by the
+                    // last file the commit puts, as the quota's ENOSPC is.
+                    if (isBrowserFull(e)) {
+                        const last = writers[writers.length - 1];
+                        const given = last?.given ?? "/files/agent";
+                        throw fsError("ENOSPC", "commit", given, browserFull({ given, quota }));
+                    }
                     if (e instanceof AgentFilesError) throw fsError(e.code, "commit", shownPath(`agent/${e.path}`));
                     throw e;
                 }

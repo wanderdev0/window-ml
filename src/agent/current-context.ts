@@ -163,6 +163,11 @@ export interface CurrentSnapshot {
      *  ```
      */
     tasks?: TableLike;
+    /** The folders your tools see, read at this exec's start, one row each: `path`, `kind` (`attachments`, `files`,
+     *  `memory`), `exec` and `python` (`r`, `rw`, or null where that tool does not see it), `lifetime`, and `size` and
+     *  `used` in bytes, exact or null (on `/files/agent`: the quota and this session's files). `ml.fs.statfs` reads the
+     *  space left live. Absent unless the script names it. */
+    mounts?: TableLike;
 }
 
 /** The runtime a run executes in, as it describes itself to its clients: what kind it is, and what it can do. */
