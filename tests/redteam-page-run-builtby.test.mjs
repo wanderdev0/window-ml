@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground, ownRepo } = require("./helpers");
+const { WORKER_RUN_REFUSED } = await import("../src/sw/page-session-map.ts");
 
 const T = { timeout: 10000 };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off" };
@@ -366,14 +367,15 @@ test("a page cannot start a run under the id of another tab's run, live or settl
     } }, { tab: { id: tab, url }, url, origin: new URL(url).origin, frameId: 0 });
     void start(7, SITE, "tab 7's task");
     await flush(20);
-    // Live: tab 8 names tab 7's running run.
+    // Live: tab 8, on another site, names tab 7's running run. Another origin's run id reads the one refusal, which says
+    // nothing about where the run is (docs/dev/state.md).
     const live = await Promise.race([start(8, "https://other.example/", "tab 8 live"), flush(40).then(() => ({ pending: true }))]);
-    assert.match(live?.error || "", /another tab/, `a live run of tab 7 was taken over from tab 8; got ${JSON.stringify(live)}`);
+    assert.equal(live?.error, WORKER_RUN_REFUSED, `a live run of tab 7 was taken over from tab 8; got ${JSON.stringify(live)}`);
     holding = false; release();
     await flush(40);
     // Settled: tab 8 names it again; tab 7 can still continue its own run.
     const settled = await Promise.race([start(8, "https://other.example/", "tab 8 settled"), flush(40).then(() => ({ pending: true }))]);
-    assert.match(settled?.error || "", /another tab/, `a settled run of tab 7 was taken over from tab 8; got ${JSON.stringify(settled)}`);
+    assert.equal(settled?.error, WORKER_RUN_REFUSED, `a settled run of tab 7 was taken over from tab 8; got ${JSON.stringify(settled)}`);
     await flush(20);
     const resume = await Promise.race([bg.send({ type: "RESUME_RUN", payload: { runId: "shared1", task: "more" } }, fromPage), flush(40).then(() => ({ pending: true }))]);
     assert.doesNotMatch(resume?.error || "", /another tab/, "tab 7 lost its own run");

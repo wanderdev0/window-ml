@@ -503,6 +503,20 @@ page's own `PAGE_CANCEL_RUN`, and the start answers `{ cancelled: true }` instea
 holds the cases; the ownership rule for `PAGE_CANCEL_RUN` is the same as for a live run, read from the start
 registration's `tabId`.
 
+The tab is not enough on its own: a tab that navigated to another site is the same tab. A page's cancel also needs the
+sender's origin to be the run's approval record's (`approvalFor`, written by `gatePageTurn` before any page-started run
+is hosted). A start still waiting on its card has no record yet, and is its own tab's to stop until one exists.
+
+A page's session hashes are filed under its origin's namespace, and a page's `START_RUN` under an id another origin or
+the person holds is refused: docs/dev/state.md, "A page's sessions: its origin's namespace".
+
+Every refusal of a run id whose holder is not the caller's own origin is the one literal: `WORKER_RUN_REFUSED` for
+`START_RUN` and `RESUME_RUN`, `{ data: false }` for a steer or a wait for the person. An unknown id answers the same
+way. A run of the caller's own origin may answer with the older per-case text. The origin is the sender's, never a
+payload's; the boundary is the origin.
+The cost: a page whose own unsaved run was evicted (no row left) reads the refusal, not "no resumable run … start a
+new run", since without a row the worker cannot tell its id from an unknown one.
+
 ## The run's events, and the extension's own iframe
 
 A run's events go from the worker to the tab's SHELL over `chrome.runtime` (`ML_DEBUG_TO_PAGE`); `content.ts` no
@@ -516,7 +530,7 @@ A page still sends its own session events (a run or chat it hosts). What it may 
 is `pageMayWrite(kind, claim)` (`src/event-admission.ts`): nothing for a run the worker built (`owns`), only `agent`,
 `agent-say` and `agent-result` for a run the page built that the worker hosts (`hosts`), anything for a session the
 worker has no part in. The shell answers `claim` from the worker's events it has seen on the tab; the worker, before
-the index or a DevTools panel (`workerClaimOf` in background.ts), from `isWorkerRun`, `bgRuns` and the index. A
+the index or a DevTools panel (`workerClaimOf` in sw-sessions.ts), from `isWorkerRun`, `bgRuns` and the index. A
 background session whose run the worker no longer holds counts as `owns`. The shell claims a run before its id reaches the
 page: `ADOPT_RUN_NOW` and `RUN_TOOL_IN_PAGE`, which content.ts relays to the page with the id, reach the shell in the
 same dispatch first (`claimForWorker`). And if the page still wrote to a session before the worker's start arrived,

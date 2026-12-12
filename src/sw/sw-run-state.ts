@@ -10,6 +10,9 @@ import { CONSOLE_STEPS, evalConsole, evalWatch, stateTree, treeShape, WATCH_STEP
 import { evalReadonly, NeedsPage } from "../readonly-exec";
 import { runLog } from "./sw-run-log";
 import { sessionServer } from "./sw-sessions";
+import { pageHashFor } from "./page-session-map";
+import { originOf } from "../site-access";
+import { pageBuilder } from "./page-route";
 import { withUserWatches } from "./sw-shared-watches";
 import { isNoTab } from "./no-tab";
 import { tabNow } from "./top-frame";
@@ -40,12 +43,17 @@ export interface RunStateDump {
     console?: ConsoleResult;
 }
 
-/** Ask the run's tab what its page holds for the run. Never wakes a discarded tab: reading state must not reload a
+/** Ask the run's tab what its page holds for run `run`. Never wakes a discarded tab: reading state must not reload a
  *  page, which is what a delegated tool send does (`delegateSend`). */
-async function askPage(tabId: number, runId: string): Promise<{ raw: unknown } | { error: string }> {
+async function askPage(tabId: number, run: string, pageHosts: boolean): Promise<{ raw: unknown } | { error: string }> {
     const tab = await tabNow(tabId);
     if (!tab) return { error: "the run's tab is closed" };
     if (tab.discarded) return { error: "the run's tab is asleep (discarded by the browser); it is not woken to be read" };
+    // A run the page hosts is the page's session, which the index may file under its origin's key: the page knows it by
+    // its own hash, and is asked under that, and only on the origin that made it (page-session-map.ts pageHashFor). A run
+    // the worker hosts keeps its id on both sides. No hash to give: the page is not asked.
+    const runId = pageHosts ? await pageHashFor(originOf(tab.url) ?? undefined, run, (h) => sessionServer.index.get(h) ?? undefined, pageBuilder) : run;
+    if (!runId) return { error: "the run's tab no longer shows the site the run belongs to" };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const answer = await Promise.race([
         chrome.tabs.sendMessage(tabId, { type: "RUN_STATE_IN_PAGE", payload: { runId } }).catch(() => null),
@@ -103,7 +111,7 @@ async function snapshot(run: string): Promise<{ members: StateMember[]; entries:
     const tabId = key.tabId ?? (pageHosts ? binding?.tabId : undefined);
     // A run with no tab has no page to ask: its page section is absent, not "the run's tab is closed".
     if (tabId == null || isNoTab(tabId)) return { members, entries };
-    const page = await askPage(tabId, run);
+    const page = await askPage(tabId, run, pageHosts);
     if ("error" in page) return { members, entries, pageError: page.error };
     const merged = withPageState({ members, entries }, page.raw, pageHosts);
     if (!merged) return { members, entries, pageError: "the page's answer was not a state snapshot" };

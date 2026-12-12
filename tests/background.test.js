@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
 const vm = require("node:vm");
-const { jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo } = require("./helpers");
+const { jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo, pageKey } = require("./helpers");
 
 const IMG = "data:image/png;base64,AAA";
 
@@ -2053,13 +2053,14 @@ test("SAVE_SESSION persists a session that GET_SESSION reads back", async () => 
     const bg = loadBackground({ config: baseConfig(), onFetch: () => jsonResponse({}) });
     const session = { hash: "abc123", messages: [{ role: "user", content: "hi" }], model: "m", save: true };
 
-    const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash: "abc123", session } });
+    const page = { tab: { id: 3, url: "https://site.example/" }, url: "https://site.example/", frameId: 0 };
+    const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash: "abc123", session } }, page);
     assert.deepEqual(saved, { data: true });
 
-    const got = await bg.send({ type: "GET_SESSION", payload: { hash: "abc123" } });
+    const got = await bg.send({ type: "GET_SESSION", payload: { hash: "abc123" } }, page);
     assert.deepEqual(got.data, session);
 
-    const missing = await bg.send({ type: "GET_SESSION", payload: { hash: "nope" } });
+    const missing = await bg.send({ type: "GET_SESSION", payload: { hash: "nope" } }, page);
     assert.equal(missing.data, null);
 });
 
@@ -2134,9 +2135,13 @@ test("ML_SESSION_REMOTE: the panel's composer Send/Stop is relayed to the inspec
     // ML_SESSION_TO_PAGE to that tab's shell → the SAME page handlers (incl. the cross-page CANCEL_RUN fix).
     // Different backend mechanism, same behaviour. Fire-and-forget (no sendResponse) → don't await.
     // "abc" is a chat the page on tab 5 built (its builder recorded, page-route.ts), on a site that may use window.ml.
-    const bg = loadBackground({ config: baseConfig(), siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 5, url: "https://site.example/" }],
-        session: { ml_pagebuilt: { abc: { tabId: 5, origin: "https://site.example", kind: "chat", ts: 1 } } } });
-    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "send", hash: "abc", text: "steer left", images: [] });
+    // The panel names it by the worker's id (the page's origin key); the page is handed its own raw "abc".
+    const bg = loadBackground({ config: baseConfig(), siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 5, url: "https://site.example/" }] });
+    const key = pageKey("https://site.example", "abc");
+    const builder = { tab: { id: 5, url: "https://site.example/" }, url: "https://site.example/", frameId: 0 };
+    await bg.send({ type: "ML_SESSION_EVENT", event: { kind: "chat", id: "abc", ts: 1, save: false, session: { hash: "abc", turn: 0 }, request: { model: "m", messages: [{ role: "user", content: "hi" }] }, config: {} } }, builder);
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "send", hash: key, text: "steer left", images: [] });
     // A Send is offered to the worker first (a run it built is driven from there, sw-run-start.ts); "abc" is not one,
     // so it reaches the page once the route is decided.
     // The site gate also talks to the tab (presence), so only the relays are counted.
@@ -2146,13 +2151,14 @@ test("ML_SESSION_REMOTE: the panel's composer Send/Stop is relayed to the inspec
     assert.equal(relays()[0][0], 5, "addressed to the inspected tab");
     assert.deepEqual(relays()[0][1], { type: "ML_SESSION_TO_PAGE", action: "send", hash: "abc", text: "steer left", images: [] }, "Send is forwarded verbatim");
     // Stop (cancel) forwards too — this is the reverse-channel half of the composer Stop button on the panel.
-    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "cancel", hash: "abc" });
+    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "cancel", hash: key });
+    for (let i = 0; i < 100 && relays().length < 2; i++) await new Promise((r) => setTimeout(r, 2));   // the relay reads the tab's origin first
     const cancelMsg = relays()[1][1];
     assert.equal(cancelMsg.type, "ML_SESSION_TO_PAGE");
     assert.equal(cancelMsg.action, "cancel");
     assert.equal(cancelMsg.hash, "abc");
     // A non-numeric tabId is ignored (no throw, no relay) — mirrors ML_HL_REMOTE.
-    bg.send({ type: "ML_SESSION_REMOTE", action: "cancel", hash: "abc" });
+    bg.send({ type: "ML_SESSION_REMOTE", action: "cancel", hash: key });
     assert.equal(relays().length, 2, "no tabId → not relayed");
 });
 
@@ -2790,9 +2796,13 @@ test("RESUME_RUN continues a stored background run with its accumulated history 
     const wrongTab = await bg.send({ type: "RESUME_RUN", payload: { runId: "rr1", task: "steal" } }, { tab: { id: 99 } });
     assert.match(wrongTab.error, /another tab/);
 
-    // An unknown / evicted run → actionable error, no run started.
+    // An unknown id from a page reads the one refusal, as another origin's would: an answer that told them apart would say
+    // whether the id exists (docs/dev/state.md, "One refusal"). No run started.
+    const callsBefore = calls.length;
     const ghost = await bg.send({ type: "RESUME_RUN", payload: { runId: "nope", task: "x" } }, { tab: { id: 9 } });
-    assert.match(ghost.error, /No resumable run/);
+    assert.equal(calls.length, callsBefore, "no model call for an unknown id");
+    const { WORKER_RUN_REFUSED } = require("../src/sw/page-session-map.ts");
+    assert.equal(ghost.error, WORKER_RUN_REFUSED);
 });
 
 test("a first turn whose loop threw with one of a step's two calls unanswered keeps nothing to resume: Retry is refused, and the call that ran ran once", async () => {

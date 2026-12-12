@@ -31,6 +31,11 @@ export interface IngestSource {
     hosts?: boolean;
     /** the sender tab's own URL and title as the browser reports them, never the event's claim */
     page?: { url: string; title?: string };
+    /** the origin the session belongs to, read from the browser's `sender` (a page's own session) or from the run's
+     *  site (a worker-hosted run a page built); recorded on the row that is created, never changed after */
+    origin?: string;
+    /** a page's own session: the hash the page named, which `session.hash` was mapped from (`pageSessionKey`) */
+    rawHash?: string;
 }
 
 /** What happened to one event. `summary` is set when the session's index row changed; `reset` when the session was
@@ -298,7 +303,8 @@ export class SessionIndex {
             id: { runtime: this.runtime, hash }, kind, gen, ring: [], seen: 0, bytes: 0, lostThrough: -1, lastCursor: 0,
             owner: src.tabId, hostedBy: src.trusted && src.hosts !== false ? "background" : "page", hasStart: false,
             ended: false, endedStep: -1, endStatus: "done", gates: new Set(), openTurns: new Set(), lastResultKey: null, seenSays: new Set(), seenResumes: new Set(), interrupted: false,
-            summary: { id: { runtime: this.runtime, hash }, kind, status: "running", createdTs: now, lastTs: now, pendingApprovals: 0, saved: false },
+            summary: { id: { runtime: this.runtime, hash }, kind, status: "running", createdTs: now, lastTs: now, pendingApprovals: 0, saved: false,
+                ...(src.origin ? { origin: src.origin } : {}), ...(src.rawHash ? { rawHash: src.rawHash } : {}) },
             summaryJson: "", reportedTs: 0,
         };
         this.gens.set(hash, gen);

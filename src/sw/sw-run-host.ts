@@ -31,10 +31,10 @@ import type { ApprovalDecision } from "../contract/contract-agent";
 import { stepBudget } from "../agent/step-budget";
 import { grantableOrigin, originOf } from "../site-access";
 import type { StartRunPayload, ResumeRunPayload } from "../contract/contract-messages";
-import { type MlConfig, modelFilterAllows } from "../contract/contract-config";
+import { type MlConfig, modelFilterAllows, defaultExecWorld } from "../contract/contract-config";
 import { workerPageContext } from "../agent/site-instructions";
 import { ourToolTexts } from "./builtin-texts";
-import { type RequestHint, hintSession } from "../contract/contract-run";
+import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run";
 import { externalSheetIds, clipOut, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
 import { extractGrants, fetchUrlLiterals, tabGrantsForCall } from "./grant-extract";
@@ -59,7 +59,6 @@ import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, tur
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
-import { defaultExecWorld } from "../contract/contract-config";
 import { outputCapPrecheck } from "../contract/contract-pointers";
 import { pageWorldRefusal, withExecWorld } from "../tools/tool-details";
 import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelector } from "./worker-answer";
@@ -75,7 +74,8 @@ import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
 import { WORKER_ONLY_TOOLS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
-import { ingestSessionEvent, saveRunHistory } from "./sw-sessions";
+import { ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer } from "./sw-sessions";
+import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoDeps } from "./iso-channel";
@@ -102,14 +102,12 @@ import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
 import { pageUrlShown } from "./page-url-shown";
+import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
 const CDP_EXEC_CAP = 500;
-
-/** The answer to a page's START_RUN, RESUME_RUN or steer for a run the worker holds. */
-export const WORKER_RUN_REFUSED = "Refused: this run was started from the extension, and only the extension can drive it.";
 
 /** How long a page's START_RUN or RESUME_RUN waits for the worker to restore its runs before it is refused. */
 export const RESTORE_WAIT_MS = 10_000;
@@ -292,7 +290,7 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             (timer as unknown as { unref?: () => void }).unref?.();
         }),
     ]);
-    void restored.then((done) => {
+    void restored.then(async (done) => {
         clearTimeout(timer);
         if (startCancelled()) { answer(cancelledStart()); return; }
         if (!done) { answer({ error: RESTORE_PENDING }); return; }
@@ -302,13 +300,25 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
         const site = isExtensionSender(sender) ? null : grantableOrigin({ origin: sender.origin, url: sender.url ?? sender.tab?.url, frameId: sender.frameId });
         if (site && "refused" in site) { answer({ error: `Refused: ${site.refused}.` }); return; }
         const origin = site ? site.origin : null;
+        // A run id another origin's session, or the person's, holds is not this page's to start or continue: refused
+        // before anything is written for it, with the one answer every such refusal gives (sw-sessions.ts pageMayClaim).
+        if (origin && !(await pageMayClaim(String(runId), origin))) { answer({ error: WORKER_RUN_REFUSED }); return; }
+        // The page announced this run before its START_RUN arrived, under its own origin's key: that row is the run's.
+        if (origin && message.type === "START_RUN") await inTabOrder(tabId, () => refilePageStart(origin, String(runId), tabId, senderPage(sender.tab)));
+        if (startCancelled()) { answer(cancelledStart()); return; }
         const docId = typeof sender.documentId === "string" ? sender.documentId : undefined;
         if (message.type !== "START_RUN") {
             if (running()) { answer({ error: RUNNING }); return; }
             if (!origin) return hostScrubbed(message);
             const rp = (message.payload || {}) as ResumeRunPayload;
             const stored = typeof rp.runId === "string" ? bgRuns.get(rp.runId) : undefined;
-            if (!stored) { endStarting(); hostRun(message, tabId, sendResponse); return; }   // hostRun answers "no resumable run"
+            // No stored run: the older "no resumable run" text (hostRun) only when the index row for the id is this origin's,
+            // so a page whose own saved run was evicted is told to start again. Any other id, unknown included, gets the one
+            // refusal: an answer that told an unknown id from another origin's would say whether the id exists.
+            if (!stored) {
+                if (typeof rp.runId !== "string" || sessionServer.index.get(rp.runId)?.origin !== origin) { answer({ error: WORKER_RUN_REFUSED }); return; }
+                endStarting(); hostRun(message, tabId, sendResponse); return;
+            }
             return getConfig().then(async (cfg) => {
                 if (startCancelled()) { answer(cancelledStart()); return; }
                 // The step budget this turn asks for: a raise is a widening, unless the person asked for it (Continue +N).
@@ -335,10 +345,16 @@ export function startBackgroundRun(message: any, sender: chrome.runtime.MessageS
             // here would take over its abort, its inbox and its stored history. Checked after the config read, so a run
             // the other tab started meanwhile counts.
             const owner = typeof runId === "string" ? runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId : undefined;
-            if (owner != null && owner !== tabId) { answer({ error: `Run "${String(runId)}" belongs to another tab.` }); return; }
+            if (owner != null && owner !== tabId) {
+                // The older per-tab text only for this origin's own run; another origin's gets the one refusal.
+                const holder = typeof runId === "string" ? runOriginOf(runId) : undefined;
+                answer({ error: origin && holder !== origin ? WORKER_RUN_REFUSED : `Run "${String(runId)}" belongs to another tab.` }); return;
+            }
             if (running()) { answer({ error: RUNNING }); return; }
             const p = pageStartPayload(message.payload, sender, cfg) as StartRunPayload;
             if (!origin || !p || typeof p !== "object" || typeof p.runId !== "string" || !Array.isArray(p.tools)) return hostScrubbed({ ...message, payload: p });
+            // A fork claim names its parent in the page's own origin's namespace, as a page's events do (docs/dev/state.md).
+            if (typeof p.forkOf === "string" && HASH_RE.test(p.forkOf)) p.forkOf = await pageParentKey(origin, p.forkOf, (h) => sessionServer.index.get(h)?.origin === origin);
             const stored = bgRuns.get(p.runId);
             // A tool named like one of ours reads to the model as ours; a site's own tool's text is shown on the card (S2).
             const texts = ourToolTexts(p, p.pageUrl ?? sender.url ?? "");
@@ -868,6 +884,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     let endSession: ((error: string) => void) | undefined;
     try {
         runControllers.set(runId, abortCtl);
+        // A site's start the page announced after the START_RUN was checked: the run's now, so it goes in the run's row.
+        if (site) void inTabOrder(tabId, () => refilePageStart(site.origin, runId, tabId));
         // A turn runs on a tab: a release deadline its tab's closing set is void (a turn's end sets a new one if it ends tabless).
         void cancelRelease(runId);
         // The live controller takes over from any start registration: from here a CANCEL_RUN finds this one.
@@ -1029,7 +1047,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // this can't double-relay. Gating on `surface === "devtools"` left an off/card run's panel (if the
             // user also has one open) stuck on the connect-time replay — the "panel stopped updating" bug.
             relayDebugEvent(tabId, shown, event);
-            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker() });
+            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
             // Cross-page: remember this step so a fresh page after a nav can rebuild the card mid-run.
             if (p.crossPage !== false) bufferReplay(tabId, event);
         };
@@ -1041,7 +1059,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             if (p.crossPage !== false) bufferReplay(tabId, event);
             // The site's mark and its turns reach the session index too (it takes them from the worker only), so the chat
             // page names the site on its turns as every other surface does.
-            if (event.kind === "agent-site" || event.kind === "agent-site-say") ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker() });
+            if (event.kind === "agent-site" || event.kind === "agent-site-say") ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
         };
         // Fan a lightweight run event verbatim (no step/seq offset) to every surface — used for the
         // "seen" indicator (agent-say-seen), which keys off its own id, not a step position.
@@ -1049,7 +1067,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             if (abortCtl.signal.aborted) return;
             toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
             relayDebugEvent(tabId, event);   // always feed a connected panel (see emitStep — no double, no-op if none)
-            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker() });
+            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
             if (p.crossPage !== false) bufferReplay(tabId, event);
         };
         // A detached call's result, once the inbox carries it: drawn as the task's, never as the person's words. Opened
@@ -1231,7 +1249,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // too — regardless of surface. Gating on `devtools` left an off/card run's answer never reaching a
             // connected panel (stuck on "running"). No double (page-side isn't fanning here); no-op without a panel.
             relayDebugEvent(tabId, event);
-            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker() });
+            ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
         };
         endSession = (error) => emitLifecycle({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, summary: "", steps: 0, hitCap: false, error });
         // Only a FRESH run announces the session start; a RESUME continues an existing sidebar/card

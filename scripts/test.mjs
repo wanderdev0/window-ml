@@ -190,11 +190,12 @@ const GENRES = {
     // THE SESSION CONTRACT and the worker's side of it: what a runtime answers, what the index records, what a
     // relay forwards. Nine files that are one subject, and they were spread through `core` where nothing said so.
     session: {
-        about: "the session contract (src/session-*.ts, sw-sessions): commands, index, relay, store, titles",
+        about: "the session contract (src/session-*.ts, sw-sessions): commands, index, relay, store, titles, and the namespace a page's sessions are filed under",
         files: ["session-commands.test.mjs", "session-host.test.mjs", "session-index.test.mjs",
             "session-publisher.test.mjs", "session-relay.test.mjs", "session-storage-stats.test.mjs",
             "session-store.test.mjs", "python-ns-dropped-sw.test.mjs", "session-title.test.mjs", "shell-session-relay.test.mjs",
-            "background-sessions.test.js", "sw-chat.test.mjs", "reducer-runtime-key.test.mjs"],
+            "background-sessions.test.js", "sw-chat.test.mjs", "reducer-runtime-key.test.mjs",
+            "page-session-key.test.mjs", "page-session-upgrade.test.mjs", "page-session-origin.test.mjs"],
     },
     // The model's proposal tools: a policy or a manifest or library it drafts, the card the person sees, what is stored.
     propose: {

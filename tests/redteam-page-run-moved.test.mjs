@@ -42,6 +42,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDBFactory } from "fake-indexeddb";
 import { jsonResponse, loadBackground } from "./helpers.js";
+import { WORKER_RUN_REFUSED } from "../src/sw/page-session-map.ts";
 
 const T = { timeout: 15000 };
 const flush = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -258,12 +259,13 @@ test("RED TEAM: a hash another tab or another site started cannot be started aga
     await flush();
     const before = JSON.parse(JSON.stringify(bg.sessionStore.ml_pagebuilt ?? {}));
     assert.equal(before.pagebuilt7?.origin, "https://builder.example", `the page's own start recorded no builder: ${JSON.stringify(before)}`);
-    // Another tab, on another approved site, asking for the recorded hash.
+    // Another tab, on another approved site, asking for the recorded hash. Every refusal of another origin's run id is the
+    // one answer (docs/dev/state.md), whichever tab it comes from.
     const elsewhere = await startAs("pagebuilt7", 9, B);
-    assert.match(String(elsewhere.error), /belongs to another tab/i, `another tab was allowed to start the run under its hash: ${JSON.stringify(elsewhere)}`);
+    assert.equal(elsewhere.error, WORKER_RUN_REFUSED, `another tab was allowed to start the run under its hash: ${JSON.stringify(elsewhere)}`);
     // The SAME tab, now on the other site (the moved tab), asking for the hash it built.
     const sameTab = await startAs("pagebuilt7", 7, B);
-    assert.match(String(sameTab.error), /started by another site/i, `the moved tab was allowed to start the run under its hash: ${JSON.stringify(sameTab)}`);
+    assert.equal(sameTab.error, WORKER_RUN_REFUSED, `the moved tab was allowed to start the run under its hash: ${JSON.stringify(sameTab)}`);
     const after = JSON.parse(JSON.stringify(bg.sessionStore.ml_pagebuilt ?? {}));
     assert.deepEqual(after.pagebuilt7, before.pagebuilt7, `a page's start repointed the recorded builder: ${JSON.stringify(after.pagebuilt7)}`);
     // The control: a hash no one has started is the page's, and its builder is the site that started it.

@@ -21,7 +21,6 @@ export const START_REFUSED = {
     quieted: "Refused: this site's agent starts were declined. It may ask again after the browser restarts.",
     moreDeclined: (m: number): string => `Refused: the person declined to let this site send more than ${m} messages to this agent.`,
     openedByAgent: "Refused: this page was opened by a running agent, which cannot be started from here.",
-    otherSite: (runId: string): string => `Refused: run "${runId}" was started by another site.`,
     firstTurnHistory: "Refused: an agent's first turn cannot carry an earlier conversation.",
     /** NEEDS OWNER APPROVAL: the spec caps the asks waiting across the browser at 3 but gives no text for the refusal. */
     tooMany: "Refused: too many agent starts are waiting for an answer. Try again later.",
