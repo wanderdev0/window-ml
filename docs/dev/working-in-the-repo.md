@@ -394,7 +394,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   `tests/relay.test.js` for any new primitive. DOM-manipulating helpers
   (the agent tools) are tested against a real DOM via `loadDomWorld(html)`, which
   boots `injected.js` over a `jsdom` document. Live tests (`tests/live.test.js`)
-  are opt-in via `.env` (see `.env.example`). **Real-CPython tests**
+  are opt-in: `npm run test:live` sets `LIVE=1` for the genre, and a plain `npm test` never runs them even with a
+  `.env` at the repo root — that file is read only once `LIVE=1` has armed the rows (see `.env.example`). **Real-CPython tests**
   (`tests/python.test.mjs`) load Pyodide-in-Node against the shared
   `python-runtime.ts` (built to `dist/python-runtime.js`) — the actual PRELUDE +
   `wrapUserCode` the offscreen sandbox runs, so the tables→df/auto-cast/`tables`

@@ -13,6 +13,7 @@ npm run test:core      # ~8s, 1,394 tests — pure modules. The default while it
 npm run test:panel     # ~19s, the sidebar UI against jsdom (twelve sidebar-*.test.js files)
 npm run test:ext       # background / relay / CDP / the page loop
 npm run test:python    # real CPython (self-skips without dist/pyodide)
+npm run test:live      # the real-backend rows (tests/live.test.js); sets LIVE=1. A plain run never arms them
 npm test               # everything. Before you commit.
 
 node scripts/test.mjs --list      # what each genre holds
@@ -38,6 +39,7 @@ Match it to what you touched, not to what you hope passes:
 | `offscreen.ts`, `py-reap.ts`, `sw-python.ts` (the sandbox's host side) | `python-host` (`node scripts/test.mjs python-host`) |
 | the policy store's consumers or views (`sw-policies.ts`, `sw-policy-view.ts`, asks over a policy, the lifter, proposals) | `policy` (`node scripts/test.mjs policy`) |
 | anything security-relevant (a tool, a member, a page-started message) | `redteam` |
+| the real backend's routes and capabilities (needs a live one) | `live` (`npm run test:live`) |
 | anything you are about to commit | `npm test` |
 
 ## Why `core` is derived, not listed

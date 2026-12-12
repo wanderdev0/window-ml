@@ -24,6 +24,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stalenessReport } from "./check-dist-fresh.mjs";
+import { shouldArm } from "./test-live-arm.mjs";
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, readBaseline, readHistory } from "./test-times.mjs";
@@ -224,12 +225,13 @@ const GENRES = {
         about: "the fetch surface: the page's cache and the ladder's presentation, and the release downloads fetch-hub and fetch-host retry and pin",
         files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
     },
-    // The runner's own tools: the queue, the test finders and the timing warnings. One subject, four files by name prefix.
+    // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
+    // subject, five files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, and the timing warnings",
-        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs"],
+        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"],
     },
-    live: { about: "opt-in, hits the backend in .env", files: ["live.test.js"] },
+    live: { about: "opt-in (LIVE=1, set by asking for this genre), hits the configured backend", files: ["live.test.js"] },
 };
 const claimed = new Set(Object.values(GENRES).flatMap((g) => g.files));
 GENRES.core = {
@@ -404,6 +406,11 @@ function bootsBundle(file, seen = new Set()) {
     return local.some((f) => bootsBundle(f, seen));
 }
 
+/** Asking for `live` (or naming live.test.js in `--files`) is the flag: the rows gate on LIVE=1 and a full run
+ *  never asks, so a .env on the machine cannot turn `npm test` into network calls. What counts as asking is
+ *  shouldArm's (test-live-arm.mjs), which tests/live-rows.test.mjs enumerates. */
+function armLive(asked) { if (shouldArm(asked)) process.env.LIVE = "1"; }
+
 function runFiles(list) {
     // Slowest first: a long file that starts last decides the wall clock while every other slot has gone idle.
     const ordered = orderSlowestFirst(list);
@@ -451,6 +458,7 @@ if (fileArg >= 0) {
     if (!wanted.length) { console.error("scripts/test.mjs: --files needs at least one test file."); process.exit(1); }
     if (missing.length) { console.error(`scripts/test.mjs: no such test file(s): ${missing.join(", ")}`); process.exit(1); }
     console.log(`${wanted.length} file(s), ${JOBS} at a time\n`);
+    armLive({ files: wanted });
     runFiles(wanted);
 } else {
 
@@ -464,6 +472,7 @@ for (const n of names) {
 const files = names.length
     ? [...new Set(names.flatMap((n) => GENRES[n].files))].sort()
     : ALL;
+armLive({ genres: names });
 console.log(`${names.length ? names.join(" + ") : "all"} — ${files.length} file(s), ${JOBS} at a time\n`);
 runFiles(files);
 }
