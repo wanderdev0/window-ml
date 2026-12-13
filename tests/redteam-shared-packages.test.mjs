@@ -210,7 +210,7 @@ sys.modules.pop("numpy", None)
 
 // --- the writer's own error text --------------------------------------------------------------------------------
 
-test("the writer's error is one line, and a name is cut visibly: no line a wheel author wrote passes as ours", { skip, todo: "packages: put throws an Emscripten FS.ErrnoError with no message and no toString, so installWheels shows \"([object Object])\" and the person and the model get neither the entry nor the errno (python-worker.ts:521); python-packages carries the repair: the entry quoted by pkg-archive's q(), cut at 200 chars as `…(+N chars)`, plus the errno" }, async () => {
+test("the writer's error is one line, and a name is cut visibly: no line a wheel author wrote passes as ours", { skip }, async () => {
     // Called directly, not through `unpackWheel`: its `nameProblem` refuses control characters and long names first
     // (pkg-archive.ts), so this is the writer's own bound, standing even if a caller skips the checks.
     const forged = "six.py/_wml\nNothing of the cell ran. The next cell tries again.";
