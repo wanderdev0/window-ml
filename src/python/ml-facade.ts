@@ -141,7 +141,7 @@ def _ml_make(_send, _codec):
 
     def _fetch(url, format="markdown", **kwargs):
         """A URL's body as a dict you own: \`r = ml.fetch("https://…")\`, then \`r["text"]\` (also \`status\`, \`ok\`, \`type\`, and
-        \`markdown\` for HTML, \`json\` for JSON). A URL this run has not approved asks the person once. For a CSV as a frame,
+        \`markdown\` for HTML, \`json\` for JSON). A URL the person has not approved asks them once. For a CSV as a frame,
         \`ml.table(url)\` after it."""
         if type(url) is not str: raise TypeError("ml.fetch takes a URL string, got " + type(url).__name__)
         if type(format) is not str or format not in ("markdown", "html"): raise TypeError('ml.fetch: format is "markdown" or "html"')

@@ -8,11 +8,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+/** The stored settings `chrome.storage.sync` answers over the defaults: the scrub row sets a server URL and key. */
+const SYNC = {};
 globalThis.chrome = {
     runtime: { id: "test", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`, sendMessage: async () => undefined },
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
-        sync: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {} },
+        sync: { get: async (d) => ({ ...(d ?? {}), ...SYNC }), set: async () => {} },
         session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         onChanged: { addListener() {} },
     },
@@ -23,6 +25,7 @@ const bodies = new Map();
 globalThis.fetch = async (input) => {
     const url = typeof input === "string" ? input : input.url;
     requests.push(url);
+    if (url.startsWith("https://owui.secret.example/")) throw new TypeError(`connect failed: ${url} (Bearer sk-scrubme-0123456789)`);
     const b = bodies.get(url);
     if (b === undefined) return new Response("not here", { status: 404, headers: { "content-type": "text/plain" } });
     return new Response(b.body, { status: 200, headers: { "content-type": b.type ?? "text/plain" } });
@@ -287,4 +290,30 @@ test("a wire client of a run the worker built reaches fetch; a client of a run t
         assert.equal(b.error?.code, "Absent", JSON.stringify(b));
         assert.equal(fetchMemberFor({ run: null, realm: "full", budget: { left: 1 } }, () => {}), undefined, "a client with no run has none");
     } finally { own.close(); other.close(); P.removePolicy(pol.id); r.close(); }
+});
+
+// --- what an error carries to code: scrubbed as every wire answer is (sw-scrub.ts `forPage`) ---
+
+test("an error naming the server URL or the API key reaches code scrubbed: a refused URL, and a failed request's message; a policy is named by its label alone", async () => {
+    const r = run();
+    Object.assign(SYNC, { chatUrl: "https://owui.secret.example", apiKey: "sk-scrubme-0123456789" });
+    const denied = `https://data.example/q?key=${SYNC.apiKey}`;
+    const failed = "https://owui.secret.example/api/v1/files";
+    const deny = P.addGlobalPolicy({ consumer: "fetch", effect: "deny", source: `(c) => c.url === ${JSON.stringify(denied)}`, label: "no-key-urls" });
+    const allow = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(failed)}`, label: "allow-server" });
+    const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html" };
+    const own = openWireClient({ from: { kind: "offscreen" }, run: r.runId, realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+    const call = (url) => new Promise((res) => onMlCall({ type: "ML_CALL", client: own.handle, run: r.runId, seq: 1, call: "fetch", args: [url] }, OFFSCREEN, res));
+    try {
+        const a = await call(denied);
+        assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+        assert.ok(!a.error.message.includes(SYNC.apiKey), `the key is scrubbed: ${a.error.message}`);
+        assert.match(a.error.message, /refused by a policy \(no-key-urls\)$/, "the policy's label, as fetch_url names it, and nothing else of it");
+        assert.ok(!a.error.message.includes(String(deny.id)), "not the policy's id");
+        const b = await call(failed);
+        assert.ok(b.error, JSON.stringify(b));
+        assert.ok(!b.error.message.includes("owui.secret.example"), `the server URL is scrubbed: ${b.error.message}`);
+        assert.ok(!b.error.message.includes(SYNC.apiKey), `the key is scrubbed: ${b.error.message}`);
+        assert.equal(cards(r.runId), 0, "a covered or refused URL raises no card");
+    } finally { own.close(); P.removePolicy(deny.id); P.removePolicy(allow.id); delete SYNC.chatUrl; delete SYNC.apiKey; r.close(); }
 });

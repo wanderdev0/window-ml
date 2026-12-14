@@ -28,8 +28,21 @@ owns (ruling 68).
   about 2 bytes per source byte, which leaves about 50 MiB for the cell's own work. The same value applies outside the
   dialect, so the model reads one rule. **Provisional:** it moves when a materialise is measured under the fork's cap
   in Chrome, or when the core's `DEFAULT_MEMORY` changes.
-- **Python: `ml.fetch(url, …)`**, the same synchronous form. Its answer enters the run's fetch cache as a `fetch_url`
-  result does.
+- **Python: `r = ml.fetch(url, format="markdown")`**, the same synchronous form. Its answer enters the run's fetch cache
+  as a `fetch_url` result does. Built for an approved cell (PF-1, `sw-ml-fetch.ts`; Shane's rulings of 2026-12-14):
+  - It answers a plain dict: `url`, `status`, `ok`, `type`, `contentType`, `text`, and when they apply `language`,
+    `markdown`, `json`, `truncated`, `redirected`, `headers`. A parsed table does not cross: `ml.table(url)` reads it.
+    The answer's size is charged to the cell's one budget.
+  - Only a client bound to a run the worker built has the member. The worker judges and performs the fetch; the code's
+    world has no network of its own.
+  - A URL is covered when the person approved exactly that URL in this run, or one of their own policies allows it. An
+    origin grant does not cover it, and the page the run is on is not free. A redirect hop is judged by the same rule.
+  - An uncovered URL stops the code and asks on the step that started it, once per URL. A policy that refuses it
+    refuses with no ask; an `ask` policy asks every call.
+  - Only `format` is taken. `credentials`, `rendered` and `fresh` are absent here, each needing its own consent path;
+    the URL must be absolute http(s), at most 4,096 characters.
+  - Inside the dialect it is not yet admitted (`NotInDialect`, so the cell asks). PF-2 admits it there as a read of the
+    run's fetch cache that never fetches.
 - **JS: `ml.table(src, opts)`**, on `window.ml` and in the exec dialect's `mlFacade`. It returns the `Table` facade
   (`asTable`) and is judged by the same rule.
 - **The bytes cross as bytes:** a typed array from the value store, never a JSON row list and never a JS string. A

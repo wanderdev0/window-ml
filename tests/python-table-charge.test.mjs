@@ -181,3 +181,16 @@ test("a stored value's bytes are charged ceil(len/2) beside its JSON", { timeout
     assert.ok(Math.abs(dSteps - (half(dJson) + half(dBytes))) <= 500, `charged ${dSteps}; expected ${half(dBytes)} ± 500 for ${dBytes} bytes + ${half(dJson)} for ΔJSON ${dJson}`);
     assert.ok(dSteps > half(dBytes) - 500, "the bytes alone account for their charge");
 });
+
+// --- ml.fetch is not admitted inside the dialect yet (PF-1; PF-2 admits it as a cache read): the cell asks, nothing crosses ---
+
+test("ml.fetch inside the dialect is refused as not in the dialect and sends nothing; outside it, the call reaches the wire", { timeout: 120000 }, async (t) => {
+    if (skip) return t.skip(skip);
+    const code = "r = ml.fetch('https://data.example/a.csv')\nreturn r['status']";
+    const inside = await run(code, {});
+    assert.ok(inside.refused, `refused inside: ${JSON.stringify(inside)}`);
+    assert.deepStrictEqual(inside.sent, [], "no call crossed the wire");
+    const outside = await run(code, {}, false);
+    assert.equal(outside.sent.length, 1, `the full path sends the call: ${JSON.stringify(outside)}`);
+    assert.match(outside.error ?? "", /Absent/, "the fake wire answers only table, so the member is Absent here");
+});
