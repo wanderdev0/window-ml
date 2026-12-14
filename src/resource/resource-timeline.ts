@@ -8,7 +8,7 @@
 import { MAX_SAMPLE_GAP_MS } from "./resource-axis";
 import { Roofline } from "./resource-decode";
 import { PredictedDecode, ServerHint } from "./resource-gens";
-import { ResourceSample, LoadEstimate, MemoryBreakdown, formatBytes } from "./resource-model";
+import { ResourceSample, LoadEstimate, MemoryBreakdown, HostMemory, formatBytes } from "./resource-model";
 import type { ShCallSpan } from "../contract";
 
 /** Where an event sits on the chart's x-axis, as fractions of the whole axis ({@link placeEvents}, {@link Axis}).
@@ -179,6 +179,11 @@ export interface ResourceEvent {
      *  panel shows them only when asked (`predictView`). */
     estimate?: LoadEstimate;
     measured?: MemoryBreakdown;
+    /** What the load holds on the HOST, from `load.complete`: `split` is its `memory_host` (what the bytes are for)
+     *  and `memory` its `host_memory` (how the kernel can reclaim them). `memory` is absent on an old server, whose
+     *  `split` is the spill only. Shown in the load's tip; never part of the System RAM track's arithmetic, which
+     *  reads the `/api/ps` rows alone. */
+    measuredHost?: { split?: MemoryBreakdown; memory?: HostMemory };
     /** The ENGINE's own figures for a generation — prompt and cached tokens, prefill and decode durations,
      *  tokens decoded — when the server's event stream reported it (`gen.end.timings`). On a server `gen`
      *  span, and on a session block the server's generation was JOINED to (see `joinGens`). */
