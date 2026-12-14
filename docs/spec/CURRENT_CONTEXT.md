@@ -565,7 +565,7 @@ Counts, recorded when the runtime ACCEPTS it (a refused send records nothing):
   `background.ts`.
 
 Recommended to count as well, since each is a person pressing a button and arrives as a command the runtime checks:
-`approval.answer`, `session.cancel`, `session.continue` and `session.resume`. (Open, below.)
+`approval.answer`, `session.cancel`, `session.continue` and `session.resume`. (Decided, below.)
 
 Does not count:
 
