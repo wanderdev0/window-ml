@@ -30,6 +30,8 @@ const { consentFetch, fetchConsent, grantCredFetch, takeCredFetch, grantOnceFetc
 const { tabGrantsForCall, extractGrants } = await import("../src/sw/grant-extract.ts");
 const P = await import("../src/sw/sw-policies.ts");
 await P.policiesReady;
+const W = await import("../src/sw/worker-tools.ts");
+const { intentFor } = await import("../src/sidebar/transcript/summaries.tsx");
 
 const CANON = "https://data.example/reports/secret.csv";
 const DOTTED = "https://data.example./reports/secret.csv";
@@ -160,11 +162,51 @@ test("UPGRADE: a deny naming a spelling still refuses that spelling, on the tool
     });
 });
 
+/** A run's worker `ml.fetch` (`runMl`, worker-tools.ts), reached through the worker's fetch_url on tab 5: what it requested. */
+async function workerFetch(runId, url, setup) {
+    const [tool] = W.buildWorkerTools(runId, 5, () => TAB, ["fetch_url"]);
+    setup();
+    const before = requests.length;
+    try {
+        // The tool answers a refusal as its result's text (the model reads it), a fetch as the fetched content.
+        const text = await tool.run({ url }).then((r) => (typeof r === "string" ? r : JSON.stringify(r)), (e) => `Error: ${e?.message ?? e}`);
+        return { text, requests: requests.slice(before) };
+    } finally { W.dropWorkerTools(runId); }
+}
+
+test("UPGRADE: a deny naming a spelling refuses that spelling in a run's worker ml.fetch, over an origin grant or an allow on the canonical URL", async () => {
+    const UP = "https://DATA.example/reports/secret.csv";
+    await withPolicy({ effect: "deny", source: `(c) => c.url === ${JSON.stringify(UP)}`, label: "old-deny" }, async () => {
+        // An origin the person approved a navigate to covers every URL under it, unless a policy refuses (originCovers).
+        const granted = await workerFetch("run-canon-w1", UP, () => W.grantRunOrigin("run-canon-w1", "https://data.example"));
+        assert.match(granted.text, /^Error: Refused: "https:\/\/data\.example\/reports\/secret\.csv"/);
+        assert.deepEqual(granted.requests, []);
+        // An allow naming the canonical URL answers the call, unless a deny matches it too (policyAllows).
+        const allowed = await withPolicy({ runId: "run-canon-w2", effect: "allow", source: `(c) => c.url === ${JSON.stringify(CANON)}`, label: "allow-canon" },
+            () => workerFetch("run-canon-w2", UP, () => {}));
+        assert.match(allowed.text, /^Error: Refused: "https:\/\/data\.example\/reports\/secret\.csv"/);
+        assert.deepEqual(allowed.requests, []);
+        // Control: the canonical spelling is not what the deny names, so the grant serves it.
+        const canon = await workerFetch("run-canon-w3", CANON, () => W.grantRunOrigin("run-canon-w3", "https://data.example"));
+        assert.doesNotMatch(canon.text, /Refused/);
+        assert.deepEqual(canon.requests, [CANON]);
+    });
+});
+
 test("UPGRADE: a deny or an ask naming a host with its trailing dot still matches it", async () => {
     const dotted = `(c) => c.host === "data.example."`;
     await withPolicy({ effect: "deny", source: dotted, label: "old-dot" }, () => assert.equal(judge(DOTTED).decision, "deny"));
     await withPolicy({ effect: "ask", source: dotted, label: "old-dot-ask" }, () => assert.equal(judge(DOTTED).decision, "ask"));
     await withPolicy({ effect: "allow", source: dotted, label: "old-dot-allow" }, () => assert.equal(judge(DOTTED).decision, undefined, "an allow never reads the former facts"));
+});
+
+// --- the card names what is requested ---
+
+test("a fetch_url step written with an upper-case or IDN host names the canonical URL on its card", () => {
+    for (const spelled of [UPPER, "https://ｄａｔａ.example/reports/secret.csv"]) {
+        const intent = intentFor({ tool: "fetch_url", arguments: { url: spelled } });
+        assert.equal(intent?.target, CANON, spelled);
+    }
 });
 
 // --- the former facts stay inside judgeCall ---
