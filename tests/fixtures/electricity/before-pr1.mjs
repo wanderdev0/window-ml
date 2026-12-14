@@ -3,7 +3,7 @@
 // log crossing an off-peak boundary, its energyForecast and priceFromSettings. `before-pr1.json` is `figures()` run
 // ONCE on the unchanged tree (TZ=UTC); tests/electricity-upgrade.test.mjs asserts today's code gives the same. Every
 // figure is invented.
-//   TZ=UTC node --import tsx -e 'import("./tests/fixtures/electricity/before-pr1.mjs").then(async (m) => console.log(JSON.stringify(await m.figures(), null, 1)))'
+//   TZ=UTC node --import tsx -e 'import("./tests/fixtures/electricity/before-pr1.mjs").then(async (m) => console.log(JSON.stringify(await m.figures(), null, 2)))'
 import path from "node:path";
 import os from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";

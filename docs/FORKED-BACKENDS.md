@@ -288,7 +288,7 @@ broken:
   (`reason: "oom-retry"`), and `unload` is the one termination path, which since fork `10b026a3` carries a `reason`
   (`expired`, `requested`, `displaced`, `leased`, `load-failed`, `oom-retry`). The lane words each one, and keeps a
   hedged "keep-alive ran out, or another load displaced it" for an older server or an unknown reason. The same
-  build puts `memory_host` on an `/api/ps` row (absent = nothing spilled) and `at_ms` (wall clock) on every frame. `sw-events.ts` holds ONE
+  build puts `memory_host` on an `/api/ps` row (absent = nothing spilled) and `at_ms` (wall clock) on every frame. (Fork commit `4bd463a6`, once deployed, changes `memory_host` to all host memory and adds `host_memory`; the client is not built for it yet, see `docs/spec/RESOURCE_PANEL.md` §3.5.) `sw-events.ts` holds ONE
   connection per worker while a panel is open, `resource-events.ts` is the pure frame model + NDJSON
   reader, and `machineEventFrom` (resource-feed.ts) turns edges into lane spans. **The frame is TYPED from the fork's own
   schema**, `api/events.proto`, vendored and pinned at `src/proto/events.proto` (`events.proto.pin.json`) and generated

@@ -16,6 +16,7 @@ const { jsonResponse, loadBackground } = require("./helpers");
 const { AGENT_LEVEL_TYPES, PAGE_STARTED_TYPES, HANDLE_MAP, PAGE_RELAYED_EXTRA } = await import("../src/page-relay.ts");
 const { START_REFUSED, PAGE_TURN_BUDGET, CANCELLED_NO_LEVEL, OPENED_BY_AGENT_NOTE, pageTurnText } = await import("../src/agent-start.ts");
 const { PAGE_CONTEXT_HEAD } = await import("../src/agent/output-clip.ts");
+const { WORKER_RUN_REFUSED } = await import("../src/sw/page-session-map.ts");
 
 const T = { timeout: 30000 };
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -294,7 +295,7 @@ test("binding: the run id from another tab, or another site on the same tab, is 
     const tab = await send(w.bg, { type: "START_RUN", payload: payload({ task: "x" }) }, page({ tab: 8 }));
     assert.match(tab.error, /another tab/);
     const site = await send(w.bg, { type: "START_RUN", payload: payload({ task: "x" }) }, page({ url: "https://other.example/p" }));
-    assert.equal(site.error, START_REFUSED.otherSite("r1"));
+    assert.equal(site.error, WORKER_RUN_REFUSED, "another site on the same tab reads the one refusal; the same site on another tab keeps the older text");
     assert.ok(w.bg.sessionStore.ml_start_approved?.r1, "positive control: the approval was stored");
     await w.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: ORIGIN, level: "off" } } }, EXT);
     await flush(20);
