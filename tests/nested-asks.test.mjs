@@ -356,7 +356,7 @@ test("the sidebar hosts' payload carries the denial's note and the ask, and noth
 
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require("./helpers");
 const SITE = { id: 7, windowId: 1, active: true, url: "https://site.example/", title: "Site" };
 const T = { timeout: 30000 };
 
@@ -634,7 +634,9 @@ test("upgrade: an ask a kept session stored with its raw facts (the code before 
     const old = { kind: "agent-step", id: hash, ts: 2, save: false, session: { hash, turn: 1 }, step: 1, seq: 1, tool: "exec", pending: false, result: "ok",
         asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "allowed", raisedAt: 1, answeredAt: 2, note: `ran with ${VALUE}`, facts: SECRET_FACTS, outcome: { ran: "host-sandbox", protectedChanged: [{ root: "/w", name: VALUE, change: "created" }] } }] };
     const first = loadBackground({ config, indexedDB: idb, local: REG });
-    first.context.__mlKeepSessionForTest(hash);
+    // The page's session is kept under its site's key (pageSessionKey, docs/dev/state.md); the store is read by it.
+    const key = pageKey("https://site9.example", hash);
+    first.context.__mlKeepSessionForTest(key);
     void first.send({ type: "ML_DEBUG_EVENT", event: { kind: "agent", id: hash, ts: 1, save: false, session: { hash, turn: 0 }, task: "t", model: "m", maxSteps: 5, config: null } }, tab);
     void first.send({ type: "ML_DEBUG_EVENT", event: old }, tab);
     for (let i = 0; i < 50; i++) await tick();
@@ -643,7 +645,7 @@ test("upgrade: an ask a kept session stored with its raw facts (the code before 
     let port;
     for (let i = 0; i < 200; i++) {
         await tick();
-        if (i % 20 === 19) { port = backfill(bg, hash); for (let j = 0; j < 20; j++) await tick(); if (holds(port.messages, "a0123456789abcdef01234567")) break; }
+        if (i % 20 === 19) { port = backfill(bg, key); for (let j = 0; j < 20; j++) await tick(); if (holds(port.messages, "a0123456789abcdef01234567")) break; }
     }
     const steps = (port?.messages ?? []).flatMap((m) => m.message?.events ?? (m.message?.event ? [m.message.event] : [])).filter((e) => e?.asks);
     assert.ok(steps.length, "positive control: the stored step came back from the store");

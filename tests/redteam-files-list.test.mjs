@@ -17,7 +17,7 @@ import assert from "node:assert";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { loadBackground } = require("./helpers");
+const { loadBackground, pageKey } = require("./helpers");
 
 const T = { timeout: 10000 };
 const SITE = "https://news.example/article";
@@ -26,8 +26,11 @@ const PAGE = { url: "chrome-extension://test/sidebar/chat.html" };
 const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "" };
 const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 
-const A = "aaaa0001";
-const B = "bbbb0002";
+// The page names its sessions aaaa0001 and bbbb0002; the worker holds them under the site's keys (pageSessionKey,
+// docs/dev/state.md), which is the id everything below addresses them by.
+const RAW_A = "aaaa0001", RAW_B = "bbbb0002";
+const A = pageKey(new URL(SITE).origin, RAW_A);
+const B = pageKey(new URL(SITE).origin, RAW_B);
 const startEvent = (hash) => ({ kind: "agent", id: hash, ts: 1, save: false, session: { hash, turn: 0 }, task: "look it up", model: "m", maxSteps: 5, config: null });
 
 /**
@@ -38,7 +41,7 @@ const startEvent = (hash) => ({ kind: "agent", id: hash, ts: 1, save: false, ses
 async function setup() {
     const bg = loadBackground({ config });
     const evSender = { tab: { id: 7, url: SITE, title: "Site" }, url: SITE, frameId: 0 };
-    for (const h of [A, B]) await bg.send({ type: "ML_SESSION_EVENT", event: startEvent(h) }, evSender);
+    for (const h of [RAW_A, RAW_B]) await bg.send({ type: "ML_SESSION_EVENT", event: startEvent(h) }, evSender);
     await flush();
     const portA = bg.connect("ml-sessions", PAGE);
     const portB = bg.connect("ml-sessions", PAGE);

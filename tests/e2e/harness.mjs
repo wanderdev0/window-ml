@@ -9,6 +9,7 @@
 
 import { chromium } from "@playwright/test";
 import net from "node:net";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,6 +49,18 @@ async function allowIncognito(/** @type {import("@playwright/test").BrowserConte
     } finally {
         await page.close().catch(() => {});
     }
+}
+
+/**
+ * The id the chat page lists a web page's own session under, from the page's origin and the hash it named: the worker
+ * files it under `pageSessionKey` (src/session/page-session-key.ts), `pg_` + base64url(SHA-256(origin + "\n" + hash)),
+ * so a spec derives the row's key rather than writing a form. tests/page-session-key.test.mjs holds it equal to the worker's.
+ * @param {string} origin the page's origin (`new URL(site.url).origin`)
+ * @param {string} hash the hash the page named (`c.hash`)
+ * @returns {string} the session key, e.g. for `.chat-row[data-session="local:<key>"]`
+ */
+export function pageSessionKeyOf(origin, hash) {
+    return "pg_" + createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
 /**

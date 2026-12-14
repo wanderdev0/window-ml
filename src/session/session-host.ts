@@ -327,6 +327,20 @@ export interface SessionSummary {
      * session STARTED (a subagent).
      */
     forkedFrom?: SessionId;
+    /**
+     * The origin of the page that started the session, read by the worker from the browser's `sender`, never from the
+     * page: set on a page's own session (stored under its origin's key, `pageSessionKey`) and on a worker-hosted run a
+     * page built. The worker names the session to a tab only when this is the tab's origin. Absent: a session no page
+     * started, or a row written before the field existed, which no page is ever handed. Leaves with the row, whose
+     * `page.url` names it already.
+     */
+    origin?: string;
+    /**
+     * The hash the page itself named, for a page's own session, whose `id.hash` is the key it is stored under
+     * (`pageSessionKey`): what the worker hands back to a tab on {@link origin}. Never leaves the worker in a row
+     * (`rowForEgress` drops it).
+     */
+    rawHash?: string;
     /** survives a restart of the runtime; false for an ephemeral console or page-script session */
     saved: boolean;
     /**
