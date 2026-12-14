@@ -6,7 +6,7 @@ Asked for by Shane on 2026-12-14 (relayed by the repl-specs coordinator). It com
 **How facts are marked.** A fact read from the code cites `file:line`. A fact marked **(unchecked)** was not read in the
 code or not measured, and is to be confirmed before the build relies on it. A rule marked **(proposed)** is this spec's
 choice, not yet ruled. A sentence marked **(inference)** is reasoning from what was read. A question marked
-**(Shane)** is his to rule.
+**(Shane)** is theirs to rule.
 
 ## What it is for
 
@@ -79,6 +79,17 @@ Two asks:
 - **Plain chat and page-built runs.** Unchanged: a binary is refused, the reason now says "a run started from the panel
   holds any file and reads it on demand", as the over-cap text reason does (`src/attached-files.ts:179`). (proposed)
 
+### From another machine: the chat page over a hub, and the phone
+
+- **What crosses today.** A file too large for a command goes ahead in `file.put` chunks and the command names it by
+  hash (FILE_ATTACHMENTS.md, "Over the hub: chunks in an acknowledged window"; the hub's payload limit is
+  `(1<<20)-1024`). The runtime keeps the chunks in worker memory, at most `PDF_ATTACH_MAX` per file and three times that
+  in all (`src/sw/sw-file-chunks.ts:12`, `// state: cache`).
+- **Slice 1 (proposed).** A binary from another machine rides the same chunks under the same 20 MiB cap. Past it, a
+  "+" off the runtime's machine is refused with a reason naming the figure; on the same machine the cap below applies.
+- **A larger cap off-machine** needs the chunks to land in the value store rather than in worker memory **(unchecked:
+  whether `FileChunks` can write through to the store)**. It is part of **(Shane) Q3**.
+
 ### Bounds
 
 - **Per file:** `PDF_ATTACH_MAX` (20 MiB) today, shared by held text, PDFs and binaries in one message, through
@@ -86,7 +97,10 @@ Two asks:
 - **Per session:** the session's files quota (`filesQuotaMB`, FILE_ATTACHMENTS.md "Writes") counts attached binaries.
   **(unchecked)** whether held attachments count against it today or only `/files/agent/` writes do.
 - **Reads are ranged** (`RangedReader`, `src/session/ranged-reader.ts`): Python and `ml.fs` never load a whole file to
-  read a header. **(unchecked)** that every mount read path is ranged for a `"bytes"` row.
+  read a header.
+- **The mask comes before the cut.** Every ranged read, and the `bytes a-b` view, masks registered values in the file's
+  bytes first and cuts the range from the masked bytes, so a value straddling `a` or `b` is masked on both sides of the
+  cut. A reader that masked each range on its own would let two adjacent reads reassemble the value. (proposed) **(unchecked)** that every mount read path is ranged for a `"bytes"` row.
 - **Count:** `FILES_MAX_COUNT` = 10 per message, as today (`src/attached-files.ts:19`).
 
 ## What the scrub covers, and what it does not
@@ -95,7 +109,9 @@ The scrub is `src/sw/sw-scrub.ts`. It removes the server URL, the API key, the m
 (`SECRET_KEYS`, `:19`) and every registered secret value, from errors to a page, model input, a script's input, stored
 renders and pointers, and turn text.
 
-For bytes and images:
+For bytes and images. This table is spec text only: no part of it enters model-facing text (the outline line, a tool
+description, a refusal). A note that describes the file, such as "has location metadata", may; a list of what the
+scrub misses may not.
 
 | Reaches the model through | Covered | Not covered |
 | --- | --- | --- |
@@ -138,6 +154,8 @@ cell (a sum, a comparison, a write to `/files/agent/`). That is the same reach t
 - **Offscreen reasons.** The document is created with `WORKERS` and `DOM_PARSER` (`src/sw/sw-offscreen.ts:31`).
   **(unchecked)** whether a muted `<video>` decoding there needs another reason; none of `AUDIO_PLAYBACK` (which closes
   the document after 30 s of silence) or `USER_MEDIA` fits, and none is wanted.
+- **CSP.** **(unchecked)** whether the extension pages' CSP lets a `<video>` load a `blob:` URL (`media-src`). No
+  manifest CSP change is part of this spec; if one is needed, it goes to the coordinator as its own plan.
 - **Isolation.** One decode at a time per session. The element and canvas are torn down after each call. A wall-clock
   cap per call (proposed 20 s, and 2 s per seek) aborts it and destroys the element; a decode that hangs takes the
   element with it, not the document. **(unchecked)** whether a pathological file can hang the whole offscreen document
@@ -170,7 +188,8 @@ For the separate red-team agent (AGENTS.md, "a new agent tool … gets a RED-TEA
    secret: the outline quotes it scrubbed, `openablePath` gives it no path, and the mount never resolves outside
    `attached/<handle>/`.
 5. **A registered secret inside a binary.** Read through Python, `ml.fs` and the `bytes` view: masked in every one.
-   The forms it is NOT masked in (the table above) are asserted as known gaps, so a change in either direction is seen.
+   Its own case: a value split across two adjacent ranges (the first read ends inside it, the next starts inside it),
+   read through each of the three; neither half comes back unmasked. The forms it is NOT masked in (the table above) are asserted as known gaps, so a change in either direction is seen.
 6. **Never rendered by us.** An SVG, HTML or XML file attached as a binary is never drawn in an extension page (the
    files panel, a thumbnail, a preview); the thumbnail spec's "SVG is never decoded" holds for it.
 7. **Frames never dump.** A frame `@tool:` value dereferenced as text says it is image data and its size, as a tool
@@ -185,8 +204,12 @@ For the separate red-team agent (AGENTS.md, "a new agent tool … gets a RED-TEA
    Proposal: any type, no deny list; the host decides about execution.
 2. **Metadata.** Pass it as attached (ruling 132's "the bytes as attached"), strip it on attach, or pass it and say so
    in the outline ("has location metadata")? Proposal: pass and say so, for images and videos.
-3. **Caps.** The per-file cap for a video (20 MiB is about 20 seconds of 1080p at 8 Mbit/s, inference). Proposal: 512 MiB for a binary on an
-   agent run, counted against the session quota, with the picker naming the figure.
+3. **Caps.** The per-file cap for a video (20 MiB is about 20 seconds of 1080p at 8 Mbit/s, inference). Proposal:
+   512 MiB for a binary on an agent run, counted against the session quota, with the picker naming the figure. The cap
+   is ruled only after a measurement of holding and hashing one file of the proposed size in the value store (peak
+   memory in the worker and the offscreen document, and the time to attach), in the same notebook as the decode
+   figures. Off the runtime's machine the cap stays 20 MiB until the hub's chunks write through to the store ("From
+   another machine").
 4. **How frames reach the model.** Only through `look` (a delegated reader for a model without vision), or the sheet
    straight into a native-vision model's next turn? Proposal: both; the sheet is the default for native vision.
 5. **Audio.** Out of scope here. A transcript tool would be a separate spec.
