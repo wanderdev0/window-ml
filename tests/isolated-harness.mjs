@@ -92,6 +92,7 @@ export function cdpWorld(getBg, onEvaluate) {
  * so a pointer script runs in the main world): each of `fetches`, then each of `scripts` as an exec, each script a
  * function of the first fetch's pointer id. A script given as `{ name, args }` is that tool's call instead.
  * - `between(i, { bg, idb, id })`: awaited before script `i` is sent.
+ * - a script `{ end: true }` ends the turn there; the person's follow-up turn takes the scripts after it.
  * - `onExecute(bg, injection, worlds)`: a user-script injection has arrived and is about to run (its call is in flight).
  * - `onEvaluate(bg, params, ctx)`: an evaluate in the CDP world is about to run.
  * - `types`: a body's content type by URL, where it is not a CSV.
@@ -106,7 +107,7 @@ export function cdpWorld(getBg, onEvaluate) {
  */
 export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
     const idb = new IDBFactory();
-    let n = 0, bg, id;
+    let n = 0, bg, id, hash;
     const worlds = new Map();
     const userScripts = path !== "userScripts" ? undefined : {
         available: true,
@@ -137,6 +138,8 @@ export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL
             id ??= /@tool:([0-9a-f]{7})/.exec(tools[0] ?? "")?.[1];
             const step = steps[n++];
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            // `{ end: true }`: the turn ends here and the person sends a follow-up, whose turn takes the steps after it.
+            if (step.end) { setTimeout(() => void bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }), 0); return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
             if (step.script) await between?.(n - 1 - fetches.length, { bg, idb, id });
             const args = step.script ? { js: step.script(id) } : step.args;
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: step.name, arguments: JSON.stringify(args) } }] } }] });
@@ -155,7 +158,7 @@ export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL
     });
     await onBg?.(bg);
     bg.commit?.(7, { documentId: "doc-1", url: SITE_URL });
-    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80 });
+    ({ hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 80 }));
     for (let i = 0; i < ticks && n <= steps.length; i++) await new Promise((r) => setTimeout(r, 0));
     for (let i = 0; i < 40; i++) await new Promise((r) => setTimeout(r, 0));
     const last = bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1);

@@ -35,6 +35,8 @@ import { execSourceUrl } from "./sw-exec-task";
 export interface IsolatedBindings { reads: readonly PreRead[]; current?: ExecCurrent; currentError?: string; sh?: boolean;
     /** `ml.fs` is bound: the call's server answers its reads of the run's session (iso-channel.ts). */
     fs?: boolean;
+    /** `ml.view` is bound: the call's server compiles its views against the run's own handles (sw-view-compile.ts). */
+    view?: boolean;
     /** `ml.settings()`'s entries, read for this exec (sw-change-setting.ts `settingEntries`); only in a run the worker built. */
     settings?: Record<string, unknown> }
 
@@ -45,15 +47,15 @@ export type IsolatedResult = { ok: true; value: string; logs: string[]; dropped:
 export const ISOLATED_HELPERS = ["queryAll", "a11y", "pipe", "schema", "range"] as const;
 
 /** The `ml` members an isolated exec is given; anything else throws a sentence saying so. */
-export const ISOLATED_ML_MEMBERS = ["current", "settings", "dereference", ...ISOLATED_HELPERS, "sh", "fs"] as const;
+export const ISOLATED_ML_MEMBERS = ["current", "settings", "dereference", ...ISOLATED_HELPERS, "sh", "fs", "view"] as const;
 
 /**
- * The members one isolated exec is given: `current` only when it was read for it (or failed to be), `settings` and `sh`
+ * The members one isolated exec is given: `current` only when it was read for it (or failed to be), `settings`, `sh`, `fs` and `view`
  * only when the worker bound them.
  * @param b what was bound
  */
 export const isolatedMembers = (b: IsolatedBindings): string[] =>
-    ISOLATED_ML_MEMBERS.filter((m) => (m !== "current" || b.current || b.currentError) && (m !== "settings" || b.settings) && (m !== "sh" || b.sh) && (m !== "fs" || b.fs));
+    ISOLATED_ML_MEMBERS.filter((m) => (m !== "current" || b.current || b.currentError) && (m !== "settings" || b.settings) && (m !== "sh" || b.sh) && (m !== "fs" || b.fs) && (m !== "view" || b.view));
 
 // Live console lines, keyed by the call's nonce: the user-script world posts them through `onUserScriptMessage`, which
 // only a world this extension configured can reach. The nonce is the second check, the tab the first.
@@ -145,6 +147,18 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     // ml.fs: Node's fs/promises over the session's files (ml-fs.ts), each read sent over the call's channel to the worker,
     // which forwards read ops only, to the reader of the run's own session.
     const __fs = __B.members.includes("fs") && __chanAsk ? __mlIsoKit.mlFs((op, args) => __chanAsk({ op: "fs", call: op, args })) : undefined;
+    // ml.view: compile a view against a handle, in the worker, which reads the value under the run's own claim. Only the
+    // handle crosses: a string as written, or a result object's own \`token\` data field (ShOut today); anything else
+    // crosses as null and the worker says what it takes. No other field of the object is read.
+    const __handleOf = (d) => {
+        if (typeof d === "string") return d;
+        if (!d || typeof d !== "object") return null;
+        const p = Object.getOwnPropertyDescriptor(d, "token");
+        return p && "value" in p && typeof p.value === "string" ? p.value : null;
+    };
+    const __view = __B.members.includes("view") && __chanAsk ? Object.freeze({
+        compile(template, data) { return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data)] }); },
+    }) : undefined;
     const __t0 = {
         dereference(ref, opts) {
             const e = __reads.get(JSON.stringify([String(ref), __stages(opts && opts.pipe)]));
@@ -165,6 +179,7 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         if (k === "current") { if (__B.currentError) throw new Error(__B.currentError); if (__cur) return __cur; return __no(k); }
         if (k === "sh") return __sh ?? __no(k);
         if (k === "fs") return __fs ?? __no(k);
+        if (k === "view") return __view ?? __no(k);
         // A fresh copy each call, so a script that edits what it read changes nothing it reads next.
         if (k === "settings") return __B.settings ? () => JSON.parse(JSON.stringify(__B.settings)) : __no(k);
         return k in t ? t[k] : __no(k);
@@ -387,6 +402,7 @@ const WHY: Record<ExecReason, string> = {
     settings: "it reads ml.settings",
     sh: "it runs programs through ml.sh",
     fs: "it reads the session's files through ml.fs",
+    view: "it compiles views through ml.view",
     pointer: "it reads pointer values",
     requested: "you asked for it",
     default: "it is the default here",
@@ -412,6 +428,8 @@ export async function runIsolatedExec(o: {
     sh?: boolean;
     /** `ml.fs` is bound: the server answers its reads of the run's session. */
     fs?: boolean;
+    /** `ml.view` is bound: the server compiles its views for this exec's step. */
+    view?: boolean;
     /** Reads `ml.settings()`'s entries for a script that names it, in a run the worker built (undefined: none). */
     settings?: () => Promise<Record<string, unknown>>;
     /** The tag its sourceURL carries and who learns its CDP world's context: given by its lease (sw-exec-task.ts). */
@@ -424,7 +442,7 @@ export async function runIsolatedExec(o: {
         await tabCovered(o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
     const before = await refused();
     if (before) return before;
-    const b: IsolatedBindings = { reads: o.reads, ...(o.sh && o.serve ? { sh: true } : {}), ...(o.fs && o.serve ? { fs: true } : {}) };
+    const b: IsolatedBindings = { reads: o.reads, ...(o.sh && o.serve ? { sh: true } : {}), ...(o.fs && o.serve ? { fs: true } : {}), ...(o.view && o.serve ? { view: true } : {}) };
     // Not read, not bound: a script whose settings cannot be read is told ml.settings is not available.
     if (o.settings) b.settings = await o.settings().catch(() => undefined);
     if (o.current) {
@@ -434,7 +452,7 @@ export async function runIsolatedExec(o: {
         } catch (e) { b.currentError = `ml.current could not be read (${(e as Error)?.message || e}).`; }
     }
     const code = expandPointers(o.js).code;
-    const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.fs ? o.serve : undefined;
+    const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.fs || b.view ? o.serve : undefined;
     const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}) };
     const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world

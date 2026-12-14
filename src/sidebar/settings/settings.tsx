@@ -17,6 +17,7 @@ import type { ComponentChildren } from "preact";
 import type { VisionSupport } from "../../contract/contract-render";
 import type { LoadedModel, ServerTool } from "../../contract/contract-server";
 import { BUILD_DEFAULT_WORLD, DEFAULT_CONFIG, labelMetric, modelFilterAllows, protoMode } from "../../contract/contract-config";
+import { deviceTz, vatPercent } from "../../spend/electricity-price";
 import { DEFAULT_GROUNDING_RANGE, VISION_NUM_CTX } from "../../contract/contract-render";
 import { detectGroundingModel, generatesText, producesEmbeddings } from "../../contract/contract-server";
 import { PY_PACKAGES } from "../../python/python-env";
@@ -1767,6 +1768,15 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <input type="url" placeholder="http://box:3002" value={c.priceSnapshotUrl}
                         onChange={(e: any) => setField("priceSnapshotUrl", e.target.value.trim())} />
                 </label>
+                <label data-setting="electricityMode" class="set-field"><SettingLbl k="electricityMode" />
+                    <select value={c.electricityMode || "auto"}
+                        onChange={(e: any) => setField("electricityMode", e.target.value as MlConfig["electricityMode"])}>
+                        <option value="auto">Auto: two-rate when an off-peak price is set, else flat</option>
+                        <option value="flat">Flat: one price per kWh</option>
+                        <option value="two-rate">Two-rate: a normal and an off-peak price</option>
+                        <option value="dynamic">Dynamic: each hour at its day-ahead spot price</option>
+                    </select>
+                </label>
                 <label data-setting="electricityPerKwh" class="set-field"><SettingLbl k="electricityPerKwh" />
                     <input type="number" min="0" step="0.01" value={c.electricityPerKwh || ""} placeholder="0.30"
                         onChange={(e: any) => { const n = parseFloat(e.target.value); setField("electricityPerKwh", Number.isFinite(n) && n > 0 ? n : 0); }} />
@@ -1783,6 +1793,22 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                     <input type="checkbox" checked={c.electricityOffPeakWeekends}
                         onChange={(e: any) => setField("electricityOffPeakWeekends", e.target.checked)} />
                     <SettingLbl k="electricityOffPeakWeekends" />
+                </label>
+                <label data-setting="electricityZone" class="set-field"><SettingLbl k="electricityZone" />
+                    <input type="text" maxLength={32} value={c.electricityZone} placeholder="none"
+                        onChange={(e: any) => setField("electricityZone", e.target.value.trim())} />
+                </label>
+                <label data-setting="electricityTz" class="set-field"><SettingLbl k="electricityTz" />
+                    <input type="text" maxLength={64} value={c.electricityTz} placeholder={deviceTz() || "this device's"}
+                        onChange={(e: any) => setField("electricityTz", e.target.value.trim())} />
+                </label>
+                <label data-setting="electricityAddersPerKwh" class="set-field"><SettingLbl k="electricityAddersPerKwh" />
+                    <input type="number" step="0.01" value={c.electricityAddersPerKwh || ""} placeholder="0"
+                        onChange={(e: any) => { const n = parseFloat(e.target.value); setField("electricityAddersPerKwh", Number.isFinite(n) ? n : 0); }} />
+                </label>
+                <label data-setting="electricityVat" class="set-field"><SettingLbl k="electricityVat" />
+                    <input type="number" min="0" max="99.99" step="0.1" value={vatPercent(c.electricityVat)} placeholder="0"
+                        onChange={(e: any) => { const n = parseFloat(e.target.value); setField("electricityVat", Number.isFinite(n) ? n / 100 : 0); }} />
                 </label>
                 <label data-setting="electricityCurrency" class="set-field"><SettingLbl k="electricityCurrency" />
                     <input type="text" maxLength={8} value={c.electricityCurrency} placeholder="EUR"

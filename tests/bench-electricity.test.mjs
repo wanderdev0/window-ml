@@ -208,6 +208,53 @@ test("each run's energy from the box log, priced at its calls' price; a run the 
     db.close();
 });
 
+test("a dynamic run is priced hour by hour from the spot series; an hour with no price leaves it partly priced, counted apart", async () => {
+    const { parseSpot, SPOT_UNIT } = await import("../src/spend/electricity-price.ts");
+    // The generation runs 60 to 64 s in: 11:59:58 to 12:00:02, across the hour.
+    const t0 = Date.UTC(2026, 9, 5, 11, 58, 58), eleven = Date.UTC(2026, 9, 5, 11);
+    const db = await boxWith([...sampleFrames(t0), genEnd(t0 + 64_000, `wml-${A}`)]);
+    const text = JSON.stringify({ license_info: "CC BY 4.0 (invented)", unit: SPOT_UNIT, unix_seconds: [0, 1, 2, 3].map((i) => (eleven + i * 900_000) / 1000), price: [250, 250, 250, 250] });
+    const spotFor = (tz) => ({ sha: "c".repeat(64), series: parseSpot(text, tz) });
+    const price = { perKwh: null, currency: "EUR", dynamic: { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0, vat: 0, spot: null } };
+    const a = runEnergy(db, [{ run: A, price }], { spotFor }).get(A);
+    close(a.Wh, 2600 / 3600, "the energy is the same whatever the price");
+    const p11 = a.periods[eleven], p12 = a.periods[eleven + 3_600_000];
+    close(p11.J + p12.J, 2600, "the hours hold all of it");
+    assert.equal(p11.perKwh, 0.25);
+    assert.equal(p12.perKwh, null, "12:00 is not in the body");
+    close(a.cost, (p11.J / 3.6e6) * 0.25, "the cost is the priced hour's");
+    close(a.unpricedWh, p12.J / 3600, "the rest is unpriced, in Wh");
+    assert.deepEqual([a.dynamic, a.license], [true, "CC BY 4.0 (invented)"]);
+    const by = energyByModel(new Map([[A, a]]), () => "glm").get("glm");
+    assert.deepEqual([by.unpriced, by.partly], [0, 1]);
+    assert.match(energyLine(by), /1 run priced only in part: 0\.\d\d Wh fell in hours with no published price yet, not in the cost/);
+    const none = runEnergy(db, [{ run: A, price }]).get(A);
+    assert.deepEqual([none.cost, none.dynamic], [null, false], "no spot reader: energy only, never 0");
+    assert.equal(energyByModel(new Map([[A, none]]), () => "glm").get("glm").unpriced, 1);
+    const flat = runEnergy(db, [{ run: A, price: { perKwh: 0.25, currency: "EUR" } }]).get(A);
+    assert.equal(flat.periods, undefined, "a flat run is neither split nor given periods");
+    db.close();
+});
+
+test("two dynamic runs overlapping across an hour: each run's energy is split at the hour, its own share in each", async () => {
+    const { parseSpot, SPOT_UNIT } = await import("../src/spend/electricity-price.ts");
+    // Samples on the half second, so one interval (11:59:59.5 to 12:00:00.5) straddles 12:00 and only a split shares it.
+    const t0 = Date.UTC(2026, 9, 5, 11, 58, 58, 500), eleven = Date.UTC(2026, 9, 5, 11);
+    const db = await boxWith([...sampleFrames(t0), genEnd(t0 + 62_000, `wml-${B}`), genEnd(t0 + 64_000, `wml-${A}`)]);
+    const text = JSON.stringify({ license_info: "x", unit: SPOT_UNIT, unix_seconds: [...Array(8)].map((_, i) => (eleven + i * 900_000) / 1000), price: [...Array(8)].map((_, i) => (i < 4 ? 100 : 300)) });
+    const price = { perKwh: null, currency: "EUR", dynamic: { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0, vat: 0, spot: null } };
+    const e = runEnergy(db, [{ run: A, price }, { run: B, price }], { spotFor: (tz) => ({ sha: "c".repeat(64), series: parseSpot(text, tz) }) });
+    const hours = (r) => [e.get(r).periods[eleven].J, e.get(r).periods[eleven + 3_600_000].J];
+    // Seconds from t0: B generates 58-62, A 60-64, 12:00 is 61.5. Before it A has half of 60-61.5 at 450 W (337.5 J);
+    // B has 58-59 at 50 W, 59-60 rising to 450 W (250 J) and the other half (337.5 J).
+    close(hours(A)[0], 337.5, "A before 12:00");
+    close(hours(B)[0], 50 + 250 + 337.5, "B before 12:00");
+    close(hours(A)[0] + hours(A)[1], e.get(A).Wh * 3600, "A's hours hold all of A");
+    close(hours(B)[0] + hours(B)[1], e.get(B).Wh * 3600, "B's hours hold all of B");
+    close(e.get(A).cost, (hours(A)[0] * 0.1 + hours(A)[1] * 0.3) / 3.6e6, "each hour at its own price");
+    db.close();
+});
+
 test("UPGRADE: a box log from before power was reported gives no energy, never 0", async () => {
     const t0 = Date.UTC(2026, 9, 5, 12, 0);
     const db = await boxWith([...samples.map((t) => [t0 + t, { v: 1, kind: "sample", info: { compute: { supported_gpus: [{ id: "0" }] } } }]), genEnd(t0 + 64_000, `wml-${A}`)]);
@@ -272,6 +319,25 @@ test("the header badge and the model's pill show the power drawn, its cost, a wa
     assert.equal(w.document.querySelector(".role.spend").textContent, "spent0.0004 EUR 1.50 Wh·est. 3.50 Wh", "every call local: electricity is the figure, no token one");
     assert.match(badge.querySelector(".est").getAttribute("data-tip"), /^\*\*Estimate for the 2 runs left: local about 2\.0 Wh, 0\.0005 EUR\.\*\* About 3\.50 Wh/, "the badge's estimate tip leads with the whole estimate");
     assert.doesNotMatch(w.document.querySelector(".role.spend .est").getAttribute("data-tip"), /Estimate for the/, "a model's pill keeps its own");
+});
+
+test("a cost with a dynamically priced part carries the spot prices' attribution as plain text; markup in the licence draws inert", async (t) => {
+    const license = '<img src=x onerror="globalThis.pwned=1"> **CC BY 4.0** [x](javascript:alert(1))';
+    const dyn = { ...ENERGY.total, dynamic: true, license, partly: 1, unpricedWh: 0.25 };
+    const energy = { total: dyn, models: { glm: dyn }, runs: { 0: dyn } };
+    const md = statusText({ ...SWEEP, energy }, 1_760_000_001_000);
+    assert.ok(md.includes(`Hourly spot prices: ${license}`), "status.md: the line, the licence as given");
+    assert.match(md, /1 run priced only in part: 0\.25 Wh fell in hours with no published price yet, not in the cost/);
+    assert.doesNotMatch(statusText({ ...SWEEP, energy: ENERGY }, 1_760_000_001_000), /Hourly spot prices/, "no dynamic part: no attribution");
+    const w = new JSDOM(await staticPage({ ...SWEEP, energy }), { url: "http://localhost/", runScripts: "dangerously", pretendToBeVisual: true }).window;
+    t.after(() => w.close());
+    await new Promise((r) => w.setTimeout(r, 10));
+    const tip = w.document.querySelector(".badge.spend .tt").getAttribute("data-tip");
+    assert.ok(tip.endsWith(`Hourly spot prices: ${license}`), "the page's tip: the line, as text");
+    assert.equal(w.document.querySelector("img[src=x]"), null, "the markup drew no element");
+    assert.equal(w.pwned, undefined);
+    const fallback = statusText({ ...SWEEP, energy: { ...energy, total: { ...dyn, license: null } } }, 1_760_000_001_000);
+    assert.match(fallback, /Hourly spot prices from the day-ahead feed your box serves; the feed stated no licence\./);
 });
 
 test("an estimate shows only while some run left has one: '≥' when others have none, nothing when none has", async (t) => {
