@@ -133,6 +133,9 @@ per device, in bytes.
   an old server gets the first column alone. `load.complete`'s host figures ride on the load span as `measuredHost`
   for its tip and never enter the track's arithmetic, which reads the `/api/ps` rows. Unified memory is unchanged.
   Pinned against the four gpubox captures in `tests/fixtures/hw/host-memory-*` (`tests/resource-host-memory.test.mjs`).
+  The reservation is `reservationSeries` drawn by `StackedArea` as the `.rc-resv` family (a dashed outline and a
+  lighter fill, never the band's own fill); `node scripts/gallery.mjs shot host-memory-track` shows the track for the
+  spill, the full offload, an old server and a swap warning.
 - **`estimate.breakdown` is NOT a total**: only `weights`/`kv_cache` are populated, it does not sum to
   `estimate.predicted`, and it must never be drawn as a stacked bar. Compared field by field against
   `load.complete` it is genuinely informative — on one 27b load the weights model was within 10% while the

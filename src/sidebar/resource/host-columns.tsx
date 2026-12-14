@@ -11,6 +11,8 @@ import { partFill } from "./chart-paint";
  * kernel can do with them. Both sum to one figure to the byte, so they are drawn side by side under it, never as
  * one stack of seven. An old server sends `split` alone: one column and no second, never a column of zeros. The
  * rows and their words are `hostColumnRows` (pure, tested); this only lays them out.
+ * @group resource-panel
+ * @gallery {"model": "gemma4:e2b", "split": {"weights": 5798814007, "kvCache": 836763648, "compute": 1054783569, "recurrentState": 0, "output": 1048576, "projector": 0, "other": 0}, "memory": {"mapped": 5798814007, "pinned": 905204203, "allocated": 987391590, "resident": {"mapped": 1464455168, "anon": 2208518144, "shmem": 992862208, "swap": 0}}}
  */
 export function HostColumns({ model, split, memory, sep = false }: { model: string; split?: MemoryBreakdown; memory?: HostMemory;
         /** Open with a rule: the load tip's sections each do, the drilled-in tip's do not. */

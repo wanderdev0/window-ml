@@ -6,7 +6,7 @@
 
 import { useLayoutEffect } from "preact/hooks";
 import { sampleAtFraction } from "../../resource/resource-axis";
-import { type Band, OUTSIDE_VIEW_LABEL } from "../../resource/resource-bands";
+import { type Band, OUTSIDE_VIEW_LABEL, hostReservationLines } from "../../resource/resource-bands";
 import { type ResourceSample, type MemoryBreakdown, memoryParts, formatBytes, percentOf, type LayerPlacement, layersOnCard } from "../../resource/resource-model";
 import { utilOf, type DeviceCapacity } from "../../resource/resource-capacity";
 import { cursorOn, live, poolHover, gapHover, cursorAt, eventHover } from "./chart-interaction";
@@ -291,6 +291,9 @@ export function BandTip({ bands, frame, history, samples, ceiling, scope, label,
                 the whole, and say what share of it this card is holding, which is the relationship between
                 the two numbers rather than a third number to reconcile. Only when it IS split: on one card
                 the card's figure IS the total, and printing it twice is the noise a total row would be. */}
+            {/* WHAT ITS MAPPED PAGES CLAIM, outside the band (§4.11): the same lines as the track's legend. */}
+            {!deep ? hostReservationLines(band).map((l, i) =>
+                <div class={`rc-tip-line ${l.warn ? "rc-tip-warn" : "rc-tip-of"}`} key={`resv${i}`}>{l.text}</div>) : null}
             {across && across.cards > 1
                 ? <div class="rc-tip-line rc-tip-of">{formatBytes(across.bytes)} across {across.cards} cards
                     <span class="rc-tip-here">{percentOf(band.bytes, across.bytes)} here</span></div>

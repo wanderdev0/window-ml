@@ -6,7 +6,7 @@
 
 import { useMemo } from "preact/hooks";
 import { segments } from "../../resource/resource-axis";
-import { type Band, OTHER_BAND_NOTE } from "../../resource/resource-bands";
+import { type Band, OTHER_BAND_NOTE, hostReservationLines } from "../../resource/resource-bands";
 import { ribbonSpans } from "../../resource/resource-gens";
 import { formatBytes, type ResourceSample, formatShare } from "../../resource/resource-model";
 import { type ResourceEvent } from "../../resource/resource-timeline";
@@ -14,6 +14,7 @@ import { type DeviceCapacity } from "../../resource/resource-capacity";
 import { linkBetween, isBridge, linkPhrase } from "../../resource/resource-topology";
 import { live, noteRuns, eventHover, trackCursor, hoverAt, snapUnder } from "./chart-interaction";
 import { bandFill, plotPx, runColumns } from "./chart-paint";
+import { colorFor } from "../palette";
 import { thinStack } from "../../resource/resource-decimate";
 import { capacity, sampleGapMs, streamLive } from "./panel-state";
 import { StackedArea, KvFill } from "./resource-area";
@@ -371,6 +372,13 @@ export function DeviceView({ label, samples, bandsOf, ceiling, soft, ceilingNote
                         <span class="tt-pop left above" role="tooltip">{formatShare(b.bytes, ceiling)} — {b.note ?? OTHER_BAND_NOTE}</span>
                     </span>
                 ))}
+                {/* A model's host reservation (§4.11), one line each under the "other" keys: what its mapped pages claim and how
+                    much of that is in RAM, then the runner's swap as a warning, only above zero. Nothing from an old server. */}
+                {bands.filter((b) => b.kind === "model" && b.model && !hidden.has(b.model)).flatMap((b) => hostReservationLines(b).map((l) => (
+                    <span class={`rc-key rc-key-resv${l.warn ? " warn" : ""}`} key={`${b.key}:${l.text}`}>
+                        <i class="rc-swatch" style={{ background: colorFor(b.model!) }} /> {b.model} {l.text}
+                    </span>
+                )))}
                 {bands.filter((b) => b.kind === "free").map((b) => (
                     <span class="rc-key tt" key={b.key}><i class="rc-swatch rc-swatch-free" /> free {formatBytes(b.bytes)}
                         <span class="tt-pop left above" role="tooltip">{formatShare(b.bytes, ceiling)} of this pool is unused.</span>

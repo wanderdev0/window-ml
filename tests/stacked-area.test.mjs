@@ -5,6 +5,7 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 const require_ = createRequire(import.meta.url);
 
 let h, render, A, doc;
@@ -59,4 +60,44 @@ test("new frames draw new edges, and the same frames re-rendered draw the same o
     const again = pts(show({ frames: one, times, snap: { bands: one[0], t: 0 } }));
     assert.deepEqual(again, first, "a hover render reuses them");
     assert.notDeepEqual(pts(show({ frames: two, times })), first, "a new drawing does not");
+});
+
+// --- the host reservation on the System RAM track ---
+
+test("a new server's host band draws a reservation outside the stack; an old server's draws none", async () => {
+    const M = await import("../src/resource/resource-model.ts");
+    const B = await import("../src/resource/resource-bands.ts");
+    const C = await import("../src/resource/resource-capacity.ts");
+    const fx = (n) => JSON.parse(readFileSync(new URL(`./fixtures/hw/host-memory-${n}-2026-12-14.json`, import.meta.url), "utf8"));
+    const cap = C.parseInfo({ compute: {
+        system_compute: { cpu_cores: 32, total_memory: 128 * GB, free_memory: 100 * GB },
+        supported_gpus: [{ gpu_id: "0", name: "CUDA0", total_memory: 96 * GB, free_memory: 90 * GB, compute: "12.0", driver: "13.2", runner: "CUDA" }],
+    } });
+    const draw = (row) => {
+        const frames = [0, 1, 2].map((t) => B.hostBands({ t, capacity: cap, models: [M.residencyFrom(row)] }));
+        return show({ frames, times: [0, 1, 2], ceiling: 128 * GB });
+    };
+    const fresh = draw(fx("ps-row-e2b-spill-num-gpu-10"));
+    assert.equal(fresh.querySelectorAll(".rc-resv").length, 1);
+    assert.equal(fresh.querySelectorAll("polygon.rc-resv-fill").length, 1, "filled to what is in RAM");
+    assert.equal(fresh.querySelectorAll("polygon.rc-resv-line").length, 1);
+    assert.equal(fresh.querySelectorAll(".rc-resv").length, fresh.querySelectorAll("svg.rc-area > .rc-resv").length, "a sibling of the bands, not inside them");
+    const old = draw(fx("ps-row-e2b-spill-old-server"));
+    assert.equal(old.querySelectorAll(".rc-resv").length, 0);
+});
+
+test("a reservation with no resident figure is the outline alone", async () => {
+    const M = await import("../src/resource/resource-model.ts");
+    const B = await import("../src/resource/resource-bands.ts");
+    const C = await import("../src/resource/resource-capacity.ts");
+    const row = JSON.parse(readFileSync(new URL("./fixtures/hw/host-memory-ps-row-e2b-spill-num-gpu-10-2026-12-14.json", import.meta.url), "utf8"));
+    delete row.host_memory.resident;
+    const cap = C.parseInfo({ compute: {
+        system_compute: { cpu_cores: 32, total_memory: 128 * GB, free_memory: 100 * GB },
+        supported_gpus: [{ gpu_id: "0", name: "CUDA0", total_memory: 96 * GB, free_memory: 90 * GB, compute: "12.0", driver: "13.2", runner: "CUDA" }],
+    } });
+    const frames = [0, 1].map((t) => B.hostBands({ t, capacity: cap, models: [M.residencyFrom(row)] }));
+    const host = show({ frames, times: [0, 1], ceiling: 128 * GB });
+    assert.equal(host.querySelectorAll("polygon.rc-resv-line").length, 1);
+    assert.equal(host.querySelectorAll("polygon.rc-resv-fill").length, 0);
 });
