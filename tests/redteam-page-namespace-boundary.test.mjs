@@ -4,8 +4,13 @@
 // GET_SESSION, a page's run on its tab); this one is the boundary AROUND the three repairs, where a second origin's
 // page, event, payload or navigation meets them.
 //
-// Each row states what a hostile page must NOT get from an approved origin. All but one hold at this head; the row
-// marked todo fails first on the defect it names, see its message.
+// Each row states what a hostile page must NOT get from an approved origin. Every row holds at this head.
+//
+// The repair (08e639d2) admits a page event naming a run the worker hosts only when the origin it reads from `sender`
+// is the run's own. The rows below cover each way the browser's `sender` can carry that origin (`origin`, `url`,
+// `tab.url`), and the run with none on record: a row restored from before the namespace, which the upgrade test writes
+// as the old code wrote it. A hosted run always begins with a tab's START_RUN, and a sender naming no site is refused
+// before a run is registered, so a LIVE run with no origin on record cannot be made (the last row pins that).
 //
 // The shapes not covered here, with why:
 // - another origin's page opening the `ml-sessions` port: refused by the sender check (sw-sessions.ts
@@ -14,12 +19,17 @@
 //   "owns", and redteam-session-namespace.test.mjs pins START/RESUME/INJECT for such an id.
 // - `session.list` and the hub's list: both cross `forRow` (sw-scrub.ts), the same egress the port rows below use;
 //   the row here is the port's, which is the copy every local surface and the phone render.
+// - a sender whose `origin` and `url` name different sites: the browser fills both from the sending frame, so a page
+//   cannot produce the disagreement; the fallbacks are pinned one at a time below.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import { SessionStore, indexedDbBackend } from "../src/session/session-store.ts";
 
 const require = createRequire(import.meta.url);
 const { loadBackground, jsonResponse, pageKey } = require("./helpers");
+globalThis.IDBKeyRange = IDBKeyRange;
 
 const T = { timeout: 10000 };
 const A = "https://alpha.test", B = "https://beta.test";
@@ -48,10 +58,10 @@ const startReq = (runId, over = {}) => ({ type: "START_RUN", payload: { runId, t
  * change here: `navigate` moves a tab both ways, as the browser reports a navigation.
  * `rows()` folds the port's index updates the way the chat page does; `messages` is everything the port was sent.
  */
-function world({ tabs = [{ id: 7, url: `${A}/`, title: "A" }, { id: 8, url: `${B}/`, title: "B" }], onFetch } = {}) {
+function world({ tabs = [{ id: 7, url: `${A}/`, title: "A" }, { id: 8, url: `${B}/`, title: "B" }], onFetch, indexedDB } = {}) {
     const url = new Map(tabs.map((t) => [t.id, t.url]));
     const bg = loadBackground({
-        siteGate: true, config, local: { ...lists }, openTabs: tabs,
+        siteGate: true, config, local: { ...lists }, openTabs: tabs, ...(indexedDB ? { indexedDB } : {}),
         onFetch: onFetch ?? (async () => jsonResponse({ choices: [{ message: { content: "done" } }] })),
         onTabMessage: async (_t, m) => (m?.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
         onTabsGet: (id, answer) => { const u = url.get(id); if (u) answer.url = u; },
@@ -91,9 +101,23 @@ async function heldPageRun({ runId, tabId = 7, origin = A }) {
     return { ...w, done, finish: async () => { release(); await done.catch(() => undefined); } };
 }
 
+/** A store as the code before the namespace wrote it: a saved `agent` row with no `origin`, under the raw hash the page
+ *  named (tests/page-session-upgrade.test.mjs writes the same fixture). */
+async function oldStore(hash) {
+    const idb = new IDBFactory();
+    const store = new SessionStore(indexedDbBackend(idb), { flushMs: 5 });
+    await store.open();
+    store.put(
+        { id: { runtime: "local", hash }, kind: "agent", status: "done", createdTs: 1000, lastTs: 2000, pendingApprovals: 0, saved: true, page: { url: `${B}/` } },
+        { kind: "agent", id: hash, ts: 1000, save: true, session: { hash, turn: 0 }, task: "OLD-TASK", model: "m", maxSteps: 5, config: null },
+    );
+    await store.flush();
+    return idb;
+}
+
 // --- another origin's lifecycle event never reaches a live run ------------------------------------------------
 
-test("RED TEAM: the next origin on the tab cannot end, or write into, a run the previous origin started", { ...T, todo: "open (#2310 finding): a page's `agent`/`agent-result` for a run the worker hosts is admitted by pageMayWrite under claim \"hosts\" and then indexed with NO origin check (background.ts:402-403, the `claim !== \"none\"` branch); the index compares the TAB only (session-index.ts:228), so after the tab navigates to another approved site, that site's page can file an `agent-result` under the run's id and the run's row reads done while the run is still live. The repair's origin check (runIndexEvent's `runOriginOf(raw) === g.origin`) is on the `claim === \"none\"` branch alone. Fix direction: the lifecycle branch admits an event only from the origin runOriginOf names for the id." }, async () => {
+test("RED TEAM: the next origin on the tab cannot end, or write into, a run the previous origin started", T, async () => {
     const r = await heldPageRun({ runId: "nsr1" });
     assert.equal(r.rows().get("nsr1")?.status, "running", "positive control: the run's own row did not open as running");
     // The tab's top frame moves to another approved site; its page knows the run id from the events it saw.
@@ -104,6 +128,31 @@ test("RED TEAM: the next origin on the tab cannot end, or write into, a run the 
         await flush();
         assert.equal(r.rows().get("nsr1")?.status, "running", `${type}: the next origin's page ended a run the previous origin started`);
     }
+    await r.finish();
+});
+
+test("the run's own origin is the one admitted, whichever sender field names it", T, async () => {
+    const r = await heldPageRun({ runId: "nsr2" });
+    r.navigate(7, B);
+    await flush();
+    const shapes = [
+        ["origin, url and tab", pageB(7)],
+        ["url and tab only", { tab: { id: 7, url: `${B}/` }, url: `${B}/`, frameId: 0 }],
+        ["tab.url only", { tab: { id: 7, url: `${B}/` } }],
+        ["an opaque origin", { tab: { id: 7, url: `${B}/` }, url: `${B}/`, origin: "null", frameId: 0 }],
+    ];
+    for (const [label, sender] of shapes) {
+        await r.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv("nsr2") }, sender);
+        await flush();
+        assert.equal(r.rows().get("nsr2")?.status, "running", `${label}: the next origin's page ended the run the previous origin started`);
+    }
+    // The run's own origin back on the tab, also carrying only tab.url, is admitted: the check reads the origin, not
+    // the field set the browser happened to fill.
+    r.navigate(7, A);
+    await flush();
+    await r.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv("nsr2") }, { tab: { id: 7, url: `${A}/` } });
+    await flush();
+    assert.equal(r.rows().get("nsr2")?.status, "done", "the run's own origin was refused on a second visit to the site");
     await r.finish();
 });
 
@@ -142,6 +191,39 @@ test("a page cannot name another origin's key as a run id, and the row it names 
     }
     await flush();
     assert.deepEqual(JSON.parse(JSON.stringify(w.rows().get(key))), JSON.parse(JSON.stringify(before)), "the row a page named by its key was changed");
+});
+
+test("a row from before the namespace, which has no origin on record, is no origin's: every origin's event changes nothing", T, async () => {
+    const w = world({ indexedDB: await oldStore("nso1") });
+    await flush();
+    const before = w.rows().get("nso1");
+    assert.ok(before, "setup: the old row was not listed");
+    assert.equal(before.origin, undefined, "setup: an old row carries no origin");
+    for (const [type, origin] of [["ML_SESSION_EVENT", B], ["ML_DEBUG_EVENT", A]]) {
+        await w.bg.send({ type, event: pageResultEv("nso1", { summary: "NEW-WRITER" }) }, pageOf(7, origin));
+        await flush();
+        assert.deepEqual(JSON.parse(JSON.stringify(w.rows().get("nso1"))), JSON.parse(JSON.stringify(before)), `${type} from ${origin} changed a row no origin owns`);
+    }
+    // The index binds a restored row to the background, so `pageMayWrite` drops these events under "owns" rather than
+    // filing them under the sender's key. Either way the row is nobody's page's: the assertion above is the property,
+    // and it does not pin which of the two the worker does with an event it cannot place.
+});
+
+// --- no hosted run exists without an origin on record -------------------------------------------------------
+
+test("a sender that names no site cannot start a run, so no hosted run lacks an origin on record", T, async () => {
+    const w = world();
+    for (const [type, payload] of [["START_RUN", startReq("nsv1").payload], ["RESUME_RUN", { runId: "nsv1", task: "again" }]]) {
+        for (const [label, sender] of [["a tab naming no URL", { tab: { id: 7 } }], ["the extension", EXT]]) {
+            const got = await w.bg.send({ type, payload }, sender);
+            assert.ok(got?.error, `${type} from ${label} was not refused: ${JSON.stringify(got)}`);
+        }
+    }
+    assert.equal(w.rows().get("nsv1"), undefined, "a row was opened under the id a refused start named");
+    await w.bg.send({ type: "ML_SESSION_EVENT", event: pageResultEv("nsv1") }, pageA(7));
+    await flush();
+    assert.equal(w.rows().get("nsv1"), undefined, "an event opened a row under the id no start could register");
+    assert.ok(w.rows().get(pageKey(A, "nsv1")), "the event was not filed under the sender's own key");
 });
 
 // --- no answer says whether an id is elsewhere ----------------------------------------------------------------
