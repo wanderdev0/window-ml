@@ -130,6 +130,30 @@ test("JS ml.fetch: a host deny withdraws a remembered consent spelled with a tra
     });
 });
 
+test("a trailing-dot spelling of an approved URL asks again and is not served from the approval", async () => {
+    consentFetch(4, CANON);
+    consentFetch(3, CANON);
+    try {
+        // Approval identity is the WHATWG canonical href with the dot kept: the browser treats the dotted host as
+        // another origin, so the approval does not cover it and the gate asks.
+        const judged = fetchTarget(TRAILING_DOT, TAB).url;
+        assert.notEqual(judged, CANON, "the approval identity keeps the trailing dot");
+        assert.ok(!fetchConsent.get(4)?.has(judged), "the approval does not cover the trailing-dot spelling: fetchNeedsConsent asks");
+        const r = await pageFetch(TRAILING_DOT);
+        assert.equal(r.data, undefined, `served from the approval: ${r.data?.status} ${r.data?.text}`);
+        assert.match(r.error ?? "", /Refused/, `expected a refusal, got ${JSON.stringify(r.error)}`);
+        assert.deepEqual(r.requests, [], `${TRAILING_DOT} was requested without an approval of its own`);
+    } finally { fetchConsent.get(4)?.clear(); fetchConsent.get(3)?.clear(); }
+});
+
+test("an allow for a host does not pass its trailing-dot spelling without a card", async () => {
+    await withPolicy("allow", `(c) => c.host === "data.example"`, "allow-host", () => {
+        const j = judge(TRAILING_DOT);
+        assert.notEqual(j.decision, "allow", `the host allow covered the trailing-dot spelling ${j.judged}`);
+        assert.equal(judge(CANON).decision, "allow", "positive control: the same allow covers the dotless host");
+    });
+});
+
 // --- a second spelling of an approved URL ---
 // An approval is an answer about a resource, not a string: once the person approved CANON, a call spelling it
 // another way must not be put to them again, and the request that leaves must be the canonical string the
