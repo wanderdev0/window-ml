@@ -1,0 +1,290 @@
+// ml-fetch-wire.test.mjs — `ml.fetch` from code (src/sw/sw-ml-fetch.ts; docs/spec/ML_TABLE.md, "The member"): who has
+// the member, what covers a URL with no ask (PF-1's narrow rule), what asks on the step, what is refused, and what crosses.
+//
+// The worker's modules under a mocked `chrome` and a mocked `fetch`: the core `fetchCall` called as the wire member calls
+// it, and the member reached through `onMlCall` as the offscreen document reaches it. What a hostile page or value must not
+// get from it is e4's red-team file.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+globalThis.chrome = {
+    runtime: { id: "test", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`, sendMessage: async () => undefined },
+    storage: {
+        local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        sync: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {} },
+        session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        onChanged: { addListener() {} },
+    },
+};
+/** Every request the worker made, by URL; `bodies` answers them. */
+const requests = [];
+const bodies = new Map();
+globalThis.fetch = async (input) => {
+    const url = typeof input === "string" ? input : input.url;
+    requests.push(url);
+    const b = bodies.get(url);
+    if (b === undefined) return new Response("not here", { status: 404, headers: { "content-type": "text/plain" } });
+    return new Response(b.body, { status: 200, headers: { "content-type": b.type ?? "text/plain" } });
+};
+
+const { fetchCall, fetchMemberFor, CELL_FETCH_URL_MAX } = await import("../src/sw/sw-ml-fetch.ts");
+const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
+const { openWireClient } = await import("../src/sw/ml-wire-serve.ts");
+const { hostAsks, stepAsks } = await import("../src/sw/sw-asks.ts");
+const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
+const { runControllers, turnByRun, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
+const { ensureRunState, grantRunOrigin, workerFetchCached, dropWorkerTools } = await import("../src/sw/worker-tools.ts");
+const P = await import("../src/sw/sw-policies.ts");
+await P.policiesReady;
+
+const SEQ = 4;
+const TAB = "https://site.example/report";
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+let n = 0;
+
+/**
+ * A run the worker built, with asks hosted and worker-tool state on a tab at {@link TAB}. `ctx(over)` is a caller as the
+ * wire member builds it; `charged` holds what each answer was charged.
+ */
+function run() {
+    const runId = `fetch-run-${++n}`;
+    const ctl = new AbortController();
+    runControllers.set(runId, ctl);
+    turnByRun.set(runId, () => ({ origin: {} }));
+    workerRunsStarting.add(runId);
+    ensureRunState(runId, 3, () => TAB);
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000 });
+    const charged = [];
+    const ctx = (over = {}) => ({ runId, realm: "full", step: { seq: SEQ }, charge: (c) => charged.push(c), ...over });
+    const close = () => { unhost(); ctl.abort(); runControllers.delete(runId); turnByRun.delete(runId); workerRunsStarting.delete(runId); dropWorkerTools(runId); };
+    return { runId, ctx, charged, close };
+}
+
+/** Answer the next card this run raises: `approved`, or declined. Throws when none comes. */
+async function answerCard(runId, approved) {
+    for (let i = 0; i < 400; i++) {
+        const [k] = [...pendingApprovals.keys()].filter((x) => x.startsWith(`${runId}:`));
+        if (k) return resolveApproval(k, { approved, source: "user" });
+        await tick(5);
+    }
+    throw new Error("no card was raised");
+}
+/** The cards this run has raised on its step. */
+const cards = (runId) => (stepAsks(runId, SEQ) ?? []).length;
+/** Call and capture the WireError as `{ code, message }`. */
+const outcome = (p) => p.then((value) => ({ value }), (e) => ({ code: e.code, message: e.message }));
+/** A URL with a body, unique to the test. */
+const served = (path, body = "a,b\n1,2\n", type) => { const url = `https://data.example/${path}`; bodies.set(url, { body, type }); return url; };
+
+// --- an approved cell: a URL not covered asks once on the step, and the approval is the run's ---
+
+test("an uncovered URL raises one card on the step; approved, it is fetched, and a second call fetches with no card", async () => {
+    const r = run();
+    try {
+        const url = served("once.csv");
+        const p = outcome(fetchCall(r.ctx(), [url]));
+        await answerCard(r.runId, true);
+        const a = await p;
+        assert.equal(a.value?.status, 200, JSON.stringify(a));
+        assert.equal(a.value.text, "a,b\n1,2\n");
+        assert.equal(cards(r.runId), 1, "one card");
+        const again = await outcome(fetchCall(r.ctx(), [url]));
+        assert.equal(again.value?.status, 200);
+        assert.equal(cards(r.runId), 1, "the approval covers the next call: no second card");
+        assert.equal(requests.filter((u) => u === url).length, 2, "each call is a request: the approval is reused, not the body");
+    } finally { r.close(); }
+});
+
+test("a declined card refuses the call with Denied, and no request is made", async () => {
+    const r = run();
+    try {
+        const url = served("declined.csv");
+        const p = outcome(fetchCall(r.ctx(), [url]));
+        await answerCard(r.runId, false);
+        const a = await p;
+        assert.equal(a.code, "Denied", JSON.stringify(a));
+        assert.match(a.message, /declined/);
+        assert.ok(!requests.includes(url), "nothing was requested");
+    } finally { r.close(); }
+});
+
+test("code with no step to ask on is refused, never asked, and nothing is requested", async () => {
+    const r = run();
+    try {
+        const url = served("nostep.csv");
+        const a = await outcome(fetchCall(r.ctx({ step: undefined }), [url]));
+        assert.equal(a.code, "Denied", JSON.stringify(a));
+        assert.match(a.message, /no step to ask on/);
+        assert.equal(cards(r.runId), 0);
+        assert.ok(!requests.includes(url));
+    } finally { r.close(); }
+});
+
+// --- what covers a fetch from code: the exact URL, or the person's own allow policy; nothing wider ---
+
+test("an origin grant alone does not cover a fetch from code: it asks", async () => {
+    const r = run();
+    try {
+        const url = served("origin-granted.csv");
+        assert.equal(grantRunOrigin(r.runId, "https://data.example"), true, "positive control: the grant took");
+        const p = outcome(fetchCall(r.ctx(), [url]));
+        await answerCard(r.runId, false);
+        assert.equal((await p).code, "Denied");
+        assert.equal(cards(r.runId), 1, "a card, though the origin is granted");
+        assert.ok(!requests.includes(url));
+    } finally { r.close(); }
+});
+
+test("the page the run is on is not free to code: a URL on its origin asks", async () => {
+    const r = run();
+    const url = "https://site.example/data.csv";
+    bodies.set(url, { body: "x\n1\n" });
+    try {
+        const p = outcome(fetchCall(r.ctx(), [url]));
+        await answerCard(r.runId, false);
+        assert.equal((await p).code, "Denied");
+        assert.equal(cards(r.runId), 1);
+        assert.ok(!requests.includes(url));
+    } finally { r.close(); }
+});
+
+test("an approval for one URL covers that URL only: another path on the same origin asks", async () => {
+    const r = run();
+    try {
+        const a = served("exact-a.csv"), b = served("exact-b.csv");
+        const p = outcome(fetchCall(r.ctx(), [a]));
+        await answerCard(r.runId, true);
+        assert.equal((await p).value?.status, 200);
+        const q = outcome(fetchCall(r.ctx(), [b]));
+        await answerCard(r.runId, false);
+        assert.equal((await q).code, "Denied");
+        assert.equal(cards(r.runId), 2);
+    } finally { r.close(); }
+});
+
+test("the person's own allow policy covers a URL with no card", async () => {
+    const r = run();
+    const url = served("allowed.csv");
+    const pol = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(url)}`, label: "allow-one" });
+    try {
+        const a = await outcome(fetchCall(r.ctx(), [url]));
+        assert.equal(a.value?.status, 200, JSON.stringify(a));
+        assert.equal(cards(r.runId), 0);
+    } finally { P.removePolicy(pol.id); r.close(); }
+});
+
+test("a deny policy refuses with no card and no request, even for a URL the person approved", async () => {
+    const r = run();
+    const url = served("denied.csv");
+    const p0 = outcome(fetchCall(r.ctx(), [url]));
+    await answerCard(r.runId, true);
+    assert.equal((await p0).value?.status, 200, "positive control: approved and fetched");
+    const before = requests.filter((u) => u === url).length;
+    const pol = P.addGlobalPolicy({ consumer: "fetch", effect: "deny", source: `(c) => c.url === ${JSON.stringify(url)}`, label: "no-data" });
+    try {
+        const a = await outcome(fetchCall(r.ctx(), [url]));
+        assert.equal(a.code, "Denied", JSON.stringify(a));
+        assert.match(a.message, /refused by a policy \(no-data\)/);
+        assert.equal(cards(r.runId), 1, "no new card");
+        assert.equal(requests.filter((u) => u === url).length, before, "no request");
+    } finally { P.removePolicy(pol.id); r.close(); }
+});
+
+test("an ask policy asks on every call, even for a URL the person approved, and an allowed card fetches once", async () => {
+    const r = run();
+    const url = served("ask-policy.csv");
+    const pol = P.addGlobalPolicy({ consumer: "fetch", effect: "ask", source: `(c) => c.url === ${JSON.stringify(url)}`, label: "ask-me" });
+    try {
+        for (let i = 1; i <= 2; i++) {
+            const p = outcome(fetchCall(r.ctx(), [url]));
+            await answerCard(r.runId, true);
+            assert.equal((await p).value?.status, 200);
+            assert.equal(cards(r.runId), i, `card ${i}`);
+        }
+    } finally { P.removePolicy(pol.id); r.close(); }
+});
+
+// --- what a call may name: a plain fetch of an absolute http(s) URL, and only `format` ---
+
+test("credentials, rendered and fresh are Absent; another option, a relative URL, a non-string and an overlong URL are BadRequest; file: is Denied; none requests", async () => {
+    const r = run();
+    try {
+        const url = served("opts.csv");
+        const rows = [
+            [[url, { credentials: true }], "Absent", /credentialed fetch needs its own approval/],
+            [[url, { rendered: true }], "Absent", /rendered fetch/],
+            [[url, { fresh: true }], "Absent", /fresh fetch/],
+            [[url, { method: "POST" }], "BadRequest", /no option "method"/],
+            [[url, { format: "pdf" }], "BadRequest", /format is/],
+            [["/data.csv"], "BadRequest", /give the full URL/],
+            [[42], "BadRequest", /a URL string/],
+            [[`https://data.example/${"x".repeat(CELL_FETCH_URL_MAX)}`], "BadRequest", /longer than 4096/],
+            [["file:///etc/passwd"], "Denied", /only http\(s\)/],
+            [["chrome-extension://test/offscreen.html"], "Denied", /only http\(s\)/],
+        ];
+        for (const [args, code, re] of rows) {
+            const a = await outcome(fetchCall(r.ctx(), args));
+            assert.equal(a.code, code, `${JSON.stringify(args).slice(0, 80)}: ${JSON.stringify(a)}`);
+            assert.match(a.message, re);
+        }
+        assert.equal(cards(r.runId), 0);
+        assert.ok(!requests.includes(url), "nothing was requested");
+    } finally { r.close(); }
+});
+
+// --- what crosses, what is charged, and the run's fetch cache ---
+
+test("the answer is the result's own fields, never a table or a value key; it is charged its size and fills the run's fetch cache", async () => {
+    const r = run();
+    try {
+        const url = served("cross.csv", "region,total\nnorth,12\n", "text/csv");
+        const p = outcome(fetchCall(r.ctx(), [url]));
+        await answerCard(r.runId, true);
+        const a = (await p).value;
+        assert.deepEqual(Object.keys(a).filter((k) => ["table", "valueKey", "negotiation", "live", "rendered", "bodyLines"].includes(k)), []);
+        assert.equal(a.text, "region,total\nnorth,12\n");
+        assert.equal(r.charged.at(-1), JSON.stringify(a).length, "charged the answer's size");
+        assert.equal(workerFetchCached(r.runId, url)?.text, a.text, "the run's fetch cache holds it, for ml.table(url)");
+    } finally { r.close(); }
+});
+
+// --- a read-only client reads the run's fetch cache and never egresses ---
+
+test("a read-only caller answers from the run's fetch cache, and a miss is Asks with no card and no request", async () => {
+    const r = run();
+    try {
+        const url = served("ro.csv");
+        const p = outcome(fetchCall(r.ctx(), [url]));
+        await answerCard(r.runId, true);
+        await p;
+        const before = requests.length;
+        const hit = await outcome(fetchCall(r.ctx({ realm: "readonly" }), [url]));
+        assert.equal(hit.value?.text, "a,b\n1,2\n");
+        const miss = await outcome(fetchCall(r.ctx({ realm: "readonly" }), [served("ro-miss.csv")]));
+        assert.equal(miss.code, "Asks", JSON.stringify(miss));
+        const html = await outcome(fetchCall(r.ctx({ realm: "readonly" }), [url, { format: "html" }]));
+        assert.equal(html.code, "Asks", "only the default format is cached");
+        assert.equal(requests.length, before, "no request");
+        assert.equal(cards(r.runId), 1, "no card beyond the one that approved it");
+    } finally { r.close(); }
+});
+
+// --- who has the member: a client of a run the worker built, through the wire ---
+
+test("a wire client of a run the worker built reaches fetch; a client of a run the worker did not build finds it Absent", async () => {
+    const r = run();
+    const url = served("wire.csv");
+    const pol = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(url)}`, label: "allow-wire" });
+    const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html" };
+    const call = (w, runId) => new Promise((res) => onMlCall({ type: "ML_CALL", client: w.handle, run: runId, seq: 1, call: "fetch", args: [url] }, OFFSCREEN, res));
+    const own = openWireClient({ from: { kind: "offscreen" }, run: r.runId, realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+    const other = openWireClient({ from: { kind: "offscreen" }, run: "not-a-worker-run", realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+    try {
+        const a = await call(own, r.runId);
+        assert.equal(a.value?.status, 200, JSON.stringify(a));
+        const b = await call(other, "not-a-worker-run");
+        assert.equal(b.error?.code, "Absent", JSON.stringify(b));
+        assert.equal(fetchMemberFor({ run: null, realm: "full", budget: { left: 1 } }, () => {}), undefined, "a client with no run has none");
+    } finally { own.close(); other.close(); P.removePolicy(pol.id); r.close(); }
+});

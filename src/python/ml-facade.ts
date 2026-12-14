@@ -139,6 +139,18 @@ def _ml_make(_send, _codec):
         return _frame(_call_sync("table", (src,), opts))
     _table.__name__ = _table.__qualname__ = "table"
 
+    def _fetch(url, format="markdown", **kwargs):
+        """A URL's body as a dict you own: \`r = ml.fetch("https://…")\`, then \`r["text"]\` (also \`status\`, \`ok\`, \`type\`, and
+        \`markdown\` for HTML, \`json\` for JSON). A URL this run has not approved asks the person once. For a CSV as a frame,
+        \`ml.table(url)\` after it."""
+        if type(url) is not str: raise TypeError("ml.fetch takes a URL string, got " + type(url).__name__)
+        if type(format) is not str or format not in ("markdown", "html"): raise TypeError('ml.fetch: format is "markdown" or "html"')
+        for k in kwargs:
+            if k in ("credentials", "rendered", "fresh"): raise TypeError("ml.fetch(" + k + "=…) is not available to code: it needs its own approval. Use the fetch_url tool for it.")
+            raise TypeError("ml.fetch takes no keyword " + repr(k)[:64])
+        return _call_sync("fetch", (url,), {"format": format} if format != "markdown" else {})
+    _fetch.__name__ = _fetch.__qualname__ = "fetch"
+
     class _Member:
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
@@ -152,11 +164,12 @@ def _ml_make(_send, _codec):
 
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
-        \`ml.table\`, which returns its DataFrame in place: \`df = ml.table("current")\`."""
+        \`ml.table\` and \`ml.fetch\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`."""
         __slots__ = ()
         # \`_table\`, not \`table\`: a class body that assigns a name looks it up in the class and the module only, never in
         # this enclosing function, so \`table = staticmethod(table)\` is a NameError.
         table = staticmethod(_table)
+        fetch = staticmethod(_fetch)
         def __getattr__(self, name):
             if name.startswith("_"): raise AttributeError(name)
             return _Member(name)

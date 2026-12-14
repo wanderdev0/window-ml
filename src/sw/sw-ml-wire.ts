@@ -23,6 +23,7 @@ import { derefByRun, isWorkerRun, runControllers, sessionTokens, turnByRun } fro
 import { shPut, shRead, shRun, type ShAnswer, type ShCallContext } from "./sw-shell-call";
 import { forPage } from "./sw-scrub";
 import { tableMemberFor } from "./sw-ml-table";
+import { fetchMemberFor } from "./sw-ml-fetch";
 import { isOffscreenSender } from "./sw-offscreen";
 import { serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter } from "./ml-wire-serve";
 
@@ -64,6 +65,9 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null): Rec
     // ml.table: a run the worker built reads at call time; a page's cell reads what its page hoisted (sw-ml-table.ts).
     const table = tableMemberFor(client);
     if (table) out.table = table;
+    // ml.fetch: a run the worker built; judged and performed here, its answer charged to the code's one budget (sw-ml-fetch.ts).
+    const fetch = fetchMemberFor(client, meterOf(client).charge!);
+    if (fetch) out.fetch = fetch;
     const sh = shContextFor(client);
     if (sh) {
         out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a) };
