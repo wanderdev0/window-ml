@@ -18,9 +18,14 @@ import { SETTING_TEXT } from "../src/setting-text.ts";
 import { JS_BOUND_TEXT } from "../src/js-sandbox/limits.ts";
 import { UNREADABLE } from "../src/js-sandbox/js-cell.ts";
 import { OUTPUT_CAP } from "../src/contract/contract-pointers.ts";
+import { deadlineNote } from "../src/sw/sw-asks.ts";
+import { JS_CELL_MS, JS_KILL_MS } from "../src/js-sandbox/limits.ts";
+import { readFileSync } from "node:fs";
+import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
+const { IDBFactory } = require("fake-indexeddb");
 
 const SITE_URL = "https://site.example/page";
 const PAGE = { url: "chrome-extension://test/sidebar/chat.html" };
@@ -48,16 +53,21 @@ const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogCh
  * @param o.sandbox `(msg, bg) => answer`: the offscreen document's answer to a JS_RUN; absent, the cell returns
  *  {@link SANDBOX_VALUE}
  * @param o.wait false to return as soon as the run starts (a row that stops it itself)
+ * @param o.onNative the native host, played (tests/fake-native-host.mjs)
+ * @param o.indexedDB the store the worker starts with
+ * @param o.resume a saved session's hash: instead of starting a run, resume it with no tab and send it a message
  * @returns the worker, the run's hash, `results()` (what the model read back for each tool call, in order), `cards`
  *  (every step gate shown), `jsRuns`, `jsEnds`, `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
  */
-async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true } = {}) {
+async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, onNative, indexedDB, resume } = {}) {
     const script = [...calls];
     const cards = [], jsRuns = [], jsEnds = [];
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", ...cfg },
         openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
         ...(local ? { local } : {}),
+        ...(onNative ? { onNative } : {}),
+        ...(indexedDB ? { indexedDB } : {}),
         onFetch: async (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
@@ -82,11 +92,25 @@ async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true } 
     };
     const port = bg.connect("ml-sessions", PAGE);
     port.send({ type: "sessions" });
-    port.send({ type: "cmd", id: 900, command: { type: "agent.start", runtime: "local", task: "probe", maxSteps: 20, target: { kind: "detached" } } });
-    assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 900)), "agent.start is answered");
-    const started = port.messages.find((m) => m.type === "result" && m.id === 900).result;
-    assert.equal(started.ok, true, `agent.start with no tab starts: ${JSON.stringify(started)}`);
-    const hash = started.data.session.hash;
+    const result = async (id, c) => {
+        port.send({ type: "cmd", id, command: c });
+        assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === id)), `${c.type} is answered`);
+        return port.messages.find((m) => m.type === "result" && m.id === id).result;
+    };
+    let hash = resume;
+    if (resume) {
+        const session = { runtime: "local", hash: resume };
+        const listed = () => port.messages.some((m) => m.type === "index" && (m.update.type === "snapshot" ? m.update.sessions : [m.update.session]).some((x) => x?.id?.hash === resume));
+        assert.ok(await until(listed), "the saved session is listed by the new worker");
+        const resumed = await result(901, { type: "session.resume", session, target: { kind: "detached" } });
+        assert.equal(resumed.ok, true, `session.resume with no tab: ${JSON.stringify(resumed)}`);
+        const sent = await result(902, { type: "session.send", session, text: "go on" });
+        assert.equal(sent.ok, true, `session.send: ${JSON.stringify(sent)}`);
+    } else {
+        const started = await result(900, { type: "agent.start", runtime: "local", task: "probe", maxSteps: 20, target: { kind: "detached" } });
+        assert.equal(started.ok, true, `agent.start with no tab starts: ${JSON.stringify(started)}`);
+        hash = started.data.session.hash;
+    }
     port.send({ type: "events", sub: 1, hash });
     const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
     let cmdId = 5000;
@@ -328,12 +352,78 @@ test("a run cancelled while its cell runs tells the offscreen document JS_END_RU
     assert.ok(!r.results().some((t) => t.includes(SANDBOX_VALUE)), "a value answered after the cancel is read by nobody");
 });
 
+// --- the cell's ml: each served member answers, each absent one fails with the wire's own code ---
+
+let wireSeq = 0;
+/** One `ml` call from a played cell, as the offscreen document makes it (offscreen.ts, `ML_CALL`). */
+const call = (bg, client, run, member, args = []) => bg.send({ type: "ML_CALL", client, run, seq: ++wireSeq, call: member, args }, OFFSCREEN);
+
+/** A cell that makes `calls` (`[member, args]`) in order over its own client and returns; the answers land in `into`. */
+const caller = (calls, into) => async (msg, bg) => {
+    for (const [member, args] of calls) into.push([member, await call(bg, msg.wire.client, msg.run, member, args)]);
+    return ok();
+};
+
+// JS_SANDBOX.md, "Its `ml`": the members the wire serves this cell, as served to a Python client today. Those that read
+// the server answer outright; the pointer, table and shell members are reached and fail with their OWN code on
+// arguments naming nothing, never `Absent`.
+const SERVED_PLAIN = ["getModel", "config", "models", "capabilities", "ps", "serverTools", "settings"];
+const SERVED_REACHED = [["dereference", ["@tool:nothing"]], ["range", ["@tool:nothing", 0, 1]], ["info", ["@tool:nothing"]], ["schema", ["@tool:nothing"]],
+    ["table", ["/files/nothing.csv"]], ["sh.read", ["no-such-output"]], ["sh.run", [["true"]]], ["sh.put", ["@file:nothing", "x"]]];
+// Not on the wire, at first or ever: each fails as `Absent`, the wire's own code for a member the client lacks.
+const ABSENT = ["current", "fs", "queryAll", "a11y", "answer", "click", "chat"];
+
+test("each ml member the wire serves a sandbox cell answers it: the server's members outright, the pointer, table and shell members with their own code", { ...T, todo: OPEN }, async () => {
+    const seen = [];
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([...SERVED_PLAIN.map((m) => [m, []]), ...SERVED_REACHED], seen) });
+    assert.equal(r.jsRuns.length, 1, "control: the cell ran");
+    assert.deepEqual(seen.map(([m]) => m), [...SERVED_PLAIN, ...SERVED_REACHED.map(([m]) => m)], "every call was answered");
+    for (const [m, a] of seen.slice(0, SERVED_PLAIN.length)) assert.ok(a && !a.error, `ml.${m} answers: ${JSON.stringify(a).slice(0, 200)}`);
+    for (const [m, a] of seen.slice(SERVED_PLAIN.length)) assert.notEqual(a?.error?.code, "Absent", `ml.${m} is served: ${JSON.stringify(a).slice(0, 200)}`);
+});
+
+test("each ml member the wire does not serve a sandbox cell fails with the wire's own code, Absent", { ...T, todo: OPEN }, async () => {
+    const seen = [];
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller(ABSENT.map((m) => [m, []]), seen) });
+    assert.equal(r.jsRuns.length, 1, "control: the cell ran");
+    assert.deepEqual(seen.map(([m, a]) => [m, a?.error?.code]), ABSENT.map((m) => [m, "Absent"]));
+    // Control: the same client is open, so Absent is about the member, not a closed or refused client.
+    assert.ok(seen.every(([, a]) => !/cannot call ml over the wire/.test(a?.error?.message ?? "")), "the client was open");
+});
+
+test("ml.fetch, the new wire member, is served to a sandbox cell", { ...T, todo: "open until packages' wire member `fetch` lands, and P3 routes the cell (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
+    const seen = [];
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([["fetch", [SITE_URL]]], seen) });
+    assert.equal(r.jsRuns.length, 1, "control: the cell ran");
+    assert.notEqual(seen[0]?.[1]?.error?.code, "Absent", JSON.stringify(seen[0]?.[1]).slice(0, 200));
+});
+
+// --- a cell waiting on the person: the nested ask ends by its deadline, before the cell's kill ---
+
+test("a cell whose ml.sh call asks and is never answered ends by the ask's deadline, before the cell's kill: Denied, nobody declined, nothing started", { timeout: 90000, todo: OPEN }, async () => {
+    const host = fakeNativeHost();
+    const seen = [];
+    let sentAt = 0, answeredAt = 0;
+    // `python3 x.py` under the root is decided by no policy, so the call asks (tests/ask-deadline-wire.test.mjs).
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] },
+        sandbox: async (msg, bg) => {
+            sentAt = Date.now();
+            seen.push(await call(bg, msg.wire.client, msg.run, "sh.run", [["python3", "x.py"]]));
+            answeredAt = Date.now();
+            return ok();
+        } });
+    assert.equal(r.jsRuns.length, 1, "control: the cell ran");
+    const [a] = seen;
+    assert.equal(a?.error?.code, "Denied", JSON.stringify(a));
+    assert.match(a.error.message, /not answered before this cell's time limit \(.*\) was near; nobody declined it/, `the deadline's text (${deadlineNote(JS_CELL_MS, true)})`);
+    assert.ok(answeredAt - sentAt < JS_CELL_MS + JS_KILL_MS, `the ask ended before the cell's kill: ${answeredAt - sentAt} ms`);
+    assert.ok(!host.calls.some((c) => c.call === "start"), "nothing was started");
+});
+
 // --- the cell's wire is bound to its run and its cell ---
 
 test("the cell's ml client answers for its own run only, and is closed once the cell has ended", { ...T, todo: OPEN }, async () => {
     const seen = [];
-    let seq = 0;
-    const call = (bg, client, run, member, args = []) => bg.send({ type: "ML_CALL", client, run, seq: ++seq, call: member, args }, OFFSCREEN);
     const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: async (msg, bg) => {
         seen.push(["own", await call(bg, msg.wire.client, msg.run, "config")]);
         seen.push(["other run", await call(bg, msg.wire.client, "someone-else", "config")]);
@@ -345,4 +435,48 @@ test("the cell's ml client answers for its own run only, and is closed once the 
     assert.ok(other?.error, `a call naming another run is refused: ${JSON.stringify(other)}`);
     const late = await call(r.bg, r.jsRuns[0].wire.client, r.hash, "config");
     assert.ok(late?.error, `a call after the cell ended is refused: ${JSON.stringify(late)}`);
+});
+
+// --- UPGRADE: a session tier 1 saved, with a refused exec in its history, resumes onto the new route ---
+
+/**
+ * A store and local storage as tier 1 left them (tests/fixtures/js-sandbox/tier1-c3-session.json, written by its
+ * make-tier1-session.mjs from main before P3): one turn, whose out-of-dialect exec read C3.
+ */
+async function tier1Store() {
+    const f = JSON.parse(readFileSync(new URL("./fixtures/js-sandbox/tier1-c3-session.json", import.meta.url), "utf8"));
+    const idb = new IDBFactory();
+    for (const d of f.databases) {
+        await new Promise((resolve, reject) => {
+            const o = idb.open(d.name, d.version);
+            o.onupgradeneeded = () => {
+                for (const s of d.stores) {
+                    const os = o.result.createObjectStore(s.name, { ...(s.keyPath != null ? { keyPath: s.keyPath } : {}), autoIncrement: s.autoIncrement });
+                    for (const i of s.indexes) os.createIndex(i.name, i.keyPath, { unique: i.unique, multiEntry: i.multiEntry });
+                }
+            };
+            o.onerror = () => reject(o.error);
+            o.onsuccess = () => {
+                const db = o.result;
+                if (!d.stores.length) { db.close(); resolve(); return; }
+                const tx = db.transaction(d.stores.map((s) => s.name), "readwrite");
+                for (const s of d.stores) for (const { key, value } of s.records) tx.objectStore(s.name).put(value, s.keyPath != null ? undefined : key);
+                tx.oncomplete = () => { db.close(); resolve(); };
+                tx.onerror = () => { db.close(); reject(tx.error); };
+            };
+        });
+    }
+    return { idb, local: f.local, hash: f.hash, script: f.script };
+}
+
+test("UPGRADE: a session tier 1 saved with a C3 refusal in its history resumes with no tab, and its next out-of-dialect exec asks and runs in the sandbox", { ...T, todo: OPEN }, async () => {
+    const t1 = await tier1Store();
+    const r = await run({ indexedDB: t1.idb, local: t1.local, resume: t1.hash, calls: [exec(t1.script)], gates: ALWAYS });
+    const read = (r.bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1)?.body.messages ?? []).map((m) => String(m.content ?? ""));
+    assert.ok(read.some((t) => t.startsWith(C3_HEAD)), "control: the model reads the old refusal, as it was stored");
+    assert.equal(r.cards.length, 1, "the same script now asks");
+    assert.deepEqual(r.jsRuns.map((m) => m.script), [t1.script], "and once approved runs in the sandbox");
+    assert.equal(r.jsRuns[0].run, t1.hash, "for the resumed run");
+    assert.ok(r.results().at(-1)?.includes(SANDBOX_VALUE), `the model reads the cell's value: ${r.results().at(-1)?.slice(0, 120)}`);
+    reachedNoTab(r, "upgrade");
 });
