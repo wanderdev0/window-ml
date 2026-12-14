@@ -25,7 +25,7 @@
 import type { ElectricityPrice } from "../contract/contract-chat";
 import type { ComputeInfo, ProcessModelResponse, Wire } from "../resource/events-wire";
 import { normModel } from "../resource/resource-model";
-import { costOfJ, rateAt } from "./electricity-price";
+import { costOfJ, dynamicPerKwh, hourStart, rateAt, type SpotSeries } from "./electricity-price";
 
 /** A power source's energy counter at one reading: its scope, the counter (mJ), where it wraps, and its watts when the
  *  source reports them too. */
@@ -231,12 +231,14 @@ const median = (xs: number[]): number | null => {
  * - what is left is the box at rest, and nobody's.
  *
  * A channel's rest is its median draw over intervals at least REST_MS after any generation (`restBy[key]` when this
- * stretch has none); with a channel's rest unknown, its tails are not attributed and nothing is "above idle". Returns
+ * stretch has none); with a channel's rest unknown, its tails are not attributed and nothing is "above idle". With
+ * `cuts` (a price's period boundaries, `hourCuts`), an interval that straddles one is split there in proportion to
+ * time, so no piece crosses a period; without, each piece is the whole interval at its midpoint. Returns
  * `{ restW, restBy, sessions }`: the rest of the whole measure in watts, each channel's, and a Map of session →
  * `{ J, aboveJ, tailJ, scopes: { gpu?, cpu?, other? }, bases: Set, ms, at: [[t, J, aboveJ]] }`, `ms` the generation
  * time and `at` each piece's moment, for pricing.
  */
-export function attribute(ivs: Interval[], spans: (Span | null)[], { restBy = {} }: { restBy?: Record<string, number | null> } = {}): { restW: number | null; restBy: Record<string, number | null>; sessions: Map<string, Share> } {
+export function attribute(ivs: Interval[], spans: (Span | null)[], { restBy = {}, cuts }: { restBy?: Record<string, number | null>; cuts?: (from: number, to: number) => number[] } = {}): { restW: number | null; restBy: Record<string, number | null>; sessions: Map<string, Share> } {
     const sorted = spans.filter((s): s is Span => !!s).sort((a, b) => a.from - b.from);
     const byEnd = [...sorted].sort((a, b) => a.to - b.to);
     const pieces: { iv: Interval; c: NonNullable<ReturnType<typeof channels>>; dt: number; on?: [Span, number][]; after?: Span[] }[] = [], rest: Record<string, number[]> = {};
@@ -277,7 +279,11 @@ export function attribute(ivs: Interval[], spans: (Span | null)[], { restBy = {}
         share.at.push([t, J, above]);
     };
     for (const { iv, c, dt, on, after } of pieces) {
-        const t = (iv.from + iv.to) / 2;
+        // Each part of the interval between period boundaries, as [its midpoint, its share of the interval's time].
+        const bounds = cuts ? cuts(iv.from, iv.to) : [];
+        const segs: [number, number][] = bounds.length
+            ? [iv.from, ...bounds].map((a, i, xs) => { const b = i + 1 < xs.length ? xs[i + 1] : iv.to; return [(a + b) / 2, (b - a) / dt]; })
+            : [[(iv.from + iv.to) / 2, 1]];
         for (const ch of c.ch) {
             const Rk = R[ch.key] ?? null;
             if (on) {
@@ -287,7 +293,8 @@ export function attribute(ivs: Interval[], spans: (Span | null)[], { restBy = {}
                 on.forEach(([s], i) => {
                     if (!s.session || !w[i]) return;
                     const f = w[i] / W, J = ch.J * f;
-                    add(shareOf(s.session), ch, c.m, t, J, Rk == null ? null : J - Rk * ((dt * f) / 1000));
+                    const above = Rk == null ? null : J - Rk * ((dt * f) / 1000);
+                    for (const [t, g] of segs) add(shareOf(s.session), ch, c.m, t, g === 1 ? J : J * g, above == null || g === 1 ? above : above * g);
                 });
                 continue;
             }
@@ -295,7 +302,10 @@ export function attribute(ivs: Interval[], spans: (Span | null)[], { restBy = {}
             const excess = ch.J - Rk * (dt / 1000);
             const to = after!.filter((s) => presence(ch, s.model, iv.place) > 0);
             if (!(excess > 0) || !to.length) continue;
-            for (const s of to) if (s.session) add(shareOf(s.session), ch, c.m, t, excess / to.length, excess / to.length, true);
+            for (const s of to) if (!s.session) continue; else for (const [t, g] of segs) {
+                const J = g === 1 ? excess / to.length : (excess / to.length) * g;
+                add(shareOf(s.session), ch, c.m, t, J, J, true);
+            }
         }
         // Generation time, once per interval whatever the channels: how long each span ran in it.
         if (on) for (const [s, o] of on) if (s.session) shareOf(s.session).ms += o;
@@ -316,4 +326,90 @@ export function priceShare(share: Share, price: ElectricityPrice | null | undefi
         if (costAbove != null) costAbove += costOfJ(Math.max(0, above!), r!);
     }
     return { cost, costAbove, currency: price.currency || null };
+}
+
+/** One clock hour of a session's energy under a dynamic price, as the stored record keeps it: its energy, the price it
+ *  was priced at and the spot body (sha256) that price came from, or both null while the hour has no published price,
+ *  and the parameters of the call in effect at its start. */
+export interface PeriodEntry { J: number; aboveJ: number | null; perKwh: number | null; spot: string | null; zone: string; tz: string; addersPerKwh: number; vat: number }
+
+/** The newest spot series this worker holds for a contract clock, with the hash of the body it was parsed from. */
+export type SpotFor = (tz: string) => { sha: string; series: SpotSeries } | null;
+
+/** A share priced period by period, from `pricePeriods`. */
+export interface PricedPeriods {
+    /** the sum over priced energy; null when none of it is priced (never 0 for "no price") */
+    cost: number | null;
+    currency: string | null;
+    /** each dynamically priced hour, by its UTC-ms start */
+    periods: Record<string, PeriodEntry>;
+    /** energy (J) no price covers: hours with no published price, an unknown zone, a fixed price that is not set */
+    unpricedJ: number;
+    /** the licence string of the spot body an hour was priced from on this pass, as outside text; null when no hour was
+     *  newly priced (the caller keeps the one it had) */
+    license: string | null;
+}
+
+/** The price in effect at `t` from a session's calls (`[when it took effect, price]`, in order): the latest that started
+ *  at or before `t`, else the first. */
+const priceAt = (prices: [number, ElectricityPrice | null][], t: number): ElectricityPrice | null => {
+    let p = prices[0][1];
+    for (const [at, q] of prices) if (at <= t) p = q;
+    return p;
+};
+
+/**
+ * A share priced period by period, for a session one of whose calls ran under a dynamic price. A piece under a dynamic
+ * price falls in its clock hour (`hourStart` on the price's `tz`), and the hour is priced with the parameters of the
+ * latest call that started at or before the hour's start, at `(1 + vat) * (spot + adders)` from the newest spot series
+ * `spotFor` gives. An hour `frozen` (the record written before) already priced keeps that price and its hash; one it
+ * left unpriced is tried again, so a later snapshot prices it. An hour with no published price is UNPRICED: its energy
+ * counts in `unpricedJ`, never as 0 and never at a neighbour's price. A piece under a flat or two-rate price is priced
+ * at `rateAt`, as `priceShare` does; one under no price is unpriced. Any finite dynamic price counts, negative and zero
+ * included.
+ */
+export function pricePeriods(share: Share, prices: [number, ElectricityPrice | null][], spotFor: SpotFor, frozen: Record<string, PeriodEntry> = {}): PricedPeriods {
+    const periods: Record<string, PeriodEntry> = {};
+    let fixed = 0, anyFixed = false, unpricedJ = 0, license: string | null = null;
+    if (!prices.length) return { cost: null, currency: null, periods, unpricedJ: share.J, license };
+    for (const [t, J, above] of share.at) {
+        let price = priceAt(prices, t);
+        const start = price?.dynamic ? hourStart(t, price.dynamic.tz) : null;
+        if (price?.dynamic && start != null) {
+            const atStart = priceAt(prices, start);
+            if (atStart?.dynamic) price = atStart;
+        }
+        const d = price?.dynamic;
+        if (!d) {
+            const r = rateAt(price, t);
+            if (r! > 0) { fixed += costOfJ(J, r!); anyFixed = true; } else unpricedJ += J;
+            continue;
+        }
+        const h = hourStart(t, d.tz);
+        if (h == null) { unpricedJ += J; continue; }
+        const e = periods[h] ??= { J: 0, aboveJ: 0, perKwh: null, spot: null, zone: d.zone, tz: d.tz, addersPerKwh: d.addersPerKwh, vat: d.vat };
+        e.J += J;
+        e.aboveJ = e.aboveJ == null || above == null ? null : e.aboveJ + above;
+    }
+    let dyn = 0, anyDyn = false;
+    for (const [k, e] of Object.entries(periods)) {
+        const was = frozen[k];
+        if (was?.perKwh != null && Number.isFinite(was.perKwh)) { e.perKwh = was.perKwh; e.spot = was.spot; }
+        else {
+            const s = spotFor(e.tz);
+            const p = s ? dynamicPerKwh(s.series, Number(k), e.addersPerKwh, e.vat) : null;
+            if (p != null) { e.perKwh = p; e.spot = s!.sha; license = s!.series.license; }
+        }
+        if (e.perKwh == null) { unpricedJ += e.J; continue; }
+        dyn += costOfJ(e.J, e.perKwh);
+        anyDyn = true;
+    }
+    const currency = [...prices].reverse().find(([, p]) => p)?.[1]?.currency || null;
+    return { cost: anyFixed || anyDyn ? fixed + dyn : null, currency, periods, unpricedJ, license };
+}
+
+/** True when a stored record's cost has a dynamically priced part: some hour of it was priced from a spot body. Only
+ *  then does a view of that cost show the spot prices' attribution. */
+export function hasDynamicPart(rec: { periods?: Record<string, { perKwh: number | null }> } | null | undefined): boolean {
+    return Object.values(rec?.periods ?? {}).some((e) => e?.perKwh != null);
 }

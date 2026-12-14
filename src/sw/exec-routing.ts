@@ -14,7 +14,7 @@ import type { ExecWorld } from "../contract/contract-config";
 
 /** What an approved exec's source asks for, read lexically. A miss is safe: what a script does not name literally is
  *  not sent with it (named-reads.ts), and the main world has no `ml.current`, so it fails there rather than leaking. */
-export interface ExecNames { current: boolean; pointers: boolean; sh: boolean; settings: boolean; fs: boolean }
+export interface ExecNames { current: boolean; pointers: boolean; sh: boolean; settings: boolean; fs: boolean; view: boolean }
 
 /** Read what a script names. */
 export function execNames(js: string): ExecNames {
@@ -27,6 +27,9 @@ export function execNames(js: string): ExecNames {
         sh: /\bml\s*\.\s*sh\b/.test(code),
         // The session's files (FILE_ATTACHMENTS.md, "`ml.fs`"): the same misses, as safe, since the main world has no `ml.fs`.
         fs: /\bml\s*\.\s*fs\b/.test(code),
+        // Compiling a view (PROVENANCE_TEMPLATES.md, "Where it is reachable"): the same misses, as safe, since the main
+        // world has no `ml.view`.
+        view: /\bml\s*\.\s*view\b/.test(code),
         pointers: expansions.length > 0 || namedReads(code).length > 0 || /\bml\s*\.\s*dereference\s*\(/.test(code),
     };
 }
@@ -35,7 +38,7 @@ export function execNames(js: string): ExecNames {
 export interface Isolation { userScripts: boolean; cdp: boolean }
 
 /** Every reason a route can give, as a runtime list, so a test can place each one (`surveyMayEnterPage`). */
-export const EXEC_REASONS = ["plain", "current", "settings", "sh", "fs", "pointer", "unapproved-page", "requested", "default"] as const;
+export const EXEC_REASONS = ["plain", "current", "settings", "sh", "fs", "view", "pointer", "unapproved-page", "requested", "default"] as const;
 
 /** Why a route was taken, for the execution log and the note the model is given. `requested`: the call's `world`;
  *  `default`: the default world, isolated. */
@@ -51,11 +54,12 @@ export type ExecRoute =
 const ENABLE = "Turn on Debugger-based actions, or allow user scripts, in window.ml Settings → Advanced → \"Debugger-based actions and user scripts\"";
 
 /** Why policy keeps a script out of the page's world, as a `world: "page"` refusal says it. */
-const FORCED: Record<"current" | "settings" | "sh" | "fs" | "pointer" | "unapproved-page", string> = {
+const FORCED: Record<"current" | "settings" | "sh" | "fs" | "view" | "pointer" | "unapproved-page", string> = {
     current: "it reads ml.current",
     settings: "it reads ml.settings",
     sh: "it runs programs through ml.sh",
     fs: "it reads the session's files through ml.fs",
+    view: "it compiles views through ml.view",
     pointer: "it reads pointer values",
     "unapproved-page": "this site is not approved for window.ml",
 };
@@ -67,8 +71,8 @@ export interface WorldAsk { world?: unknown; defaultWorld?: ExecWorld }
  * Decide where an approved exec of a worker-built run runs.
  *
  * POLICY first: isolated when the page is not approved (whatever the script names), or when the script names
- * `ml.current`, `ml.sh`, `ml.fs` or a pointer, and `world: "page"` never overrides it (refused, with why). With no isolation
- * available: refused on an unapproved page and for `ml.current`, `ml.sh` and `ml.fs` (which the main world never has); a pointer-naming script on
+ * `ml.current`, `ml.sh`, `ml.fs`, `ml.view` or a pointer, and `world: "page"` never overrides it (refused, with why). With no isolation
+ * available: refused on an unapproved page and for `ml.current`, `ml.sh`, `ml.fs` and `ml.view` (which the main world never has); a pointer-naming script on
  * an approved page runs in the main world as before, with a note (owner's decision, 2026-10-08), unless the call asked
  * for `world: "isolated"`.
  *
@@ -87,7 +91,7 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
     if (world !== undefined && world !== "page" && world !== "isolated")
         return { where: "refused", reason: "requested", result: `Error: world must be "page" or "isolated", or omitted.` };
     const names = execNames(js);
-    const forced = !approvedPage ? "unapproved-page" : names.sh ? "sh" : names.fs ? "fs" : names.current ? "current" : names.settings ? "settings" : names.pointers ? "pointer" : null;
+    const forced = !approvedPage ? "unapproved-page" : names.sh ? "sh" : names.fs ? "fs" : names.view ? "view" : names.current ? "current" : names.settings ? "settings" : names.pointers ? "pointer" : null;
     const isolated = (reason: ExecReason): ExecRoute | null =>
         iso.userScripts ? { where: "isolated", how: "userScripts", reason } : iso.cdp ? { where: "isolated", how: "cdp", reason } : null;
     const unavailable = (reason: ExecReason): ExecRoute =>
@@ -108,6 +112,8 @@ export function routeExec(js: string, approvedPage: boolean, iso: Isolation, ask
                 ? `Error: this exec reads ml.settings, which only an isolated world is given, and none is available. change_setting still works, and its result names the old value. ${ENABLE}.`
                 : forced === "sh"
                 ? `Error: this exec runs programs through ml.sh, which only an isolated world is given, and none is available. ${ENABLE}.`
+                : forced === "view"
+                ? `Error: this exec compiles views through ml.view, which only an isolated world is given, and none is available. ${ENABLE}.`
                 : forced === "fs"
                 ? `Error: this exec reads the session's files through ml.fs, which only an isolated world is given, and none is available. python_exec reads them at /files. ${ENABLE}.`
                 : `Error: this page's site is not approved for window.ml, so an approved exec runs here only in an isolated world, and none is available. ${ENABLE}, or use the other tools.`,

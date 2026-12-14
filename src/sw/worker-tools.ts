@@ -39,6 +39,7 @@ import { tableFromDelimited } from "../table/table-data";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "../ml/fetch-result";
 import { hintSession } from "../contract/contract-run";
 import { fetchTarget, fetchUrlFor } from "./sw-fetch-url";
+import { fetchKey } from "../fetch-canon";
 import { apiDocsTool } from "../tools/api-docs-tool";
 import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { makeDomTools } from "../tools/tools";
@@ -147,7 +148,7 @@ const newRunCtx = (runId: string, tabId: number, tabUrl: () => string, python: b
 
 /** A successful default-mode fetch this run already made, for a read-only survey's `ml.fetch` (never egresses). */
 export function workerFetchCached(runId: string, url: string): FetchResult | undefined {
-    return runs.get(runId)?.cache.get(url);
+    return runs.get(runId)?.cache.get(fetchKey(url));
 }
 
 /**
@@ -162,7 +163,7 @@ export function workerFetchCached(runId: string, url: string): FetchResult | und
 export function grantRunFetch(runId: string, url: string, credentials: boolean): boolean {
     const ctx = runs.get(runId);
     if (!ctx) return false;
-    (credentials ? ctx.credOnce : ctx.consented).add(url);
+    (credentials ? ctx.credOnce : ctx.consented).add(fetchKey(url));
     return true;
 }
 
@@ -192,10 +193,11 @@ export function runOriginGranted(runId: string, url: string): boolean {
 /** Whether `url`'s origin is one of the run's origin grants. Exact origin: a subdomain is another origin. */
 const originGranted = (ctx: RunCtx, url: string): boolean => { try { return ctx.origins.has(new URL(url).origin); } catch { return false; } };
 
-/** Whether an origin grant covers this fetch: `url` is under one, and no policy asks about or refuses the fetch. */
-function originCovers(ctx: RunCtx, url: string, mode: { credentials: boolean; rendered: boolean }): boolean {
+/** Whether an origin grant covers this fetch: `url` is under one, and no policy asks about or refuses the fetch. `spelled`:
+ *  the URL as the call wrote it, when not canonical (`fetchFacts`). */
+function originCovers(ctx: RunCtx, url: string, mode: { credentials: boolean; rendered: boolean }, spelled?: string): boolean {
     if (!originGranted(ctx, url)) return false;
-    const d = judgeCall(ctx.runId, "fetch", fetchFacts(url, mode)).decision;
+    const d = judgeCall(ctx.runId, "fetch", fetchFacts(url, { ...mode, spelled })).decision;
     return d !== "ask" && d !== "deny";
 }
 
@@ -258,12 +260,12 @@ export function takePyFacts(runId: string): PyCellFacts | undefined {
 
 /** Whether this run's worker-side fetch_url was already approved for `url` (a new one goes to the gate). */
 export function runFetchConsented(runId: string, url: string): boolean | undefined {
-    return runs.get(runId)?.consented.has(url);
+    return runs.get(runId)?.consented.has(fetchKey(url));
 }
 
 /** Whether a person's policy (not the built-in default) allows this run an uncredentialed fetch of `url`. */
-function policyAllows(runId: string, url: string): boolean {
-    const j = judgeCall(runId, "fetch", fetchFacts(url));
+function policyAllows(runId: string, url: string, spelled?: string): boolean {
+    const j = judgeCall(runId, "fetch", fetchFacts(url, { spelled }));
     return j.decision === "allow" && j.by !== "builtin";
 }
 
@@ -355,8 +357,8 @@ function runMl(ctx: RunCtx): MlApi {
                 // here again at the choke point rather than trusted from the gate's earlier answer.
                 // An origin the person approved a navigate to covers every URL under it, as you or not, and is not spent;
                 // an `ask` or a `deny` over the fetch withdraws it, as it withdraws a tab's remembered consent.
-                consented: (u) => ctx.consented.has(u) || originCovers(ctx, u, { credentials, rendered }) || policyAllows(ctx.runId, u),
-                takeCred: (u) => ctx.credOnce.delete(u) || originCovers(ctx, u, { credentials, rendered }),
+                consented: (u, spelled) => ctx.consented.has(fetchKey(u)) || originCovers(ctx, u, { credentials, rendered }, spelled) || policyAllows(ctx.runId, u, spelled),
+                takeCred: (u, spelled) => ctx.credOnce.delete(fetchKey(u)) || originCovers(ctx, u, { credentials, rendered }, spelled),
             });
             if (r.error || !r.data) throw new Error(r.error || `the fetch of "${url}" returned nothing`);
             const data = r.data;
@@ -491,7 +493,7 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         const t = await ctx.media.table(url, raw);
         return { source: { kind: "dom", label: t.label }, data: t.data };
     }
-    const cached = ctx.cache.get(url);
+    const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
         // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
         if ((opts.delimiter !== undefined || opts.header !== undefined || raw) && typeof cached.text === "string" && !cached.truncated) {

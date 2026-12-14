@@ -26,7 +26,7 @@ export type AttentionCode =
 const BACKEND_TTL_MS = 60_000;
 
 let codes: AttentionCode[] = [];
-let cfg: { model: string; utilityModel: string; chatUrl: string; priceSnapshotUrl: string; electricityPerKwh: number } | null = null;
+let cfg: { model: string; utilityModel: string; chatUrl: string; priceSnapshotUrl: string; electricityPerKwh: number; electricityOffPeakPerKwh: number; electricityMode: string; electricityZone: string } | null = null;
 let perms = { sites: true, groups: true };
 /** null: not asked yet, or no URL to ask */
 let backendOk: boolean | null = null;
@@ -98,10 +98,11 @@ async function readPermissions(): Promise<void> {
 }
 
 async function readConfig(): Promise<void> {
-    const c = await chrome.storage.sync.get({ model: "", utilityModel: "", chatUrl: "", priceSnapshotUrl: "", electricityPerKwh: 0 }).catch(() => null) as Record<string, unknown> | null;
+    const c = await chrome.storage.sync.get({ model: "", utilityModel: "", chatUrl: "", priceSnapshotUrl: "", electricityPerKwh: 0, electricityOffPeakPerKwh: 0, electricityMode: "auto", electricityZone: "" }).catch(() => null) as Record<string, unknown> | null;
     if (!c) return;
     cfg = { model: String(c.model ?? ""), utilityModel: String(c.utilityModel ?? ""), chatUrl: String(c.chatUrl ?? ""),
-        priceSnapshotUrl: String(c.priceSnapshotUrl ?? ""), electricityPerKwh: Number(c.electricityPerKwh) || 0 };
+        priceSnapshotUrl: String(c.priceSnapshotUrl ?? ""), electricityPerKwh: Number(c.electricityPerKwh) || 0,
+        electricityOffPeakPerKwh: Number(c.electricityOffPeakPerKwh) || 0, electricityMode: String(c.electricityMode ?? "auto"), electricityZone: String(c.electricityZone ?? "") };
     recomputeAttention();
 }
 
@@ -122,7 +123,7 @@ export function watchAttention(opts: { archiveOn: () => boolean | null; onChange
         chrome.storage.onChanged?.addListener((changes, area) => {
             if (area !== "sync") return;
             const backend = changes.chatUrl || changes.apiKey || changes.apiFormat;
-            if (!(changes.model || changes.utilityModel || backend || changes.sessionArchive || changes.priceSnapshotUrl || changes.electricityPerKwh)) return;
+            if (!(changes.model || changes.utilityModel || backend || changes.sessionArchive || changes.priceSnapshotUrl || changes.electricityPerKwh || changes.electricityMode || changes.electricityZone || changes.electricityOffPeakPerKwh)) return;
             void readConfig().then(() => { if (backend) { backendAt = 0; return probeBackend(); } });
         });
     } catch { /* no events (a test harness) */ }

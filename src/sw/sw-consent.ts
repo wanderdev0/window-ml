@@ -18,6 +18,7 @@
 import type { ApprovalDecision } from "../contract/contract-agent";
 import { selfApprovalFacts, senderSelfApproves } from "./sw-site-access";
 import { defineState } from "../state-registry";
+import { fetchKey } from "../fetch-canon";
 import { judgeCall, onPoliciesChanged, type PolicyConsumer } from "./sw-policies";
 import type { EffectsData, Placement } from "../effects";
 
@@ -170,7 +171,7 @@ defineState({
 export const consentFetch = (tabId: number, url: string): void => {
     let s = fetchConsent.get(tabId);
     if (!s) { s = new Set(); fetchConsent.set(tabId, s); }
-    s.add(url);
+    s.add(fetchKey(url));
 };
 
 // ONE-TIME per-URL grants for a CREDENTIALED ml.fetch (fetch-as-the-user). Minted ONLY when a `fetch_url`
@@ -188,15 +189,14 @@ defineState({
 export const grantCredFetch = (tabId: number, url: string): void => {
     let s = credFetchGrants.get(tabId);
     if (!s) { s = new Set(); credFetchGrants.set(tabId, s); }
-    s.add(url);
+    s.add(fetchKey(url));
 };
 
 /** Consume a one-time credentialed grant for (tabId, url): true if it existed (and is now spent), else false. */
 export const takeCredFetch = (tabId: number | undefined, url: string): boolean => {
     if (tabId == null) return false;
     const s = credFetchGrants.get(tabId);
-    if (!s?.has(url)) return false;
-    s.delete(url);
+    if (!s?.delete(fetchKey(url))) return false;
     return true;
 };
 
@@ -213,15 +213,14 @@ defineState({
 export const grantOnceFetch = (tabId: number, url: string): void => {
     let s = onceFetchGrants.get(tabId);
     if (!s) { s = new Set(); onceFetchGrants.set(tabId, s); }
-    s.add(url);
+    s.add(fetchKey(url));
 };
 
 /** Consume a one-time asked-fetch grant for (tabId, url): true if it existed (and is now spent), else false. */
 export const takeOnceFetch = (tabId: number | undefined, url: string): boolean => {
     if (tabId == null) return false;
     const s = onceFetchGrants.get(tabId);
-    if (!s?.has(url)) return false;
-    s.delete(url);
+    if (!s?.delete(fetchKey(url))) return false;
     return true;
 };
 
