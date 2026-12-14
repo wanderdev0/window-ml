@@ -4,6 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -138,6 +139,209 @@ test("rows are sorted by session, then newest start first", T, async () => {
     assert.ok(ids.indexOf("told1") < ids.indexOf(b.id), "session local:00000000 sorts before the run's");
 });
 
+/** Rename the run's session through the sessions port, as the chat page does, and wait for the new title to be in the index. */
+async function renamed(r, title) {
+    const port = r.bg.connect("ml-sessions", EXT);
+    port.send({ type: "sessions" });
+    port.send({ type: "cmd", id: 501, command: { type: "session.rename", session: { runtime: "local", hash: r.hash }, title } });
+    assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 501)), "the rename was answered");
+    return port;
+}
+
+test("a registered value that starts near character 110 is scrubbed BEFORE the cut: no prefix of it reaches the summary or the stored row", T, async () => {
+    const r = await settled();
+    const t = r.detach("ml.sh", { what: `${"x".repeat(108)} ${SECRET.value} and more after it` });
+    await until(async () => (await r.feed()).rows.find((x) => x.id === t.id)?.summary !== "");
+    const summary = (await r.feed()).rows.find((x) => x.id === t.id).summary;
+    const stored = JSON.stringify(r.bg.sessionStore[`ml_tasks:${r.hash}`]);
+    for (let k = 6; k <= SECRET.value.length; k++) {
+        const prefix = SECRET.value.slice(0, k);
+        assert.ok(!summary.includes(prefix), `a ${k}-character prefix of the registered value reached the summary: ${summary}`);
+        assert.ok(!stored.includes(prefix), `a ${k}-character prefix of the registered value reached the stored row: ${stored.slice(0, 400)}`);
+    }
+    assert.ok(summary.startsWith("xxxxxxxx") && summary.length === 120 && summary.endsWith("…"), `control: the line is kept and cut at 120: ${summary}`);
+    assert.ok(summary.includes("[REDACTED"), `control: the value was cut out, not the line dropped: ${summary}`);
+});
+
+test("a session title holding a registered value and the server's key is scrubbed in the stored row and in the feed's owner title", T, async () => {
+    const KEY = "sk-test-key-0123456789abcdef0123";
+    const r = await settled();
+    await renamed(r, `Plan for ${SECRET.value} with ${KEY}`);
+    const t = r.detach("ml.sh", { what: "ls" });
+    await until(() => r.bg.sessionStore[`ml_tasks:${r.hash}`]?.find((x) => x.id === t.id)?.title !== undefined);
+    const stored = JSON.stringify(r.bg.sessionStore[`ml_tasks:${r.hash}`]);
+    assert.ok(stored.includes("Plan for"), `control: the title was kept on the row: ${stored.slice(0, 300)}`);
+    assert.ok(!stored.includes(SECRET.value) && !stored.includes(KEY), `the stored row holds the raw title: ${stored.slice(0, 400)}`);
+    const owner = (await r.feed()).rows.find((x) => x.id === t.id).owner;
+    assert.ok(typeof owner.title === "string" && owner.title.startsWith("Plan for"), `control: the feed names the title: ${owner.title}`);
+    assert.ok(!owner.title.includes(SECRET.value) && !owner.title.includes(KEY), `the owner title holds the raw title: ${owner.title}`);
+});
+
+test("a run's session title is shown while its tab is uncovered and is null while privacy mode covers it, and shown again after", T, async () => {
+    const r = await settled();
+    await renamed(r, "Flights to Lisbon");
+    const t = r.detach("ml.sh", { what: "git status" });
+    const title = async () => (await r.feed()).rows.find((x) => x.id === t.id).owner.title;
+    assert.equal(await title(), "Flights to Lisbon", "control: uncovered, the title is shown");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    await flush();
+    assert.equal(await title(), null, "a covered run's row carries its session title");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [] } });
+    await flush();
+    assert.equal(await title(), "Flights to Lisbon", "control: uncovered again, the title is back");
+});
+
+// --- what the list says each real executor runs: the summary through the real call, not through the test seam ---
+
+test("a really detached isolated exec lists with its script's first line as the summary, cut of a registered value, and the stored row never holds the raw line", T, async () => {
+    let turns = 0, bg, hung = 0;
+    const releases = [];
+    const code = `const pw = "${SECRET.value}"; return ml.current ? pw : 0`;
+    bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test-key-0123456789abcdef0123", model: "m", apiFormat: "openai", debugMode: "off", autoApproveReadonly: false, cdp: true },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
+        local: { ml_secret_registry: [SECRET], ml_site_always: ["https://site.example"] },
+        onDebuggerCommand: (method) => { if (method === "Runtime.evaluate") { hung++; return new Promise((res) => releases.push(res)); } if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "frame-1" } } }; if (method === "Page.createIsolatedWorld") return { executionContextId: 11 }; return undefined; },
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            if (turns++ === 0) return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "exec", arguments: JSON.stringify({ js: code, expect_ms: 30 }) } }] } }] });
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (msg.payload.finish) return { result: "" };
+            if (msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
+            return { result: "FROM THE PAGE" };
+        },
+    });
+    // The helper's chrome has no removeListener on onDetach, which the exec's debugger hold calls when its task ends.
+    bg.context.chrome.debugger.onDetach.removeListener ??= () => {};
+    bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "run it", hud: "quiet", surface: "hud", maxSteps: 5 });
+    const rowsOf = async () => (await bg.send({ type: "TASK_LIST" }, EXT)).data.rows.filter((x) => x.owner.run === hash);
+    assert.ok(await until(async () => (await rowsOf()).some((x) => x.kind === "exec")), `the exec detached (the world was reached ${hung} times)`);
+    assert.ok(await until(async () => (await rowsOf()).find((x) => x.kind === "exec")?.summary !== ""), "the summary was written");
+    const row = (await rowsOf()).find((x) => x.kind === "exec");
+    assert.equal(row.summary, `const pw = "[REDACTED:PLUG_PASSWORD]"; return ml.current ? pw : 0`);
+    assert.equal(row.stopCost, "kills-process", "through the debugger, Stop kills the script");
+    assert.ok(!JSON.stringify(bg.sessionStore[`ml_tasks:${hash}`]).includes(SECRET.value), "the stored row holds the registered value");
+    for (const res of releases) res(undefined);
+    await bg.context.__mlCancelAllRunsForTest();
+});
+
+// --- a run no tab holds, and a covered session's title ---
+
+const SALT = "0123456789abcdef0123456789abcdef0123";
+const urlHashOf = (url) => createHash("sha256").update(`${SALT}\n${url}`).digest("hex");
+
+test("a run with no tab whose page URL privacy mode holds lists with no summary and no title; with the URL not held, both are shown", T, async () => {
+    const r = await settled({ local: { ml_secret_registry: [SECRET], privacyModeSalt: SALT } });
+    const port = await renamed(r, "Flights to Lisbon");
+    const t = r.detach("ml.sh", { what: "git status" });
+    await until(async () => (await r.feed()).rows.find((x) => x.id === t.id)?.summary === "git status");
+    port.send({ type: "cmd", id: 502, command: { type: "session.resume", session: { runtime: "local", hash: r.hash }, target: { kind: "detached", fromTab: true } } });
+    assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 502)), "the detach was answered");
+    assert.equal(port.messages.find((m) => m.type === "result" && m.id === 502).result?.ok, true, JSON.stringify(port.messages.find((m) => m.type === "result" && m.id === 502)));
+    await flush();
+    const row = async () => (await r.feed()).rows.find((x) => x.id === t.id);
+    const free = await row();
+    assert.deepEqual({ summary: free.summary, title: free.owner.title }, { summary: "git status", title: "Flights to Lisbon" }, "control: the run's tab is gone and its page is not held");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [urlHashOf("https://other.example/")] } });
+    await flush();
+    const other = await row();
+    assert.deepEqual({ summary: other.summary, title: other.owner.title }, { summary: "git status", title: "Flights to Lisbon" }, "control: another URL being held covers nothing here");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [urlHashOf(SITE_URL)] } });
+    await flush();
+    const held = await row();
+    assert.deepEqual({ summary: held.summary, title: held.owner.title, status: held.status }, { summary: "", title: null, status: "running" }, "a held page's run still lists its row, with nothing it says");
+});
+
+test("a run naming a real tab id that privacy mode no longer lists (the tab is gone), on a page privacy mode holds by URL, lists with no summary and no title", T, async () => {
+    const r = await settled({ local: { ml_secret_registry: [SECRET], privacyModeSalt: SALT } });
+    await renamed(r, "Flights to Lisbon");
+    const t = r.detach("ml.sh", { what: "git status" });
+    await until(async () => (await r.feed()).rows.find((x) => x.id === t.id)?.summary === "git status");
+    // The worker was not told the tab closed (it slept through the event): the run still names tab 7, which privacy mode no
+    // longer lists (a restart's match leaves a closed tab's entry as a pending hash of its URL).
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [urlHashOf("https://other.example/")] } });
+    await flush();
+    const free = (await r.feed()).rows.find((x) => x.id === t.id);
+    assert.deepEqual({ summary: free.summary, title: free.owner.title }, { summary: "git status", title: "Flights to Lisbon" }, "control: another URL being held covers nothing here");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [urlHashOf(SITE_URL)] } });
+    await flush();
+    const row = (await r.feed()).rows.find((x) => x.id === t.id);
+    assert.deepEqual({ summary: row.summary, title: row.owner.title, status: row.status }, { summary: "", title: null, status: "running" }, "a run naming a tab that is gone, on a held page, lists what it says");
+});
+
+test("a covered tab's run whose session title holds a registered value lists the title as null: hidden wins over the scrubbed title", T, async () => {
+    const r = await settled();
+    await renamed(r, `Plan for ${SECRET.value}`);
+    const t = r.detach("ml.sh", { what: "git status" });
+    await until(() => r.bg.sessionStore[`ml_tasks:${r.hash}`]?.find((x) => x.id === t.id)?.title !== undefined);
+    const shown = (await r.feed()).rows.find((x) => x.id === t.id).owner.title;
+    assert.ok(typeof shown === "string" && shown.startsWith("Plan for"), `control: uncovered, the (scrubbed) title is shown: ${shown}`);
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    await flush();
+    const row = (await r.feed()).rows.find((x) => x.id === t.id);
+    assert.equal(row.owner.title, null, "a covered run's row carries its session title");
+    assert.ok(!JSON.stringify(row).includes(SECRET.value), "the registered value is in a covered run's row");
+});
+
+test("INTENDED SIDE EFFECT: a run on a live, uncovered tab whose session row's page URL privacy mode holds lists hidden", T, async () => {
+    // Privacy mode holds the URL, not the tab: another tab (or this one, before the switch is matched again) on the same
+    // page is the same page to the person, so the run reading it is hidden whichever tab it names. Hiding is the safe side.
+    const r = await settled({ local: { ml_secret_registry: [SECRET], privacyModeSalt: SALT } });
+    await renamed(r, "Flights to Lisbon");
+    const t = r.detach("ml.sh", { what: "git status" });
+    await until(async () => (await r.feed()).rows.find((x) => x.id === t.id)?.summary === "git status");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [urlHashOf(SITE_URL)] } });
+    await flush();
+    const row = (await r.feed()).rows.find((x) => x.id === t.id);
+    assert.deepEqual({ summary: row.summary, title: row.owner.title }, { summary: "", title: null });
+});
+
+test("UPGRADE: privacy mode as a restart leaves it (the run keeps its old tab id, which is no longer listed; the page is a pending hash) lists the run hidden, and a different pending page leaves it shown", T, async () => {
+    const r = await settled({ local: { ml_secret_registry: [SECRET], privacyModeSalt: SALT } });
+    const t = r.detach("ml.sh", { what: "git status" });
+    await until(async () => (await r.feed()).rows.find((x) => x.id === t.id)?.summary === "git status");
+    const row = async () => (await r.feed()).rows.find((x) => x.id === t.id);
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [urlHashOf("https://other.example/")] } });
+    await flush();
+    assert.equal((await row()).summary, "git status", "control: another page pending, nothing hidden");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [urlHashOf(SITE_URL)] } });
+    await flush();
+    const hidden = await row();
+    assert.deepEqual({ summary: hidden.summary, title: hidden.owner.title, status: hidden.status }, { summary: "", title: null, status: "running" }, "a run on the held page lists what it says");
+});
+
+test("the task list's whole answer for a live, an ended and an orphaned row holds no registered value and no key, in any string at any depth", T, async () => {
+    const KEY = "sk-test-key-0123456789abcdef0123";
+    const r = await settled();
+    await renamed(r, `Plan ${SECRET.value} ${KEY}`);
+    const what = `deploy --token ${SECRET.value} --key ${KEY}`;
+    const live = r.detach("ml.sh", { what, step: 2 });
+    const ended = r.detach("python_exec", { what });
+    ended.finish({ text: `the result ${SECRET.value} ${KEY}`, result: "@tool:abc123" });
+    const orphan = r.detach("ml.sh", { what, unconfirmed: true });
+    assert.deepEqual(await r.stop(orphan.id), { confirmed: false });
+    await until(async () => { const rows = (await r.feed()).rows; return [live, ended, orphan].every((t) => rows.find((x) => x.id === t.id)?.summary) && rows.find((x) => x.id === ended.id).status === "done"; });
+    const answer = (await r.bg.send({ type: "TASK_LIST" }, EXT)).data;
+    const by = Object.fromEntries(answer.rows.map((x) => [x.id, x]));
+    assert.deepEqual([by[live.id].status, by[ended.id].status, by[orphan.id].status], ["running", "done", "orphaned"], "control: the three states are listed");
+    assert.ok(by[live.id].summary.includes("deploy --token"), `control: the line is kept: ${by[live.id].summary}`);
+    const strings = [];
+    const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { strings.push(k); walk(x); } };
+    walk(answer);
+    assert.ok(strings.length > 20, "control: the walk read the answer");
+    for (const str of strings) {
+        assert.ok(!str.includes(SECRET.value) && !str.includes(KEY), `a string of the answer holds a registered value or the key: ${str}`);
+        for (let k = 6; k <= SECRET.value.length; k++) assert.ok(!str.includes(SECRET.value.slice(0, k)), `a prefix of the registered value is in: ${str}`);
+    }
+});
+
 // --- what an earlier build stored ---
 
 test("UPGRADE: a task table stored before the task list (no summary, step or title) lists from session storage alone, and Stop on it answers without throwing", T, async () => {
@@ -166,6 +370,39 @@ test("UPGRADE: a stored row with a field this build does not know lists, and a g
     assert.equal(row.summary, "make");
     assert.equal(row.owner.step, 4);
     assert.equal("futureField" in row, false);
+});
+
+test("UPGRADE: a stored stopCost, step and title are read back in the shape they were written, and a bad one is dropped for the tool's default", T, async () => {
+    const r = await settled();
+    const now = Date.now();
+    const base = { ...V1_ROWS(now)[0], tool: "python_exec" };
+    r.bg.sessionStore["ml_tasks:beef0003"] = [
+        { ...base, id: "tkeep01", stopCost: "kills-process", step: 5 },
+        { ...base, id: "tkeep02", tool: "ml.sh", stopCost: "stops-waiting", step: 0 },
+        { ...base, id: "tbad001", stopCost: "bogus-cost", step: "3" },
+        { ...base, id: "tbad002", stopCost: 7, step: 2.5 },
+        { ...base, id: "tnone01" },
+    ];
+    const by = Object.fromEntries((await r.feed()).rows.filter((x) => x.owner.run === "beef0003").map((x) => [x.id, x]));
+    assert.equal(Object.keys(by).length, 5, "every stored row is listed");
+    assert.equal(by.tkeep01.stopCost, "kills-process", "a stored stopCost wins over the tool's default (may-reset-python)");
+    assert.equal(by.tkeep01.owner.step, 5);
+    assert.equal(by.tkeep02.stopCost, "stops-waiting", "a stored stopCost wins over ml.sh's default (kills-process)");
+    assert.equal(by.tkeep02.owner.step, 0, "step 0 is an integer and is kept");
+    assert.equal(by.tbad001.stopCost, "may-reset-python", "an unknown stopCost string is dropped for the tool's default");
+    assert.equal(by.tbad001.owner.step, null, "a step that is a string is dropped");
+    assert.equal(by.tbad002.stopCost, "may-reset-python", "a stopCost that is not a string is dropped");
+    assert.equal(by.tbad002.owner.step, null, "a step that is not an integer is dropped");
+    assert.equal(by.tnone01.stopCost, "may-reset-python", "no stored stopCost reads the tool's default");
+});
+
+test("UPGRADE: a stored row that ended orphaned answers a Stop as not confirmed, and its status stands", T, async () => {
+    const r = await settled();
+    const now = Date.now();
+    r.bg.sessionStore["ml_tasks:beef0004"] = [{ ...V1_ROWS(now)[0], id: "torph01", status: "orphaned", text: "the service worker restarted" }];
+    const s = await r.bg.send({ type: "TASK_CANCEL", payload: { session: "local:beef0004", run: "beef0004", id: "torph01" } }, EXT);
+    assert.deepEqual(s.data, { confirmed: false }, "a Stop on an orphaned row claims no stop");
+    assert.equal((await r.feed()).rows.find((x) => x.id === "torph01").status, "orphaned", "its status stands");
 });
 
 // --- the person's Stop ---

@@ -67,6 +67,7 @@ const X = await import("../src/sw/sw-exec-task.ts");
 const { leaseExec, execDetachedText, execCancelText, execCapText, withExecLease, EXEC_EXPECT_IGNORED_NOTE, EXEC_DETACH_DESC, EXEC_EXPECT_PARAM, EXEC_LEASE_MS, EXEC_LEASE_MAX_MS, EXEC_DETACHED_MAX_MS, ExecTail } = X;
 const { taskAction, endTurnTasks, turnTasksRunning, cancelPageTasks, openTasks, closeTurnTasks, dropAllTaskMemory, detachTask, setTaskTurnHost } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes, runControllers, bgRuns } = await import("../src/sw/sw-runs.ts");
+const { runLog } = await import("../src/sw/sw-run-log.ts");
 const { withoutWorld } = await import("../src/sw/exec-routing.ts");
 const { offersTask } = await import("../src/tools/task-tool.ts");
 const { lifetimesClause } = await import("../src/agent/prompts.ts");
@@ -531,6 +532,48 @@ test("an exec whose first non-blank line is a comment says the comment; one with
         assert.match((await y.p).detached?.id ?? "", /^t/, "it detached");
         assert.equal(await storedSummary(b.runId), "exec");
     } finally { y.settle({ result: "ok" }); }
+});
+
+/** A field of the stored row of a run's one task, once the row is written. */
+async function storedField(runId, field) {
+    for (let i = 0; i < 200; i++) {
+        const row = session[`ml_tasks:${runId}`]?.[0];
+        if (row && field in row) return row[field];
+        await wait(5);
+    }
+    return session[`ml_tasks:${runId}`]?.[0]?.[field];
+}
+
+// --- what Stop costs, by how the exec runs (the list's stopCost) ---
+
+test("a detached exec's stored row says what Stop costs: through the debugger it kills the script, in the userScripts world it only stops waiting", T, async () => {
+    for (const [how, cost] of [["cdp", "kills-process"], ["userScripts", "stops-waiting"]]) {
+        const { runId, tabId } = fresh();
+        const x = leased({ runId, tabId, how, code: "await go();" });
+        try {
+            assert.match((await x.p).detached?.id ?? "", /^t/, `${how} detached`);
+            assert.equal(await storedField(runId, "stopCost"), cost, `how ${how}`);
+        } finally { x.settle({ result: "ok" }); }
+    }
+});
+
+// --- the person's Stop on a task another end has claimed ---
+
+test("a Stop on an exec whose turn-end cancel is still pending answers at once, sends no second cancel, and does not wait on the first", T, async () => {
+    const { stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
+    const { runId, tabId } = fresh();
+    const x = leased({ runId, tabId });
+    const r = await x.p;
+    const ending = endTurnTasks(runId);   // no pause lands: its cancel takes EXEC_PAUSE_WAIT_MS
+    await wait(20);
+    const t0 = Date.now();
+    const ans = await stopTaskByPerson(runId, r.detached.id);
+    const took = Date.now() - t0;
+    assert.deepEqual(ans, { confirmed: true });
+    assert.ok(took < X.EXEC_PAUSE_WAIT_MS / 2, `Stop waited ${took} ms on a cancel another end had claimed`);
+    await ending;
+    assert.equal(methods().filter((m) => m === "Debugger.pause").length, 1, "one cancel reached the debugger");
+    assert.ok(!(await runLog.forRun(runId)).some((e) => e.reason === "person"), "the person's Stop wrote its own end over the turn's");
 });
 
 test.after(() => dropAllTaskMemory());

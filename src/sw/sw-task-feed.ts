@@ -2,9 +2,10 @@
 
 import type { SessionServer } from "../session/session-server";
 import type { TaskFeed, TaskRow } from "../contract/contract-debug";
-import { stopTaskByPerson, setTaskTitleReader, taskRowsOf, taskRunIds, type StoredTask, type TaskStopCost } from "./sw-tasks";
+import { stopTaskByPerson, summaryText, setTaskTitleReader, taskRowsOf, taskRunIds, type StoredTask, type TaskStopCost } from "./sw-tasks";
 import { bgRuns } from "./sw-runs";
 import { tabCovered, urlCovered } from "./sw-privacy";
+import { forRowText } from "./sw-scrub";
 
 let server: SessionServer | undefined;   // state: plumbing — the session server whose index names each run's session, bound once at worker start
 let localRuntimeId: () => string = () => "local";   // state: plumbing — this browser's runtime id, bound with the server
@@ -12,6 +13,18 @@ let isLocal: (id: unknown) => boolean = (id) => id === "local";   // state: plum
 
 /** The task list's kind for a task's tool; a tool the list has no kind for passes through as it is (the UI draws "unknown tool"). */
 const KIND: Record<string, TaskRow["kind"]> = { "ml.sh": "sh", python_exec: "python", exec: "exec", fetch: "fetch" };
+
+/**
+ * A session's title as the task list sends it: the session row's egress scrub (`forRowText`, ruling 61), then the task
+ * summary's own (`summaryText`: the server's key, the cut). The live index title and the stored row's title both pass here.
+ * @param title the title, or null
+ * @returns the title a client may read, or null when it is withheld or empty
+ */
+async function titleForFeed(title: string | null | undefined): Promise<string | null> {
+    if (!title) return null;
+    const row = forRowText(title);
+    return row === undefined ? null : (await summaryText(row)) || null;
+}
 
 /** What Stop does to a task of each tool when its row does not say. */
 const STOP_COST: Record<string, TaskStopCost> = { "ml.sh": "kills-process", python_exec: "may-reset-python", exec: "stops-waiting", fetch: "aborts-request" };
@@ -25,15 +38,17 @@ export function stopCostOf(row: Pick<StoredTask, "tool" | "stopCost">): TaskStop
 }
 
 /**
- * Whether privacy mode covers the run's tab, or with no tab the page its session row names: such a run's rows carry no
- * summary and no title. Fails closed through the privacy module's own reads.
+ * Whether privacy mode covers the run's tab, or the page its session row names: such a run's rows carry no summary and no
+ * title. Fails closed through the privacy module's own reads. The URL is checked whatever the tab id says, since a run can
+ * hold a stale id that privacy mode no longer lists (a browser restart turns its entries into pending hashes; a close
+ * missed while the worker slept), and a live tab at a held URL is hidden with it.
  * @param hash the run
  * @param page the session row's page, when the index has one
  */
 async function covered(hash: string, page: { url?: string; tabId?: number } | undefined): Promise<boolean> {
     const tabId = bgRuns.get(hash)?.tabId ?? page?.tabId;
     if (await tabCovered(tabId)) return true;
-    return tabId == null && !!page?.url && await urlCovered(page.url);
+    return !!page?.url && await urlCovered(page.url);
 }
 
 /**
@@ -71,8 +86,9 @@ export async function taskFeed(): Promise<TaskFeed> {
         const stored = taskRowsOf(hash);
         const hidden = await covered(hash, entry?.page);
         const kept = stored.find((r) => r.title)?.title ?? null;
+        const title = hidden ? null : await titleForFeed(entry?.title ?? kept);
         for (const row of stored) {
-            const owner = { session: `${entry?.id.runtime ?? runtime}:${hash}`, run: hash, step: row.step ?? null, gone: !entry, title: hidden ? null : (entry?.title ?? kept) };
+            const owner = { session: `${entry?.id.runtime ?? runtime}:${hash}`, run: hash, step: row.step ?? null, gone: !entry, title };
             rows.push(taskRowOf(row, owner, hidden));
         }
     }
