@@ -31,6 +31,12 @@ export interface FetchCaller {
     /** Record a stored table's key as disclosed to the tab (`pageValueSession`), which entitles a page-hosted run there
      *  to read it. False for a run's own fetch in the worker: the key never reaches the page. */
     disclose: boolean;
+    /** When given, the ONLY rule for a redirect: each hop's target, and the URL the body came from, must pass it. No
+     *  same-site pass and no same-origin belt, which are origin-shaped grants (a cell's `ml.fetch`, ML_TABLE.md). A
+     *  refused hop answers `refusedHop`, its target, for the caller to phrase. */
+    hops?: (url: string) => boolean;
+    /** Request no URL but the one asked: no declared or derived Markdown twin (`fetchUrlContent`'s rungs 2 and 3). */
+    onlyAsked?: boolean;
 }
 
 /** Whether the person's policies withdraw the tab's remembered consent for this fetch: an `ask` or a `deny` matches it,
@@ -75,7 +81,7 @@ export async function pageFetchCaller(sender: chrome.runtime.MessageSender): Pro
  * @param caller who it is for
  * @returns the result, or the refusal or failure to show
  */
-export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promise<{ data?: FetchResult; error?: string }> {
+export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promise<{ data?: FetchResult; error?: string; refusedHop?: string }> {
     const message = { payload };
     {
         const asked = String((message.payload as { url?: unknown; })?.url || "");
@@ -169,7 +175,8 @@ export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promis
         // Every hop of an untrusted caller's fetch is judged before its target is requested: the same site, an http to
         // https upgrade of the host, or a URL already approved (docs/spec/SITE_PRESENCE.md, "Redirects on auto-approved
         // fetches"). An approved exec's literal URLs keep following, as a trusted surface's do.
-        const judge: HopJudge | undefined = untrusted && !execOpen ? ({ from, to }) => hopIsOwn(from, to) || approved(to) : undefined;
+        const hops = caller.hops;
+        const judge: HopJudge | undefined = hops ? ({ to }) => hops(to) : untrusted && !execOpen ? ({ from, to }) => hopIsOwn(from, to) || approved(to) : undefined;
         try {
             // rendered: an uncredentialed render is INCOGNITO (session-less — a safe read, which is why a
             // same-origin one is free); a credentialed render uses the SESSION tab (as-you → always prompts).
@@ -178,14 +185,19 @@ export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promis
             // A table whose preview is not the whole of it hands back its body; it is stored only once the result is
             // actually released below.
             const kept: { body?: import("./sw-fetch").FetchedBody; } = {};
-            const data = rendered ? await fetchRenderedContent(url, !credentials, !!cfg.cdp, judge) : await fetchUrlContent(url, credentials, format, (b) => { kept.body = b; }, judge);
+            const data = rendered ? await fetchRenderedContent(url, !credentials, !!cfg.cdp, judge) : await fetchUrlContent(url, credentials, format, (b) => { kept.body = b; }, judge, !!caller.onlyAsked);
             // Redirect guard: a per-URL-consented fetch (NOT a surface/whitelisted/exec one) that ends on a
             // DIFFERENT, un-consented origin followed a redirect off the approved resource — withhold the body
             // (a consented public URL could redirect to a private/other target). The GET already happened but
             // no data leaves, and returning nothing is safe. exec (execOpen) trusts the code's own redirects.
             // The belt behind the hop judge: whatever the chain did, a body whose last URL is outside the judged set (the
             // same origin, an approved URL, or the same site as the first URL) is withheld.
-            if (untrusted && !execOpen) {
+            if (hops) {
+                // The belt for a caller with its own hop rule: the body's own URL passes that rule, or is the URL asked.
+                let same = false;
+                try { same = new URL(data.url).href === new URL(url).href; } catch { /* not the same */ }
+                if (!same && !hops(data.url)) return { error: `"${url}" redirected to "${data.url}", which is not covered, so its answer was withheld.`, refusedHop: data.url };
+            } else if (untrusted && !execOpen) {
                 let sameOrigin = true;
                 try { sameOrigin = new URL(data.url).origin === new URL(url).origin; } catch { /* keep true */ }
                 if (!sameOrigin && !approved(data.url) && !hopIsOwn(url, data.url)) {
@@ -209,6 +221,7 @@ export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promis
             if (err instanceof RedirectRefused) {
                 const to = err.hop.to;
                 if (!to) return { error: `Refused: "${url}" redirected, but the extension could not read where to, so the redirect was not followed.` };
+                if (hops) return { error: `"${url}" redirected to "${to}", which is not covered, so the redirect was not followed.`, refusedHop: to };
                 return { error: caller.disclose
                     ? `Refused: "${url}" redirected to a different origin on another site, which hasn't been approved, so the redirect was not followed.`
                     : `Refused: "${url}" redirected to "${to}", which hasn't been approved, so the redirect was not followed. Fetch "${to}" directly to approve it.` };
