@@ -16,9 +16,25 @@ import { FS_CALL_FAILED, withNoSpace } from "../src/sw/sw-fs-call.ts";
 import { FS_HINT_MAX } from "../src/session/fs-serve.ts";
 import { isolatedWrapper, isolatedMembers } from "../src/sw/sw-isolated-exec.ts";
 import { execNames } from "../src/sw/exec-routing.ts";
+import { quotedPath, PATH_SHOWN_MAX } from "../src/python/files-reader.ts";
+import { INVISIBLE } from "../src/agent/security.ts";
 
 const T = { timeout: 30000 };
 const MiB = 1024 * 1024;
+/** What a quoted path must never leave raw: the quote, the backslash, the controls, the line separators, the invisible characters. */
+const RAW = new RegExp(`['\\\\\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]|${INVISIBLE.source}`, "gu");
+/** The text `\u{…}` escapes name, decoded as a JavaScript string literal would read it. */
+const decodeEscapes = (s) => s.replace(/\\u\{([0-9A-F]+)\}/g, (_, h) => String.fromCodePoint(parseInt(h, 16)));
+/** The path a line quotes: the text between its first quote pair, what it evaluates to, and what follows the closing quote. */
+function unquote(line) {
+    const open = line.indexOf("'"), close = line.indexOf("'", open + 1);
+    assert.ok(open >= 0 && close > open, `the line does not quote a path: ${JSON.stringify(line)}`);
+    const shown = line.slice(open + 1, close);
+    const stray = shown.replace(/\\u\{[0-9A-F]+\}/g, "");
+    assert.equal(stray.search(RAW), -1, `the quoted path left ${JSON.stringify(stray)} raw: ${JSON.stringify(line)}`);
+    assert.equal(stray.includes("\\"), false, `the quote holds a cut escape: ${JSON.stringify(shown)}`);
+    return { shown, text: decodeEscapes(shown), rest: line.slice(close + 1) };
+}
 /** Why a call failed. */
 async function failed(p) {
     try { await p; } catch (e) { return e; }
@@ -322,7 +338,66 @@ test("RED TEAM: the ENOSPC line never crosses to the world — the channel answe
     const e = await failed(fs.writeFile(`/files/agent/${NAME}`, new Uint8Array(MiB + 1)));
     assert.equal(e.code, "ENOSPC");
     assert.doesNotMatch(e.message, /past their quota|os\.statvfs|Remove files under|raise filesQuotaMB/, `the reader's line reached the model through the facade: ${e.message}`);
-    // A name longer than the line's cap gets no line at all: the cap fails closed, never truncated into text.
-    const long = await enospcHint("l".repeat(FS_HINT_MAX));
-    assert.equal(long.hint, undefined, "an over-long line was passed to the worker");
+});
+
+test("RED TEAM: a long file name gets a bounded line that shows only a prefix of the path, and nothing of the name after the cut", T, async () => {
+    const NAME = "l".repeat(2000);
+    const abs = `/files/agent/${NAME}`;
+    const { hint } = await enospcHint(NAME);
+    assert.ok(hint, "the reader kept no ENOSPC line for the model");
+    assert.equal(/[\r\n]/.test(hint), false, `the line broke: ${JSON.stringify(hint)}`);
+    assert.ok(hint.length < FS_HINT_MAX, `the line is ${hint.length} characters, not under ${FS_HINT_MAX}`);
+    // The name adds no quote: the line's own text has three (one pair around the path, the one in "session's").
+    assert.equal((hint.match(/'/g) ?? []).length, 3, `a long name moved a quote: ${JSON.stringify(hint)}`);
+    const { shown, text, rest } = unquote(hint);
+    assert.ok([...text].length <= PATH_SHOWN_MAX, `the path shows ${[...text].length} code points, past ${PATH_SHOWN_MAX}`);
+    assert.equal(text, [...abs].slice(0, PATH_SHOWN_MAX).join(""), "the quoted text is not the path's first code points");
+    // The marker is the closing quote's immediate successor, states the whole path's code points, and nothing of the name follows it.
+    const marker = `... (${[...abs].length} characters)`;
+    assert.ok(rest.startsWith(marker), `the cut marker is not where the quote closes: ${JSON.stringify(rest)}`);
+    assert.equal(rest.slice(marker.length).startsWith(" would take this session's files past their quota of"), true, `the line after the marker is not the worker's: ${JSON.stringify(rest)}`);
+    assert.equal(rest.includes([...NAME].slice(PATH_SHOWN_MAX).join("")), false, "the name's remainder follows the cut");
+    assert.equal(shown, text, "a plain name is quoted without escapes");
+});
+
+test("RED TEAM: quotedPath escapes what could leave the quote, and cuts between code points, never through them", T, async () => {
+    // Every shape the coordinator asked for: a lone surrogate, only invisibles, the escape-looking six characters, and the
+    // boundaries where a cut could land.
+    for (const [label, s] of [
+        ["a newline, a quote, a backslash and a line separator", "a\nb'c\\d\u2028e"],
+        ["invisible characters only", "\u200B\u200E\u202E\u2066"],
+        ["a literal escape-looking six characters", "\\u{A}"],
+        ["a lone surrogate", "a\uD800b"],
+    ]) {
+        const q = quotedPath(s);
+        assert.ok(q.startsWith("'") && q.endsWith("'"), `${label}: not one quoted string: ${JSON.stringify(q)}`);
+        const { text, rest } = unquote(q);
+        assert.equal(rest, "", `${label}: a short path was cut: ${JSON.stringify(rest)}`);
+        assert.equal(text, s, `${label}: the quoted text does not name the same string: ${JSON.stringify(text)}`);
+        assert.equal(/[\r\n]/.test(q), false, `${label}: the quote broke a line`);
+    }
+    // A visible string that looks like an escape names six characters, not a newline: the backslash is itself escaped.
+    assert.equal(decodeEscapes(quotedPath("\\u{A}").slice(1, -1)), "\\u{A}");
+    assert.notEqual(decodeEscapes(quotedPath("\\u{A}").slice(1, -1)), "\n");
+    // The cut at PATH_SHOWN_MAX code points, not UTF-16 units: an emoji straddling the boundary stays whole.
+    const pair = "😀";
+    const long = "a".repeat(PATH_SHOWN_MAX - 1) + pair + "tail";
+    const cut = quotedPath(long);
+    const m = cut.match(/^'(.*)'\.\.\. \((\d+) characters\)$/s);
+    assert.ok(m, `the cut's shape moved: ${JSON.stringify(cut)}`);
+    assert.equal([...m[1]].length, PATH_SHOWN_MAX, "the shown path is not PATH_SHOWN_MAX code points");
+    const decoded = decodeEscapes(m[1]);
+    assert.equal(decoded, [...long].slice(0, PATH_SHOWN_MAX).join(""), "the cut did not show exactly the path's first code points");
+    assert.equal(decoded.endsWith(pair), true, "the cut split the surrogate pair at the boundary");
+    for (const ch of decoded) {
+        const cp = ch.codePointAt(0);
+        assert.ok(cp < 0xd800 || cp > 0xdfff, "a lone surrogate stands in the quoted path");
+    }
+    // The count is the string's code points (204), never its UTF-16 units (205).
+    assert.equal(m[2], "204", `the cut counts ${m[2]}, not the path's code points`);
+    // An escape at the boundary is cut whole: 199 letters and the line separator, then the marker — never half an escape.
+    const esc = "a".repeat(PATH_SHOWN_MAX - 1) + "\u2028" + "tail";
+    const escCut = unquote(quotedPath(esc));
+    assert.equal(escCut.text, [...esc].slice(0, PATH_SHOWN_MAX).join(""), "the escape at the cut was not whole");
+    assert.equal(escCut.rest.startsWith("... ("), true, "the marker does not follow the escape the cut kept whole");
 });
