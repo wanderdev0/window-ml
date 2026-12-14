@@ -347,7 +347,8 @@ export type HostErrorCode = "BadRequest" | "NotConfigured" | "BadRoot" | "Progra
     | "SecretUnavailable" | "Unsupported" | "UnknownId" | "UnknownPtr" | "SandboxFailed" | "SpawnFailed" | "Busy" | "Failed"
     | "TooLarge" | "Disconnected" | "Refused" | "NoParent" | "OutsideRoots" | "IsSymlink" | "IsDirectory" | "Protected" | "Exists"
     | "MountRefused" | "UnknownMount" | "MountReplaced" | "ChangedSinceJudged" | "EROFS" | "EFBIG" | "InAttached"
-    | "HardLinked" | "NotADirectory" | "NotFound" | "EXDEV" | "FolderGone";
+    | "HardLinked" | "NotADirectory" | "NotFound" | "EXDEV" | "FolderGone"
+    | "FolderTaken" | "NameRewritten";
 
 /** A call the host answered with an error, or the port closing under it (`Disconnected`). `detail` holds what the
  *  error carries beside its code and message: `EFBIG`'s `size` and `cap`. */
