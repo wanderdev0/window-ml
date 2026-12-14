@@ -78,7 +78,8 @@ import { WORKER_ONLY_TOOLS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRe
 import { ingestSessionEvent, saveRunHistory } from "./sw-sessions";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
-import { isoServer, type IsoDeps } from "./iso-channel";
+import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
+import { heldValues, viewCallFor } from "./sw-view-compile";
 import { fsCallFor } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
@@ -1522,12 +1523,20 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // ml.fs, for a script that names it: reads of THIS run's session, on a channel of this exec's own
                             // in the offscreen document (sw-fs-call.ts), closed when the exec ends.
                             const fsCall = execNames(js).fs ? fsCallFor(runId) : undefined;
+                            // ml.view, for a script that names it: compiles against THIS run's own handles, minted at this step
+                            // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
+                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq },
+                                heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId))) : undefined;
+                            const view = viewCall ? async (template: string, handle: string): Promise<IsoAnswer> => {
+                                try { return { ok: await viewCall(template, handle) }; }
+                                catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
+                            } : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
                             const forms = await sessionFakeForms(runId).catch(() => null);
                             const out = await runIsolatedExec({
-                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall,
-                                // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh and ml.fs.
-                                serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs } : {}) })),
+                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view,
+                                // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
+                                serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs } : {}), ...(view ? { view } : {}) })),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),

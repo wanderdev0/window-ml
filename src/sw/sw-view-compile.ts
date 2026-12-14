@@ -6,7 +6,8 @@
 // and no value. A handle the run does not hold (another session's, a forged one, a stored value the run's claim was
 // refused) answers the one "unknown handle" text, so the answer is no oracle for what exists. Nothing is cached: the
 // compiled tree and shape are recomputed from the source when needed, and the view id is derived, so this module keeps
-// no state. Nothing a run can call reaches it yet (slice 1, PR 2): the function and the tool wire it in later PRs.
+// no state. The value is faked before level 2 reads it, as code's pointer reads are (ruling 133), so a key the answer
+// lists is never a registered value. A run's code reaches it through `ml.view.compile` in an isolated exec (slice 1, PR 4).
 
 import type { TokenValue } from "../pointers/token-pipe";
 import { isTokenShape } from "../pointers/token-id";
@@ -16,6 +17,7 @@ import { checkAgainst } from "../view/view-value";
 import { errorLine } from "../view/view-outline";
 import { VIEW_MAX_ERRORS, type ViewError } from "../view/view-node";
 import type { ViewCompileResult, ViewCompiled, ViewNotCompiled } from "../contract/contract-view";
+import { fakeValue, FakedKeysClash, type FakedForm } from "../secret-fake";
 
 /** What the worker reads a handle through: the run's own pointers, and the stored values the run holds. */
 export interface HeldValues {
@@ -23,7 +25,13 @@ export interface HeldValues {
     pointer(id: string): TokenValue | null;
     /** The whole of a stored value the run holds; throws for one it does not hold or that is gone (`readStoredText`). */
     readStored(key: string): Promise<string>;
+    /** The run's session's registered-secret forms with their fakes; null when they cannot be read, and then nothing is
+     *  answered from the value (ruling 133: nothing unfaked crosses). */
+    forms(): Promise<readonly FakedForm[] | null>;
 }
+
+/** Why a compile is withheld when the registered secrets cannot be read. */
+export const VIEW_FORMS_UNREADABLE = "the registered secrets could not be read, so this compile is withheld";
 
 /** Where a view is minted: the run's hash, the step's sequence number, and the call's place within the step's cell. */
 export interface ViewMint {
@@ -68,9 +76,16 @@ export async function resolveHandle(handle: string, held: HeldValues): Promise<{
         try { text = await held.readStored(p.value); }
         catch { return { error: unknownHandle(handle) }; }
     } else text = p.full ?? p.out;
-    try { return { value: JSON.parse(text) }; }
+    let value: unknown;
+    try { value = JSON.parse(text); }
     // The parser's message quotes the text it stopped at, which is the value: it is not passed on.
     catch { return { error: `${handle} does not hold one whole JSON value (its result was cut, or it is not JSON)` }; }
+    // Faked as code reads a pointer (ruling 133), keys included, before anything reads it: a key that is a registered
+    // value lists as its fake. A registered NAME is not a form and passes unchanged, as on the pointer-read path.
+    const forms = await held.forms().catch(() => null);
+    if (!forms) return { error: VIEW_FORMS_UNREADABLE };
+    try { return { value: fakeValue(value, forms) }; }
+    catch (e) { if (e instanceof FakedKeysClash) return { error: `${handle}: ${e.message}` }; throw e; }
 }
 
 /**
@@ -111,3 +126,37 @@ export function compileAnswerText(r: ViewCompileResult): string {
 
 /** Whether a result compiled. */
 export const compiled = (r: ViewCompileResult): r is ViewCompiled => "view" in r;
+
+/** What {@link heldValues} reads a run's pointers through: a store's own resolver, which says how it resolved. */
+export interface PointerStore {
+    resolveRef(ref: string): { value: TokenValue | null; via: "id" | "tool" | "label" };
+}
+
+/**
+ * The values a run holds, for a compile: a pointer by its exact id only, never by a tool's name or a label as
+ * `TokenStore.get` also resolves, so a handle binds only the value the code named; the stored values the run holds;
+ * the session's registered-secret forms.
+ * @param {PointerStore} store The run's pointer store (`sessionTokens(runId)`).
+ * @param {(key: string) => Promise<string>} readStored A stored value's whole, under the run's claim (`readStoredText(key, runId)`).
+ * @param {() => Promise<readonly FakedForm[] | null>} forms The session's forms (`sessionFakeForms(runId)`).
+ * @returns {HeldValues} What `compileView` reads through.
+ */
+export function heldValues(store: PointerStore, readStored: (key: string) => Promise<string>, forms: () => Promise<readonly FakedForm[] | null>): HeldValues {
+    return {
+        pointer: (id) => { const r = store.resolveRef(id); return r.via === "id" ? r.value : null; },
+        readStored,
+        forms,
+    };
+}
+
+/**
+ * `ml.view.compile` for one exec: each call compiles against the run's held values and is minted at the exec's step
+ * with its index among this exec's calls, so two calls in one cell differ and a replay of the cell mints the same ids.
+ * @param {{ runHash: string; seq: number }} at The run and the step's sequence number.
+ * @param {HeldValues} held The run's held values.
+ * @returns {(template: string, handle: string) => Promise<ViewCompileResult>} The exec's compile.
+ */
+export function viewCallFor(at: { runHash: string; seq: number }, held: HeldValues): (template: string, handle: string) => Promise<ViewCompileResult> {
+    let n = 0;
+    return (template, handle) => compileView(template, handle, { runHash: at.runHash, seq: at.seq, n: n++ }, held);
+}

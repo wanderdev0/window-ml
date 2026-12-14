@@ -794,6 +794,30 @@ The page-callable surface is deferred (decided): no `HANDLE_MAP` entry, no page-
 userscript calling `window.ml.view` stays in [Not in this spec](#not-in-this-spec). A new `ml.*` member requires the
 red-team pass (AGENTS.md); its rows are in the [red-team set](#red-team-set).
 
+Built in slice 1's PR 4 (`exec-routing.ts`, `sw-isolated-exec.ts`, `iso-channel.ts`, `sw-view-compile.ts`; rows in
+`tests/exec-world.test.mjs`, `tests/view-from-code.test.mjs`, `tests/view-compile-worker.test.mjs` and
+`tests/isolated-exec.test.mjs`):
+
+- `execNames` reads `ml.view` lexically, as it reads `ml.sh`; reason `view`, between `fs` and `current`. A form it misses
+  (`ml["view"]`, a computed member, a destructured `{ view }`) runs where `ml.view` is not bound: the main world has
+  none, and the isolated world binds it only when it was read off the script.
+- The world sends the template and one handle string over the exec's channel (op `view`, on the pointer reads'
+  budget): a string as written, or a result object's own `token` DATA field, read once by its descriptor so a getter
+  never runs. Anything else crosses as nothing, and the call is refused: "ml.view.compile takes a handle: an
+  @tool:<id> string, or a result object with a token field." A plain value binds from the embed's PR on (the red-team
+  row "A plain value where a handle is expected"). The channel refuses a template past 64 KiB unparsed.
+- The worker resolves the handle by exact id only (`heldValues`): `TokenStore.get` also resolves a tool alias and a
+  label, and a handle never does. A label or alias gets the shape sentence, the same bytes whether or not the run holds
+  it; a token-shaped id the run does not hold gets `unknown handle <h>`.
+- The value is faked before level 2 reads it, as code's pointer reads are (ruling 133, `fakeValue` with the session's
+  forms): a key equal to a registered value lists as its fake; a registered NAME is not a form and lists unchanged, as
+  on the pointer-read path; unreadable forms withhold the compile; two keys that read the same once faked answer the
+  clash sentence. Each listed key is then cut at `VIEW_MAX_KEY_CHARS` ([Caps](#caps-provisional)).
+- The view id is minted at the exec's step with the call's index among that exec's calls (`viewCallFor`), so two
+  compiles in one cell differ and a replay of the cell mints the same ids.
+- The answer is the `ViewCompileResult` object; an error the compile throws crosses through `forPage`. The model-facing
+  text (`agent_api_docs`) waits for the PR in which a compile first leads to something drawn, or `compile_view`.
+
 `python_exec` gets no `ml.view` of its own in the first step of the Python slice (recommended): a view binds the
 pointer a `python_exec` step already mints, through the tool form or an `exec` ([Python results as a view's
 data](#python-results-as-a-views-data)).
@@ -864,6 +888,7 @@ them, and the bench may move them under [`PROMPT_BUDGET.md`](PROMPT_BUDGET.md). 
 | `VIEW_MAX_DEPTH`, nesting of elements, fragments and `.map` bodies | 24 levels | one error naming the cap |
 | `VIEW_MAX_ERRORS`, errors listed in one answer | 10 | the rest counted, `+N more` |
 | `VIEW_MAX_KEYS`, key names in one error's key list | 20 | the rest counted, `+N more` |
+| `VIEW_MAX_KEY_CHARS`, one listed key name, in UTF-16 code units | 64 | quoted and cut (never inside a surrogate pair), `…(+N chars)` |
 
 ### Applying a compiled view
 
@@ -1902,7 +1927,7 @@ Requirement on whoever builds it: it is not checked whether today's fetch gate a
 | `ml.view.compile` with a forged handle string | "unknown handle", the same text as at level 2 |
 | An object with a copied handle field (`{ token: r.token }`) | names the same value, drawn from the worker's copy; harmless |
 | A result object mutated before the call (`r.stdout = "x"`) | until slice 8, changes nothing drawn: only the handle field is read, and the worker draws its own copy. From slice 8, the mutated field draws COMPUTED, the rest VERBATIM from the worker's copy |
-| A plain value where a handle is expected | binds; until slice 8 every slot draws COMPUTED with the cell linked. From slice 8 each node is VERBATIM only where it equals the worker's copy at its hint |
+| A plain value where a handle is expected | refused by `ml.view.compile` until the embed lands (slice 1's PR 6) with one sentence naming what it takes; from then it binds, and until slice 8 every slot draws COMPUTED with the cell linked. From slice 8 each node is VERBATIM only where it equals the worker's copy at its hint |
 | An `exec` step's own pointer bound | until slice 8 draws COMPUTED with the cell linked, as a plain value. From slice 8, per node, as the row above; a value the cell built from nothing it called is COMPUTED throughout |
 | A handle from another run or session, passed from code | the same answers as the tool form's rows above |
 | `ml.view` from the main world, or on an unapproved page | absent from the main world; refused where an isolated world is missing, as `ml.sh` is |

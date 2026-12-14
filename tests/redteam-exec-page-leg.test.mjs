@@ -23,6 +23,8 @@ const SCRIPT_NAMED = {
     settings: "return Object.keys(ml.settings()).length",
     // A path the run does not even hold: the leg is decided before the read is resolved, as for the pointer.
     fs: "return (await ml.fs.readFile('/files/attached/h1/env.txt', 'utf8')).length",
+    // A forged handle: the leg is decided before the handle is resolved, as for the pointer.
+    view: 'return (await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "@tool:a1b2c3d")).more',
 };
 /** Each reason's duty for the page leg. A reason not named here reds the last row: place it, do not sample it. */
 const DUTY = {
@@ -31,6 +33,7 @@ const DUTY = {
     current: "never",
     settings: "never",          // the person's settings, read only in a world of the run's own (change-setting-2)
     pointer: "never",
+    view: "never",              // compiling a view, only in a world of the run's own (PROVENANCE_TEMPLATES.md, "Where it is reachable")
     fs: "never",                // the session's files, read only in a world of the run's own (FILE_ATTACHMENTS.md, "`ml.fs`")
     requested: "call",          // the call's `world`, decided by the call not the script (exec-world.test.mjs)
     default: "setting",         // the stored default world (exec-world.test.mjs)
@@ -43,7 +46,8 @@ const PLAIN = "return document.title.length";
 // property this file holds is unchanged and still measured: the page is asked nothing (0 tries, asserted above).
 // `fs`: the worker's survey has no `ml.fs` at all (the files live in the offscreen document behind an isolated exec's
 // own channel), so it comes back `needs-page` and the leg is closed by the SCRIPT, not answered: `script-isolated`.
-const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", fs: "script-isolated" };
+// `view`: as `fs`, the worker's survey has no `ml.view`, so the SCRIPT closes the leg.
+const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-page-reads", settings: "no-page-reads", fs: "script-isolated", view: "script-isolated" };
 /** What the model read for each, where the survey answered it. Only the sh gate can answer an `ml.sh` call, so the
  *  settings-off sentence (`src/sw/sw-shell.ts`) is how this row sees the call was JUDGED, not skipped. `fs` is refused
  *  by the exec's own route (`src/sw/exec-routing.ts`), whose sentence names the remedy: the same script through
@@ -51,6 +55,7 @@ const RECORD = { sh: "no-page-reads", pointer: "no-page-reads", current: "no-pag
 const ANSWERED = {
     sh: /Running programs \(ml\.sh\) is turned off in Settings/,
     fs: /reads the session's files through ml\.fs, which only an isolated world is given.*python_exec reads them at \/files/,
+    view: /compiles views through ml\.view, which only an isolated world is given/,
 };
 
 /** Run one survey: what the page was asked to evaluate, and what routing recorded. */
@@ -106,8 +111,8 @@ test("RED TEAM: every reason the routing module exports is placed, and each scri
     assert.ok(Array.isArray(reasons) && reasons.length, "exec-routing.ts does not export EXEC_REASONS as a runtime list");
     assert.deepEqual([...reasons].sort(), Object.keys(DUTY).sort(), `a reason has no duty here: ${JSON.stringify(reasons.filter((r) => !(r in DUTY)))}`);
     // What `routeExec` reads off a script is what the page leg is decided on: a name there is a `never` above.
-    const names = Object.keys(route.execNames('return (await ml.sh.run(["ls"])).code + ml.current.messages.length + @tool:x.length + Object.keys(ml.settings()).length + (await ml.fs.readFile("/files/x")).length')).sort();
-    const byName = { current: "current", pointers: "pointer", sh: "sh", settings: "settings", fs: "fs" };
+    const names = Object.keys(route.execNames('return (await ml.sh.run(["ls"])).code + ml.current.messages.length + @tool:x.length + Object.keys(ml.settings()).length + (await ml.fs.readFile("/files/x")).length + (await ml.view.compile("x", "@tool:a1b2c3d")).more')).sort();
+    const byName = { current: "current", pointers: "pointer", sh: "sh", settings: "settings", fs: "fs", view: "view" };
     assert.deepEqual(names, Object.keys(byName).sort(), "execNames gained a name whose reason is not placed");
     for (const n of names) assert.equal(DUTY[byName[n]], "never", `execNames reads ${JSON.stringify(n)}, whose reason is not a never`);
     for (const [reason, duty] of Object.entries(DUTY)) if (duty === "never") assert.ok(reason in SCRIPT_NAMED, `${reason} is a never with no script above`);

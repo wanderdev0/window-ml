@@ -37,19 +37,21 @@ const SCRIPTS = {
 };
 
 test("what a script names is read lexically: pointers in any of their forms, ml.current, and nothing in a plain script", () => {
-    assert.deepEqual(execNames(SCRIPTS.plain), { current: false, pointers: false, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.pointer), { current: false, pointers: true, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.deref), { current: false, pointers: true, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.current), { current: true, pointers: false, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.both), { current: true, pointers: true, sh: false, settings: false, fs: false });
-    assert.deepEqual(execNames("return ml . current"), { current: true, pointers: false, sh: false, settings: false, fs: false }, "spacing does not hide it");
-    assert.deepEqual(execNames("const current = 1; return current"), { current: false, pointers: false, sh: false, settings: false, fs: false }, "a local named current is not ml.current");
-    assert.deepEqual(execNames(SCRIPTS.sh), { current: false, pointers: false, sh: true, settings: false, fs: false });
-    assert.deepEqual(execNames(SCRIPTS.shPointer), { current: false, pointers: true, sh: true, settings: false, fs: false });
-    assert.deepEqual(execNames("return ml\n  .sh.run(['ls'])"), { current: false, pointers: false, sh: true, settings: false, fs: false }, "a line break does not hide it");
-    assert.deepEqual(execNames("const sh = 1; return ml.shadowRoot ?? sh"), { current: false, pointers: false, sh: false, settings: false, fs: false }, "a local named sh, or a member starting with sh, is not ml.sh");
-    assert.deepEqual(execNames(SCRIPTS.settings), { current: false, pointers: false, sh: false, settings: true, fs: false });
-    assert.deepEqual(execNames("const settings = {}; return settings.theme"), { current: false, pointers: false, sh: false, settings: false, fs: false }, "a local named settings is not ml.settings");
+    assert.deepEqual(execNames(SCRIPTS.plain), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.pointer), { current: false, pointers: true, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.deref), { current: false, pointers: true, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.current), { current: true, pointers: false, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.both), { current: true, pointers: true, sh: false, settings: false, fs: false, view: false });
+    assert.equal(execNames("return (await ml.view.compile('x', '@tool:a1b2c3d')).more").view, true);
+    assert.equal(execNames("const view = 1; return ml.viewport ?? view").view, false, "a local named view, or a member starting with view, is not ml.view");
+    assert.deepEqual(execNames("return ml . current"), { current: true, pointers: false, sh: false, settings: false, fs: false, view: false }, "spacing does not hide it");
+    assert.deepEqual(execNames("const current = 1; return current"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named current is not ml.current");
+    assert.deepEqual(execNames(SCRIPTS.sh), { current: false, pointers: false, sh: true, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.shPointer), { current: false, pointers: true, sh: true, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames("return ml\n  .sh.run(['ls'])"), { current: false, pointers: false, sh: true, settings: false, fs: false, view: false }, "a line break does not hide it");
+    assert.deepEqual(execNames("const sh = 1; return ml.shadowRoot ?? sh"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named sh, or a member starting with sh, is not ml.sh");
+    assert.deepEqual(execNames(SCRIPTS.settings), { current: false, pointers: false, sh: false, settings: true, fs: false, view: false });
+    assert.deepEqual(execNames("const settings = {}; return settings.theme"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named settings is not ml.settings");
 });
 
 test("the route for every page, script and mechanism", () => {
@@ -493,6 +495,26 @@ test("a script ending on an expression returns that value in the CDP world", T, 
     assert.match(results[1], /len=\d+/, `got ${results[1]}`);
 });
 
+
+// --- ml.view: compiling a view from the run's own code, in its own world ---
+
+test("an exec naming ml.view asks the person, runs isolated, and compiles in the worker against the run's own handles: a handle it does not hold is unknown", T, async () => {
+    const forged = "@tool:a1b2c3d";
+    const { results, log, approvals, toPage } = await isoRun([`return await ml.view.compile("({ data }) => <Text>{data.a}</Text>", "${forged}")`], { us: true, auto: true });
+    assert.equal(approvals.length, 1, "the person was asked: the dialect has no ml.view");
+    assert.equal(toPage.length, 0, "nothing of it reached the page's world");
+    assert.deepEqual(log.map((r) => [r.kind, r.reason]), [["exec-isolated", "view"]]);
+    assert.match(results[0], new RegExp(`unknown handle ${forged}`), results[0]);
+    assert.match(results[0], /Ran in an isolated world because it compiles views through ml\.view/);
+});
+
+test("with no isolated world, an exec naming ml.view is refused and nothing runs, in no world", T, async () => {
+    const { results, log, injected, toPage } = await isoRun([`return await ml.view.compile("x", "@tool:a1b2c3d")`], { us: "off" });
+    assert.equal(injected.length, 0);
+    assert.equal(toPage.length, 0);
+    assert.match(results[0], /^Error: this exec compiles views through ml\.view/);
+    assert.deepEqual(log.map((r) => [r.kind, r.reason]), [["exec-refused", "view"]]);
+});
 
 // --- ml.fs: the session's files, in the run's own world ---
 
