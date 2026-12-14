@@ -1558,10 +1558,13 @@ caller.
   `list` does, but the file system sets the resolution: nanoseconds on APFS and on ext4 with large inodes, one second on
   HFS+, two seconds on FAT. A LIMIT, stated: an in-place change that keeps the size and the inode and lands inside that
   resolution, or a writer that sets the mtime back, is not seen until the file changes again.
-- **Past the cap.** The listing stops at the host's `WALK_CAP`, 20 000 entries, with `truncated: true` (H14, amended). A
-  truncated listing cannot tell a removal from an entry it did not reach, so neither (c) nor (d) runs on it, at a call's
-  end or at a mount. The panel says once per session, until a full listing succeeds: `This session's folder holds over
-  20 000 entries, so its browser copy was not brought up to date.`
+- **Past the cap.** The listing stops at the host's `WALK_CAP`, 20 000 entries looked at (`truncatedBy: "entries"`), or
+  at 768 KiB of encoded entries (`truncatedBy: "bytes"`), whichever comes first, with `truncated: true` (H14, amended;
+  the host's PROTOCOL.md). The byte bound is what keeps the host's message under Chrome's 1 MiB, and it comes first at
+  about 6 000 to 8 000 entries, by path length. A truncated listing cannot tell a removal from an entry it did not reach,
+  so neither (c) nor (d) runs on it, at a call's end or at a mount. The panel says once per session, until a full
+  listing succeeds: `This session's folder holds too many files to list at once, so its browser copy was not brought up
+  to date. The files on disk are not affected.`
 - **The cost of the hashes.** The worker hashes only what it fetches: each created or modified regular file under the
   quota, once per pass, so a pass hashes at most the session's quota in bytes, and each file at most the fetch cap. An
   unchanged file is never read. The host hashes a file only to compare a `store`'s or a `remove`'s basis (H8), and only
@@ -1667,6 +1670,20 @@ coordinator the same day.
     records the name the host made. Past `-20` the mount fails: `No free folder name for this session under
     <workspace>/window-ml-files (tried <name> to <name>-20).` An existing directory is never adopted, never written
     into and never merged. The session's record, never the name, says which folder is a session's.
+  - The owner marker (H19, window-ml-host#75 and #77): beside each folder the host keeps `<name>.session`, the SHA-256
+    of the session id, never the id itself, and checks it at every remount. A remount whose marker is another session's
+    answers `FolderTaken`: the worker makes a new folder under the next free suffix, records it, leaves the other folder
+    as it is, and says `This session's folder 2026-11-20-q3-sales-7c41e2 in ~/git/proj/window-ml-files belongs to
+    another session, so a new one was made: 2026-11-20-q3-sales-7c41e2-2. The other folder was not changed.` On a
+    read-only mount nothing is made, the record stays, and the line ends `belongs to another session; a new one is
+    made at the next read-write mount.` The worker reads the code, never the message; `MountRefused` (a shape on the
+    disk) still passes through.
+  - The name is the host's ASCII alphabet (`[A-Za-z0-9._-]`, window-ml-host#76), which every name above is in; a name
+    outside it is `BadRequest`, which the worker never sends. After a create the host reads the name back, and a volume
+    that stored it as other bytes answers `NameRewritten`: the worker tries no further suffix (the volume would rewrite
+    each the same way), records nothing, mounts with no folder, and says `This session's folder could not be made in
+    ~/git/proj/window-ml-files: this disk stores the name 2026-11-20-q3-sales-7c41e2 differently from how it was
+    written. /files is the browser copy here.`
   - The record travels with the session (2026-12-05): moving a session to the archive, a month file and a backup
     carry its `{ root, name }`, and bringing it back restores it, so its next mount finds the same folder. A record
     read back from the archive, a month file or a backup is taken only when it could be this session's own
@@ -1680,13 +1697,21 @@ coordinator the same day.
     - a session archived by an earlier version has no record, so it makes `<name>-2` at its next mount and the old
       folder stays, unadopted and unsynced;
     - a crafted file can still name a folder whose session this browser does not hold: one deleted here whose folder was
-      left on disk, or one that exists only on another machine or in another profile. Closing that needs the folder
-      itself to say whose it is (a marker the host writes and checks, holding the full id), which is a host requirement
-      not yet built.
+      left on disk, or one that exists only on another machine or in another profile. The owner marker (below) closes
+      that for every folder that has one: such a file's session is refused it as `FolderTaken` and makes its own;
+    - a folder made before H19 (by window-ml-host v0.12.0 or v0.12.1) has no marker until its first read-write mount
+      adopts it for the session that mounts it. Until then any session may mount it read-only, and a read-only mount
+      adopts nothing. Its own session's first read-write mount adopts it with nothing said and nothing changed for the
+      person;
+    - the marker is no boundary against a program: anything under `ml.sh` with the project mounted read-write can write
+      in `window-ml-files/`, the marker included.
   - A folder the person renamed or moved in Finder is lost to its session: the next mount finds no folder by the
     recorded name and makes a new one, and the panel says `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from
     ~/git/proj/window-ml-files; a new one was made.` The browser copy keeps working. Until `mount`'s answer carries the
-    root's `~` form, the line names the raw path (`/Users/p/git/proj/window-ml-files`).
+    root's `~` form, the line names the raw path (`/Users/p/git/proj/window-ml-files`). On a case-insensitive volume a
+    rename that changes only case still opens by the recorded name, and the host's read-back answers `NameRewritten`;
+    the worker treats it as gone too, so the outcome is the same on every volume, and the line says `This session's
+    folder 2026-11-20-q3-sales-7c41e2 in ~/git/proj/window-ml-files now has another name on disk; a new one was made.`
   - A workspace mounted while the session's folder is recorded in another one gets no folder: it mounts with no
     `uploads`, `/files` stays the browser copy there, and one line on the session says `This session's folder is
     ~/git/proj/window-ml-files/2026-11-20-q3-sales-7c41e2; in ~/git/other, /files is the browser copy, not a folder on
