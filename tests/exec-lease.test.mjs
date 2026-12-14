@@ -509,25 +509,28 @@ test("a detached exec's summary is its script's first line, cut of a registered 
     try {
         const { runId, tabId } = fresh();
         const x = leased({ runId, tabId, code: `\n  const pw = "${SECRET.value}";   fill(pw);\nawait other();` });
-        assert.equal((await x.p).detached, true);
-        const summary = await storedSummary(runId);
-        assert.equal(summary, `const pw = "[REDACTED:PLUG_PASSWORD]"; fill(pw);`);
-        assert.ok(!JSON.stringify(session[`ml_tasks:${runId}`]).includes(SECRET.value), "the stored row holds the registered value");
-        x.settle({ result: "ok" });
+        try {
+            assert.match((await x.p).detached?.id ?? "", /^t/, "it detached");
+            const summary = await storedSummary(runId);
+            assert.equal(summary, `const pw = "[REDACTED:PLUG_PASSWORD]"; fill(pw);`);
+            assert.ok(!JSON.stringify(session[`ml_tasks:${runId}`]).includes(SECRET.value), "the stored row holds the registered value");
+        } finally { x.settle({ result: "ok" }); }
     } finally { _setRegistryForTest([]); }
 });
 
 test("an exec whose first non-blank line is a comment says the comment; one with no non-blank line says \"exec\"", T, async () => {
     const a = fresh();
     const x = leased({ ...a, code: "\n\n  // fetch the fares\nawait go();" });
-    assert.equal((await x.p).detached, true);
-    assert.equal(await storedSummary(a.runId), "// fetch the fares");
-    x.settle({ result: "ok" });
+    try {
+        assert.match((await x.p).detached?.id ?? "", /^t/, "it detached");
+        assert.equal(await storedSummary(a.runId), "// fetch the fares");
+    } finally { x.settle({ result: "ok" }); }
     const b = fresh();
     const y = leased({ ...b, code: "  \n\t\n" });
-    assert.equal((await y.p).detached, true);
-    assert.equal(await storedSummary(b.runId), "exec");
-    y.settle({ result: "ok" });
+    try {
+        assert.match((await y.p).detached?.id ?? "", /^t/, "it detached");
+        assert.equal(await storedSummary(b.runId), "exec");
+    } finally { y.settle({ result: "ok" }); }
 });
 
 test.after(() => dropAllTaskMemory());
