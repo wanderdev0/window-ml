@@ -717,10 +717,12 @@ subscriptions, when built, feed the same queue.
 ### Stop: kept as it is
 
 (Shane.) Stop ends the current step and turn. An event that can wake the session still wakes it afterwards: a task
-that finishes after the Stop starts a turn, as rule 4b says. The exception (the coordinator's ruling of 2026-12-14, on
-ruling (b)): a task the PERSON stopped from the task list starts no turn, even when the task's own end won the race
-against the cancel. The model reads it as a fact at its next turn. This is today's behaviour, it matches Claude Code,
-and it is kept. Stop needs no extra warning.
+that finishes after the Stop starts a turn, as rule 4b says. This is today's behaviour, it matches Claude Code, and it
+is kept. Stop needs no extra warning.
+
+One exception (the coordinator's ruling of 2026-12-14, on ruling (b)): a task the PERSON stopped from the task list
+starts no turn, even when the task's own end won the race against the cancel. The model reads it as a fact at its
+next turn. It is built with the task list's Stop (ruling b).
 
 A turn-bound task still ends with the turn, as it does today. Today that is only a detached `exec`: `endTurnTasks`
 cancels the tasks whose executor is marked turn-bound, and only the `exec` executor (`sw-exec-task.ts`) is. A fetch
