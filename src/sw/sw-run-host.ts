@@ -702,6 +702,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
      *  choke point's consents, policies and exec literals are all keyed by the resolved URL. One that cannot resolve stays as
      *  spelled, since the call is refused anyway. */
     const fetchJudgedAs = (spelled: string): string => { const t = fetchTarget(spelled, tabUrlNow()); return "url" in t ? t.url : spelled; };
+    /** A fetch's facts as the fetch is judged (`fetchJudgedAs`), keeping the spelling a policy written before canonical URLs may name. */
+    const fetchJudgedFacts = (spelled: string, o: { credentials?: boolean; rendered?: boolean } = {}): ReturnType<typeof fetchFacts> => fetchFacts(fetchJudgedAs(spelled), { ...o, spelled });
     /** The page's precheck answer for a click or a type, from `actPolicy` to the precheck that follows it in the same call. */
     const precheckOnce = new Map<string, Partial<import("../contract").PageToolEnvelope> | null>();   // state: plumbing — one call's precheck, between the two steps that read it
     const actKey = (tool: string, a: unknown): string => `${tool}\0${JSON.stringify(a)}`;
@@ -2347,7 +2349,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 // An uncredentialed fetch_url the worker runs is a call a policy may decide, so the card
                                 // is judged again when one changes (`rejudgePending`): its facts, resolved here.
                                 tool === "fetch_url" && !(args as { credentials?: unknown }).credentials && byWorker() && runsInWorker(p, "fetch_url")
-                                    ? { ...base, consumer: "fetch" as const, facts: fetchFacts(String((args as { url?: unknown }).url ?? ""), { rendered: !!(args as { rendered?: unknown }).rendered }) }
+                                    ? { ...base, consumer: "fetch" as const, facts: fetchJudgedFacts(String((args as { url?: unknown }).url ?? ""), { rendered: !!(args as { rendered?: unknown }).rendered }) }
                                     // An ordinary setting's card too; a guarded one's is the person's alone (no facts, never judged again).
                                     : setting?.class === "ordinary" ? { ...base, consumer: "setting" as const, facts: settingFacts(setting) }
                                     : base)({ key, runId, seq: gateSeq ?? -1, step: step ?? -1, tool, arguments: args, ts: Date.now(), routing: p.approvalRouting || "ui" }),
@@ -2408,7 +2410,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         return j?.decision === "ask" ? askWhyOf(j) : undefined;
                     }
                     if (name !== "fetch_url") return undefined;
-                    const j = judgeCall(runId, "fetch", fetchFacts(fetchJudgedAs(String(a.url ?? "")), { credentials: !!a.credentials, rendered: !!a.rendered }));
+                    const j = judgeCall(runId, "fetch", fetchJudgedFacts(String(a.url ?? ""), { credentials: !!a.credentials, rendered: !!a.rendered }));
                     // An `ask` policy is named for any fetch_url the loop gates; a policy that is GONE only for an uncredentialed
                     // fetch the worker runs, the only kind an `allow` ever covered.
                     if (j.decision === "ask") return askWhyOf(j);
@@ -2422,7 +2424,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 },
                 fetchPolicy: (spelled, o) => {
                     const url = fetchJudgedAs(spelled);
-                    const j = judgeCall(runId, "fetch", fetchFacts(url, o));
+                    const j = judgeCall(runId, "fetch", fetchJudgedFacts(spelled, o));
                     if (j.decision === "ask" && !j.by) return "unknown";   // not loaded yet: the call asks, free tiers included
                     for (const b of j.broken) recordRunLog(runId, { level: "warn", subsystem: "policy", kind: "broken", reason: b.reason, detail: { policy: b.policy.id, tool: "fetch_url" } });
                     if (!j.decision || !j.by || j.by === "builtin") return undefined;

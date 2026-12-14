@@ -18,6 +18,7 @@ import { filesViewRows } from "./files-hide-view";
 import { DEFAULT_RULE_WORDS, type HideEffect, type HideEntry } from "../files-hide";
 import { validList, CONSUMERS, GLOBAL_POLICIES_KEY, POLICY_LABEL_MAX } from "./policy-valid";
 import { REVEALS_CAUSE, revealsText } from "../shell/sh-call";
+import { fetchKey, hostHasTrailingDot, policyHost } from "../fetch-canon";
 
 /** Which kind of call a policy is about; a policy is only ever evaluated over calls of its own consumer. `sh` is
  *  `ml.sh` (docs/spec/SHELL.md), whose facts its own consumer builds. `setting` is `change_setting`
@@ -463,9 +464,11 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
             continue;
         }
         brokenWhy.delete(p.id);
-        if (r.decision === "deny") return { decision: "deny", by: { ...p }, broken };
-        if (r.decision === "ask" && !ask) ask = p;
-        if (r.decision === "allow" && !allow) allow = p;
+        // A `deny` or an `ask` written against a URL's former facts (a spelling, a trailing-dot host) still matches it.
+        const d = r.decision === undefined && p.effect !== "allow" ? formerDecision(p, facts) : r.decision;
+        if (d === "deny") return { decision: "deny", by: { ...p }, broken };
+        if (d === "ask" && !ask) ask = p;
+        if (d === "allow" && !allow) allow = p;
     }
     if (brokenAsk) return { decision: "ask", by: brokenAsk.policy, broken, brokenAsk };
     if (ask) return { decision: "ask", by: { ...ask }, broken };
@@ -481,10 +484,18 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
     // A call to a program that reveals other processes asks unless the person listed it: no allow policy and no free tier
     // answers it, since a policy can be the model's proposal and the list is a gate key (PROGRAM_MANIFEST.md, ruling 31).
     if (revealsUnlisted(facts)) return { decision: undefined, broken };
+    // A fetch of a host spelled with a trailing dot asks: no allow policy and no free tier covers it (fetch-canon.ts).
+    if (consumer === "fetch" && typeof facts.url === "string" && hostHasTrailingDot(facts.url)) return { decision: undefined, broken };
     if (allow) return { decision: "allow", by: { ...allow }, broken };
     if (free(facts.effects, boundFor(placement))) return { decision: "allow", by: "builtin", broken };
     const gone = lapsedCover(runId, consumer, facts);
     return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
+}
+
+/** What a `deny` or an `ask` policy decides over a fetch's former facts (`fetchFacts`), when it did not match the current ones. */
+function formerDecision(p: StoredPolicy & { effect: PolicyEffect }, facts: Record<string, unknown>): PolicyEffect | undefined {
+    const former = (facts as { [FORMER_FACTS]?: Record<string, unknown>[] })[FORMER_FACTS];
+    return former?.some((f) => evalPolicy(p.source, f, p.effect).decision === p.effect) ? p.effect : undefined;
 }
 
 /** Whether a call's facts say the host will inject a credential into it (`ShFacts.credential.held`). */
@@ -697,11 +708,24 @@ export function lapsedLine(l: LapsedAsk): string {
 
 /** The facts a `fetch_url` call gives a policy: what it fetches, how, and its effects. A `navigate`, and a page the run's
  *  tab arrives on, is the same read in its interactive mode (`interactive: true`, always credentialed and rendered). */
-export function fetchFacts(url: string, opts: { credentials?: boolean; rendered?: boolean; interactive?: boolean } = {}): Record<string, unknown> & { effects: EffectsData } {
-    let host = "";
-    try { host = new URL(url).hostname.toLowerCase(); } catch { /* no host: the effects say unknown */ }
-    return { kind: "fetch", url, host, method: "GET", credentials: !!opts.credentials, rendered: !!opts.rendered, interactive: !!opts.interactive, effects: fromFetch({ url }) };
+export function fetchFacts(url: string, opts: { credentials?: boolean; rendered?: boolean; interactive?: boolean; spelled?: string } = {}): Record<string, unknown> & { effects: EffectsData } {
+    // The canonical URL, and its host with one trailing dot removed (fetch-canon.ts): what every new policy is judged over.
+    const canon = fetchKey(url);
+    const facts: Record<string, unknown> & { effects: EffectsData } = { kind: "fetch", url: canon, host: policyHost(canon), method: "GET", credentials: !!opts.credentials, rendered: !!opts.rendered, interactive: !!opts.interactive, effects: fromFetch({ url: canon }) };
+    // The facts the code before canonical URLs gave a policy: the URL as written and its host with any trailing dot. A
+    // `deny` or an `ask` written against them still matches (judgeCall); an `allow` never reads them.
+    const former: Record<string, unknown>[] = [];
+    for (const s of new Set([canon, url, ...(opts.spelled ? [opts.spelled] : [])])) {
+        let host = "";
+        try { host = new URL(s).hostname.toLowerCase(); } catch { continue; }
+        if (s !== facts.url || host !== facts.host) former.push({ ...facts, url: s, host });
+    }
+    if (former.length) Object.defineProperty(facts, FORMER_FACTS, { value: former });
+    return facts;
 }
+
+/** Where a fetch's facts keep the facts as the code before canonical URLs gave them: not a fact a policy can read. */
+const FORMER_FACTS = Symbol("formerFacts");
 
 /** The facts of a navigation to `url`, the run's own `navigate` or a page its tab arrived on: a fetch as you, rendered,
  *  that the run then acts in (docs/spec/POLICIES.md, "Navigate is a fetch"). */
@@ -757,7 +781,7 @@ export function fetchUrlPolicySource(url: string): string {
 
 /** "Approve + remember these URLs": one run policy per URL the person saw, never the page's word for it. */
 export function rememberFetchUrls(runId: string, urls: readonly string[]): StoredPolicy[] {
-    return urls.map((url) => addRunPolicy(runId, { consumer: "fetch", effect: "allow", source: fetchUrlPolicySource(url), label: speakable(`fetch ${url}`), origin: "card" }));
+    return urls.map(fetchKey).map((url) => addRunPolicy(runId, { consumer: "fetch", effect: "allow", source: fetchUrlPolicySource(url), label: speakable(`fetch ${url}`), origin: "card" }));
 }
 
 /** The snapshot with the policies that apply to the run added, on a copy, when there are any, and what an archive took
