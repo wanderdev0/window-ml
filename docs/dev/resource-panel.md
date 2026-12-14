@@ -119,9 +119,23 @@ per device, in bytes.
   held with none loaded), and often the largest non-weights term — 2.32 GB of a 5.46 GB model.
 - **`weights_on_disk` sits BESIDE the split, never inside it**: it is not resident memory and including it
   would break the sum. Against `memory.weights` it says what the load cost over the file, in either
-  direction. **`memory_host`** is the same shape for what did NOT fit — present only on a spill, which is
-  otherwise silent since the model loads, answers and is merely slow. That meaning changes with fork commit `4bd463a6` once deployed
-  (all host memory, plus a new `host_memory`), and the client is not built for it yet: `docs/spec/RESOURCE_PANEL.md` §3.5.
+  direction. **`memory_host`** is the same shape for host memory, and what it covers depends on the server.
+  **The version test is `host_memory`'s presence, never `resident`'s** (`hostMemoryFrom`, resource-model.ts): with it
+  (fork `4bd463a6`) `memory_host` is everything the model holds on the host, on every load, and is NOT
+  `size - size_vram`; without it (an old server) it is the spill only, absent on a full offload.
+- **A model's System RAM band on a discrete box is what it holds inside "used"** (`hostHeldBytes`): `pinned +
+  allocated` on a new server, the old `size - size_vram` on an old one, whose row cannot correct it. `mapped` is
+  never in the band: file pages count as available, so it is drawn OUTSIDE the stack as a reservation in the
+  model's colour, filled to `resident.mapped` (`reservationStack`), and outline-only with "in RAM: not reported"
+  when `resident` is absent. `resident.anon`/`.shmem`/`.swap` are the RUNNER PROCESS's counters: never the model's
+  figure, shown only labelled as the runner's, and swap only above zero (`hostReservationLines`). The drilled-in
+  tip and the load tip draw the two breakdowns as two columns over one total (`hostColumnRows`, host-columns.tsx);
+  an old server gets the first column alone. `load.complete`'s host figures ride on the load span as `measuredHost`
+  for its tip and never enter the track's arithmetic, which reads the `/api/ps` rows. Unified memory is unchanged.
+  Pinned against the four gpubox captures in `tests/fixtures/hw/host-memory-*` (`tests/resource-host-memory.test.mjs`).
+  The reservation is `reservationSeries` drawn by `StackedArea` as the `.rc-resv` family (a dashed outline and a
+  lighter fill, never the band's own fill); `node scripts/gallery.mjs shot host-memory-track` shows the track for the
+  spill, the full offload, an old server and a swap warning.
 - **`estimate.breakdown` is NOT a total**: only `weights`/`kv_cache` are populated, it does not sum to
   `estimate.predicted`, and it must never be drawn as a stacked bar. Compared field by field against
   `load.complete` it is genuinely informative — on one 27b load the weights model was within 10% while the
@@ -135,8 +149,8 @@ per device, in bytes.
   `compute` by a layer or byte ratio would be right about two buckets and quietly wrong about the third, more
   so the more lopsided the split. So a multi-card model whose server reported only the whole-model figure
   decomposes into NOTHING, which is the correct outcome and not a gap to fill.
-- **A SPLIT IS NOT A SPILL.** `memory_host` is populated only when something is on the HOST, so it is absent
-  on a multi-card split (`size_total == size_vram`). The two are different things and the panel treats them
+- **A SPLIT IS NOT A SPILL.** On an old server `memory_host` is populated only when something spilled to the HOST,
+  so it is absent on a multi-card split (`size_total == size_vram`); a new server sends it on every load. The two are different things and the panel treats them
   so.
 - **`placement` — AVAILABLE, UNBUILT.** `/api/ps` and `load.complete` can carry which layers went where
   (`{num_layers, devices:[{device, first_layer, last_layer, layers}], swa_layers}`), behind
