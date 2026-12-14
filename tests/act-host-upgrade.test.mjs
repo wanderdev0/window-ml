@@ -66,3 +66,63 @@ test("an allow stored against the old dotted host fact no longer passes the dott
     assert.equal(judge(S, DOTTED, "click").decision, undefined, "the old dotted allow passed the dotted page unasked");
     assert.equal(judge(S, PLAIN, "click").decision, undefined, "an allow on the dotted host never covered the dotless page");
 });
+
+// --- a stored deny or ask whose source throws on the stripped host (it expects the dot) ---
+
+/** A source written to read the dot off the host: on the stripped host `match` is null and `[1]` throws. */
+const DOT_RE = (host) => `(c) => c.host.match(/^(.*)\\.$/)[1] === ${JSON.stringify(host)}`;
+const fetchRec = (id, effect, source, created) => ({ ...rec(id, effect, source, created), consumer: "fetch" });
+
+/** Load the policies module over `records`, as a worker wakes on them. */
+async function loadOver(records, tag) {
+    stored = { ml_policies_global: records };
+    resetStateRegistry();
+    const M = await import(`../src/sw/sw-policies.ts?reload=${tag}`);
+    await M.policiesReady;
+    return M;
+}
+
+test("a stored deny that reads the dot off the host still denies a click and a type on the dotted page, not a broken ask", async () => {
+    const M = await loadOver([rec("deny-dot-re", "deny", DOT_RE("site.example"), 1760000000003)], "throw-deny");
+    for (const action of ["click", "type"]) {
+        const j = judge(M, DOTTED, action);
+        assert.equal(j.decision, "deny", `${action}: ${JSON.stringify(j)}`);
+        assert.equal(j.by?.label, "deny-dot-re");
+        assert.equal(j.brokenAsk, undefined, `${action}: decided, not a broken ask`);
+        assert.match(j.broken[0]?.reason ?? "", /./, `${action}: the throw on the stripped host is still recorded`);
+    }
+    // Positive control: on the dotless page the former facts are absent, so the throw is a broken ask, as ruling 108 has it.
+    const plain = judge(M, PLAIN, "click");
+    assert.equal(plain.decision, "ask");
+    assert.equal(plain.brokenAsk?.policy.label, "deny-dot-re");
+});
+
+test("a stored ask that reads the dot off the host still asks on the dotted page by its own label, not as a broken ask", async () => {
+    const M = await loadOver([rec("ask-dot-re", "ask", DOT_RE("site.example"), 1760000000004)], "throw-ask");
+    for (const action of ["click", "type"]) {
+        const j = judge(M, DOTTED, action);
+        assert.equal(j.decision, "ask", `${action}: ${JSON.stringify(j)}`);
+        assert.equal(j.by?.label, "ask-dot-re");
+        assert.equal(j.brokenAsk, undefined, `${action}: an ask by the policy, which a card may name, not a broken one`);
+    }
+});
+
+test("a stored fetch deny that reads the dot off the host still denies a fetch of the dotted host, through the same branch", async () => {
+    const M = await loadOver([fetchRec("deny-fetch-dot-re", "deny", DOT_RE("site.example"), 1760000000005)], "throw-fetch");
+    const j = M.judgeCall(undefined, "fetch", M.fetchFacts("https://site.example./data.csv"));
+    assert.equal(j.decision, "deny", JSON.stringify(j));
+    assert.equal(j.by?.label, "deny-fetch-dot-re");
+    assert.equal(j.brokenAsk, undefined);
+});
+
+// --- a host with two trailing dots: one is dropped, never every one ---
+
+test("a host spelled with two trailing dots keeps one: a deny on the host with one dot matches it, a deny on the bare host does not", async () => {
+    const TWO = "https://site.example../page";
+    assert.equal(P.actFacts(TWO, "click", BTN).host, "site.example.", "policyHost drops one trailing dot");
+    assert.equal(P.fetchFacts(TWO).host, "site.example.", "and a fetch's facts the same");
+    const one = await loadOver([rec("deny-one-dot", "deny", '(c) => c.host === "site.example."', 1760000000006)], "two-dots-a");
+    assert.equal(judge(one, TWO, "click").decision, "deny");
+    const bare = await loadOver([rec("deny-bare", "deny", '(c) => c.host === "site.example"', 1760000000007)], "two-dots-b");
+    assert.equal(judge(bare, TWO, "click").decision, undefined, "the bare host is not this page's: it asks, by the trailing-dot gate");
+});

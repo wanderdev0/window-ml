@@ -431,7 +431,7 @@ export function removeFromSession(hash: string, id: string, confirmed: boolean):
 /**
  * Judge one call against the global policies and the run's. The strictest answer wins across both scopes: `deny`, then
  * `ask`, then `allow`; a broken `allow` is no opinion, a broken `deny` or `ask` is an `ask` (ruling 108: a refusal that
- * cannot run cannot be trusted to stay silent), and a clean `deny` still wins; every break is recorded. An `ask` puts the call to the person where an
+ * cannot run cannot be trusted to stay silent) unless the call's former facts decide it, and a clean `deny` still wins; every break is recorded. An `ask` puts the call to the person where an
  * `allow` or the built-in default would have run it. With no person's answer, the built-in default allows a call whose
  * effects are inside what its placement bounds (`free`, effects.ts) and otherwise the tiers above decide (`undefined`).
  *
@@ -459,8 +459,15 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
         const r = evalPolicy(p.source, facts, p.effect);
         if (r.broken) {
             brokenWhy.set(p.id, r.broken); broken.push({ policy: { ...p }, reason: r.broken });
-            // Keep going: a deny that evaluates cleanly further on still wins.
-            if (p.effect !== "allow") brokenAsk ??= { policy: { ...p }, reason: r.broken };
+            if (p.effect !== "allow") {
+                // A `deny` or an `ask` that throws on the current facts but decides the former ones (a source written
+                // against the trailing-dot host) decides as it did before; only one neither decides is a broken ask.
+                const d = formerDecision(p, facts);
+                if (d === "deny") return { decision: "deny", by: { ...p }, broken };
+                if (d === "ask") { if (!ask) ask = p; continue; }
+                // Keep going: a deny that evaluates cleanly further on still wins.
+                brokenAsk ??= { policy: { ...p }, reason: r.broken };
+            }
             continue;
         }
         brokenWhy.delete(p.id);

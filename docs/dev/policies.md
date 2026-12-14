@@ -217,7 +217,9 @@ URL keeps its dot, so approving one spelling does not approve the other. State k
 spelling, or against a host with its dot, still matches, because `fetchFacts` keeps the former facts beside the new ones
 and `judgeCall` reads them for those two effects only. A click or a type (`actFacts`) gets the same `host` fact and
 the same rule: a host `deny` or `ask` covers the page `site.example.`, an `allow` does not, and a `deny` or an `ask`
-written against the dotted host still matches it.
+written against the dotted host still matches it, including one whose source throws on the stripped host (a regex
+that expects the dot): such a `deny` or `ask` decides as it did before rather than turning into a broken ask, which is
+kept for a source neither the current nor the former facts decide.
 
 It used to write the TAB's consent ledger (`fetchConsent`, through `persistGrants`, now removed). A hostile page on that
 tab could then fetch a URL the person had remembered for a run. A second bug sat beside it: `runFetchConsented` returns
