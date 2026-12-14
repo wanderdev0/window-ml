@@ -1,0 +1,322 @@
+// task-feed.test.mjs — the person's background-task list from the worker's side (CHAT_PAGE.md, "Background tasks";
+// ASYNC_CALLS.md, ruling b): TASK_LIST answers every run's task table as TaskRows, TASK_CANCEL is the person's Stop, and
+// both are for extension pages only. In the real bundle (`dist/background.js` in node:vm, tests/helpers.js `loadBackground`).
+import { test } from "node:test";
+import assert from "node:assert";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+const { PAGE_STARTED_TYPES } = await import("../src/page-relay.ts");
+const { HANDLE_MAP } = await import("../src/page-relay.ts");
+const { COMMAND_SCOPE } = await import("../src/session/session-host.ts");
+
+const SITE_URL = "https://site.example/page";
+const T = { timeout: 30000 };
+const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
+const SECRET = { name: "PLUG_PASSWORD", value: "REALSECRET-alpha-77" };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function until(done, cap = 4000) { for (let i = 0; i < cap && !(await done()); i++) await tick(); return done(); }
+const flush = async (n = 40) => { for (let i = 0; i < n; i++) await tick(); };
+
+/** A worker-built run on tab 7 whose first turn has ended, with its task feed and the person's Stop. */
+async function settled(more = {}) {
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test-key-0123456789abcdef0123", model: "m", apiFormat: "openai", debugMode: "off" },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
+        local: { ml_secret_registry: [SECRET] },
+        ...more,
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
+    });
+    bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 });
+    const events = () => bg.tabMessages.filter(([t, m]) => t === 7 && m?.type === "ML_DEBUG_TO_PAGE").map(([, m]) => m.event);
+    const turns = () => events().filter((e) => e?.kind === "agent-result" && e.id === hash).length;
+    const completions = () => bg.calls.filter((c) => c.url.includes("/chat/completions"));
+    const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash) || bg.context.__mlRunStateForTest().starting.includes(hash);
+    const idle = (n) => () => turns() >= n && !live();
+    assert.ok(await until(idle(1)), "the first turn settles");
+    const feed = async () => (await bg.send({ type: "TASK_LIST" }, EXT)).data;
+    const stop = (id, at = {}) => bg.send({ type: "TASK_CANCEL", payload: { session: `local:${hash}`, run: hash, id, ...at } }, EXT).then((r) => r.data ?? r);
+    const detach = (tool = "ml.sh", extra = {}) => bg.context.__mlDetachTaskForTest(hash, tool, undefined, extra);
+    const logOf = async () => (await bg.context.__mlRunLog.all()).filter((e) => e.run === hash);
+    const userTexts = () => (completions().at(-1)?.body?.messages ?? []).filter((m) => m.role === "user").map((m) => String(m.content));
+    return { bg, hash, feed, stop, detach, turns, completions, idle, live, logOf, userTexts };
+}
+
+/** A task table as an earlier build stored it: v1 rows with none of the task list's fields. */
+const V1_ROWS = (now) => [
+    { v: 1, id: "told1", tool: "ml.sh", startedMs: now - 60_000, leaseMs: 15_000, expectMs: null, status: "done", result: null, text: "built", delivered: false, endedMs: now - 30_000, code: 0 },
+    { v: 1, id: "told2", tool: "python_exec", startedMs: now - 90_000, leaseMs: 15_000, expectMs: 4000, status: "failed", result: null, text: "boom", delivered: true, endedMs: now - 80_000, code: null },
+];
+
+// --- the feed ---
+
+test("TASK_LIST answers one row per task with its kind, status, owner and Stop's cost, and never the task's text, result or tail", T, async () => {
+    const r = await settled();
+    const sh = r.detach("ml.sh", { what: "make   all\n  -j4", step: 3 });
+    const py = r.detach("python_exec", { what: "import time" });
+    const ex = r.detach("exec", { stopCost: "kills-process" });
+    py.finish({ text: "the result text RESULT-MARKER", result: "@tool:abc123" });
+    await until(async () => (await r.feed()).rows.some((x) => x.id === py.id && x.status === "done"));
+    const { rows, at } = await r.feed();
+    assert.ok(Math.abs(at - Date.now()) < 5000, "the worker's clock");
+    const by = Object.fromEntries(rows.map((x) => [x.id, x]));
+    assert.deepEqual({ kind: by[sh.id].kind, status: by[sh.id].status, summary: by[sh.id].summary, stopCost: by[sh.id].stopCost, waiting: by[sh.id].waiting, lifetime: by[sh.id].lifetime },
+        { kind: "sh", status: "running", summary: "make all -j4", stopCost: "kills-process", waiting: false, lifetime: "overran" });
+    assert.deepEqual(by[sh.id].owner, { session: `local:${r.hash}`, run: r.hash, step: 3, gone: false, title: by[sh.id].owner.title });
+    assert.equal(by[py.id].kind, "python");
+    assert.equal(by[py.id].stopCost, "may-reset-python");
+    assert.equal(by[ex.id].kind, "exec");
+    assert.equal(by[ex.id].stopCost, "kills-process", "the executor's own stop cost wins over the tool's");
+    assert.equal(by[ex.id].owner.step, null, "no step given reads null");
+    assert.equal("end" in by[sh.id], false, "a running row has no end");
+    assert.ok(by[py.id].end && typeof by[py.id].end.ms === "number" && by[py.id].end.ms >= by[py.id].startedMs, "an ended row's end is its epoch time");
+    const text = JSON.stringify(rows);
+    assert.ok(!text.includes("RESULT-MARKER") && !text.includes("@tool:abc123"), `the feed carries a task's text or result: ${text}`);
+    for (const x of rows) assert.deepEqual(Object.keys(x).sort(), ["id", "kind", "lifetime", "owner", "startedMs", "status", "stopCost", "summary", "waiting", ...(x.end ? ["end"] : [])].sort(), "no field beyond TaskRow's");
+});
+
+test("a row is waiting while its result has not reached the model, and not once a turn read it", T, async () => {
+    const r = await settled();
+    const t = r.detach("ml.sh", { what: "sleep 1" });
+    t.finish({ text: "ok" });
+    // An ended task starts a turn, which reads it: waiting until then, not after.
+    assert.ok(await until(r.idle(2)), "the started turn ran");
+    const row = (await r.feed()).rows.find((x) => x.id === t.id);
+    assert.equal(row.waiting, false, "a delivered result is not waiting");
+});
+
+test("a summary is cut of a registered value and of the server's key and URL, whitespace collapsed, and at most 120 characters", T, async () => {
+    const r = await settled();
+    const a = r.detach("ml.sh", { what: `curl -H 'X: ${SECRET.value}' http://host/api/chat/completions -H 'Authorization: Bearer sk-test-key-0123456789abcdef0123'` });
+    const b = r.detach("ml.sh", { what: "x".repeat(300) });
+    await until(async () => (await r.feed()).rows.find((x) => x.id === a.id)?.summary !== "");
+    const rows = (await r.feed()).rows;
+    const sa = rows.find((x) => x.id === a.id).summary, sb = rows.find((x) => x.id === b.id).summary;
+    assert.ok(!sa.includes(SECRET.value), `a registered value reached the summary: ${sa}`);
+    assert.ok(!sa.includes("sk-test-key-0123456789abcdef0123"), `the API key reached the summary: ${sa}`);
+    assert.ok(!sa.includes("http://host"), `the server URL reached the summary: ${sa}`);
+    assert.ok(sa.startsWith("curl -H"), `control: the rest of the line is kept: ${sa}`);
+    assert.equal(sb.length, 120);
+    assert.ok(sb.endsWith("…"));
+    // Stored the same way: the session-storage copy never holds the raw line.
+    const stored = JSON.stringify(r.bg.sessionStore[`ml_tasks:${r.hash}`]);
+    assert.ok(!stored.includes(SECRET.value) && !stored.includes("sk-test-key-0123456789abcdef0123"), `the stored row holds the raw line: ${stored.slice(0, 300)}`);
+});
+
+test("a task of a run on a tab privacy mode covers lists with no summary and no title", T, async () => {
+    const r = await settled();
+    const t = r.detach("ml.sh", { what: "git status" });
+    await until(async () => (await r.feed()).rows.find((x) => x.id === t.id)?.summary === "git status");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    await flush();
+    const row = (await r.feed()).rows.find((x) => x.id === t.id);
+    assert.equal(row.summary, "", `a covered run's row carries its summary: ${row.summary}`);
+    assert.equal(row.owner.title, null, "a covered run's row carries a title");
+    assert.equal(row.status, "running", "control: the row itself is listed");
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [], urls: {}, pending: [] } });
+    await flush();
+    assert.equal((await r.feed()).rows.find((x) => x.id === t.id).summary, "git status", "control: uncovered, the summary is back");
+});
+
+test("rows are sorted by session, then newest start first", T, async () => {
+    const r = await settled();
+    const a = r.detach("ml.sh");
+    await new Promise((res) => setTimeout(res, 5));
+    const b = r.detach("ml.sh");
+    const now = Date.now();
+    r.bg.sessionStore["ml_tasks:00000000"] = V1_ROWS(now);
+    const ids = (await r.feed()).rows.map((x) => x.id);
+    const mine = ids.filter((id) => id === a.id || id === b.id);
+    assert.deepEqual(mine, [b.id, a.id], "newest first inside a session");
+    assert.ok(ids.indexOf("told1") < ids.indexOf(b.id), "session local:00000000 sorts before the run's");
+});
+
+// --- what an earlier build stored ---
+
+test("UPGRADE: a task table stored before the task list (no summary, step or title) lists from session storage alone, and Stop on it answers without throwing", T, async () => {
+    const r = await settled();
+    const now = Date.now();
+    r.bg.sessionStore["ml_tasks:beef0001"] = V1_ROWS(now);
+    const rows = (await r.feed()).rows.filter((x) => x.owner.run === "beef0001");
+    assert.equal(rows.length, 2, "both stored rows are listed");
+    const old = rows.find((x) => x.id === "told1");
+    assert.deepEqual({ summary: old.summary, step: old.owner.step, gone: old.owner.gone, title: old.owner.title, waiting: old.waiting, kind: old.kind },
+        { summary: "", step: null, gone: true, title: null, waiting: true, kind: "sh" });
+    assert.equal(rows.find((x) => x.id === "told2").waiting, false, "a delivered row is not waiting");
+    const s = await r.bg.send({ type: "TASK_CANCEL", payload: { session: "local:beef0001", run: "beef0001", id: "told1" } }, EXT);
+    assert.deepEqual(s.data, { confirmed: true }, "an ended row's Stop stops nothing and says so");
+    assert.equal((await r.feed()).rows.find((x) => x.id === "told1").status, "done", "its status stands");
+});
+
+test("UPGRADE: a stored row with a field this build does not know lists, and a gone session's header uses the title kept on its rows", T, async () => {
+    const r = await settled();
+    const now = Date.now();
+    r.bg.sessionStore["ml_tasks:beef0002"] = [{ ...V1_ROWS(now)[0], futureField: { nested: [1, 2] }, title: "Flights to Lisbon", summary: "make", step: 4 }];
+    const row = (await r.feed()).rows.find((x) => x.owner.run === "beef0002");
+    assert.ok(row, "the row lists");
+    assert.equal(row.owner.gone, true);
+    assert.equal(row.owner.title, "Flights to Lisbon", "a gone session's kept title");
+    assert.equal(row.summary, "make");
+    assert.equal(row.owner.step, 4);
+    assert.equal("futureField" in row, false);
+});
+
+// --- the person's Stop ---
+
+test("Stop cancels through the executor, ends the task cancelled, starts no turn, and the next turn reads the person's line", T, async () => {
+    const r = await settled();
+    const cancels = [];
+    const t = r.detach("ml.sh", { cancels });
+    const before = r.completions().length;
+    assert.deepEqual(await r.stop(t.id), { confirmed: true });
+    assert.equal(cancels.length, 1, "the executor's cancel ran once");
+    await flush(200);
+    assert.equal(r.completions().length, before, "a person's Stop started a turn");
+    assert.equal((await r.feed()).rows.find((x) => x.id === t.id).status, "cancelled");
+    assert.ok((await r.logOf()).some((e) => e.kind === "cancelled" && e.reason === "person" && e.detail?.id === t.id), "the run log names the person");
+    // Positive control: a task that ends on its own starts a turn, and that turn reads both lines.
+    const other = r.detach("ml.sh");
+    other.finish({ text: "built" });
+    assert.ok(await until(r.idle(2)), "control: an executor's own end starts a turn");
+    const read = r.userTexts().join("\n");
+    const line = r.userTexts().flatMap((x) => x.split("\n")).find((x) => x.startsWith(`[task ${t.id} `));
+    assert.match(line ?? "", new RegExp(`^\\[task ${t.id} cancelled after \\d+ s: the person stopped it from the task list\\]$`), `the next turn did not read the person's stop: ${read}`);
+});
+
+test("a Stop the executor does not confirm leaves the task orphaned, says so to the model, and starts no turn", T, async () => {
+    const r = await settled();
+    const t = r.detach("ml.sh", { unconfirmed: true });
+    const before = r.completions().length;
+    assert.deepEqual(await r.stop(t.id), { confirmed: false });
+    await flush(200);
+    assert.equal(r.completions().length, before);
+    assert.equal((await r.feed()).rows.find((x) => x.id === t.id).status, "orphaned");
+    const other = r.detach("ml.sh");
+    other.finish({ text: "built" });
+    assert.ok(await until(r.idle(2)));
+    const line = r.userTexts().flatMap((x) => x.split("\n")).find((x) => x.startsWith(`[task ${t.id} `));
+    assert.match(line ?? "", new RegExp(`^\\[task ${t.id} orphaned after \\d+ s: the person stopped it from the task list, and its cancel was not confirmed\\]$`));
+});
+
+test("the executor's end after a person's Stop is dropped: the status stays cancelled and no turn starts", T, async () => {
+    const r = await settled();
+    const t = r.detach("ml.sh");
+    const before = r.completions().length;
+    await r.stop(t.id);
+    t.finish({ text: "late result" });
+    await flush(200);
+    assert.equal(r.completions().length, before, "the late end started a turn");
+    assert.equal((await r.feed()).rows.find((x) => x.id === t.id).status, "cancelled");
+    assert.ok((await r.logOf()).some((e) => e.kind === "dropped" && e.reason === "claimed" && e.detail?.id === t.id));
+});
+
+test("two Stops at once cancel once, answer alike, and end in one state with no turn", T, async () => {
+    const r = await settled();
+    const cancels = [];
+    const t = r.detach("ml.sh", { cancels });
+    const before = r.completions().length;
+    const [a, b] = await Promise.all([r.stop(t.id), r.stop(t.id)]);
+    assert.deepEqual(a, { confirmed: true });
+    assert.deepEqual(b, a);
+    assert.equal(cancels.length, 1, "the executor's cancel ran twice");
+    await flush(200);
+    assert.equal(r.completions().length, before);
+    assert.equal((await r.logOf()).filter((e) => e.kind === "cancelled" && e.detail?.id === t.id).length, 1, "one end record");
+    assert.deepEqual(await r.stop(t.id), { confirmed: true }, "a third Stop after the end answers the end");
+});
+
+test("two Stops at once on a cancel the executor does not confirm both answer not confirmed", T, async () => {
+    const r = await settled();
+    const cancels = [];
+    const t = r.detach("ml.sh", { unconfirmed: true, cancels });
+    const [a, b] = await Promise.all([r.stop(t.id), r.stop(t.id)]);
+    assert.deepEqual(a, { confirmed: false });
+    assert.deepEqual(b, { confirmed: false }, "the second Stop reported a stop nobody confirmed");
+    assert.equal(cancels.length, 1);
+    assert.equal((await r.feed()).rows.find((x) => x.id === t.id).status, "orphaned");
+});
+
+test("a Stop racing the task's own end ends it in one state and starts no turn", T, async () => {
+    const r = await settled();
+    const t = r.detach("ml.sh");
+    const before = r.completions().length;
+    t.finish({ text: "finished on its own" });
+    await r.stop(t.id);
+    await flush(200);
+    assert.equal(r.completions().length, before, "a turn started for a task the person stopped");
+    const ends = (await r.logOf()).filter((e) => (e.kind === "ended" || e.kind === "cancelled") && e.detail?.id === t.id);
+    assert.equal(ends.length, 1, `one end, not ${ends.map((e) => e.kind)}`);
+    assert.ok(["done", "cancelled"].includes((await r.feed()).rows.find((x) => x.id === t.id).status));
+});
+
+test("an await waiting on the task is answered with the person's stop", T, async () => {
+    const r = await settled();
+    const t = r.detach("ml.sh");
+    const read = t.read();
+    await flush();
+    await r.stop(t.id);
+    const got = await read;
+    assert.match(String(got?.content ?? got), new RegExp(`^task ${t.id} cancelled after \\d+ s: the person stopped it from the task list$`));
+});
+
+test("a Stop naming another run's or session's task, another runtime, a made-up id or a malformed payload cancels nothing", T, async () => {
+    const r = await settled();
+    const cancels = [];
+    const t = r.detach("ml.sh", { cancels });
+    const bad = [
+        { session: "local:ffff0000", run: "ffff0000", id: t.id },
+        { session: `local:${r.hash}`, run: "ffff0000", id: t.id },
+        { session: "local:ffff0000", run: r.hash, id: t.id },
+        { session: `hub-device:${r.hash}`, run: r.hash, id: t.id },
+        { session: r.hash, run: r.hash, id: t.id },
+        { session: `local:${r.hash}`, run: r.hash, id: "t000000" },
+        { session: `local:${r.hash}`, run: r.hash, id: { toString: () => t.id } },
+        { session: `local:${r.hash}`, run: r.hash },
+    ];
+    for (const payload of bad) {
+        const a = await r.bg.send({ type: "TASK_CANCEL", payload }, EXT);
+        assert.equal(a.data?.confirmed ?? false, false, `${JSON.stringify(payload)} stopped something: ${JSON.stringify(a)}`);
+    }
+    assert.equal((await r.bg.send({ type: "TASK_CANCEL" }, EXT)).data?.confirmed, false, "no payload");
+    assert.equal(cancels.length, 0, "an executor's cancel ran");
+    assert.equal((await r.feed()).rows.find((x) => x.id === t.id).status, "running");
+    assert.deepEqual(await r.stop(t.id), { confirmed: true }, "control: the right owner stops it");
+});
+
+// --- who may ask ---
+
+test("TASK_LIST and TASK_CANCEL are refused for a page and a relayed content script before the payload is read, and change nothing", T, async () => {
+    const r = await settled();
+    const cancels = [];
+    const t = r.detach("ml.sh", { cancels });
+    for (const sender of [{ tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "https://site.example" }, { tab: { id: 7, url: SITE_URL }, url: `chrome-extension://ext/content.js?page=${SITE_URL}`, origin: "https://site.example" }]) {
+        for (const type of ["TASK_LIST", "TASK_CANCEL"]) {
+            const payload = {};
+            for (const k of ["session", "run", "id"]) Object.defineProperty(payload, k, { get() { throw new Error("the payload was read before the sender was judged"); } });
+            const a = await r.bg.send({ type, payload }, sender);
+            assert.equal(a.error, "refused", `${type} from ${sender.url} got ${JSON.stringify(a)}`);
+            assert.equal("data" in a, false);
+        }
+    }
+    assert.equal(cancels.length, 0);
+    assert.equal((await r.feed()).rows.find((x) => x.id === t.id).status, "running", "control: the extension page still lists it running");
+});
+
+test("neither type is page-started or relayed, and no hub command is a task's list or Stop", () => {
+    for (const type of ["TASK_LIST", "TASK_CANCEL"]) {
+        assert.ok(!PAGE_STARTED_TYPES.has(type), `${type} is a page-started type`);
+        assert.ok(!(type in HANDLE_MAP), `${type} is relayed for a page`);
+        assert.ok(!Object.values(HANDLE_MAP).some((v) => v?.type === type), `a page type relays to ${type}`);
+    }
+    // A phone cannot list or stop a task yet: a remote Stop is a new command, with its own red-team pass.
+    const commands = Object.keys(COMMAND_SCOPE);
+    assert.ok(commands.length > 0, "control: the command table is read");
+    assert.deepEqual(commands.filter((c) => /task/i.test(c)), [], "a hub command names a task");
+});

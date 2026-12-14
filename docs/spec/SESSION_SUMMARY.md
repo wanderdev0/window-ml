@@ -220,11 +220,11 @@ PR B: the policies row as a self-contained component on the ruled seam (`Session
 
 ### Tasks tab
 
-**Status: specified (2026-12-02), UI built on a fixture feed.** The fifth tab, after access: the session's background
-tasks, one row each. The rows are the async lane's `TaskRow` (`ASYNC_CALLS.md`), declared in `src/chat/task-rows.ts`
-until the worker's feed lands (the async lane's step 5); this tab adds no field and reads no other source. Until then
-the web build's demo and the gallery answer from a typed fixture feed (`src/chat/task-fixture.ts`), and Stop is a stub
-that records each call.
+**Status: built (2026-12-02 on a fixture feed; the worker's feed 2026-12-14).** The fifth tab, after access: the
+session's background tasks, one row each. The rows are the async lane's `TaskRow` (`ASYNC_CALLS.md`), declared in
+`src/contract/contract-debug.ts` and answered by the worker's feed (`TASK_LIST`, `src/sw/sw-task-feed.ts`); this tab adds
+no field and reads no other source. The web build's demo and the gallery still answer from a typed fixture feed
+(`src/chat/task-fixture.ts`), whose Stop is a stub that records each call.
 
 The tab reads `services().tasks()` (`{ rows, at }`) and keeps the rows whose `owner.session` is this session. A surface
 whose services have no `tasks` member is a runtime that does not report tasks: the tab says "This runtime does not

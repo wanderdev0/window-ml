@@ -489,4 +489,45 @@ test("ExecTail keeps the last EXEC_TAIL_BYTES characters and shows the last line
     assert.equal(new ExecTail().lines(3, 100), "console: nothing printed yet");
 });
 
+// --- what the person's task list says it runs (the summary) ---
+
+const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+
+/** The summary the stored row of a run's one task holds, once the scrub has written it. */
+async function storedSummary(runId) {
+    for (let i = 0; i < 200; i++) {
+        const row = session[`ml_tasks:${runId}`]?.[0];
+        if (row && "summary" in row) return row.summary;
+        await wait(5);
+    }
+    return session[`ml_tasks:${runId}`]?.[0]?.summary;
+}
+
+test("a detached exec's summary is its script's first line, cut of a registered value, and the stored row never holds the raw line", T, async () => {
+    const SECRET = { name: "PLUG_PASSWORD", value: "REALSECRET-exec-42" };
+    _setRegistryForTest([SECRET]);
+    try {
+        const { runId, tabId } = fresh();
+        const x = leased({ runId, tabId, code: `\n  const pw = "${SECRET.value}";   fill(pw);\nawait other();` });
+        assert.equal((await x.p).detached, true);
+        const summary = await storedSummary(runId);
+        assert.equal(summary, `const pw = "[REDACTED:PLUG_PASSWORD]"; fill(pw);`);
+        assert.ok(!JSON.stringify(session[`ml_tasks:${runId}`]).includes(SECRET.value), "the stored row holds the registered value");
+        x.settle({ result: "ok" });
+    } finally { _setRegistryForTest([]); }
+});
+
+test("an exec whose first non-blank line is a comment says the comment; one with no non-blank line says \"exec\"", T, async () => {
+    const a = fresh();
+    const x = leased({ ...a, code: "\n\n  // fetch the fares\nawait go();" });
+    assert.equal((await x.p).detached, true);
+    assert.equal(await storedSummary(a.runId), "// fetch the fares");
+    x.settle({ result: "ok" });
+    const b = fresh();
+    const y = leased({ ...b, code: "  \n\t\n" });
+    assert.equal((await y.p).detached, true);
+    assert.equal(await storedSummary(b.runId), "exec");
+    y.settle({ result: "ok" });
+});
+
 test.after(() => dropAllTaskMemory());

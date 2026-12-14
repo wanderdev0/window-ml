@@ -258,7 +258,7 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
             const leaseMs = r.expectMs ?? SH_LEASE_MS, startedMs = Date.now();
             timer = setTimeout(() => {
                 const settled = new Promise<TaskOutcome>((done) => { settleTask = (a) => done(taskOutcomeOf(a)); });
-                const task = detachTask(ctx.runId, { tool: "ml.sh", startedMs, leaseMs, expectMs: r.expectMs ?? null, ref: { kind: "sh" }, exec: {
+                const task = detachTask(ctx.runId, { tool: "ml.sh", startedMs, leaseMs, expectMs: r.expectMs ?? null, ref: { kind: "sh" }, what: r.argv.join(" "), step: ctx.seq, exec: {
                     pageBound: false,   // runs in the host's process
                     cancel: () => h.client.cancel(id).then(
                         (c) => c.signalled ? { confirmed: true, text: "cancelled: the host signalled its process group (SIGTERM, then SIGKILL after 2 s)." }

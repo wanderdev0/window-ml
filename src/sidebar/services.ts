@@ -156,7 +156,7 @@ export interface SidebarServices {
     /** The background tasks of {@link SidebarServices.tasksRuntime}, every session's, as the worker's task table answers
      *  (docs/spec/CHAT_PAGE.md, "Background tasks"). Absent where nothing reaches a task table: the list then says the
      *  runtime does not report tasks, and nothing polls. */
-    tasks?: (() => Promise<import("../chat/task-rows").TaskFeed>) | null;
+    tasks?: (() => Promise<import("../contract/contract-debug").TaskFeed>) | null;
     /** Stop one task. `confirmed: false` when the runtime could not say it stopped; the row then shows as not confirmed. */
     cancelTask?: ((session: string, run: string, id: string) => Promise<{ confirmed: boolean }>) | null;
     /** The runtime `tasks` answers for: the nav's count sums only its sessions' running tasks. */
