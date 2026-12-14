@@ -936,10 +936,14 @@
     },
     "ElectricityPrice": {
       "type": "object",
-      "description": "The electricity price a call ran under: the rate in effect then, and for a two-rate tariff the whole tariff.",
+      "description": "The electricity price a call ran under: the rate in effect then, for a two-rate tariff the whole tariff, and for a dynamic (hourly spot) contract its parameters and the spot body it is priced from.",
       "properties": {
         "perKwh": {
-          "type": "number"
+          "description": "the rate per kWh in effect when the call ran; for a dynamic price, the price of the call's own hour, or null when that hour has no published price (shown, never used to price energy: each hour is priced at its own rate)",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "currency": {
           "type": "string"
@@ -955,6 +959,10 @@
         "tariff": {
           "description": "the whole tariff, so energy over a stretch that crosses into off-peak is priced by each moment's own rate",
           "$ref": "#/$defs/ElectricityTariff"
+        },
+        "dynamic": {
+          "description": "a dynamic contract: each hour on its clock priced at `(1 + vat) * (spot + addersPerKwh)`",
+          "$ref": "#/$defs/DynamicElectricity"
         }
       },
       "required": [
@@ -989,6 +997,49 @@
         "offPeakHours",
         "offPeakWeekends",
         "tz"
+      ],
+      "additionalProperties": true
+    },
+    "DynamicElectricity": {
+      "type": "object",
+      "description": "A dynamic (hourly spot) electricity contract as a call records it (docs/spec/DYNAMIC_ELECTRICITY.md, section 3).",
+      "properties": {
+        "zone": {
+          "description": "the bidding zone the box's price feed serves, as the person named it (a label; the extension cannot check it)",
+          "type": "string"
+        },
+        "tz": {
+          "description": "the contract's IANA time zone: its hours are on this clock",
+          "type": "string"
+        },
+        "granularity": {
+          "description": "the billing period: \"1h\", the mean of an hour's four quarters (\"15m\" is reserved, not built)",
+          "type": "string",
+          "const": "1h"
+        },
+        "addersPerKwh": {
+          "description": "the sum of the per-kWh surcharges, before VAT",
+          "type": "number"
+        },
+        "vat": {
+          "description": "the VAT rate, as a fraction (0.2 is 20 %); one outside 0 <= vat < 1 prices nothing",
+          "type": "number"
+        },
+        "spot": {
+          "description": "the sha256 of the spot body the call's snapshot named, or null when it named none",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "zone",
+        "tz",
+        "granularity",
+        "addersPerKwh",
+        "vat",
+        "spot"
       ],
       "additionalProperties": true
     },

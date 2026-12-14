@@ -38,6 +38,7 @@ Match it to what you touched, not to what you hope passes:
 | `python-runtime.ts` / `python-worker.ts` | `python` |
 | `offscreen.ts`, `py-reap.ts`, `sw-python.ts` (the sandbox's host side) | `python-host` (`node scripts/test.mjs python-host`) |
 | the policy store's consumers or views (`sw-policies.ts`, `sw-policy-view.ts`, asks over a policy, the lifter, proposals) | `policy` (`node scripts/test.mjs policy`) |
+| electricity prices and energy records (`electricity-price.ts`, `energy.ts`, `energy-stretch.ts`) | `electricity` (`node scripts/test.mjs electricity`) |
 | anything security-relevant (a tool, a member, a page-started message) | `redteam` |
 | the real backend's routes and capabilities (needs a live one) | `live` (`npm run test:live`) |
 | anything you are about to commit | `npm test` |
