@@ -342,12 +342,25 @@ test("session.unarchive: a live session is a no-op, an archived one comes back, 
     const { run, index } = world({ unarchive: async (hash) => { back.push(hash); return hash === "d0000001"; } });
     index.ingest(start("d0000002"), { tabId: TAB, trusted: true });
     assert.deepEqual(await run({ type: "session.unarchive", session: sid("d0000002") }), { ok: true, data: { session: sid("d0000002") } });
-    assert.deepEqual(back, [], "already live: the archive is not asked");
+    assert.deepEqual(back, ["d0000002"], "already live: the archive is asked only whether it holds a second session under the id, and has none");
+    back.length = 0;
     assert.equal(code(await run({ type: "session.unarchive", session: sid("d0000001") })), "ok");
     assert.equal(code(await run({ type: "session.unarchive", session: sid("d0000009") })), "not-found");
     assert.equal(code(await run({ type: "session.unarchive", session: sid("d0000001", "laptop") })), "not-found");
     const none = world();
     assert.equal(code(await none.run({ type: "session.unarchive", session: sid("d0000001") })), "unsupported");
+});
+
+test("session.unarchive onto an id a live session holds moves nothing and says so (conflict), live in the index or only in the store", async () => {
+    // The archived record is left whole in the archive (sw-sessions.ts unarchiveSession answers "live" before it writes or
+    // removes anything); the person is told, never handed the live session as if it were the archived one.
+    const { UNARCHIVE_ID_LIVE } = await import("../src/session/session-commands.ts");
+    const { run, index } = world({ unarchive: async () => "live" });
+    index.ingest(start("d0000003"), { tabId: TAB, trusted: true });
+    const live = await run({ type: "session.unarchive", session: sid("d0000003") });
+    assert.deepEqual(live, { ok: false, error: { code: "conflict", message: UNARCHIVE_ID_LIVE } });
+    const stored = await run({ type: "session.unarchive", session: sid("d0000004") });
+    assert.equal(code(stored), "conflict", "held by the store with no index row: the same answer");
 });
 
 test("session.resume brings an archived session back before resuming it", async () => {

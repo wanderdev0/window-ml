@@ -218,6 +218,19 @@ test("ml.current's prompt signature names every top-level member and, after each
     assert.doesNotMatch(sig, /\/\*|\*\/|import\(/, "no comment or module path leaks into the line");
 });
 
+test("an ask-only member of ml.current (mounts) is left out of the prompt signature and kept in agent_api_docs", async () => {
+    const { currentSignature, makeResolver, generateApiDocs, ASK_ONLY_CURRENT } = await import("../scripts/gen-api-docs.mjs");
+    const { join, dirname } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const { CURRENT_MOUNTS } = await import("../src/sw/sw-current-mounts.ts");
+    // Shane's decision of 2026-12-07: the limits tooling adds nothing to the system prompt (MEMORY_LIMITS.md).
+    assert.ok(ASK_ONLY_CURRENT.includes(CURRENT_MOUNTS));
+    const sig = currentSignature(makeResolver(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "contract.ts")));
+    for (const m of ASK_ONLY_CURRENT) assert.doesNotMatch(sig, new RegExp(`\\b${m}\\??:`), m);
+    assert.match(sig, /tasks\?: TableLike/, "the members around it stay");
+    assert.match(generateApiDocs(), new RegExp(`\\b${CURRENT_MOUNTS}\\?: TableLike;`), "agent_api_docs documents it");
+});
+
 // --- docs/API.md names what ml.config() returns ---
 
 test("docs/API.md's ml.config() row names every field publicConfig() returns, and nothing it leaves out", async () => {

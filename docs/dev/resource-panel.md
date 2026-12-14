@@ -120,7 +120,8 @@ per device, in bytes.
 - **`weights_on_disk` sits BESIDE the split, never inside it**: it is not resident memory and including it
   would break the sum. Against `memory.weights` it says what the load cost over the file, in either
   direction. **`memory_host`** is the same shape for what did NOT fit — present only on a spill, which is
-  otherwise silent since the model loads, answers and is merely slow.
+  otherwise silent since the model loads, answers and is merely slow. That meaning changes with fork commit `4bd463a6` once deployed
+  (all host memory, plus a new `host_memory`), and the client is not built for it yet: `docs/spec/RESOURCE_PANEL.md` §3.5.
 - **`estimate.breakdown` is NOT a total**: only `weights`/`kv_cache` are populated, it does not sum to
   `estimate.predicted`, and it must never be drawn as a stacked bar. Compared field by field against
   `load.complete` it is genuinely informative — on one 27b load the weights model was within 10% while the

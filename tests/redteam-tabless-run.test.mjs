@@ -7,7 +7,7 @@ import assert from "node:assert";
 
 const { createRequire } = await import("node:module");
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require("./helpers");
 const { builtinTool } = await import("../src/tools/tool-registry.ts");
 
 const SITE_URL = "https://site.example/page";
@@ -274,14 +274,16 @@ test("RED TEAM: closing a tab detaches only the worker runs on it: another tab's
     r.port2(other.hash);
     // A session a PAGE hosts on tab 7 (its loop is the page's): closing the tab ends it, as before.
     void r.bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent", id: "cafe0001", ts: 1, save: false, session: { hash: "cafe0001", turn: 0 }, task: "page run", model: "m", maxSteps: 3, config: null } }, pageSender(7, SITE_URL));
-    assert.ok(await until(() => r.rows().get("cafe0001")?.status === "running" && r.rows().get("cafe0001")?.page?.tabId === 7));
+    // The page's own session is held under its site's key (pageSessionKey, docs/dev/state.md).
+    const pageRow = pageKey(new URL(SITE_URL).origin, "cafe0001");
+    assert.ok(await until(() => r.rows().get(pageRow)?.status === "running" && r.rows().get(pageRow)?.page?.tabId === 7));
     r.bg.closeTab(7);
     assert.ok(await until(() => r.rows().get(hash)?.background?.noTab === true), "the run on the closed tab is held with no tab");
     const swept = r.rows().get(other.hash);
     assert.equal(swept?.page?.tabId, 8, "the other tab's run lost its tab with a different tab's close");
     assert.equal(swept?.background, undefined, "the other tab's run was marked with a background field");
     assert.ok(r.state().bgRuns.includes(other.hash), "the other tab's run was dropped from the worker's runs with a different tab's close");
-    const page = r.rows().get("cafe0001");
+    const page = r.rows().get(pageRow);
     assert.equal(page?.status, "interrupted", "the page-hosted session on the closed tab was not interrupted");
     assert.equal(page?.background, undefined, "a page-hosted session was marked held with no tab");
     assert.equal(page?.page?.tabId, undefined, "the page-hosted session kept the closed tab");

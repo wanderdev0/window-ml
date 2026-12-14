@@ -30,7 +30,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require("./helpers");
 const { runOn } = await import("./isolated-harness.mjs");
 const { fakeNativeHost } = await import("./fake-native-host.mjs");
 
@@ -789,7 +789,8 @@ async function boundSession() {
     await bg.send({ type: "ML_SESSION_EVENT", event: { kind: "agent", id: HASH, ts: 1, save: false, session: { hash: HASH, turn: 0 }, task: "go", model: "m", maxSteps: 5, config: null } }, pageSender(7, VAULT));
     await new Promise((r) => setTimeout(r, 50));
     bg.setLocal({ [KEY]: onTab([7]) });
-    return { bg, HASH, pageSends, completions };
+    // The person names a page-built session by the worker's id: the page's origin key (docs/dev/state.md).
+    return { bg, HASH: pageKey(new URL(VAULT).origin, HASH), pageSends, completions };
 }
 const race = (p, ms = 200) => Promise.race([p.then((r) => ({ answered: r }), (e) => ({ rejected: String(e) })), new Promise((r) => setTimeout(() => r({ timeout: true }), ms))]);
 

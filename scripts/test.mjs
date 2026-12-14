@@ -16,7 +16,7 @@
 // a new test file lands in `core` and runs by default rather than falling out of every bucket and being
 // silently skipped, which is the failure mode a hand-kept list of ALL the genres would have. The cost is
 // that a new SLOW file lands in `core` and makes it less fast, which `--timings` is for.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import os from "node:os";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
@@ -24,6 +24,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stalenessReport } from "./check-dist-fresh.mjs";
+import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, readBaseline, readHistory } from "./test-times.mjs";
@@ -183,18 +184,19 @@ const GENRES = {
     // The phone app's own logic and the bridge it speaks. Its SCREENS are Maestro's (tests/mobile/), which this
     // runner never sees; what is here is what runs without a device.
     mobile: {
-        about: "the phone app (mobile/): its list, its attachments, the native bridge and search, its update check",
-        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs",
+        about: "the phone app (mobile/): its list, its attachments, its drafts, the native bridge and search, its update check",
+        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-drafts.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs",
             "native-bridge.test.mjs", "native-search.test.mjs", "tap-feedback.test.mjs"],
     },
     // THE SESSION CONTRACT and the worker's side of it: what a runtime answers, what the index records, what a
     // relay forwards. Nine files that are one subject, and they were spread through `core` where nothing said so.
     session: {
-        about: "the session contract (src/session-*.ts, sw-sessions): commands, index, relay, store, titles",
+        about: "the session contract (src/session-*.ts, sw-sessions): commands, index, relay, store, titles, and the namespace a page's sessions are filed under",
         files: ["session-commands.test.mjs", "session-host.test.mjs", "session-index.test.mjs",
             "session-publisher.test.mjs", "session-relay.test.mjs", "session-storage-stats.test.mjs",
             "session-store.test.mjs", "python-ns-dropped-sw.test.mjs", "session-title.test.mjs", "shell-session-relay.test.mjs",
-            "background-sessions.test.js", "sw-chat.test.mjs", "reducer-runtime-key.test.mjs"],
+            "background-sessions.test.js", "sw-chat.test.mjs", "reducer-runtime-key.test.mjs",
+            "page-session-key.test.mjs", "page-session-upgrade.test.mjs", "page-session-origin.test.mjs"],
     },
     // The model's proposal tools: a policy or a manifest or library it drafts, the card the person sees, what is stored.
     propose: {
@@ -217,7 +219,7 @@ const GENRES = {
     // The Python sandbox's host side with no Pyodide: the offscreen document's routing and the idle reap through fake
     // Workers, the prelude's environment and the table sources. Fast; `python` below is the real interpreter.
     "python-host": { about: "the Python sandbox's host side without Pyodide: offscreen routing, the idle reap, the env, table sources, the install verdict and its candidate, the platform scan's note, a cell's lease and detach, the outside mark", files: ["python-outside-mark.test.mjs", "redteam-python-outside-mark.test.mjs", "pkg-verdict.test.mjs", "pkg-card.test.mjs", "pkg-index.test.mjs", "pkg-mirror.test.mjs", "pkg-archive.test.mjs", "pkg-pep.test.mjs", "pkg-scan-note.test.mjs", "redteam-pkg-scan-note.test.mjs", "pkg-install-offscreen.test.mjs", "python-env.test.mjs", "python-reap.test.mjs", "python-ns-dropped.test.mjs", "python-run-namespace.test.mjs", "python-table-sources.test.mjs", "redteam-python-keep.test.mjs", "python-keep-fixes.test.mjs", "python-lease.test.mjs", "python-lease-offscreen.test.mjs", "redteam-python-lease.test.mjs"] },
-    python: { about: "real CPython in Pyodide (self-skips without dist/pyodide)", files: ["python.test.mjs", "python-outside-plant.test.mjs", "pkg-install-py.test.mjs", "pkg-scan-py.test.mjs", "pkg-install-fatal-worker.test.mjs", "pyodide-no-cdn.test.mjs", "redteam-python-sandbox.test.mjs", "redteam-python-regex-backtrack.test.mjs", "python-lockdown.test.mjs", "python-run-namespace-py.test.mjs", "python-dialect-vectors-wasm.test.mjs", "regex-corpus-core.test.mjs", "regex-cost-core.test.mjs", "python-matplotlib.test.mjs", "python-dialect-inside.test.mjs", "python-os-inside.test.mjs", "redteam-python-os-subset.test.mjs", "python-table-charge.test.mjs", "python-dialect-buffer-args.test.mjs", "python-dialect-out-args.test.mjs", "python-dialect-str-kind.test.mjs", "redteam-python-dialect-buffer-args.test.mjs", "python-dialect-vocab.test.mjs", "redteam-python-dialect-vocab.test.mjs", "redteam-python-inside.test.mjs", "python-dialect-library.test.mjs", "python-dialect-library-redteam.test.mjs", "redteam-python-lockdown.test.mjs", "redteam-hard-python-lockdown.test.mjs", "redteam-hard-python-realm.test.mjs", "redteam-hard-python-cancel.test.mjs", "python-spend-queue.test.mjs", "python-worker-bridges.test.mjs", "python-bench-stop.test.mjs", "python-kernel-death.test.mjs", "redteam-python-kernel-death.test.mjs", "redteam-python-table.test.mjs", "python-read-csv-inside.test.mjs", "python-read-csv-worker.test.mjs", "redteam-python-read-csv.test.mjs", "redteam-python-dialect-coverage.test.mjs", "local-address-py.test.mjs", "shared-packages-py.test.mjs", "shared-packages-full-py.test.mjs", "redteam-shared-packages.test.mjs", "redteam-shared-packages-window.test.mjs", "redteam-shared-packages-realm.test.mjs"] },
+    python: { about: "real CPython in Pyodide (self-skips without dist/pyodide)", files: ["python.test.mjs", "python-outside-plant.test.mjs", "pkg-install-py.test.mjs", "pkg-scan-py.test.mjs", "pkg-install-fatal-worker.test.mjs", "pyodide-no-cdn.test.mjs", "redteam-python-sandbox.test.mjs", "redteam-python-regex-backtrack.test.mjs", "python-lockdown.test.mjs", "python-run-namespace-py.test.mjs", "python-dialect-vectors-wasm.test.mjs", "regex-corpus-core.test.mjs", "regex-cost-core.test.mjs", "python-matplotlib.test.mjs", "python-dialect-inside.test.mjs", "python-os-inside.test.mjs", "redteam-python-os-subset.test.mjs", "python-table-charge.test.mjs", "python-dialect-buffer-args.test.mjs", "python-dialect-out-args.test.mjs", "python-dialect-str-kind.test.mjs", "redteam-python-dialect-buffer-args.test.mjs", "python-dialect-vocab.test.mjs", "redteam-python-dialect-vocab.test.mjs", "redteam-python-inside.test.mjs", "python-dialect-library.test.mjs", "python-dialect-library-redteam.test.mjs", "redteam-python-lockdown.test.mjs", "redteam-hard-python-lockdown.test.mjs", "redteam-hard-python-realm.test.mjs", "redteam-hard-python-cancel.test.mjs", "python-spend-queue.test.mjs", "python-worker-bridges.test.mjs", "python-bench-stop.test.mjs", "python-kernel-death.test.mjs", "redteam-python-kernel-death.test.mjs", "redteam-python-table.test.mjs", "redteam-python-hold.test.mjs", "python-read-csv-inside.test.mjs", "python-read-csv-worker.test.mjs", "redteam-python-read-csv.test.mjs", "redteam-python-dialect-coverage.test.mjs", "local-address-py.test.mjs", "shared-packages-py.test.mjs", "shared-packages-full-py.test.mjs", "redteam-shared-packages.test.mjs", "redteam-shared-packages-window.test.mjs", "redteam-shared-packages-realm.test.mjs"] },
     // Everything named `fetch-*`, which is two subjects the filename prefix alone joins: the page's fetch
     // machinery (the cache's budget, the ladder's presentation both sinks share) and the release-download
     // scripts the CI gates fetch binaries with (fetch-hub's retry and fallback, fetch-host's pin).
@@ -225,12 +227,13 @@ const GENRES = {
         about: "the fetch surface: the page's cache and the ladder's presentation, and the release downloads fetch-hub and fetch-host retry and pin",
         files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
     },
-    // The runner's own tools: the queue, the test finders and the timing warnings. One subject, four files by name prefix.
+    // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
+    // subject, five files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, and the timing warnings",
-        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs"],
+        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"],
     },
-    live: { about: "opt-in, hits the backend in .env", files: ["live.test.js"] },
+    live: { about: "opt-in (LIVE=1, set by asking for this genre), hits the configured backend", files: ["live.test.js"] },
 };
 const claimed = new Set(Object.values(GENRES).flatMap((g) => g.files));
 GENRES.core = {
@@ -252,6 +255,17 @@ if (args.includes("--list")) {
         console.log(`\n${name} — ${g.about}  (${g.files.length} files)`);
         console.log("  " + g.files.join(" "));
     }
+    process.exit(0);
+}
+
+// The live rows are armed by ASKING for them, and by nothing else; what counts as asking is test-live-arm.mjs's.
+armLive(args);
+// TEST_LIVE_ARM_REPORT=1 prints that decision and exits, because an UNARMED decision has no other observable effect:
+// the child rows in tests/live-rows.test.mjs read it. The flag is the PROCESS ENVIRONMENT's alone — test.mjs never
+// loads .env, and a value a file could set would turn a plain run into an exit-0 no-op. Synchronous, because the
+// checks below block the event loop: a write callback would fire only after the stale-bundle check had exited 1.
+if (process.env.TEST_LIVE_ARM_REPORT === "1") {
+    writeSync(1, `test.mjs: ${process.env.LIVE === "1" ? "ARMED" : "not armed"} for ${JSON.stringify(args)}\n`);
     process.exit(0);
 }
 
@@ -404,6 +418,11 @@ function bootsBundle(file, seen = new Set()) {
     const local = [...text.matchAll(/(?:from\s+|require\(\s*|import\(\s*)["'](\.\/[^"']+)["']/g)].map((m) => path.join(path.dirname(file), m[1]));
     return local.some((f) => bootsBundle(f, seen));
 }
+
+/** Asking for `live` (or naming live.test.js in `--files`) is the flag: the rows gate on LIVE=1 and a full run
+ *  never asks, so a .env on the machine cannot turn `npm test` into network calls. What counts as asking is
+ *  shouldArm's (test-live-arm.mjs), which tests/live-rows.test.mjs enumerates. */
+function armLive(argv) { if (shouldArm(askedFrom(argv))) process.env.LIVE = "1"; }
 
 function runFiles(list) {
     // Slowest first: a long file that starts last decides the wall clock while every other slot has gone idle.

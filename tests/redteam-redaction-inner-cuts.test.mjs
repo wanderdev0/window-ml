@@ -31,7 +31,7 @@ import { fakeNativeHost } from "./fake-native-host.mjs";
 import { wireRun, SITE } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { loadBackground } = require("./helpers");
+const { loadBackground, pageKey } = require("./helpers");
 
 const T = { timeout: 60000 };
 const VALUE = "REALSECRET-4b1d-77";
@@ -201,7 +201,7 @@ for (const [route, type] of [["the session feed", "ML_SESSION_EVENT"], ["the Dev
         const bg = loadBackground({ config: sessionConfig });
         const port = bg.connect("ml-sessions", PAGE);
         port.send({ type: "sessions" });
-        port.send({ type: "events", sub: 1, hash });
+        port.send({ type: "events", sub: 1, hash: pageKey("https://site7.example", hash) });   // a page's own session is filed under its origin's key
         const step = ev(hash, "agent-step", { step: 1, seq: 1, tool: "exec", result: `printed ${MARK} itself`, redactions: [[8, NAME]], strippedInside: { [NAME]: 2 } });
         const plain = ev(hash, "agent-step", { step: 2, seq: 2, tool: "exec", result: "plain" });
         await bg.send({ type, event: step }, tab(7));
