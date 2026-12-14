@@ -1684,6 +1684,12 @@ coordinator the same day.
     each the same way), records nothing, mounts with no folder, and says `This session's folder could not be made in
     ~/git/proj/window-ml-files: this disk stores the name 2026-11-20-q3-sales-7c41e2 differently from how it was
     written. /files is the browser copy here.`
+  - Both at once: a folder that is another session's, then a new name the disk rewrites. One line replaces the two,
+    said once per session in a worker's life: `This session's folder 2026-11-20-q3-sales-7c41e2 in
+    ~/git/proj/window-ml-files belongs to another session, and a new one could not be made: this disk stores the name
+    2026-11-20-q3-sales-7c41e2-2 differently from how it was written. /files is the browser copy here.` The record keeps
+    the taken name, which is never mounted: each remount reads its marker again and is refused. A later read-write
+    mount on a disk that no longer rewrites the name makes the folder and says the usual line.
   - The record travels with the session (2026-12-05): moving a session to the archive, a month file and a backup
     carry its `{ root, name }`, and bringing it back restores it, so its next mount finds the same folder. A record
     read back from the archive, a month file or a backup is taken only when it could be this session's own
@@ -1697,7 +1703,7 @@ coordinator the same day.
     - a session archived by an earlier version has no record, so it makes `<name>-2` at its next mount and the old
       folder stays, unadopted and unsynced;
     - a crafted file can still name a folder whose session this browser does not hold: one deleted here whose folder was
-      left on disk, or one that exists only on another machine or in another profile. The owner marker (below) closes
+      left on disk, or one that exists only on another machine or in another profile. The owner marker (above) closes
       that for every folder that has one: such a file's session is refused it as `FolderTaken` and makes its own;
     - a folder made before H19 (by window-ml-host v0.12.0 or v0.12.1) has no marker until its first read-write mount
       adopts it for the session that mounts it. Until then any session may mount it read-only, and a read-only mount
@@ -1707,11 +1713,14 @@ coordinator the same day.
       in `window-ml-files/`, the marker included.
   - A folder the person renamed or moved in Finder is lost to its session: the next mount finds no folder by the
     recorded name and makes a new one, and the panel says `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from
-    ~/git/proj/window-ml-files; a new one was made.` The browser copy keeps working. Until `mount`'s answer carries the
+    ~/git/proj/window-ml-files; a new one was made.` On a read-only mount nothing is made, the record stays, and the
+    line ends `is gone from ~/git/proj/window-ml-files; a new one is made at the next read-write mount.` The browser
+    copy keeps working. Until `mount`'s answer carries the
     root's `~` form, the line names the raw path (`/Users/p/git/proj/window-ml-files`). On a case-insensitive volume a
     rename that changes only case still opens by the recorded name, and the host's read-back answers `NameRewritten`;
     the worker treats it as gone too, so the outcome is the same on every volume, and the line says `This session's
     folder 2026-11-20-q3-sales-7c41e2 in ~/git/proj/window-ml-files now has another name on disk; a new one was made.`
+    (on a read-only mount: `now has another name on disk; a new one is made at the next read-write mount.`)
   - A workspace mounted while the session's folder is recorded in another one gets no folder: it mounts with no
     `uploads`, `/files` stays the browser copy there, and one line on the session says `This session's folder is
     ~/git/proj/window-ml-files/2026-11-20-q3-sales-7c41e2; in ~/git/other, /files is the browser copy, not a folder on
