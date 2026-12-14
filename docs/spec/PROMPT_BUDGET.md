@@ -40,6 +40,13 @@ above), the shell figure in the lifetimes list, or `propose_manifest`'s schema, 
 would all fail. A run with a host sees the same text as before. `shell` is still set in that one place, from the
 settings and the host, never from a page.
 
+**2026-12-14: `python_exec` names `ml.fetch` on a run the worker built (PF-1), +123 characters a call.** In that run's
+description, "No network here: use fetch_url for that." (41 characters with its trailing space) becomes the 164-character
+"`r = ml.fetch(url)` reads an http(s) URL into a dict (`r["text"]`, `r["json"]`; no await); a URL the person has not
+approved asks them once. No other network here." A page-hosted run has no `ml.fetch` member and keeps its text
+unchanged; `tests/sent-tool-texts.test.mjs` holds both. Not measured against a bench: the coordinator accepted it as a
+pointer to a member that exists, and put it on the prompt review list.
+
 ## How the problems were found: the model panel
 
 `converse` (`.claude/skills/converse/SKILL.md`) runs a real model in the built extension and lets a session talk to it
