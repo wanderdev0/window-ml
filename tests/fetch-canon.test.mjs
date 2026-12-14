@@ -167,8 +167,31 @@ test("UPGRADE: a deny or an ask naming a host with its trailing dot still matche
     await withPolicy({ effect: "allow", source: dotted, label: "old-dot-allow" }, () => assert.equal(judge(DOTTED).decision, undefined, "an allow never reads the former facts"));
 });
 
-test("the former facts are not a fact a policy can read", () => {
-    const f = P.fetchFacts(DOTTED, { spelled: UPPER });
+// --- the former facts stay inside judgeCall ---
+// What the old code gave a policy is kept for a deny or an ask to match; it is not a fact. No policy's condition reaches
+// it, and nothing a page, the model or an export reads carries it (each gets facts by JSON or a structured clone).
+
+test("the former facts are not among a call's facts: not a key, not in JSON, not in a structured clone", () => {
+    const f = P.fetchFacts(UPPER.replace("DATA.example", "DATA.example."), { spelled: UPPER });
     assert.deepEqual(Object.keys(f).sort(), ["credentials", "effects", "host", "interactive", "kind", "method", "rendered", "url"]);
-    assert.equal(JSON.stringify(f).includes("DATA"), false);
+    for (const copy of [JSON.parse(JSON.stringify(f)), structuredClone(f)]) {
+        assert.equal(Object.getOwnPropertySymbols(copy).length, 0);
+        assert.equal(JSON.stringify(copy).includes("DATA"), false, "the as-written URL is gone");
+        assert.equal(JSON.stringify(copy).includes("example./"), true, "the canonical URL keeps its dot");
+        assert.equal(copy.host, "data.example");
+    }
+});
+
+test("ADVERSARIAL: no policy condition reaches the former facts: an allow probing for them never fires", async () => {
+    const { evalPolicy } = await import("../src/readonly-exec/policy-realm.ts");
+    const f = P.fetchFacts(CANON, { spelled: UPPER });
+    assert.equal(evalPolicy(`(c) => c.url === ${JSON.stringify(CANON)}`, f, "allow").decision, "allow", "control: a policy reads the canonical url");
+    for (const probe of [
+        `(c) => c.url.includes("DATA") || c.url.includes(":443")`,
+        `(c) => Object.getOwnPropertySymbols(c).length > 0`,
+        `(c) => Reflect.ownKeys(c).length > 8`,
+        `(c) => Object.keys(c).length > 8`,
+        `(c) => JSON.stringify(c).includes("DATA")`,
+        `(c) => Object.values(c).some((v) => typeof v === "object" && v !== null && Array.isArray(v))`,
+    ]) assert.notEqual(evalPolicy(probe, f, "allow").decision, "allow", probe);
 });
