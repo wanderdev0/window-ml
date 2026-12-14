@@ -316,7 +316,10 @@ Each slice ships and is useful without the next:
    `textKind: "json"`, which the run host takes on the same terms as the key and the loop reads only beside the stored
    whole: the step's pointer is a `json` pointer holding the pretty-printed body, so a view binds it
    (`PROVENANCE_TEMPLATES.md`). The model's copy is unchanged; what it reads about the pointer is ("JSON, N chars" for
-   "text, N chars / M lines"). A body over the budget is refused whole, and its pointer is the text one it was before.
+   "text, N chars / M lines"), and an unpiped read of the pointer, at any size, is the body with no "Fetched" head (a
+   pointer reads its stored whole); the read's header names the tool and the label, never the URL, as before. A body
+   over the budget is refused whole, and its pointer is the text one it was before; so is one the privacy gate refused
+   (no body, no pointer) and one cut at the read cap, even where the cut text parses.
 
 The shippable step before all of it, and worth doing now: `python_exec` accepts `@tool:<id>` when the pointer's
 table is complete (`!truncated`), and refuses a prefix with an error naming the URL form. It gives the idiom

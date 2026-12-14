@@ -11,6 +11,8 @@ const { IDBFactory } = require("fake-indexeddb");
 const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
 const { TokenStore, describeToken, shortType } = await import("../src/pointers/token-pipe.ts");
 const { heldValues, viewCallFor, compiled } = await import("../src/sw/sw-view-compile.ts");
+const { PRIVACY_REFUSAL } = await import("../src/sw/sw-privacy.ts");
+const { loadPageWorld } = require("./helpers");
 
 const T = { timeout: 60000 };
 const HOTELS = "https://data.example/hotels.json";
@@ -163,4 +165,83 @@ test("the model-facing description of the same kept body: text before, JSON afte
     const { full: _b, ...listedBefore } = before, { full: _a, ...listedAfter } = after;
     assert.equal(shortType(listedBefore), `text ${(HEAD + KEPT).length.toLocaleString()} chars`);
     assert.equal(shortType(listedAfter), "json");
+});
+
+/** The real fetch_url tool, FETCH_URL answering `answer`, with a keep that records what it was asked; then one loop step
+ *  over its result with the fields the run host passes for a worker-run tool. */
+async function toolThroughLoop(answer) {
+    const world = loadPageWorld({ config: { model: "m" }, onRuntimeMessage: (m) => m.type === "FETCH_URL" ? answer : undefined });
+    const asked = [];
+    world.ml._keepText = async (text, source, o) => { asked.push(JSON.parse(JSON.stringify({ source, o: o ?? null }))); return `vk${asked.length}`; };
+    const out = await world.ml.fetchTool().run({ url: HOTELS });
+    const content = typeof out === "string" ? out : out.content;
+    const p = await mintFrom({ result: content, ...(typeof out === "object" && out.textValue ? { textValue: out.textValue, textChars: out.textChars, ...(out.textKind ? { textKind: out.textKind } : {}) } : {}) });
+    return { asked, content, p, out };
+}
+
+// --- a fetch the privacy gate refuses keeps nothing ---
+
+test("PRIVACY: a fetch gate 8 refuses keeps nothing and mints no pointer; the same JSON fetched is kept (positive control)", async () => {
+    // Under "all tabs" a run cannot use a tab at all, so the refusal is driven at the one place the tool meets it: ml.fetch
+    // answering the gate's error (sw-fetch.ts fetchUrlFor, privacy-mode-gates.test.mjs gate 8). A keep moved before the
+    // fetch's answer would be asked here.
+    const refused = await toolThroughLoop({ error: PRIVACY_REFUSAL });
+    assert.match(refused.content, /^Error: Privacy mode is on/, refused.content);
+    assert.deepEqual(refused.asked, [], "the keep was never asked");
+    assert.equal(refused.p, undefined, "a refused fetch mints no pointer");
+    const open = await toolThroughLoop({ data: { url: HOTELS, status: 200, ok: true, type: "json", text: BODY, json: VALUE } });
+    assert.deepEqual(open.asked, [{ source: HOTELS, o: { json: true } }]);
+    assert.equal(open.p.kind, "json");
+});
+
+// --- a body the fetch cut at its read cap is never kept as JSON ---
+
+test("TRUNCATED: a body cut at the read cap is never kept as JSON, even when the cut text parses", async () => {
+    // At the tool: a fetch result saying truncated, even one carrying a parsed `json`, is not kept.
+    const cut = await toolThroughLoop({ data: { url: HOTELS, status: 200, ok: true, type: "json", text: BODY, json: VALUE, truncated: true } });
+    assert.deepEqual(cut.asked, [], "the keep was never asked");
+    assert.equal(cut.p.kind, "text");
+    assert.equal(cut.p.value, undefined);
+});
+
+test("TRUNCATED, the real worker: JSON padded past the 8,000,000-character read cap, whose cut prefix parses, is kept nowhere and compiles as text", T, async () => {
+    const padded = BODY + " ".repeat(8_000_100);   // the cut keeps BODY and spaces: valid JSON, and still not whole
+    assert.doesNotThrow(() => JSON.parse(padded.slice(0, 8_000_000)), "control: the cut text parses");
+    const r = await compileFrom({}, { bodies: { [HOTELS]: padded } });
+    assert.match(answer(r), /holds text, not JSON/, answer(r).slice(0, 300));
+    assert.deepEqual(await rowsOf(r), [], "nothing kept");
+});
+
+// --- the dereference header, small JSON: before and after ---
+
+test("an unpiped dereference of a small fetched JSON: the header names the tool and label (never the URL) before and after; the read is the body without the Fetched head", async () => {
+    const PRETTY = JSON.stringify(VALUE, null, 2);
+    const content = `${HEAD}${PRETTY}`;
+    const derefOf = async (tr) => {
+        const store = new TokenStore();
+        const msgs = [];
+        let turn = 0;
+        await runAgentLoop("t", { tools: [{ name: "fetch_url", description: "", parameters: { type: "object", properties: {} } }, { name: "dereference", description: "", parameters: { type: "object", properties: {} } }], maxSteps: () => 4, toolTokens: true, runHash: RUN, tokenStore: store, claimValue: () => {}, readText: async (k) => { if (k !== "vsmall") throw new Error("not held"); return PRETTY; } }, {
+            callModel: async () => [
+                { content: "", tool_calls: [{ id: "c1", name: "fetch_url", arguments: { url: HOTELS, token: "hotels" } }] },
+                { content: "", tool_calls: [{ id: "c2", name: "dereference", arguments: { token: '@tool:"hotels"' } }] },
+            ][turn++] ?? { content: "done", tool_calls: [] },
+            runTool: async (name) => name === "fetch_url" ? tr : { result: "" },
+            autoApprove: () => "readonly",
+            buildMessages: (task) => [{ role: "user", content: task }],
+            pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+            pushToolResult: (m, c, result) => { msgs.push(result); m.push({ role: "tool", content: result }); },
+        });
+        return msgs[1];
+    };
+    const before = await derefOf({ result: content });
+    const after = await derefOf({ result: content, textValue: "vsmall", textChars: PRETTY.length, textKind: "json" });
+    const head = (t) => t.split("\n")[0];
+    assert.match(head(before), /^@tool:[0-9a-f]{7} \(fetch_url: "hotels"\) — text, \d+ chars \/ \d+ lines, /, before);
+    assert.match(head(after), /^@tool:[0-9a-f]{7} \(fetch_url: "hotels"\) — JSON, \d+ chars, /, after);
+    assert.ok(!head(before).includes(HOTELS) && !head(after).includes(HOTELS), "neither header names the URL");
+    assert.ok(before.includes("Fetched "), "before: the read is the step's copy, head included");
+    assert.ok(!after.includes("Fetched "), "after: the read is the body alone");
+    assert.ok(after.includes(PRETTY.split("\n")[1]), "after: the body is there");
+    console.log(`BEFORE_AFTER ${JSON.stringify({ before: before.slice(0, 400), after: after.slice(0, 400) })}`);
 });
