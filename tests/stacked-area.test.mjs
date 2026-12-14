@@ -101,3 +101,35 @@ test("a reservation with no resident figure is the outline alone", async () => {
     assert.equal(host.querySelectorAll("polygon.rc-resv-line").length, 1);
     assert.equal(host.querySelectorAll("polygon.rc-resv-fill").length, 0);
 });
+
+test("the fill to resident.mapped is its share of the outline's height, and a reservation over the room left clamps at the top", async () => {
+    const M = await import("../src/resource/resource-model.ts");
+    const B = await import("../src/resource/resource-bands.ts");
+    const C = await import("../src/resource/resource-capacity.ts");
+    const row = JSON.parse(readFileSync(new URL("./fixtures/hw/host-memory-ps-row-e2b-spill-num-gpu-10-2026-12-14.json", import.meta.url), "utf8"));
+    const GiB = 1024 ** 3;
+    const capOf = (total, free) => C.parseInfo({ compute: {
+        system_compute: { cpu_cores: 32, total_memory: total, free_memory: free },
+        supported_gpus: [{ gpu_id: "0", name: "CUDA0", total_memory: 96 * GiB, free_memory: 90 * GiB, compute: "12.0", driver: "13.2", runner: "CUDA" }],
+    } });
+    /** The vertical extent of a polygon's points, in the svg's own units. */
+    const span = (poly) => { const ys = poly.getAttribute("points").trim().split(/\s+/).map((p) => +p.split(",")[1]); return { lo: Math.min(...ys), hi: Math.max(...ys) }; };
+    const draw = (total, free) => {
+        const frames = [0, 1, 2].map((t) => B.hostBands({ t, capacity: capOf(total, free), models: [M.residencyFrom(row)] }));
+        return show({ frames, times: [0, 1, 2], ceiling: total });
+    };
+    // Room enough (128 GiB, 100 free): the fill is resident.mapped / mapped of the outline, 1.36 of 5.40 GiB.
+    const big = draw(128 * GiB, 100 * GiB);
+    const line = span(big.querySelector("polygon.rc-resv-line")), fill = span(big.querySelector("polygon.rc-resv-fill"));
+    assert.equal(fill.hi, line.hi, "both start at the top of 'used'");
+    const want = row.host_memory.resident.mapped / row.host_memory.mapped;
+    assert.ok(Math.abs((fill.hi - fill.lo) / (line.hi - line.lo) - want) < 0.03, `fill share ${(fill.hi - fill.lo) / (line.hi - line.lo)} ≈ ${want}`);
+    // No room (16 GiB, 4 free; 5.40 GiB mapped): the outline stops at the track's top, the fill is untouched.
+    const small = draw(16 * GiB, 4 * GiB);
+    assert.equal(span(small.querySelector("polygon.rc-resv-line")).lo, 0, "clamped at the top, not drawn off it");
+    assert.ok(span(small.querySelector("polygon.rc-resv-fill")).lo > 0, "1.36 GiB fits under the ceiling");
+    const s = B.reservationSeries([B.hostBands({ t: 0, capacity: capOf(16 * GiB, 4 * GiB), models: [M.residencyFrom(row)] })], new Set(), 16 * GiB)[0];
+    assert.equal(s.top[0], 16 * GiB, "the series is clamped to the ceiling");
+    assert.deepEqual(B.hostReservationLines(B.hostBands({ t: 0, capacity: capOf(16 * GiB, 4 * GiB), models: [M.residencyFrom(row)] }).find((b) => b.kind === "model")),
+        [{ text: "+ 5.40 GiB mapped, 1.36 GiB in RAM" }], "the legend keeps the true figure");
+});

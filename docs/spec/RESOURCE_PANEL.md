@@ -8,7 +8,7 @@ and events drawn onto the time axis.
 order; §4.7–4.9 are the parts it did not anticipate — the keyboard reading model, the per-model
 memory breakdown, and which instant a figure describes. Where this document and the code disagree,
 the code is right and this is a bug in the document. Host memory (§2.5's last subsection, §2.6, §3.5,
-§4.11, §5.2) was decided on 2026-12-14 and built the same week, against the server at fork commit
+§4.11, §5.2) was decided on 2026-12-14 and built the same day, against the server at fork commit
 `4bd463a6`.
 
 **What this document is for**, now that it is not a plan: the CAPTURES (§2, real readings from a
@@ -834,7 +834,8 @@ How §3.5 draws on the System RAM track of a discrete box (§4.2), with `host_me
 - **The reservation sits outside the stack**, drawn in the model's colour as an outline the height of
   `mapped`, filled to `resident.mapped`. It is cache the kernel may take back, so it must not read as
   held memory, and it is never added into the header. With `resident` absent it is the outline alone,
-  and the row says "in RAM: not reported".
+  and the row says "in RAM: not reported". A reservation taller than the room above "used" is clamped
+  at the track's top, and the legend keeps the true `mapped` figure.
 - **The swap warning** is on the model's row, worded as the runner's ("runner swapped"), and absent at
   zero, not drawn as "0 B swapped".
 - **An old server** (`memory_host` without `host_memory`) draws the band as `size - size_vram` with no

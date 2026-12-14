@@ -423,7 +423,7 @@ export function StackedArea({ frames, all = frames, times, ceiling, hidden, scop
     })();
     // THE HOST RESERVATION (RESOURCE_PANEL.md §4.11): outside the stack, above "used", stepped like the bands. Only a
     // frame whose band carries `host` (a server that sends host_memory) has one, so an old server's track is unchanged.
-    const reservations = reservationSeries(frames, hidden).flatMap((r) => {
+    const reservations = reservationSeries(frames, hidden, ceiling).flatMap((r) => {
         // ONE SHAPE PER STRETCH the model holds a reservation in, running one frame past it so the drop lands where the
         // next reading says it is gone, as the stepped bands do. A zero-height shape across the frames it is absent from
         // would draw its outline as a line along the top of the stack.

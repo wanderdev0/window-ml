@@ -374,11 +374,17 @@ export function DeviceView({ label, samples, bandsOf, ceiling, soft, ceilingNote
                 ))}
                 {/* A model's host reservation (§4.11), one line each under the "other" keys: what its mapped pages claim and how
                     much of that is in RAM, then the runner's swap as a warning, only above zero. Nothing from an old server. */}
-                {bands.filter((b) => b.kind === "model" && b.model && !hidden.has(b.model)).flatMap((b) => hostReservationLines(b).map((l) => (
-                    <span class={`rc-key rc-key-resv${l.warn ? " warn" : ""}`} key={`${b.key}:${l.text}`}>
-                        <i class="rc-swatch" style={{ background: colorFor(b.model!) }} /> {b.model} {l.text}
-                    </span>
-                )))}
+                {/* On a new server the model's row leads with its band's own figure, "in use", and the lines follow
+                    under it (the §4.11 mock). An old server's track lists no model here, as before: its models are named
+                    in the panel's model list. */}
+                {bands.filter((b) => b.kind === "model" && b.model && !hidden.has(b.model) && hostReservationLines(b).length).flatMap((b) => [
+                    <span class="rc-key rc-key-resv rc-key-resv-head" key={`${b.key}:head`}>
+                        <i class="rc-swatch" style={{ background: colorFor(b.model!) }} /> {b.model} {formatBytes(b.bytes)} in use
+                    </span>,
+                    ...hostReservationLines(b).map((l) => (
+                        <span class={`rc-key rc-key-resv rc-key-resv-sub${l.warn ? " warn" : ""}`} key={`${b.key}:${l.text}`}>{l.text}</span>
+                    )),
+                ])}
                 {bands.filter((b) => b.kind === "free").map((b) => (
                     <span class="rc-key tt" key={b.key}><i class="rc-swatch rc-swatch-free" /> free {formatBytes(b.bytes)}
                         <span class="tt-pop left above" role="tooltip">{formatShare(b.bytes, ceiling)} of this pool is unused.</span>

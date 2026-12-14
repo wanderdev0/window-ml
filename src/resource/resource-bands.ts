@@ -446,7 +446,11 @@ export function reservationStack(bands: readonly Band[], hidden: ReadonlySet<str
  *  "used" with no height, so the shape closes there instead of running on. `filled` is false when no frame reports
  *  what is in RAM, so the model is drawn as an outline alone. Empty for a run with no `host` band, which is how an
  *  old server's track draws exactly what it did. Pure, so a test pins what the drawing is given. */
-export function reservationSeries(frames: readonly (readonly Band[])[], hidden: ReadonlySet<string> = new Set()):
+export function reservationSeries(frames: readonly (readonly Band[])[], hidden: ReadonlySet<string> = new Set(),
+        /** The track's ceiling: `floor`, `fill` and `top` are clamped to it, so a reservation larger than the room
+         *  above "used" draws its outline AT the track's top rather than off it (§4.11). The legend keeps the true
+         *  figure, from the band. */
+        ceiling = Infinity):
         { model: string; floor: number[]; fill: number[]; top: number[]; filled: boolean }[] {
     const per = frames.map((f) => reservationStack(f, hidden));
     const out = new Map<string, { model: string; floor: number[]; fill: number[]; top: number[]; filled: boolean }>();
@@ -456,9 +460,9 @@ export function reservationSeries(frames: readonly (readonly Band[])[], hidden: 
         for (const b of frames[i]) if (b.kind !== "free" && !(b.model && hidden.has(b.model))) used += b.bytes;
         for (const o of out.values()) {
             const r = s.find((x) => x.model === o.model);
-            o.floor[i] = r ? r.floor : used;
-            o.top[i] = r ? r.top : used;
-            o.fill[i] = r && r.fill != null ? r.fill : o.floor[i];
+            o.floor[i] = Math.min(ceiling, r ? r.floor : used);
+            o.top[i] = Math.min(ceiling, r ? r.top : used);
+            o.fill[i] = Math.min(ceiling, r && r.fill != null ? r.fill : o.floor[i]);
             if (r && r.fill != null) o.filled = true;
         }
     });
