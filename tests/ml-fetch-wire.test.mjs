@@ -28,7 +28,7 @@ globalThis.fetch = async (input) => {
     if (url.startsWith("https://owui.secret.example/")) throw new TypeError(`connect failed: ${url} (Bearer sk-scrubme-0123456789)`);
     const b = bodies.get(url);
     if (b === undefined) return new Response("not here", { status: 404, headers: { "content-type": "text/plain" } });
-    return new Response(b.body, { status: 200, headers: { "content-type": b.type ?? "text/plain" } });
+    return new Response(b.body, { status: 200, headers: { ...(b.headers ?? {}), "content-type": b.type ?? "text/plain" } });
 };
 
 const { fetchCall, fetchMemberFor, CELL_FETCH_URL_MAX } = await import("../src/sw/sw-ml-fetch.ts");
@@ -250,6 +250,22 @@ test("the answer is the result's own fields, never a table or a value key; it is
         assert.equal(r.charged.at(-1), JSON.stringify(a).length, "charged the answer's size");
         assert.equal(workerFetchCached(r.runId, url)?.text, a.text, "the run's fetch cache holds it, for ml.table(url)");
     } finally { r.close(); }
+});
+
+test("only the safelisted response headers reach the cell's dict: set-cookie, www-authenticate and a custom x- header do not", async () => {
+    const r = run();
+    const url = "https://data.example/hdr.json";
+    bodies.set(url, { body: "{\"a\":1}", type: "application/json", headers: { "set-cookie": "sid=s3cret; HttpOnly", "www-authenticate": "Bearer realm=\"x\"", "x-api-key": "k-hdr-123", authorization: "Bearer t0k", etag: "\"v1\"", link: "<https://data.example/hdr.json?p=2>; rel=\"next\"", "cache-control": "no-store" } });
+    const pol = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(url)}`, label: "allow-hdr" });
+    const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html" };
+    const own = openWireClient({ from: { kind: "offscreen" }, run: r.runId, realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+    try {
+        const a = await new Promise((res) => onMlCall({ type: "ML_CALL", client: own.handle, run: r.runId, seq: 1, call: "fetch", args: [url] }, OFFSCREEN, res));
+        assert.equal(a.value?.status, 200, JSON.stringify(a));
+        assert.deepEqual(a.value.headers, { etag: "\"v1\"", link: "<https://data.example/hdr.json?p=2>; rel=\"next\"", cacheControl: "no-store" }, "the safelist's fields alone, as safeResponseHeaders names them");
+        const all = JSON.stringify(a);
+        for (const leak of ["s3cret", "realm=", "k-hdr-123", "t0k"]) assert.ok(!all.includes(leak), `${leak} does not cross`);
+    } finally { own.close(); P.removePolicy(pol.id); r.close(); }
 });
 
 // --- a read-only client reads the run's fetch cache and never egresses ---
