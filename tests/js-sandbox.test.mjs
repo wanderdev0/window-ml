@@ -217,7 +217,7 @@ test("the BUILT worker loads its engine from the one wasm file beside it, once, 
     assert.deepEqual(fetched, [`${base}quickjs-ng.wasm`]);
 });
 
-test("no run reaches the sandbox yet: only the offscreen document imports it and starts its worker, and nothing sends it a cell", () => {
+test("no run reaches the sandbox yet: only its host and its sender import it, and nothing calls the sender", () => {
     const hits = [];
     const walk = (dir) => {
         for (const name of readdirSync(dir)) {
@@ -229,16 +229,21 @@ test("no run reaches the sandbox yet: only the offscreen document imports it and
         }
     };
     walk("src");
-    // P2: the offscreen document hosts it (js-host.ts). Until the service worker's sender lands, no file sends JS_RUN.
-    assert.deepEqual(hits, [join("src", "offscreen.ts")], "a file outside the sandbox and its host names it");
-    const senders = [];
+    // P2: the offscreen document hosts it (js-host.ts) and sw-js-run.ts sends it cells. Until the routing (P3) lands,
+    // only the sender sends JS_RUN, and no file imports the sender.
+    assert.deepEqual(hits.sort(), [join("src", "offscreen.ts"), join("src", "sw", "sw-js-run.ts")], "a file outside the sandbox, its host and its sender names it");
+    const senders = [], callers = [];
     const scan = (dir) => {
         for (const name of readdirSync(dir)) {
             const p = join(dir, name);
             if (statSync(p).isDirectory()) { scan(p); continue; }
-            if (/\.(ts|tsx|mjs|js)$/.test(name) && p !== join("src", "offscreen.ts") && /["']JS_RUN["']/.test(readFileSync(p, "utf8"))) senders.push(p);
+            if (!/\.(ts|tsx|mjs|js)$/.test(name)) continue;
+            const text = readFileSync(p, "utf8");
+            if (p !== join("src", "offscreen.ts") && /["']JS_RUN["']/.test(text)) senders.push(p);
+            if (/sw-js-run["']/.test(text)) callers.push(p);
         }
     };
     scan("src");
-    assert.deepEqual(senders, [], "nothing sends a cell yet");
+    assert.deepEqual(senders, [join("src", "sw", "sw-js-run.ts")], "only the sender sends a cell");
+    assert.deepEqual(callers, [], "nothing calls the sender yet");
 });
