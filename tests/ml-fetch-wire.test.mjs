@@ -10,6 +10,10 @@ import assert from "node:assert/strict";
 
 /** The stored settings `chrome.storage.sync` answers over the defaults: the scrub row sets a server URL and key. */
 const SYNC = {};
+/** A value the person registered as a secret (sw-secret-registry.ts): what a served body holds must reach code faked. */
+const SECRET = "hunter2-correct-horse";
+/** What `chrome.storage.local` holds: the secret registry, read once by the worker. */
+const LOCAL = { ml_secret_registry: [{ name: "DB_PASS", value: SECRET }] };
 /** The webRequest headers listeners `watchRedirects` registers: a redirect is played as Chrome reports it (sw-redirects.test.mjs). */
 const hopListeners = [];
 /** Redirects by URL: the URL's `Location`. */
@@ -23,7 +27,14 @@ globalThis.chrome = {
     offscreen: { hasDocument: async () => true, createDocument: async () => {}, Reason: { WORKERS: "WORKERS", DOM_PARSER: "DOM_PARSER" } },
     webRequest: { onHeadersReceived: { addListener: (fn) => hopListeners.push(fn) } },
     storage: {
-        local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        local: {
+            get: async (k) => {
+                if (typeof k === "string") return k in LOCAL ? { [k]: LOCAL[k] } : {};
+                if (Array.isArray(k)) return Object.fromEntries(k.filter((x) => x in LOCAL).map((x) => [x, LOCAL[x]]));
+                return Object.fromEntries(Object.entries(k ?? {}).map(([x, d]) => [x, x in LOCAL ? LOCAL[x] : d]));
+            },
+            set: async () => {}, remove: async () => {},
+        },
         sync: { get: async (d) => ({ ...(d ?? {}), ...SYNC }), set: async () => {} },
         session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         onChanged: { addListener() {} },
@@ -254,6 +265,24 @@ test("credentials, rendered and fresh are Absent; another option, a relative URL
     } finally { r.close(); }
 });
 
+test("the URL limit is inclusive: a URL of exactly 4,096 characters is fetched, and one of 4,097 is BadRequest", async () => {
+    const r = run();
+    const base = "https://data.example/";
+    const at = served("x".repeat(CELL_FETCH_URL_MAX - base.length));
+    const over = `${at}x`;
+    assert.equal(at.length, 4096); assert.equal(over.length, 4097);
+    const pol = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url.length >= 4096`, label: "allow-long" });
+    try {
+        const a = await outcome(fetchCall(r.ctx(), [at]));
+        assert.equal(a.value?.status, 200, JSON.stringify(a).slice(0, 300));
+        const b = await outcome(fetchCall(r.ctx(), [over]));
+        assert.equal(b.code, "BadRequest", JSON.stringify(b).slice(0, 300));
+        assert.match(b.message, /longer than 4096/);
+        assert.ok(!requests.includes(over), "the overlong URL is never requested");
+        assert.equal(cards(r.runId), 0);
+    } finally { P.removePolicy(pol.id); r.close(); }
+});
+
 // --- what crosses, what is charged, and the run's fetch cache ---
 
 test("the answer is the result's own fields, never a table or a value key; it is charged its size and fills the run's fetch cache", async () => {
@@ -324,6 +353,38 @@ test("a wire client of a run the worker built reaches fetch; a client of a run t
         assert.equal(b.error?.code, "Absent", JSON.stringify(b));
         assert.equal(fetchMemberFor({ run: null, realm: "full", budget: { left: 1 } }, () => {}), undefined, "a client with no run has none");
     } finally { own.close(); other.close(); P.removePolicy(pol.id); r.close(); }
+});
+
+test("an uncovered URL through the wire member asks on the client's step, and the client's deadline ends the card before the kill", async () => {
+    const r = run();
+    const url = served("wire-ask.csv");
+    const { deadlineNote, ASK_DEADLINE_MARGIN_MS } = await import("../src/sw/sw-asks.ts");
+    const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html" };
+    const limitMs = 30_000;
+    const own = openWireClient({ from: { kind: "offscreen" }, run: r.runId, realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } }, deadline: { at: Date.now() + ASK_DEADLINE_MARGIN_MS + 300, limitMs } });
+    try {
+        const t0 = Date.now();
+        const a = await new Promise((res) => onMlCall({ type: "ML_CALL", client: own.handle, run: r.runId, seq: 1, call: "fetch", args: [url] }, OFFSCREEN, res));
+        assert.equal(cards(r.runId), 1, `a card on the client's step: ${JSON.stringify(a)}`);
+        assert.equal(a.error?.code, "Denied", JSON.stringify(a));
+        assert.ok(a.error.message.includes(deadlineNote(limitMs, true)), `ended by the deadline, not the run's wait: ${a.error.message}`);
+        assert.ok(Date.now() - t0 < 3000, "before the run's own wait would have ended it");
+        assert.ok(!requests.includes(url), "nothing was requested");
+    } finally { own.close(); r.close(); }
+});
+
+test("a registered value in a fetched body reaches code as the session's fake through the wire member", async () => {
+    const r = run();
+    const url = served("secret.txt", `user=admin\npass=${SECRET}\n`);
+    const pol = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(url)}`, label: "allow-secret" });
+    const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html" };
+    const own = openWireClient({ from: { kind: "offscreen" }, run: r.runId, realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+    try {
+        const a = await new Promise((res) => onMlCall({ type: "ML_CALL", client: own.handle, run: r.runId, seq: 1, call: "fetch", args: [url] }, OFFSCREEN, res));
+        assert.equal(a.value?.status, 200, JSON.stringify(a));
+        assert.ok(!JSON.stringify(a).includes(SECRET), "the registered value does not cross");
+        assert.match(a.value.text, new RegExp(`^user=admin\\npass=RDCT[A-Za-z0-9]{${SECRET.length - 4}}\\n$`), "the session's fake, its length, in its place");
+    } finally { own.close(); P.removePolicy(pol.id); r.close(); }
 });
 
 // --- what an error carries to code: scrubbed as every wire answer is (sw-scrub.ts `forPage`) ---
@@ -429,6 +490,70 @@ test("a hop to a covered URL is followed; the answer names the landing URL and i
         assert.equal(workerFetchCached(r.runId, h.start)?.text, "x,y\n1,2\n", "cached under the URL asked: ml.table(<that url>) reads it");
         assert.equal(workerFetchCached(r.runId, to), undefined, "not under the landing URL");
     } finally { h.done(); r.close(); }
+});
+
+test("a URL approved on this call's card that redirects to an uncovered URL is refused, naming it; the target is never requested", async () => {
+    const r = run();
+    const start = "https://data.example/hop-asked/start";
+    const to = served("hop-asked/b");
+    redirects.set(start, to);
+    try {
+        const before = requests.length;
+        const p = outcome(fetchCall(r.ctx(), [start]));
+        await answerCard(r.runId, true);
+        const o = await p;
+        assert.equal(cards(r.runId), 1, "one card, for the URL asked");
+        assertHopRefused({ o, start, asked: requests.slice(before) }, to);
+    } finally { redirects.delete(start); r.close(); }
+});
+
+// --- a URL written in a non-canonical spelling: judged, approved and cached as the browser requests it, and a deny or an ask written for the spelling still matches ---
+
+/** A spelling of {@link CANON} the browser requests as CANON: `new URL` removes the dot segment. */
+const SPELLED = "https://data.example/reports/./secret.csv";
+const CANON = "https://data.example/reports/secret.csv";
+bodies.set(CANON, { body: "k,v\n1,2\n" });
+
+test("a deny policy written against a non-canonical spelling refuses that spelling with no card and no request", async () => {
+    const r = run();
+    assert.equal(new URL(SPELLED).href, CANON, "positive control: the spelling is CANON's");
+    const deny = P.addGlobalPolicy({ consumer: "fetch", effect: "deny", source: `(c) => c.url === ${JSON.stringify(SPELLED)}`, label: "deny-spelled" });
+    const before = requests.length;
+    try {
+        const a = await outcome(fetchCall(r.ctx(), [SPELLED]));
+        assert.equal(a.code, "Denied", JSON.stringify(a));
+        assert.match(a.message, /refused by a policy \(deny-spelled\)/);
+        assert.equal(cards(r.runId), 0, "no card");
+        assert.deepEqual(requests.slice(before), [], "no request");
+    } finally { P.removePolicy(deny.id); r.close(); }
+});
+
+test("an ask policy written against a non-canonical spelling asks on each call by it, though the canonical URL is approved in the run", async () => {
+    const r = run();
+    const { grantRunFetch } = await import("../src/sw/worker-tools.ts");
+    grantRunFetch(r.runId, CANON, false);
+    const ask = P.addGlobalPolicy({ consumer: "fetch", effect: "ask", source: `(c) => c.url === ${JSON.stringify(SPELLED)}`, label: "ask-spelled" });
+    try {
+        for (let i = 1; i <= 2; i++) {
+            const p = outcome(fetchCall(r.ctx(), [SPELLED]));
+            await answerCard(r.runId, true);
+            assert.equal((await p).value?.status, 200);
+            assert.equal(cards(r.runId), i, `card ${i}`);
+        }
+    } finally { P.removePolicy(ask.id); r.close(); }
+});
+
+test("a fetch by a non-canonical spelling requests the canonical URL and is cached under it, so ml.table(<canonical>) finds it", async () => {
+    const r = run();
+    const before = requests.length;
+    try {
+        const p = outcome(fetchCall(r.ctx(), [SPELLED]));
+        await answerCard(r.runId, true);
+        const a = await p;
+        assert.equal(a.value?.status, 200, JSON.stringify(a));
+        assert.deepEqual(requests.slice(before), [CANON], "the browser's spelling is what is requested");
+        assert.equal(workerFetchCached(r.runId, CANON)?.text, "k,v\n1,2\n", "cached under the canonical URL");
+    } finally { r.close(); }
 });
 
 // --- an HTML answer on the cell path carries its Markdown ---
