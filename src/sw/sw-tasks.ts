@@ -19,7 +19,7 @@ import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, star
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
-import { forModel } from "./sw-scrub";
+import { forModel, forPage } from "./sw-scrub";
 import { carryCuts, REGISTRY_NAME, shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
 import { capMinutes, clampDetachedMs } from "../python/py-lease";
@@ -96,8 +96,22 @@ export interface TaskSpec {
     /** What a rebuilt worker needs to find the call again: the cell's id for Python, nothing for the host's call. Absent
      *  for an executor that cannot be found again (its running row is orphaned when a worker restarts). */
     ref?: TaskRef;
+    /** One line of what the call runs, as the call named it (the command line; the cell's or the script's first non-blank
+     *  line): scrubbed and cut by {@link summaryText} before it is kept, and only ever shown in the person's task list. */
+    what?: string;
+    /** The step seq the call was made in, when the executor has one. */
+    step?: number;
+    /** What the person's Stop does to it, when the executor's kind alone does not say (an `exec` in the userScripts world
+     *  only stops waiting; through the debugger it ends the script). Absent: read from the tool ({@link stopCostOf}). */
+    stopCost?: TaskStopCost;
     exec: TaskExecutor;
 }
+
+/** What the person's Stop really does to a task (the task list's words for each are the chat page's). */
+export type TaskStopCost = "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
+
+/** Every {@link TaskStopCost}, for reading a stored row. */
+const STOP_COSTS: readonly TaskStopCost[] = ["kills-process", "may-reset-python", "aborts-request", "stops-waiting"];
 
 /** How a stored running row reaches its executor again. A cell's `capMs` is the cap its sandbox applied (the person's
  *  `detachedTaskMaxMin`, clamped as the offscreen document clamps it), so a rebuilt worker knows when the cell was killed. */
@@ -113,9 +127,25 @@ export interface StoredTask {
     cuts?: RedactionCut[];
     /** Set when a release (the closed tab's deadline, the person's Stop) kept this ended row and cleared its `result` pointer. */
     releasedAt?: number;
+    /** What it runs, one line, scrubbed for a page and of registered values, at most {@link SUMMARY_MAX} characters. Absent on
+     *  a row stored before the task list, or while the scrub has not answered. */
+    summary?: string;
+    /** The step seq the call was made in. */
+    step?: number;
+    /** The session's title when the task was detached, scrubbed as the summary is: a gone session's header in the list. */
+    title?: string;
+    stopCost?: TaskStopCost;
 }
 
-interface Task extends Omit<TaskSpec, "exec"> {
+interface Task extends Omit<TaskSpec, "exec" | "what"> {
+    /** {@link StoredTask.summary} */
+    summary?: string;
+    /** {@link StoredTask.title} */
+    title?: string;
+    /** The person pressed Stop on it: its end, however it comes, starts no turn. */
+    personStopped?: boolean;
+    /** The person's Stop in flight: a second Stop gets its answer. */
+    stopping?: Promise<{ confirmed: boolean }>;
     id: string;
     status: TaskStatus;
     result: string | null;
@@ -341,13 +371,58 @@ export function closeTurnTasks(runId: string): void {
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
     const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
-    const t: Task = { ...spec, id, status: "running", result: null, text: null, delivered: false, code: null };
+    const { what, ...rest } = spec;
+    const t: Task = { ...rest, id, status: "running", result: null, text: null, delivered: false, code: null };
     let mine = tasks.get(runId);
     if (!mine) tasks.set(runId, (mine = new Map()));
     mine.set(id, t);
     watch(runId, t);
     persist(runId);
+    void keepSummary(runId, t, what);
     return id;
+}
+
+/**
+ * The first non-blank line of a cell or a script: what the person's task list says it runs.
+ * @param code the code
+ */
+export function firstLine(code: string): string {
+    return code.split("\n").find((l) => l.trim()) ?? "";
+}
+
+/** The longest summary or title the task list is given, "…" included. */
+export const SUMMARY_MAX = 120;
+
+/**
+ * One line for the person's task list: whitespace collapsed, registered values cut (a command line can hold one), then the
+ * page scrub (the server URL, the key, the model filter; ruling 134), then cut at {@link SUMMARY_MAX} with "…".
+ * @param raw what the call named, or a session's title
+ * @returns the line, "" for nothing
+ */
+export async function summaryText(raw: string): Promise<string> {
+    const one = raw.replace(/\s+/g, " ").trim();
+    if (!one) return "";
+    const line = await forPage((await forModel(one)).text);
+    return line.length > SUMMARY_MAX ? `${line.slice(0, SUMMARY_MAX - 1)}…` : line;
+}
+
+let titleReader: ((runId: string) => string | undefined) | null = null;   // state: plumbing — the session index's title for a run, set once by sw-task-rows
+
+/**
+ * Plug in who knows a run's session title (the session index), read as a task detaches.
+ * @param f the reader, or null to unplug it
+ */
+export function setTaskTitleReader(f: ((runId: string) => string | undefined) | null): void { titleReader = f; }
+
+/** Scrub and keep a new task's summary and its session's title, then write the row again. */
+async function keepSummary(runId: string, t: Task, what: string | undefined): Promise<void> {
+    let title: string | undefined;
+    try { title = titleReader?.(runId); } catch { title = undefined; }
+    const [summary, kept] = await Promise.all([what ? summaryText(what) : "", title ? summaryText(title) : ""]).catch(() => ["", ""]);
+    if (!summary && !kept) return;
+    if (summary) t.summary = summary;
+    if (kept) t.title = kept;
+    if (tasks.get(runId)?.get(t.id) === t) persist(runId);
 }
 
 /** Collect a running task's outcome when its executor settles. */
@@ -366,6 +441,8 @@ function rowOf(t: Task): StoredTask {
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.image ? { image: t.image } : {}),
         ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
+        ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.title ? { title: t.title } : {}),
+        ...(t.stopCost ? { stopCost: t.stopCost } : {}),
     };
 }
 
@@ -474,7 +551,12 @@ async function readBack(runId: string): Promise<void> {
         const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text: r.text ?? null,
             delivered: r.delivered === true, ...(r.endedMs !== undefined ? { endedMs: r.endedMs } : {}), code: r.code ?? null,
             ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.image ? { image: r.image } : {}), ...(r.ref ? { ref: r.ref } : {}),
-            ...(typeof r.releasedAt === "number" ? { releasedAt: r.releasedAt } : {}), ...(storedCuts(r.cuts).length ? { cuts: storedCuts(r.cuts) } : {}) };
+            ...(typeof r.releasedAt === "number" ? { releasedAt: r.releasedAt } : {}), ...(storedCuts(r.cuts).length ? { cuts: storedCuts(r.cuts) } : {}),
+            // The task list's fields (absent on a row stored before it): each kept only in the shape it was written in.
+            ...(typeof r.summary === "string" && r.summary ? { summary: r.summary.slice(0, SUMMARY_MAX) } : {}),
+            ...(Number.isInteger(r.step) ? { step: r.step } : {}),
+            ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
+            ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}) };
         if (r.status !== "running") {
             // Ended: as it was. Its executor has nothing left to do.
             mine.set(r.id, { ...base, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended: never settles */ }) } });
@@ -573,7 +655,8 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     if (t.delivered) return;
     // No turn is live: the result stays in the table, undelivered, and the next turn's `openTasks` queues it. By default that
     // turn is started now (`startTurnFor`), unless the person asked only to be told, the chain is at its cap, or there is nothing to start it on.
-    if (!inbox) { recordRunLog(runId, { subsystem: "task", kind: "parked", reason: o.status, ms: endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } }); void startTurnFor(runId, t).catch(() => { /* the result stays parked */ }); return; }
+    // A task the person pressed Stop on starts no turn, whichever end came first: a stop never wakes the model.
+    if (!inbox) { recordRunLog(runId, { subsystem: "task", kind: "parked", reason: o.status, ms: endedMs - t.startedMs, detail: { id: t.id, tool: t.tool } }); if (!t.personStopped) void startTurnFor(runId, t).catch(() => { /* the result stays parked */ }); return; }
     // Queued only: it is delivered, and drawn, when the loop drains it (`taskDrained`). A turn that ends first leaves it
     // undelivered, and the next turn queues it again.
     inbox.queue.push(inboxItem(t));
@@ -698,6 +781,72 @@ export async function cancelPageTasks(runId: string): Promise<void> {
         persist(runId);
         runInboxes.get(runId)?.queue.push({ text: `[task ${t.id} ${t.status}: ${text}]`, task: t.id });
     }));
+}
+
+// --- the person's task list ---
+
+/** What the model reads of a task the person stopped from the task list (approved wording, the coordinator 2026-12-14). */
+export const PERSON_STOPPED = "the person stopped it from the task list";
+
+/** The same, when the executor did not confirm the cancel. */
+export const PERSON_STOPPED_UNCONFIRMED = `${PERSON_STOPPED}, and its cancel was not confirmed`;
+
+/**
+ * Every run that has a task table, in memory or in session storage (an evicted worker's), each read back first.
+ * @returns the runs' ids
+ */
+export async function taskRunIds(): Promise<string[]> {
+    let stored: string[] = [];
+    try { stored = Object.keys((await chrome.storage.session.get(null)) ?? {}).filter((k) => k.startsWith("ml_tasks:")).map((k) => k.slice("ml_tasks:".length)); }
+    catch { /* no storage: what this worker holds */ }
+    const runs = [...new Set([...tasks.keys(), ...stored])];
+    await Promise.all(runs.map((r) => hydrateTasks(r).catch(() => undefined)));
+    return runs.filter((r) => (tasks.get(r)?.size ?? 0) > 0);
+}
+
+/**
+ * A run's tasks as stored rows: plain data, for the person's task list (sw-task-feed.ts), which picks what it shows.
+ * @param runId the run
+ */
+export function taskRowsOf(runId: string): StoredTask[] {
+    return [...(tasks.get(runId)?.values() ?? [])].map(rowOf);
+}
+
+/**
+ * The person pressed Stop on one task in the task list. Its executor's cancel runs, as `task cancel` does, and the task is
+ * CLAIMED, so the executor's own end is dropped; it ends `cancelled`, or `orphaned` when the cancel was not confirmed. It
+ * starts no turn: the model reads {@link PERSON_STOPPED} at its next one (or at the next step of the turn running now, or
+ * as the answer of an await waiting on it). A second Stop gets the first one's answer. A task that already ended, or whose
+ * own end is being written, is left as it is (its status stands) and starts no turn either.
+ * @param runId the run, as the task list named it
+ * @param id the task
+ * @returns whether the stop is confirmed, or null when the run holds no such task
+ */
+export async function stopTaskByPerson(runId: string, id: string): Promise<{ confirmed: boolean } | null> {
+    await hydrateTasks(runId);
+    const t = tasks.get(runId)?.get(id);
+    if (!t) return null;
+    t.personStopped = true;
+    if (t.stopping) return t.stopping;
+    if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
+    // Its own end, or another cancel (a page change, the turn's end), is being written: that end stands.
+    if (t.ending || t.claimed) return { confirmed: true };
+    t.claimed = true;
+    t.stopping = (async () => {
+        const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
+        if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
+        t.status = c.confirmed ? "cancelled" : "orphaned";
+        t.endedMs = Date.now();
+        t.text = c.confirmed ? PERSON_STOPPED : PERSON_STOPPED_UNCONFIRMED;
+        recordRunLog(runId, { level: "warn", subsystem: "task", kind: c.confirmed ? "cancelled" : "orphaned", reason: "person", ms: t.endedMs - t.startedMs, detail: { id: t.id, tool: t.tool, confirmed: c.confirmed } });
+        if (tasks.get(runId)?.get(t.id) !== t) return { confirmed: c.confirmed };
+        if (t.waiter) { const w = t.waiter; t.waiter = undefined; t.delivered = true; persist(runId); w({ status: t.status, text: t.text, result: null }); return { confirmed: c.confirmed }; }
+        persist(runId);
+        // A turn running now reads it at its next step; otherwise the next turn's `openTasks` queues it. Nothing starts one.
+        runInboxes.get(runId)?.queue.push({ text: `[task ${t.id} ${t.status}: ${t.text}]`, task: t.id });
+        return { confirmed: c.confirmed };
+    })();
+    return t.stopping;
 }
 
 /**
