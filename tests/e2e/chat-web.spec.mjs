@@ -1697,12 +1697,15 @@ test("the session summary fits the window and scrolls inside it, on a phone and 
         // A transform makes the card the containing block of the pickers' fixed popovers (sidebar.css, `.chat-dialog`).
         expect(box.transform, `${label}: no transform on the card`).toBe("none");
         // Squeeze the window under the card's content: its Close is still reachable by scrolling the card.
-        await page.setViewportSize({ width: vp.width, height: 360 });
+        await page.setViewportSize({ width: vp.width, height: 240 });
+        // The card must actually overflow at this height, or the scroll below proves nothing.
+        const overflows = await dialog.evaluate((el) => el.scrollHeight > el.clientHeight);
+        expect(overflows, `${label} squeezed to 240px: the card's content is taller than the card, so it scrolls`).toBe(true);
         const close = dialog.getByRole("button", { name: "Close" });
         await close.scrollIntoViewIfNeeded();
         await expect(close).toBeInViewport();
         const fits = await dialog.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight);
-        expect(fits, `${label} squeezed to 360px: the card stays inside the window`).toBe(true);
+        expect(fits, `${label} squeezed to 240px: the card stays inside the window`).toBe(true);
         expect(errors).toEqual([]);
         await page.close();
     }
