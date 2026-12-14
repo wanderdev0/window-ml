@@ -10,7 +10,7 @@
 // band explains itself in its OWN backend's terms, which is why the notes are constants here and not strings
 // at the call site: CUDA, HIP, host RAM and unified memory are four different explanations of the same gap.
 
-import { MemoryBreakdown, ModelResidency, ResourceSample, normModel } from "./resource-model";
+import { MemoryBreakdown, ModelResidency, ResourceSample, normModel, HostMemory, hostHeldBytes, formatBytes } from "./resource-model";
 import { DeviceCapacity } from "./resource-capacity";
 
 /** What a band IS, which decides how it draws and whether it can be explained. `unknown` is the one that
@@ -94,6 +94,11 @@ export interface Band {
      *  flight — so it can be tinted with that model's colour. Never its identity: it is not the model's
      *  reported memory, hides with nothing and hovers as nothing. */
     of?: string;
+    /** A model's band on the host of a DISCRETE box, from a new server (§3.5): the host bytes by what the kernel
+     *  can reclaim, and by what they are for. The band itself is `pinned + allocated`; `memory.mapped` is drawn
+     *  OUTSIDE the stack as a reservation, and `memory.resident.swap` above zero as the runner's warning. Absent on
+     *  an old server's row, which has nothing to draw either from. */
+    host?: { memory: HostMemory; split?: MemoryBreakdown };
 }
 
 /** The part of a card no process ollama can see accounts for, under `processes_scope: "pid_namespace"`.
@@ -351,32 +356,87 @@ function loadingLabel(sample: ResourceSample): string | null {
     return l.length === 1 ? `loading ${l[0]}` : `loading ${l.length} models`;
 }
 
-/** The host's RAM split the same way — model spill first, then everything else in use, then free. */
+/** The host's RAM split the same way — what each model holds inside "used" first, then everything else in use,
+ *  then free. */
 export function hostBands(sample: ResourceSample): Band[] {
     const host = sample.capacity?.host;
     if (!host) return [];
     // On UNIFIED memory the whole footprint sits in this one pool, so a GPU-resident model must be attributed
     // in full — `size == size_vram` there, which would otherwise attribute NOTHING and leave a model that is
-    // plainly resident invisible in the stack. On a discrete box the GPU half lives in its own pool and only
-    // the spill (`size - size_vram`) belongs here.
+    // plainly resident invisible in the stack. On a discrete box the GPU half lives in its own pool, and the
+    // model's band is what it holds inside "used" (`hostHeldBytes`): `pinned + allocated` on a server that sends
+    // `host_memory`, the old `size - size_vram` on one that does not (§3.5). Unified memory is unchanged.
     const unified = !!sample.capacity?.unified;
     const bands: Band[] = [];
     let attributed = 0;
     for (const m of sample.models) {
-        const bytes = unified ? m.vramBytes + m.ramBytes : m.ramBytes;
+        const bytes = unified ? m.vramBytes + m.ramBytes : hostHeldBytes(m);
         if (bytes <= 0) continue;
+        const hm = !unified ? m.hostMemory : undefined;
         attributed += bytes;
         // UNIFIED memory only: there the pool holds the whole model, so the model's own split describes this
-        // band exactly. On a discrete box this band is the SPILL, and the split we hold describes what is on
-        // the GPU — a different quantity, so it is left off rather than drawn against the wrong bytes.
-        // (`memoryHost` is the split OF the spill; surfacing it here is worth doing once the panel has a
-        // shape for it.)
+        // band exactly. On a discrete box the split we hold describes what is on the GPU — a different
+        // quantity, so it is left off; the host's own two breakdowns ride on `host` instead, for the tip.
         bands.push({ key: `m:${m.model}`, label: m.model, bytes, kind: "model", model: m.model,
-            ...(unified && m.memory ? { parts: m.memory } : {}) });
+            ...(unified && m.memory ? { parts: m.memory } : {}),
+            ...(hm ? { host: { memory: hm, ...(m.memoryHost ? { split: m.memoryHost } : {}) } } : {}) });
     }
     const used = Math.max(0, host.totalBytes - host.freeBytes);
     bands.push({ key: "other", label: OTHER_BAND_LABEL, bytes: Math.max(0, used - attributed), kind: "other",
         note: unified ? UNIFIED_NOTE : HOST_RAM_NOTE });
     bands.push({ key: "free", label: "free", bytes: Math.max(0, host.freeBytes), kind: "free" });
     return bands;
+}
+
+/** What a model's MAPPED pages claim on the host of a discrete box (§3.5, §4.11): a reservation drawn OUTSIDE the
+ *  used stack, `mapped` tall and filled to `inRam`. Those pages are reclaimable cache, counted as available, so
+ *  they are never part of the band or the header. `inRam` is null when the server did not report `resident`,
+ *  which draws the outline alone, never an empty fill read as zero. `swap` is the RUNNER PROCESS's figure and is
+ *  null unless above zero. Null for a band with no `host` (an old server, unified memory, every residual). */
+export interface HostReservation {
+    model: string;
+    mapped: number;
+    inRam: number | null;
+    swap: number | null;
+}
+
+/** The reservation a model band carries, or null — see {@link HostReservation}. `inRam` is clamped to `mapped`:
+ *  the two are sampled apart, and a fill taller than its outline would claim more than the claim. */
+export function hostReservation(b: Band): HostReservation | null {
+    const h = b.host?.memory;
+    if (!h || !b.model) return null;
+    const r = h.resident?.mapped;
+    const swap = h.resident?.swap;
+    return { model: b.model, mapped: h.mapped, inRam: r == null ? null : Math.min(r, h.mapped),
+        swap: swap != null && swap > 0 ? swap : null };
+}
+
+/** The legend's lines under a model's row on the System RAM track (§4.11), after its own "in use" figure: what
+ *  its mapped pages claim and how much of that is in RAM, then the runner's swap as a warning, only above zero.
+ *  Empty for a band with no reservation, which is what keeps an old server's legend exactly as it was. */
+export function hostReservationLines(b: Band): { text: string; warn?: true }[] {
+    const r = hostReservation(b);
+    if (!r) return [];
+    const out: { text: string; warn?: true }[] = [];
+    if (r.mapped > 0) out.push({ text: `+ ${formatBytes(r.mapped)} mapped, ${r.inRam == null ? "in RAM: not reported" : `${formatBytes(r.inRam)} in RAM`}` });
+    if (r.swap != null) out.push({ text: `runner swapped ${formatBytes(r.swap)}`, warn: true });
+    return out;
+}
+
+/** The reservations of ONE frame's bands, stacked from the top of "used" upward in band order: `[floor, fill,
+ *  top]` per model, in bytes on the pool's own axis. `fill` is null when `inRam` is not reported. Hidden models
+ *  take no space, as in the stack. Pure, so the chart draws what a test checks. */
+export function reservationStack(bands: readonly Band[], hidden: ReadonlySet<string> = new Set()):
+        { model: string; floor: number; fill: number | null; top: number }[] {
+    let used = 0;
+    for (const b of bands) if (b.kind !== "free" && !(b.model && hidden.has(b.model))) used += b.bytes;
+    const out: { model: string; floor: number; fill: number | null; top: number }[] = [];
+    let at = used;
+    for (const b of bands) {
+        const r = hostReservation(b);
+        if (!r || r.mapped <= 0 || hidden.has(r.model)) continue;
+        out.push({ model: r.model, floor: at, fill: r.inRam == null ? null : at + r.inRam, top: at + r.mapped });
+        at += r.mapped;
+    }
+    return out;
 }
