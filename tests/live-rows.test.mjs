@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { shouldArm } from "../scripts/test-live-arm.mjs";
+import { askedFrom, shouldArm } from "../scripts/test-live-arm.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -71,6 +71,24 @@ const ASKS = [
 ];
 for (const [asked, want] of ASKS)
     test(`shouldArm(${JSON.stringify(asked)}) is ${want}`, () => assert.equal(shouldArm(asked), want));
+
+// AND THE ARGV MAPPING IS PINNED, `[]` above all: what test.mjs passes to shouldArm is askedFrom's answer, so the
+// equivalent of a runner that handed the FULL file list to `files` (which would arm every `npm test`) is a row here.
+const ARGV = [
+    [[], false],
+    [["core"], false],
+    [["core", "panel"], false],
+    [["live"], true],
+    [["core", "live"], true],
+    [["--jobs", "4"], false],
+    [["--jobs", "4", "live"], true],
+    [["--files", "tests/background.test.js"], false],
+    [["--files", "tests/live.test.js"], true],
+    [["--files", "tests/background.test.js", "tests/live.test.js"], true],
+    [["--files"], false],
+];
+for (const [argv, want] of ARGV)
+    test(`shouldArm(askedFrom(${JSON.stringify(argv)})) is ${want}`, () => assert.equal(shouldArm(askedFrom(argv)), want));
 
 // THE FLAG IS LIVE=1, NOT THE PRESENCE OF CREDENTIALS. A machine with a .env has OPENWEBUI_URL and OPENWEBUI_KEY in
 // the child's environment before the file loads, exactly as these rows pass them; without LIVE=1 every row skips and
