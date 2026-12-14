@@ -361,6 +361,31 @@ test("forecast, dynamic: hours the spot body covers are priced at their own P(h)
     assert.match(energyForecastText(none), /; 6\.00 Wh in hours with no price yet: energy only\)$/);
 });
 
+test("forecast, two-rate: a slot straddling the 23:00 change prices each part at its own rate, not the slot's midpoint rate", () => {
+    const now = Date.UTC(2026, 5, 10, 22, 45);   // one run left: its slot is 22:45-23:15, half normal and half off-peak
+    const price = { perKwh: 0.3, currency: "EUR", rate: "normal", tariff: { normalPerKwh: 0.3, offPeakPerKwh: 0.1, offPeakHours: "23-7", offPeakWeekends: false, tz: "UTC" } };
+    const f = energyForecast([{ Wh: 3, basis: "item" }, { Wh: 3, basis: "item" }, { Wh: 3, basis: "item" }],
+        { stateOf: (i) => (i < 2 ? "done" : "pending"), modelOf: () => "m", startOf: (i) => [0, 30 * MIN][i] ?? null, price, now });
+    assert.ok(Math.abs(f.remainingCost - (1.5 / 1000 * 0.3 + 1.5 / 1000 * 0.1)) < 1e-15, `1.5 Wh at 0.30 and 1.5 Wh at 0.10, got ${f.remainingCost}`);
+});
+
+test("forecast: a cached finished run's start is not a pace: the clock reads only runs that ran", () => {
+    const f = energyForecast([...Array(4)].map(() => ({ Wh: 3, basis: "item" })), { stateOf: (i) => (i < 3 ? "done" : "pending"), modelOf: () => "m",
+        cachedOf: (i) => i === 1, startOf: (i) => [0, 10 * MIN, 30 * MIN][i] ?? null, price: { perKwh: null, currency: "EUR", tariff: { normalPerKwh: 0.3, offPeakPerKwh: 0.1, offPeakHours: "23-7", offPeakWeekends: false, tz: "UTC" } }, now: 0 });
+    assert.equal(f.pace, 30 * MIN, "starts 0 and 30 min; the cached run's 10 min would make the median 15 min");
+});
+
+test("forecast, dynamic: a slot across an hour with no spot body at all has no cost, never 0, however its float parts sum", () => {
+    // The parts of 19/30 Wh split at 15:00 sum one ulp under the whole: a cost decided by comparing the sums read 0.
+    const price = { perKwh: null, currency: "EUR", dynamic: { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0, vat: 0, spot: null } };
+    const f = energyForecast([{ Wh: 1, basis: "item" }, { Wh: 1, basis: "item" }, { Wh: 19 / 30, basis: "item" }],
+        { stateOf: (i) => (i < 2 ? "done" : "pending"), modelOf: () => "m", startOf: (i) => [0, 19 * MIN][i] ?? null, price, now: Date.UTC(2026, 5, 10, 14, 56, 13) });
+    assert.equal(f.remainingCost, null);
+    assert.equal(f.models.m.remainingCost, null, "per model too");
+    assert.ok(Math.abs(f.unpricedWh - 19 / 30) < 1e-12);
+    assert.match(energyForecastText(f), /; 0\.63 Wh in hours with no price yet: energy only\)$/);
+});
+
 test("forecast: with fewer than two finished runs a two-rate or dynamic price gives Wh only, 'no pace yet'; flat is as before", () => {
     const price = { perKwh: null, currency: "EUR", dynamic: { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0, vat: 0, spot: null } };
     const f = energyForecast([{ Wh: 3, basis: "item" }, { Wh: 3, basis: "item" }], { stateOf: (i) => (i ? "pending" : "done"), modelOf: () => "m", startOf: () => 0, price });

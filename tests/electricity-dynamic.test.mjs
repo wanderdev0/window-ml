@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    contractTz, deviceTz, electricityMode, electricityPriceSet, hourCuts, MAX_LICENSE_CHARS, parseSpot, rateAt,
+    contractTz, deviceTz, dynamicPerKwh, electricityMode, electricityPriceSet, hourCuts, MAX_LICENSE_CHARS, parseSpot, rateAt,
     spotAttribution, vatPercent, vatValid, SPOT_UNIT,
 } from "../src/spend/electricity-price.ts";
 import { attribute, hasDynamicPart, pricePeriods, priceShare } from "../src/spend/energy.ts";
@@ -58,6 +58,14 @@ test("a price is set: in dynamic mode when the zone is named, whatever the flat 
 test("VAT: 0 and 0.99 are fractions; 1, 37 (a percent stored as is), a negative and NaN are refused", () => {
     for (const v of [0, 0.2, 0.99]) assert.equal(vatValid(v), true, String(v));
     for (const v of [1, 37, -0.1, NaN, Infinity, "0.2", null, undefined]) assert.equal(vatValid(v), false, String(v));
+});
+
+test("adders that are not a finite number price nothing; a finite one, negative included, prices", () => {
+    const series = parseSpot(body(Date.UTC(2026, 5, 10, 14), 4, () => 100), "UTC"), h = Date.UTC(2026, 5, 10, 14);
+    // null would price as adders of 0 and "5" as 0.1 + "5" = "0.15": only the guard refuses them; NaN and the infinities
+    // are refused by the result's own check too.
+    for (const a of [NaN, Infinity, -Infinity, null, undefined, "5"]) assert.equal(dynamicPerKwh(series, h, a, 0), null, String(a));
+    close(dynamicPerKwh(series, h, -0.02, 0), 0.08, "a negative adder is a value");
 });
 
 test("VAT: a refused value prices nothing, every hour of it, and a valid one prices at (1 + vat)(spot + adders)", () => {

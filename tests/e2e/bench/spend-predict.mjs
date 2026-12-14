@@ -230,13 +230,14 @@ export function forecastClock(starts, now) {
     return pace > 0 ? { pace, slot: (k) => [now + k * pace, now + (k + 1) * pace] } : null;
 }
 
-/** `Wh` drawn evenly over `[from, to)`, priced period by period: `{ cost, unpricedWh }`, each period at its own rate
- *  (a two-rate tariff's half, or a dynamic hour's P(h) from `spotFor`); a period with no price adds to `unpricedWh`. */
+/** `Wh` drawn evenly over `[from, to)`, priced period by period: `{ cost, unpricedWh, priced }`, each period at its own
+ *  rate (a two-rate tariff's half, or a dynamic hour's P(h) from `spotFor`); a period with no price adds to `unpricedWh`.
+ *  `priced` says some period got a rate: the parts are float shares of `Wh`, so comparing `unpricedWh` with `Wh` cannot. */
 function priceSlot(Wh, [from, to], price, spotFor) {
     const d = price.dynamic;
     const tz = d ? d.tz : price.tariff?.tz || deviceTz();
     const bounds = [from, ...hourCuts(tz)(from, to), to];
-    let cost = 0, unpricedWh = 0;
+    let cost = 0, unpricedWh = 0, priced = false;
     for (let i = 1; i < bounds.length; i++) {
         const part = (Wh * (bounds[i] - bounds[i - 1])) / (to - from), mid = (bounds[i - 1] + bounds[i]) / 2;
         let r = null;
@@ -245,9 +246,9 @@ function priceSlot(Wh, [from, to], price, spotFor) {
             r = s && h != null ? dynamicPerKwh(s.series, h, d.addersPerKwh, d.vat) : null;
         } else r = rateAt(price, mid);
         if (r == null || (!d && !(r > 0))) unpricedWh += part;
-        else cost += costOfWh(part, r);
+        else { cost += costOfWh(part, r); priced = true; }
     }
-    return { cost, unpricedWh };
+    return { cost, unpricedWh, priced };
 }
 
 /**
@@ -262,7 +263,7 @@ export function energyForecast(pred, { stateOf, spentOf = () => null, modelOf, c
     const varying = !!(price?.tariff || price?.dynamic);
     const rate = price && !varying ? rateAt(price, now) : null;
     const clock = varying ? forecastClock(pred.map((_, i) => (stateOf(i) === "done" && !cachedOf(i) ? startOf(i) : null)), now) : null;
-    const blank = () => ({ spentWh: 0, remainingWh: 0, left: 0, unknown: 0, basis: { item: 0, task: 0, model: 0, none: 0 }, cost: 0, unpricedWh: 0 });
+    const blank = () => ({ spentWh: 0, remainingWh: 0, left: 0, unknown: 0, basis: { item: 0, task: 0, model: 0, none: 0 }, cost: 0, unpricedWh: 0, priced: false });
     const total = blank(), models = new Map();
     let k = 0;
     pred.forEach((p, i) => {
@@ -280,11 +281,12 @@ export function energyForecast(pred, { stateOf, spentOf = () => null, modelOf, c
             x.left++;
             if (!p) x.unknown++;
             else { x.remainingWh += Wh; x.basis[p.basis]++; }
-            if (slot) { x.cost += slot.cost; x.unpricedWh += slot.unpricedWh; }
+            if (slot) { x.cost += slot.cost; x.unpricedWh += slot.unpricedWh; x.priced ||= slot.priced; }
         }
     });
-    const done = ({ cost, unpricedWh, ...x }) => varying
-        ? { ...x, totalWh: x.spentWh + x.remainingWh, remainingCost: clock && (unpricedWh < x.remainingWh || x.remainingWh === 0) ? cost : null, unpricedWh: clock ? unpricedWh : null }
+    // A cost of 0 for hours with no price is a false figure: the cost stands only when some part got a rate, or nothing is left.
+    const done = ({ cost, unpricedWh, priced, ...x }) => varying
+        ? { ...x, totalWh: x.spentWh + x.remainingWh, remainingCost: clock && (priced || x.remainingWh === 0) ? cost : null, unpricedWh: clock ? unpricedWh : null }
         : { ...x, totalWh: x.spentWh + x.remainingWh, remainingCost: rate > 0 ? costOfWh(x.remainingWh, rate) : null };
     const head = { currency: price?.currency ?? null, perKwh: rate > 0 ? rate : null };
     if (varying) Object.assign(head, { paced: !!clock, pace: clock?.pace ?? null });

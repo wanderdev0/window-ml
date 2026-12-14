@@ -236,6 +236,25 @@ test("a dynamic run is priced hour by hour from the spot series; an hour with no
     db.close();
 });
 
+test("two dynamic runs overlapping across an hour: each run's energy is split at the hour, its own share in each", async () => {
+    const { parseSpot, SPOT_UNIT } = await import("../src/spend/electricity-price.ts");
+    // Samples on the half second, so one interval (11:59:59.5 to 12:00:00.5) straddles 12:00 and only a split shares it.
+    const t0 = Date.UTC(2026, 9, 5, 11, 58, 58, 500), eleven = Date.UTC(2026, 9, 5, 11);
+    const db = await boxWith([...sampleFrames(t0), genEnd(t0 + 62_000, `wml-${B}`), genEnd(t0 + 64_000, `wml-${A}`)]);
+    const text = JSON.stringify({ license_info: "x", unit: SPOT_UNIT, unix_seconds: [...Array(8)].map((_, i) => (eleven + i * 900_000) / 1000), price: [...Array(8)].map((_, i) => (i < 4 ? 100 : 300)) });
+    const price = { perKwh: null, currency: "EUR", dynamic: { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0, vat: 0, spot: null } };
+    const e = runEnergy(db, [{ run: A, price }, { run: B, price }], { spotFor: (tz) => ({ sha: "c".repeat(64), series: parseSpot(text, tz) }) });
+    const hours = (r) => [e.get(r).periods[eleven].J, e.get(r).periods[eleven + 3_600_000].J];
+    // Seconds from t0: B generates 58-62, A 60-64, 12:00 is 61.5. Before it A has half of 60-61.5 at 450 W (337.5 J);
+    // B has 58-59 at 50 W, 59-60 rising to 450 W (250 J) and the other half (337.5 J).
+    close(hours(A)[0], 337.5, "A before 12:00");
+    close(hours(B)[0], 50 + 250 + 337.5, "B before 12:00");
+    close(hours(A)[0] + hours(A)[1], e.get(A).Wh * 3600, "A's hours hold all of A");
+    close(hours(B)[0] + hours(B)[1], e.get(B).Wh * 3600, "B's hours hold all of B");
+    close(e.get(A).cost, (hours(A)[0] * 0.1 + hours(A)[1] * 0.3) / 3.6e6, "each hour at its own price");
+    db.close();
+});
+
 test("UPGRADE: a box log from before power was reported gives no energy, never 0", async () => {
     const t0 = Date.UTC(2026, 9, 5, 12, 0);
     const db = await boxWith([...samples.map((t) => [t0 + t, { v: 1, kind: "sample", info: { compute: { supported_gpus: [{ id: "0" }] } } }]), genEnd(t0 + 64_000, `wml-${A}`)]);

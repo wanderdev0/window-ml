@@ -164,6 +164,20 @@ test("dynamic: a stretch across an hour writes its energy by hour, priced where 
     assert.equal(n.unpricedJ, 0);
 });
 
+test("dynamic: a session's price changing inside one stretch prices each hour at the parameters in effect then", () => {
+    const writes = [];
+    const s = new EnergyStretch(HR + 3_590_000, (session, id, rec) => writes.push(rec), () => ({ sha: "1".repeat(64), series: parseSpot(spotBody(HR, 2), "UTC") }));
+    s.requestStarted(OURS);
+    s.setPrice(OURS, DYN, HR + 3_590_000);
+    s.setPrice(OURS, { ...DYN, dynamic: { ...DYN.dynamic, addersPerKwh: 0.05 } }, HR + 3_600_000);   // the next call, after 15:00
+    samples(s, HR + 3_590_000, HR + 3_610_000, 360);
+    s.frame(genEnd(OURS, 20_000), HR + 3_610_000);
+    const r = writes.at(-1);
+    assert.equal(r.periods[HR].perKwh, 0.1, "14:00 at the first call's adders of 0");
+    assert.ok(Math.abs(r.periods[HR + 3_600_000].perKwh - 0.15) < 1e-12, `15:00 at the second call's adders of 0.05, got ${r.periods[HR + 3_600_000].perKwh}`);
+    assert.deepEqual([r.periods[HR].addersPerKwh, r.periods[HR + 3_600_000].addersPerKwh], [0, 0.05]);
+});
+
 test("dynamic: a flat session in the same stretch is written exactly as it is in a stretch with no dynamic price", () => {
     const flatRecord = (otherPrice) => {
         const writes = [];

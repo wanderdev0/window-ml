@@ -94,6 +94,14 @@ test("a body that does not match its hash is not stored and not named", async ()
     assert.equal(await priceBody(h1), null);
 });
 
+test("a source whose /latest hash is not 64 hex digits is skipped: no /raw request is made with it", async () => {
+    const h1 = sha(JSONB);
+    const svc = service({ bodies: { [h1]: JSONB }, sources: { a: { sha256: "../x" }, b: { sha256: "?q=1" }, c: { sha256: "/etc" }, d: { sha256: "g".repeat(64) }, e: { sha256: h1.slice(1) }, openrouter: { sha256: h1.toUpperCase() } } });
+    const { pricesForCall } = await fresh(svc.fetch);
+    assert.deepEqual(await pricesForCall("http://box:3002"), { fetchedAt: "2026-10-10T09:07:00Z", sources: { openrouter: h1 } }, "an upper-case hash is read as lower case");
+    assert.deepEqual(svc.asked.sort(), ["http://box:3002/latest", `http://box:3002/raw/${h1}`].sort());
+});
+
 test("a price service that is down never fails the call: it runs with no prices named", async () => {
     const { pricesForCall } = await fresh(async () => { throw new TypeError("fetch failed"); });
     assert.equal(await pricesForCall("http://box:3002"), null);
