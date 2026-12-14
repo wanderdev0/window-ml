@@ -392,6 +392,9 @@ test("a constant a key can never hold, beside c.key === that key, is refused wit
     assert.match(PP.settingLiteralRefusal(prop('(c) => c.key === "detachedTaskMaxMin" && c.to === 517')), /c\.to is compared with 517 where c\.key is "detachedTaskMaxMin", which takes a whole number from 1 to 60: it can never match/);
     assert.match(PP.settingLiteralRefusal(prop('(c) => c.key === "theme" && c.from === 5')), /which takes one of "auto", "dark", "light"/);
     assert.match(PP.settingLiteralRefusal(prop('(c) => c.key === "shellRoots" && c.to === "/tmp"')), /takes a list of strings \(compare its entries\)/);
+    // VAT is stored as a fraction while the panel shows a percent: a model's 37 is refused with what the key holds.
+    assert.match(PP.settingLiteralRefusal(prop('(c) => c.key === "electricityVat" && c.to === 37')), /c\.to is compared with 37 where c\.key is "electricityVat", which takes a fraction from 0 to under 1 \(0\.37 for 37 %\): it can never match/);
+    assert.equal(PP.settingLiteralRefusal(prop('(c) => c.key === "electricityVat" && c.to === 0.37')), null);
     for (const ok of ['(c) => c.key === "detachedTaskMaxMin" && c.to === 30', '(c) => c.key === "detachedTaskMaxMin" && c.to > 500', '(c) => c.key === "theme" && c.to !== "dark"'])
         assert.equal(PP.settingLiteralRefusal(prop(ok)), null, ok);
 });
