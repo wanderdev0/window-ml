@@ -16,7 +16,7 @@
 import { existsSync } from "node:fs";
 import { priceBook, callCost, PRICE_CURRENCY } from "../../../src/spend/price-book.ts";
 import { readCalls } from "./spend.mjs";
-import { costOfWh, electricityPriceSet, rateAt } from "../../../src/spend/electricity-price.ts";
+import { contractTz, costOfWh, deviceTz, dynamicPerKwh, electricityMode, electricityPriceSet, hourCuts, hourStart, rateAt } from "../../../src/spend/electricity-price.ts";
 
 /** How many of a model's most recent past runs of an item an estimate averages: recent, because prompts shrink. */
 export const RECENT = 20;
@@ -214,47 +214,114 @@ export function predictEnergy(cells, history, energyOf, localOf = () => undefine
 }
 
 /**
- * The sweep's electricity forecast now: the Wh measured so far (`spentOf(i)`, a live energy tally) and what each unfinished
- * cell is estimated to add (`pred` from predictEnergy), in total and per driver model, with the rest priced at `price`'s
- * rate at `now` (an ElectricityPrice from the runner's settings; null: Wh only).
+ * PROVISIONAL: when the rest of a sweep will draw its energy, the time model the forecast prices by period with
+ * (docs/spec/DYNAMIC_ELECTRICITY.md, section 8; the model is Shane's to change, and this is the one place it lives).
+ * The pace is the MEDIAN gap between consecutive starts of the sweep's finished runs (the records carry no duration,
+ * and one pause between sittings would swamp a mean); the k-th remaining run, in order, takes the slot
+ * `[now + k * pace, now + (k + 1) * pace)`. Null with fewer than two finished runs: no pace yet.
+ * @param starts the start instants (ms) of the sweep's finished runs, in any order
+ * @param now the moment the forecast is made (ms)
  */
-export function energyForecast(pred, { stateOf, spentOf = () => null, modelOf, cachedOf = () => false, price = null, now = Date.now() }) {
-    const rate = price ? rateAt(price, now) : null;
-    const blank = () => ({ spentWh: 0, remainingWh: 0, left: 0, unknown: 0, basis: { item: 0, task: 0, model: 0, none: 0 } });
+export function forecastClock(starts, now) {
+    const s = starts.filter((t) => Number.isFinite(t)).sort((a, b) => a - b);
+    if (s.length < 2) return null;
+    const gaps = s.slice(1).map((t, i) => t - s[i]).sort((a, b) => a - b), m = gaps.length >> 1;
+    const pace = gaps.length % 2 ? gaps[m] : (gaps[m - 1] + gaps[m]) / 2;
+    return pace > 0 ? { pace, slot: (k) => [now + k * pace, now + (k + 1) * pace] } : null;
+}
+
+/** `Wh` drawn evenly over `[from, to)`, priced period by period: `{ cost, unpricedWh, priced }`, each period at its own
+ *  rate (a two-rate tariff's half, or a dynamic hour's P(h) from `spotFor`); a period with no price adds to `unpricedWh`.
+ *  `priced` says some period got a rate: the parts are float shares of `Wh`, so comparing `unpricedWh` with `Wh` cannot. */
+function priceSlot(Wh, [from, to], price, spotFor) {
+    const d = price.dynamic;
+    const tz = d ? d.tz : price.tariff?.tz || deviceTz();
+    const bounds = [from, ...hourCuts(tz)(from, to), to];
+    let cost = 0, unpricedWh = 0, priced = false;
+    for (let i = 1; i < bounds.length; i++) {
+        const part = (Wh * (bounds[i] - bounds[i - 1])) / (to - from), mid = (bounds[i - 1] + bounds[i]) / 2;
+        let r = null;
+        if (d) {
+            const s = spotFor(d.tz), h = hourStart(mid, d.tz);
+            r = s && h != null ? dynamicPerKwh(s.series, h, d.addersPerKwh, d.vat) : null;
+        } else r = rateAt(price, mid);
+        if (r == null || (!d && !(r > 0))) unpricedWh += part;
+        else { cost += costOfWh(part, r); priced = true; }
+    }
+    return { cost, unpricedWh, priced };
+}
+
+/**
+ * The sweep's electricity forecast now: the Wh measured so far (`spentOf(i)`, a live energy tally) and what each unfinished
+ * cell is estimated to add (`pred` from predictEnergy), in total and per driver model. A flat price prices the rest at
+ * its one rate. A two-rate or dynamic price prices it period by period on `forecastClock`'s slots (the starts of the
+ * finished runs, `startOf(i)`), a dynamic hour from `spotFor` (energy.ts's `SpotFor`): `remainingCost` is then the
+ * priced hours' sum, `unpricedWh` the Wh in hours with no price yet, and with no pace yet (`paced` false) there is no
+ * cost, Wh only. Null price: Wh only.
+ */
+export function energyForecast(pred, { stateOf, spentOf = () => null, modelOf, cachedOf = () => false, price = null, now = Date.now(), startOf = () => null, spotFor = () => null }) {
+    const varying = !!(price?.tariff || price?.dynamic);
+    const rate = price && !varying ? rateAt(price, now) : null;
+    const clock = varying ? forecastClock(pred.map((_, i) => (stateOf(i) === "done" && !cachedOf(i) ? startOf(i) : null)), now) : null;
+    const blank = () => ({ spentWh: 0, remainingWh: 0, left: 0, unknown: 0, basis: { item: 0, task: 0, model: 0, none: 0 }, cost: 0, unpricedWh: 0, priced: false });
     const total = blank(), models = new Map();
+    let k = 0;
     pred.forEach((p, i) => {
         if (cachedOf(i)) return;
         const m = modelOf(i) ?? "?";
         const t = models.get(m) ?? models.set(m, blank()).get(m);
         const spent = spentOf(i)?.Wh ?? 0;
+        const left = stateOf(i) !== "done";
+        const Wh = left && p ? Math.max(0, p.Wh - spent) : 0;
+        const slot = left && clock ? priceSlot(Wh, clock.slot(k), price, spotFor) : null;
+        if (left) k++;
         for (const x of [total, t]) {
             x.spentWh += spent;
-            if (stateOf(i) === "done") continue;
+            if (!left) continue;
             x.left++;
             if (!p) x.unknown++;
-            else { x.remainingWh += Math.max(0, p.Wh - spent); x.basis[p.basis]++; }
+            else { x.remainingWh += Wh; x.basis[p.basis]++; }
+            if (slot) { x.cost += slot.cost; x.unpricedWh += slot.unpricedWh; x.priced ||= slot.priced; }
         }
     });
-    const done = (x) => ({ ...x, totalWh: x.spentWh + x.remainingWh, remainingCost: rate > 0 ? costOfWh(x.remainingWh, rate) : null });
-    return { currency: price?.currency ?? null, perKwh: rate > 0 ? rate : null, ...done(total), models: Object.fromEntries([...models].map(([k, v]) => [k, done(v)])) };
+    // A cost of 0 for hours with no price is a false figure: the cost stands only when some part got a rate, or nothing is left.
+    const done = ({ cost, unpricedWh, priced, ...x }) => varying
+        ? { ...x, totalWh: x.spentWh + x.remainingWh, remainingCost: clock && (priced || x.remainingWh === 0) ? cost : null, unpricedWh: clock ? unpricedWh : null }
+        : { ...x, totalWh: x.spentWh + x.remainingWh, remainingCost: rate > 0 ? costOfWh(x.remainingWh, rate) : null };
+    const head = { currency: price?.currency ?? null, perKwh: rate > 0 ? rate : null };
+    if (varying) Object.assign(head, { paced: !!clock, pace: clock?.pace ?? null });
+    return { ...head, ...done(total), models: Object.fromEntries([...models].map(([k2, v]) => [k2, done(v)])) };
 }
 
 /** The electricity forecast as one line for the terminal and status.md. */
 export function energyForecastText(f, { start = false } = {}) {
     const runs = (n) => `${n} run${n === 1 ? "" : "s"}`;
-    const cost = f.remainingCost != null ? `, about ${money(f.remainingCost, f.currency)} at ${f.perKwh} ${f.currency}/kWh` : " (no electricity price set: energy only)";
     const apart = f.unknown ? `; ${runs(f.unknown)} on a model with no energy on record (a local one, or one the price book does not know), not in it` : "";
+    // A price that changes by period (two-rate, dynamic) is priced on the forecast's clock, so it says what it could not price.
+    const byPeriod = f.paced !== undefined;
+    const noPriceYet = f.unpricedWh > 0 ? `; ${f.unpricedWh.toFixed(2)} Wh in hours with no price yet` : "";
+    const priced = (them) => byPeriod
+        ? `, about ${money(f.remainingCost, f.currency)} ${them}for the hours priced${noPriceYet}`
+        : `, about ${money(f.remainingCost, f.currency)} ${them}at ${f.perKwh} ${f.currency}/kWh`;
+    const unpriced = (sep) => !byPeriod ? `${sep}no electricity price set: energy only`
+        : !f.paced ? `${sep}no pace yet: energy only` : `${sep}${f.unpricedWh.toFixed(2)} Wh in hours with no price yet: energy only`;
     return start
-        ? `electricity estimate: about ${f.remainingWh.toFixed(2)} Wh for the ${runs(f.left)} to run${cost}${apart}`
-        : `electricity ${f.spentWh.toFixed(2)} Wh so far; about ${f.totalWh.toFixed(2)} Wh by the end (${runs(f.left)} left${f.remainingCost != null ? `, about ${money(f.remainingCost, f.currency)} for them at ${f.perKwh} ${f.currency}/kWh` : "; no electricity price set: energy only"})${apart}`;
+        ? `electricity estimate: about ${f.remainingWh.toFixed(2)} Wh for the ${runs(f.left)} to run${f.remainingCost != null ? priced("") : ` (${unpriced("")})`}${apart}`
+        : `electricity ${f.spentWh.toFixed(2)} Wh so far; about ${f.totalWh.toFixed(2)} Wh by the end (${runs(f.left)} left${f.remainingCost != null ? priced("for them ") : unpriced("; ")})${apart}`;
 }
 
-/** The electricity price the runner's settings give the coming runs (run-once's spendFromEnv keys), as calls record it. */
+/** The electricity price the runner's settings give the coming runs (run-once's spendFromEnv keys), as calls record it:
+ *  for a dynamic contract its parameters, with no spot body named yet and no hour's price. */
 export function priceFromSettings(b) {
     if (!electricityPriceSet(b)) return null;
     const currency = b.electricityCurrency || "EUR";
-    if (!(b.electricityOffPeakPerKwh > 0)) return { perKwh: b.electricityPerKwh, currency };
-    const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
+    const mode = electricityMode(b);
+    if (mode === "dynamic") {
+        const adders = Number(b.electricityAddersPerKwh);
+        return { perKwh: null, currency, dynamic: { zone: String(b.electricityZone ?? "").trim(), tz: contractTz(b), granularity: "1h",
+            addersPerKwh: Number.isFinite(adders) ? adders : 0, vat: typeof b.electricityVat === "number" ? b.electricityVat : Number(b.electricityVat ?? 0), spot: null } };
+    }
+    if (mode !== "two-rate" || !(b.electricityOffPeakPerKwh > 0)) return { perKwh: b.electricityPerKwh, currency };
     return { perKwh: b.electricityPerKwh, currency, tariff: { normalPerKwh: b.electricityPerKwh, offPeakPerKwh: b.electricityOffPeakPerKwh,
-        offPeakHours: b.electricityOffPeakHours ?? "", offPeakWeekends: b.electricityOffPeakWeekends !== false, tz } };
+        offPeakHours: b.electricityOffPeakHours ?? "", offPeakWeekends: b.electricityOffPeakWeekends !== false, tz: deviceTz() } };
 }

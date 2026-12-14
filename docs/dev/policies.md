@@ -207,6 +207,16 @@ label `fetch <url>` and source `(c) => c.kind === "fetch" && c.url === <literal>
 `JSON.stringify` so a URL cannot close the string. `addRunPolicy` does not add a second policy with the same consumer,
 effect and source.
 
+A fetch's URL is compared in ONE spelling, its canonical form (`fetch-canon.ts`): WHATWG's `href`, so a lower-case
+scheme and host, punycode, no default port, dot segments resolved. `fetchTarget` parses once and hands that string on;
+the `url` fact, every consent the tab or the run keeps, an exec's literals, `rememberFetchUrls` and the worker's cache
+are keyed by it, and it is the URL requested. The `host` fact also drops ONE trailing dot, so a host `deny` or `ask`
+matches `data.example.`; an `allow` does not cover a trailing-dot host (`judgeCall` leaves it to the person), and the
+URL keeps its dot, so approving one spelling does not approve the other. State keyed by a spelling before this
+(a consent, a remembered allow) no longer matches, so that call asks again; a `deny` or an `ask` written against a
+spelling, or against a host with its dot, still matches, because `fetchFacts` keeps the former facts beside the new ones
+and `judgeCall` reads them for those two effects only.
+
 It used to write the TAB's consent ledger (`fetchConsent`, through `persistGrants`, now removed). A hostile page on that
 tab could then fetch a URL the person had remembered for a run. A second bug sat beside it: `runFetchConsented` returns
 `false` for a run it knows, never `undefined`, so `runFetchConsented(...) ?? fetchConsent.get(tabId)?.has(url)` never
