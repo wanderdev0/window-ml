@@ -5,7 +5,7 @@
 // `schema` stage's notation, with the template-only leaf kinds of the coordinator's ruling B (2026-12-05): `scalar`
 // where a slot draws text, `url` at an `href` or `src`. The value's own kinds are the level-2 check's to print.
 
-import { VIEW_MAX_ERRORS, VIEW_MAX_KEYS, type Chain, type ChainNeed, type ChainUse, type ViewError, type ViewNode } from "./view-node";
+import { VIEW_MAX_ERRORS, VIEW_MAX_KEY_CHARS, VIEW_MAX_KEYS, type Chain, type ChainNeed, type ChainUse, type ViewError, type ViewNode } from "./view-node";
 
 type Step = { t: "key"; key: string; opt: boolean } | { t: "idx"; opt: boolean } | { t: "each"; opt: boolean };
 type At = { line: number; col: number };
@@ -175,14 +175,30 @@ export function errorLine(e: { line: number; col: number; text: string }): strin
 }
 
 /**
- * A key list for an error, capped: at most VIEW_MAX_KEYS names, then how many more. Key names can be data (an object
- * keyed by email address), which is why the list is capped (the spec's red-team row "The compile answer as an oracle").
+ * One key name as a key list shows it: as written when it is a plain identifier within VIEW_MAX_KEY_CHARS, else quoted,
+ * and past the cap cut (never inside a surrogate pair) with how many code units were left out.
+ *
+ * @param {string} k The key.
+ * @returns {string} `name`, `"a key"` or `"the first 64…"…(+N chars)`.
+ */
+export function formatKeyName(k: string): string {
+    if (k.length <= VIEW_MAX_KEY_CHARS) return IDENT_KEY.test(k) ? k : JSON.stringify(k);
+    let end = VIEW_MAX_KEY_CHARS;
+    const c = k.charCodeAt(end - 1);
+    if (c >= 0xd800 && c <= 0xdbff) end--;
+    return `${JSON.stringify(k.slice(0, end))}…(+${k.length - end} chars)`;
+}
+
+/**
+ * A key list for an error, capped: at most VIEW_MAX_KEYS names, then how many more, each name cut at VIEW_MAX_KEY_CHARS.
+ * Key names can be data (an object keyed by email address, a hostile page's prompt), which is why the list and each name
+ * are capped (the spec's red-team row "The compile answer as an oracle").
  *
  * @param {string[]} keys The keys at the failing level, in order.
  * @returns {string} `keys: a, b, c` or `keys: a, …, t, +3 more`.
  */
 export function formatKeyList(keys: string[]): string {
-    const shown = keys.slice(0, VIEW_MAX_KEYS).map(k => IDENT_KEY.test(k) ? k : JSON.stringify(k));
+    const shown = keys.slice(0, VIEW_MAX_KEYS).map(formatKeyName);
     const more = keys.length > VIEW_MAX_KEYS ? `, +${keys.length - VIEW_MAX_KEYS} more` : "";
     return keys.length ? `keys: ${shown.join(", ")}${more}` : "no keys";
 }
