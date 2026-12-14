@@ -796,7 +796,9 @@ depending on whether the cancel had settled). The builder adds one record per dr
 kind `dropped`, the reason being `endTasks`' own reason (`archived`, `deleted`, `session-release` or
 `released:<reason>`), and the detail holding the task's id, tool and status only: no text, no result. A release's
 reason, `released:<reason>`, is not a slug (the colon), so the execution log already drops it from today's `cancelled`
-and `orphaned` records. The new record needs a slug spelling of it, which is the builder's to propose.
+and `orphaned` records. The new record needs a slug spelling of it. The async lane's proposal, which the builder
+confirms: the reason `released`, with the release's own reason in the detail as `why`, capped; the same change for
+today's `cancelled` and `orphaned` records on a release.
 
 ### Two kinds of session, and the opt-in
 
@@ -818,15 +820,20 @@ The coordinator's rulings:
   in a worker-built run's isolated world; an `exec` detaches only on the isolated routes (`sw-exec-task.ts`); a leased
   Python cell exists only on the worker's tool path (`sw-python-task.ts`). So the `page-run` refusal in `startTurnFor`
   is a guard today, not a live path. The one live case is a page-built run HANDED TO THE WORKER: it is relabelled as
-  worker-built with the worker-only tools stripped (`makeWorkerRun` in `src/sw/sw-runs.ts`, and the host's stored copy
-  in `src/sw/sw-run-host.ts`), and from then on it can detach like any other run, and rule 4b keeps its detached task
-  past its turn.
+  worker-built with the worker-only tools stripped (`markWorkerRun`, which `makeWorkerRun` calls, in
+  `src/sw/sw-runs.ts`, and the host's stored copy in `src/sw/sw-run-host.ts`), and from then on it can detach like
+  any other run, and rule 4b keeps its detached task past its turn.
 - **A session's kind does not change at a handover** (the coordinator's ruling of 2026-12-14; Shane may overrule). A
   session's KIND is set by who started it and does not change when its loop is handed to the worker. A page-started
   session stays terminating after the handover, so the handover never gains it the event-receiving opt-in, and the
-  next bullet is the rule for its detached tasks. Who started a run is already read apart from the handover
-  (`runStartedBy` in `src/sw/sw-runs.ts` reads `startedBy`, which a handover does not rewrite, where `builtBy` is
-  rewritten). The builder pins the handover with a row before relying on this reading.
+  next bullet is the rule for its detached tasks. A session is terminating only when its run is KNOWN to be
+  page-started. A run with no `startedBy` that was never a page's reads as event-receiving, which is today's behaviour
+  for it. `runStartedBy` (`src/sw/sw-runs.ts`) alone cannot be the reader, because it answers "page" for a run stored
+  before `startedBy` existed (its own JSDoc says so). Telling "never a page's" from "handed over from a page" needs a
+  signal that holds across the upgrade, and the builder finds one before relying on it. The stored payload's
+  `pageOrigin` is not it: a person's run started on a page carries one too, and a navigation or a move rewrites it
+  (read from main by the async lane, not pinned by a test). The builder pins the handover with a row before relying
+  on this reading.
 - **A terminating session's tasks end at its answer.** Its open detached tasks end there, each with a run-log record,
   and the `Detached` text for such a session says so. That text is model-facing, so it goes to the coordinator first.
   This changes rule 4b for a terminating session, which today, once handed to the worker, keeps a detached task past
@@ -868,9 +875,11 @@ The coordinator's rulings:
 9. The upgrade row: a session written by the old code reads as not held.
 10. A page-started run handed to the worker stays terminating: its detached task ends at its answer, with a record,
     and it is refused the opt-in.
-11. A task the person stopped from the task list starts no turn after a Stop, even when its own end won the race; while
+11. A fixture of a person-started run stored with no `startedBy` stays event-receiving: its detached task outlives
+    its turn, and it is not refused the opt-in.
+12. A task the person stopped from the task list starts no turn after a Stop, even when its own end won the race; while
     the session is held, its outcome is queued like any other.
-12. Adversarial rows: no page-started message (any type in `PAGE_STARTED_TYPES` or `HANDLE_MAP`, a page's
+13. Adversarial rows: no page-started message (any type in `PAGE_STARTED_TYPES` or `HANDLE_MAP`, a page's
     `INJECT_MESSAGE` or steer) sets or clears a hold, sets the opt-in, or resumes a held session; the Pause and Resume
     commands from a tab-relayed sender are refused; a page asking for an event-receiving session gets the stated
     refusal.
