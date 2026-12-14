@@ -12,7 +12,7 @@ const { jsonResponse, loadBackground } = require("./helpers");
 
 const PP = await import("../src/sw/policy-proposal.ts");
 const { DEFAULT_CONFIG } = await import("../src/contract/contract-config.ts");
-const { SETTING_CLASSES, modelWritable } = await import("../src/setting-class.ts");
+const { SETTING_CLASSES, modelWritable, settingTakes } = await import("../src/setting-class.ts");
 const { evalPolicy } = await import("../src/readonly-exec/policy-realm.ts");
 
 const T = { timeout: 60000 };
@@ -402,7 +402,7 @@ test("a constant a key can never hold, beside c.key === that key, is refused wit
 test("settingTakes describes every key the agent may change, from its declaration alone (enumerated, not sampled)", async () => {
     const { SETTING_CLASSES, modelWritable } = await import("../src/setting-class.ts");
     for (const k of Object.keys(SETTING_CLASSES).filter((k) => modelWritable(k))) {
-        const t = PP.settingTakes(k);
+        const t = settingTakes(k);
         assert.ok(typeof t === "string" && t.length > 3 && !/undefined/.test(t), `${k}: ${t}`);
     }
 });

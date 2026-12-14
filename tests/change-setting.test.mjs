@@ -45,22 +45,30 @@ test("an unknown key is refused", async () => {
 
 test("a secret key is refused as neither readable nor changeable", async () => {
     assert.equal(SETTING_CLASSES.apiKey.class, "secret");
-    assert.match(await refused({ key: "apiKey", value: "sk-x" }), /secret setting/);
+    assert.equal(await refused({ key: "apiKey", value: "sk-x" }), "Error: apiKey is a secret setting: it can be neither read nor changed by a run.");
 });
 
 test("a gate key is refused, and the refusal points at its Settings link", async () => {
     assert.equal(SETTING_CLASSES.autoApproveReadonly.class, "gate");
     const e = await refused({ key: "autoApproveReadonly", value: false }, { autoApproveReadonly: true });
     assert.ok(e.includes("window-ml:setting/autoApproveReadonly"), e);
+    assert.ok(e.startsWith("Error: autoApproveReadonly decides which calls run without asking, so a run cannot change it. The person can, in Settings: "), e);
 });
 
 test("a missing value is refused", async () => {
     assert.match(await refused({ key: "theme" }), /needs `value`/);
 });
 
-test("a value of the wrong type is refused", async () => {
-    assert.match(await refused({ key: "autoTitles", value: "yes" }), /is not one/);
-    assert.match(await refused({ key: "pythonIdleMinutes", value: "5" }), /is not one/);
+test("a value of the wrong type for an ordinary key is refused with what the key takes", async () => {
+    assert.equal(await refused({ key: "autoTitles", value: "yes" }), `Error: "yes" is not a value autoTitles takes: it takes true or false.`);
+    assert.equal(await refused({ key: "pythonIdleMinutes", value: "5" }), `Error: "5" is not a value pythonIdleMinutes takes: it takes a whole number of 0 or more.`);
+});
+
+test("a guarded key and a model key keep the type refusal that names an example value", async () => {
+    assert.equal(SETTING_CLASSES.shellRoots.class, "guarded");
+    assert.equal(await refused({ key: "shellRoots", value: 5 }), "Error: shellRoots takes a value like []; 5 is not one.");
+    assert.equal(SETTING_CLASSES.utilityModel.domain.kind, "model");
+    assert.equal(await refused({ key: "utilityModel", value: 5 }), `Error: utilityModel takes a value like ""; 5 is not one.`);
 });
 
 test("a string over SETTING_STRING_MAX is refused", async () => {
@@ -68,7 +76,80 @@ test("a string over SETTING_STRING_MAX is refused", async () => {
 });
 
 test("an enum key given a word outside its domain is refused", async () => {
-    assert.match(await refused({ key: "theme", value: "neon" }, { theme: "auto" }), /"neon" is not one/);
+    const { CONFIG_ENUMS } = await import("../src/setting-class.ts");
+    assert.equal(await refused({ key: "theme", value: "neon" }, { theme: "auto" }), `Error: "neon" is not a value theme takes: it takes one of ${CONFIG_ENUMS.theme.map((w) => JSON.stringify(w)).join(", ")}.`);
+});
+
+// --- a value outside its key's domain: the refusal says what the key takes ---
+
+test("each domain kind's refusal names what the key takes, as one sentence", async () => {
+    const rows = [
+        [{ key: "labelMatch", value: "fuzzy" }, `Error: "fuzzy" is not a value labelMatch takes: it takes one of "hybrid", "edit", "trigram", "tokenset".`],
+        [{ key: "detachedTaskMaxMin", value: 90 }, "Error: 90 is not a value detachedTaskMaxMin takes: it takes a whole number from 1 to 60."],
+        [{ key: "electricityPerKwh", value: -1 }, "Error: -1 is not a value electricityPerKwh takes: it takes a number of 0 or more."],
+        [{ key: "electricityVat", value: 37 }, "Error: 37 is not a value electricityVat takes: it takes a fraction from 0 to under 1 (0.37 for 37 %)."],
+        [{ key: "electricityOffPeakHours", value: "night" }, `Error: "night" is not a value electricityOffPeakHours takes: it takes a span of hours like "23-7".`],
+        [{ key: "electricityCurrency", value: "euro" }, `Error: "euro" is not a value electricityCurrency takes: it takes a currency code like "EUR".`],
+        [{ key: "electricityTz", value: "Area/Nowhere" }, `Error: "Area/Nowhere" is not a value electricityTz takes: it takes an IANA time zone like "Area/City", or "" for this device's.`],
+        [{ key: "electricityZone", value: "a b" }, `Error: "a b" is not a value electricityZone takes: it takes a bidding zone's code (letters, digits, "-"), or "" for none.`],
+    ];
+    for (const [args, want] of rows) assert.equal(await refused(args), want, args.key);
+});
+
+/** A value of the key's TYPE that its domain refuses, per kind; boolean takes every boolean, and model is the server's list. */
+const OUTSIDE = {
+    enum: () => "~not-a-word~",
+    number: (d) => d.min - 1,
+    hours: () => "night",
+    currency: () => "euro",
+    timezone: () => "Area/Nowhere",
+    "zone-code": () => "a b",
+};
+
+/** A value of the wrong TYPE for a key whose default is `d`. */
+const wrongType = (d) => typeof d === "string" ? 5 : typeof d === "number" ? "5" : typeof d === "boolean" ? "yes" : 5;
+
+test("every ordinary non-model key: a wrong type, and a value outside its domain, end with settingTakes(key) (enumerated)", async () => {
+    const { DOMAIN_KINDS, modelWritable, settingTakes } = await import("../src/setting-class.ts");
+    const { SETTING_PLACES } = await import("../src/contract/contract-config.ts");
+    const seen = new Set();
+    let keys = 0;
+    for (const [key, decl] of Object.entries(SETTING_CLASSES)) {
+        if (decl.class !== "ordinary" || decl.domain.kind === "model" || !modelWritable(key, SETTING_PLACES)) continue;
+        const takes = settingTakes(key);
+        // No ordinary key falls back to a bare type: every one has a domain the sentence describes.
+        assert.ok(!["a list of strings", "a string", "a number", "a boolean", "a object"].includes(takes), `${key}: settingTakes says only "${takes}"`);
+        const kind = decl.domain.kind;
+        const values = [wrongType(DEFAULT_CONFIG[key])];
+        if (kind !== "boolean") {
+            assert.ok(OUTSIDE[kind], `no value outside a "${kind}" domain: add one to OUTSIDE, and settingTakes a sentence for it`);
+            values.push(OUTSIDE[kind](decl.domain));
+        }
+        for (const value of values) {
+            const e = await refused({ key, value });
+            assert.equal(e, `Error: ${JSON.stringify(value)} is not a value ${key} takes: it takes ${takes}.`, `${key} = ${JSON.stringify(value)}`);
+            assert.doesNotMatch(e, / {2}/, key);
+        }
+        seen.add(kind);
+        keys++;
+    }
+    assert.ok(keys > 20, `only ${keys} keys enumerated`);
+    assert.deepEqual([...seen].sort(), DOMAIN_KINDS.filter((k) => k !== "model").sort(), "a domain kind with no writable key goes untested");
+});
+
+test("the 80-character cap cuts the echoed value only: the key's word list comes whole", async () => {
+    const value = "w".repeat(200);
+    const e = await refused({ key: "labelMatch", value });
+    assert.equal(e, `Error: ${JSON.stringify(value).slice(0, 80)} is not a value labelMatch takes: it takes one of "hybrid", "edit", "trigram", "tokenset".`);
+    assert.ok(!e.includes("w".repeat(80)), "the echoed value is cut at 80 characters");
+});
+
+test("a string over SETTING_STRING_MAX on an ordinary key is refused for its length, before its domain", async () => {
+    assert.equal(await refused({ key: "electricityOffPeakHours", value: "x".repeat(S.SETTING_STRING_MAX + 1) }), `Error: electricityOffPeakHours takes at most ${S.SETTING_STRING_MAX} characters.`);
+});
+
+test("a model key's refusal of an unlisted id is the server-list one, never the domain sentence", async () => {
+    assert.equal(await refused({ key: "utilityModel", value: "m9" }), `Error: "m9" is not a model the server offers here (ml.models() lists them).`);
 });
 
 test("a value equal to the current one is refused as already set", async () => {
