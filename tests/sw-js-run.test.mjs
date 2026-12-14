@@ -96,10 +96,11 @@ test("the offscreen document gone once is created again and the cell runs; gone 
     assert.equal((await runJsCell({ run: "r4", script: "x" }, once)).value, 1);
     assert.deepEqual([calls, forgot], [2, 1]);
 
-    let handle;
-    const always = { send: (m) => { handle = m.wire.client; return gone(); }, ensure: async () => {}, forget() {}, open: openWireClient };
+    let handle, attempts = 0, forgets = 0;
+    const always = { send: (m) => { attempts++; handle = m.wire.client; return gone(); }, ensure: async () => {}, forget() { forgets++; }, open: openWireClient };
     const r = await runJsCell({ run: "r5", script: "x" }, always);
     assert.deepEqual([r.ok, r.stop, r.message, r.broken], [false, "crashed", JS_NO_HOST, true]);
+    assert.deepEqual([attempts, forgets], [2, 1], "the second failure is the crash, not a third attempt");
     assert.equal(wireClient(handle), undefined, "no client outlives a document that is gone");
     assert.equal(deliverIfOpen(handle, { seq: 1, value: "late" }, () => assert.fail("nothing is pushed")), false);
 });
