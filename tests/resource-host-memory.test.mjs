@@ -250,6 +250,29 @@ test("tip rows: resident absent says 'not reported' and names no runner figure",
     assert.equal(c.swap, null);
 });
 
+test("tip rows: shmem above pinned (both captures) is the runner's, outside column 2, and the tip still draws", () => {
+    for (const row of [PS_FULL, PS_SPILL]) {
+        const h = row.host_memory;
+        assert.ok(h.resident.shmem > h.pinned, "the CUDA runtime's share on top of the staging buffers");
+        const m = M.residencyFrom(row);
+        const c = B.hostColumnRows(m.memoryHost, m.hostMemory);
+        assert.ok(c, "still draws");
+        assert.equal(c.total, hostTotal(row.memory_host), "one total, memory_host's sum");
+        assert.equal(c.heldRows.reduce((n, r) => n + r.bytes, 0), c.total, "column 2 sums to it with nothing of the runner's");
+        assert.deepEqual(c.heldRows.map((r) => r.key), ["mapped", "pinned", "allocated"]);
+        assert.match(c.runner, /^runner process: .* shmem$/);
+    }
+});
+
+test("tip rows: an old server's row and frame print no zeros and no 'not reported'", () => {
+    for (const [split, memory] of [[M.residencyFrom(PS_OLD).memoryHost, undefined], [M.memorySplit(LC_SPILL.memory_host, 0), undefined]]) {
+        const c = B.hostColumnRows(split, memory);
+        const text = [...c.forRows.map((r) => M.formatBytes(r.bytes)), c.inRam, c.runner, c.swap].filter(Boolean).join(" | ");
+        assert.doesNotMatch(text, /\b0 B\b|not reported/);
+        assert.ok(c.forRows.every((r) => r.bytes > 0), "a zero part is dropped, not printed");
+    }
+});
+
 // --- the load span: load.complete's host memory, for the tip only ---
 
 test("load span: a new server's load.complete carries both breakdowns as measuredHost", () => {

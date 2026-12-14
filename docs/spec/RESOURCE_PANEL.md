@@ -745,6 +745,12 @@ subdivided with, so the tip and the plot are one picture rather than two picture
   `allocated`) regroups the same bytes by what the kernel can do with them. Both sum to the same total,
   to the byte, so the tip shows them as two columns over one figure, never as one stack of seven. The
   runner's `resident.anon`, `.shmem` and `.swap` may follow, labelled as the runner process's.
+  The labels, as built (one component draws the drilled-in tip and the load tip): a header "on the host
+  <total>", the total being `memory_host`'s sum, printed once and by neither column; column 1 is
+  `memory_host`'s parts under the existing part labels; column 2 is "mapped", "pinned" and "allocated",
+  then "<x> of mapped in RAM", or "in RAM: not reported" without `resident`. Below both columns,
+  never inside column 2 and never summed with it: "runner process: <a> anon, <b> shmem", only with
+  `resident`, and "runner swapped <x>" only above zero. An old server's row or frame gets column 1 alone.
 
 ### 4.9 Which instant a figure describes
 
