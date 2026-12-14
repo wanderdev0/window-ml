@@ -10,7 +10,7 @@ import { evalPolicy, type PolicyEffect } from "../readonly-exec";
 import { POLICY_STEPS } from "../readonly-exec/policy-realm";
 import { policyLiterals, type PolicyLiterals } from "../readonly-exec/policy-literals";
 import { actFacts, fetchFacts, navigateFacts, type ActRecord } from "./sw-policies";
-import { CONFIG_ENUMS, SETTING_CLASSES, configTypeOk, domainAllows, knownTimeZones, modelWritable, settingDecl, settingWidens, type SettingDecl, type SettingDomain } from "../setting-class";
+import { CONFIG_ENUMS, SETTING_CLASSES, configTypeOk, domainAllows, knownTimeZones, modelWritable, settingDecl, settingTakes, settingWidens, type SettingDecl, type SettingDomain } from "../setting-class";
 import { DEFAULT_CONFIG, modelFilterAllows, type MlConfig } from "../contract/contract-config";
 import { SETTING_TEXT } from "../setting-text";
 import { settingFacts } from "./sw-change-setting";
@@ -595,29 +595,6 @@ export function measureSettingRows(rows: readonly PolicyProposal[], deps: Settin
         measures.push(b);
     }
     return { measures };
-}
-
-/** What a key takes, in words, from its declaration: generated, so a new setting or domain needs no sentence here. */
-export function settingTakes(key: string): string {
-    const decl = settingDecl(key);
-    const d = (DEFAULT_CONFIG as unknown as Record<string, unknown>)[key];
-    if (decl?.class === "ordinary") {
-        const m = decl.domain;
-        switch (m.kind) {
-            case "boolean": return "true or false";
-            case "enum": return `one of ${m.words.map((w) => JSON.stringify(w)).join(", ")}`;
-            // A percent stored as a fraction: the panel shows 37, the key holds 0.37, and a bare range invites 37.
-            case "number": if (m.fraction) return `a fraction from ${m.min} ${m.below !== undefined ? `to under ${m.below}` : `to ${m.max}`} (0.37 for 37 %)`;
-                return `${m.integer ? "a whole number" : "a number"} ${m.max !== undefined ? `from ${m.min} to ${m.max}` : m.below !== undefined ? `from ${m.min} to under ${m.below}` : `of ${m.min} or more`}`;
-            case "hours": return `a span of hours like "23-7"`;
-            case "currency": return "a currency code like \"EUR\"";
-            case "timezone": return "an IANA time zone like \"Area/City\", or \"\" for this device's";
-            case "zone-code": return "a bidding zone's code (letters, digits, \"-\"), or \"\" for none";
-            case "model": return "a model id the server lists";
-        }
-    }
-    if (Object.prototype.hasOwnProperty.call(CONFIG_ENUMS, key)) return `one of ${CONFIG_ENUMS[key].map((w) => JSON.stringify(w)).join(", ")}`;
-    return Array.isArray(d) ? "a list of strings" : `a ${typeof d}`;
 }
 
 /**
