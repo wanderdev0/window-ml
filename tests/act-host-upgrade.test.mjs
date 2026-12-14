@@ -115,6 +115,17 @@ test("a stored fetch deny that reads the dot off the host still denies a fetch o
     assert.equal(j.brokenAsk, undefined);
 });
 
+test("a stored fetch allow that throws on the canonical facts but would hold on the spelling as written does not pass", async () => {
+    // An allow never reads the former facts, broken or not: here it throws on the canonical URL (`match` is null) and
+    // would decide the URL as written. The act twin is not written: act has former facts only on a dotted host, where the
+    // trailing-dot gate answers before any allow is read.
+    const M = await loadOver([fetchRec("allow-upper", "allow", '(c) => c.url.match(/^HTTPS:/)[0] === "HTTPS:"', 1760000000008)], "throw-allow");
+    const j = M.judgeCall(undefined, "fetch", M.fetchFacts("HTTPS://site.example/data.csv"));
+    assert.equal(j.decision, undefined, JSON.stringify(j));
+    assert.equal(j.broken[0]?.policy.label, "allow-upper", "the throw is recorded");
+    assert.equal(j.brokenAsk, undefined, "a broken allow is no opinion");
+});
+
 // --- a host with two trailing dots: one is dropped, never every one ---
 
 test("a host spelled with two trailing dots keeps one: a deny on the host with one dot matches it, a deny on the bare host does not", async () => {
