@@ -16,7 +16,7 @@
 // a new test file lands in `core` and runs by default rather than falling out of every bucket and being
 // silently skipped, which is the failure mode a hand-kept list of ALL the genres would have. The cost is
 // that a new SLOW file lands in `core` and makes it less fast, which `--timings` is for.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import os from "node:os";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
@@ -256,6 +256,17 @@ if (args.includes("--list")) {
     process.exit(0);
 }
 
+// The live rows are armed by ASKING for them, and by nothing else; what counts as asking is test-live-arm.mjs's.
+armLive(args);
+// TEST_LIVE_ARM_REPORT=1 prints that decision and exits, because an UNARMED decision has no other observable effect:
+// the child rows in tests/live-rows.test.mjs read it. The flag is the PROCESS ENVIRONMENT's alone — test.mjs never
+// loads .env, and a value a file could set would turn a plain run into an exit-0 no-op. Synchronous, because the
+// checks below block the event loop: a write callback would fire only after the stale-bundle check had exited 1.
+if (process.env.TEST_LIVE_ARM_REPORT === "1") {
+    writeSync(1, `test.mjs: ${process.env.LIVE === "1" ? "ARMED" : "not armed"} for ${JSON.stringify(args)}\n`);
+    process.exit(0);
+}
+
 // HOW MANY FILES AT ONCE. `node --test` already gives each file its own process, so the only thing that was
 // stopping them overlapping was this being pinned to 1 — and the suite is dominated by its slowest files,
 // so overlapping them takes the wall clock down to roughly the slowest one. That is also why a 400-test file
@@ -451,7 +462,6 @@ function runFiles(list) {
 // `--files a.test.mjs tests/b.test.mjs` runs exactly those, whatever genre they fall in. It exists because
 // `scripts/test-cover.mjs` can name the handful of files a change can reach, and the honest command for that set is
 // the set — not the genre that happens to contain them, which for anything in `core` is a hundred and twenty-three.
-armLive(args);   // one call for both branches: the ask is a property of argv, not of the branch taken
 const fileArg = args.indexOf("--files");
 if (fileArg >= 0) {
     const wanted = args.slice(fileArg + 1).filter((a) => !a.startsWith("-")).map((f) => f.replace(/^tests\//, ""));
