@@ -51,7 +51,7 @@ export const SETTING_TEXT: Readonly<Partial<Record<keyof MlConfig, SettingText>>
     electricityZone: { name: "Spot price zone", tip: "Dynamic contract: the bidding zone your price comes from. Your box decides which zone it serves; this setting names it on the record of each call, and the extension cannot check it. Empty: a dynamic contract prices nothing." },
     electricityTz: { name: "Contract time zone", tip: "Dynamic contract: the time zone whose clock hours your contract prices, as an IANA name (Area/City). Empty: this device's zone. A name this browser does not know prices nothing." },
     electricityAddersPerKwh: { name: "Surcharges (per kWh)", tip: "Dynamic contract: everything your contract adds to each kWh's spot price before VAT (a supplier fee, an energy tax), summed. Any number, negative included; empty is 0." },
-    electricityVat: { name: "VAT (%)", tip: "Dynamic contract: the VAT on each kWh, as a percent (21 for 21 %). From 0 to under 100; empty is 0." },
+    electricityVat: { name: "VAT (%)", tip: "Dynamic contract: the VAT on each kWh, as a percent (37 for 37 %). From 0 to under 100; empty is 0." },
     sessionArchive: { name: "Archive sessions instead of deleting them" },
     cardCorner: { name: "Card corner" },
     agentHud: { name: "Agent HUD progress indicator visibility" },

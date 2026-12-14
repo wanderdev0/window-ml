@@ -426,13 +426,13 @@ test("VAT out of range: the call records it as stored, prices nothing, and ONE h
     const at = new Date(HOUR + 60_000);
     const from = (await housekeeping.all()).length;
     for (const vat of [0, 0.99]) assert.notEqual(electricityForCall({ ...DYN_CFG, electricityVat: vat }, at, { sha: "x", series }).perKwh, null, `vat ${vat} prices`);
-    for (const vat of [1, 21, -0.2, NaN, 21, 21]) {
+    for (const vat of [1, 37, -0.2, NaN, 37, 37]) {
         const e = electricityForCall({ ...DYN_CFG, electricityVat: vat }, at, { sha: "x", series });
         assert.equal(e.perKwh, null, `vat ${vat} prices nothing`);
         assert.ok(Object.is(e.dynamic.vat, vat), "recorded as stored");
     }
     const lines = (await since(from)).recs.filter((r) => r.kind === "bad-vat");
-    assert.deepEqual(lines.map((r) => r.detail.vat), ["1", "21", "-0.2", "NaN"], "one line per refused value, not per call");
+    assert.deepEqual(lines.map((r) => r.detail.vat), ["1", "37", "-0.2", "NaN"], "one line per refused value, not per call");
     assert.ok(lines.every((r) => r.level === "warn" && r.key === "electricityVat"));
 });
 

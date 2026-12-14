@@ -123,13 +123,13 @@ export function dynamicPerKwh(series: SpotSeries, start: number, addersPerKwh: n
     return Number.isFinite(p) ? p : null;
 }
 
-/** True for a VAT rate a dynamic price may use: a fraction, 0 <= vat < 1. A percent stored as a whole number (21), a
+/** True for a VAT rate a dynamic price may use: a fraction, 0 <= vat < 1. A percent stored as a whole number (37), a
  * negative or a non-number is refused, and prices nothing. */
 export function vatValid(vat: unknown): vat is number {
     return typeof vat === "number" && Number.isFinite(vat) && vat >= 0 && vat < 1;
 }
 
-/** A stored VAT fraction as the percent the Settings field shows ("21" for 0.21), "" for 0 or a non-number; a stored
+/** A stored VAT fraction as the percent the Settings field shows ("37" for 0.37), "" for 0 or a non-number; a stored
  * value out of range shows as it is (150 for 1.5), so the person sees what is refused. */
 export function vatPercent(vat: unknown): string {
     return typeof vat === "number" && Number.isFinite(vat) && vat !== 0 ? String(Number((vat * 100).toPrecision(12))) : "";

@@ -55,15 +55,15 @@ test("a price is set: in dynamic mode when the zone is named, whatever the flat 
 
 // --- the VAT bound: a fraction, 0 <= vat < 1 ---
 
-test("VAT: 0 and 0.99 are fractions; 1, 21 (a percent stored as is), a negative and NaN are refused", () => {
+test("VAT: 0 and 0.99 are fractions; 1, 37 (a percent stored as is), a negative and NaN are refused", () => {
     for (const v of [0, 0.2, 0.99]) assert.equal(vatValid(v), true, String(v));
-    for (const v of [1, 21, -0.1, NaN, Infinity, "0.2", null, undefined]) assert.equal(vatValid(v), false, String(v));
+    for (const v of [1, 37, -0.1, NaN, Infinity, "0.2", null, undefined]) assert.equal(vatValid(v), false, String(v));
 });
 
 test("VAT: a refused value prices nothing, every hour of it, and a valid one prices at (1 + vat)(spot + adders)", () => {
     const text = body(Date.UTC(2026, 5, 10, 14), 4, () => 100);   // 0.10 per kWh
     const at = [[Date.UTC(2026, 5, 10, 14, 30), 3.6e6, 0]];      // 1 kWh
-    for (const vat of [1, 21, -0.5, NaN]) {
+    for (const vat of [1, 37, -0.5, NaN]) {
         const p = pricePeriods(share(at), [[0, dyn({ vat })]], spotOf(text));
         assert.equal(p.cost, null, `vat ${vat} prices nothing`);
         close(p.unpricedJ, 3.6e6, `vat ${vat}: the energy is kept, unpriced`);
@@ -72,7 +72,7 @@ test("VAT: a refused value prices nothing, every hour of it, and a valid one pri
 });
 
 test("VAT: the Settings field shows the stored fraction as a percent, and a stored value out of range as it is", () => {
-    assert.equal(vatPercent(0.21), "21");
+    assert.equal(vatPercent(0.37), "37");
     assert.equal(vatPercent(0.07), "7");
     assert.equal(vatPercent(0), "");
     assert.equal(vatPercent(NaN), "");

@@ -294,7 +294,7 @@ The box decides which zone its price service serves; `electricityZone` names it 
 no table from zone to time zone in the repository: `electricityTz` empty means the device's zone. A zone this runtime
 does not know prices nothing (the parser's `bad-zone`), never on the device's clock.
 
-A stored `electricityVat` outside `0 <= vat < 1` is refused: a percent stored as 21 would otherwise price at 2,100 %. It
+A stored `electricityVat` outside `0 <= vat < 1` is refused: a percent stored as 37 would otherwise price at 3,700 %. It
 prices nothing, is recorded as stored, and writes one housekeeping line (`bad-vat`) per value per worker.
 
 Two readers test "a price is set" by `electricityPerKwh > 0` today and must learn the dynamic mode: the spend chip's
@@ -402,7 +402,7 @@ outside it, so the session costs never add up to a bill.
 | The attribution is shown as plain text; a body with markdown or markup in `license_info` draws it inert | the spend view's tests (found with `node scripts/test-cover.mjs`), beside `tests/tooltip-text.test.mjs` |
 | A body whose `unit` is not the expected one prices nothing; the unit is never guessed | the spot parser's tests |
 | A config without `electricityMode` reads as "auto" and prices as before | `tests/electricity-dynamic.test.mjs`, `tests/sw-prices.test.mjs` |
-| A stored VAT of 1, 21, a negative or NaN prices nothing and writes one housekeeping line; 0 and 0.99 price | the same |
+| A stored VAT of 1, 37, a negative or NaN prices nothing and writes one housekeeping line; 0 and 0.99 price | the same |
 | An unknown contract zone prices nothing (`bad-zone`), never on the device's clock; a 23- and a 25-hour day on a zone that is not the device's | `tests/electricity-dynamic.test.mjs` |
 | The licence string is cut at 200 characters; markup in it draws inert | `tests/electricity-dynamic.test.mjs`, `tests/bench-electricity.test.mjs` |
 | The forecast's pace is the median gap; fewer than two finished runs give Wh only | `tests/bench-spend-predict.test.mjs` |

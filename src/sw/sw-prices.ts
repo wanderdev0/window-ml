@@ -258,7 +258,7 @@ function noteBadVat(vat: unknown): void {
     const k = String(vat);
     if (badVatLogged.has(k)) return;
     badVatLogged.add(k);
-    recordHousekeeping({ level: "warn", subsystem: "prices", kind: "bad-vat", key: "electricityVat", detail: { why: "the VAT setting is not a fraction from 0 to under 1 (a percent stored as 21 is 2,100 %), so a dynamic price prices nothing", vat: k } });
+    recordHousekeeping({ level: "warn", subsystem: "prices", kind: "bad-vat", key: "electricityVat", detail: { why: "the VAT setting is not a fraction from 0 to under 1 (a percent stored as 37 is 3,700 %), so a dynamic price prices nothing", vat: k } });
 }
 
 /**
