@@ -1,0 +1,348 @@
+// js-sandbox-routing.test.mjs — where an `exec` of a run with NO tab goes once the JS sandbox is routed (tier 2 P3,
+// docs/spec/JS_SANDBOX.md, "What happens to tier 1's refusal" and "Rows"): inside the dialect, the worker's survey
+// answers; a script that needs the page reads C2 before any gate; anything else asks, and once approved runs in the
+// sandbox; with `autoApproveReadonly` off every exec asks first and the survey still classifies after the approval.
+//
+// Written before the routing (the finder lane's rows, R): a row the routing must turn is `{ todo }`, naming what is
+// open, so the suite stays green and the row reports its failure until P3 removes the `todo`. A row that holds today
+// (tier 1's answered and C2 routes, which P3 keeps) is a plain row.
+//
+// Each test is a run in the real bundle (`dist/background.js` in node:vm, tests/helpers.js `loadBackground`), started
+// over the session channel as the start form's "No tab" does. The offscreen document is played here: `JS_RUN` and
+// `JS_END_RUN` are recorded, and a cell is answered by `sandbox(msg, bg)`, which may make the cell's `ml` calls over
+// the real ML_CALL handler first, as the offscreen document would.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { SETTING_TEXT } from "../src/setting-text.ts";
+import { JS_BOUND_TEXT } from "../src/js-sandbox/limits.ts";
+import { UNREADABLE } from "../src/js-sandbox/js-cell.ts";
+import { OUTPUT_CAP } from "../src/contract/contract-pointers.ts";
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+
+const SITE_URL = "https://site.example/page";
+const PAGE = { url: "chrome-extension://test/sidebar/chat.html" };
+const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html", origin: "chrome-extension://test" };
+const T = { timeout: 60000 };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+/** Waits until `done()` holds, for at most `cap` macrotasks. */
+async function until(done, cap = 8000) { for (let i = 0; i < cap && !done(); i++) await tick(); return done(); }
+/** An exec call of `js`, with `world` when given. */
+const exec = (js, world) => ({ name: "exec", args: { js, ...(world ? { world } : {}) } });
+
+/** What the routing owes, named once for every `todo` row. */
+const OPEN = "open until P3 routes an approved no-tab exec to the sandbox (JS_SANDBOX.md, P3)";
+const OPEN_END = "open until P3 calls endJsRun at the run's end (the coordinator's condition, 2026-12-14)";
+
+/** The value a played cell returns, so a row can tell the sandbox's answer from any other. */
+const SANDBOX_VALUE = "sandbox-answered-4417";
+const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogChars: 0, broken: false });
+
+/**
+ * A run with no tab, its model calling `calls` in order and then answering "done".
+ * @param o.cfg settings added to the defaults
+ * @param o.local stored values the worker starts with (a secret registry, say)
+ * @param o.gates `(gate) => boolean | null`: how the person answers a step's own gate; null leaves it
+ * @param o.sandbox `(msg, bg) => answer`: the offscreen document's answer to a JS_RUN; absent, the cell returns
+ *  {@link SANDBOX_VALUE}
+ * @param o.wait false to return as soon as the run starts (a row that stops it itself)
+ * @returns the worker, the run's hash, `results()` (what the model read back for each tool call, in order), `cards`
+ *  (every step gate shown), `jsRuns`, `jsEnds`, `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
+ */
+async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true } = {}) {
+    const script = [...calls];
+    const cards = [], jsRuns = [], jsEnds = [];
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", ...cfg },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
+        ...(local ? { local } : {}),
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            const step = script.shift();
+            if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${Math.random()}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (msg.payload.finish || msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
+            return { result: "ran on the tab" };
+        },
+    });
+    bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
+    // The offscreen document's JS host, played: the cell's message is kept, and answered by `sandbox`.
+    const send = bg.context.chrome.runtime.sendMessage;
+    bg.context.chrome.runtime.sendMessage = async (msg, ...rest) => {
+        if (msg?.type === "JS_RUN") { jsRuns.push(structuredClone(msg)); return sandbox ? sandbox(msg, bg) : ok(); }
+        if (msg?.type === "JS_END_RUN") { jsEnds.push(structuredClone(msg)); return undefined; }
+        return send(msg, ...rest);
+    };
+    const port = bg.connect("ml-sessions", PAGE);
+    port.send({ type: "sessions" });
+    port.send({ type: "cmd", id: 900, command: { type: "agent.start", runtime: "local", task: "probe", maxSteps: 20, target: { kind: "detached" } } });
+    assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 900)), "agent.start is answered");
+    const started = port.messages.find((m) => m.type === "result" && m.id === 900).result;
+    assert.equal(started.ok, true, `agent.start with no tab starts: ${JSON.stringify(started)}`);
+    const hash = started.data.session.hash;
+    port.send({ type: "events", sub: 1, hash });
+    const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
+    let cmdId = 5000;
+    const command = (c) => port.send({ type: "cmd", id: ++cmdId, command: c });
+    const answer = (seq, decision) => command({ type: "approval.answer", session: { runtime: "local", hash }, seq, decision });
+    const watch = setInterval(() => {
+        for (const g of bg.context.__mlApprovals.list()) {
+            if (g.askId != null || cards.some((c) => c.key === g.key)) continue;
+            cards.push(g);
+            const d = gates?.(g);
+            if (d != null) answer(g.seq ?? g.step, d ? "approve" : "deny");
+        }
+        for (const m of port.messages) {
+            const ev = m.type === "stream" && m.message?.type === "event" ? m.message.event : null;
+            if (ev?.awaitingApproval && !cards.some((c) => c.key === `ui:${ev.seq}`)) {
+                cards.push({ key: `ui:${ev.seq}`, seq: ev.seq, tool: ev.tool, arguments: ev.arguments });
+                const d = gates?.(ev);
+                if (d != null) answer(ev.seq, d ? "approve" : "deny");
+            }
+        }
+    }, 1);
+    const bodies = () => bg.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => c.body);
+    const r = {
+        bg, hash, script, port, live, cards, jsRuns, jsEnds,
+        results: () => (bodies().at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)),
+        tabSends: () => bg.tabMessages.filter(([, m]) => m?.type !== "ML_DEBUG_TO_PAGE"),
+        injected: () => (bg.scriptingCalls ?? []).filter(([k]) => k === "executeScript"),
+        cancel: () => command({ type: "session.cancel", session: { runtime: "local", hash } }),
+        stop: () => clearInterval(watch),
+    };
+    if (wait) { await until(() => script.length === 0 && !live(), 20000); r.stop(); }
+    return r;
+}
+
+/** Asserts that nothing of the run reached a tab or a world. */
+function reachedNoTab(r, what) {
+    assert.deepEqual(r.tabSends().map(([t, m]) => `${t}:${m.type}`), [], `${what}: nothing was sent to a tab`);
+    assert.equal(r.injected().length, 0, `${what}: no script was injected into any world`);
+    for (const t of r.results()) assert.doesNotMatch(t, /ran on the tab/, `${what}: a tab answered`);
+}
+
+const ALWAYS = () => true;
+const NEVER = () => false;
+
+// What the model reads, as move-run's src/sw/no-tab.ts builds it today: C2 stays; C3 and C4 are retired by P3.
+const C2_HEAD = "Error: this run has no tab, so a script here has no `document` or page.";
+const C3_HEAD = "Error: with no tab, `exec` runs only a read-only script, and this one is not: ";
+const C4_HEAD = "Error: with no tab, `exec` runs only read-only scripts, and \"";
+const SETTING = SETTING_TEXT.autoApproveReadonly.name;
+
+// The routing's inputs, each as a script: answered by the survey, needing the page, and outside the dialect (not
+// read-only, but reaching no page).
+const INSIDE = "JSON.stringify([1, 2, 3].map((x) => x * 2))";
+const NEEDS_PAGE = ["document.title", "document.querySelectorAll('a').length", "document.body.remove()"];
+const OUTSIDE = [
+    "let n = 0; for (let i = 0; i < 3; i++) { n += i; } return n",
+    "JSON.parse = null; return 1",
+    "return eval('1')",
+    "return new Function('return 1')()",
+];
+
+// --- autoApproveReadonly on: what P3 keeps ---
+
+test("inside the dialect, a no-tab exec is answered by the survey: no card, and no cell reaches the sandbox", T, async () => {
+    const r = await run({ calls: [exec(INSIDE)] });
+    assert.deepEqual(r.results(), ["[2,4,6]"]);
+    assert.deepEqual(r.cards.map((c) => c.key), [], "nothing asked");
+    assert.deepEqual(r.jsRuns, [], "the sandbox never sees a script the survey answers");
+    reachedNoTab(r, "inside");
+});
+
+test("a script that needs the page, or asks for the page's world, reads C2 before any gate: no card, no sandbox", T, async () => {
+    const r = await run({ calls: [...NEEDS_PAGE.map((js) => exec(js)), exec("1 + 1", "page")], gates: ALWAYS });
+    const out = r.results();
+    assert.equal(out.length, NEEDS_PAGE.length + 1, "every exec answered");
+    for (const t of out) assert.ok(t.startsWith(C2_HEAD), `C2: ${t.slice(0, 120)}`);
+    assert.deepEqual(r.cards.map((c) => c.key), [], "no person is asked about a script that cannot work with no page");
+    assert.deepEqual(r.jsRuns, []);
+    reachedNoTab(r, "needs-page");
+});
+
+// --- autoApproveReadonly on: a script outside the dialect asks, then runs in the sandbox ---
+
+test("outside the dialect, a no-tab exec asks the person, once per script, with the script on the card", { ...T, todo: OPEN }, async () => {
+    const r = await run({ calls: OUTSIDE.map((js) => exec(js)), gates: NEVER });
+    assert.equal(r.cards.length, OUTSIDE.length, `one card a script: ${JSON.stringify(r.cards.map((c) => c.tool))}`);
+    for (const c of r.cards) assert.equal(c.tool, "exec");
+    for (const t of r.results()) assert.ok(!t.startsWith(C3_HEAD), `C3 is retired: ${t.slice(0, 120)}`);
+});
+
+test("approved, each out-of-dialect script runs in the sandbox exactly once, as written, for its own run, and the model reads its value", { ...T, todo: OPEN }, async () => {
+    const r = await run({ calls: OUTSIDE.map((js) => exec(js)), gates: ALWAYS });
+    assert.deepEqual(r.jsRuns.map((m) => m.script), OUTSIDE, "one JS_RUN a script, its text unchanged");
+    for (const m of r.jsRuns) {
+        assert.equal(m.run, r.hash, "the cell is the run's own");
+        assert.match(String(m.wire?.client), /^mlw-/, "the cell carries its own wire client");
+    }
+    assert.equal(new Set(r.jsRuns.map((m) => m.wire.client)).size, OUTSIDE.length, "a fresh client each cell");
+    const out = r.results();
+    assert.equal(out.length, OUTSIDE.length);
+    for (const t of out) assert.ok(t.includes(SANDBOX_VALUE), `the sandbox's value reached the model: ${t.slice(0, 120)}`);
+    reachedNoTab(r, "approved, sandbox");
+});
+
+test("denied, an out-of-dialect script runs nowhere: no sandbox, no tab, and the model reads no value", { ...T, todo: OPEN }, async () => {
+    const r = await run({ calls: OUTSIDE.map((js) => exec(js)), gates: NEVER });
+    assert.equal(r.cards.length, OUTSIDE.length, "each was asked");
+    assert.deepEqual(r.jsRuns, [], "a denied script never reaches the sandbox");
+    for (const t of r.results()) assert.ok(!t.includes(SANDBOX_VALUE), t.slice(0, 120));
+    reachedNoTab(r, "denied");
+});
+
+// --- autoApproveReadonly off: every exec asks, and the survey still classifies after the approval ---
+
+const OFF = { autoApproveReadonly: false };
+
+test("with autoApproveReadonly off, every no-tab exec asks first: inside, needs-page and outside alike", { ...T, todo: OPEN }, async () => {
+    const calls = [exec(INSIDE), exec(NEEDS_PAGE[0]), exec(OUTSIDE[0])];
+    const r = await run({ cfg: OFF, calls, gates: NEVER });
+    assert.equal(r.cards.length, calls.length, "a card for each");
+    for (const t of r.results()) assert.ok(!t.startsWith(C4_HEAD), `C4 is retired: ${t.slice(0, 120)}`);
+    assert.ok(!r.results().some((t) => t.includes(SETTING)), "no answer tells the model the setting is off");
+    assert.deepEqual(r.jsRuns, []);
+});
+
+test("with autoApproveReadonly off, an APPROVED script inside the dialect is answered by the survey, not the sandbox", { ...T, todo: OPEN }, async () => {
+    const r = await run({ cfg: OFF, calls: [exec(INSIDE)], gates: ALWAYS });
+    assert.equal(r.cards.length, 1);
+    assert.deepEqual(r.results(), ["[2,4,6]"]);
+    assert.deepEqual(r.jsRuns, []);
+});
+
+test("with autoApproveReadonly off, an APPROVED script that needs the page reads C2 without running anywhere (the ruled case)", { ...T, todo: OPEN }, async () => {
+    const r = await run({ cfg: OFF, calls: NEEDS_PAGE.map((js) => exec(js)), gates: ALWAYS });
+    assert.equal(r.cards.length, NEEDS_PAGE.length, "each asked, as every exec does with the setting off");
+    const out = r.results();
+    assert.equal(out.length, NEEDS_PAGE.length);
+    for (const t of out) assert.ok(t.startsWith(C2_HEAD), `C2 after the approval: ${t.slice(0, 120)}`);
+    assert.deepEqual(r.jsRuns, [], "approval does not send a page script to a realm with no page");
+    reachedNoTab(r, "approved needs-page");
+});
+
+test("with autoApproveReadonly off, an APPROVED out-of-dialect script runs in the sandbox", { ...T, todo: OPEN }, async () => {
+    const r = await run({ cfg: OFF, calls: [exec(OUTSIDE[1])], gates: ALWAYS });
+    assert.deepEqual(r.jsRuns.map((m) => m.script), [OUTSIDE[1]]);
+    assert.ok(r.results()[0]?.includes(SANDBOX_VALUE), r.results()[0]);
+    reachedNoTab(r, "off, approved, sandbox");
+});
+
+// --- what the model reads when a cell stops ---
+
+test("each way a cell stops reads its own fixed text, and nothing the engine did not say", { ...T, todo: OPEN }, async () => {
+    const STOPS = [
+        { ok: false, stop: "time", message: JS_BOUND_TEXT.time },
+        { ok: false, stop: "memory", message: JS_BOUND_TEXT.memory },
+        { ok: false, stop: "crashed", message: JS_BOUND_TEXT.crashed, broken: true },
+        { ok: false, stop: "kill", message: JS_BOUND_TEXT.kill, broken: true },
+        { ok: false, stop: "threw", message: UNREADABLE },
+        { ok: false, stop: "threw", message: "TypeError: x is not a function" },
+    ];
+    let i = 0;
+    const r = await run({ calls: STOPS.map(() => exec(OUTSIDE[0])), gates: ALWAYS, sandbox: () => ({ logs: [], droppedLogChars: 0, broken: false, ...STOPS[i++] }) });
+    const out = r.results();
+    assert.equal(out.length, STOPS.length);
+    for (const [k, t] of out.entries()) {
+        assert.ok(t.includes(STOPS[k].message), `${STOPS[k].stop}: ${t.slice(0, 160)}`);
+        assert.ok(!t.includes(SANDBOX_VALUE), "a stopped cell has no value");
+    }
+});
+
+test("a cell's printed lines reach the model, and an output past exec's cap is cut there", { ...T, todo: OPEN }, async () => {
+    const cap = OUTPUT_CAP.exec.default;
+    const r = await run({ calls: [exec(OUTSIDE[0]), exec(OUTSIDE[0])], gates: ALWAYS, sandbox: (() => { let n = 0; return () => (n++ === 0
+        ? { ...ok("v"), logs: [{ level: "log", text: "printed-line-61" }] }
+        : ok("x".repeat(cap * 4))); })() });
+    const [printed, long] = r.results();
+    assert.ok(printed.includes("printed-line-61"), printed);
+    assert.ok(!long.includes("x".repeat(cap + 1)), `the model read more than the cap: ${long.length} characters`);
+});
+
+// --- RED TEAM: a secret at the cut (the tier 1 lesson: scrub, then cut, with the secret slid across the boundary) ---
+
+test("RED TEAM: a registered secret a cell returns ACROSS exec's output cut leaves no prefix of itself, at every offset", { ...T, todo: OPEN }, async () => {
+    const VALUE = "Zq9SecretValue7731";
+    const cap = OUTPUT_CAP.exec.default;
+    // The formatting around the value is P3's, so the sweep is wide: every offset from well before the cap to past it.
+    const ks = Array.from({ length: VALUE.length + 24 }, (_, i) => i - 12);
+    for (let at = 0; at < ks.length; at += 11) {
+        const part = ks.slice(at, at + 11);
+        let i = 0;
+        const r = await run({ local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: VALUE }] }, calls: part.map(() => exec(OUTSIDE[0])), gates: ALWAYS,
+            sandbox: () => ok("c".repeat(cap - 2 - part[i++]) + VALUE + "d".repeat(50)) });
+        const out = r.results();
+        assert.equal(out.length, part.length, "every exec answered");
+        for (const [j, t] of out.entries()) {
+            assert.ok(t.includes("cccc"), `control, k=${part[j]}: the value is in the answer: ${t.slice(0, 80)}`);
+            assert.ok(!t.includes(VALUE.slice(0, 4)), `k=${part[j]}: a prefix of the registered value reached the model: …${t.slice(-80)}`);
+        }
+    }
+});
+
+test("RED TEAM: a registered secret in a cell's printed line never reaches the model, at the start or across the cut", { ...T, todo: OPEN }, async () => {
+    const VALUE = "Zq9SecretValue7731";
+    const cap = OUTPUT_CAP.exec.default;
+    const lines = ["ffff" + VALUE, "ffff" + "e".repeat(cap - 10) + VALUE, "ffff" + "e".repeat(cap - 6) + VALUE];
+    let i = 0;
+    const r = await run({ local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: VALUE }] }, calls: lines.map(() => exec(OUTSIDE[0])), gates: ALWAYS,
+        sandbox: () => ({ ...ok("v"), logs: [{ level: "log", text: lines[i++] }] }) });
+    assert.equal(r.jsRuns.length, lines.length, "control: every cell ran in the sandbox");
+    for (const t of r.results()) {
+        assert.ok(t.includes("ffff"), `control: the printed line reached the model: ${t.slice(0, 80)}`);
+        assert.ok(!t.includes(VALUE.slice(0, 4)), t.slice(-120));
+    }
+});
+
+// --- the run's end leaves no engine state ---
+
+test("a run that ran a sandbox cell tells the offscreen document JS_END_RUN for that run when it ends", { ...T, todo: OPEN_END }, async () => {
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS });
+    assert.equal(r.jsRuns.length, 1, "control: the cell ran");
+    assert.ok(await until(() => r.jsEnds.length > 0, 2000), "JS_END_RUN was sent");
+    assert.deepEqual(r.jsEnds.map((m) => m.run), [r.hash]);
+});
+
+test("a run cancelled while its cell runs tells the offscreen document JS_END_RUN, and the model never reads the late value", { ...T, todo: OPEN_END }, async () => {
+    let release;
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, wait: false, sandbox: () => new Promise((res) => { release = () => res(ok()); }) });
+    // The run is not awaited here, so its watcher is stopped whatever an assertion does: a live interval holds the file.
+    try {
+        assert.ok(await until(() => r.jsRuns.length === 1, 8000), "the cell started");
+        r.cancel();
+        assert.ok(await until(() => r.jsEnds.some((m) => m.run === r.hash), 8000), "JS_END_RUN was sent on cancel");
+        release?.();
+        await until(() => !r.live(), 8000);
+    } finally {
+        r.stop();
+        release?.();
+    }
+    assert.ok(!r.results().some((t) => t.includes(SANDBOX_VALUE)), "a value answered after the cancel is read by nobody");
+});
+
+// --- the cell's wire is bound to its run and its cell ---
+
+test("the cell's ml client answers for its own run only, and is closed once the cell has ended", { ...T, todo: OPEN }, async () => {
+    const seen = [];
+    let seq = 0;
+    const call = (bg, client, run, member, args = []) => bg.send({ type: "ML_CALL", client, run, seq: ++seq, call: member, args }, OFFSCREEN);
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: async (msg, bg) => {
+        seen.push(["own", await call(bg, msg.wire.client, msg.run, "config")]);
+        seen.push(["other run", await call(bg, msg.wire.client, "someone-else", "config")]);
+        return ok();
+    } });
+    assert.equal(r.jsRuns.length, 1);
+    const [[, own], [, other]] = seen;
+    assert.ok(own && !own.error, `the run's own call is answered: ${JSON.stringify(own)}`);
+    assert.ok(other?.error, `a call naming another run is refused: ${JSON.stringify(other)}`);
+    const late = await call(r.bg, r.jsRuns[0].wire.client, r.hash, "config");
+    assert.ok(late?.error, `a call after the cell ended is refused: ${JSON.stringify(late)}`);
+});
