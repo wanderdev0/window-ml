@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 const { default: variant } = await import("@jitl/quickjs-ng-wasmfile-release-sync");
 const { newQuickJSWASMModuleFromVariant } = await import("quickjs-emscripten-core");
-const { runCell, wrapScript, PENDING_TEXT, UNREADABLE } = await import("../src/js-sandbox/js-cell.ts");
+const { runCell, wrapScript, PENDING_TEXT, UNREADABLE, START_FAILED } = await import("../src/js-sandbox/js-cell.ts");
 const L = await import("../src/js-sandbox/limits.ts");
 
 /** A fresh engine module: a row that may crash one never shares it. */
@@ -215,6 +215,34 @@ test("the BUILT worker loads its engine from the one wasm file beside it, once, 
         { id: 2, ok: true, value: 3, logs: [], droppedLogChars: 0, broken: false },
     ], "a request without a numeric id is not answered");
     assert.deepEqual(fetched, [`${base}quickjs-ng.wasm`]);
+});
+
+test("the BUILT worker whose engine does not load ends the cell with one fixed sentence, never the loader's error", async () => {
+    // The loader's error names whatever it was given (a URL, a path); the cell reads START_FAILED, and the next cell tries
+    // the load again rather than keeping the failure.
+    const vm = await import("node:vm");
+    const base = "chrome-extension://abcdefgh/";
+    const secret = "https://internal.example/key=SECRET-7f3a";
+    const posted = [], errors = [];
+    let failing = true;
+    const ctx = { console: { ...console, error: (...a) => errors.push(a) }, WebAssembly, URL, TextDecoder, TextEncoder, Promise, Response, performance, setTimeout, clearTimeout,
+        fetch: async (u) => {
+            if (failing) throw new Error(`could not reach ${secret} for ${u}`);
+            return new Response(readFileSync("dist/quickjs-ng.wasm"), { headers: { "content-type": "application/wasm" } });
+        },
+        postMessage: (m) => posted.push(m) };
+    ctx.self = ctx;
+    ctx.globalThis = ctx;
+    ctx.location = { href: `${base}js-worker.js` };
+    vm.createContext(ctx);
+    vm.runInContext(readFileSync("dist/js-worker.js", "utf8"), ctx);
+    await ctx.onmessage({ data: { id: 1, script: "return 1" } });
+    assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ id: 1, ok: false, stop: "threw", message: START_FAILED, logs: [], droppedLogChars: 0, broken: true }]);
+    assert.ok(!JSON.stringify(posted).includes("SECRET"), "the answer carries nothing of the loader's error");
+    assert.equal(errors.filter((a) => a[0] === "js-worker: the engine did not load").length, 1, "control: the load failed, and the worker's own console has it");
+    failing = false;
+    await ctx.onmessage({ data: { id: 2, script: "return 2" } });
+    assert.deepEqual(JSON.parse(JSON.stringify(posted[1])), { id: 2, ok: true, value: 2, logs: [], droppedLogChars: 0, broken: false }, "the next cell loads the engine anew");
 });
 
 test("no run reaches the sandbox yet: only its host and its sender import it, and nothing calls the sender", () => {

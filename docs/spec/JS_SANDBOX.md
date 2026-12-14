@@ -236,6 +236,9 @@ every deep native path tried (the row "the stack bound"). The cost: plain JS rec
   restarted; nothing of the script was kept." The module is not used again; the worker loads it anew for the next cell.
   A promise job chain interrupted by the time bound can end either as the time bound or as this end (the engine's
   teardown assertion fails), and the next cell is clean either way (the red-team rows of part A).
+- The engine not loading at all (P2, ruled 2026-12-14): "The script's sandbox failed to start; nothing of the script
+  ran.", never the loader's error, which can name a URL or a path; that error goes to the worker's own console. The next
+  cell loads the engine anew.
 - A result that cannot be read as JSON (a cycle, a `BigInt`, a nesting past the stack, a forged `JSON.stringify`) ends
   with one fixed sentence, "The script's result could not be read as JSON." (ruled 2026-12-09), never an error's own
   message, which can quote the value. The result is written by the realm's own `JSON.stringify` and only PARSED in the

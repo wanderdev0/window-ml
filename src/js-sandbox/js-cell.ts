@@ -208,6 +208,10 @@ function readResult(ctx: QuickJSContext, h: QuickJSHandle, interrupted: () => bo
 /** What the model reads for a result that cannot be read as JSON, whatever the reason: one fixed sentence. */
 export const UNREADABLE = "The script's result could not be read as JSON.";
 
+/** What the model reads when the engine itself could not load: one fixed sentence, never the loader's error, which can
+ *  name a URL or a path. */
+export const START_FAILED = "The script's sandbox failed to start; nothing of the script ran.";
+
 /** A failure the binding threw rather than the script: a wasm abort is a crash; otherwise the bound that stopped it. */
 function hostFailure(e: unknown, interrupted: boolean): { ok: false; stop: CellStop; message: string } {
     if (e instanceof WebAssembly.RuntimeError) return { ok: false, stop: "crashed", message: JS_BOUND_TEXT.crashed };
