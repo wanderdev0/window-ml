@@ -402,7 +402,15 @@ function indexPageEvent(ev: unknown, claim: WorkerClaim, sender: chrome.runtime.
     const tabId = sender.tab?.id;
     if (tabId == null) return;
     const page = senderPage(sender.tab);
-    if (claim !== "none") { notePageChat(ingestSessionEvent(ev, { tabId, trusted: false, page }), sender); return; }
+    if (claim !== "none") {
+        // The run's own origin only, read from `sender`: after the tab navigated to another site, that site's page names the
+        // live run's id too, and the index compares the tab alone. A run a page built has its origin on record (its start
+        // approval, kept in session storage); an event from any other origin, or for a run with none on record, is that
+        // origin's own session, filed under its key below. Silent to the page, as every refused index write is.
+        const raw = eventSession(ev);
+        const held = raw ? runOriginOf(raw) : undefined;
+        if (held && held === originOf(sender.origin ?? sender.url ?? sender.tab?.url)) { notePageChat(ingestSessionEvent(ev, { tabId, trusted: false, page }), sender); return; }
+    }
     const g = grantableOrigin(senderFacts(sender));
     if ("refused" in g) return;
     void inTabOrder(tabId, async () => {
