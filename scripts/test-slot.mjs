@@ -118,8 +118,8 @@ const KEEP_DONE = 20;
  *  prune it before its waiter reads it (2026-12-07: nine `wait`s found "no ticket" that way). */
 const PRUNE_AGE_MS = 60 * 60_000;
 /** Pruned records' logs are MOVED here, not deleted, so a ticket pruned just before its waiter arrives can still be
- *  read, and `wait`'s "no ticket" can tell a prune from a loss. Bounded by count: the archive must not become the next
- *  disk finding. */
+ *  read, and `wait`'s "no ticket" can name `pruned/<ticket>.log` for an archived ticket. Bounded by count: the archive
+ *  must not become the next disk finding. */
 const ARCHIVE_DIR = "pruned";
 /** How many archive entries and logs the queue keeps (oldest go first; ticket names lead with the timestamp). */
 export const ARCHIVE_KEEP = 200;
@@ -853,9 +853,12 @@ export async function waitFor(ticket, { dir = slotDir(), log = (s) => console.er
         if (!q.job) {
             // A pruned ticket's FOOTPRINT still says when it ended (both exports strip the record, not the footprints):
             // name the ending instead of a bare "no ticket", so a waiter can tell a finished-and-pruned job from a typo.
+            // A record this copy pruned is in the archive, and the error names where its log went.
+            const archived = readPruned(dir).some((p) => p?.ticket === ticket);
+            const where = archived ? `; its log is archived at ${ARCHIVE_DIR}/${ticket}.log` : "";
             const seen = (deps.readFootprints ?? readFootprints)(dir).findLast((f) => f.ticket === ticket && f.at);
-            if (seen) throw new Error(`test-slot: no ticket ${ticket}: it finished ${age(seen.at)} ago after ${mins(seen.durationMs ?? 0)}${Number.isInteger(seen.exit) ? ` with exit ${seen.exit}` : " (its footprint records no exit)"}, and the queue pruned its record (finished records are kept an hour, and the newest ${KEEP_DONE} finished)`);
-            throw new Error(`test-slot: no ticket ${ticket} (finished jobs are kept for the last ${KEEP_DONE})`);
+            if (seen) throw new Error(`test-slot: no ticket ${ticket}: it finished ${age(seen.at)} ago after ${mins(seen.durationMs ?? 0)}${Number.isInteger(seen.exit) ? ` with exit ${seen.exit}` : " (its footprint records no exit)"}, and the queue pruned its record (finished records are kept an hour, and the newest ${KEEP_DONE} finished)${where}`);
+            throw new Error(`test-slot: no ticket ${ticket} (finished jobs are kept for the last ${KEEP_DONE})${where}`);
         }
         if (!["queued", "running"].includes(q.job.state)) {
             if (tail && q.job.log) { try { log(fs.readFileSync(q.job.log, "utf8").split("\n").slice(-tail).join("\n")); } catch { /* no log */ } }

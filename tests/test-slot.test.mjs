@@ -1125,6 +1125,26 @@ test("the queue names a finished record it should still hold but does not: once 
     assert.deepEqual(old, []);
 });
 
+// THE LOST-RECORD WARNING READS THE RECENT FOOTPRINTS, NOT ONLY THE NEWEST: a burst of short runs ends more than one
+// between two reads, so a kept ticket's footprint above the lost one must not hide it.
+test("the lost-record warning names a lost ticket whose footprint is not the newest", () => {
+    const dir = tmpDir(), said = [], ended = new Date(Date.now() - 5 * 60_000).toISOString();
+    writeQueue(dir, [finishedRec("kept", Date.now())]);
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: ended, ticket: "gone", durationMs: 1000, exit: 0 })}\n${JSON.stringify({ at: ended, ticket: "kept", durationMs: 1000, exit: 0 })}\n`);
+    look("gone", { dir, deps: { memory, warn: (s) => said.push(s) } });
+    assert.equal(said.length, 1, `the older lost footprint is named: ${JSON.stringify(said)}`);
+    assert.match(said[0], /the record of ticket gone/);
+});
+
+// AND A FOOTPRINT WHOSE TICKET THE QUEUE STILL HOLDS IS NOT A LOSS: the record is where it should be.
+test("a footprint whose ticket the queue still holds is not named as lost", () => {
+    const dir = tmpDir(), said = [], ended = new Date(Date.now() - 5 * 60_000).toISOString();
+    writeQueue(dir, [finishedRec("held", Date.now())]);
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: ended, ticket: "held", durationMs: 1000, exit: 0 })}\n`);
+    look("held", { dir, deps: { memory, warn: (s) => said.push(s) } });
+    assert.deepEqual(said, []);
+});
+
 // A VERDICT OF `lost` IS NOT A DEATH CERTIFICATE, AND A CURRENT COPY CAN SEE THE ERROR. The record keeps the pid and
 // the start, so a read that finds the process ALIVE at that start has found a foreign reader's mistake — the
 // 2026-11-29 14:07:28Z shape, where a copy from before 2026-11-22 compared raw text and marked two live suites lost.
@@ -1274,6 +1294,7 @@ test("a record past the hour AND beyond the newest twenty is pruned; inside eith
 // late, and a machine's day of runs must not pile up in `pruned/` forever: past ARCHIVE_KEEP the oldest logs and index
 // lines go as a set, on the same reap that prunes. Ticket names lead with the timestamp, so name order is age order.
 test("the prune archive is bounded: past ARCHIVE_KEEP the oldest logs and index lines go, the newest kept", () => {
+    assert.ok(Number.isFinite(ARCHIVE_KEEP), `ARCHIVE_KEEP must be a finite count, or the fill loop below never ends: ${ARCHIVE_KEEP}`);
     const dir = tmpDir(), adir = path.join(dir, "pruned"), n = ARCHIVE_KEEP + 5;
     const name = (i) => `20261201T${String(i).padStart(6, "0")}-t${i}.log`;
     fs.mkdirSync(adir, { recursive: true });
@@ -1289,6 +1310,18 @@ test("the prune archive is bounded: past ARCHIVE_KEEP the oldest logs and index 
     assert.equal(index.length, ARCHIVE_KEEP, "the index is bounded with it, so readPruned cannot grow without end");
     assert.equal(JSON.parse(index[0]).ticket, "t5", "the oldest five lines went");
     assert.equal(JSON.parse(index[index.length - 1]).ticket, `t${n - 1}`);
+});
+
+// AN ARCHIVE THAT CANNOT BE WRITTEN KEEPS THE LOG: the prune's catch must not delete it, or the one thing the archive
+// exists for — a late waiter's log — is gone precisely when the archive failed.
+test("a prune whose archive cannot be written still removes the record and keeps the log on disk", () => {
+    const dir = tmpDir(), now = Date.now();
+    const old = logOf(dir, finishedRec("old", now - 2 * 60 * 60_000));
+    const fresh = Array.from({ length: 20 }, (_, i) => logOf(dir, finishedRec(`f${String(i).padStart(2, "0")}`, now - 30 * 60_000 + i * 60_000)));
+    fs.writeFileSync(path.join(dir, "pruned"), "a file where the archive directory should be");
+    writeQueue(dir, [old, ...fresh]);
+    assert.equal(look("old", { dir }).job, null, "the record is pruned as ever");
+    assert.ok(fs.existsSync(old.log), "and the log the archive could not take stays where it was");
 });
 
 test("a record with no endedAt counts as old: beyond the newest twenty it is pruned, whatever the other records' age", () => {
@@ -1322,10 +1355,12 @@ test("wait names the ending of a ticket whose record was pruned, from its footpr
     const dir = tmpDir(), at = new Date(Date.now() - 150 * 60_000).toISOString();
     fs.mkdirSync(dir, { recursive: true });
     const line = (ticket, extra) => JSON.stringify({ at, kind: "unit", jobs: 2, peakRss: 2 * GB, perWorker: GB, runs: 1, durationMs: 45 * 60_000, ticket, ...extra });
-    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${line("pruned", { exit: 1 })}\n${line("silent", {})}\n`);
-    await assert.rejects(waitFor("pruned", { dir }), /no ticket pruned: it finished 150m\d+s ago after 45 min with exit 1, and the queue pruned its record/);
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${line("pruned", { exit: 1 })}\n${line("silent", {})}\n${line("archived", { exit: 0 })}\n`);
+    fs.writeFileSync(path.join(dir, "pruned.jsonl"), `${JSON.stringify({ ticket: "archived", endedAt: at })}\n`);
+    await assert.rejects(waitFor("pruned", { dir }), /no ticket pruned: it finished 150m\d+s ago after 45 min with exit 1, and the queue pruned its record \(finished records are kept an hour, and the newest 20 finished\)$/);
     await assert.rejects(waitFor("silent", { dir }), /no ticket silent: it finished 150m\d+s ago after 45 min \(its footprint records no exit\), and the queue pruned its record/, "a footprint from before the exit was recorded says so, rather than guessing");
-    await assert.rejects(waitFor("never", { dir }), /no ticket never \(finished jobs are kept for the last 20\)/);
+    await assert.rejects(waitFor("archived", { dir }), /no ticket archived: it finished 150m\d+s ago after 45 min with exit 0, and the queue pruned its record \(finished records are kept an hour, and the newest 20 finished\); its log is archived at pruned\/archived\.log$/, "a record in the archive says where its log went");
+    await assert.rejects(waitFor("never", { dir }), /no ticket never \(finished jobs are kept for the last 20\)$/);
 });
 
 // --- after a run dies by a signal: one run, not a wave ---
@@ -1524,26 +1559,19 @@ test("cancel: a queued job is taken out, a running one's process group is stoppe
     assert.deepEqual([(await waitFor(c.ticket, { dir, log: () => {} })).exit], [0]);
 });
 
-// THE ROW IS ABOUT THE POLL, NOT ABOUT THE 2 s CADENCE: a waiter's poll is what reclaims the dead holder and starts
-// the next job, and at the default interval that alone costs two or three polls. Pin the interval low (the same
-// reclaim either way) and give the hang guard room for three detached spawns on a starved runner, where this row hit
-// its old 10 s cap at 10 180 ms (main run 48453135589). Every wait still breaks on the queue's visible state.
+// THE ROW WAITS ON THE QUEUE'S VISIBLE STATE, WITH ROOM FOR THREE DETACHED SPAWNS ON A STARVED RUNNER: it hit its
+// old 10 s guard at 10 180 ms in CI (main run 48453135589). The file pins the poll interval at 50 ms; the row has
+// no pin of its own (reviews-2: it passes 3 of 3 at the 2 s default too).
 test("a running job killed from outside: a waiter's poll reclaims the slot and starts the next job", { timeout: 20_000 }, async (t) => {
     const dir = tmpDir(), never = path.join(dir, "never");
-    const before = process.env.TEST_SLOT_POLL_MS;
-    process.env.TEST_SLOT_POLL_MS = "100";
-    try {
-        const a = submit({ cmd: waitsFor(never), cwd: ROOT, dir });
-        const b = submit({ cmd: quick(0), cwd: ROOT, dir });
-        await until(() => look(a.ticket, { dir }).job.pid, 10_000, "a to start");
-        const waiting = waitFor(b.ticket, { dir, log: () => {}, signal: t.signal });
-        process.kill(-look(a.ticket, { dir }).job.pid, "SIGKILL");
-        const jb = await waiting;
-        assert.deepEqual([jb.state, jb.exit], ["done", 0]);
-        assert.equal(look(a.ticket, { dir }).job.state, "lost");
-    } finally {
-        if (before == null) delete process.env.TEST_SLOT_POLL_MS; else process.env.TEST_SLOT_POLL_MS = before;
-    }
+    const a = submit({ cmd: waitsFor(never), cwd: ROOT, dir });
+    const b = submit({ cmd: quick(0), cwd: ROOT, dir });
+    await until(() => look(a.ticket, { dir }).job.pid, 10_000, "a to start");
+    const waiting = waitFor(b.ticket, { dir, log: () => {}, signal: t.signal });
+    process.kill(-look(a.ticket, { dir }).job.pid, "SIGKILL");
+    const jb = await waiting;
+    assert.deepEqual([jb.state, jb.exit], ["done", 0]);
+    assert.equal(look(a.ticket, { dir }).job.state, "lost");
 });
 
 test("a `run`-path child a signal ended is recorded with no exit code, and cools the next start", { timeout: 10_000 }, async () => {
