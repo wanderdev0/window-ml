@@ -51,8 +51,9 @@ export const SECRETS_ATMARK_LINE = "[what this means: agent_api_docs({search: \"
 const MARK_SEEN = /\[REDACTED(?::[A-Z0-9_]+)?\]|\[a GitHub token\]/;
 /** The refusal a hidden file gets (ranged-reader.ts `hiddenRefusal`), wherever it surfaces in a tool's text: Python's
  *  `EACCES: '<path>' is hidden`, and `ml.fs`'s `EACCES: permission denied, open '/files/…'` (ml-fs.ts words every EACCES
- *  that way and drops the reader's "is hidden"). */
-const HIDDEN_SEEN = /EACCES[^\n]{0,80}is hidden|EACCES: permission denied, \w+ '\/files\//;
+ *  that way and drops the reader's "is hidden"). The path is matched as `quotedPath` writes it (files-reader.ts): no `'`
+ *  or line break inside the quotes, at any length, and the count a cut path carries. */
+const HIDDEN_SEEN = /EACCES: '[^'\n]*'(?:\.\.\. \(\d+ characters\))? is hidden|EACCES: permission denied, \w+ '\/files\//;
 
 /**
  * What a tool result ends with in the `atmark` arm: the count line as it is, and the pointer on its own line when the

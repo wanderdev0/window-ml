@@ -18,8 +18,11 @@ export const FS_IDLE_MS = 10 * 60 * 1000;
 /** The most exec channels open at once; past it the least recently used closes. */
 export const FS_CHANNELS_MAX = 32;
 
-/** An answer: the reader's data, or its errno code alone. */
-export type FsServeAnswer = { ok: unknown } | { code: string };
+/** An answer: the reader's data, or its errno code, with ENOSPC's line beside it. */
+export type FsServeAnswer = { ok: unknown } | { code: string; hint?: string };
+
+/** The longest ENOSPC line passed to the worker: the reader's, with a path in it, is far shorter. */
+export const FS_HINT_MAX = 2000;
 
 /** Every op this server answers. */
 const OPS: readonly unknown[] = [...FS_READ_OPS, ...FS_WRITE_OPS];
@@ -75,6 +78,7 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                     case "open": return { ok: await ch.open(a[0]) };
                     case "fstat": return { ok: await ch.fstat(a[0]) };
                     case "close": return { ok: await ch.close(a[0]) ?? null };
+                    case "statfs": return { ok: await ch.statfs(a[0]) };
                     case "read": {
                         const dest = new Uint8Array(Math.min(Math.max(0, Number(a[2]) || 0), FILES_CHUNK));
                         const n = await ch.read(a[0], a[1], dest.length, dest);
@@ -95,6 +99,10 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                 }
             } catch (e) {
                 const code = (e as { code?: unknown })?.code;
+                // ENOSPC's own line (ranged-reader.ts `noSpace`, `browserFull`), for the worker to append once to the
+                // exec's result: the one text that leaves here, never sent on into the world (sw-fs-call.ts).
+                const msg = (e as { message?: unknown })?.message;
+                if (code === "ENOSPC" && typeof msg === "string" && msg.startsWith("ENOSPC: ") && msg.length <= FS_HINT_MAX) return { code, hint: msg };
                 return { code: typeof code === "string" && /^E[A-Z]+$/.test(code) ? code : "EIO" };
             }
         },
