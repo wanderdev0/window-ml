@@ -4380,3 +4380,41 @@ test("files panel, phone width: the header holds the button and does not overflo
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- drafts: what was typed survives the renderer crashing ---
+
+test("what was typed, and a send still unanswered, come back after the tab's renderer crashes", async () => {
+    // A reload is the polite version; a renderer crash runs no unload handler and no pending write after it. One
+    // context for both pages, so the second sees the first one's storage, as a reopened tab does.
+    const ctx = await browser.newContext({ viewport: DESKTOP });
+    const at = server.url + `#s=${encodeURIComponent(CHAT)}`;
+    const crashed = async (page) => {
+        const cdp = await ctx.newCDPSession(page);
+        const gone = page.waitForEvent("crash");
+        cdp.send("Page.crash").catch(() => { /* the session dies with the renderer */ });
+        await gone;
+    };
+    const reopen = async () => {
+        const page = await ctx.newPage();
+        await page.goto(at);
+        await page.locator(".chat").waitFor();
+        return page;
+    };
+
+    // Typed, never sent.
+    const first = await reopen();
+    await first.locator(".composer .cinput").fill("half a thought before the crash");
+    await crashed(first);
+    const second = await reopen();
+    await expect(second.locator(".composer .cinput")).toHaveValue("half a thought before the crash");
+
+    // Sent, with the runtime never answering: the box empties at once, and the held text is what comes back.
+    await second.evaluate(() => { globalThis.__chatFake.handlers["session.send"] = () => new Promise(() => {}); });
+    await second.locator(".composer .cinput").fill("a message whose send never got an answer");
+    await second.locator(".composer .cinput").press("Enter");
+    await expect(second.locator(".composer .cinput")).toHaveValue("");
+    await crashed(second);
+    const third = await reopen();
+    await expect(third.locator(".composer .cinput")).toHaveValue("a message whose send never got an answer");
+    await ctx.close();
+});
