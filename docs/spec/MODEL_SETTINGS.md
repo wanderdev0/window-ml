@@ -137,7 +137,7 @@ value:
 type Domain =
   | { kind: "boolean" }
   | { kind: "enum"; words: readonly string[] }          // CONFIG_ENUMS' words
-  | { kind: "number"; min: number; max?: number; below?: number; integer?: true }   // no max or below: unbounded above
+  | { kind: "number"; min: number; max?: number; below?: number; integer?: true; fraction?: true }   // no max or below: unbounded above
   | { kind: "model" }                                    // on the server's list and modelFilterAllows, as setModel
   | { kind: "hours" }                                    // electricityOffPeakHours' hour range, its parser by name
   | { kind: "currency" }                                 // an ISO 4217 code the runtime knows (Intl.supportedValuesOf)
@@ -151,8 +151,10 @@ already counted "a currency code" as a closed domain. None of the six admits an 
 sees; it is classified guarded or secret instead. A guarded, gate or secret key declares no domain here: its value is
 validated as today (`configTypeOk`, `CONFIG_ENUMS`).
 
-`timezone`, `zone-code` and `number`'s `below` were added with the dynamic electricity settings
+`timezone`, `zone-code` and `number`'s `below` and `fraction` were added with the dynamic electricity settings
 (`docs/spec/DYNAMIC_ELECTRICITY.md`, section 6): the contract's clock, the bidding zone's label and a VAT fraction under 1.
+`fraction` marks a percent stored as a fraction, so what the key takes reads "a fraction from 0 to under 1 (0.37 for
+37 %)": the Settings field shows the percent, and a bare range invites 37.
 Neither new kind admits an arbitrary string: a zone code is a short token, and a time zone one the runtime lists.
 
 **What the model may change is derived, not declared a second time.** `modelWritable(key, places)` is true when the

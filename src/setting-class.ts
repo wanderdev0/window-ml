@@ -34,7 +34,7 @@ export type SettingClass = "secret" | "gate" | "guarded" | "ordinary";
 export type SettingDomain =
     | { kind: "boolean" }
     | { kind: "enum"; words: readonly string[] }
-    | { kind: "number"; min: number; max?: number; below?: number; integer?: true }   // `below`: an upper bound the value stays under
+    | { kind: "number"; min: number; max?: number; below?: number; integer?: true; fraction?: true }   // `below`: an upper bound the value stays under; `fraction`: a percent stored as a fraction (VAT)
     | { kind: "model" }
     | { kind: "hours" }
     | { kind: "currency" }
@@ -136,7 +136,7 @@ export const SETTING_CLASSES: Readonly<{ [K in keyof MlConfig]: SettingDecl }> =
     electricityTz: { class: "ordinary", domain: { kind: "timezone" } },
     // A per-kWh surcharge past a thousand in any currency is not a contract; pricing itself takes any finite number.
     electricityAddersPerKwh: { class: "ordinary", domain: { kind: "number", min: -1000, max: 1000 } },
-    electricityVat: { class: "ordinary", domain: { kind: "number", min: 0, below: 1 } },
+    electricityVat: { class: "ordinary", domain: { kind: "number", min: 0, below: 1, fraction: true } },
     utilityModel: { class: "ordinary", domain: model },
     utilityNumCtx: { class: "ordinary", domain: { kind: "number", min: 512, integer: true } },
     utilityForceCpu: { class: "ordinary", domain: bool },

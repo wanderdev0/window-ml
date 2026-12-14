@@ -606,7 +606,9 @@ export function settingTakes(key: string): string {
         switch (m.kind) {
             case "boolean": return "true or false";
             case "enum": return `one of ${m.words.map((w) => JSON.stringify(w)).join(", ")}`;
-            case "number": return `${m.integer ? "a whole number" : "a number"} ${m.max !== undefined ? `from ${m.min} to ${m.max}` : m.below !== undefined ? `from ${m.min} to under ${m.below}` : `of ${m.min} or more`}`;
+            // A percent stored as a fraction: the panel shows 37, the key holds 0.37, and a bare range invites 37.
+            case "number": if (m.fraction) return `a fraction from ${m.min} ${m.below !== undefined ? `to under ${m.below}` : `to ${m.max}`} (0.37 for 37 %)`;
+                return `${m.integer ? "a whole number" : "a number"} ${m.max !== undefined ? `from ${m.min} to ${m.max}` : m.below !== undefined ? `from ${m.min} to under ${m.below}` : `of ${m.min} or more`}`;
             case "hours": return `a span of hours like "23-7"`;
             case "currency": return "a currency code like \"EUR\"";
             case "timezone": return "an IANA time zone like \"Area/City\", or \"\" for this device's";
