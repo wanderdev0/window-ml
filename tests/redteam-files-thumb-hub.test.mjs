@@ -93,7 +93,7 @@ test("RED TEAM (thumbnail hub): sealed under drive it is forbidden before the ha
         assert.equal(seen(), 1, "a view-sealed files.thumbnail reaches the handler");
         assert.notEqual(mine.error?.message, "this runtime does not know that command", "the runtime knows the type");
 
-        // It moves the person's screen, not their files: a device that can drive the session is refused before the handler.
+        // A thumbnail read needs view only: a command sealed under drive is refused before the handler.
         const before = seen();
         const drive = await w.ask(tablet, SCOPE.drive, cmd);
         assert.deepEqual([drive.ok, drive.error?.code], [false, "forbidden"]);
