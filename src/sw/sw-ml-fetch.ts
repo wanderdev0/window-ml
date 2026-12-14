@@ -20,6 +20,7 @@ import { raiseAsk } from "./sw-asks";
 import { judgeCall, fetchFacts } from "./sw-policies";
 import { cellFetchCovered, grantRunFetch, settleCellFetch, workerFetchCached } from "./worker-tools";
 import { fetchUrlFor } from "./sw-fetch-url";
+import { fetchKey } from "../fetch-canon";
 import { recordRunLog } from "./sw-run-log";
 import type { FetchResult, WireRealm } from "../contract";
 
@@ -76,15 +77,17 @@ function formatOf(opts: unknown): "markdown" | "html" {
  * The URL a cell names, checked: a string, at most {@link CELL_FETCH_URL_MAX} characters, absolute, http(s). A relative
  * URL is refused rather than resolved, since no page is free to code.
  * @param url what the call passed
- * @returns the URL as written (approvals are keyed by the string spelled out)
+ * @returns `url`, the URL as the browser will request it ({@link fetchKey}), which is judged, approved, cached and fetched;
+ *   and `spelled`, the URL as written when that differs, which a deny or an ask written for that spelling still matches
  */
-function urlOf(url: unknown): string {
+function urlOf(url: unknown): { url: string; spelled?: string } {
     if (typeof url !== "string") throw new WireError("BadRequest", "ml.fetch takes a URL string");
     if (url.length > CELL_FETCH_URL_MAX) throw new WireError("BadRequest", `ml.fetch: the URL is longer than ${CELL_FETCH_URL_MAX} characters`);
     let scheme: string;
     try { scheme = new URL(url).protocol; } catch { throw new WireError("BadRequest", `ml.fetch(${JSON.stringify(url.slice(0, 200))}): give the full URL, starting with https://`); }
     if (scheme !== "http:" && scheme !== "https:") throw new WireError("Denied", `ml.fetch supports only http(s) URLs (got "${scheme.slice(0, 32)}")`);
-    return url;
+    const canon = fetchKey(url);
+    return canon === url ? { url } : { url: canon, spelled: url };
 }
 
 /**
@@ -121,7 +124,7 @@ function crossing(ctx: FetchCallCtx, d: FetchResult): FetchAnswer {
  * @throws WireError with the call's code
  */
 export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Promise<FetchAnswer> {
-    const url = urlOf(args[0]);
+    const { url, spelled } = urlOf(args[0]);
     const format = formatOf(args[1]);
     if (ctx.realm !== "full") {
         // Read-only: the run's fetch cache, never a request. Only the default format is cached.
@@ -129,13 +132,13 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
         if (!hit) throw new WireError("Asks", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) is not among this run's fetches, and fetching it needs approval`);
         return crossing(ctx, hit);
     }
-    const j = judgeCall(ctx.runId, "fetch", fetchFacts(url));
+    const j = judgeCall(ctx.runId, "fetch", fetchFacts(url, { spelled }));
     if (j.decision === "deny") throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) is refused by a policy${j.by && j.by !== "builtin" ? ` (${j.by.label})` : ""}`);
     // A URL the person allowed on this call's ask: covered for this one fetch even when an `ask` policy would ask again.
     let askedNow = false;
-    if (!cellFetchCovered(ctx.runId, url)) {
+    if (!cellFetchCovered(ctx.runId, url, spelled)) {
         if (!ctx.step) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) needs the person's approval, and this code has no step to ask on`);
-        const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url), ...(ctx.deadline ? { deadline: ctx.deadline } : {}) });
+        const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}) });
         if (!o.allowed) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) was ${o.state === "denied" ? "declined" : `not approved (${o.note ?? o.state})`}`);
         grantRunFetch(ctx.runId, url, false);
         askedNow = true;
@@ -143,7 +146,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     // No tab and no page: none of the tab's grants, no same-origin pass and no relative URL apply. Every redirect hop is
     // judged by the same narrow rule alone (`hops`): no same-site pass. An uncovered target is refused, not asked: the
     // error names it, and the code asks for it by calling ml.fetch on it.
-    const covered = (u: string): boolean => (askedNow && u === url) || cellFetchCovered(ctx.runId, u);
+    const covered = (u: string, as?: string): boolean => (askedNow && u === url) || cellFetchCovered(ctx.runId, u, as ?? (u === url ? spelled : undefined));
     const r = await fetchUrlFor({ url, format }, { untrusted: true, disclose: false, consented: covered, takeCred: () => false, hops: covered, onlyAsked: true });
     if (r.refusedHop) {
         const to = JSON.stringify(r.refusedHop.slice(0, 200));

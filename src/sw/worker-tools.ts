@@ -169,13 +169,14 @@ async function settleFetch(ctx: RunCtx, data: FetchResult, key: string, mode: { 
  * Narrower than `fetch_url`'s choke point: an origin grant does not cover it, and neither does the page the run is on.
  * @param runId the run
  * @param url the absolute URL
+ * @param spelled the URL as the call wrote it, when that differs: a deny or an ask naming that spelling still applies
  */
-export function cellFetchCovered(runId: string, url: string): boolean {
+export function cellFetchCovered(runId: string, url: string, spelled?: string): boolean {
     const ctx = runs.get(runId);
     if (!ctx) return false;
-    const j = judgeCall(runId, "fetch", fetchFacts(url));
+    const j = judgeCall(runId, "fetch", fetchFacts(url, { spelled }));
     if (j.decision === "ask" || j.decision === "deny") return false;
-    return ctx.consented.has(url) || (j.decision === "allow" && !!j.by && j.by !== "builtin");
+    return ctx.consented.has(fetchKey(url)) || (j.decision === "allow" && !!j.by && j.by !== "builtin");
 }
 
 /**
