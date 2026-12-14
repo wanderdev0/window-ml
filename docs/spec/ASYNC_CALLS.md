@@ -717,9 +717,15 @@ subscriptions, when built, feed the same queue.
 ### Stop: kept as it is
 
 (Shane.) Stop ends the current step and turn. An event that can wake the session still wakes it afterwards: a task
-that finishes after the Stop starts a turn, as rule 4b says. This is today's behaviour, it matches Claude Code, and it
-is kept. Stop needs no extra warning. A turn-bound task (a fetch, a detached `exec`) still ends with the turn, as it
-does today.
+that finishes after the Stop starts a turn, as rule 4b says. The exception (the coordinator's ruling of 2026-12-14, on
+ruling (b)): a task the PERSON stopped from the task list starts no turn, even when the task's own end won the race
+against the cancel. The model reads it as a fact at its next turn. This is today's behaviour, it matches Claude Code,
+and it is kept. Stop needs no extra warning.
+
+A turn-bound task still ends with the turn, as it does today. Today that is only a detached `exec`: `endTurnTasks`
+cancels the tasks whose executor is marked turn-bound, and only the `exec` executor (`sw-exec-task.ts`) is. A fetch
+has no task until mode 1 on a fetch is built, and will be turn-bound then. (Read from main by the async lane, not
+pinned by a test.)
 
 ### Hold: Pause and Resume
 
@@ -766,13 +772,29 @@ The coordinator's rulings:
    left to wake the session; a source that outlives a restart (a peer message, later) needs the flag stored where it
    survives first. An upgrade row is owed: a session written by the old code reads as not held.
 9. **Hold applies to event-receiving sessions only** (below). A terminating session has Stop and nothing else.
+10. **Where the gate sits** (the coordinator's ruling of 2026-12-14). The gate is one more `not-started` reason in
+    `startTurnFor` (`src/sw/sw-tasks.ts`), named `held`, checked with the existing reasons (`page-run`, `busy`,
+    `no-tab` and the rest) before the host starts a turn. A row that ends while held then parks as any row parks
+    today, and `openTasks` queues it at the next turn's start, so a held, parked row needs nothing new (ruling 6). The
+    reason is a lowercase slug because the execution log keeps only slugs, silently: a record whose subsystem or kind
+    is not one is dropped, and a reason that is not one is dropped from its record (`sanitizeRunReport`,
+    `docs/dev/run-log.md`).
 
 ### Archive
 
 (Shane.) Archive makes the session receive no more events. This is today's behaviour: archive calls `endTasks`, which
 cancels each running task through its executor and drops the table, and a result that still arrives is dropped with a
-run-log record (rule 4b). Archiving a held session drops its queue with it, each dropped item a record. Whether
-today's `endTasks` writes a record for a parked row it drops is for the builder to check; if it does not, it adds one.
+run-log record (rule 4b). Archiving a held session drops its queue with it, each dropped item a record.
+
+What today's `endTasks` records (read from main by the async lane, not pinned by a test): a `cancelled` or `orphaned`
+record only for a row still running. It drops with NO record, on archive, on delete and on a release with no reason,
+every ended row whose result no turn has read (a parked row); on a release with a reason, a parked row with no text.
+A result that arrives after the drop is recorded as `dropped`, with the reason `run-ended` or `late-result` (`finish`,
+depending on whether the cancel had settled). The builder adds one record per dropped parked row: subsystem `task`,
+kind `dropped`, the reason being `endTasks`' own reason (`archived`, `deleted`, `session-release` or
+`released:<reason>`), and the detail holding the task's id, tool and status only: no text, no result. A release's
+reason, `released:<reason>`, is not a slug (the colon), so the execution log already drops it from today's `cancelled`
+and `orphaned` records. The new record needs a slug spelling of it, which is the builder's to propose.
 
 ### Two kinds of session, and the opt-in
 
@@ -786,15 +808,29 @@ The coordinator's rulings:
 - **The option's name is open.** One suggestion: `events: true`.
 - **Who gets which.** A session a person starts in the sidebar or on the chat page is event-receiving, which is
   today's behaviour. A session a page starts through `window.ml` is terminating, which is also today's behaviour in
-  effect: rule 4b slice C already starts no turn for a page-built run (`page-run`). The opt-in is honoured only for
-  worker-built runs until a red-team session pass covers a page asking for it. A page that asks gets a stated refusal,
-  never a silent downgrade.
+  effect: rule 4b slice C already starts no turn for a page-built run (`page-run` in `startTurnFor`). The opt-in is
+  honoured only for worker-built runs until a red-team session pass covers a page asking for it. A page that asks gets
+  a stated refusal, never a silent downgrade.
+- **What a page-started session holds today** (read from main by the async lane, not pinned by a test). While a PAGE
+  hosts a run's loop, the run holds no detached task: no executor offers a page-hosted run a lease. `ml.sh` runs only
+  in a worker-built run's isolated world; an `exec` detaches only on the isolated routes (`sw-exec-task.ts`); a leased
+  Python cell exists only on the worker's tool path (`sw-python-task.ts`). So the `page-run` refusal in `startTurnFor`
+  is a guard today, not a live path. The one live case is a page-built run HANDED TO THE WORKER: it is relabelled as
+  worker-built with the worker-only tools stripped (`makeWorkerRun` in `src/sw/sw-runs.ts`, and the host's stored copy
+  in `src/sw/sw-run-host.ts`), and from then on it can detach like any other run, and rule 4b keeps its detached task
+  past its turn.
+- **A session's kind does not change at a handover** (the coordinator's ruling of 2026-12-14; Shane may overrule). A
+  session's KIND is set by who started it and does not change when its loop is handed to the worker. A page-started
+  session stays terminating after the handover, so the handover never gains it the event-receiving opt-in, and the
+  next bullet is the rule for its detached tasks. Who started a run is already read apart from the handover
+  (`runStartedBy` in `src/sw/sw-runs.ts` reads `startedBy`, which a handover does not rewrite, where `builtBy` is
+  rewritten). The builder pins the handover with a row before relying on this reading.
 - **A terminating session's tasks end at its answer.** Its open detached tasks end there, each with a run-log record,
   and the `Detached` text for such a session says so. That text is model-facing, so it goes to the coordinator first.
-  This changes rule 4b for a terminating session, which today keeps a detached task past its turn and parks its
-  result for the next. A page's `ml.createAgent` handle continues the same session with `run()` (`docs/API.md`), so
-  "ends with its answer" means here that nothing but its caller starts its next turn, and that each answer ends its
-  tasks (an open point below).
+  This changes rule 4b for a terminating session, which today, once handed to the worker, keeps a detached task past
+  its turn and parks its result for the next. A page's `ml.createAgent` handle continues the same session with `run()`
+  (`docs/API.md`), so "ends with its answer" means here that nothing but its caller starts its next turn, and that each
+  answer ends its tasks (an open point below).
 - **Child agents.** This paragraph depends on child agents being specified at all, and no spec defines them today:
   `HEADLESS_AGENTS.md` holds subagents as an open, deferred topic, with a proposed direction (a fork by reference;
   `SESSION_CONTRACT.md`, "Agent to agent") and nothing ruled or built. When they are specified: a terminating child
@@ -825,9 +861,14 @@ The coordinator's rulings:
    retry, the queued events read in one turn, and no chain burned (`ml_task_chain:` raised at most once).
 6. The flag and its reasons survive a worker eviction.
 7. Overflow counts what it drops, and never drops an overrun wake (rule 8).
-8. Archive while held drops the queue, each item with a record.
+8. Archive while held drops the queue, each item with a record. Each dropped parked row has its `dropped` record, on
+   archive, on delete and on a release, with its id, tool and status and no text.
 9. The upgrade row: a session written by the old code reads as not held.
-10. Adversarial rows: no page-started message (any type in `PAGE_STARTED_TYPES` or `HANDLE_MAP`, a page's
+10. A page-started run handed to the worker stays terminating: its detached task ends at its answer, with a record,
+    and it is refused the opt-in.
+11. A task the person stopped from the task list starts no turn after a Stop, even when its own end won the race; while
+    the session is held, its outcome is queued like any other.
+12. Adversarial rows: no page-started message (any type in `PAGE_STARTED_TYPES` or `HANDLE_MAP`, a page's
     `INJECT_MESSAGE` or steer) sets or clears a hold, sets the opt-in, or resumes a held session; the Pause and Resume
     commands from a tab-relayed sender are refused; a page asking for an event-receiving session gets the stated
     refusal.
@@ -841,8 +882,9 @@ The coordinator's rulings:
 - The backend retry's first delay and ceiling (the builder, with a measurement), and whether one timer serves every
   session held on the same backend.
 - The age wording the model reads (the coordinator, then the bench).
-- A terminating session continued by its caller (`ml.createAgent`'s `run()`): whether it may hold a detached task at
-  all, and whether ending its tasks at each answer is what such a caller expects.
+- A terminating session continued by its caller (`ml.createAgent`'s `run()`). Whether it may hold a detached task at
+  all is answered above: only after its loop is handed to the worker. Open: whether ending its tasks at each answer is
+  what such a caller expects.
 - Whether a held session can be moved (`MOVE_RUN.md`, shape (a)): it is between turns, so presumably yes, the hold
   travelling with the run.
 - How the chat page, the phone app and the HUD draw "held" and its reasons (the chat-page lane;
