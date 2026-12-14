@@ -9,7 +9,8 @@ type is `MlApi.current` (`contract.ts`); `ml.current.runtime` landed in #616, `m
 `tasks` ([`ASYNC_CALLS.md`](ASYNC_CALLS.md)) are members too (`current-context.ts`). `mounts` (2026-12-08) is the folders a run's
 tools see, read only for a script that names it and kept out of the system prompt's signature (ask-only):
 [`FILE_ATTACHMENTS.md`, "Space and mounts"](FILE_ATTACHMENTS.md#ml-current-mounts). Python has no `ml.current`. Where the build departed from the first
-draft of this document, the section says so and why.
+draft of this document, the section says so and why. `ml.current.presence` is PROPOSED (decided 2026-12-14, not
+built): "Where the person is now".
 
 This is the first step of [`AGENT_COMPACTION.md`](AGENT_COMPACTION.md) — the model deciding what in its own history
 it no longer needs — and it is deliberately only the step that cannot break anything. Everything here is read-only.
@@ -456,11 +457,16 @@ value (there is none: the dialect hands the model a frozen copy) would change no
 
 ### 4. What it must never carry
 
-Principal ids (the 64-hex device id, `localRuntimeId()`), certificate labels, the hub's URL or name, the account, the
-list of other devices or who else is watching (STATE_INSPECTOR.md keeps "hub devices granted the session" `human`, and
-this does not move it: only the SENDER of a message the model already received is described, as a kind and booleans),
-and none of the non-boolean capability contents above. A value the projection would pass that looks like an
+Principal ids (the 64-hex device id, `localRuntimeId()`), certificate labels, the hub's URL or name, the account, which
+other devices there are or who else is watching (STATE_INSPECTOR.md keeps "hub devices granted the session" `human`, and
+this does not move it: `client` describes only the SENDER of a message the model already received, as a kind and
+booleans), and none of the non-boolean capability contents above. A value the projection would pass that looks like an
 identifier is a bug in the projection, and the tests below say so by pattern.
+
+Narrowed (Shane, 2026-12-14): this paragraph used to forbid "the list of other devices" outright. Surface KINDS, and the
+AGE of each kind's last activity, may now reach the model, through one member only ("Where the person is now", below).
+Identities stay forbidden: no principal or device id, no certificate label, no hub URL or name, no account, no session
+id or name, no text of anything typed, and no count that tells two devices of the same kind apart.
 
 ### 5. What it owes before it ships
 
@@ -482,6 +488,197 @@ identifier is a bug in the projection, and the tests below say so by pattern.
 - `ui` is in: worth the client's half, and it needs no hub change.
 - `attention` crosses by name, with the inbox's title for each code (above).
 - Scope is the local runtime the run executes on; remote runtimes are out.
+
+## Where the person is now (PROPOSED, decided by Shane 2026-12-14; not built)
+
+`ml.current.client` says who sent the latest user message of THIS session. It moves only when the person types in this
+session. A run woken later (a detached call's answer, a background task finishing, an event:
+[`ASYNC_CALLS.md`](ASYNC_CALLS.md)) reads the sender of a message that may be hours old, while the person has since
+moved to the phone, or back. The runtime knows more than that: every session on it hears from the person, and it
+knows from the channel where each of those messages came from. This member gives the model that, as kinds and ages
+and nothing else.
+
+```js
+ml.current.presence   // the person's LAST ACTIVITY per surface kind, across every session on this runtime
+// [{ via: "hub", surface: "chat", ageMs: 240000, latest: true },
+//  { via: "this browser", surface: "hud", ageMs: 3600000 },
+//  { via: "this browser", surface: "devtools", connected: false },
+//  { via: "this browser", surface: "chat", ageMs: 86400000, connected: true }]
+```
+
+The name `ageMs` rather than `ago`: a time is spelled one way across `ml.current`, and `meta[i].ageMs` already means
+"how long ago, at the snapshot's instant".
+
+### 1. Last activity, not "connected now"
+
+The first slice is the LAST ACTIVITY of each kind, with the most recent one marked. Activity is evidence the runtime
+verified itself: a send that arrived from this browser's own pages, or a sealed hub command whose signature, scope,
+revocation and allowlist `HubRuntime.answer` checked (`hub-runtime.ts`) before handing it on with `via: "hub"`.
+
+"Connected now" is weak evidence. A browser tab stays connected for days with nobody at it. A phone in a pocket drops
+its socket. For a hub device, liveness is the hub's word: the runtime learns it from the hub's `presence` events
+(`client.ts`, `hub-runtime.ts`), and a hub is trusted with nothing (`docs/dev/hub-client.md`). So `connected` is in
+the first slice only for what this worker sees itself, its own ports from this browser's extension pages. For every
+other kind it is ABSENT, which means unknown: never `false` and never a guess. Absent is not zero.
+
+### 2. The shape, and where each field comes from
+
+The governing rule is the one above: derived from what the code already knows, never a mapping someone maintains. One
+entry per kind, at most one per `via` and `surface` pair, in no promised order.
+
+| Field | From | Trust |
+| --- | --- | --- |
+| `via`, `surface` | the `PromptOrigin` the activity carried, through `clientOf` (`current-client.ts`), the same projection `client` uses, so the pair means the same thing in both members. A hub sender is always `chat` (`commandOrigin`, `session-commands.ts`), so the hub has one kind | the channel |
+| `ageMs` | the snapshot's instant minus the stored time of that kind's last activity, rounded down (below). Absent when no activity of the kind is recorded | this runtime's clock, at an event it verified |
+| `latest` | `true` on the one entry whose stored time is the newest, compared BEFORE rounding, so two kinds in the same step never both carry it and never tie. Absent on the others and on an entry with no `ageMs` | derived |
+| `connected` | only where this worker holds the connection: `devtools` (an entry in `devtoolsPorts`, `sw-debug.ts`) and this browser's `chat` (a port `serveSessionsPort` accepted, `sw-sessions.ts`). Absent for every other kind, the hub included | the worker's own ports |
+
+The kinds are a closed set, the product of `via` and `PromptSurface` (`contract-run.ts`), minus two:
+
+- `console` never counts. A page's own script can call `ml.agent()`, so a console run is not evidence of a person, and
+  `promptSurfaceOf` (`prompt-surface.ts`) already refuses `console` from anything relayed.
+- the hub has only `chat`, as above.
+
+That leaves at most five entries: `hud`, `overlay`, `devtools` and `chat` from this browser, and `chat` over the hub.
+An entry exists only for a kind with something known (an age, or a `connected` the worker read). With nothing known
+the member is absent, not an empty array.
+
+**The age is coarse on purpose.** Recommended: a number of milliseconds, rounded DOWN to a step that grows with the
+age: 10 s under a minute, a minute under an hour, an hour under a day, a day beyond. A model needs "just now",
+"minutes", "hours" or "days" and nothing finer. An exact age is a timestamp in disguise: a survey's RESULT still goes
+where every tool result goes ("What that does NOT do", above), and a page holding its own clock could match an exact
+age against when it saw something happen. A number rather than a bucket name keeps `presence.filter(e => e.ageMs <
+600000)` working and matches `meta[i].ageMs`.
+
+**It is a snapshot, like the rest.** `ml.current` is resolved up front, and the worker builds it per survey, before
+the survey's first line runs (`sw-run-host.ts`, where `withRuntime` and `withEnv` are applied for an exec that names
+`current`). So every entry describes one instant, the survey's. A woken run reads the activity as of its first survey
+after the wake, not as of when it started or went to sleep: the case this member exists for.
+
+### 3. What counts as activity
+
+Counts, recorded when the runtime ACCEPTS it (a refused send records nothing):
+
+- a person's message into any session: `agent.start`, `chat.start`, `session.send` as a steer or a new turn
+  (`session-commands.ts`, over the local port or the hub), and this browser's own composers: the HUD and the
+  sidebar through `USER_START_RUN` and `USER_RUN_ACTION`, the DevTools panel through `ML_SESSION_REMOTE`, all in
+  `background.ts`.
+
+Recommended to count as well, since each is a person pressing a button and arrives as a command the runtime checks:
+`approval.answer`, `session.cancel`, `session.continue` and `session.resume`. (Decided, below.)
+
+Does not count:
+
+- **Opening or subscribing to a session.** Over the hub it is not a command at all: the client subscribes to the
+  session's channel AT THE HUB (`conn.subscribe`, `hub-host.ts`), and the runtime is never told. Locally it is a port
+  from an extension page, which says a page is open, not that someone is at it.
+- **Reads a client sends on its own**: `sessions.list`, `session.backfill`, `runtime.info`, `models.list`,
+  `storage.stats`, `files.list`, `tabs.list`. A client sends them on load, on reconnect and while scrolling (the chat
+  page pages back with a quiet `session.backfill`, `chat-store.ts`), so they say an app is open, not that a person is.
+- `device.renew`: a device renews itself on a clock (NOTIFICATIONS.md).
+- anything a page sends. No page-started type writes this record.
+
+### 4. Where the state lives
+
+Worker memory dies with the worker (MV3 eviction, about 30 s idle), and a run woken after an eviction is exactly the
+reader this member is for. So the record is persisted. Recommended: `chrome.storage.session`, one key holding a map
+from kind to the time of its last activity, `{ "<via>:<surface>": <ms since epoch> }`, at most five entries. The kind
+and a timestamp, nothing else: no session, no device, no text. It survives an eviction and is lost on a browser
+restart, after which the member reads absent until the next activity. Not `chrome.storage.local`: a record on disk,
+across restarts, of when the person last used their phone is more than this needs, and a pre-restart age is weak
+evidence anyway. `connected` is never stored; it is read from the ports when the survey runs.
+
+Declared beside its store with `defineState` (`src/state-registry.ts`), from the first commit, as `sw-current-runtime.ts`
+declares `run.runtime`: scope `browser`, realm `worker`, audience `model`, `lostOn: ["browser-restart"]`, exposed as
+`ml.current.presence`. It is a new store, not a copy of one: `PromptOrigin` is per message and per session, and nothing
+today keeps the latest across sessions (`docs/dev/state.md`).
+
+### 5. Privacy mode
+
+Activity at a tab privacy mode covers ([`PRIVACY_MODE.md`](PRIVACY_MODE.md)) is not recorded and not revealed: a send
+typed on a covered tab (the HUD, the sidebar or the DevTools panel of that tab), or a send into a run whose tab is
+covered, as `tabCovered` (`sw-privacy.ts`) answers at that moment. Today such a send is refused anyway
+(`USER_RUN_ACTION` answers `PrivacyRefused`, `background.ts`; a session command answers `forbidden`, PRIVACY_MODE.md),
+and a refused send records nothing. The rule is stated so that a path which later accepts a message on a covered tab
+does not start recording one. A DevTools port on a covered tab does not count as `connected`.
+
+### 6. It never reaches a page, and it grants nothing
+
+The same rules as `runtime` and `client`, and for the same reasons. It is read in the worker. On the page `ml.current`
+is a refusal; an approved exec that names `ml.current` runs in an isolated world (`exec-routing.ts`). No page-started
+type returns it: `HANDLE_MAP` (`page-relay.ts`) gains no entry for it. Outside the run's own isolated read it is absent.
+
+**No field grants anything.** Every gate is still decided by the scope the transport checked when the gate is
+answered. An entry saying the phone was active a minute ago lets no gate open by itself, and a model reading one
+gains no power.
+
+### 7. What the model may use it for
+
+Presentation and expectation, as for `client` ("What the model may use it for, and what it must not", above):
+
+- format a wake-up answer for where the person is now: short text when the latest activity is the hub's `chat`, a
+  pointer at the panel when it is this browser's `devtools`;
+- not stop and wait on a gate the present surface cannot approve when another surface recently active could;
+- not say "look at the page" to someone whose latest activity is not at this browser.
+
+Where a notification is delivered stays the runtime's job ([`NOTIFICATIONS.md`](NOTIFICATIONS.md)), never the
+model's. This member is for how the model writes, not for routing.
+
+### 8. What it owes before it ships
+
+- **Red-team**, by a red-team session (the `redteam` skill), rows that fail first: the page never receives `presence`;
+  no page-started type returns it (enumerated from `page-relay.ts`); no value the fixtures can build holds a 64-hex
+  id, a URL, an origin, a session id or a certificate label; activity on a covered tab is invisible in it, both as an
+  age and as `connected`; and a page's own `ml.agent()` (`console`) adds no entry.
+- **The upgrade**: a worker or a browser with no record (a restart, an older runtime, a stored session from before
+  the member) reads absent, never `this browser`, and never a `connected: false` the worker did not read.
+- **The prompt**: nothing new in it. `CURRENT_SIGNATURE` is generated from `CurrentSnapshot`, so the member's name
+  appears in the existing `currentClause` line, and `agent_api_docs` documents it from its JSDoc. Whether models use
+  it unprompted is a bench question, measured before any text is added.
+- **The contract type lands with the implementation**, never before ("Do not add the contract type before the
+  implementation", above).
+
+### To check when building
+
+- A follow-up to a run the PAGE built: `USER_RUN_ACTION` answers `{ data: null }` and the shell hands the message to
+  the page, and `ML_SESSION_REMOTE` relays the DevTools panel's message to the page's own loop (both `background.ts`),
+  so the worker may never accept that send itself. Find where the worker learns of it, or record when the message
+  reaches the worker on its way.
+- `chat.start` stamps no `PromptOrigin` on its message (`session-commands.ts`), unlike `agent.start` and
+  `session.send`. Record at the command, from its `CommandFrom`, not from the message's origin.
+- Which port, if any, is the `overlay` surface. The Chrome side panel has `SIDE_PANEL_PORT` (`sw-side-panel.ts`); the
+  in-page sidebar lives in the content shell. Until one is shown to mean "the sidebar is open", `overlay` has no
+  `connected`.
+- Whether anything other than the chat page attaches a `SESSIONS_PORT`. If the side panel does, `connected` on this
+  browser's `chat` cannot tell the two apart and must be left out.
+- After an eviction, whether a page reconnects its port before a woken run's first survey. If not, `connected: false`
+  right after a wake would be a guess, and the member must leave it absent until the worker has had time to see one.
+- `USER_START_RUN`'s surface is read from its payload (`promptSurfaceOf(req.surface)`, `run-assembly.ts`), and that
+  file's comment counts the request as something a page can send. Confirm the content shell is its only sender before
+  a local kind is recorded from it; otherwise record the channel only.
+
+### Decided (Shane, 2026-12-14)
+
+Each question below was put to Shane with its recommendation, and every recommendation is accepted as written. The
+checks a recommendation names ("after checking that") are still owed when building.
+
+- **One entry per kind, or a count of devices?** Recommended: one per kind. Two phones on the hub read as one `chat`
+  entry with the newer age. A count would tell two devices of one kind apart, which the narrowed rule forbids, and no
+  use in section 7 needs it.
+- **The `ui` claim on the hub entry**, to tell the phone app from a browser elsewhere? Recommended: no, not in the
+  first slice. It is the client's claim, and a set of names can fingerprint a client. `client.ui` already carries it
+  for the sender of a message the model has.
+- **Approvals, cancel, continue and resume as activity.** Recommended: count them, after checking that no client sends
+  any of them on its own (a retry, a reconnect).
+- **Under "all tabs"**, does a send into a run with no tab count? `tabCovered(null)` is true then. Recommended: yes for
+  a session with no tab, since it says nothing about any tab, and no for everything typed on a tab, which "all tabs"
+  already covers.
+- **Turning privacy mode on** while an in-page kind holds a fresh age: recommended, clear the `hud`, `overlay` and
+  `devtools` ages at that moment, so "the HUD, ten seconds ago" does not outlive the switch the person just set.
+- **The hub's presence as a hint** (a device online per the hub): recommended, never in this member, not even marked
+  as the hub's word. Revisit only if liveness can be signed by the device.
+- **The age steps** (10 s, 1 min, 1 h, 1 day): recommended as above; a bench run can show whether models treat a
+  rounded age differently from an exact one.
 
 ## What it must never expose
 
