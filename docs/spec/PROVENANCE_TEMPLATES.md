@@ -460,7 +460,8 @@ Built in slice 1's PR 2, each with rows in `tests/view-value.test.mjs`, `tests/v
 - One compile reports every error in one pass, in position order: a refused construct's insides are still checked
   (the receiver, the arguments and a `.map` body), and the chains in it are still collected for level 2. A call with
   type arguments is checked as the same call without them, so `data.x.toFixed<number>(2)` names `generic-call` and
-  `toFixed`. Ten errors are listed and the rest counted (`+N more`).
+  `toFixed`. Ten errors are listed and the rest counted (`+N more`). Each node is checked once, so no error is listed
+  twice, and neither level filters duplicates; every refusal row asserts it (slice 1's PR 3).
 - Each erased form (kinds 11 and 13) is recorded by key in position order, `erased:paren`, `erased:as`,
   `erased:satisfies`, `erased:non-null`, `erased:param-type` and `erased:return-type`, for the bench to count beside
   the refusal keys; parentheses around JSX are not recorded.
@@ -595,6 +596,22 @@ an isolated exec reaches (`ml.fs`, `ml.dereference`, `ml.current`), beyond their
 An `ml.sh` pointer is of kind `text`, which a view never binds, so today no call made from code mints a pointer a view
 can bind. The first thing the function's slice must establish is which `ml.*` calls made from code mint their own
 pointer, and it adds the mint, with the call as origin, for the JSON-bearing one it needs first (`ml.fetch`).
+
+Where an exec can call `ml.fetch` at all (read on main, 2026-12-10). An approved exec runs by default in an isolated
+world, and that world has neither `ml.fetch` nor `ml.dynamicTools`: its members are `ISOLATED_ML_MEMBERS`
+(`sw-isolated-exec.ts`: `current`, `settings`, `dereference`, the read helpers, `sh` and `fs`), and a call of
+`ml.fetch` there throws a sentence that names the `fetch_url` tool instead. Only an exec in the page's main world
+(`world: "page"`, or the approved-page fallback) reaches `ml.fetch`, and that is the page's own `window.ml.fetch`: a
+`FETCH_URL` (or `SERVER_TOOL_EXEC`) message through `HANDLE_MAP`, whose sender is the tab. The worker cannot tell a
+run's exec from the page's own script there, so a mint on that path would attribute a pointer to a run on the page's
+word; the main-world `ml.fetch` does not mint, and does not get one.
+
+Open: a member for exec that the worker performs and judges, with the mint at the worker. It waits on the shared wire
+member `fetch` ([`JS_SANDBOX.md`](JS_SANDBOX.md), "`ml.fetch` over the wire"), which a Python cell and the JS sandbox
+get, so that an exec's `ml.fetch` is that one function behind a second transport, as `ml.sh` is one function
+(`shRun`) behind the wire and the isolated exec's channel, never a second fetch facade with its own reading of the
+approvals. Until then nothing made from code mints a JSON pointer, a value from code draws COMPUTED, and the result
+types carry no handle field.
 
 `ml.dynamicTools` is the second member that needs a mint. It is the server's configured tools as a callable namespace,
 `ml.dynamicTools.<bundle>.<fn>(args)` (`dynamic-tools.ts`), each function a call of `ml.execServerTool`, which runs
