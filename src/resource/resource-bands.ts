@@ -449,7 +449,8 @@ export function reservationStack(bands: readonly Band[], hidden: ReadonlySet<str
 export function reservationSeries(frames: readonly (readonly Band[])[], hidden: ReadonlySet<string> = new Set(),
         /** The track's ceiling: `floor`, `fill` and `top` are clamped to it, so a reservation larger than the room
          *  above "used" draws its outline AT the track's top rather than off it (§4.11). The legend keeps the true
-         *  figure, from the band. */
+         *  figure, from the band. The area's `y()` clamps to the track's top as well; the series clamps on its
+         *  own so a caller other than the area gets the same bounded shape. */
         ceiling = Infinity):
         { model: string; floor: number[]; fill: number[]; top: number[]; filled: boolean }[] {
     const per = frames.map((f) => reservationStack(f, hidden));

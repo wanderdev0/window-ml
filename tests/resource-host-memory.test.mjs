@@ -165,6 +165,16 @@ test("reservation: resident absent draws the outline and says 'not reported', ne
     assert.doesNotMatch(B.hostReservationLines(b)[0].text, /\b0 B\b/);
 });
 
+test("reservation: resident.mapped above mapped (sampled apart) fills to mapped, never past the outline", () => {
+    const row = structuredClone(PS_SPILL);
+    row.host_memory.resident.mapped = row.host_memory.mapped + 64 * 1024 ** 2;
+    const b = modelBand(DISCRETE, row);
+    assert.equal(B.hostReservation(b).inRam, row.host_memory.mapped);
+    const [s] = B.reservationStack([b]);
+    assert.equal(s.fill, s.top);
+    assert.deepEqual(B.hostReservationLines(b), [{ text: `+ ${M.formatBytes(row.host_memory.mapped)} mapped, ${M.formatBytes(row.host_memory.mapped)} in RAM` }]);
+});
+
 test("swap: zero draws nothing; above zero is the runner's warning", () => {
     for (const row of [PS_FULL, PS_SPILL]) {
         assert.equal(row.host_memory.resident.swap, 0, "both captures report zero");
@@ -326,4 +336,17 @@ test("drawing: reservationSeries is empty for an old server's frames and for a h
     delete row.host_memory.resident;
     const bare = B.hostBands({ t: 1, capacity: DISCRETE, models: [M.residencyFrom(row)] });
     assert.equal(B.reservationSeries([bare, bare])[0].filled, false);
+});
+
+test("drawing: reservationSeries clamps floor, fill and top to the ceiling on its own, without the area", () => {
+    const on = B.hostBands({ t: 1, capacity: DISCRETE, models: [M.residencyFrom(PS_SPILL)] });
+    const used = on.filter((b) => b.kind !== "free").reduce((n, b) => n + b.bytes, 0);
+    const ceiling = used + 1 * GiB;
+    assert.ok(PS_SPILL.host_memory.mapped > 1 * GiB && PS_SPILL.host_memory.resident.mapped > 1 * GiB, "the reservation is over the room left");
+    const [s] = B.reservationSeries([on], new Set(), ceiling);
+    assert.deepEqual([s.floor[0], s.fill[0], s.top[0]], [used, ceiling, ceiling]);
+    const [low] = B.reservationSeries([on], new Set(), used - 1);
+    assert.deepEqual([low.floor[0], low.fill[0], low.top[0]], [used - 1, used - 1, used - 1], "a ceiling under 'used' clamps the floor too");
+    const [free] = B.reservationSeries([on]);
+    assert.equal(free.top[0] - free.floor[0], PS_SPILL.host_memory.mapped, "no ceiling: the true height");
 });
