@@ -46,21 +46,25 @@ const noValue = (r, why) => {
 test("a template that fits the value compiles to the record: the view id, the handle, the shape and the outline", async () => {
     const p = ptr(1);
     const r = await compileView(T("{data.a.b}"), h(p), MINT, held([p]));
-    assert.deepEqual(r, { view: viewId(MINT), handle: h(p), requires: "{ a: { b: string } }", draws: "Text[data.a.b]" });
+    assert.deepEqual(r, { view: viewId(MINT, T("{data.a.b}"), h(p)), handle: h(p), requires: "{ a: { b: string } }", draws: "Text[data.a.b]" });
     assert.ok(compiled(r));
     noValue(r, "compiled");
 });
 
-test("the view id is deterministic, differs by step and by call, and is never the step's pointer id", () => {
-    const id = viewId(MINT);
+test("the view id is deterministic, differs by step, by call and by content, and is never the step's pointer id", () => {
+    const tpl = T("{data.a.b}"), hd = `@tool:${toolToken(RUN, 1)}`;
+    const id = viewId(MINT, tpl, hd);
     assert.match(id, /^@view:/);
     assert.ok(isTokenShape(id.slice("@view:".length)), "a view id has a pointer id's shape, so the same readers parse it");
-    assert.equal(viewId({ ...MINT }), id, "the same mint gives the same id: a replay mints it again");
-    const others = [viewId({ ...MINT, seq: 5 }), viewId({ ...MINT, n: 1 }), viewId({ ...MINT, runHash: "runB" })];
-    assert.equal(new Set([id, ...others]).size, 4, "seq, n and the run each change the id");
+    assert.equal(viewId({ ...MINT }, tpl, hd), id, "the same mint and content give the same id: a replay mints it again");
+    const others = [viewId({ ...MINT, seq: 5 }, tpl, hd), viewId({ ...MINT, n: 1 }, tpl, hd), viewId({ ...MINT, runHash: "runB" }, tpl, hd),
+        viewId(MINT, T("{data.a}"), hd), viewId(MINT, tpl, `@tool:${toolToken(RUN, 2)}`)];
+    assert.equal(new Set([id, ...others]).size, 6, "seq, n, the run, the template and the handle each change the id");
+    // The two parts are kept apart in what is hashed: moving text across the boundary is another compile.
+    assert.notEqual(viewId(MINT, "ab", "c"), viewId(MINT, "a", "bc"), "the template/handle boundary is part of the id");
     for (let seq = 0; seq < 50; seq++)
         for (let n = 0; n < 3; n++)
-            assert.notEqual(viewId({ runHash: RUN, seq, n }).slice(6), toolToken(RUN, seq), `seq ${seq}, n ${n}: a view id is not the step's pointer id`);
+            assert.notEqual(viewId({ runHash: RUN, seq, n }, tpl, hd).slice(6), toolToken(RUN, seq), `seq ${seq}, n ${n}: a view id is not the step's pointer id`);
 });
 
 test("the stored whole is read in preference to the preview, and the fuller capture in preference to what the model saw", async () => {
@@ -190,6 +194,26 @@ test("ml.view.compile's mint: two compiles in one cell get different ids, and a 
     assert.notEqual((await viewCallFor({ ...at, seq: 5 }, run)(T("{data.a.b}"), h(p))).view, first.view, "another step mints another");
 });
 
+test("ml.view.compile's mint binds the content: a replay at a minted place that compiles the same template and handle gets the same id, another template or another handle gets another", async () => {
+    const { store, p } = realStore();
+    const q = { ...ptr(2), out: JSON.stringify({ a: { b: "other" } }) };
+    store.note(q);
+    const run = heldValues(store, async () => "", NO_FORMS);
+    const at = { runHash: RUN, seq: 4 };
+    const first = await viewCallFor(at, run)(T("{data.a.b}"), h(p));
+    assert.ok(compiled(first), JSON.stringify(first));
+    const same = await viewCallFor(at, run)(T("{data.a.b}"), h(p));
+    assert.equal(same.view, first.view, "the same compile replayed at the same place mints the same id");
+    const otherTemplate = await viewCallFor(at, run)(T("{data.a.b}!"), h(p));
+    assert.ok(compiled(otherTemplate), JSON.stringify(otherTemplate));
+    assert.notEqual(otherTemplate.draws, first.draws, "control: the two templates draw differently");
+    assert.notEqual(otherTemplate.view, first.view, "a different template at a minted place mints another id");
+    const otherHandle = await viewCallFor(at, run)(T("{data.a.b}"), h(q));
+    assert.ok(compiled(otherHandle), JSON.stringify(otherHandle));
+    assert.notEqual(otherHandle.view, first.view, "a different handle at a minted place mints another id");
+    assert.notEqual(otherHandle.view, otherTemplate.view, "and the two others differ from each other");
+});
+
 // --- key names from a held value: faked as code reads them, each cut at its cap ---
 
 const REG = "sk-live-0123456789ab", FAKE = "sk-fake-ab9876543210";
@@ -289,4 +313,38 @@ test("the answer text: three lines for a compiled view; a count, the placed line
     const p = ptr(1);
     const text = compileAnswerText(await compileView(T("{data.a.b}"), h(p), MINT, held([p])));
     assert.ok(!/ {2}/.test(text), "model-facing text carries no run of two spaces");
+});
+
+// --- a real fetch_url JSON result as a handle: today it holds text (the gap the next PR closes) ---
+
+test("GAP (pinned): a real fetch_url JSON result, minted through the loop, is a text pointer, so ml.view.compile answers that it holds text, not JSON", async () => {
+    // The real tool, over a fake FETCH_URL answering JSON; its result goes through the real loop's mint. The tool's
+    // content opens with its "Fetched <url> — HTTP 200" head, so the loop's looksJson types the pointer "text".
+    // The PR after slice 1's PR 4 makes a JSON body a json pointer holding the body; this row flips there.
+    const { createRequire } = await import("node:module");
+    const { loadPageWorld } = createRequire(import.meta.url)("./helpers");
+    const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
+    const url = "https://x.test/hotels.json";
+    const world = loadPageWorld({ config: { model: "m" }, onRuntimeMessage: (m) => m.type === "FETCH_URL"
+        ? { data: { url, status: 200, ok: true, type: "json", text: JSON.stringify(VALUE), json: VALUE } } : undefined });
+    const out = await world.ml.fetchTool().run({ url });
+    const content = typeof out === "string" ? out : out.content;
+    assert.match(content, /^Fetched https:\/\/x\.test\/hotels\.json/, "control: the real tool's result opens with its head");
+    const store = new TokenStore();
+    let turn = 0;
+    await runAgentLoop("t", { tools: [{ name: "fetch_url", description: "", parameters: { type: "object", properties: {} } }], maxSteps: () => 4, toolTokens: true, runHash: RUN, tokenStore: store, claimValue: () => {} }, {
+        callModel: async () => turn++ === 0 ? { content: "", tool_calls: [{ id: "c1", name: "fetch_url", arguments: { url } }] } : { content: "done", tool_calls: [] },
+        runTool: async () => ({ result: content, ...(typeof out === "object" && out.textValue ? { textValue: out.textValue, textChars: out.textChars } : {}) }),
+        autoApprove: () => null,
+        buildMessages: (task) => [{ role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        pushToolResult: (m, c, result) => m.push({ role: "tool", content: result }),
+    });
+    const [p] = store.all();
+    assert.ok(p, "the fetch_url step minted a pointer");
+    assert.equal(p.kind, "text", "today a JSON body mints a text pointer");
+    const r = await viewCallFor({ runHash: RUN, seq: 9 }, heldValues(store, async () => { throw new Error("not held"); }, NO_FORMS))(T("{data.a.b}"), `@tool:${p.id}`);
+    assert.ok(!compiled(r));
+    assert.match(r.errors[0].text, new RegExp(`^@tool:${p.id} holds text, not JSON`));
+    noValue(r, "the gap's answer");
 });

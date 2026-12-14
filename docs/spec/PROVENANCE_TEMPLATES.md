@@ -478,9 +478,10 @@ Built in slice 1's PR 2, each with rows in `tests/view-value.test.mjs`, `tests/v
   without the parser's message, which would quote the value. Level 1's errors come back beside an error about the
   handle; level 2 runs only on a value the run holds. The stored whole is read before the fuller capture, and that
   before what the model saw.
-- The view id is `@view:` and `toolToken("<run hash>:view:<seq>", n)`, with `n` the call's index within its cell:
-  deterministic, so a replay mints it again, and never a pointer's id. The module keeps no state: the compiled tree
-  and shape are recomputed from the source, and the id is derived.
+- The view id is `@view:` and `toolToken("<run hash>:view:<seq>:<template and handle>", n)`, with `n` the call's index
+  within its cell (`viewId`; the content was added in PR 4): deterministic, so a replay of the same compile mints it
+  again, and never a pointer's id. The module keeps no state: the compiled tree and shape are recomputed from the
+  source, and the id is derived.
 - The answer's types are `ViewCompiled` and `ViewNotCompiled` in `src/contract/contract-view.ts`; neither carries a
   byte of the bound value.
 
@@ -813,8 +814,11 @@ Built in slice 1's PR 4 (`exec-routing.ts`, `sw-isolated-exec.ts`, `iso-channel.
   forms): a key equal to a registered value lists as its fake; a registered NAME is not a form and lists unchanged, as
   on the pointer-read path; unreadable forms withhold the compile; two keys that read the same once faked answer the
   clash sentence. Each listed key is then cut at `VIEW_MAX_KEY_CHARS` ([Caps](#caps-provisional)).
-- The view id is minted at the exec's step with the call's index among that exec's calls (`viewCallFor`), so two
-  compiles in one cell differ and a replay of the cell mints the same ids.
+- The view id is minted from the run, the exec's step, the call's index among that exec's calls and a digest of the
+  template and handle (`viewId`, `viewCallFor`): the same compile at the same place mints the same id, and a different
+  template or handle there mints a different one, so one id never names two views, short of a collision in the 6-hex
+  id, which is the same risk a pointer id carries; what a pin stores binds the source itself (PR 6) and does not rest
+  on the id.
 - The answer is the `ViewCompileResult` object; an error the compile throws crosses through `forPage`. The model-facing
   text (`agent_api_docs`) waits for the PR in which a compile first leads to something drawn, or `compile_view`.
 
@@ -1346,9 +1350,9 @@ run of two spaces).
 | The view stylesheet | a config key in `chrome.storage.sync` (`DEFAULT_CONFIG`), the person's only; the parsed sheet is derived from it | yes | yes | no; an export draws the tree in text, a JSON export carries no look |
 
 A view id minted by a call from code is carried on the `exec` step whose cell made the call, deterministic from the run
-hash and that step's seq plus a counter within the cell, so two calls in one cell differ. Not checked: whether the
-loop has such a per-cell counter today; `ml.sh` uses a random seed instead (`sw-shell-call.ts`), which is not
-deterministic across a replay.
+hash, that step's seq, a counter within the cell and the compile's template and handle, so two calls in one cell differ
+and one id never names two views (`viewCallFor`, built in PR 4). `ml.sh` uses a random seed instead
+(`sw-shell-call.ts`), which is not deterministic across a replay.
 
 The verdict of [Tracked in the REPL, verified by the worker](#tracked-in-the-repl-verified-by-the-worker-proposed) (slice 8) is a NEW field on the
 origin record of the `exec` step's own pointer: a map from each verified node's path in the returned value to its call

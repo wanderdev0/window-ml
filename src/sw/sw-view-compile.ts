@@ -44,13 +44,17 @@ export interface ViewMint {
 const HANDLE = /^@tool:(\S+)$/;
 
 /**
- * The view id for a mint: deterministic from the run's hash, the step's seq and the call's index in the cell, as a
- * pointer's id is from the run's hash and the step's seq, under a salt of its own so it is never a pointer's id.
+ * The view id for a mint: deterministic from the run's hash, the step's seq, the call's index in the cell and the
+ * compile's content (the template and the handle), under a salt of its own so it is never a pointer's id. The same
+ * compile at the same place mints the same id, so a replay still resolves; a different template or handle there mints
+ * a different one, so one id never names two views (short of a collision in the 6-hex id, a pointer id's risk too).
  * @param {ViewMint} m Where the view is minted.
+ * @param {string} template The TSX text compiled.
+ * @param {string} handle The handle as the run wrote it.
  * @returns {string} `@view:<id>`.
  */
-export function viewId(m: ViewMint): string {
-    return `@view:${toolToken(`${m.runHash}:view:${m.seq}`, m.n)}`;
+export function viewId(m: ViewMint, template: string, handle: string): string {
+    return `@view:${toolToken(`${m.runHash}:view:${m.seq}:${JSON.stringify([template, handle])}`, m.n)}`;
 }
 
 /** The one text for a handle the run does not hold, whatever the reason. */
@@ -103,7 +107,7 @@ export async function compileView(template: string, handle: string, mint: ViewMi
     if ("error" in r) return notCompiled([{ line: 0, col: 0, endLine: 0, endCol: 0, text: r.error }, ...l1.errors]);
     const l2 = checkAgainst(l1, r.value);
     if (l2.errors.length || l2.requires === undefined || l2.draws === undefined) return notCompiled(l2.errors);
-    return { view: viewId(mint), handle, requires: l2.requires, draws: l2.draws };
+    return { view: viewId(mint, template, handle), handle, requires: l2.requires, draws: l2.draws };
 }
 
 function notCompiled(errors: ViewError[]): ViewNotCompiled {
@@ -151,7 +155,8 @@ export function heldValues(store: PointerStore, readStored: (key: string) => Pro
 
 /**
  * `ml.view.compile` for one exec: each call compiles against the run's held values and is minted at the exec's step
- * with its index among this exec's calls, so two calls in one cell differ and a replay of the cell mints the same ids.
+ * with its index among this exec's calls, so two calls in one cell differ; a replay of the cell mints the same ids
+ * where it compiles the same template and handle, and new ones where it does not.
  * @param {{ runHash: string; seq: number }} at The run and the step's sequence number.
  * @param {HeldValues} held The run's held values.
  * @returns {(template: string, handle: string) => Promise<ViewCompileResult>} The exec's compile.
