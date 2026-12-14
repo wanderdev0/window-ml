@@ -332,6 +332,7 @@ test("the task list's whole answer for a live, an ended and an orphaned row hold
     const by = Object.fromEntries(answer.rows.map((x) => [x.id, x]));
     assert.deepEqual([by[live.id].status, by[ended.id].status, by[orphan.id].status], ["running", "done", "orphaned"], "control: the three states are listed");
     assert.ok(by[live.id].summary.includes("deploy --token"), `control: the line is kept: ${by[live.id].summary}`);
+    assert.ok(typeof by[live.id].owner.title === "string" && by[live.id].owner.title.startsWith("Plan"), `control: the live row's owner title is shown, scrubbed: ${by[live.id].owner.title}`);
     const strings = [];
     const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { strings.push(k); walk(x); } };
     walk(answer);
@@ -340,6 +341,31 @@ test("the task list's whole answer for a live, an ended and an orphaned row hold
         assert.ok(!str.includes(SECRET.value) && !str.includes(KEY), `a string of the answer holds a registered value or the key: ${str}`);
         for (let k = 6; k <= SECRET.value.length; k++) assert.ok(!str.includes(SECRET.value.slice(0, k)), `a prefix of the registered value is in: ${str}`);
     }
+});
+
+test("a gone run (no index entry) whose STORED title holds a registered value and the key lists the title scrubbed, never raw", T, async () => {
+    const KEY = "sk-test-key-0123456789abcdef0123";
+    const r = await settled();
+    r.bg.sessionStore["ml_tasks:beef0005"] = [{ ...V1_ROWS(Date.now())[0], id: "tgone01", title: `Plan ${SECRET.value} with ${KEY}` }];
+    const row = (await r.feed()).rows.find((x) => x.id === "tgone01");
+    assert.equal(row.owner.gone, true, "control: no index entry holds the run");
+    assert.ok(typeof row.owner.title === "string" && row.owner.title.startsWith("Plan"), `control: the kept title is shown: ${row.owner.title}`);
+    assert.ok(!row.owner.title.includes(SECRET.value) && !row.owner.title.includes(KEY), `the stored title reached the list raw: ${row.owner.title}`);
+});
+
+test("a covered tab with no URL hash written yet (the switch lists the tab only) lists the run hidden, on a URL nothing holds", T, async () => {
+    const r = await settled();
+    await renamed(r, "Flights to Lisbon");
+    const t = r.detach("ml.sh", { what: "git status" });
+    await until(async () => (await r.feed()).rows.find((x) => x.id === t.id)?.summary === "git status");
+    // The switch's own fill of the tab's URL hash is held back: until it lands, only the tab list says the tab is covered.
+    const get = r.bg.context.chrome.tabs.get;
+    r.bg.context.chrome.tabs.get = async () => { throw new Error("No tab with id"); };   // the fill reads the tab's URL from it
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    await flush();
+    const row = (await r.feed()).rows.find((x) => x.id === t.id);
+    r.bg.context.chrome.tabs.get = get;
+    assert.deepEqual({ summary: row.summary, title: row.owner.title, status: row.status }, { summary: "", title: null, status: "running" }, "a run on a covered tab lists what it says");
 });
 
 // --- what an earlier build stored ---

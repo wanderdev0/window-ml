@@ -1260,3 +1260,30 @@ test("with the registry not yet read, a live session's title in the task list is
         assert.equal(cold.owner.title, null, `the raw title reached the list: ${cold.owner.title}`);
     } finally { _setRegistryForTest([]); bindTaskFeed(undefined, () => "local", (id) => id === "local"); await done(c); }
 });
+
+test("a gone run's stored title, and a live session's withheld title beside an older stored one: scrubbed when the registry is read, null when it is not", T, async () => {
+    const { taskFeed, bindTaskFeed } = await import("../src/sw/sw-task-feed.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const VALUE = "REALSECRET-kept-58";
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
+    const runId = "run-py-kept-title";
+    let list = [{ id: { runtime: "local", hash: runId }, title: `Older ${VALUE} here` }];
+    bindTaskFeed({ index: { list: () => list } }, () => "local", (id) => id === "local");
+    const c = await detached({ runId });
+    try {
+        // The task keeps the title it was detached under; the session is then renamed, or gone.
+        await until(() => stored(c.runId)[0].title);
+        const row = async () => (await taskFeed()).rows.find((x) => x.id === c.r.id);
+        list = [];
+        const gone = await row();
+        assert.equal(gone.owner.gone, true, "control: no index entry holds the run");
+        assert.ok(typeof gone.owner.title === "string" && gone.owner.title.startsWith("Older"), `control: the kept title is shown: ${gone.owner.title}`);
+        assert.ok(!gone.owner.title.includes(VALUE), `the kept title reached the list raw: ${gone.owner.title}`);
+        list = [{ id: { runtime: "local", hash: c.runId }, title: `Newer ${VALUE}` }];
+        assert.equal((await row()).owner.title, `Newer [REDACTED:PLUG_PASSWORD]`, "control: a live title wins over the kept one, scrubbed");
+        _coldRegistryForTest();
+        assert.equal((await row()).owner.title, null, "a withheld live title fell back to the kept one");
+        list = [];
+        assert.equal((await row()).owner.title, null, "a gone run's kept title is shown before the registry is read");
+    } finally { _setRegistryForTest([]); bindTaskFeed(undefined, () => "local", (id) => id === "local"); await done(c); }
+});
