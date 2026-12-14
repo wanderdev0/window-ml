@@ -34,6 +34,8 @@ export interface FetchCaller {
      *  same-site pass and no same-origin belt, which are origin-shaped grants (a cell's `ml.fetch`, ML_TABLE.md). A
      *  refused hop answers `refusedHop`, its target, for the caller to phrase. */
     hops?: (url: string) => boolean;
+    /** Request no URL but the one asked: no declared or derived Markdown twin (`fetchUrlContent`'s rungs 2 and 3). */
+    onlyAsked?: boolean;
 }
 
 /** Whether the person's policies withdraw the tab's remembered consent for this fetch: an `ask` or a `deny` matches it,
@@ -174,7 +176,7 @@ export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promis
             // A table whose preview is not the whole of it hands back its body; it is stored only once the result is
             // actually released below.
             const kept: { body?: import("./sw-fetch").FetchedBody; } = {};
-            const data = rendered ? await fetchRenderedContent(url, !credentials, !!cfg.cdp, judge) : await fetchUrlContent(url, credentials, format, (b) => { kept.body = b; }, judge);
+            const data = rendered ? await fetchRenderedContent(url, !credentials, !!cfg.cdp, judge) : await fetchUrlContent(url, credentials, format, (b) => { kept.body = b; }, judge, !!caller.onlyAsked);
             // Redirect guard: a per-URL-consented fetch (NOT a surface/whitelisted/exec one) that ends on a
             // DIFFERENT, un-consented origin followed a redirect off the approved resource — withhold the body
             // (a consented public URL could redirect to a private/other target). The GET already happened but

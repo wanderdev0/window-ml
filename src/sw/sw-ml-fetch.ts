@@ -11,6 +11,7 @@
 //   else is a nested ask on the step that started the code, once per URL; a policy that refuses it refuses with no ask.
 // - Every redirect hop is judged by that rule alone, with no same-site pass; an uncovered hop is refused, naming its
 //   target, and is never asked mid-chain. The answer is cached under the URL asked, never the landing URL.
+// - No Markdown twin is requested (declared or derived): `markdown` is the asked URL's own body, negotiated or converted.
 // - Only a plain fetch: credentials, rendered and fresh are absent here, each needing its own consent path.
 
 import { WireError, type WireClient, type WireMember } from "./ml-wire-serve";
@@ -143,7 +144,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     // judged by the same narrow rule alone (`hops`): no same-site pass. An uncovered target is refused, not asked: the
     // error names it, and the code asks for it by calling ml.fetch on it.
     const covered = (u: string): boolean => (askedNow && u === url) || cellFetchCovered(ctx.runId, u);
-    const r = await fetchUrlFor({ url, format }, { untrusted: true, disclose: false, consented: covered, takeCred: () => false, hops: covered });
+    const r = await fetchUrlFor({ url, format }, { untrusted: true, disclose: false, consented: covered, takeCred: () => false, hops: covered, onlyAsked: true });
     if (r.refusedHop) {
         const to = JSON.stringify(r.refusedHop.slice(0, 200));
         throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) redirected to ${to}, which is not covered, so the redirect was not followed. Call ml.fetch(${to}) to ask for it.`);

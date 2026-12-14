@@ -444,3 +444,64 @@ test("an HTML answer carries `markdown`, distilled by the offscreen document, be
         assert.ok(a.text.includes("<h1>Title</h1>"), "the raw text is kept");
     } finally { P.removePolicy(allow.id); r.close(); }
 });
+
+// --- no Markdown twin on the cell path: only the URL asked is requested, and `markdown` is its own body converted ---
+
+/**
+ * An approved HTML page fetched from code: `html` is its body; `extra` serves other URLs. Each row uses its own origin,
+ * since the worker remembers an origin with no `.md` sibling for its lifetime.
+ * @returns the answer and every URL requested for it
+ */
+async function twinCase(host, html, extra = {}) {
+    const r = run();
+    const url = `https://${host}/guide`;
+    bodies.set(url, { body: html, type: "text/html" });
+    for (const [u, b] of Object.entries(extra)) bodies.set(u, b);
+    const allow = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(url)}`, label: `allow-${host}` });
+    const before = requests.length;
+    try {
+        const o = await outcome(fetchCall(r.ctx(), [url]));
+        return { url, o, asked: requests.slice(before) };
+    } finally { P.removePolicy(allow.id); r.close(); }
+}
+/** A whole HTML document: a bare fragment can pass rung 1 as Markdown, and the later rungs would never be reached. */
+const PAGE = "<!doctype html><html><head><title>Guide</title></head><body><h1>Guide</h1><p>Body text. </p></body></html>";
+/** The answer is the asked page's own body converted: no Denied, no redirect, and the asked URL the only request. */
+function assertOwnBody(c) {
+    assert.ok(c.o.value, `answered, not refused: ${JSON.stringify(c.o)}`);
+    assert.equal(c.o.value.url, c.url);
+    assert.ok(!c.o.value.redirected, "no redirect is reported");
+    assert.match(c.o.value.markdown ?? "", /^md:.*Guide/, "the asked body, converted by the offscreen document");
+    assert.doesNotMatch(c.o.value.markdown, /twin|private|elsewhere/, "no twin's text");
+    assert.deepEqual(c.asked, [c.url], "the only URL requested is the one asked");
+}
+
+test("a page with a sibling .md: the sibling is not requested, and the page's own body is converted", async () => {
+    assertOwnBody(await twinCase("twin-sib.example", PAGE, { "https://twin-sib.example/guide.md": { body: "# twin", type: "text/markdown" } }));
+});
+
+test("a page declaring a same-site Markdown alternate: the alternate is not requested", async () => {
+    assertOwnBody(await twinCase("twin-decl.example", "<html><head><link rel=\"alternate\" type=\"text/markdown\" href=\"/private/notes.md\"></head><body><h1>Guide</h1></body></html>",
+        { "https://twin-decl.example/private/notes.md": { body: "# private", type: "text/markdown" } }));
+});
+
+test("a page declaring a Markdown alternate on another origin: it is not requested", async () => {
+    assertOwnBody(await twinCase("twin-x.example", "<html><head><link rel=\"alternate\" type=\"text/markdown\" href=\"https://elsewhere.example/n.md\"></head><body><h1>Guide</h1></body></html>",
+        { "https://elsewhere.example/n.md": { body: "# elsewhere", type: "text/markdown" } }));
+});
+
+test("a page with no twin: no sibling is guessed at, and the page's own body is converted", async () => {
+    assertOwnBody(await twinCase("twin-none.example", PAGE));
+});
+
+test("fetch_url's path still fetches a site's .md sibling, as before: the ladder is unchanged for every other caller", async () => {
+    const { fetchUrlFor } = await import("../src/sw/sw-fetch-url.ts");
+    const url = "https://twin-tool.example/guide";
+    bodies.set(url, { body: PAGE, type: "text/html" });
+    bodies.set("https://twin-tool.example/guide.md", { body: "# twin\n", type: "text/markdown" });
+    const before = requests.length;
+    const r = await fetchUrlFor({ url }, { untrusted: false, disclose: false });
+    assert.ok(r.data, JSON.stringify(r));
+    assert.deepEqual(requests.slice(before), [url, "https://twin-tool.example/guide.md"], "the sibling is requested");
+    assert.equal(r.data.negotiation?.resolvedBy, "sibling");
+});

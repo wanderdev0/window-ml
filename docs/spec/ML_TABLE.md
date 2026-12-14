@@ -41,6 +41,8 @@ owns (ruling 68).
     are origin-shaped grants. A target under a deny or an ask policy, or one not covered, is refused before it is
     requested, never asked mid-chain: the error names the target, and the code asks for it by calling `ml.fetch` on
     it. `fetch_url`'s own redirects are unchanged.
+  - No Markdown twin is requested, declared or derived: `markdown` is the asked URL's own body, negotiated or
+    converted. A twin is another URL, which the rule above does not cover. `fetch_url` keeps its ladder.
   - The answer's `url` is where the body came from. It is cached under the URL the code asked for, not the landing
     URL, so `ml.table(<the url asked>)` reads it.
   - An uncovered URL stops the code and asks on the step that started it, once per URL. A policy that refuses it
