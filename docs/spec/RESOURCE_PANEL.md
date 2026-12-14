@@ -7,9 +7,9 @@ and events drawn onto the time axis.
 **Status: built, and past what this document originally planned.** §5's build order shipped in
 order; §4.7–4.9 are the parts it did not anticipate — the keyboard reading model, the per-model
 memory breakdown, and which instant a figure describes. Where this document and the code disagree,
-the code is right and this is a bug in the document. **The exception is host memory (§2.5's last
-subsection, §2.6, §3.5, §4.11, §5.2): PROPOSED-to-build on 2026-12-14, for a server change not yet
-deployed, and no code reads it yet.**
+the code is right and this is a bug in the document. Host memory (§2.5's last subsection, §2.6, §3.5,
+§4.11, §5.2) was decided on 2026-12-14 and built the same week, against the server at fork commit
+`4bd463a6`.
 
 **What this document is for**, now that it is not a plan: the CAPTURES (§2, real readings from a
 CUDA box and a Metal Mac, several of them counter-intuitive) and the REFUSALS — the places the panel
@@ -253,9 +253,9 @@ From `/api/ps`, `size_vram` is the total and `gpus[].size_vram` the per-device s
 exactly on the current build (verified across 13 models), so a disagreement in the UI is a real bug,
 not a rounding artifact.
 
-### Host memory on a row: `memory_host` and `host_memory` (PROPOSED, 2026-12-14)
+### Host memory on a row: `memory_host` and `host_memory` (built, 2026-12-14)
 
-The patched Ollama at fork commit `4bd463a6` (branch `slop-next`, built, not deployed) changes what a
+The patched Ollama at fork commit `4bd463a6` (branch `slop-next`, deployed on gpubox 2026-12-14) changes what a
 row says about host memory, on `/api/ps` and on the `load.complete` frame alike. `size` and
 `size_vram` keep their meaning: `size > size_vram` still means layers spilled.
 
@@ -445,9 +445,9 @@ SUBSCRIBER, so a `hello` resets it and the reconnect seam is covered by the back
 asks for; and a counter going BACKWARDS is a restart we did not see, where claiming a loss would invent
 a number and draw it as a hole somewhere specific.
 
-### 3.5 Host RAM on a discrete box: what a model holds inside "used" (PROPOSED, 2026-12-14)
+### 3.5 Host RAM on a discrete box: what a model holds inside "used" (built, 2026-12-14)
 
-Decided, not built (§5.2). Applies to a DISCRETE-GPU box (§3.2); the reading of each field is §2.5's
+Built (§5.2). Applies to a DISCRETE-GPU box (§3.2); the reading of each field is §2.5's
 last subsection.
 
 **With `host_memory` present, a model's band in the host stack is `pinned + allocated`.** Not
@@ -740,7 +740,7 @@ subdivided with, so the tip and the plot are one picture rather than two picture
   KV — so drawn on a shared scale the two would disagree, correctly, and read as a bug. Matched on the
   ENGINE's device name, never the ollama `gpu_id`; a card whose name is not in the list shows nothing
   rather than the entry at its ordinal.
-- **On the host, two breakdowns of one total** (PROPOSED, §3.5). `memory_host` (`weights`,
+- **On the host, two breakdowns of one total** (built, §3.5). `memory_host` (`weights`,
   `kv_cache`, `compute`, `output`) says what the host bytes are FOR; `host_memory` (`mapped`, `pinned`,
   `allocated`) regroups the same bytes by what the kernel can do with them. Both sum to the same total,
   to the byte, so the tip shows them as two columns over one figure, never as one stack of seven. The
@@ -808,7 +808,7 @@ it honestly is. The phase chip is also kept separate from the keep-alive chip ra
 "in use": they are different facts and they disagree exactly where it matters, since a request in flight
 while the slot has not started reads `busy: true, phase: idle`.
 
-### 4.11 The System RAM track: band, reservation, warning (PROPOSED, 2026-12-14)
+### 4.11 The System RAM track: band, reservation, warning (built, 2026-12-14)
 
 How §3.5 draws on the System RAM track of a discrete box (§4.2), with `host_memory` present:
 
@@ -872,15 +872,14 @@ of them.
 - **Hover names the band**: the same facts as the legend row, from one shared component, so a badge
   added later appears in both.
 
-## 5.2 Not built yet — host memory (PROPOSED, 2026-12-14)
+## 5.2 Host memory — built (2026-12-14)
 
-Separate from the shipped order above. §3.5, §4.11 and the host line of §4.8 wait on two things: the
-fork commit `4bd463a6` being deployed, and a client build, which follows in a builder lane's PR.
-Until then the panel draws `size - size_vram`, the old rule of §3.5 and the only one the deployed
-server's row supports. The build reads `host_memory` from `/api/ps` and the `load.complete` frame
-(proto fields in §2.5), takes its presence as the version test (§2.5), and pins §2.6's four
-captures as fixtures, plus an old-server row (`memory_host` without `host_memory`) to prove the old
-rule still applies there.
+Separate from the shipped order above. The client reads `host_memory` from `/api/ps` and the
+`load.complete` frame (proto fields in §2.5) and takes its presence as the version test (§2.5). §3.5's
+band and §4.11's track draw from the `/api/ps` rows. The load tip shows the frame's two breakdowns in
+§4.8's shape and never enters the track's arithmetic. §2.6's four captures are pinned as fixtures,
+plus an old-server row (`memory_host` without `host_memory`) that proves the old rule still applies
+there. An old server's row still draws `size - size_vram`.
 
 ## 6. Open questions
 

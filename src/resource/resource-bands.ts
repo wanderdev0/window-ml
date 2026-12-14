@@ -10,7 +10,7 @@
 // band explains itself in its OWN backend's terms, which is why the notes are constants here and not strings
 // at the call site: CUDA, HIP, host RAM and unified memory are four different explanations of the same gap.
 
-import { MemoryBreakdown, ModelResidency, ResourceSample, normModel, HostMemory, hostHeldBytes, formatBytes } from "./resource-model";
+import { MemoryBreakdown, ModelResidency, ResourceSample, normModel, HostMemory, hostHeldBytes, formatBytes, memoryParts } from "./resource-model";
 import { DeviceCapacity } from "./resource-capacity";
 
 /** What a band IS, which decides how it draws and whether it can be explained. `unknown` is the one that
@@ -439,4 +439,61 @@ export function reservationStack(bands: readonly Band[], hidden: ReadonlySet<str
         at += r.mapped;
     }
     return out;
+}
+
+/** The reservations of a RUN of frames as one series per model, for the chart's stepped edges: `floor`, `fill` and
+ *  `top` in bytes per frame, on the pool's axis. A frame the model has no reservation in holds it at the top of
+ *  "used" with no height, so the shape closes there instead of running on. `filled` is false when no frame reports
+ *  what is in RAM, so the model is drawn as an outline alone. Empty for a run with no `host` band, which is how an
+ *  old server's track draws exactly what it did. Pure, so a test pins what the drawing is given. */
+export function reservationSeries(frames: readonly (readonly Band[])[], hidden: ReadonlySet<string> = new Set()):
+        { model: string; floor: number[]; fill: number[]; top: number[]; filled: boolean }[] {
+    const per = frames.map((f) => reservationStack(f, hidden));
+    const out = new Map<string, { model: string; floor: number[]; fill: number[]; top: number[]; filled: boolean }>();
+    for (const s of per) for (const r of s) if (!out.has(r.model)) out.set(r.model, { model: r.model, floor: [], fill: [], top: [], filled: false });
+    per.forEach((s, i) => {
+        let used = 0;
+        for (const b of frames[i]) if (b.kind !== "free" && !(b.model && hidden.has(b.model))) used += b.bytes;
+        for (const o of out.values()) {
+            const r = s.find((x) => x.model === o.model);
+            o.floor[i] = r ? r.floor : used;
+            o.top[i] = r ? r.top : used;
+            o.fill[i] = r && r.fill != null ? r.fill : o.floor[i];
+            if (r && r.fill != null) o.filled = true;
+        }
+    });
+    return [...out.values()];
+}
+
+/** A model's host memory as TWO breakdowns of one total (§4.8), as rows a tip draws: `forRows` from `memory_host`
+ *  (what the bytes are for), `heldRows` from `host_memory` (how the kernel holds them), null when the server did
+ *  not send it, which is an old server's single column, never a column of zeros. `inRam` is `resident.mapped`
+ *  ("not reported" when absent); `runner` the process's `anon`/`shmem`, labelled as the runner's; `swap` only above
+ *  zero. Null when there is nothing on the host to show. */
+export interface HostColumnRows {
+    total: number;
+    forRows: { key: keyof MemoryBreakdown; label: string; bytes: number }[];
+    heldRows: { key: "mapped" | "pinned" | "allocated"; label: string; bytes: number }[] | null;
+    inRam: string | null;
+    runner: string | null;
+    swap: string | null;
+}
+
+/** Build {@link HostColumnRows} from a row's (or a load's) two host breakdowns. */
+export function hostColumnRows(split: MemoryBreakdown | undefined, memory: HostMemory | undefined): HostColumnRows | null {
+    const forRows = split ? memoryParts(split) : [];
+    const total = forRows.length ? forRows.reduce((n, p) => n + p.bytes, 0)
+        : memory ? memory.mapped + memory.pinned + memory.allocated : 0;
+    if (!(total > 0)) return null;
+    const res = memory?.resident;
+    const runner = [res?.anon != null ? `${formatBytes(res.anon)} anon` : null, res?.shmem != null ? `${formatBytes(res.shmem)} shmem` : null]
+        .filter(Boolean).join(", ");
+    return {
+        total, forRows,
+        heldRows: memory ? (["mapped", "pinned", "allocated"] as const).map((key) => ({ key, label: key, bytes: memory[key] })) : null,
+        inRam: !memory || !(memory.mapped > 0) ? null
+            : res?.mapped != null ? `${formatBytes(Math.min(res.mapped, memory.mapped))} of mapped in RAM` : "in RAM: not reported",
+        runner: runner ? `runner process: ${runner}` : null,
+        swap: res?.swap != null && res.swap > 0 ? `runner swapped ${formatBytes(res.swap)}` : null,
+    };
 }

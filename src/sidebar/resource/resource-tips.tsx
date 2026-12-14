@@ -20,6 +20,7 @@ import { tileOffsets } from "../tip";
 import { useTipPlacement } from "../use-tip";
 import { kbFocus, hoverModel, focusDepth } from "./vram-focus";
 import { OwnerTag, OwnerNote } from "./owner-tag";
+import { HostColumns } from "./host-columns";
 
 /** The sample under the pointer, or null when the pointer is not over this plot. The fraction comes from the
  *  crosshair — one pointermove sets both — so a tooltip can never name a different datapoint than the line
@@ -296,7 +297,10 @@ export function BandTip({ bands, frame, history, samples, ceiling, scope, label,
                 : null}
             {deep && band.parts ? <HoldingRows model={name} parts={band.parts} /> : null}
             {deep && res?.placement && label ? <LayerRows placement={res.placement} device={label} cardId={cardId} /> : null}
-            {deep && !band.parts
+            {/* ON THE HOST OF A DISCRETE BOX, from a server that sends `host_memory`: the band is `pinned +
+                allocated`, and the two breakdowns of what the model holds there say why (§3.5, §4.8). */}
+            {deep && band.host ? <HostColumns model={name} split={band.host.split} memory={band.host.memory} /> : null}
+            {deep && !band.parts && !band.host
                 // ABSENT IS NOT ZERO. A loading row, an MLX runner, or a build predating the field reports no
                 // split at all — and an empty decomposition would read as "it is holding nothing".
                 ? <div class="rc-tip-line rc-tip-dim">the server did not report what this is holding</div>

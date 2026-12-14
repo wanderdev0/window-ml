@@ -11,6 +11,7 @@ const B = await import("../src/resource/resource-bands.ts");
 const C = await import("../src/resource/resource-capacity.ts");
 const R = await import("../src/resource/residency.ts");
 const E = await import("../src/resource/resource-events.ts");
+const { machineEventFrom, servingSince } = await import("../src/sidebar/resource/resource-feed.ts");
 
 const fx = (name) => JSON.parse(readFileSync(new URL(`./fixtures/hw/host-memory-${name}-2026-12-14.json`, import.meta.url), "utf8"));
 const PS_FULL = fx("ps-row-e2b-full-offload");
@@ -213,4 +214,93 @@ test("unified memory: host_memory changes nothing — the whole footprint, no re
         assert.equal(b.host, undefined);
         assert.equal(B.hostReservation(b), null);
     }
+});
+
+// --- the tip: two breakdowns of one total (§4.8), on the row and on the load ---
+
+test("tip rows: the spill capture's two columns sum to one total", () => {
+    const m = M.residencyFrom(PS_SPILL);
+    const c = B.hostColumnRows(m.memoryHost, m.hostMemory);
+    assert.equal(c.total, 7691409800);
+    assert.equal(c.forRows.reduce((n, r) => n + r.bytes, 0), c.total, "what the bytes are for");
+    assert.equal(c.heldRows.reduce((n, r) => n + r.bytes, 0), c.total, "how the kernel holds them");
+    assert.deepEqual(c.heldRows.map((r) => r.key), ["mapped", "pinned", "allocated"]);
+    assert.equal(c.inRam, "1.36 GiB of mapped in RAM");
+    assert.equal(c.runner, "runner process: 2.06 GiB anon, 946.9 MiB shmem", "labelled as the runner's, never the model's");
+    assert.equal(c.swap, null, "swap zero: no line");
+});
+
+test("tip rows: an old server is one column, never a column of zeros", () => {
+    const m = M.residencyFrom(PS_OLD);
+    const c = B.hostColumnRows(m.memoryHost, m.hostMemory);
+    assert.equal(c.heldRows, null);
+    assert.equal(c.inRam, null);
+    assert.equal(c.runner, null);
+    assert.equal(c.total, 7691409800);
+    assert.equal(B.hostColumnRows(undefined, undefined), null, "neither: nothing to show");
+});
+
+test("tip rows: resident absent says 'not reported' and names no runner figure", () => {
+    const row = structuredClone(PS_SPILL);
+    delete row.host_memory.resident;
+    const m = M.residencyFrom(row);
+    const c = B.hostColumnRows(m.memoryHost, m.hostMemory);
+    assert.equal(c.inRam, "in RAM: not reported");
+    assert.equal(c.runner, null);
+    assert.equal(c.swap, null);
+});
+
+// --- the load span: load.complete's host memory, for the tip only ---
+
+test("load span: a new server's load.complete carries both breakdowns as measuredHost", () => {
+    servingSince.value = {};
+    const model = LC_SPILL.model;
+    machineEventFrom({ kind: "load.start", model }, LC_SPILL.at_ms - LC_SPILL.duration_ms);
+    const span = machineEventFrom(LC_SPILL, LC_SPILL.at_ms);
+    assert.deepEqual(span.measuredHost.memory, M.hostMemoryFrom(LC_SPILL.host_memory));
+    assert.equal(span.measuredHost.split.weights, LC_SPILL.memory_host.weights);
+    const c = B.hostColumnRows(span.measuredHost.split, span.measuredHost.memory);
+    assert.equal(c.total, 7691409800);
+});
+
+test("load span: an old server's frame has the split alone; a frame with neither has no measuredHost", () => {
+    servingSince.value = {};
+    const old = structuredClone(LC_SPILL);
+    delete old.host_memory;
+    machineEventFrom({ kind: "load.start", model: old.model }, 1);
+    const span = machineEventFrom(old, 2);
+    assert.ok(span.measuredHost.split);
+    assert.equal(span.measuredHost.memory, undefined, "absent stays absent");
+    assert.equal(B.hostColumnRows(span.measuredHost.split, span.measuredHost.memory).heldRows, null, "one column");
+    const neither = strip(LC_FULL, "memory_host", "host_memory");
+    machineEventFrom({ kind: "load.start", model: neither.model }, 3);
+    assert.equal(machineEventFrom(neither, 4).measuredHost, undefined);
+});
+
+// --- drawing: the reservation on the System RAM track ---
+
+test("drawing: reservationSeries gives one series per model, closed to zero height where the model is absent", () => {
+    const on = B.hostBands({ t: 1, capacity: DISCRETE, models: [M.residencyFrom(PS_SPILL)] });
+    const off = B.hostBands({ t: 2, capacity: DISCRETE, models: [] });
+    const [s, ...rest] = B.reservationSeries([off, on, on, off]);
+    assert.equal(rest.length, 0);
+    assert.equal(s.model, "gemma4:e2b");
+    assert.equal(s.filled, true);
+    const used = (f) => f.filter((b) => b.kind !== "free").reduce((n, b) => n + b.bytes, 0);
+    assert.deepEqual(s.floor, [used(off), used(on), used(on), used(off)]);
+    assert.equal(s.top[0], s.floor[0], "absent: no height");
+    assert.equal(s.top[1] - s.floor[1], PS_SPILL.host_memory.mapped);
+    assert.equal(s.fill[1] - s.floor[1], PS_SPILL.host_memory.resident.mapped);
+    assert.equal(s.fill[0], s.floor[0]);
+});
+
+test("drawing: reservationSeries is empty for an old server's frames and for a hidden model, and not filled without resident", () => {
+    const old = B.hostBands({ t: 1, capacity: DISCRETE, models: [M.residencyFrom(PS_OLD)] });
+    assert.deepEqual(B.reservationSeries([old, old]), []);
+    const on = B.hostBands({ t: 1, capacity: DISCRETE, models: [M.residencyFrom(PS_SPILL)] });
+    assert.deepEqual(B.reservationSeries([on, on], new Set(["gemma4:e2b"])), []);
+    const row = structuredClone(PS_SPILL);
+    delete row.host_memory.resident;
+    const bare = B.hostBands({ t: 1, capacity: DISCRETE, models: [M.residencyFrom(row)] });
+    assert.equal(B.reservationSeries([bare, bare])[0].filled, false);
 });
