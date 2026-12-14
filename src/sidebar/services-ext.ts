@@ -87,6 +87,11 @@ export const extensionServices: SidebarServices = {
         try { chrome.runtime.sendMessage({ type: "LIST_BRINGABLE" }, (resp: { data?: unknown } | undefined) => resolve(Array.isArray(resp?.data) ? resp.data : [])); }
         catch { resolve([]); }
     }),
+    // The worker answers for the tab this frame sits in; any failure is "no key", so nothing is kept.
+    draftKey: () => new Promise((resolve) => {
+        try { chrome.runtime.sendMessage({ type: "HUD_DRAFT_KEY" }, (resp: { data?: unknown } | undefined) => { void chrome.runtime.lastError; resolve(typeof resp?.data === "string" && /^[0-9a-f]{64}$/.test(resp.data) ? resp.data : null); }); }
+        catch { resolve(null); }
+    }),
     bringHere: (hash) => new Promise((resolve) => {
         try { chrome.runtime.sendMessage({ type: "MOVE_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not brought here." })); }
         catch (e) { resolve({ error: (e as Error)?.message || String(e) }); }

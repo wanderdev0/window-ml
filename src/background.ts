@@ -25,7 +25,7 @@ import { browserInfo, cropDataUrl } from "./util";   // the fork's settings sche
 import { workerRaster } from "./raster";
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot, cdpShadowResolve } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
-import { placementRefusal, placementText, PrivacyRefused, sessionCovered } from "./sw/sw-privacy";
+import { placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
 import { PlacementRefused } from "./privacy-placement";
 import { buildWorkerTools, workerSpend, runChat } from "./sw/worker-tools";
 import { captureRunTab, workerShot, workerVisionChat, dropAllVisionMemory } from "./sw/worker-vision";   // the worker's vision pieces, test-only until a tool uses them
@@ -640,6 +640,22 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const tabId = sender.tab?.id;
         if (!isExtensionSender(sender) || tabId == null) { sendResponse({ error: "Refused: only the extension's own surface lists sessions." }); return; }
         void Promise.resolve(chrome.tabs.get(tabId)).then((t) => sendResponse({ data: bringableSessions(tabId, t?.url || "") }), () => sendResponse({ data: [] }));
+        return true;
+    }
+    // Where the HUD composer on this tab keeps its draft (drafts.ts, `hud:new:<key>`): the SHA-256 hex of the tab's origin
+    // and path, so neither reaches the store in the clear; query and fragment dropped. Null while privacy mode covers the
+    // tab, so a covered page leaves no draft at all. The same sender rule as MOVE_RUN: the extension's own frame, the tab
+    // it sits in, nothing read from the message. Never in HANDLE_MAP, so no page's message is relayed here.
+    if (message.type === "HUD_DRAFT_KEY") {
+        const tabId = sender.tab?.id;
+        if (!isExtensionSender(sender) || tabId == null) { sendResponse({ data: null }); return; }
+        void (async () => {
+            if (await tabCovered(tabId)) return null;
+            const u = new URL((await chrome.tabs.get(tabId))?.url || "");
+            if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+            const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(u.origin + u.pathname));
+            return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+        })().then((data) => sendResponse({ data }), () => sendResponse({ data: null }));
         return true;
     }
     // A document answered open that has heard no page script (content.ts): it loaded between its origin turning visible and
