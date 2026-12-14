@@ -1524,16 +1524,26 @@ test("cancel: a queued job is taken out, a running one's process group is stoppe
     assert.deepEqual([(await waitFor(c.ticket, { dir, log: () => {} })).exit], [0]);
 });
 
-test("a running job killed from outside: a waiter's poll reclaims the slot and starts the next job", { timeout: 10_000 }, async (t) => {
+// THE ROW IS ABOUT THE POLL, NOT ABOUT THE 2 s CADENCE: a waiter's poll is what reclaims the dead holder and starts
+// the next job, and at the default interval that alone costs two or three polls. Pin the interval low (the same
+// reclaim either way) and give the hang guard room for three detached spawns on a starved runner, where this row hit
+// its old 10 s cap at 10 180 ms (main run 48453135589). Every wait still breaks on the queue's visible state.
+test("a running job killed from outside: a waiter's poll reclaims the slot and starts the next job", { timeout: 20_000 }, async (t) => {
     const dir = tmpDir(), never = path.join(dir, "never");
-    const a = submit({ cmd: waitsFor(never), cwd: ROOT, dir });
-    const b = submit({ cmd: quick(0), cwd: ROOT, dir });
-    await until(() => look(a.ticket, { dir }).job.pid, 5000, "a to start");
-    const waiting = waitFor(b.ticket, { dir, log: () => {}, signal: t.signal });
-    process.kill(-look(a.ticket, { dir }).job.pid, "SIGKILL");
-    const jb = await waiting;
-    assert.deepEqual([jb.state, jb.exit], ["done", 0]);
-    assert.equal(look(a.ticket, { dir }).job.state, "lost");
+    const before = process.env.TEST_SLOT_POLL_MS;
+    process.env.TEST_SLOT_POLL_MS = "100";
+    try {
+        const a = submit({ cmd: waitsFor(never), cwd: ROOT, dir });
+        const b = submit({ cmd: quick(0), cwd: ROOT, dir });
+        await until(() => look(a.ticket, { dir }).job.pid, 10_000, "a to start");
+        const waiting = waitFor(b.ticket, { dir, log: () => {}, signal: t.signal });
+        process.kill(-look(a.ticket, { dir }).job.pid, "SIGKILL");
+        const jb = await waiting;
+        assert.deepEqual([jb.state, jb.exit], ["done", 0]);
+        assert.equal(look(a.ticket, { dir }).job.state, "lost");
+    } finally {
+        if (before == null) delete process.env.TEST_SLOT_POLL_MS; else process.env.TEST_SLOT_POLL_MS = before;
+    }
 });
 
 test("a `run`-path child a signal ended is recorded with no exit code, and cools the next start", { timeout: 10_000 }, async () => {
