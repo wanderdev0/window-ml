@@ -146,6 +146,12 @@ DEFINES.__SECRETS_DOCS__ ??= JSON.stringify("none");
 if (!["none", "search", "pointer", "system", "atmark"].map((a) => JSON.stringify(a)).includes(DEFINES.__SECRETS_DOCS__))
     throw new Error(`__SECRETS_DOCS__ must be "none", "search", "pointer", "system" or "atmark", got ${DEFINES.__SECRETS_DOCS__}`);
 
+// The crash measurement's arm B (src/sw/page-reachable.ts `CRASH_HINT`): "off" (what ships) unless a bench variant of
+// specs/crash-arms.bench.ts says `--define __CRASH_ERROR_HINT__='"on"'`.
+DEFINES.__CRASH_ERROR_HINT__ ??= JSON.stringify("off");
+if (![JSON.stringify("off"), JSON.stringify("on")].includes(DEFINES.__CRASH_ERROR_HINT__))
+    throw new Error(`__CRASH_ERROR_HINT__ must be "off" or "on", got ${DEFINES.__CRASH_ERROR_HINT__}`);
+
 // Core (injected/content/background/popup/sidebar-shell) is left UNminified so
 // injected.js stays readable when inspected in devtools. The sidebar app is a
 // compiled Preact bundle (not meant to be read) and pulls in highlight.js, so

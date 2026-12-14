@@ -936,7 +936,8 @@ builder tests each:
   `createReadStream` left this list; it is a member, as "`ml.fs`" under rulings 22 and 23 has it;
 - `watch`, `watchFile`, `unwatchFile`;
 - `fchmod`, which `fs/promises` does not have;
-- `mkdtemp` until the write members land (then a member over `mkdir`, the coordinator's ruling on B.4), `statfs`. AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
+- `mkdtemp` until the write members land (then a member over `mkdir`, the coordinator's ruling on B.4). `statfs` left
+  this list on 2026-12-08: it is a member ("Space and mounts", below). AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
   dump and ML_TABLE.md's byte-exact copy are `ml.fs.cp`. `opendir` left it too (the coordinator's ruling): it is a
   member, paging its entries, as "`ml.fs`" under rulings 22 and 23 has it;
 - encodings: `utf8`, `utf-8`, `latin1`, `base64`, `hex` and none; any other: "supported: …".
@@ -949,6 +950,10 @@ each error (`ENOENT`, `EISDIR`, `ENOTDIR`, `EEXIST`, `ENOTEMPTY`). Where `ml.fs`
 asserts `ERR_ML_FS_UNSUPPORTED` instead, so a member listed above can neither start working unnoticed nor fail some
 other way. Fields `ml.fs` leaves absent are compared as absent. The corpus is written with slice 2 and runs in the
 unit suite against the node:vm harness, and once against the real extension in e2e.
+Where Node's own answer differs by operating system, `ml.fs` gives Linux's, the system a cell's sandbox and the host's
+programs see (2026-12-07): a positional `handle.write` on a handle opened with `a` appends, and a new name with a
+trailing slash is `EISDIR`. Those rows assert Linux's answer and compare with Node only on Linux
+(`tests/ml-fs-writes.test.mjs`).
 
 **Python is not this API.** Python gets the mount and its own `open` and `os`; nobody builds an `ml.fs` binding there.
 
@@ -1004,16 +1009,21 @@ preview, like any other exec value.
   value that is not a positive whole number reads as the default, and a larger number widens it. The model may propose
   a change to it (ruling 76, Shane, 2026-11-19) through `change_setting` (MODEL_SETTINGS.md, "The surface"), as for
   `taskTurnChainMax`: the key is guarded, so a change always asks the person. Over the quota, a write rejects with
-  `ENOSPC`, and the message names the quota in MiB, removing files under `/files/agent/` (`os.remove` in Python; it
-  names `ml.fs.rm` and the files panel once they are built), and asking the person to raise `filesQuotaMB` with
-  `change_setting`. It is checked on every chunk written and every truncate, and again at the commit, against what the
+  `ENOSPC`, and the message names the quota in MiB, where to read what is left (`os.statvfs("/files")`,
+  `ml.fs.statfs("/files")`), removing files under `/files/agent/` (`os.remove` in Python; it names `ml.fs.rm` and the
+  files panel once they are built), and asking the person to raise `filesQuotaMB` with `change_setting`. How that line
+  reaches the model in each tool: "Space and mounts", below. It is checked on every chunk written and every truncate, and again at the commit, against what the
   session has stored plus every pending file of the session on any channel. BUILT: the offscreen document cannot read
   the settings, so it asks the service worker at each file opened for writing (`FILES_QUOTA`, answered to the offscreen
-  document only); an ask that fails refuses the open with `EIO`.
+  document only); an ask that fails refuses the open with `EIO`. The quota's value is read when a file opens for
+  writing, not again at its close: a quota lowered while a file is open applies from the next open, in both front ends
+  (2026-12-07, `tests/ml-fs-writes.test.mjs`).
 - **The commit point, for now** (ruling 75, Shane, 2026-11-19, accepting the coordinator's call): a file commits when
   it is CLOSED, in both modes, as Python's and Node's own files do; each file is atomic on its own, and a cell that
   fails keeps the files it already closed. An `ml.fs` write member is a transaction of one (`writeFile` commits at its
-  end, a write handle at `close()`). The reader's write side stays a transaction that commits atomically over all of
+  end, a write handle at `close()`): a write lands at the close, and until then no other reader sees it. A write
+  that fails leaves a file opened with `w` empty once its handle closes, as Node's does, since the open truncated it.
+  The reader's write side stays a transaction that commits atomically over all of
   its files, so committing every write of a cell together when it succeeds stays one switch away.
 - **A worker evicted mid-file.** A commit is atomic: an uncommitted file's pending part is discarded when its writer
   goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the next turn's start message
@@ -1033,12 +1043,74 @@ preview, like any other exec value.
   lands at that path when it commits, recreating it, while the renamed file keeps the bytes it had. A commit whose
   folder another transaction removed first fails whole (`ENOENT`).
 - **Deferred** (the coordinator's call, 2026-11-23, to free reviewers for the `ml.fs` dialect entry; not built and not
-  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows; until they land, `ml.fs` only reads.
+  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07 and SWITCHED OFF:
+  the file writes (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`,
+  `writeFile` and `truncate`), each a transaction of one on the reader. Two switches hold them off until the red-team
+  pass over #2299 and the name-change PR together, the worker's (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`,
+  `src/ml/ml-fs.ts`); with either off, `ml.fs` only reads. Not built: the name changes (`mkdir`, `rmdir`, `rm`,
+  `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`).
   (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
   discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
   files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
   when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).
+
+#### Space and mounts
+
+BUILT 2026-12-08 (the coordinator's ruling on the disk half of the limits tooling, 2026-12-07; the memory half is
+MEMORY_LIMITS.md). Every figure is in bytes, and is exact or absent, never a guess. Like the memory figures, these are
+ask-only: nothing is added to the system prompt.
+
+- **`ml.fs.statfs(path, { bigint })`** answers Node's `StatFs` for any path under `/files` that exists, read live at the
+  call: `bsize` and `frsize` 1, so every figure is a byte count; `blocks` the session's quota (`filesQuotaMB`); `bfree`
+  and `bavail` what a write may still take; `files` and `ffree` 0 (no inode limit, as Linux reports one without). The
+  figures are the same for every path under `/files`: the quota covers `agent/`, and the attachments count toward none.
+  A path that does not exist is `ENOENT`, as `stat` is; `/tmp` and `/home` are not in `ml.fs` (they are the Python
+  sandbox's memory), so they are `ENOENT` too. It answers whether or not `ml.fs`'s writes are switched on, since a
+  Python cell writes there today.
+- **What a write may still take** is the quota less this session's stored files and every file of this session open
+  for writing on any channel (so two writes in flight are never told the same room), capped by the browser's own
+  estimate of the storage it has left (`navigator.storage.estimate`). That estimate is the browser's and is rounded, so
+  `bfree` can be the browser's figure rather than the quota's: statfs is advisory, as it is on any disk. Where the
+  browser gives no estimate, it is the quota left, which is exact about the quota. A session always has a quota (a
+  setting that is not a positive whole number reads as the default, and a quota that cannot be read refuses with
+  `EIO`), so there is no figure without one; a reader built without a quota (only in tests) answers `ENOSYS`, never a
+  made-up zero. `used` is this session's alone: no other session's files are counted or named.
+- **Python** reads the same figures with `os.statvfs` and `shutil.disk_usage` on `/files` (the mount's `statfs`,
+  `src/python/files-mount.ts`). Without it, Emscripten made up 1,000,000 blocks of 4096 bytes, half free. Python's
+  `/tmp` and `/home` are MEMORY_LIMITS.md's, section 3a.
+- **ENOSPC, and where its line reaches the model.** The quota's line is above ("The quota"). When the browser's own
+  storage runs out first, the commit fails whole (nothing lands, the usage is unchanged) and the line is: "ENOSPC: the
+  browser's own storage is full, so '<path>' was not written; this session's quota of N MiB was not reached. Remove
+  files under /files/agent/ (os.remove in Python), or ask the person to free storage in this browser." Both name the
+  file by its absolute path. A path in any line the model reads (these, the reader's `EACCES` refusals, and every
+  `ml.fs` error, Node's form included) is quoted as Node quotes one, with each quote, backslash, control, line
+  separator and invisible or bidi character written as its JavaScript escape (`\u{A}`), and cut after 200 characters
+  with its length said (`quotedPath`, `src/python/files-reader.ts`): a name a script chose cannot start a line or step
+  out of the quote. A plain path reads exactly as in Node. Neither tool showed the quota's line before 2026-12-08: a Python cell ended with
+  `OSError: [Errno 51] No space left on device` (Pyodide's ENOSPC is 51, not Linux's 28), and `ml.fs` with Node's
+  message for the code. Now each tool appends
+  the reader's line once, only to a call that FAILED on it: an `exec` whose error is `ml.fs`'s ENOSPC (the worker
+  appends it; the line never enters the isolated world), and a Python cell whose traceback ends in that `OSError` from
+  the mount (the mount keeps the newest line during the cell and empties it at the next cell's start). A script or cell
+  that caught the error, or failed on something else, gets nothing added.
+- <a id="ml-current-mounts"></a>**`ml.current.mounts`** (the name is open with Shane: `CURRENT_MOUNTS`,
+  `src/sw/sw-current-mounts.ts`, and this anchor are the places a rename touches) is a table read at the exec's start,
+  only for a script that names it, in a run the worker built, with columns `path`, `kind`, `exec`, `python`,
+  `lifetime`, `size`, `used`:
+
+  | path | kind | exec | python | lifetime | size | used |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | `/files/attached` | `attachments` | `r` | `r` | `this session` | null | null |
+  | `/files/agent` | `files` | `r` (`rw` once both of `ml.fs`'s write switches are on) | `rw` | `this session` | the quota | this session's files |
+  | `/tmp` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
+  | `/home` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
+
+  Only exact figures enter it: on the `/files/agent` row, `size` and `used` are null only where the setting or the
+  store could not be read, and the browser's estimate never enters it (`ml.fs.statfs` reads that, live). A null in `exec` or
+  `python` means that tool does not see the folder. Python has no `ml.current`; it reads `os.statvfs`. The member is
+  kept out of the system prompt's one-line signature of `ml.current` (`ASK_ONLY_CURRENT`, `scripts/gen-api-docs.mjs`)
+  and documented in `agent_api_docs`.
 
 #### `ml.files` is superseded
 
@@ -1178,8 +1250,9 @@ are what the model reads.
    rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), but for
    the dialect entry.
 3. `ml.fs` write members, the quota setting, and the parity corpus extended to them. BUILT: the reader's write side,
-   the store of run-made files and the quota setting, so Python's writes land. Not built: the `ml.fs` write members
-   and their parity rows, then `cp("@tool:…")`, both DEFERRED ("Writes", "Deferred").
+   the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched off: the
+   `ml.fs` file writes and their parity rows ("Writes", "Deferred"). Not built: the name changes, then
+   `cp("@tool:…")`.
 4. The Python mount on route A's type over the reader, slice 3's `files` as paths, the restart's remount. Must not
    break: route A's Stop rows, rerun on this server. BUILT (#2026, the async lane): the mount, remounted at every
    cell; its design was fixed by ruling 75's one store, not by the packages measurement. Not built: slice 3's `files`
@@ -1544,10 +1617,13 @@ caller.
   `list` does, but the file system sets the resolution: nanoseconds on APFS and on ext4 with large inodes, one second on
   HFS+, two seconds on FAT. A LIMIT, stated: an in-place change that keeps the size and the inode and lands inside that
   resolution, or a writer that sets the mtime back, is not seen until the file changes again.
-- **Past the cap.** The listing stops at the host's `WALK_CAP`, 20 000 entries, with `truncated: true` (H14, amended). A
-  truncated listing cannot tell a removal from an entry it did not reach, so neither (c) nor (d) runs on it, at a call's
-  end or at a mount. The panel says once per session, until a full listing succeeds: `This session's folder holds over
-  20 000 entries, so its browser copy was not brought up to date.`
+- **Past the cap.** The listing stops at the host's `WALK_CAP`, 20 000 entries looked at (`truncatedBy: "entries"`), or
+  at 768 KiB of encoded entries (`truncatedBy: "bytes"`), whichever comes first, with `truncated: true` (H14, amended;
+  the host's PROTOCOL.md). The byte bound is what keeps the host's message under Chrome's 1 MiB, and it comes first at
+  about 6 000 to 8 000 entries, by path length. A truncated listing cannot tell a removal from an entry it did not reach,
+  so neither (c) nor (d) runs on it, at a call's end or at a mount. The panel says once per session, until a full
+  listing succeeds: `This session's folder holds too many files to list at once, so its browser copy was not brought up
+  to date. The files on disk are not affected.`
 - **The cost of the hashes.** The worker hashes only what it fetches: each created or modified regular file under the
   quota, once per pass, so a pass hashes at most the session's quota in bytes, and each file at most the fetch cap. An
   unchanged file is never read. The host hashes a file only to compare a `store`'s or a `remove`'s basis (H8), and only
@@ -1653,6 +1729,26 @@ coordinator the same day.
     records the name the host made. Past `-20` the mount fails: `No free folder name for this session under
     <workspace>/window-ml-files (tried <name> to <name>-20).` An existing directory is never adopted, never written
     into and never merged. The session's record, never the name, says which folder is a session's.
+  - The owner marker (H19, window-ml-host#75 and #77): beside each folder the host keeps `<name>.session`, the SHA-256
+    of the session id, never the id itself, and checks it at every remount. A remount whose marker is another session's
+    answers `FolderTaken`: the worker makes a new folder under the next free suffix, records it, leaves the other folder
+    as it is, and says `This session's folder 2026-11-20-q3-sales-7c41e2 in ~/git/proj/window-ml-files belongs to
+    another session, so a new one was made: 2026-11-20-q3-sales-7c41e2-2. The other folder was not changed.` On a
+    read-only mount nothing is made, the record stays, and the line ends `belongs to another session; a new one is
+    made at the next read-write mount.` The worker reads the code, never the message; `MountRefused` (a shape on the
+    disk) still passes through.
+  - The name is the host's ASCII alphabet (`[A-Za-z0-9._-]`, window-ml-host#76), which every name above is in; a name
+    outside it is `BadRequest`, which the worker never sends. After a create the host reads the name back, and a volume
+    that stored it as other bytes answers `NameRewritten`: the worker tries no further suffix (the volume would rewrite
+    each the same way), records nothing, mounts with no folder, and says `This session's folder could not be made in
+    ~/git/proj/window-ml-files: this disk stores the name 2026-11-20-q3-sales-7c41e2 differently from how it was
+    written. /files is the browser copy here.`
+  - Both at once: a folder that is another session's, then a new name the disk rewrites. One line replaces the two,
+    said once per session in a worker's life: `This session's folder 2026-11-20-q3-sales-7c41e2 in
+    ~/git/proj/window-ml-files belongs to another session, and a new one could not be made: this disk stores the name
+    2026-11-20-q3-sales-7c41e2-2 differently from how it was written. /files is the browser copy here.` The record keeps
+    the taken name, which is never mounted: each remount reads its marker again and is refused. A later read-write
+    mount on a disk that no longer rewrites the name makes the folder and says the usual line.
   - The record travels with the session (2026-12-05): moving a session to the archive, a month file and a backup
     carry its `{ root, name }`, and bringing it back restores it, so its next mount finds the same folder. A record
     read back from the archive, a month file or a backup is taken only when it could be this session's own
@@ -1666,13 +1762,24 @@ coordinator the same day.
     - a session archived by an earlier version has no record, so it makes `<name>-2` at its next mount and the old
       folder stays, unadopted and unsynced;
     - a crafted file can still name a folder whose session this browser does not hold: one deleted here whose folder was
-      left on disk, or one that exists only on another machine or in another profile. Closing that needs the folder
-      itself to say whose it is (a marker the host writes and checks, holding the full id), which is a host requirement
-      not yet built.
+      left on disk, or one that exists only on another machine or in another profile. The owner marker (above) closes
+      that for every folder that has one: such a file's session is refused it as `FolderTaken` and makes its own;
+    - a folder made before H19 (by window-ml-host v0.12.0 or v0.12.1) has no marker until its first read-write mount
+      adopts it for the session that mounts it. Until then any session may mount it read-only, and a read-only mount
+      adopts nothing. Its own session's first read-write mount adopts it with nothing said and nothing changed for the
+      person;
+    - the marker is no boundary against a program: anything under `ml.sh` with the project mounted read-write can write
+      in `window-ml-files/`, the marker included.
   - A folder the person renamed or moved in Finder is lost to its session: the next mount finds no folder by the
     recorded name and makes a new one, and the panel says `This session's folder 2026-11-20-q3-sales-7c41e2 is gone from
-    ~/git/proj/window-ml-files; a new one was made.` The browser copy keeps working. Until `mount`'s answer carries the
-    root's `~` form, the line names the raw path (`/Users/p/git/proj/window-ml-files`).
+    ~/git/proj/window-ml-files; a new one was made.` On a read-only mount nothing is made, the record stays, and the
+    line ends `is gone from ~/git/proj/window-ml-files; a new one is made at the next read-write mount.` The browser
+    copy keeps working. Until `mount`'s answer carries the
+    root's `~` form, the line names the raw path (`/Users/p/git/proj/window-ml-files`). On a case-insensitive volume a
+    rename that changes only case still opens by the recorded name, and the host's read-back answers `NameRewritten`;
+    the worker treats it as gone too, so the outcome is the same on every volume, and the line says `This session's
+    folder 2026-11-20-q3-sales-7c41e2 in ~/git/proj/window-ml-files now has another name on disk; a new one was made.`
+    (on a read-only mount: `now has another name on disk; a new one is made at the next read-write mount.`)
   - A workspace mounted while the session's folder is recorded in another one gets no folder: it mounts with no
     `uploads`, `/files` stays the browser copy there, and one line on the session says `This session's folder is
     ~/git/proj/window-ml-files/2026-11-20-q3-sales-7c41e2; in ~/git/other, /files is the browser copy, not a folder on
@@ -2538,6 +2645,11 @@ anyone acts on it. Listed, not ruled, except where a ruling is named.
 - `ml.fs`'s `stat` carries no `mode`, and `chmod` is a missing member ("the session's files have no modes",
   `src/ml/ml-fs.ts`), so a script cannot see read-only by looking. Its `access(p, W_OK)` answers `EROFS` for every path,
   `agent/` included, while the write members are not built: true of a write today, untrue once they land.
+  BUILT 2026-12-07: `stat` carries a `mode`, and `access(p, W_OK)` follows it. With both switches off, as the build
+  ships ("Writes", "Deferred"), `agent/` is read-only in `ml.fs`: mode `0555` (its files `0444`), every write and
+  attribute change `EROFS`; a Python cell writes there meanwhile. With both on, `agent/` reads `0644`/`0755` and
+  takes writes, and the root, `attached/` and `/` read `0444`/`0555`. The red-team pass over #2299 and the
+  name-change PR together turns both on.
 - A hidden file's read is refused with `EACCES` and the message `EACCES: '<path>' is hidden` (`hiddenRefusal`,
   `src/session/ranged-reader.ts`), and a listing carries `hidden: true`. The errno is a file system's; the word "hidden"
   and the listing field are ours.
@@ -2586,6 +2698,10 @@ directory; `/shared` sits at a fixed location.
 - This is a behaviour change, and its PR says so. Upgrade note: nothing stored changes. Site-packages lives in the
   worker's memory and dies with the worker; the next worker is given the run's wheels again (`installedWheels`,
   `src/python/python-worker.ts`).
+- DEPARTURE 2026-12-05 (packages lane, accepted by the coordinator): in the full worker (`self.name === "full"`, which
+  no run the service worker starts reaches today) the tree is at `/shared/packages/` but not marked, so its cells can
+  write it and its listing shows the write bits; a full cell holds `js` and with it the file system, so a mark there
+  would claim nothing.
 
 **Patching a package** (PROPOSED by the coordinator, 2026-12-05; not decided). Shane, verbatim: "I think there is a case
 to be made that sometimes you want to patch your libraries when they are bugged. Which is the nice thing about these

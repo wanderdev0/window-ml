@@ -248,7 +248,7 @@ test("after the update, Check again re-reads a host that was left running: the o
     assert.equal((await status(bg, false)).data.hostOutdated, true, "connected to the old binary");
     version = pinned;   // the installer replaced the binary
     const r = await probe(bg);
-    assert.deepEqual([r.hostOutdated, r.hostVersion], [undefined, pinned], "a fresh hello, not the open port's old one");
+    assert.deepEqual([r.hostOutdated, r.hostVersion], [undefined, pinned], "a fresh hello, not the open port's old one");    assert.deepEqual(ports(bg), [[1, false], [1, false]], "the old binary's port is disconnected, so the process this path retires ends");
 });
 
 test("connected with ml.sh on, a host version that does not parse is unknown in the answer (the status the inspector reads is the same object)", T, async () => {
@@ -264,4 +264,163 @@ test("connected with ml.sh on, a host version that does not parse is unknown in 
     const ok = loadBackground({ config: { ...base, ...ON }, onNative: fakeNativeHost({ version: "0.2.0" }).onNative });
     await flush(30);
     assert.equal((await status(ok)).data.host.version, "0.2.0", "a parseable version is shown as parsed");
+});
+
+// --- every port the worker drops is closed, so its host process ends ---
+
+/** Each native port's record, as `[disconnects, goneFirst]`. */
+const ports = (bg) => bg.nativePorts.map((p) => [p.disconnects, p.goneFirst]);
+
+/**
+ * A fake host whose calls named in `hold` are kept unanswered until the test answers them (`answer(call, value)`), and
+ * whose first hello can wait (`helloGate`, a promise).
+ */
+function holdingHost({ hold = [], helloGate, ...opts } = {}) {
+    const host = fakeNativeHost({ landlockAbi: null, ...opts });
+    const held = [];
+    let gated = !!helloGate;
+    const onNative = (name, e) => {
+        const recv = host.onNative(name, e);
+        if (!recv) return recv;
+        return (msg) => {
+            if (hold.includes(msg.call)) { held.push({ msg, e }); return; }
+            if (gated && msg.call === "hello") { gated = false; void helloGate.then(() => recv(msg)); return; }
+            recv(msg);
+        };
+    };
+    const answer = (call, value) => { const i = held.findIndex((h) => h.msg.call === call); const [h] = held.splice(i, 1); h.e.send({ seq: h.msg.seq, value }); };
+    return { host, held, onNative, answer };
+}
+
+/** Make the port's five-minute idle close come at once. */
+function idleAtOnce(bg) {
+    const later = bg.context.setTimeout;
+    bg.context.setTimeout = (fn, ms, ...a) => later(fn, ms === 5 * 60_000 ? 0 : ms, ...a);
+}
+
+const addManifest = (bg) => bg.send({ type: "MANIFESTS", payload: { op: "add", scope: "global", manifest: { program: "mytool", version: { range: "*", args: [], pattern: "" }, command: { effects: ["read"], paths: "operands", flags: {} } } } }, { ...PAGE });
+
+test("the idle close disconnects the port once, and the status it measured stays", T, async () => {
+    const host = fakeNativeHost();
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: host.onNative });
+    idleAtOnce(bg);
+    assert.equal((await status(bg)).data.ready, true);
+    await flush(30);
+    assert.deepEqual(ports(bg), [[1, false]], "closed from the worker's side, once");
+    assert.equal((await status(bg, false)).data.ready, true, "the host is still there to reach: the next call reconnects");
+});
+
+test("Check again opens a port for one hello and disconnects it once", T, async () => {
+    const host = fakeNativeHost();
+    const bg = loadBackground({ config: base, onNative: host.onNative });
+    await flush();
+    assert.equal((await probe(bg)).hostAnswers, true);
+    assert.deepEqual(ports(bg), [[1, false]]);
+    assert.equal((await probe(bg)).hostAnswers, true);
+    assert.deepEqual(ports(bg), [[1, false], [1, false]], "each press: one port, closed after its hello");
+});
+
+test("a settings change disconnects the old port once before the new one opens", T, async () => {
+    const host = fakeNativeHost();
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: host.onNative });
+    assert.equal((await status(bg)).data.ready, true);
+    bg.setSync({ shellRoots: ["/w/other"] });
+    assert.equal((await status(bg)).data.ready, true);
+    assert.deepEqual(ports(bg), [[1, false], [0, false]], "the old one closed, the new one open");
+});
+
+test("a failed handshake disconnects its port once: a hello refused, another protocol, configure refused", T, async () => {
+    for (const opts of [{ refuse: { hello: "Failed" } }, { protocol: 2 }, { refuse: { configure: "BadRoot" } }]) {
+        const host = fakeNativeHost(opts);
+        const bg = loadBackground({ config: { ...base, ...ON }, onNative: host.onNative });
+        assert.equal((await status(bg)).data.ready, false, JSON.stringify(opts));
+        await flush();
+        assert.deepEqual(ports(bg).slice(0, 1), [[1, false]], JSON.stringify(opts));
+        assert.ok(ports(bg).every(([d]) => d === 1), `every port it opened is closed: ${JSON.stringify(ports(bg))}`);
+    }
+});
+
+test("a port the host closed is not disconnected again from the worker's side", T, async () => {
+    const host = fakeNativeHost();
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: host.onNative });
+    assert.equal((await status(bg)).data.ready, true);
+    host.exit("host crashed");
+    await flush(30);
+    assert.equal((await status(bg)).data.ready, true, "the next measurement starts a new one");
+    bg.setSync({ shellRoots: ["/w/other"] });
+    await status(bg);
+    assert.deepEqual(ports(bg), [[0, true], [1, false], [0, false]], "the gone port never disconnected; the next one closed by the settings change");
+});
+
+test("a settings change with a call in flight disconnects the old port, and the call fails as the port closing", T, async () => {
+    const h = holdingHost({ hold: ["spawn"] });
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: h.onNative });
+    assert.equal((await status(bg)).data.ready, true);
+    const adding = addManifest(bg);
+    await flush(30);
+    assert.equal(h.held.length, 1, "the resolve is in flight");
+    bg.setSync({ shellRoots: ["/w/other"] });
+    await status(bg);
+    const r = JSON.parse(JSON.stringify(await adding));
+    assert.match(String(r.error), /settings changed|Disconnected|process host/i, `the add fails: ${JSON.stringify(r)}`);
+    assert.deepEqual(ports(bg)[0], [1, false], "the port under the call is closed, so the host kills the call (no caller sets onOwnerLoss)");
+});
+
+test("the idle close waits for a call in flight, then closes the port once", T, async () => {
+    const h = holdingHost({ hold: ["spawn"] });
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: h.onNative });
+    idleAtOnce(bg);
+    assert.equal((await status(bg)).data.ready, true);
+    const adding = addManifest(bg);
+    await flush(40);
+    assert.deepEqual(ports(bg), [[0, false]], "not closed under the call");
+    h.answer("spawn", { id: "c1", argv: ["mytool"], program: { path: "/usr/bin/mytool", inRoot: false, fingerprint: "1:2:3:4" }, cwd: { path: "/w/proj", inRoot: true }, env: { set: [], secrets: [], free: true }, repo: null, repoConfigRunsCode: null, paths: [] });
+    await adding;
+    await flush(40);
+    assert.deepEqual(ports(bg), [[1, false]], "closed once the call ended");
+});
+
+test("Check again beside an outdated host with a call in flight answers from the open port and opens no other", T, async () => {
+    const h = holdingHost({ hold: ["spawn"], version: "0.0.1" });
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: h.onNative });
+    assert.equal((await status(bg)).data.ready, true);
+    const adding = addManifest(bg);
+    await flush(30);
+    const r = await probe(bg);
+    assert.equal(r.hostOutdated, true, "the open port's hello");
+    assert.deepEqual(ports(bg), [[0, false]], "the port under the call is kept, and no second one opened");
+    void adding;
+});
+
+test("Check again during a connect opens no second port: it waits for the connect, then answers from it", T, async () => {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    const h = holdingHost({ helloGate: gate, version: pinned });
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: h.onNative });
+    const measuring = status(bg);
+    await flush();
+    const probing = probe(bg);
+    await flush();
+    open();
+    await measuring;
+    const r = await probing;
+    assert.equal(r.hostAnswers, true);
+    assert.deepEqual(bg.nativeConnects, [HOST], "one port: the probe used the connect's");
+    assert.deepEqual(ports(bg), [[0, false]]);
+});
+
+test("Check again during a connect that fails answers from its own hello, and both ports are disconnected", T, async () => {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    const h = holdingHost({ helloGate: gate, version: pinned, refuse: { configure: "BadRoot" } });
+    const bg = loadBackground({ config: { ...base, ...ON }, onNative: h.onNative });
+    const measuring = status(bg);
+    await flush();
+    const probing = probe(bg);
+    await flush();
+    open();
+    await measuring;
+    const r = await probing;
+    assert.equal(r.hostAnswers, true, "the failed connect's refusal is not the probe's answer");
+    assert.deepEqual(ports(bg), [[1, false], [1, false]]);
 });

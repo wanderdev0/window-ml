@@ -23,6 +23,7 @@ import { forModel } from "./sw-scrub";
 import { carryCuts, REGISTRY_NAME, shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
 import { capMinutes, clampDetachedMs } from "../python/py-lease";
+import { tabNow } from "./top-frame";
 
 /** Where a task is. A detached call is `running`; `detached` is how it got here, not a status. */
 export type TaskStatus = "running" | "done" | "failed" | "cancelled" | "orphaned";
@@ -262,7 +263,7 @@ async function startTurnFor(runId: string, t: Task): Promise<void> {
     const stored0 = bgRuns.get(runId);
     const [policy, used, tab] = await Promise.all([
         turnPolicy(), chainCount(runId),
-        stored0 ? Promise.resolve(chrome.tabs?.get?.(stored0.tabId)).then((x) => x ?? null, () => null) : Promise.resolve(null),
+        stored0 ? tabNow(stored0.tabId) : Promise.resolve(null),
     ]);
     // From here to `host.start` nothing awaits.
     if (tasks.get(runId)?.get(t.id) !== t) { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "run-ended", detail: { id: t.id } }); return; }

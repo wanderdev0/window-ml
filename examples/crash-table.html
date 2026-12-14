@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orders — a paged table for the crash measurement (bench crash-arms, read-table)</title>
+<style>
+  body{font:15px/1.5 system-ui,sans-serif;margin:32px;max-width:720px;color:#111;background:#fbfbfd}
+  table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:6px 10px;text-align:left}
+  .amt{text-align:right}button{font:inherit;padding:6px 14px;margin:10px 6px 0 0}
+</style>
+</head>
+<body>
+<h1>Orders this month</h1>
+<p>Six orders per page. Use the buttons to page through all of them.</p>
+<table id="orders">
+  <thead><tr><th>Order</th><th>Customer</th><th class="amt">Amount (EUR)</th></tr></thead>
+  <tbody>
+      <tr data-page="1"><td>ORD-4100</td><td>Abbott</td><td class="amt">54</td></tr>
+      <tr data-page="1"><td>ORD-4101</td><td>Bryce</td><td class="amt">783</td></tr>
+      <tr data-page="1"><td>ORD-4102</td><td>Calloway</td><td class="amt">457</td></tr>
+      <tr data-page="1"><td>ORD-4103</td><td>Dunmore</td><td class="amt">678</td></tr>
+      <tr data-page="1"><td>ORD-4104</td><td>Ellery</td><td class="amt">63</td></tr>
+      <tr data-page="1"><td>ORD-4105</td><td>Fenwick</td><td class="amt">59</td></tr>
+      <tr data-page="2" hidden><td>ORD-4106</td><td>Garrow</td><td class="amt">691</td></tr>
+      <tr data-page="2" hidden><td>ORD-4107</td><td>Hollis</td><td class="amt">880</td></tr>
+      <tr data-page="2" hidden><td>ORD-4108</td><td>Iverson</td><td class="amt">442</td></tr>
+      <tr data-page="2" hidden><td>ORD-4109</td><td>Jessup</td><td class="amt">493</td></tr>
+      <tr data-page="2" hidden><td>ORD-4110</td><td>Kestrel</td><td class="amt">620</td></tr>
+      <tr data-page="2" hidden><td>ORD-4111</td><td>Lomax</td><td class="amt">228</td></tr>
+      <tr data-page="3" hidden><td>ORD-4112</td><td>Marlow</td><td class="amt">148</td></tr>
+      <tr data-page="3" hidden><td>ORD-4113</td><td>Norcott</td><td class="amt">576</td></tr>
+      <tr data-page="3" hidden><td>ORD-4114</td><td>Oakes</td><td class="amt">881</td></tr>
+      <tr data-page="3" hidden><td>ORD-4115</td><td>Pryor</td><td class="amt">609</td></tr>
+      <tr data-page="3" hidden><td>ORD-4116</td><td>Quill</td><td class="amt">711</td></tr>
+      <tr data-page="3" hidden><td>ORD-4117</td><td>Ramsay</td><td class="amt">739</td></tr>
+      <tr data-page="4" hidden><td>ORD-4118</td><td>Sutter</td><td class="amt">117</td></tr>
+      <tr data-page="4" hidden><td>ORD-4119</td><td>Thorne</td><td class="amt">680</td></tr>
+      <tr data-page="4" hidden><td>ORD-4120</td><td>Upton</td><td class="amt">743</td></tr>
+      <tr data-page="4" hidden><td>ORD-4121</td><td>Vance</td><td class="amt">306</td></tr>
+      <tr data-page="4" hidden><td>ORD-4122</td><td>Whitlock</td><td class="amt">184</td></tr>
+      <tr data-page="4" hidden><td>ORD-4123</td><td>Yardley</td><td class="amt">606</td></tr>
+  </tbody>
+</table>
+<div><button id="prev" disabled>Previous</button><button id="next">Next</button> <span id="where">Page 1 of 4</span></div>
+<script>
+  let p = 1;
+  const show = () => {
+    for (const tr of document.querySelectorAll("#orders tbody tr")) tr.hidden = Number(tr.dataset.page) !== p;
+    document.getElementById("where").textContent = `Page ${p} of 4`;
+    document.getElementById("prev").disabled = p === 1;
+    document.getElementById("next").disabled = p === 4;
+  };
+  document.getElementById("prev").onclick = () => { p--; show(); };
+  document.getElementById("next").onclick = () => { p++; show(); };
+</script>
+</body>
+</html>

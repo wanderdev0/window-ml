@@ -22,7 +22,7 @@ const folders = sessionFolders({
     session: (hash) => sessionServer.index.get(hash) ?? undefined,
     scrubCuts: async (text) => (await forModel(text)).changed,
     note: (hash, text) => { ingestSessionEvent({ kind: "agent-note", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, text }, { trusted: true, hosts: false }); },
-    log: (hash, kind, path) => recordRunLog(hash, { subsystem: "session", kind, ...(kind === "folder-gone" ? { level: "warn" as const } : {}), detail: { path } }),
+    log: (hash, kind, path) => recordRunLog(hash, { subsystem: "session", kind, ...(kind === "folder-made" ? {} : { level: "warn" as const }), detail: { path } }),
     now: Date.now,
 });
 

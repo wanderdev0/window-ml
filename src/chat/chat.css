@@ -138,6 +138,13 @@ html, body, #root { height: 100%; }
 }
 .chat-waiting-go { margin-left: auto; color: var(--notice); font-weight: 600; }
 .chat-transcript { padding: 10px 14px; --pt: 10px; --pb: 10px; }
+/* What an opened session shows while its runtime has sent nothing (session-waiting.tsx): the empty state's quiet text, never an
+   error's colour. The runtime's name is its own text, so it wraps anywhere rather than widen the column. */
+.chat-wait { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.chat-wait-head { color: var(--fg-dim); max-width: 36em; overflow-wrap: anywhere; }
+.chat-wait-note { color: var(--fg-faint); font-size: .92em; }
+.chat-wait-name { overflow-wrap: anywhere; }
+.chat-wait-retry { margin-top: 4px; }
 /* THE EDGES A SCROLLER CUTS. A column of prose that ends in a hard horizontal line, mid-word, reads as broken —
    the page looks clipped rather than continued. A short gradient from the page's own colour to nothing at each end
    softens the cut without hiding anything: the text is still there, still selectable, still found by Ctrl+F.
@@ -1983,8 +1990,6 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .tp-foot { flex: 0 0 auto; margin: 4px 6px 0; padding: 8px 4px 2px; border-top: 1px solid var(--border); color: var(--fg-faint); font-size: 12px; line-height: 1.4; }
 /* The full address in the host's cursor tip: broken anywhere, since a URL has no spaces to wrap at. */
 .tp-url { word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .92em; }
-/* The cursor tip over the page's own popovers (the tab picker's list sits at 60). */
-.chat .cursor-tip { z-index: 70; }
 
 
 /* A search row's title with, under it, why it matched: the runtime's snippet, the match picked out. */

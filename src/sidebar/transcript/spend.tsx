@@ -6,6 +6,7 @@
 import { signal } from "@preact/signals";
 import type { CallCost, CallToPrice } from "../../spend/price-book";
 import { PRICE_CURRENCY } from "../../spend/price-book";
+import { electricityPriceSet } from "../../spend/electricity-price";
 import { config, rev } from "../store";
 import type { Session } from "../store";
 import { shownModel } from "../model";
@@ -93,8 +94,8 @@ export function SpendChip({ s }: { s: Session }) {
     if (!costs) return null;
     const sum = summarize(costs);
     const c = config.value;
-    const spendOn = !!String(c.priceSnapshotUrl || "").trim() || c.electricityPerKwh > 0;
-    const noPower = spendOn && sum.local > 0 && !(c.electricityPerKwh > 0);
+    // A warning needs spend tracking on (the price service set), a call on a local model, and no electricity price.
+    const noPower = !!String(c.priceSnapshotUrl || "").trim() && sum.local > 0 && !electricityPriceSet(c);
     const money = sum.reported + sum.computed > 0;
     if (!money && !noPower) return null;
     const find = services().findSetting;

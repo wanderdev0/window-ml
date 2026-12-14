@@ -327,6 +327,20 @@ export interface SessionSummary {
      * session STARTED (a subagent).
      */
     forkedFrom?: SessionId;
+    /**
+     * The origin of the page that started the session, read by the worker from the browser's `sender`, never from the
+     * page: set on a page's own session (stored under its origin's key, `pageSessionKey`) and on a worker-hosted run a
+     * page built. The worker names the session to a tab only when this is the tab's origin. Absent: a session no page
+     * started, or a row written before the field existed, which no page is ever handed. Leaves with the row, whose
+     * `page.url` names it already.
+     */
+    origin?: string;
+    /**
+     * The hash the page itself named, for a page's own session, whose `id.hash` is the key it is stored under
+     * (`pageSessionKey`): what the worker hands back to a tab on {@link origin}. Never leaves the worker in a row
+     * (`rowForEgress` drops it).
+     */
+    rawHash?: string;
     /** survives a restart of the runtime; false for an ephemeral console or page-script session */
     saved: boolean;
     /**
@@ -745,7 +759,15 @@ export type CommandType = Command["type"];
  *  port, or a device over the hub whose seal the hub runtime verified (hub-runtime.ts). `scopes`, for a hub sender:
  *  its verified certificate's scopes narrowed by this runtime's allowlist, the set every one of its commands is
  *  checked against. Absent for this browser, which holds every scope, and from a caller that did not say. */
-export interface CommandFrom { via: "this browser" | "hub"; scopes?: readonly Scope[] }
+export interface CommandFrom {
+    via: "this browser" | "hub"; scopes?: readonly Scope[];
+    /** Over a hub: the most UTF-8 bytes the answer's JSON may take and still fit one hub payload once sealed. Set by
+     *  the RUNTIME from the hub's own limit, never read from a command; a handler that can answer in parts (a
+     *  `session.backfill` page) cuts its answer to it. */
+    resultBytes?: number;
+    /** Over a hub: the hub's payload limit, so an event is fitted to the same budget as on the live stream (fit-event.ts). */
+    hubPayloadBytes?: number;
+}
 
 /** The names of the optional things a chat client can show (`ClientPlatform`'s optional members, platform.ts), as the
  *  client itself reports them on a message it sends. A CLAIM: it decides how an answer is presented, never a gate. */

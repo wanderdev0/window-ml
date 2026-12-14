@@ -9,6 +9,7 @@
 
 import { chromium } from "@playwright/test";
 import net from "node:net";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -48,6 +49,18 @@ async function allowIncognito(/** @type {import("@playwright/test").BrowserConte
     } finally {
         await page.close().catch(() => {});
     }
+}
+
+/**
+ * The id the chat page lists a web page's own session under, from the page's origin and the hash it named: the worker
+ * files it under `pageSessionKey` (src/session/page-session-key.ts), `pg_` + base64url(SHA-256(origin + "\n" + hash)),
+ * so a spec derives the row's key rather than writing a form. tests/page-session-key.test.mjs holds it equal to the worker's.
+ * @param {string} origin the page's origin (`new URL(site.url).origin`)
+ * @param {string} hash the hash the page named (`c.hash`)
+ * @returns {string} the session key, e.g. for `.chat-row[data-session="local:<key>"]`
+ */
+export function pageSessionKeyOf(origin, hash) {
+    return "pg_" + createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
 /**
@@ -515,6 +528,34 @@ export async function tapPageChannel(page, onEvent) {
     cdp.on("Runtime.executionContextDestroyed", (/** @type {any} */ e) => ours.delete(e.executionContextId));
     await cdp.send("Runtime.enable");   // reports the worlds that exist now, then each new one
     return { close: () => cdp.detach().catch(() => {}) };
+}
+
+/**
+ * Follow a run's events over the SESSION channel (`ml-sessions`, the one the chat page reads), from a watcher window of
+ * its own. A run with no tab has no tab feed at all (sw-debug.ts relays nothing for `NO_TAB`), so this is where its
+ * events are. Nothing is followed until `follow(hash)`; the subscription's backfill then sends what came before it.
+ * @param {any} ext the launched extension
+ * @param {(ev: any) => void} onEvent called with each event of the followed run, in order
+ * @returns {Promise<{ follow: (hash: string) => Promise<void>, close: () => Promise<void> }>}
+ */
+export async function watchSessionEvents(ext, onEvent) {
+    const popup = `chrome-extension://${ext.extensionId}/popup.html`;
+    const opened = ext.context.waitForEvent("page", { predicate: (/** @type {any} */ p) => p.url().startsWith(popup) });
+    await ext.sw.evaluate((/** @type {string} */ u) => chrome.windows.create({ url: u, focused: false }), popup);
+    const watcher = await opened;
+    await watcher.waitForLoadState();
+    await watcher.exposeFunction("__onSessionEvent", (/** @type {any} */ ev) => onEvent(ev));
+    await watcher.evaluate(() => {
+        const w = /** @type {any} */ (window);
+        w.__mlSessions = chrome.runtime.connect({ name: "ml-sessions" });
+        w.__mlSessions.onMessage.addListener((/** @type {any} */ m) => {
+            if (m?.type === "stream" && m.message?.type === "event") w.__onSessionEvent(m.message.event);
+        });
+    });
+    return {
+        follow: (hash) => watcher.evaluate((/** @type {string} */ h) => { /** @type {any} */ (window).__mlSessions.postMessage({ type: "events", sub: 1, hash: h }); }, hash),
+        close: () => watcher.close(),
+    };
 }
 
 /**

@@ -27,9 +27,12 @@ on fetched pages. A tab, if one is needed at all, is needed later, and at a URL 
   address bar's hints; the person tells the model where to go ("to gmail") and approves its `navigate`. The URL
   field of today's "New tab" goes with it, and `blank-start.ts`'s check moves to that approval.
 - **A detached run's tools are the worker-realm ones** (`realm: "worker"` in the tool registry): `python_exec`,
-  `fetch_url`, `task`, `answer`, `agent_api_docs`, the `propose_*` tools, and the run's files. A page-realm tool is
-  refused with a sentence saying the run has no page and how it gets one; it is not removed from the tool list, so the
-  model learns the way to a page instead of not knowing one exists.
+  `fetch_url`, `task`, `answer`, `agent_api_docs`, the `propose_*` tools, and the run's files, plus `exec` as a
+  read-only survey with no `document` (§As built, part 7). A page-realm tool, or any `exec` while
+  `autoApproveReadonly` is off, is refused with a sentence saying why; a page tool is not removed from the tool list,
+  so the model learns the way to a page instead of not knowing one exists. A worker tool's own read of the page (a
+  `python_exec` cell's `ml.table` of a page source, a `fetch_url` session render) fails as that call's error, saying
+  the run has no tab (`worker-page-read.ts`), and a worker tool that reads no page runs as on a tab.
 - **It gets a tab two ways, and only two:**
   1. **The person attaches it**: MOVE_RUN shape (a), a move between turns, from "no tab". From the chat page
      ("move to tab…") or the HUD ("bring a session here"), as for any other run.
@@ -66,8 +69,8 @@ no tab, and a page cannot start it (no `HANDLE_MAP` entry, as for a move).
 tab (`exec-routing.ts`), and from a `python_exec` cell outside the dialect over the wire (`sw-ml-wire.ts`). The second needs no
 page, so a detached run has `ml.sh` already, through Python. Its cost is that a cell outside the dialect always asks.
 
-Open: whether that is enough, or whether a detached run wants a worker-hosted `exec` world with `ml.sh` in it. A bench
-of disk tasks in a detached run, Python-only, answers it; nothing is built for it before that.
+A detached run's `exec` reaches `ml.sh` too since tier 1 (§As built, part 7): its read-only survey runs in the worker,
+where `ml.sh.run`/`read` are judged per call as on a tab. An `exec` that is not read-only (tier 2) is not built.
 
 ## How it would work
 
@@ -461,6 +464,63 @@ same thing with the tab left open.
   release, both sides holding the loss, the resume's branches and its note); `tests/target-pick.test.mjs` and
   `tests/background-sessions.test.js` (the tip and the capability).
 
+## As built, part 7 (2026-12-09): `exec` with no tab, tier 1
+
+- **What runs.** A run with no tab keeps `exec` in its tool list, and its call is answered by the worker's read-only
+  survey (`evalReadonlyInWorker`, sw-readonly.ts) and by nothing else: the run's own context (`ml.current`), its
+  pointers, and `ml.sh` for a run offered it, with no `document`. The survey's `ml.fetch` reads the run's fetch cache
+  only; a URL it has not fetched is the `fetch_url` tool until tier 2.
+- **What it never reaches.** No `exec` of a run with no tab goes to the approval gate, a card or a page. The run host's
+  `unrunnable` answers before the gate when `autoApproveReadonly` is off; with it on, the read-only try
+  (`noTabExecOnly`, no-tab.ts) answers every outcome. `needsPage("exec")` stays true, so the delegate's own no-tab
+  check refuses a stray one as a page tool (`noPageText`); no path reaches it today.
+- **What the model reads**, by the try's outcome (`noTabExecAnswer`, no-tab.ts, a pure function): an answered survey's
+  own result; a script outside the dialect, "Error: with no tab, `exec` runs only a read-only script, and this one is
+  not: <the dialect's reason>. Use `python_exec` for anything else." (the reason through the turn's scrub, one line,
+  at most 200 characters); a script that reaches for the page, names a world, whose try threw or declined (or a run
+  held on a page, not reachable with no tab today), "Error: this run has no tab, so a script here has no `document` or
+  page. `exec` runs a read-only script of the run's own context, its pointers and `ml.sh`; use `python_exec` for
+  anything else. The person can bring this session to a tab."; with `autoApproveReadonly` off, "Error: with no tab,
+  `exec` runs only read-only scripts, and "Auto-approve read-only exec calls" is off in Settings, so none can run. Use
+  `python_exec`." Each names `ml.sh` only for a run offered it, and `python_exec` only for a run that has it.
+- **What it is told up front.** With `autoApproveReadonly` on, the no-tab context at the start and the resumed-with-no-tab
+  note add " `exec` runs a read-only script with no `document`: the run's own context, its pointers and `ml.sh`."
+  (without `ml.sh` for a run not offered it).
+- **`ml.current.env` with no tab**: `page` is `null`, and each `exec` route is `refused` (an approved exec has no page or
+  world to run in); a survey reading `env.page.url` gets `undefined`, as a survey reads any field of `null`.
+
+## A run live when the browser restarted (as built, 2026-12-09)
+
+**The rule** (Shane, 2026-12-05): a run's snapshot from an earlier browser session is never bound to a tab. Its
+session shows interrupted, and it continues from the chat page with no tab, or is brought to a tab. No URL matching.
+How it is built: docs/dev/architecture.md, "A browser restart".
+
+- **Is this a new browser session.** One answer per worker (`browserSession`, browser-session.ts): the
+  `chrome.storage.session` mark `ml_sessions_browser_seen` read once and set once, the same promise for hydrate
+  (sw-runs.ts) and the session index's restore (`tabsOfThisBrowser`, sw-sessions.ts), so the restored runs and the
+  restored rows agree. A read that fails answers "new" (the safe side for runs: no tab); a set that fails leaves the
+  next worker reading "new" again. Privacy mode keeps its own mark (`privacyModeSession`, PRIVACY_MODE.md) on purpose,
+  ruled by the coordinator: it reads its mark at its first gate, this one is read at every worker start, and one mark
+  would tell privacy "seen" after a worker that never ran its restart match, which fails open.
+- **Hydrate, in a new browser session.** A snapshot is restored with no tab (`tabId: NO_TAB`, `restarted: true`),
+  written back with its original time, tracked against no tab and not put in `hydratedRuns`, so no page's
+  `CONTENT_READY` re-adopts or resumes it, whatever tab now holds its old id (a disable and enable keeps the ids: the
+  run is still restored with no tab, the safe side). An eviction in the same browser session is unchanged.
+- **A saved session** is listed `interrupted` with no tab. The chat page resumes it with no tab before its first send
+  (`resumesOnSend`); it continues from its stored history, or, interrupted before its first step completed, from the
+  held snapshot's payload, which starts that turn again from its task. A call in flight is repaired as after an
+  eviction (§The cut call, architecture.md). Brought to a tab instead, it moves there and does not resume until the
+  person sends.
+- **What the model reads**, once, at the head of its next turn: `[this session was resumed with no tab: the browser
+  restarted after it ran on a tab (<url>). The tools that need a page answer that they need one; the others
+  work.<exec clause><python clause><navigate clause>]`; with no URL known, or one privacy mode covers (`urlCovered`),
+  `on a tab.` in place of `on a tab (<url>).`
+- **An unsaved session** (a page's own `ml.agent`): no row lists it, so its snapshot is deleted once the session index
+  is restored, with a housekeeping record (`run-state/drop`, reason `restarted`). Nobody can reach it, and it holds
+  page content.
+
+Not built: any URL matching of a restored tab to an old one (excluded by the rule), and continuing an unsaved page run.
+
 ## Order
 
 1. MOVE_RUN shape (a) on main.
@@ -470,7 +530,8 @@ same thing with the tab left open.
 4. Resuming with no page: the closed-tab bar goes, the composer resumes detached, the kernel line, the person's tab
    pick. It needs 2 and the async lane's release; the pick needs only 2. Built (§As built, part 4); the kernel line
    in §As built, part 6.
-5. The `ml.sh` bench, and a worker `exec` world only if it says so.
+5. A worker `exec` with no tab. Tier 1, the read-only survey, built (§As built, part 7); the bench gates nothing now
+   (Shane, 2026-12-08). Tier 2, an `exec` that is not read-only, is not built.
 6. Detaching a run from an open tab. Built (§As built, part 5).
 
 Deferred by the coordinator (2026-11-23), unless Shane asks for them: item 5 whole, and the kernel line in item 4.

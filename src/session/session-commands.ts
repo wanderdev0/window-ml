@@ -19,10 +19,14 @@ import type { SessionHistory } from "./session-store";
 import type { Command, CommandError, CommandFrom, CommandResult, CommandType, FilesListing, ListedSession, ModelChoice, SessionId, SessionSummary, StorageReport, TabGroupInfo, TabInfo } from "./session-host";
 import type { SessionIndex } from "./session-index";
 import { capTitle } from "./session-title";
+import { fitEvent, hubEventBudget, jsonBytes } from "./fit-event";
 import { approvalKey } from "../approval-key";
 import { ImagesRefused, VISION_UNKNOWN_REFUSAL } from "../image-gate";
 import { holdsShownMarker } from "../secret-scrub";
 
+
+/** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
+export const UNARCHIVE_ID_LIVE = "a live session already has this session's id, so the archived one was left in the archive, unchanged";
 
 /** What a page said it did with a relayed session action. `no-answer`: it did not reply in time. */
 export type PageOutcome = "steer" | "turn" | "cancelled" | "continued" | "busy" | "none" | "no-answer";
@@ -86,7 +90,7 @@ export interface CommandDeps {
     /** archived sessions, a page at a time; absent when this runtime keeps no archive */
     listArchived?(o: { before?: number; limit?: number; query?: string }): Promise<{ summary: SessionSummary; snippet?: string }[]>;
     /** bring an archived session back into the live store; false when the archive does not hold it */
-    unarchive?(hash: string): Promise<boolean>;
+    unarchive?(hash: string): Promise<boolean | "live">;
     /** one tab, or null when it is gone */
     getTab(tabId: number): Promise<TabInfo | null>;
     /** relay a session action to the page in a tab and wait for what it did; rejects when nothing listens there */
@@ -167,6 +171,12 @@ export interface CommandDeps {
      * what {@link CommandDeps.pythonState} answered for the run, asked once for the note and the divider alike.
      */
     resumeDetached?(hash: string, history: SessionHistory, fromUrl?: string, python?: SessionResumedPython): Promise<"held" | "on-tab" | "none">;
+    /**
+     * A run live on a tab when the browser restarted, held by this worker with no tab since (TABLESS_RUN.md, "A run live when
+     * the browser restarted"): its snapshot as a history, for a resume with no tab when the store holds none (it stopped
+     * before its first step completed). Undefined for any other session.
+     */
+    restartHeld?(hash: string): SessionHistory | undefined;
     /**
      * What a resumed run's Python namespace kept, for its divider (`DebugSessionResumed.python`): asked of the offscreen
      * document and the session's drop record, names through the scrub. Undefined when the run does not offer
@@ -284,6 +294,8 @@ export const RESUME_DROPS = [
  *  size decision wearing a count: forty events of a DOM run is nothing and forty screenshots is tens of megabytes,
  *  which is why a client pages rather than asking for a session. */
 const BACKFILL_PAGE = 40;
+/** Room a hub backfill page keeps for its own keys (session, epoch, from, more, truncated) around its events. */
+const BACKFILL_PAGE_ROOM = 1024;
 
 /** A system prompt set at `chat.start`. */
 const CHAT_SYSTEM_MAX = 20_000;
@@ -420,7 +432,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
          * last Tuesday. Answering it here anyway is what keeps the two paths honest: a local client can exercise
          * the same command a phone will.
          */
-        "session.backfill": async (c) => {
+        "session.backfill": async (c, from) => {
             const s = session(c);
             if (s.error) return s.error;
             if (!deps.storedEvents) return fail("unsupported", "this browser keeps no history to page through");
@@ -442,18 +454,39 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             // A position past the end is not an error: a client that asked before the runtime had written its
             // newest events would otherwise be refused for being early rather than given the page it asked for.
             const end = c.before == null ? base + all.length : Math.min(Math.max(c.before, base), base + all.length);
-            const from = Math.max(base, end - limit);
+            const epoch = deps.index.epochOf(s.id.hash);
+            let first = Math.max(base, end - limit);
+            let events = all.slice(first - base, end - base);
+            // OVER A HUB, the page is cut by BYTES as well: a page of screenshots is tens of megabytes, and an answer
+            // over the hub's limit would be refused whole. Each event is fitted to the live stream's budget, so its
+            // copy here is the one the live stream sent; then whole events are packed, newest first, until the next
+            // would not fit. A page always carries at least one, so the cursor always moves down.
+            const page = from?.via === "hub" && typeof from.resultBytes === "number" && from.resultBytes > 0 ? from.resultBytes : null;
+            if (page !== null) {
+                const perEvent = Math.min(from?.hubPayloadBytes ? hubEventBudget(from.hubPayloadBytes) : Infinity, page - BACKFILL_PAGE_ROOM);
+                let used = jsonBytes(ok({ session: s.id, epoch, events: [], from: end, more: true, truncated: false })) + 32;
+                const kept: typeof events = [];
+                const start = first;
+                for (let i = events.length - 1; i >= 0; i--) {
+                    const fitted = fitEvent(events[i], perEvent);
+                    const bytes = fitted ? jsonBytes(fitted) + (kept.length ? 1 : 0) : 0;
+                    if (kept.length && used + bytes > page) break;
+                    if (fitted) { kept.unshift(fitted); used += bytes; }
+                    first = start + i;   // an event that cannot be fitted at all is passed over, never a wall
+                }
+                events = kept;
+            }
             return ok({
                 session: s.id,
-                epoch: deps.index.epochOf(s.id.hash),
-                events: all.slice(from - base, end - base),
-                from,
+                epoch,
+                events,
+                from: first,
                 // `more` says another page exists BELOW this one. `truncated` says one does not and never will,
                 // which is a different sentence and the one a reader has to be told: this page reaches the bottom of
                 // what is held and the session began before it. Only an unkept session can be in that position, and
                 // only once its ring has been trimmed; the store holds a kept one from 0, so `base` is 0 there.
-                more: from > base,
-                truncated: from === base && base > 0,
+                more: first > base,
+                truncated: first === base && base > 0,
             });
         },
 
@@ -487,9 +520,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             const id = c.session;
             if (!id || typeof id.hash !== "string" || !(deps.ownsRuntime ?? ((r) => r === deps.runtime))(id.runtime)) return fail("not-found", "no such session on this runtime");
             const session = { runtime: deps.runtime, hash: id.hash };
-            if (deps.index.get(id.hash)) return ok({ session });   // already live
+            // Already live, and not in the archive: brought back before. Live AND archived is two sessions under one id,
+            // and the archived one is left whole where it is (sw-sessions.ts unarchiveSession), with the person told.
+            if (deps.index.get(id.hash)) return deps.unarchive && (await deps.unarchive(id.hash)) === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : ok({ session });
             if (!deps.unarchive) return fail("unsupported", "this runtime keeps no archive");
-            return (await deps.unarchive(id.hash)) ? ok({ session }) : fail("not-found", "no such session in the archive");
+            const r = await deps.unarchive(id.hash);
+            return r === true ? ok({ session }) : r === "live" ? fail("conflict", UNARCHIVE_ID_LIVE) : fail("not-found", "no such session in the archive");
         },
 
         // An unreachable backend is an empty list, not a failure: the picker then offers the default, which is what
@@ -588,7 +624,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 if (d !== "not-held") return fail("conflict", d.refused);
             }
             if (!summary.saved) return fail("not-found", "that session was not saved, so there is nothing to continue from");
-            const history = await deps.history(s.id.hash);
+            const stored = await deps.history(s.id.hash);
+            // A run the restart left held with no tab continues from its snapshot when the store kept nothing to continue from.
+            const restartHeld = (c.target as { kind?: unknown } | undefined)?.kind === "detached" ? deps.restartHeld?.(s.id.hash) : undefined;
+            const history = stored?.kind === "agent" && stored.payload ? stored : restartHeld ?? stored;
             if (!history) return fail("not-found", "this browser kept no history for that session");
             if (history.kind !== "agent") return fail("unsupported", "only a run resumes onto a page");
             if (!history.payload) return fail("not-found", "that session was saved before this browser kept enough to continue a run");

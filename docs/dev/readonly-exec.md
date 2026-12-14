@@ -641,6 +641,10 @@ Tests: the `stored table` block in `tests/readonly-exec.test.mjs`.
   neither ever goes to the page's leg) or
   `readonly-page` (`reads-page` or `refused-in-page`). The step's In is drawn in the worker too (`execCodeIn`), so a survey the
   worker answers never sends its script to the page.
+- **With no tab** (TABLESS_RUN.md, "As built, part 7"), the worker's survey is the whole of `exec`: nothing goes to the
+  page's leg or the gate. A survey outside the dialect is answered with the dialect's reason, and every outcome that
+  would have gone on (it reached for the page, named a world, threw) with the run having no `document`; the mapping is
+  `noTabExecAnswer` (no-tab.ts). With `autoApproveReadonly` off, no `exec` of such a run runs.
 - **After approval**: the real `exec` tool (`tools.ts`) expands pointers, resolves them, and runs the code with
   `eval`, or through CDP on a page whose CSP forbids `eval`.
 - **The Run state panel's watches** (`sw-run-state.ts`, `state-watch.ts`): a watch that is not JSONPath is a dialect

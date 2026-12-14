@@ -105,6 +105,7 @@ page-hosted one. Several stores exist once per host.
 | Page registries of runs and handles | `agentRegistry`, `handleRegistry` (`bus.ts`) | no; they never shrink, so finished runs stay resumable for the page's life |
 | Reader-triggered model calls (titles, summaries, annotations) | `asides` (`store.ts`), client-side | no |
 | The title | owned by the worker (`titleSession`, `sw-sessions.ts`): kept in the session index, asked of the utility model once; every surface asks it (`SESSION_TITLE`, or `side.call` with purpose `title`) | in `ml-saved-sessions` if saved. A rename on the chat page does not yet reach a sidebar that already shows the old one |
+| Whether a worker has already started in this browser session (an eviction) or not (a restart, a disable and enable) | `browserSession` (`browser-session.ts`): one promise per worker, read by hydrate (`sw-runs.ts`) and the session index's restore (`tabsOfThisBrowser`, `sw-sessions.ts`) | `ml_sessions_browser_seen` in `chrome.storage.session`, set at every worker start; survives a worker eviction, not a browser restart, which is what it tells apart; a failed read answers "new". Privacy mode's `privacyModeSession` is a separate mark on purpose: privacy reads its own lazily at its first gate and this one is read at every worker start, so one shared mark would read "seen" to privacy after a worker that never ran its restart match |
 | Who built a page-built run or chat: its tab and that tab's top-frame origin (`run.builder`) | `ml_pagebuilt` in `chrome.storage.session` (`page-route.ts`), written once from the browser's stamp at the page's START_RUN or first session event | survives a worker eviction, not a browser restart; dropped when its tab closes, when the session is forgotten, and oldest first past 500 |
 | The Python packages a run installed (`python.run-installs`) | `ml_pkginstalls` in `chrome.storage.session` (`sw-pkg-installs.ts`), appended when an install's candidate passes; every cell of the run carries it to the run's worker | survives a worker eviction, not a browser restart; dropped with the run's namespace (`deletePythonRun`) |
 | Which sessions' file trees to hint when a hiding rule changes, and what their rules were when last listed | `ml_files_listed` in `chrome.storage.session` (`sw-files-hide.ts`): `[hash, fingerprint]` pairs, a 53-bit hash of each session's resolved rules, never a rule's source; written at every `files.list` and compared at every policy change | survives a worker eviction, not a browser restart; the 256 most recently listed, oldest dropped |
@@ -118,6 +119,69 @@ page-hosted one. Several stores exist once per host.
 The builder record is what lets a person's message to a page-built session reach a page at all
 (`pageRouteFor`): without one the message is refused, so losing it fails closed. A browser restart loses it along
 with the pages it named.
+
+### A page's sessions: its origin's namespace
+
+A page names its sessions itself (`ml.createChat({ save: true })`, `ml.resumeChat(hash)`, a chat's events), and a name
+is only a string: two sites can pick the same one, and a site can pick the person's. So nothing a page names is stored
+under that name. The worker files a page's own session under `pg_` + base64url(SHA-256(origin + "\n" + hash))
+(`pageSessionKey`, `page-session-key.ts`), the origin read from the browser's `sender` by the origin gate at every
+message, never cached for a tab. `shortHash` mints lowercase hex, so no worker-made id is ever a `pg_` key. The row
+records `origin` and the page's own `rawHash`; `rawHash` never leaves in a row (`rowForEgress`), and `origin` does,
+since the row's `page.url` names it already.
+
+The stores a page can reach by a session hash, and how each is reached:
+
+| Store | How a page reaches it |
+| --- | --- |
+| `ml_session_<hash>` | `SAVE_SESSION` and `GET_SESSION`: the hash is checked against `HASH_RE` first, then mapped |
+| the session store's `sessions`, `events`, `history`, `runmeta` | through the index (a mapped event) and `saveChatSession` (a mapped key) |
+| the session index | `ML_SESSION_EVENT` and `ML_DEBUG_EVENT`, mapped when the worker has no claim on the session (`indexPageEvent`); a sub-frame or an opaque origin has no namespace, and its events are not indexed |
+| `ml_session_folder:<hash>`, agent files, `@tool:` values, the inbox, the archive | only under a RUN id, which a page names raw at `START_RUN`; `pageMayClaim` refuses one that a row on another origin, a row with no origin, the store or (while it is on) the archive already holds, and a `pg_` key, with the one answer `WORKER_RUN_REFUSED` |
+
+Left raw, and why: the panel relay (`relayDebugEvent`) shows the tab's own page its own events; `hint.session` is the
+worker's id for a run; the worker-made id handed to a page for tool plumbing (`ADOPT_RUN_NOW`, `RUN_READOPTED`,
+`PAGE_TOOL_STREAM`, `VALUE_COLUMNS`) is unchanged, since it names a run the worker holds and the page cannot claim
+(`isWorkerRun`). A run a page built that the worker hosts keeps the page's id too, and its row carries the site's origin.
+The page announces such a run (`agent`) before its `START_RUN` arrives, so that event is first filed under the page's
+key; the run's start moves what the sender origin's own key holds into the run's row (`refilePageStart`, in the tab's
+event order), and an event mapped after the worker took the hash goes to the run only when the run is the sender
+origin's (`runOriginOf`). Without both, the chat list showed the run twice, once stuck in flight.
+
+Going back to a page: `ML_SESSION_TO_PAGE` (from the worker and from the DevTools composer) and the Run state panel's
+`RUN_STATE_IN_PAGE` for a run the page hosts name a session only to a tab on the row's origin, and then by `rawHash`
+(`pageHashFor`, `page-session-map.ts`); a row with no origin, which is a session the person started or one written
+before the field, is never named.
+
+The chat page's address for a page's session is its key (`#/s/local:pg_…`). A session from before keeps the raw hash
+it was filed under, so an address, pin or link kept from then opens it as before. A page that builds a chat-page link
+from its own hash points at nothing: the page never learns its key.
+
+**One refusal.** Every refusal of a run id whose holder is not the caller's own origin is the one literal: `WORKER_RUN_REFUSED` for
+`START_RUN` and `RESUME_RUN`, `{ data: false }` for a steer or a wait for the person. An unknown id answers the same
+way. A run of the caller's own origin may answer with the older per-case text. The origin is the sender's, never a
+payload's; the boundary is the origin.
+`pageMayClaim` (the index row), the START path's per-tab check (a run still live after the index dropped its unsaved
+row, which a page can force by filling the index with its own sessions), `gatePageTurn` (the approval record, which
+outlives an unsaved run's row across a worker restart) and `pageInject` (both branches) each give it, so no answer tells another origin whether an id exists or where
+its run is. The cost: a page whose own unsaved run was evicted (no row left) reads the refusal, not "no resumable run … start a
+new run", since without a row the worker cannot tell its id from an unknown one.
+
+**Upgrade.** A page's record written before this (`ml_session_<raw>`, a row with no `origin`) stays in the person's list
+and is no longer reachable from the page: `ml.resumeChat` of that hash reads the page's own key, which is empty. A
+worker-hosted run a page built before this has a row with no `origin`, so its next turn from the page is refused
+(`WORKER_RUN_REFUSED`); there is no adoption path. `tests/page-session-upgrade.test.mjs` holds both.
+
+**Limit.** While the archive is off, a page's `START_RUN` does not open it: a page that already knows an archived
+session's 32-hex id can start a run under it. Unarchiving that session later moves nothing while a live session holds
+the id: the archived record stays whole in the archive and the person is told (`UNARCHIVE_ID_LIVE`). A page's run ids
+are themselves still one namespace across origins (the run a page builds keeps its id raw), so a site that picks a
+predictable id can have it claimed first by another approved site: known, and not repaired here (#2309).
+
+**Export and backup.** An export carries the session's id as the surface that made it holds it: the tab's own panel
+names the page's raw hash, the chat page the `pg_` key; neither carries `rawHash`. A backup keeps the row whole,
+`origin` and `rawHash` included, so a restore on another browser gives the page its session back: the key is a pure
+function of the origin and the hash.
 
 ## Page state (one document, every run in the tab)
 
@@ -164,6 +228,14 @@ The questions for persisting per run are in the spec's "Python state persists pe
 - **Approvals:** the real gates (`pendingApprovals`) against the derived `Indexed.gates` and
   `SessionSummary.pendingApprovals`, which diverge after a worker eviction.
 - **Page:** `tabPageUrl` against `p.pageUrl` against `SessionSummary.page`.
+- **Which tab a session is on, two:** the snapshot's `tabId` (`bgRuns`) and the index's owner binding (`Indexed.owner`,
+  with `SessionSummary.page.tabId`). The index moves the owner on a run event from a new tab, and on a move by the
+  person through `onTab`, which `placeOnTab` (move-run.ts) calls at the one place a snapshot gets a real tab: a move
+  between turns emits no event, and before `onTab` the row kept naming the tab it left. A late worker event from that
+  tab does not move it back (`leftOwner`). `tabOf` (session-commands.ts) prefers the binding and reads the snapshot only
+  when the binding names no tab, so the binding is the copy a chat page's send goes by. A covered destination's row
+  names the tab and no URL or title. A stored row an older build wrote after a move still names the tab it left,
+  until the session's next move or turn.
 - **Value claims:** a `ml-values` row's `sessions` (persistent) against `tokensByRun` (memory): after an eviction a row
   stays claimed by a session whose pointers are gone, until release or the idle sweep. An attached file's rows are
   the exception: its pointer is in the run's payload (`run.files`), so a new store puts it back.
@@ -174,7 +246,13 @@ The questions for persisting per run are in the spec's "Python state persists pe
 Open approval gates (the loop awaiting them is orphaned); every grant held in memory (`consentedOrigins`,
 `approvedSheets`, `pendingGrants`, `fetchConsent`, `credFetchGrants`); `tokensByRun`, so pointers in a resumed context
 DANGLE; queued steering (`runInboxes`); completed runs' `bgRuns` entries (a follow-up fails unless the session was
-saved); `tabPageUrl`; unsaved sessions' index rows; ephemeral worker chats; the unflushed tail of the logs.
+saved); `tabPageUrl`; unsaved sessions' index rows; ephemeral worker chats; the unflushed tail of the logs; the answer
+to "a new browser session?" (`browserSession`, read again from its mark).
+
+The unit tests play an eviction with `__mlEvictForTest` (background.ts), which drops the worker's memory in place and
+hydrates again. **Per-worker memory added to the worker is dropped by that hook in the same PR**, or the hook stops being
+an eviction: the browser-session memo it did not drop made an eviction read as a restart (`__resetBrowserSessionForTest`,
+whose only caller is that hook).
 
 ## Never shown
 

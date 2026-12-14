@@ -6,7 +6,7 @@ import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
-import { hintSession, type SentFile } from "../contract/contract-run";
+import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
 import { FilesRefused, isPdfFile, pdfToPageRun, textFiles } from "../attached-files";
 import { type MlDebugEvent } from "../contract/contract-debug";
 import { createCommandHandler, THIS_BROWSER, type CommandDeps, type PageOutcome } from "../session/session-commands";
@@ -25,8 +25,8 @@ import type { NeutralMessage } from "../contract/contract-chat";
 import { cleanTitle, titleMessages } from "../session/session-title";
 import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
-import { bgRuns, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
-import { detachRun, moveRun, setOnDetached } from "./move-run";
+import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
+import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
 import { isExtensionSender } from "./sw-site-access";
 import { fileChunks } from "./sw-file-chunks";
@@ -42,9 +42,13 @@ import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
+import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
 import { recordHousekeeping, senderOrigin } from "./sw-housekeeping";
+import { PAGE_KEY_PREFIX, pageSessionKeyCached } from "../session/page-session-key";
+import { afterTabEvents, pageHashFor, tabOriginOf } from "./page-session-map";
+import { pageBuilder } from "./page-route";
 import { archiveCall, lastFolderReport, onFolderChange, scheduleFolderSync, syncFolder } from "./sw-archive";
 import { archiveCompactionJob, archiveImageCompactor, compactionJob, compactionPaused, imageCompactor } from "./sw-image-compact";
 import { defineJob } from "../job-registry";
@@ -55,8 +59,10 @@ import { shellCapabilities, refreshShell, onShellStatus, hostMissing, hostIsOutd
 import { folderRecordFits, type SessionFolder } from "../archive/folder-record";
 import { keptEvent } from "./sw-asks";
 import { onRegistryChanged } from "./sw-secret-registry";
-import { placementRefusal } from "./sw-privacy";
+import { placementRefusal, urlCovered } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
+import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
+import { approvalFor } from "./sw-start-approval";
 
 /**
  * Ask a tab's page something, PUTTING THE CONTENT SCRIPT BACK if it is not there.
@@ -419,6 +425,11 @@ export function configureSessionCommands(run: RunDeps): void {
             const reqId = Math.random().toString(36).slice(2, 12);
             // A page frames its own run's turn, as the site's: the person's exemption tokens are never handed to it.
             const { asIs: _asIs, ...toSend } = body as Record<string, unknown>;
+            // The page is handed its OWN name for the session, and only on the origin that made it; any other session is
+            // none of this page's, and the page is not asked (page-session-map.ts pageHashFor).
+            const pageHash = await pageHashFor(await tabOriginOf(tabId), String(toSend.hash ?? ""), (h) => sessionServer.index.get(h) ?? undefined, pageBuilder);
+            if (!pageHash) return "none";
+            toSend.hash = pageHash;
             const reply = await askPage(tabId, { type: "ML_SESSION_TO_PAGE", action, ...toSend, ...(files ? { files } : { files: undefined }), reqId }) as { outcome?: PageOutcome } | undefined;
             return reply?.outcome ?? "no-answer";
         },
@@ -525,11 +536,19 @@ export function configureSessionCommands(run: RunDeps): void {
         // when the offscreen side holds no namespace for it, that its Python names are gone (`resumedNoTabNote`).
         resumeDetached: async (hash, history, fromUrl, python) => {
             if (history.kind !== "agent" || !history.payload) return "none";
-            // A run this worker still holds: with no tab it is already where this would put it; on a tab it stays there.
             const held = bgRuns.get(hash);
-            if (held || runControllers.has(hash) || runInboxes.has(hash)) return held && !isNoTab(held.tabId) ? "on-tab" : "held";
-            const p = history.payload;
-            bgRuns.set(hash, { p, tabId: NO_TAB, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) });
+            // A run live on a tab when the browser restarted, held with no tab since (sw-runs.ts hydrate): it continues from its
+            // snapshot, the newer copy, which names the call it was on (cut-call.ts); one stopped before its first step
+            // completed has no messages and starts that turn again from its task. Its note says the browser restarted.
+            // `isNoTab` fails closed: `placeOnTab` (move-run.ts) clears the flag on every way onto a tab, so it decides nothing today.
+            const restart = held?.restarted && isNoTab(held.tabId) && !runControllers.has(hash) && !runInboxes.has(hash) ? held : undefined;
+            // A run this worker still holds: with no tab it is already where this would put it; on a tab it stays there.
+            if (!restart && (held || runControllers.has(hash) || runInboxes.has(hash))) return held && !isNoTab(held.tabId) ? "on-tab" : "held";
+            const p = restart ? restart.p : history.payload;
+            if (restart) {
+                restart.restarted = false;
+                if (!restart.messages.length) restart.messages = [{ role: "user", content: p.task }];
+            } else bgRuns.set(hash, { p, tabId: NO_TAB, messages: history.messages, ...(history.sub ? { sub: history.sub } : {}), ...keptOnRebuild(hash) });
             makeWorkerRun(hash);
             const offers = (name: string): boolean => (p.tools ?? []).some((t) => t.name === name);
             // The divider's answer, asked once by the command (`pythonState`); asked here only when the caller had none.
@@ -538,12 +557,22 @@ export function configureSessionCommands(run: RunDeps): void {
             // A stored loss the run was not told is named in the note, and then it is told (`nsToldAt`): its next cell does not say it again.
             const nsLoss = py && "reset" in py && py.reset.at !== p.nsToldAt ? { at: py.reset.at, reason: py.reset.reason } : undefined;
             const snap = bgRuns.get(hash);
-            const note = resumedNoTabNote({ fromUrl: fromUrl ?? p.pageUrl, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate") });
+            // `exec` is answered by the worker's read-only survey only with `autoApproveReadonly` on (sw-run-host.ts `unrunnable`).
+            const exec = offers("exec") && p.autoApproveReadonly ? { sh: !!p.shell, python: offers("python_exec") } : undefined;
+            // A page privacy mode covers reads as no page (gate 6): with no tab to key on, by its URL's hash (`urlCovered`).
+            const lastUrl = fromUrl ?? p.pageUrl;
+            const shownLast = lastUrl && !(await urlCovered(lastUrl)) ? lastUrl : undefined;
+            const note = resumedNoTabNote({ fromUrl: shownLast, nsGone, ...(nsLoss ? { nsLoss } : {}), navigate: offers("navigate"), ...(exec ? { exec } : {}), ...(restart ? { restarted: true } : {}) });
             // Given once: a run told this already, with no tab since (`noTabTold`, cleared by every way onto a tab), is
             // not told it again after each eviction. A note that reads differently (another page, its names gone since) is.
             if (snap && p.noTabTold !== note) { snap.moved = note; snap.p = { ...snap.p, noTabTold: note, ...(nsLoss ? { nsToldAt: nsLoss.at } : {}) }; }
             void refreshTaskRow(hash);
             return "held";
+        },
+        restartHeld: (hash) => {
+            const held = bgRuns.get(hash);
+            // `isNoTab` fails closed, as in `resumeDetached`: a restarted run on a tab is never offered its snapshot as a history.
+            return held?.restarted && isNoTab(held.tabId) ? { kind: "agent", payload: held.p, messages: held.messages } : undefined;
         },
         // DETACH from an open tab (TABLESS_RUN.md, "As built, part 5"), the page chip's way: between turns only.
         detachFromTab: async (hash) => {
@@ -842,6 +871,9 @@ if (sessionStore) {
             const openTabs = await tabsOfThisBrowser().catch(() => undefined);
             const restored = sessionServer.index.restore(rows.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
             sessionServer.restored(restored);
+            // A page's own run (never saved, so no row lists it) live when the browser restarted: nobody can reach it, and its
+            // snapshot holds page content, so it is deleted (TABLESS_RUN.md, "A run live when the browser restarted").
+            void hydrationDone.then(() => { for (const [runId, held] of [...bgRuns]) if (held.restarted && !sessionServer.index.get(runId)?.saved) dropUnlistedRestart(runId); });
             // A dropped id is written back, or the next start in this browser restores it again, onto whatever tab holds it then.
             const stale = new Set(rows.filter((r) => r.summary.page?.tabId != null).map((r) => r.summary.id?.hash));
             for (const row of restored) if (stale.has(row.id.hash) && row.page?.tabId == null) store.putSummary(row);
@@ -854,19 +886,24 @@ if (sessionStore) {
         .catch(() => { /* no storage: the list is whatever this worker sees from now on */ });
 }
 
-/** The storage.session key a worker sets once it has started in this browser: it outlives an eviction, never a restart. */
-const BROWSER_SEEN_KEY = "ml_sessions_browser_seen";
-
 /**
- * The ids of every tab open now, for `SessionIndex.restore`; EMPTY when the browser restarted since the rows were
- * saved, because tab ids start over then and an open tab may hold a closed one's id. A worker that was only evicted
- * finds its own mark in storage.session and checks the ids against the open tabs instead.
+ * The ids of every tab open now, for `SessionIndex.restore`; EMPTY in a new browser session (browser-session.ts, the answer
+ * hydrate reads too), because tab ids start over then and an open tab may hold a closed one's id; a mark that cannot be
+ * read counts as one. A worker that was only evicted checks the ids against the open tabs instead.
  */
 async function tabsOfThisBrowser(): Promise<ReadonlySet<number>> {
-    const seen = (await chrome.storage.session.get(BROWSER_SEEN_KEY))[BROWSER_SEEN_KEY] === true;
-    const open = new Set((await chrome.tabs.query({})).flatMap((t) => (typeof t.id === "number" ? [t.id] : [])));
-    await chrome.storage.session.set({ [BROWSER_SEEN_KEY]: true });
-    return seen ? open : new Set();
+    if ((await browserSession()).fresh) return new Set();
+    return new Set((await chrome.tabs.query({})).flatMap((t) => (typeof t.id === "number" ? [t.id] : [])));
+}
+
+/**
+ * Delete the snapshot of a run from before the browser restarted that no session row lists, with a housekeeping record.
+ * @param runId the run
+ */
+function dropUnlistedRestart(runId: string): void {
+    bgRuns.delete(runId);
+    deleteRun(runId);
+    recordHousekeeping({ subsystem: "run-state", kind: "drop", reason: "restarted", key: runId });
 }
 
 /** Read the session settings once (retention, budget, titles); never rejects, since a worker without storage keeps
@@ -1151,11 +1188,18 @@ export async function liveHeldSessions(): Promise<(session: string) => boolean> 
  * `session.unarchive`: bring a session back from the archive into the live store, so it can be opened and resumed
  * like any other. Written to the store FIRST and removed from the archive after, so a failure between the two leaves it
  * in both rather than in neither. Its month's folder file is then rewritten without it, until it is archived again.
+ *
+ * A live session under the same id (in the index or the store: a page's run started under an archived session's id
+ * while the archive was off, docs/dev/state.md) is never merged with, overwritten or overwrites the archived one:
+ * nothing is moved, the archived record stays whole where it is, and the answer is "live" so the person is told.
+ * @returns true when it was brought back, "live" when a live session holds the id, false when the archive has none
  */
-export async function unarchiveSession(hash: string): Promise<boolean> {
+export async function unarchiveSession(hash: string): Promise<boolean | "live"> {
     if (!sessionStore) return false;
     const got = await archiveCall<{ summary: SessionSummary; events: MlDebugEvent[]; history: SessionHistory | null; folder?: SessionFolder | null } | null>("read", { hash }).catch(() => null);
     if (!got) return false;
+    await sessionStore.open();
+    if (sessionServer.index.get(hash) || sessionServer.index.get(got.summary.id.hash) || sessionStore.has(hash) || sessionStore.has(got.summary.id.hash)) return "live";
     // Its own folder comes back with it, so its next mount finds that folder again. Checked against the id the row is
     // kept under, which is the summary's and not the archive's key: a file could carry two different ones.
     const folder = folderRecordFits(got.summary.id.hash, got.folder) ? got.folder : null;
@@ -1229,7 +1273,7 @@ export function saveRunHistory(hash: string, history: Omit<Extract<SessionHistor
  * @param url the page it is on now
  */
 export function sessionPageMoved(tabId: number, url: string): void {
-    for (const row of sessionServer.pageMoved(tabId, url)) if (row.saved) sessionStore?.putSummary(row);
+    afterTabEvents(tabId, () => { for (const row of sessionServer.pageMoved(tabId, url)) if (row.saved) sessionStore?.putSummary(row); });
 }
 
 /**
@@ -1240,10 +1284,11 @@ export function sessionPageMoved(tabId: number, url: string): void {
  * @param opts whether the tab closed, or only its document went
  */
 export function sessionPageGone(tabId: number, opts: { closed: boolean; noTab?: readonly string[] }): void {
-    for (const row of sessionServer.pageGone(tabId, opts)) if (row.saved) sessionStore?.putSummary(row);
+    afterTabEvents(tabId, () => { for (const row of sessionServer.pageGone(tabId, opts)) if (row.saved) sessionStore?.putSummary(row); });
 }
 // A run detached from its tab (move-run.ts `detachRun`): its row stops naming the tab, saved as a closed tab's is.
 setOnDetached((hash) => { const row = sessionServer.leftTab(hash); if (row?.saved) sessionStore?.putSummary(row); });
+setOnPlaced((hash, tabId, page) => { const row = sessionServer.onTab(hash, tabId, page); if (row?.saved) sessionStore?.putSummary(row); });
 
 /** Fold one debug event into the index, and save it when the session is one we keep. Never throws: a malformed event
  *  must not break the relay it rides beside, and a full disk must not stop a run.
@@ -1269,6 +1314,80 @@ export function ingestSessionEvent(event: unknown, source: IngestSource): string
     } catch { return undefined; /* refused */ }
 }
 
+
+/**
+ * Whether a page on `origin` may start or continue a run under `hash` (a page's START_RUN or RESUME_RUN), asked before the
+ * run host writes anything for it. A run id is the page's to name only while no other origin's session, and no session
+ * of the person's, holds it: otherwise the page's run would be filed into that session's row, store and history. One
+ * answer for every refusal (the caller's `WORKER_RUN_REFUSED`), so a page learns nothing about which session holds it.
+ *  - a `pg_` key is a page session's storage key, never a run id a page names;
+ *  - a row in the index is the page's only when it was made on this origin (`SessionSummary.origin`; a row with none
+ *    is the person's, or older than the field, and is never a page's);
+ *  - a hash the store keeps with no row in the index, or the archive holds, belongs to a session the index has not
+ *    loaded, and is refused. The archive is asked only while it is on: a page's start never opens it (the stated limit,
+ *    docs/dev/state.md: a page that knows an archived session's 32-hex id can start a run under it while the archive
+ *    is off).
+ * @param hash the run id the page sent
+ * @param origin the sender's origin, from the origin gate
+ * @returns true when the page may use the id
+ */
+export async function pageMayClaim(hash: string, origin: string): Promise<boolean> {
+    if (typeof hash !== "string" || hash.startsWith(PAGE_KEY_PREFIX) || isWorkerRun(hash)) return false;
+    const row = sessionServer.index.get(hash);
+    if (row) return row.origin === origin;
+    if (sessionStore?.has(hash)) return false;
+    if (!archiveOn) return true;
+    try { return (await archiveCall<unknown>("read", { hash })) == null; } catch { return false; }
+}
+
+/**
+ * The site a run the worker holds was started for: its start approval's origin, else its index row's. Undefined for a
+ * run no site started (the person's, or a worker-built one). The one reading of "whose run is this" for a page's event
+ * and for the other-tab refusal (sw-run-host.ts).
+ * @param hash the run id
+ * @returns the origin, or undefined
+ */
+export function runOriginOf(hash: string): string | undefined {
+    return approvalFor(hash)?.origin ?? sessionServer.index.get(hash)?.origin;
+}
+
+/**
+ * File a page's own early events for a run it is starting under the run's id. The page announces its run (`agent`,
+ * ml-agent-run.ts) before its START_RUN reaches the worker, so that event is indexed while the worker has no claim on the
+ * hash, under the page origin's key (`pageSessionKey`), where it would stand as a second row for the run, stuck in flight
+ * (docs/dev/state.md, "A page's sessions: its origin's namespace"). Nothing is dropped: each event the key's row holds is
+ * ingested again under the run id, as the page's (untrusted, from its tab, on its origin), in the order the row held
+ * them, admitted by `pageMayWrite` against the worker's claim now, and only then does the key's row go. The index keeps
+ * one start per session, so the run's row shows the start once.
+ * Only the START_RUN sender's OWN key is read: another origin's session under the same raw hash is never touched. A row
+ * the page saved is left as it is (its events are on disk under the key). Run in the tab's event order (`inTabOrder`), so
+ * the events the tab sent before are mapped first.
+ * @param origin the START_RUN sender's origin, from `sender`
+ * @param runId the run id the page named
+ * @param tabId the sender's tab
+ * @param page the sender's page, for a row this creates
+ */
+export async function refilePageStart(origin: string, runId: string, tabId: number, page?: IngestSource["page"]): Promise<void> {
+    if (!HASH_RE.test(runId) || runId.startsWith(PAGE_KEY_PREFIX)) return;
+    const key = await pageSessionKeyCached(origin, runId);
+    const row = sessionServer.index.get(key);
+    if (!row || row.origin !== origin || row.saved) return;
+    const held = sessionServer.index.heldEvents(key)?.events ?? [];
+    sessionServer.remove(row.id);
+    for (const ev of held) {
+        const back = underRunId(ev, key, runId);
+        if (pageMayWrite(back.kind, workerClaimOf(back))) ingestSessionEvent(back, { tabId, trusted: false, page, origin });
+    }
+}
+
+/** A page's event as it was filed under its key `key`, named by the run id again: the inverse of `mapPageEvent` for the
+ *  session's own name (a fork's parent keeps the key it was mapped to, as the run's own start maps it). A copy. */
+function underRunId(ev: MlDebugEvent, key: string, runId: string): MlDebugEvent {
+    const out = { ...ev } as MlDebugEvent & { id?: unknown; session?: { hash?: unknown } };
+    if (out.id === key) out.id = runId;
+    if (out.session && typeof out.session === "object" && out.session.hash === key) out.session = { ...out.session, hash: runId };
+    return out;
+}
 
 /** The sender tab's URL and title, as the browser reports them. */
 export function senderPage(tab: chrome.tabs.Tab | undefined): IngestSource["page"] {
@@ -1331,3 +1450,19 @@ try {
     });
     void chrome.alarms?.get(SNAPSHOT_ALARM).then((a) => { if (!a) void chrome.alarms.create(SNAPSHOT_ALARM, { periodInMinutes: SNAPSHOT_CHECK_MIN }); }).catch(() => {});
 } catch { /* no alarms (a test harness) */ }
+
+/**
+ * What the worker knows about its part in a page-sent event's session, for `pageMayWrite` (event-admission.ts). A run
+ * the worker built is its alone; a run it hosts for a page that built it takes the page's lifecycle events and nothing
+ * else; a background session the worker no longer holds the run of (it ended, or the worker restarted) is treated as
+ * its alone, since the page that built it, if one did, has nothing left to report.
+ * @param ev the event a page sent
+ * @returns the worker's claim on its session
+ */
+export function workerClaimOf(ev: unknown): WorkerClaim {
+    const h = eventSession(ev);
+    if (!h) return "none";
+    if (isWorkerRun(h)) return "owns";
+    if (bgRuns.has(h) || runControllers.has(h)) return "hosts";
+    return sessionServer.index.binding(h)?.hostedBy === "background" ? "owns" : "none";
+}

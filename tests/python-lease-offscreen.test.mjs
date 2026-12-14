@@ -24,7 +24,8 @@ globalThis.Worker = FakeWorker;
 // Timers of a minute or more (the idle reap, the detached ceiling) must not hold this process open.
 const realSetTimeout = globalThis.setTimeout;
 const longTimers = [];
-globalThis.setTimeout = (fn, ms, ...rest) => { const t = realSetTimeout(fn, ms, ...rest); if (ms >= 60_000) { t.unref(); longTimers.push(ms); } return t; };
+const armed = [];   // every timer set, with the clock when it was set: a kill timer's arming time is read from here
+globalThis.setTimeout = (fn, ms, ...rest) => { armed.push({ ms, at: Date.now() }); const t = realSetTimeout(fn, ms, ...rest); if (ms >= 60_000) { t.unref(); longTimers.push(ms); } return t; };
 globalThis.chrome = {
     runtime: {
         id: "test",
@@ -93,6 +94,59 @@ test("a cell id is honoured only from the service worker, for the run's own prin
     const other = await leased({ extra: { principal: "run:someone-else" } });
     assert.equal(sentToWorker.some((m) => m.type === "PY_STARTED" && m.cell === other.cell), false, "nor for another principal than the wire's run");
     other.w.reply({ id: other.post.id, ok: true, stdout: "" });
+});
+
+// --- the start re-anchors the cell's ask deadline (sw-asks.ts): told for the service worker's wire only ---
+
+/** Post a cell with `wire` from `sender` and play its start; the PY_STARTED messages sent, and the clock around the start. */
+async function startWith({ wire, sender = SW, extra = {} }) {
+    const posted = new Map(workers.map((w) => [w, w.posts.length]));
+    const before = sentToWorker.length;
+    void send({ type: "PY_RUN", code: "x", hardened: true, tables: null, principal: `run:${wire.run}`, wire, ...extra }, sender);
+    await tick();
+    const w = workers.find((x) => x.posts.some((p, i) => i >= (posted.get(x) ?? 0) && typeof p.id === "number"));
+    const post = w.posts.filter((p) => typeof p.id === "number").at(-1);
+    const armedBefore = armed.length;
+    const t0 = Date.now();
+    w.reply({ id: post.id, started: true });
+    const t1 = Date.now();
+    await tick();
+    const starts = sentToWorker.slice(before).filter((m) => m.type === "PY_STARTED");
+    return { starts, t0, t1, kills: armed.slice(armedBefore), done: () => w.reply({ id: post.id, ok: true, stdout: "" }) };
+}
+
+test("an unleased cell with the service worker's wire tells its start: the client and the stamp, read before its 15 s kill is armed", async () => {
+    const wire = { client: `mlw-a${++n}`, run: `r${n}` };
+    const { starts, t0, t1, kills, done } = await startWith({ wire });
+    assert.equal(starts.length, 1);
+    assert.deepEqual(Object.keys(starts[0]).sort(), ["client", "startedAt", "type"], "no cell: nothing is leased");
+    assert.equal(starts[0].client, wire.client);
+    assert.ok(starts[0].startedAt >= t0 && starts[0].startedAt <= t1);
+    const kill = kills.find((k) => k.ms === 15_000);
+    assert.ok(kill, "the 15 s kill was armed at the start");
+    assert.ok(starts[0].startedAt <= kill.at, "the stamp is never after the kill's arming: a deadline from it is never late");
+    done();
+});
+
+test("a leased cell's start carries its cell id, its client and the stamp, read before the cap's kill is armed", async () => {
+    const before = sentToWorker.length;
+    const armedBefore = armed.length;
+    const { cell, post, w } = await leased();
+    const [m] = sentToWorker.slice(before).filter((x) => x.type === "PY_STARTED");
+    assert.equal(m.cell, cell);
+    assert.equal(m.client, `c${n}`);
+    const kill = armed.slice(armedBefore).find((k) => k.ms === PY_DETACHED_MAX_MS);
+    assert.ok(kill && m.startedAt <= kill.at);
+    w.reply({ id: post.id, ok: true, stdout: "" });
+});
+
+test("a content script's cell with a wire, or a cell with none, tells no client's start", async () => {
+    const fromTab = await startWith({ wire: { client: `mlw-t${++n}`, run: `r${n}` }, sender: PAGE });
+    assert.equal(fromTab.starts.some((m) => "client" in m), false, "a content script's stamp moves no deadline");
+    fromTab.done();
+    const bench = await startWith({ wire: { client: `mlw-b${++n}`, run: `r${n}` }, extra: { noTimeout: true } });
+    assert.equal(bench.starts.length, 0, "no kill on a clock, nothing to anchor");
+    bench.done();
 });
 
 // --- the tail ---

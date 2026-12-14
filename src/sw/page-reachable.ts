@@ -88,12 +88,19 @@ export class PageUnreachable extends Error {
     }
 }
 
+declare const __CRASH_ERROR_HINT__: string | undefined;
+
+/** Arm B of the crash measurement (notebooks/move-run/crash-arms/README.md): one more sentence after the crash error,
+ *  built in only by a bench variant (`--define __CRASH_ERROR_HINT__='"on"'`). What ships appends nothing. */
+export const CRASH_HINT = " Do not call page tools again in this turn: tell the person, who can reload the tab or move this run to another one.";
+const CRASH_HINT_ON = typeof __CRASH_ERROR_HINT__ === "string" && __CRASH_ERROR_HINT__ === "on";
+
 /** The one sentence that reaches both the model and the person reading the step. Terse, because the model pays
  *  for every word of it, and specific, because "could not reach the page" is what we said before and it sent
  *  people looking for a crash that had not happened. */
 export function reachabilityNote(state: PageUnreachableState, waitedMs: number): string {
     const s = Math.round(waitedMs / 1000);
-    if (state === "crashed") return "the page in this run's tab crashed: its renderer died, so its tools cannot run there until the tab is reloaded";
+    if (state === "crashed") return "the page in this run's tab crashed: its renderer died, so its tools cannot run there until the tab is reloaded" + (CRASH_HINT_ON ? CRASH_HINT : "");
     if (state === "busy") return `the page stopped responding: a script on it has kept its main thread busy for over ${s}s, so its tools cannot run until it recovers`;
     if (state === "unadopted") return `the page this run is on loaded but did not take the run back within ${s}s, so its tools cannot run there; navigate to another page`;
     if (state === "gone") return "the tab this run is on was closed";

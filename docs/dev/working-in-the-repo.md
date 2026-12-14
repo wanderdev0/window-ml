@@ -139,8 +139,9 @@ file, so a move made with it never trips this.
 **RULE — JSDoc that CONTRADICTS the code is a defect; JSDoc that is INCOMPLETE is not.** In a `.ts` file the
 compiler treats JSDoc as prose — `@param` names and types are never checked — and this repo lifts the
 contract's JSDoc verbatim into what the MODEL reads, so drift there ships a wrong API reference. `node
-scripts/check-jsdoc.mjs` reports three things: a doc block immediately followed by another doc block (it
-documents nothing), a `@param` naming something the declaration does not have, and a `@param {string}` on an
+scripts/check-jsdoc.mjs` reports three things: a doc block followed by another doc block with only whitespace
+between (it documents nothing; the file's module header is exempt, and under `--new` this one is ratcheted by
+line, not by file), a `@param` naming something the declaration does not have, and a `@param {string}` on an
 `x: number` — the last only when both are concrete primitives that disagree, because `{Object}` for a `Record`
 is JSDoc's own vaguer spelling rather than drift. A MISSING `@param` is never reported, and neither is a block
 above `range: mlRange,` — a member documented where it joins the API but declared in another file, so nothing
@@ -393,7 +394,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   `tests/relay.test.js` for any new primitive. DOM-manipulating helpers
   (the agent tools) are tested against a real DOM via `loadDomWorld(html)`, which
   boots `injected.js` over a `jsdom` document. Live tests (`tests/live.test.js`)
-  are opt-in via `.env` (see `.env.example`). **Real-CPython tests**
+  are opt-in: `npm run test:live` sets `LIVE=1` for the genre, and a plain `npm test` never runs them even with a
+  `.env` at the repo root — that file is read only once `LIVE=1` has armed the rows (see `.env.example`). **Real-CPython tests**
   (`tests/python.test.mjs`) load Pyodide-in-Node against the shared
   `python-runtime.ts` (built to `dist/python-runtime.js`) — the actual PRELUDE +
   `wrapUserCode` the offscreen sandbox runs, so the tables→df/auto-cast/`tables`

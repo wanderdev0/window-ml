@@ -1,7 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
 const vm = require("node:vm");
-const { jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo } = require("./helpers");
+const { jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, ownRepo, pageKey } = require("./helpers");
 
 const IMG = "data:image/png;base64,AAA";
 
@@ -2053,13 +2053,14 @@ test("SAVE_SESSION persists a session that GET_SESSION reads back", async () => 
     const bg = loadBackground({ config: baseConfig(), onFetch: () => jsonResponse({}) });
     const session = { hash: "abc123", messages: [{ role: "user", content: "hi" }], model: "m", save: true };
 
-    const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash: "abc123", session } });
+    const page = { tab: { id: 3, url: "https://site.example/" }, url: "https://site.example/", frameId: 0 };
+    const saved = await bg.send({ type: "SAVE_SESSION", payload: { hash: "abc123", session } }, page);
     assert.deepEqual(saved, { data: true });
 
-    const got = await bg.send({ type: "GET_SESSION", payload: { hash: "abc123" } });
+    const got = await bg.send({ type: "GET_SESSION", payload: { hash: "abc123" } }, page);
     assert.deepEqual(got.data, session);
 
-    const missing = await bg.send({ type: "GET_SESSION", payload: { hash: "nope" } });
+    const missing = await bg.send({ type: "GET_SESSION", payload: { hash: "nope" } }, page);
     assert.equal(missing.data, null);
 });
 
@@ -2134,9 +2135,13 @@ test("ML_SESSION_REMOTE: the panel's composer Send/Stop is relayed to the inspec
     // ML_SESSION_TO_PAGE to that tab's shell → the SAME page handlers (incl. the cross-page CANCEL_RUN fix).
     // Different backend mechanism, same behaviour. Fire-and-forget (no sendResponse) → don't await.
     // "abc" is a chat the page on tab 5 built (its builder recorded, page-route.ts), on a site that may use window.ml.
-    const bg = loadBackground({ config: baseConfig(), siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 5, url: "https://site.example/" }],
-        session: { ml_pagebuilt: { abc: { tabId: 5, origin: "https://site.example", kind: "chat", ts: 1 } } } });
-    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "send", hash: "abc", text: "steer left", images: [] });
+    // The panel names it by the worker's id (the page's origin key); the page is handed its own raw "abc".
+    const bg = loadBackground({ config: baseConfig(), siteGate: true, local: { ml_site_always: ["https://site.example"] }, openTabs: [{ id: 5, url: "https://site.example/" }] });
+    const key = pageKey("https://site.example", "abc");
+    const builder = { tab: { id: 5, url: "https://site.example/" }, url: "https://site.example/", frameId: 0 };
+    await bg.send({ type: "ML_SESSION_EVENT", event: { kind: "chat", id: "abc", ts: 1, save: false, session: { hash: "abc", turn: 0 }, request: { model: "m", messages: [{ role: "user", content: "hi" }] }, config: {} } }, builder);
+    for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
+    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "send", hash: key, text: "steer left", images: [] });
     // A Send is offered to the worker first (a run it built is driven from there, sw-run-start.ts); "abc" is not one,
     // so it reaches the page once the route is decided.
     // The site gate also talks to the tab (presence), so only the relays are counted.
@@ -2146,13 +2151,14 @@ test("ML_SESSION_REMOTE: the panel's composer Send/Stop is relayed to the inspec
     assert.equal(relays()[0][0], 5, "addressed to the inspected tab");
     assert.deepEqual(relays()[0][1], { type: "ML_SESSION_TO_PAGE", action: "send", hash: "abc", text: "steer left", images: [] }, "Send is forwarded verbatim");
     // Stop (cancel) forwards too — this is the reverse-channel half of the composer Stop button on the panel.
-    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "cancel", hash: "abc" });
+    bg.send({ type: "ML_SESSION_REMOTE", tabId: 5, action: "cancel", hash: key });
+    for (let i = 0; i < 100 && relays().length < 2; i++) await new Promise((r) => setTimeout(r, 2));   // the relay reads the tab's origin first
     const cancelMsg = relays()[1][1];
     assert.equal(cancelMsg.type, "ML_SESSION_TO_PAGE");
     assert.equal(cancelMsg.action, "cancel");
     assert.equal(cancelMsg.hash, "abc");
     // A non-numeric tabId is ignored (no throw, no relay) — mirrors ML_HL_REMOTE.
-    bg.send({ type: "ML_SESSION_REMOTE", action: "cancel", hash: "abc" });
+    bg.send({ type: "ML_SESSION_REMOTE", action: "cancel", hash: key });
     assert.equal(relays().length, 2, "no tabId → not relayed");
 });
 
@@ -2790,9 +2796,13 @@ test("RESUME_RUN continues a stored background run with its accumulated history 
     const wrongTab = await bg.send({ type: "RESUME_RUN", payload: { runId: "rr1", task: "steal" } }, { tab: { id: 99 } });
     assert.match(wrongTab.error, /another tab/);
 
-    // An unknown / evicted run → actionable error, no run started.
+    // An unknown id from a page reads the one refusal, as another origin's would: an answer that told them apart would say
+    // whether the id exists (docs/dev/state.md, "One refusal"). No run started.
+    const callsBefore = calls.length;
     const ghost = await bg.send({ type: "RESUME_RUN", payload: { runId: "nope", task: "x" } }, { tab: { id: 9 } });
-    assert.match(ghost.error, /No resumable run/);
+    assert.equal(calls.length, callsBefore, "no model call for an unknown id");
+    const { WORKER_RUN_REFUSED } = require("../src/sw/page-session-map.ts");
+    assert.equal(ghost.error, WORKER_RUN_REFUSED);
 });
 
 test("a first turn whose loop threw with one of a step's two calls unanswered keeps nothing to resume: Retry is refused, and the call that ran ran once", async () => {
@@ -4275,6 +4285,195 @@ test("protobuf stream: a stream CUT mid-frame is an error, not a short answer", 
     assert.equal(client.messages.find(m => m.type === "done"), undefined);
 });
 
+// --- a stream that closes before its end marker (sw-llm.ts `streamEnd`) ---
+
+const EARLY = /^The server closed the answer before saying it was finished, after \d+ bytes of it had arrived\.$/;
+const sseText = (t) => `data: {"choices":[{"delta":{"content":${JSON.stringify(t)}}}]}\n`;
+const SSE_FINISH = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n';
+const SSE_DONE = "data: [DONE]\n";
+const HOST = "http://host/api/chat/completions";
+/** The memory's key for a (chat URL, model) pair, as sw-llm.ts `streamEnd` writes it. */
+const pairKey = (url, model) => JSON.stringify([url, model]);
+/** One LLM_STREAM call through `bg` (with `model`, that model; else the config's `default-model`): its done message's
+ *  content, or its error's text. */
+async function streamOnce(bg, model) {
+    const client = bg.connect("LLM_STREAM");
+    client.send({ payload: { messages: [{ role: "user", content: "q" }], ...(model ? { model } : {}) } });
+    await settle();
+    const done = client.messages.find((m) => m.type === "done");
+    const err = client.messages.find((m) => m.type === "error");
+    return done ? { content: done.content } : { error: err?.error };
+}
+/** A worker whose backend answers each streamed call with the next of `bodies`. */
+const endWorld = (bodies, { config = {}, local = {} } = {}) => {
+    let i = 0;
+    return loadBackground({ config: { ...baseConfig(), ...config }, local, onFetch: () => bodies[i++]() });
+};
+
+test("SSE, a server not yet seen to send an end marker (old state has none stored): a clean close mid-answer is accepted as the answer, as before", async () => {
+    const bg = endWorld([() => streamResponse([sseText("Hel"), sseText("lo")])]);
+    assert.deepEqual(await streamOnce(bg), { content: "Hello" });
+    assert.equal(bg.localStore.ml_stream_end_seen, undefined, "a close with no marker teaches nothing");
+});
+
+test("SSE, a server seen to end with its marker: a later clean close mid-answer is StreamEndedEarly, never the partial text", async () => {
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel"), sseText("lo")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    const r = await streamOnce(bg);
+    assert.match(r.error || "", EARLY);
+    assert.match(r.error, /after \d+ bytes/);
+    assert.doesNotMatch(r.error, /http:\/\/host|network error/, "no URL, and not called a network error");
+});
+
+test("SSE: a finish_reason without [DONE] is a whole answer, and marks the server as one that ends", async () => {
+    // A proxy that drops the sentinel keeps the finish_reason: keying on [DONE] alone would fail every answer from it.
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    assert.match((await streamOnce(bg)).error || "", EARLY);
+});
+
+test("SSE: [DONE] with no finish_reason is a whole answer, and marks the server too", async () => {
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    assert.match((await streamOnce(bg)).error || "", EARLY);
+});
+
+test("SSE: the memory is per server, stored, and read by the next worker (an eviction does not forget it)", async () => {
+    const bg = endWorld([() => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]), () => streamResponse([sseText("Hel")])]);
+    assert.deepEqual(await streamOnce(bg), { content: "one" });
+    await settle();
+    assert.deepEqual(bg.localStore.ml_stream_end_seen, [pairKey(HOST, "default-model")], "kept by server AND model");
+    // Another server is not held to it.
+    const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://other/v1/chat/completions" }, local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
+    assert.deepEqual(await streamOnce(other), { content: "Hel" });
+    // A new worker over the same storage holds the same server to it at once.
+    const next = endWorld([() => streamResponse([sseText("Hel")])], { local: { ml_stream_end_seen: bg.localStore.ml_stream_end_seen } });
+    assert.match((await streamOnce(next)).error || "", EARLY);
+});
+
+test("SSE: a marker from one model never holds another model behind the same URL to it", async () => {
+    // One OpenWebUI URL fronts many models and upstreams: a local Ollama that ends with a marker says nothing about a
+    // cloud model behind the same proxy that may never send one.
+    const bg = endWorld([
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+        () => streamResponse([sseText("Hel")]),
+    ]);
+    assert.deepEqual(await streamOnce(bg, "model-a"), { content: "one" });
+    assert.deepEqual(await streamOnce(bg, "model-b"), { content: "Hel" }, "model B is unseen: its close is its answer");
+    assert.match((await streamOnce(bg, "model-a")).error || "", EARLY, "model A is held to it");
+});
+
+test("SSE: two pairs whose joined text is the same are two pairs: one's marker never holds the other to it", async () => {
+    // `|` is legal in a URL and in a model name: (`…/x`, `y|z`) and (`…/x|y`, `z`) join to the same `…/x|y|z`.
+    const seen = endWorld([() => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]), () => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://a/x" } });
+    assert.deepEqual(await streamOnce(seen, "y|z"), { content: "one" });
+    await settle();
+    const other = endWorld([() => streamResponse([sseText("Hel")])], { config: { chatUrl: "http://a/x|y" }, local: { ml_stream_end_seen: seen.localStore.ml_stream_end_seen } });
+    assert.deepEqual(await streamOnce(other, "z"), { content: "Hel" }, "the other pair's marker does not arm this one");
+    assert.match((await streamOnce(seen, "y|z")).error || "", EARLY, "the pair that sent it is held");
+});
+
+test("SSE: the memory keeps at most STREAM_END_SEEN_MAX pairs, dropping the first seen, which reads as unseen again", async () => {
+    const { STREAM_END_SEEN_MAX } = await import("../src/sw/sw-llm.ts");
+    const full = [pairKey(HOST, "default-model"), ...Array.from({ length: STREAM_END_SEEN_MAX - 1 }, (_, i) => pairKey(`http://s${i}/v1/chat/completions`, "m"))];
+    const bg = endWorld([
+        () => streamResponse([sseText("Hel")]),
+        () => streamResponse([sseText("one"), SSE_FINISH, SSE_DONE]),
+        () => streamResponse([sseText("Hel")]),
+    ], { local: { ml_stream_end_seen: full } });
+    assert.match((await streamOnce(bg)).error || "", EARLY, "at the bound, the first pair is still held");
+    assert.deepEqual(await streamOnce(bg, "newer"), { content: "one" }, "the bound plus one");
+    await settle();
+    const kept = bg.localStore.ml_stream_end_seen;
+    assert.equal(kept.length, STREAM_END_SEEN_MAX);
+    assert.ok(!kept.includes(pairKey(HOST, "default-model")), "the first seen was dropped");
+    assert.equal(kept.at(-1), pairKey(HOST, "newer"));
+    assert.deepEqual(await streamOnce(bg), { content: "Hel" }, "the dropped pair is unseen again: safe, never a false failure");
+});
+
+test("SSE: a body with no bytes at all keeps its own handling, even from a server seen to end", async () => {
+    const bg = endWorld([() => streamResponse([])], { local: { ml_stream_end_seen: [pairKey(HOST, "default-model")] } });
+    const r = await streamOnce(bg);
+    assert.doesNotMatch(r.error || "", EARLY);
+});
+
+test("NDJSON (Ollama's own route) defines its end: a clean close before `done: true` fails even from a server never seen", async () => {
+    const line = (o) => JSON.stringify(o) + "\n";
+    const ollama = { apiFormat: "ollama", chatUrl: "http://host/api/chat" };
+    const whole = endWorld([() => streamResponse([line({ message: { content: "Hel" } }), line({ message: { content: "lo" }, done: true, done_reason: "stop" })])], { config: ollama });
+    assert.deepEqual(await streamOnce(whole), { content: "Hello" });
+    const cut = endWorld([() => streamResponse([line({ message: { content: "Hel" } })])], { config: ollama });
+    assert.match((await streamOnce(cut)).error || "", EARLY);
+    assert.equal(cut.localStore.ml_stream_end_seen, undefined, "only SSE is remembered");
+});
+
+test("protobuf defines its end: whole frames with no `End` fail even from a server never seen", async () => {
+    const bg = endWorld([() => binaryStreamResponse([[...pbStart("chatcmpl-1", "m"), ...pbDelta("Hel"), ...pbDelta("lo")]])], { config: { protoStream: "auto" } });
+    const r = await streamOnce(bg);
+    assert.match(r.error || "", EARLY);
+});
+
+test("a run's streamed turn closed before its marker fails like a cut, and Retry asks the call again and finishes", async () => {
+    // StreamEndedEarly is a StreamCut: the run's error, what is stored and what Retry resumes from are the cut's (#2297).
+    const bodies = [];
+    const bg = loadBackground({
+        config: baseConfig(),
+        local: { ml_stream_end_seen: [pairKey(HOST, "m")] },
+        onFetch: (c) => {
+            bodies.push(c.body);
+            return bodies.length === 1 ? streamResponse([sseText("PARTIAL")]) : streamResponse([sseText("RESUMED"), SSE_FINISH, SSE_DONE]);
+        },
+    });
+    const first = await bg.send({ type: "START_RUN", payload: {
+        runId: "re1", task: "say it", systemPrompt: "SYS", env: false, tools: [], model: "m", think: null, stream: true,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+    assert.match(first.error || "", /closed the answer before saying it was finished/);
+    const retry = await bg.send({ type: "RESUME_RUN", payload: { runId: "re1", task: "" } }, { tab: { id: 9 } });
+    assert.ok(!retry.error, retry.error);
+    assert.equal(bodies.length, 2, "one more call");
+    assert.equal(bodies[1].messages.at(-1).role, "user", "the same request again, ending on the person's message");
+    assert.doesNotMatch(JSON.stringify(bodies[1].messages), /PARTIAL/, "no partial answer was added to it");
+});
+
+/** A START_RUN (stream:true, model "m") through a worker on `config` whose backend answers with `body()`: the run's
+ *  reply. */
+const runEndOnce = (config, body) => {
+    const bg = loadBackground({ config: { ...baseConfig(), ...config }, onFetch: () => body() });
+    return bg.send({ type: "START_RUN", payload: {
+        runId: "re2", task: "say it", systemPrompt: "SYS", env: false, tools: [], model: "m", think: null, stream: true,
+        maxSteps: 5, autoApprovePython: false, autoApproveReadonly: false, surface: "off",
+    } }, { tab: { id: 9 } });
+};
+
+test("a run's turn over protobuf: whole frames with no `End` fail the turn even from a server never seen, and an `End` finishes it", async () => {
+    const frames = [...pbStart("chatcmpl-1", "m"), ...pbDelta("Hel"), ...pbDelta("lo")];
+    const whole = await runEndOnce({ protoStream: "auto" }, () => binaryStreamResponse([[...frames, ...pbEnd("stop", 5, 2)]]));
+    assert.ok(!whole.error, whole.error);
+    const cut = await runEndOnce({ protoStream: "auto" }, () => binaryStreamResponse([frames]));
+    assert.match(cut.error || "", /closed the answer before saying it was finished/);
+});
+
+test("a run's turn on Ollama's own route: a clean close before `done: true` fails the turn even from a server never seen", async () => {
+    // Read as SSE, an unseen server's close would be accepted: the run path must judge NDJSON by its own wire.
+    const line = (o) => JSON.stringify(o) + "\n";
+    const ollama = { apiFormat: "ollama", chatUrl: "http://host/api/chat" };
+    const whole = await runEndOnce(ollama, () => streamResponse([line({ message: { role: "assistant", content: "Hel" } }), line({ message: { role: "assistant", content: "lo" }, done: true, done_reason: "stop" })]));
+    assert.ok(!whole.error, whole.error);
+    const cut = await runEndOnce(ollama, () => streamResponse([line({ message: { role: "assistant", content: "Hel" } })]));
+    assert.match(cut.error || "", /closed the answer before saying it was finished/);
+});
+
 test("protobuf stream: a backend that answers SSE anyway is parsed as SSE", async () => {
     // THE MISS IS THE FALLBACK. We ask hopefully; an older build, a proxy that drops the header, or a stock
     // server all answer with what they always did, and asking cost one header rather than a probe request.
@@ -4881,6 +5080,52 @@ test("FETCH_LLM: a transcript written before the field existed is resumed with a
     const old = toolTurn();   // no `reasoning` on its turn: what the previous build stored
     assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: old } })).data, "ok", "it must not 400");
     assert.equal(bodies.at(-1).messages[1].reasoning_content, "", "the field is there, empty: nothing was made up for it");
+});
+
+/** The memory's key for an (endpoint, model) pair, as sw-llm.ts writes `ml_wants_reasoning`. */
+const wantPair = (url, model) => JSON.stringify([url, model]);
+const WANT_HOST = "http://host/api/chat/completions";
+
+test("FETCH_LLM upgrade: a record the old build wrote (`url|model`) is dropped on read, so the first request goes bare, is refused once, and the list then holds only the new pair", async () => {
+    // The cost of the new key, in plain words: one refused request per pair the old build had learned.
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: [`${WANT_HOST}|default-model`] }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), [undefined, "r"], "the old record is not read as a pair: sent bare, refused, retried with it");
+    await settle();
+    assert.deepEqual(bg.localStore.ml_wants_reasoning, [wantPair(WANT_HOST, "default-model")], "only the new pair, no old-format string");
+});
+
+test("FETCH_LLM upgrade: a list holding both formats keeps its new pairs, which are sent the field without a refusal", async () => {
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: ["http://other/v1|m", wantPair(WANT_HOST, "default-model")] }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), ["r"], "no refusal: the pair was read");
+});
+
+test("FETCH_LLM: stored entries that are not a pair of strings are ignored, never matched and never thrown on", async () => {
+    const junk = [5, null, "5", "[", '["a","b","c"]', '{"a":1}', '[1,2]', JSON.stringify([WANT_HOST]), JSON.stringify([WANT_HOST, "default-model", "x"])];
+    const bodies = [];
+    const bg = loadBackground({ config: baseConfig(), local: { ml_wants_reasoning: junk }, onFetch: demanding(bodies) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }) } })).data, "ok", "the read did not throw");
+    assert.deepEqual(bodies.map((b) => b.messages[1].reasoning_content), [undefined, "r"], "nothing matched: sent bare first");
+    await settle();
+    assert.deepEqual(bg.localStore.ml_wants_reasoning, [wantPair(WANT_HOST, "default-model")], "the junk is gone with the next write");
+});
+
+test("FETCH_LLM: two pairs whose joined text is the same are two pairs: one's demand never sends the field to the other", async () => {
+    // `|` is legal in a URL and a model name: (`…/x`, `y|z`) and (`…/x|y`, `z`) join to the same `…/x|y|z`. A false
+    // send is the costly side: a strict host answers an unknown field with a 400 that nothing retries. One worker, so
+    // the pair learned is the one in memory, never re-read through storage.
+    const bodies = [];
+    const strict = ({ body }) => (body.messages.some((m) => "reasoning_content" in m) ? jsonResponse({ error: { message: "unknown field reasoning_content" } }, 400) : jsonResponse({ choices: [{ message: { content: "ok" } }] }));
+    let serve = demanding([]);
+    const bg = loadBackground({ config: baseConfig({ chatUrl: "http://a/x" }), onFetch: (c) => (c.body ? serve(c) : jsonResponse({ data: [] })) });
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }), model: "y|z" } })).data, "ok");
+    bg.setSync({ chatUrl: "http://a/x|y" });
+    serve = (c) => { bodies.push(c.body); return strict(c); };
+    assert.equal((await bg.send({ type: "FETCH_LLM", payload: { messages: toolTurn({ reasoning: "r" }), model: "z" } })).data, "ok");
+    assert.ok(bodies.length > 0 && bodies.every((b) => b.messages.every((m) => !("reasoning_content" in m))), "the other pair is never sent the field");
 });
 
 test("FETCH_LLM: a 400 that names reasoning_content is not blamed on the images", async () => {

@@ -13,6 +13,8 @@ import { delegateSend } from "./delegate-send";
 import { topDocument } from "./worker-vision";
 import { isCurrentPage } from "../dom/dom";
 import { refuseIfCovered } from "./sw-privacy";
+import { topFrame } from "./top-frame";
+import { isNoTab } from "./no-tab";
 
 /** How long the page has to answer: a large table is read from the DOM in well under a second. */
 export const PAGE_READ_MS = 15_000;
@@ -34,6 +36,8 @@ export const PAGE_READ_MOVED = "the page changed while it was being read (it nav
 export const PAGE_READ_ELSEWHERE = "the tab is not on that page any more, so it was not read as it. Fetch the URL the tab is on, or navigate back first.";
 /** The sentence for a tab whose document the browser does not name. */
 export const PAGE_READ_NO_DOCUMENT = "the browser does not say which page the tab holds now, so the page was not read. Run it again.";
+/** The sentence for a run with no tab (no-tab.ts): there is no page to read, and running it again would not make one. */
+export const PAGE_READ_NO_TAB = "this run has no tab, so there is no page to read. The person can bring this session to a tab.";
 
 /** A page table's data, as `_hoistTable` reads a page table (ml-python.ts). */
 export type PageTableData = { kind: "rows"; columns: string[]; rows: (string | number | boolean | null)[][] } | { kind: "html"; html: string };
@@ -51,7 +55,8 @@ export type PageTableData = { kind: "rows"; columns: string[]; rows: (string | n
 async function ask(runId: string, tabId: number, req: PageReadRequest, ms: number, expectUrl?: string): Promise<NonNullable<PageToolEnvelope["pageRead"]>> {
     // Privacy mode (gate 1) before the URL check below, whose refusal would say whether a covered tab is on a URL.
     await refuseIfCovered("delegate", tabId, runId);
-    const frame = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: unknown; url?: unknown } | null;
+    if (isNoTab(tabId)) throw new Error(PAGE_READ_NO_TAB);
+    const frame = await topFrame(tabId) as { documentId?: unknown; url?: unknown } | null;
     const documentId = typeof frame?.documentId === "string" ? frame.documentId : null;
     if (!documentId) throw new Error(PAGE_READ_NO_DOCUMENT);
     // The document is the browser's, and so is its URL: a page answering for a URL is answering only while the tab is on

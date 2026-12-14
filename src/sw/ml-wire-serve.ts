@@ -326,6 +326,11 @@ export interface WireClient {
     /** A page-started cell's tables, read by the page before it ran and checked by the worker (sw-ml-table.ts), by
      *  `hoistKey`. Absent for a run's cell, which reads at call time. */
     tables?: ReadonlyMap<string, import("../python/table-answer").HoistedAnswer>;
+    /** When the code's realm kills it, and its whole limit: a nested ask from it ends before then (sw-asks.ts). Absent:
+     *  nothing kills it on a clock the worker knows. */
+    deadline?: { at: number; limitMs: number };
+    /** Whether {@link anchorDeadline} has moved `deadline` to the cell's start: it moves once. */
+    anchored?: boolean;
 }
 
 const clients = new Map<string, WireClient>();   // state: plumbing — one in-flight cell each
@@ -351,11 +356,30 @@ export const wireClient = (handle: string): WireClient | undefined => clients.ge
  *   starts with a whole {@link STEP_BUDGET}.
  * @returns the handle, and `close` to call when the code has finished: later calls on the handle are refused
  */
-export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; step?: WireClient["step"]; tables?: WireClient["tables"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
+export function openWireClient(c: { from: WireFrom; run: string | null; realm: WireRealm; tabUrl?: () => string; step?: WireClient["step"]; tables?: WireClient["tables"]; deadline?: WireClient["deadline"] }): { handle: string; close: () => void; calls: () => { member: string; calls: number }[] } {
     const handle = `mlw-${crypto.randomUUID()}`;
     const calls = new Map<string, number>();
-    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), budget: { left: STEP_BUDGET }, calls, ...(!c.run && c.tables ? { tables: c.tables } : {}) });
+    clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), budget: { left: STEP_BUDGET }, calls, ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}) });
     return { handle, close: () => { clients.delete(handle); }, calls: () => [...calls].map(([member, n]) => ({ member, calls: n })) };
+}
+
+/**
+ * Move an open client's ask deadline from its open to its code's start, once. The worker counts a cell's deadline from
+ * when it opens the client, before the sandbox boots, so until the start is known an ask ends early (by up to the start
+ * bound) but never late. The offscreen document stamps the start before it sets the kill timer, on the same machine's
+ * clock; the deadline becomes the earlier of that stamp and now, plus the limit, so it never passes the kill.
+ * @param handle the client the document named
+ * @param startedAt the document's stamp of the cell's start, in ms
+ * @param now the worker's clock at receipt
+ * @returns whether the deadline moved: false for an unknown or closed handle, a client with no deadline, a second start,
+ *   or a stamp that is not a finite number
+ */
+export function anchorDeadline(handle: string, startedAt: unknown, now = Date.now()): boolean {
+    const c = clients.get(handle);
+    if (!c?.deadline || c.anchored || typeof startedAt !== "number" || !Number.isFinite(startedAt)) return false;
+    c.anchored = true;
+    c.deadline = { at: Math.min(startedAt, now) + c.deadline.limitMs, limitMs: c.deadline.limitMs };
+    return true;
 }
 
 /**

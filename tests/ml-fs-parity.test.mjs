@@ -32,7 +32,8 @@ before(async () => {
         await nodeFsp.mkdir(path.join(tmp, "attached", f.handle), { recursive: true });
         await nodeFsp.writeFile(path.join(tmp, "attached", f.handle, f.name), f.bytes);
     }
-    mine = fsOver({ forms: [], sessions: { s1: CORPUS } }).fs;
+    // A quota, as every session has one (statfs answers ENOSYS without): the default's 1024 MiB.
+    mine = fsOver({ forms: [], sessions: { s1: CORPUS }, quotaBytes: 1024 * 1024 * 1024 }).fs;
 });
 after(async () => { if (tmp) await nodeFsp.rm(tmp, { recursive: true, force: true }); });
 
@@ -357,9 +358,13 @@ test("members ml.fs does not have throw ERR_ML_FS_UNSUPPORTED at the call; the f
     // A file system with no modes and no links (FILE_ATTACHMENTS.md, "Narrower than Node"): an errno with the path.
     await assert.rejects(mine.chmod(f, 0o600), { code: "EROFS", syscall: "chmod", path: f });
     await assert.rejects(mine.chown(f, 1, 1), { code: "EROFS", syscall: "chown", path: f });
-    await assert.rejects(mine.symlink(f, ML_P("agent/link")), { code: "EPERM", syscall: "symlink", path: f, dest: ML_P("agent/link") });
+    // While writes are off every folder is read-only, agent/ too: EROFS (with writes on, EPERM: ml-fs-writes.test.mjs).
+    await assert.rejects(mine.symlink(f, ML_P("agent/link")), { code: "EROFS", syscall: "symlink", path: f, dest: ML_P("agent/link") });
     await assert.rejects(mine.readlink(f), { code: "EINVAL", syscall: "readlink", path: f });
-    refusedAtTheCall(() => mine.statfs(ML_P("")), "statfs");
+    // statfs is a member: Node's StatFs fields, as numbers (the figures: ml-fs-space.test.mjs).
+    const theirs = await nodeFsp.statfs(tmp), ours = await mine.statfs(ML_P(""));
+    assert.deepEqual(Object.keys(ours).sort(), Object.keys(theirs).sort());
+    for (const v of Object.values(ours)) assert.equal(typeof v, "number");
 });
 
 test("where Node and a file system without modes or links agree, ml.fs answers as Node: ENOENT, EINVAL, EEXIST", T, async () => {
