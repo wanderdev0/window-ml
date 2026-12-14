@@ -170,7 +170,7 @@ so a field carried in a segment or chunk this table does not name is removed too
 | Format | Kinds read | Stripped by | Kept |
 | --- | --- | --- | --- |
 | JPEG | EXIF (APP1), XMP (APP1), IPTC (APP13), COM | dropping every APPn and COM segment not kept | JFIF (APP0), the ICC profile (APP2), and the EXIF Orientation, rewritten as a minimal EXIF holding only it so the picture does not turn (proposed) |
-| PNG | `eXIf`, `tEXt`, `iTXt`, `zTXt`, `tIME` | dropping every ancillary chunk not kept | every chunk the image needs, `iCCP`, `sRGB`, `gAMA`, `pHYs` |
+| PNG | `eXIf`, `tEXt`, `iTXt`, `zTXt`, `tIME` | dropping every ancillary chunk not kept | the critical chunks (`IHDR`, `PLTE`, `IDAT`, `IEND`), `tRNS`, `iCCP`, `sRGB`, `gAMA`, `cHRM`, `pHYs`; APNG's `acTL`, `fcTL`, `fdAT` |
 | WebP | `EXIF`, `XMP ` chunks | dropping every chunk not kept and clearing the VP8X flags | the image and `ICCP` |
 
 - **Slice 1 (proposed): these three.** HEIC/AVIF, PDF (the Info dictionary and the XMP stream), MP4/MOV (`udta`,
