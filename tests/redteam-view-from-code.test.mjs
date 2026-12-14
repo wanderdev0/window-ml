@@ -355,9 +355,9 @@ test("RED TEAM: no compile answer for a hostile value carries the value's bytes,
     assert.ok(!threw.message.includes(SECRET) && !threw.message.includes("http"), `the throw named its input: ${threw.message}`);
 });
 
-// --- the mint: positional, so a replay reuses an id for different content ---
+// --- the mint: an id binds the place and the content, so one id never names two views ---
 
-test("RED TEAM: two compiles in one cell differ, but a replay of the step that compiles a DIFFERENT template under an already-minted position gets the SAME view id: the id names the mint, not the content", async () => {
+test("RED TEAM: the view id binds the place and the content: a replay of the same template and handle at the same place mints the same id, a different template or handle there mints a different one, and one id never names two views", async () => {
     const store = new TokenStore();
     const p = { ...ptr(1) }, q = { ...ptr(2), out: JSON.stringify({ a: { b: "other" } }) };
     q.id = toolToken(RUN, 2);
@@ -366,14 +366,27 @@ test("RED TEAM: two compiles in one cell differ, but a replay of the step that c
     const at = { runHash: RUN, seq: 4 };
     const cell = viewCallFor(at, run);
     const first = await cell(TPL, h(p)), second = await cell(TPL, h(p));
+    assert.ok(first.view && second.view, `a compile in the cell did not compile: ${JSON.stringify([first, second])}`);
     assert.notEqual(first.view, second.view, "two compiles in one cell share an id");
-    const replay = viewCallFor(at, run);
-    const different = await replay("({ data }) => <Text>{data.a.b}!</Text>", h(q));
-    assert.ok(different.view, `the second compile did not compile: ${JSON.stringify(different)}`);
-    assert.equal(different.view, first.view, "a replay minted a new id; the finding this row records no longer holds");
-    assert.notEqual(different.draws, first.draws, "the two compilations drew the same thing, so the row cannot say the id is content-blind");
-    assert.notEqual(different.handle, first.handle, "the two handles are the same, so the row cannot say the id is handle-blind");
-    assert.equal(viewId({ ...MINT }), viewId({ ...MINT }), "positive control: the id is deterministic from the mint");
+    // Same place (index 0), same template and handle: the same id, so a replay resolves.
+    const replay = await viewCallFor(at, run)(TPL, h(p));
+    assert.equal(replay.view, first.view, "the same compile replayed at the same place minted another id");
+    // Same place (index 0), a DIFFERENT template: a different id. A positional mint fails here.
+    const different = await viewCallFor(at, run)("({ data }) => <Text>{data.a.b}!</Text>", h(p));
+    assert.ok(different.view, `the second template did not compile: ${JSON.stringify(different)}`);
+    assert.notEqual(different.draws, first.draws, "control: the two templates draw differently");
+    assert.notEqual(different.view, first.view, "a different template at the same place got the same view id: the id names the place, not the content");
+    // Same place (index 0), a DIFFERENT handle: a different id.
+    const otherHandle = await viewCallFor(at, run)(TPL, h(q));
+    assert.ok(otherHandle.view, `the second handle did not compile: ${JSON.stringify(otherHandle)}`);
+    assert.notEqual(otherHandle.view, first.view, "a different handle at the same place got the same view id");
+    assert.notEqual(otherHandle.view, different.view, "two different compiles at the same place share an id");
+    assert.equal(new Set([first.view, different.view, otherHandle.view]).size, 3, "one id names two views");
+    // Positive control: viewId itself is deterministic on the place and the content, and moves with either part.
+    assert.equal(viewId({ ...MINT }, TPL, h(p)), first.view, "control: the first compile's id is viewId of its place and content");
+    assert.equal(viewId({ ...MINT }, TPL, h(p)), viewId({ ...MINT }, TPL, h(p)));
+    assert.notEqual(viewId({ ...MINT }, TPL, h(p)), viewId({ ...MINT }, "({ data }) => <Text>{data.a.b}!</Text>", h(p)));
+    assert.notEqual(viewId({ ...MINT }, TPL, h(p)), viewId({ ...MINT }, TPL, h(q)));
 });
 
 // --- nothing stored, nothing drawing, nothing a later page-started call can read ---
