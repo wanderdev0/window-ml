@@ -34,6 +34,10 @@ test("console.log, warn and error write the cell's lines, each argument as text"
     assert.deepEqual(r.logs, [{ level: "log", text: 'hi {"a":1} 2 undefined' }, { level: "warn", text: "w" }, { level: "error", text: "e" }]);
 });
 
+test("console has exactly log, warn and error of its own: a host function set on it is a member the allow-list of globals does not see", async () => {
+    assert.deepEqual((await run("return Object.getOwnPropertyNames(console).sort()")).value, ["error", "log", "warn"]);
+});
+
 test("a script that throws, or does not parse, ends with its own error as it reads", async () => {
     assert.deepEqual(await run("throw new TypeError('bad')"), { ok: false, stop: "threw", message: "TypeError: bad", logs: [], droppedLogChars: 0, broken: false });
     const syntax = await run("return (");
@@ -184,6 +188,7 @@ test("the build ships the engine's wasm beside the worker, under the name the wo
     assert.equal(name, "quickjs-ng.wasm");
     assert.ok(build.includes(`"js-worker": "src/js-sandbox/js-worker.ts"`), "js-worker is a build entry");
     assert.ok(build.includes('cpSync("node_modules/@jitl/quickjs-ng-wasmfile-release-sync/dist/emscripten-module.wasm", `${BUILD_DIR}/' + name + "`)"), "copyQuickjs copies the wasm under that name");
+    assert.equal(build.split("quickjs-ng-wasmfile-release-sync/dist/").length - 1, 1, "build.mjs copies from the engine package once, and nothing else of it");
     assert.equal(statSync("node_modules/@jitl/quickjs-ng-wasmfile-release-sync/dist/emscripten-module.wasm").size, 528551);
     assert.ok(!/https?:\/\//.test(worker.replace(/^\s*\/\/.*$/gm, "")), "the worker names no URL to fetch from");
 });
@@ -225,7 +230,7 @@ test("no run reaches the sandbox yet: nothing outside src/js-sandbox/ imports it
             if (statSync(p).isDirectory()) { if (p !== join("src", "js-sandbox")) walk(p); continue; }
             if (!/\.(ts|tsx|mjs|js)$/.test(name)) continue;
             const text = readFileSync(p, "utf8");
-            if (/from\s+["'][^"']*js-sandbox\/|import\(\s*["'][^"']*js-sandbox\/|js-worker(\.js)?["'`]/.test(text)) hits.push(p);
+            if (/(?:from|import)\s*\(?\s*["'`][^"'`]*js-sandbox\/|js-worker(\.js)?["'`]/.test(text)) hits.push(p);
         }
     };
     walk("src");
