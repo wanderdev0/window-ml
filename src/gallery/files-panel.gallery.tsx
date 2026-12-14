@@ -109,6 +109,22 @@ async function openFolder(host: HTMLElement, folder: string, alive: () => boolea
     }
 }
 
+/**
+ * Wait until the panel shows what `p` asks for, then past the folder chevron's turn (`.fp-row .tri`, 0.15 s): the body
+ * drawn in `p.mode` (`.fp-body[data-mode]`), the path bar's crumbs at `p.folder`, and no folder still loading. Throws
+ * when it does not get there, so a variant whose drawing differs from its name fails `gallery.mjs check` instead of
+ * shooting the wrong view.
+ */
+async function drawn(host: HTMLElement, p: FilesDemoProps): Promise<void> {
+    const mode = () => host.querySelector<HTMLElement>(".fp-body")?.dataset.mode ?? "none";
+    const at = () => [...host.querySelectorAll(".fp-crumbs .fp-crumb")].slice(1).map((x) => x.textContent?.trim()).join("/");
+    const want = p.folder.split("/").filter(Boolean).join("/");
+    const ok = () => mode() === p.mode && at() === want && !host.querySelector(".fp-status:not(.fp-error)");
+    for (let i = 0; i < 60 && !ok(); i++) await wait(50);
+    if (!ok()) throw new Error(`files-panel-demo: asked for the ${p.mode} view of /${want}, but the panel draws the ${mode()} view of /${at()}`);
+    await wait(250);
+}
+
 /** The gallery's interactive files-panel demo: the real panel over a mock session tree, for clicking through. */
 export const gallery: GalleryEntry[] = [{
     id: "files-panel-demo",
@@ -136,7 +152,7 @@ export const gallery: GalleryEntry[] = [{
         el.append(host);
         let live = true;
         let store: ChatStore | null = null;
-        const start = (raw: unknown) => {
+        const start = (raw: unknown): Promise<void> => {
             const p: FilesDemoProps = { ...BASE, ...(raw as Partial<FilesDemoProps>) };
             document.documentElement.setAttribute("data-theme", p.theme);
             render(null, host);
@@ -144,7 +160,7 @@ export const gallery: GalleryEntry[] = [{
             store = new ChatStore(mockHost(p.pageSize, api));
             store.start();
             const mine = store;
-            void (async () => {
+            return (async () => {
                 await wait(30);
                 if (!live || store !== mine) return;
                 mine.open(KEY);
@@ -154,11 +170,14 @@ export const gallery: GalleryEntry[] = [{
                 render(h(FilesPanel, { store: mine, sessionKey: KEY }), host);
                 await openFolder(host, p.folder, () => live && store === mine);
                 if (p.mode !== "tree") setFilesMode(p.mode);
+                if (!live || store !== mine) return;
+                await drawn(host, p);
             })();
         };
         let last = JSON.stringify(props);
-        start(props);
+        const ready = start(props);
         return {
+            ready,
             update(next) {
                 const s = JSON.stringify(next);
                 if (s === last) return;
