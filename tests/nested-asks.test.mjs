@@ -4,7 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hostAsks, raiseAsk, canAsk, stepAsks, noteAskOutcome, MAX_ASKS_PER_STEP } from "../src/sw/sw-asks.ts";
+import { hostAsks, raiseAsk, canAsk, stepAsks, noteAskOutcome, MAX_ASKS_PER_STEP, ASK_DEADLINE_MARGIN_MS, ASK_WAIT_MS, deadlineNote } from "../src/sw/sw-asks.ts";
+import { cellLimitMs, clampDetachedMs, PY_TIMEOUT_MS } from "../src/python/py-lease.ts";
 import { ASK_ID, approvalKey, approvalPayload } from "../src/approval-key.ts";
 import { externalApprovals, pendingApprovals, resolveApproval } from "../src/sw/sw-consent.ts";
 
@@ -198,6 +199,82 @@ test("a step that has asked MAX_ASKS_PER_STEP times is refused without a card", 
     assert.equal(stepAsks(r.runId, 1).length, MAX_ASKS_PER_STEP, "and the step's record did not grow");
     unhost();
     await Promise.all(all);
+});
+
+// --- the caller's kill: an ask from a cell ends before the cell does (ruled 2026-12-08) ---
+
+/** A deadline whose margin leaves `roomMs` for the card, for a cell whose whole limit is `limitMs`. */
+const deadlineIn = (roomMs, limitMs = 60_000) => ({ at: Date.now() + ASK_DEADLINE_MARGIN_MS + roomMs, limitMs });
+
+test("a card still unanswered when its cell's limit is near ends as a timeout before the kill, saying nobody declined it", async () => {
+    const { r, emitted, unhost } = run();
+    const deadline = deadlineIn(40);
+    const o = await raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, deadline });
+    assert.deepEqual([o.allowed, o.state], [false, "timeout"]);
+    assert.equal(o.note, deadlineNote(60_000, true));
+    assert.match(o.note, /time limit \(1 min\)/);
+    assert.match(o.note, /nobody declined it/);
+    assert.doesNotMatch(o.note, /\bdeclined\b(?! it)|\bdenied\b|the person (declined|denied)/, "it never says the person decided");
+    assert.ok(o.answeredAt <= deadline.at - ASK_DEADLINE_MARGIN_MS + 50, "it ended a margin before the kill");
+    assert.ok(o.answeredAt + ASK_DEADLINE_MARGIN_MS - 50 <= deadline.at, "so the cell is alive to read it");
+    assert.equal(keysOf(r.runId).length, 0, "the card left the store");
+    assert.deepEqual(emitted.at(-1).asks.map((a) => [a.state, a.note]), [["timeout", deadlineNote(60_000, true)]], "the step shows how it ended");
+    unhost();
+});
+
+test("a deny before the cell's limit is near answers Denied as always", async () => {
+    const { r, unhost } = run();
+    const p = raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, deadline: deadlineIn(60_000) });
+    resolveApproval(keysOf(r.runId)[0], { approved: false, feedback: "no", source: "user" });
+    const o = await p;
+    assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", "no"]);
+    unhost();
+});
+
+test("with no deadline nearer than the wait, the card times out at the wait as before, with the old note", async () => {
+    for (const deadline of [undefined, { at: Date.now() + ASK_WAIT_MS + 60_000, limitMs: 60 * 60_000 }]) {
+        const { r, unhost } = run({ waitMs: 5 });
+        const o = await raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, ...(deadline ? { deadline } : {}) });
+        assert.deepEqual([o.state, o.note], ["timeout", "nobody answered in time"], JSON.stringify(deadline));
+        unhost();
+    }
+});
+
+test("a cell whose limit is already within the margin is refused at once: no card, nothing on the step", async () => {
+    for (const roomMs of [0, -1, -60_000]) {
+        const { r, emitted, unhost } = run();
+        const o = await raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, deadline: deadlineIn(roomMs, 15_000) });
+        assert.deepEqual([o.allowed, o.state, o.waitedMs], [false, "timeout", 0], String(roomMs));
+        assert.equal(o.note, deadlineNote(15_000, false));
+        assert.match(o.note, /^not asked: this cell's time limit \(15 s\)/);
+        assert.equal(keysOf(r.runId).length, 0, "no card");
+        assert.deepEqual(emitted, [], "nothing emitted");
+        assert.deepEqual(stepAsks(r.runId, 2) ?? [], [], "nothing on the step");
+        unhost();
+    }
+});
+
+test("a click on a card the clamp already ended reaches nothing and changes nothing the step says", async () => {
+    const { r, emitted, unhost } = run();
+    const p = raiseAsk(r.runId, 2, { kind: "sh", facts: FACTS, deadline: deadlineIn(30) });
+    const [key] = keysOf(r.runId);
+    const o = await p;
+    const before = emitted.length;
+    assert.equal(resolveApproval(key, { approved: true, source: "user" }), false, "the late click resolves no gate");
+    await tick();
+    assert.equal(emitted.length, before, "nothing re-emitted");
+    assert.deepEqual(stepAsks(r.runId, 2).map((a) => a.state), ["timeout"], "the step still says it timed out");
+    assert.equal(o.allowed, false);
+    unhost();
+});
+
+test("the cell's limit the worker hands an ask is the one the offscreen document kills by", () => {
+    // offscreen.ts: a leased cell is killed at clampDetachedMs(entry.detachedMaxMs), any other at PY_TIMEOUT_MS, a bench
+    // run with noTimeout never.
+    for (const v of [undefined, 60_000, 30 * 60_000, 0, -5, 999 * 60_000, "x"]) assert.equal(cellLimitMs(true, v, false), clampDetachedMs(v), String(v));
+    assert.equal(cellLimitMs(false, 60_000, false), PY_TIMEOUT_MS);
+    assert.equal(cellLimitMs(true, 60_000, true), undefined);
+    assert.equal(cellLimitMs(false, undefined, true), undefined);
 });
 
 // --- a policy change and a pending ask (rejudgePending, sw-consent.ts) ---

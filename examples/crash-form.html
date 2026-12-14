@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>New starter — a form for the crash measurement (bench crash-arms, act-form)</title>
+<style>
+  body{font:15px/1.5 system-ui,sans-serif;margin:32px;max-width:720px;color:#111;background:#fbfbfd}
+  table{border-collapse:collapse;width:100%}th,td{border:1px solid #ddd;padding:6px 10px;text-align:left}
+  .amt{text-align:right}button{font:inherit;padding:6px 14px;margin:10px 6px 0 0}
+</style>
+<style>label{display:block;margin:10px 0 2px}input,select{font:inherit;padding:5px;width:320px}</style>
+</head>
+<body>
+<h1>Register a new starter</h1>
+<form id="starter" onsubmit="event.preventDefault(); document.getElementById('status').textContent = 'Submitted: ' + new FormData(this).get('name');">
+  <label for="name">Full name</label><input id="name" name="name" required>
+  <label for="email">Email</label><input id="email" name="email" type="email" required>
+  <label for="team">Team</label>
+  <select id="team" name="team" required><option value="">Choose…</option><option>Finance</option><option>Platform</option><option>Sales</option><option>Support</option></select>
+  <label for="start">Start date</label><input id="start" name="start" type="date" required>
+  <label for="manager">Manager</label><input id="manager" name="manager" required>
+  <div><button type="submit">Register</button></div>
+</form>
+<p id="status" role="status"></p>
+</body>
+</html>

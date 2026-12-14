@@ -3,6 +3,7 @@
 
 import { builtinTool } from "../tools/tool-registry";
 import { nsResetLine } from "../python/ns-reset";
+import { SETTING_TEXT } from "../setting-text";
 
 /**
  * The tab id of a run that has no tab: the browser's own `chrome.tabs.TAB_ID_NONE`, which no tab ever has. A number, so
@@ -50,6 +51,115 @@ export const noPageText = (name: string, canNavigate = false): string =>
     `Error: "${name}" needs a page, and this run has no tab. The tools that need no page still work. ` +
     (canNavigate ? "A `navigate` to an absolute http(s) URL opens a tab once the person approves, or the person can bring this session to a tab." : "The person can bring this session to a tab.");
 
+/** What a run with no tab can do with `exec` (TABLESS_RUN.md, "Tier 1"): the run and its box, never a page. */
+export interface NoTabExecOffer {
+    /** The run was offered `ml.sh` at its start (`StartRunPayload.shell`, from `shellOffered`): only then is it named. */
+    sh: boolean;
+    /** The run's tool list holds `python_exec`: only then is it named as where anything else goes. */
+    python: boolean;
+}
+
+/** What a no-tab survey reads, naming `ml.sh` only for a run offered it. */
+const surveyReach = (sh: boolean): string => (sh ? "the run's own context, its pointers and `ml.sh`" : "the run's own context and its pointers");
+
+/**
+ * The clause the no-tab context and the resumed-with-no-tab note carry for a run that has `exec` with `autoApproveReadonly`
+ * on: its `exec` is answered by the worker's read-only survey, with no `document`.
+ * @param o what the run was offered
+ * @returns the clause, led by a space
+ */
+export const noTabExecClause = (o: NoTabExecOffer): string => ` \`exec\` runs a read-only script with no \`document\`: ${surveyReach(o.sh)}.`;
+
+/**
+ * An `exec` of a run with no tab that reached for a page (`needs-page`), named a world it cannot have, was held, or whose
+ * survey threw: no page runs it, and no person is asked on a card no tab shows.
+ * @param o what the run was offered
+ * @returns the tool result's text
+ */
+export const noTabExecNoPage = (o: NoTabExecOffer): string =>
+    `Error: this run has no tab, so a script here has no \`document\` or page. \`exec\` runs a read-only script of ${surveyReach(o.sh)}${o.python ? "; use `python_exec` for anything else" : ""}. The person can bring this session to a tab.`;
+
+/** The most characters of a dialect refusal's reason {@link noTabExecOutside} gives the model; the rest is cut with an ellipsis. */
+export const NO_TAB_REASON_MAX = 200;
+
+/**
+ * An `exec` of a run with no tab that is outside the read-only dialect: with no page and no card, it does not run.
+ * @param reason the dialect's refusal (`NotInDialect`/`Denied` message), already through the turn's scrub; one line, cut
+ *   to {@link NO_TAB_REASON_MAX} characters
+ * @param o what the run was offered
+ * @returns the tool result's text
+ */
+export const noTabExecOutside = (reason: string, o: NoTabExecOffer): string => {
+    const line = Array.from(reason.replace(/\s+/g, " ").trim().replace(/\.$/, ""));
+    const why = line.length <= NO_TAB_REASON_MAX ? line.join("") : `${line.slice(0, NO_TAB_REASON_MAX - 1).join("")}…`;
+    return `Error: with no tab, \`exec\` runs only a read-only script, and this one is not: ${why || "it is outside the read-only dialect"}.${o.python ? " Use `python_exec` for anything else." : ""}`;
+};
+
+/**
+ * What a run with no tab's read-only try of an `exec` came to ({@link noTabExecOnly}): answered in the worker,
+ * outside the dialect (with the dialect's reason, already scrubbed), or one of the ways it would have gone on to the gate,
+ * a card or a page: it reached for a page (`needs-page`), named a world it cannot have (`world-refused`), the run is held
+ * on a page (`held`, not reachable with no tab today), the try threw (`threw`), or it declined for another reason (`declined`:
+ * its `ml.current` snapshot could not be made).
+ */
+export type NoTabSurvey<R extends { result: string }> =
+    | { kind: "answered"; result: R }
+    | { kind: "out-of-dialect"; reason: string }
+    | { kind: "needs-page" | "world-refused" | "held" | "threw" | "declined" };
+
+/**
+ * What the model reads for an `exec` of a run with no tab, from what its read-only try came to: an answered survey's own
+ * result, C3 for a script outside the dialect, and C2 for every other outcome. Never `null`: with no tab, nothing goes on
+ * to the gate, a card or a page.
+ * @param t what the try came to
+ * @param o what the run was offered
+ * @returns the tool result (an answered one as it is; the others a text only)
+ */
+export function noTabExecAnswer<R extends { result: string }>(t: NoTabSurvey<R>, o: NoTabExecOffer): R | { result: string } {
+    if (t.kind === "answered") return t.result;
+    if (t.kind === "out-of-dialect") return { result: noTabExecOutside(t.reason, o) };
+    return { result: noTabExecNoPage(o) };
+}
+
+/**
+ * Wraps a run's read-only try so that, for an `exec` while the run has no tab, it never returns `null` and never throws:
+ * either would send the call on to the gate, a card no tab shows, or a page. A throw is answered as `threw` and a `null`
+ * as `declined` (both C2 through `answer`); any other call, and an `exec` while the run has a tab, reaches `inner` unchanged.
+ * @param noTab whether the run has no tab now (read per call: a run moves)
+ * @param inner the read-only try
+ * @param answer the result for an outcome ({@link noTabExecAnswer}, drawn by the run host)
+ * @param onThrew told what the try threw, for the run log; a throw of its own is dropped
+ * @returns the wrapped try
+ */
+export function noTabExecOnly<R extends { result: string }, P extends unknown[]>(
+    noTab: () => boolean,
+    inner: (name: string, args: Record<string, unknown>, ...rest: P) => Promise<R | null>,
+    answer: (t: NoTabSurvey<R>, args: Record<string, unknown>) => R,
+    onThrew?: (e: unknown) => void,
+): (name: string, args: Record<string, unknown>, ...rest: P) => Promise<R | null> {
+    return async (name, args, ...rest) => {
+        if (!noTab() || name !== "exec") return inner(name, args, ...rest);
+        let r: R | null;
+        try { r = await inner(name, args, ...rest); } catch (e) {
+            try { onThrew?.(e); } catch { /* a log that fails must not send the call on to the gate */ }
+            return answer({ kind: "threw" }, args);
+        }
+        return r ?? answer({ kind: "declined" }, args);
+    };
+}
+
+/** The setting's name as Settings shows it (setting-text.ts), so the model can tell the person which one. */
+const AUTO_RO_LABEL = SETTING_TEXT.autoApproveReadonly?.name ?? "Auto-approve read-only exec calls";
+
+/**
+ * An `exec` of a run with no tab while "Auto-approve read-only exec calls" is off: the survey is what would run it, and it
+ * does not run, so no `exec` can.
+ * @param o what the run was offered
+ * @returns the tool result's text
+ */
+export const noTabExecOff = (o: NoTabExecOffer): string =>
+    `Error: with no tab, \`exec\` runs only read-only scripts, and "${AUTO_RO_LABEL}" is off in Settings, so none can run.${o.python ? " Use `python_exec`." : ""}`;
+
 /** Appended to {@link NO_TAB_CONTEXT} for a run that has `navigate`, which from no tab opens a tab (no-tab-nav.ts). */
 export const NO_TAB_NAV_CLAUSE = " `navigate` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.";
 
@@ -88,11 +198,13 @@ const nsGoneClause = (loss?: { at: number; reason: string }): string =>
  * page context still describes the page it was on, so it is told that tab is not open. A system message, the
  * worker's words, through the moved-note slot (move-run.ts `takeMovedNote`).
  * @param o the page it ran on (its URL, printed by {@link noteUrl}), whether its Python namespace is gone, the stored
- *   loss it was not told of (named in the clause), and whether it has `navigate`
+ *   loss it was not told of (named in the clause), whether it has `navigate`, and, for a run with `exec` and
+ *   `autoApproveReadonly` on, what its read-only `exec` reaches ({@link noTabExecClause}); `restarted`, a run live on a tab
+ *   when the browser restarted (browser-session.ts), is told that instead of a tab that is not open
  * @returns the note
  */
-export const resumedNoTabNote = (o: { fromUrl?: string; nsGone: boolean; nsLoss?: { at: number; reason: string }; navigate: boolean }): string =>
-    `[this session was resumed with no tab: the tab it ran on${o.fromUrl ? ` (${noteUrl(o.fromUrl)})` : ""} is not open. The tools that need a page answer that they need one; the others work.${o.nsGone ? nsGoneClause(o.nsLoss) : ""}${o.navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
+export const resumedNoTabNote = (o: { fromUrl?: string; nsGone: boolean; nsLoss?: { at: number; reason: string }; navigate: boolean; exec?: NoTabExecOffer; restarted?: boolean }): string =>
+    `[this session was resumed with no tab: ${o.restarted ? "the browser restarted after it ran on a tab" : "the tab it ran on"}${o.fromUrl ? ` (${noteUrl(o.fromUrl)})` : ""}${o.restarted ? "" : " is not open"}. The tools that need a page answer that they need one; the others work.${o.exec ? noTabExecClause(o.exec) : ""}${o.nsGone ? nsGoneClause(o.nsLoss) : ""}${o.navigate ? NO_TAB_NAV_CLAUSE : ""}]`;
 
 /**
  * A payload without the no-tab note it last gave the model (`StartRunPayload.noTabTold`): what every way onto a tab

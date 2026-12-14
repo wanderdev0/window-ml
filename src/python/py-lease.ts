@@ -100,3 +100,22 @@ export function capMinutes(v: unknown): number {
     const n = typeof v === "number" ? Math.floor(v) : NaN;
     return Number.isFinite(n) && n >= 1 && n <= 60 ? n : 60;
 }
+
+// Hard wall-clock cap. A runaway SYNCHRONOUS run (an infinite loop, an accidental O(n³) over a
+// big image) can't be interrupted cooperatively — a tight Python/WASM loop never yields to a
+// message. The worker migration makes the kill trivial and total: terminate() nukes the whole
+// WASM instance, then the next call respawns a fresh one. Rare enough that paying re-init on the
+// next run is fine.
+export const PY_TIMEOUT_MS = 15000;   // state: fixed
+
+/**
+ * How long after it starts the offscreen document kills a cell: a leased cell at the person's cap as `clampDetachedMs`
+ * reads it, any other at {@link PY_TIMEOUT_MS}, and a bench cell that asked for no timeout never.
+ * @param leased whether the cell is a worker-hosted run's leased cell
+ * @param detachedMaxMs the cap the worker sent with a leased cell
+ * @param noTimeout the bench's own run with no watchdog
+ * @returns the limit in ms, or undefined when nothing kills it on a clock
+ */
+export function cellLimitMs(leased: boolean, detachedMaxMs: unknown, noTimeout: boolean): number | undefined {
+    return noTimeout ? undefined : leased ? clampDetachedMs(detachedMaxMs) : PY_TIMEOUT_MS;
+}

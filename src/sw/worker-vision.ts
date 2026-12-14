@@ -19,6 +19,7 @@ import type { VisionMemory } from "../contract/contract-render";
 import type { GroundCache } from "../tools/builtin-tools";
 import { defineState } from "../state-registry";
 import { refuseIfCovered } from "./sw-privacy";
+import { topFrame } from "./top-frame";
 
 /**
  * How long a debugger screenshot may take before the own-tab capture is tried instead. A shot of a showing tab, attach
@@ -84,7 +85,7 @@ function sized(dataUrl: string): Required<Shot> {
 
 /** The tab's top-frame document now, by the browser's answer (null when it gives none). */
 export async function topDocument(tabId: number): Promise<string | null> {
-    const f = await Promise.resolve(chrome.webNavigation?.getFrame?.({ tabId, frameId: 0 })).catch(() => null) as { documentId?: string } | null;
+    const f = await topFrame(tabId) as { documentId?: string } | null;
     return typeof f?.documentId === "string" ? f.documentId : null;
 }
 

@@ -490,9 +490,6 @@ export function defaultExecWorld(stored: unknown): ExecWorld {
     return stored === "page" || stored === "isolated" ? stored : BUILD_DEFAULT_WORLD;
 }
 
-/** First qwen2.5vl on a server model list (7b → 3b → any qwen*vl) — the grounding
- *  model auto-detect used when the field is blank. "" if none present. Pure; shared
- *  by the settings UI and ml.agent so they resolve the same effective model. */
 /** A loaded context window as a compact label: 262144 → "256K", 8192 → "8K", 900 → "900".
  *  Powers of two land exact; anything else keeps one decimal (49152 → "48K", 40000 → "39.1K").
  *  Shared by the sidebar VRAM rows and the popup readout so both read the same. Pure. */

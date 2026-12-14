@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 
-const { afterOwnAnimations } = await import("../src/sidebar/after-animations.ts");
+const { afterOwnAnimations, CANCEL_LOOKS_MAX } = await import("../src/sidebar/after-animations.ts");
 
 /** a stand-in Animation: `finished` settles when the test says, `currentTime` moves when the test says */
 const anim = ({ endTime = 400 } = {}) => {
@@ -39,10 +39,139 @@ test("afterOwnAnimations: waits for every animation on the element, however long
     assert.equal(n, 1);
 });
 
-test("afterOwnAnimations: a cancelled animation ends the wait (it will not finish)", async () => {
-    const a = anim();
+// --- a cancel is not an end ---
+
+/** frames the test draws: `requestAnimationFrame` queues, `draw()` runs what was queued (a stand-in for the page's next frame) */
+function drawn(t) {
+    const q = new Map(); let id = 0;
+    const was = { raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame };
+    globalThis.requestAnimationFrame = (cb) => { q.set(++id, cb); return id; };
+    globalThis.cancelAnimationFrame = (i) => { q.delete(i); };
+    t.after(() => { globalThis.requestAnimationFrame = was.raf; globalThis.cancelAnimationFrame = was.caf; });
+    return { draw: () => { const cbs = [...q.values()]; q.clear(); for (const cb of cbs) cb(performance.now()); } };
+}
+/** an element whose own animations the test swaps (a close cancelled and started again by a style change) */
+const live = (first) => { const e = { anims: first, isConnected: true, getAnimations: () => e.anims.filter((a) => a.playState !== "idle" && a.playState !== "finished") }; return e; };
+
+test("afterOwnAnimations: a close cancelled and started again holds the element until the new one ENDS (the approval card, the demo card)", async (t) => {
+    const f = drawn(t);
+    const a = anim(), e = live([a]);
     let n = 0;
-    afterOwnAnimations(el([a]), () => n++, 1000);
+    afterOwnAnimations(e, () => n++, 1000);
+    a.cancel();
+    const b = anim(); e.anims = [b];   // the same style change starts it again
+    await later(0);
+    assert.equal(n, 0, "not in the cancel's own microtask");
+    f.draw();
+    await later(0);
+    assert.equal(n, 0, "the next frame reads the restarted close and waits on it");
+    b.finish();
+    await later(0);
+    assert.equal(n, 1, "it leaves when the restarted close ends");
+});
+
+test("afterOwnAnimations: a cancel stops the look chain it lands in: the restarted close, still moving, is never read as standing still", async (t) => {
+    // with its stall timer pending (a look already taken), and with its frame pending (no look yet)
+    const f = drawn(t);
+    for (const lookFirst of [true, false]) {
+        const a = anim(), e = live([a]);
+        let n = 0;
+        afterOwnAnimations(e, () => n++, 30);
+        if (lookFirst) f.draw();
+        a.cancel();
+        const b = anim(); e.anims = [b];
+        await later(0);
+        f.draw();
+        for (let i = 0; i < 5; i++) { b.currentTime += 10; await later(35); f.draw(); }
+        assert.equal(n, 0, lookFirst ? "the stall timer of the old chain" : "the pending frame of the old chain");
+        b.finish();
+        await later(0);
+        assert.equal(n, 1);
+    }
+});
+
+test("afterOwnAnimations: a restarted close whose time stops is let go by the stall check", async (t) => {
+    const f = drawn(t);
+    const a = anim(), e = live([a]);
+    let n = 0;
+    afterOwnAnimations(e, () => n++, 30);
+    a.cancel();
+    e.anims = [anim()];   // never advances
+    await later(0);
+    for (let i = 0; i < 4 && n === 0; i++) { f.draw(); await later(40); }
+    f.draw();
+    assert.equal(n, 1, "within four frames, as at the start");
+});
+
+test("afterOwnAnimations: a cancel with nothing started after it lets go on the next drawn frame, not in the cancel's microtask", async (t) => {
+    const f = drawn(t);
+    const a = anim(), e = live([a]);
+    let n = 0;
+    afterOwnAnimations(e, () => n++, 1000);
+    a.cancel();
+    await later(0);
+    assert.equal(n, 0);
+    f.draw();
+    assert.equal(n, 1);
+});
+
+test("afterOwnAnimations: one of two animations cancelled while the other runs waits for the other", async (t) => {
+    const f = drawn(t);
+    const a = anim(), b = anim(), e = live([a, b]);
+    let n = 0;
+    afterOwnAnimations(e, () => n++, 1000);
+    a.cancel();
+    await later(0);
+    f.draw();
+    await later(0);
+    assert.equal(n, 0);
+    b.finish();
+    await later(0);
+    assert.equal(n, 1);
+});
+
+test("afterOwnAnimations: a close cancelled and restarted on every frame is let go after CANCEL_LOOKS_MAX cancels", async (t) => {
+    const f = drawn(t);
+    const e = live([anim()]);
+    let n = 0;
+    afterOwnAnimations(e, () => n++, 1000);
+    for (let i = 0; i < CANCEL_LOOKS_MAX; i++) {
+        e.anims[0].cancel(); e.anims = [anim()];
+        await later(0); f.draw(); await later(0);
+        assert.equal(n, 0, `cancel ${i + 1} is followed by a look`);
+    }
+    e.anims[0].cancel();
+    await later(0);
+    assert.equal(n, 1, "one more lets it go, with no frame waited for");
+});
+
+test("afterOwnAnimations: a cancel on a hidden document, or on a detached element, lets go at once: no frame is waited for", async (t) => {
+    drawn(t);   // frames that are never drawn
+    const a = anim(), e = live([a]);
+    let n = 0;
+    afterOwnAnimations(e, () => n++, 1000);
+    e.isConnected = false;
+    a.cancel();
+    await later(0);
+    assert.equal(n, 1, "detached");
+    const was = Object.getOwnPropertyDescriptor(globalThis, "document");
+    globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+    t.after(() => { if (was) Object.defineProperty(globalThis, "document", was); else delete globalThis.document; });
+    const b = anim(), e2 = live([b]);
+    afterOwnAnimations(e2, () => n++, 1000);
+    globalThis.document.hidden = true;
+    b.cancel();
+    await later(0);
+    assert.equal(n, 2, "hidden");
+});
+
+test("afterOwnAnimations: with no frames at all (a DOM without them), a cancel is looked at in its own turn", async (t) => {
+    const was = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = undefined;
+    t.after(() => { globalThis.requestAnimationFrame = was; });
+    const a = anim(), e = live([a]);
+    let n = 0;
+    afterOwnAnimations(e, () => n++, 1000);
     a.cancel();
     await later(0);
     assert.equal(n, 1);

@@ -745,7 +745,15 @@ export type CommandType = Command["type"];
  *  port, or a device over the hub whose seal the hub runtime verified (hub-runtime.ts). `scopes`, for a hub sender:
  *  its verified certificate's scopes narrowed by this runtime's allowlist, the set every one of its commands is
  *  checked against. Absent for this browser, which holds every scope, and from a caller that did not say. */
-export interface CommandFrom { via: "this browser" | "hub"; scopes?: readonly Scope[] }
+export interface CommandFrom {
+    via: "this browser" | "hub"; scopes?: readonly Scope[];
+    /** Over a hub: the most UTF-8 bytes the answer's JSON may take and still fit one hub payload once sealed. Set by
+     *  the RUNTIME from the hub's own limit, never read from a command; a handler that can answer in parts (a
+     *  `session.backfill` page) cuts its answer to it. */
+    resultBytes?: number;
+    /** Over a hub: the hub's payload limit, so an event is fitted to the same budget as on the live stream (fit-event.ts). */
+    hubPayloadBytes?: number;
+}
 
 /** The names of the optional things a chat client can show (`ClientPlatform`'s optional members, platform.ts), as the
  *  client itself reports them on a message it sends. A CLAIM: it decides how an answer is presented, never a gate. */

@@ -1,13 +1,16 @@
-// fs-serve.ts — the offscreen document's side of `ml.fs`: a reader channel per isolated exec, its session set from the worker's message, serving the read ops alone (FILE_ATTACHMENTS.md, "`ml.fs`").
+// fs-serve.ts — the offscreen document's side of `ml.fs`: a reader channel per isolated exec, its session set from the worker's message, serving the read ops and, through the same channel verbs as Python's mount, the write ops (FILE_ATTACHMENTS.md, "`ml.fs`", "Writes").
 
 // The worker names the exec by a key it minted (sw-fs-call.ts) and the session from its own run record; this side holds
 // one channel per key, so a descriptor an exec opened is that exec's, and closes with it (`end`), when it has sat idle
 // past `FS_IDLE_MS`, or when more than `FS_CHANNELS_MAX` are open (the oldest first). A key keeps the session it was
-// opened with. Every read passes through the reader's own read, which masks every secret form (secret-mask.ts).
+// opened with. Every read passes through the reader's own read, which masks every secret form (secret-mask.ts). A write
+// goes through the reader's write verbs, so its commit meets what a Python close meets: the layout's EROFS, the quota,
+// the reserved names and the splice. A channel's end aborts every transaction it holds: an uncommitted file is
+// discarded, the previous version stands. Which ops reach here is the worker's decision (iso-channel.ts `fsWrites`).
 
 import { FILES_CHUNK, type FilesChannel } from "../python/files-reader";
-import { FS_READ_OPS, type FsReadOp } from "../ml/ml-fs";
-import { bytesToB64 } from "../contract/bytes-b64";
+import { FS_READ_OPS, FS_WRITE_OPS, type FsOp } from "../ml/ml-fs";
+import { b64ToBytes, bytesToB64 } from "../contract/bytes-b64";
 
 /** How long an exec's channel may sit unused before it is closed: an exec whose `FS_END` never came (a worker evicted). */
 export const FS_IDLE_MS = 10 * 60 * 1000;
@@ -17,6 +20,9 @@ export const FS_CHANNELS_MAX = 32;
 
 /** An answer: the reader's data, or its errno code alone. */
 export type FsServeAnswer = { ok: unknown } | { code: string };
+
+/** Every op this server answers. */
+const OPS: readonly unknown[] = [...FS_READ_OPS, ...FS_WRITE_OPS];
 
 /**
  * The server for `ml.fs`'s channels.
@@ -46,7 +52,7 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
          * @param args its arguments, checked by the worker (iso-channel.ts `fsArgsOk`)
          */
         async call(key: unknown, session: unknown, op: unknown, args: unknown): Promise<FsServeAnswer> {
-            if (typeof key !== "string" || !key || typeof session !== "string" || !session || !(FS_READ_OPS as readonly unknown[]).includes(op) || !Array.isArray(args)) return { code: "EINVAL" };
+            if (typeof key !== "string" || !key || typeof session !== "string" || !session || !OPS.includes(op) || !Array.isArray(args)) return { code: "EINVAL" };
             sweep();
             let c = chans.get(key);
             // A key keeps its session: one that names another is not this exec's.
@@ -63,7 +69,7 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
             sweep();
             const ch = c.channel, a = args as any[];
             try {
-                switch (op as FsReadOp) {
+                switch (op as FsOp) {
                     case "stat": return { ok: await ch.stat(a[0]) };
                     case "opendir": return { ok: await ch.opendir(a[0], { limit: a[1]?.limit, ...(typeof a[1]?.cursor === "string" ? { cursor: a[1].cursor } : {}) }) };
                     case "open": return { ok: await ch.open(a[0]) };
@@ -74,6 +80,18 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                         const n = await ch.read(a[0], a[1], dest.length, dest);
                         return { ok: { n, b64: bytesToB64(dest.subarray(0, n)) } };
                     }
+                    case "begin": return { ok: await ch.begin() };
+                    case "openWrite": return { ok: await ch.openWrite(a[0], a[1], a[2]) };
+                    case "write": {
+                        const bytes = b64ToBytes(String(a[2]));
+                        if (!bytes || bytes.length > FILES_CHUNK) return { code: "EINVAL" };
+                        await ch.write(a[0], a[1], bytes);
+                        return { ok: null };
+                    }
+                    case "truncate": await ch.truncate(a[0], a[1]); return { ok: null };
+                    case "closeWrite": await ch.closeWrite(a[0]); return { ok: null };
+                    case "commitTx": await ch.commitTx(a[0]); return { ok: null };
+                    case "abortTx": await ch.abortTx(a[0]); return { ok: null };
                 }
             } catch (e) {
                 const code = (e as { code?: unknown })?.code;

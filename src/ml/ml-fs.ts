@@ -8,15 +8,29 @@
 // nothing more. To the model it is a file system with unusual permissions (FILE_ATTACHMENTS.md, "The principle"): a
 // refusal of a file-system operation is the errno a file system gives, with the path; ERR_ML_FS_UNSUPPORTED is kept
 // for a form of the JS binding this one lacks (a `*Sync` member, a callback, a write stream, an encoding). Every byte it reads was masked inside the reader's read (secret-mask.ts), text and binary alike.
-// The write members reject with EROFS until the write side lands (slice 3), as the reader does.
+// The writes go through the reader's write verbs, as a Python close does: a file opened for writing is one transaction,
+// which lands at its close (`commitTx`) or not at all, so its commit meets the layout's EROFS, the quota, the reserved
+// names and the splice there. Built with `writes` off (the binding's default until the red-team pass), every write
+// member is EROFS without reaching the channel, and every node reads as read-only: `mode`, `access(W_OK)`, `chmod`.
+// `mkdir`, `rm`, `rename` and the rest of the name changes are EROFS until they land.
 
-/** The reader's read ops: the only ones the worker forwards (iso-channel.ts) and the offscreen document serves (fs-serve.ts). */
+/** The reader's read ops, which the worker forwards (iso-channel.ts) and the offscreen document serves (fs-serve.ts). */
 export const FS_READ_OPS = ["stat", "opendir", "open", "read", "fstat", "close"] as const;
 /** One of the reader's read ops: the name an `ml.fs` channel request carries. */
 export type FsReadOp = typeof FS_READ_OPS[number];
 
+/**
+ * The reader's write ops, as Python's mount uses them (files-reader.ts `FilesChannel`): a transaction, a file written in
+ * it, its commit. The worker forwards them only to a server built with writes on (iso-channel.ts `fsWrites`).
+ */
+export const FS_WRITE_OPS = ["begin", "openWrite", "write", "truncate", "closeWrite", "commitTx", "abortTx"] as const;
+/** One of the reader's write ops. */
+export type FsWriteOp = typeof FS_WRITE_OPS[number];
+/** Any op an `ml.fs` channel request may carry. */
+export type FsOp = FsReadOp | FsWriteOp;
+
 /** One channel call: resolves with the reader's answer, rejects with an `Error` whose `code` is the reader's. */
-export type FsTransport = (op: FsReadOp, args: unknown[]) => Promise<unknown>;
+export type FsTransport = (op: FsOp, args: unknown[]) => Promise<unknown>;
 
 /** The most bytes `readFile` returns whole: past it, read by range (`open` and `handle.read`). */
 export const ML_FS_READFILE_MAX = 8 * 1024 * 1024;
@@ -54,6 +68,20 @@ type Encoding = typeof ENCODINGS[number];
 /** Node's `fs.constants`, the access modes and the read-only open flag. */
 const CONSTANTS = Object.freeze({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0 });
 
+/** What `openWrite` starts a file as (files-reader.ts `WriteFlags`): empty, its old bytes, its old bytes if it exists, only if new. */
+type ReaderFlag = "w" | "a" | "r+" | "x";
+
+/** What a string open flag means: whether the handle reads and writes, the reader's flag, and whether writes append. */
+interface FlagSpec { read: boolean; write: ReaderFlag | null; append: boolean }
+
+/** Node's string open flags (`fs.constants` file open flags), each as the reader opens it; `s` (synchronous) changes nothing here. */
+const FLAGS: Record<string, FlagSpec> = {};
+for (const [names, read, write, append] of [
+    ["r rs sr", true, null, false], ["r+ rs+ sr+", true, "r+", false],
+    ["w", false, "w", false], ["wx xw", false, "x", false], ["w+", true, "w", false], ["wx+ xw+", true, "x", false],
+    ["a as sa", false, "a", true], ["ax xa", false, "x", true], ["a+ as+ sa+", true, "a", true], ["ax+ xa+", true, "x", true],
+] as Array<[string, boolean, ReaderFlag | null, boolean]>) for (const n of names.split(" ")) FLAGS[n] = Object.freeze({ read, write, append });
+
 /** The members narrower than Node, each with the form that works (FILE_ATTACHMENTS.md, "Narrower than Node"). */
 const UNSUPPORTED: Record<string, string> = {
     createWriteStream: "use open() with handle.write()",
@@ -72,11 +100,11 @@ const NOOP_ATTR_OPS: Record<string, string> = { chmod: "chmod", utimes: "utime",
 /** The members that set a file's owner: EPERM, or EROFS on a read-only node. */
 const OWNER_OPS: Record<string, string> = { chown: "chown", lchown: "lchown" };
 
-/** The write members, each rejected with EROFS under Node's syscall name until the write side lands. */
-const WRITES: Record<string, string> = {
-    writeFile: "open", appendFile: "open", truncate: "open", mkdir: "mkdir", rmdir: "rmdir", rm: "rm", unlink: "unlink",
-    rename: "rename", copyFile: "copyfile", cp: "cp",
-};
+/** The members that write through an open file: EROFS under Node's syscall name while writes are off. */
+const FILE_WRITES: Record<string, string> = { writeFile: "open", appendFile: "open", truncate: "open" };
+
+/** The name changes, each EROFS under Node's syscall name until they land. */
+const NAME_WRITES: Record<string, string> = { mkdir: "mkdir", rmdir: "rmdir", rm: "rm", unlink: "unlink", rename: "rename", copyFile: "copyfile", cp: "cp" };
 
 /** An `Error` shaped as Node's: `code`, `syscall` and, when the call named them, `path` and `dest`. */
 type NodeError = Error & { code: string; syscall?: string; path?: string; dest?: string };
@@ -202,15 +230,42 @@ function toB64(b: Uint8Array): string {
     return s;
 }
 
+/** A string as the bytes Node's `Buffer.from(s, encoding)` gives. */
+function encode(s: string, enc: Encoding): Uint8Array {
+    if (enc === "utf8" || enc === "utf-8") return new TextEncoder().encode(s);
+    if (enc === "latin1") return Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
+    if (enc === "base64") return fromB64(s.replace(/[^A-Za-z0-9+/]/g, ""));
+    // hex: pairs up to the first that is not one, as Node's.
+    const out: number[] = [];
+    for (let i = 0; i + 1 < s.length; i += 2) {
+        const b = parseInt(s.slice(i, i + 2), 16);
+        if (!/^[0-9a-fA-F]{2}$/.test(s.slice(i, i + 2))) break;
+        out.push(b);
+    }
+    return Uint8Array.from(out);
+}
+
+/** The flags an open names, as Node checks them: a string Node knows, or 0 (`O_RDONLY`). */
+function flagSpec(flags: unknown): FlagSpec {
+    if (flags === undefined || flags === null || flags === 0) return FLAGS.r;
+    if (typeof flags === "number") throw unsupported("a numeric open flag", "use a string flag: 'r', 'r+', 'w', 'wx', 'a', or one with '+'");
+    const f = typeof flags === "string" ? FLAGS[flags] : undefined;
+    if (!f) throw codeError("ERR_INVALID_ARG_VALUE", `The argument 'flags' is invalid. Received ${typeof flags === "string" ? `'${flags}'` : String(flags)}`, TypeError);
+    return f;
+}
+
 /** What the reader says a path is (files-reader.ts `FileStat`). */
 interface ReaderStat { kind: "file" | "dir"; size: number; mtimeMs: number; birthtimeMs: number; hidden?: boolean; readonly?: boolean }
 
 /** Node's `Stats`, with the fields the reader knows; one it cannot answer (`ino`, `uid`, `atimeMs`, …) is absent, never zero. */
 export class Stats {
+    /** The type bits and the permissions a write meets: 0o644/0o755 where code writes, 0o444/0o555 where it cannot. */
+    mode: number;
     size: number; mtimeMs: number; birthtimeMs: number; mtime: Date; birthtime: Date;
     readonly #dir: boolean;
-    constructor(s: ReaderStat) {
+    constructor(s: ReaderStat, readonly: boolean) {
         this.#dir = s.kind === "dir";
+        this.mode = (this.#dir ? 0o40000 | (readonly ? 0o555 : 0o755) : 0o100000 | (readonly ? 0o444 : 0o644));
         this.size = s.size; this.mtimeMs = s.mtimeMs; this.birthtimeMs = s.birthtimeMs;
         this.mtime = new Date(s.mtimeMs); this.birthtime = new Date(s.birthtimeMs);
     }
@@ -245,14 +300,34 @@ function noCallback(name: string, args: unknown[]): void {
     if (typeof args[args.length - 1] === "function") throw unsupported(`the callback form of ${name}`, "use the promise form, await ml.fs." + name + "(…)");
 }
 
+/** Bytes for a write: a string in `enc`, or a view's own bytes (never copied until the channel encodes them). */
+function bytesOf(data: unknown, enc: Encoding): Uint8Array {
+    if (typeof data === "string") return encode(data, enc);
+    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    throw codeError("ERR_INVALID_ARG_TYPE", `The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received ${data === null ? "null" : typeof data}`, TypeError);
+}
+
+/** An abort as Node's: `AbortError`, `ABORT_ERR`. */
+const abortError = () => Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" });
+
 /**
  * Make `ml.fs` over a channel.
  * @param call the channel to the reader, through the worker
+ * @param opts `writes`: whether the write members reach the channel (the worker decides too: iso-channel.ts `fsWrites`);
+ *   off, every write member is EROFS and every node reads as read-only
  * @returns the `fs/promises` object, frozen, with `promises` itself and every narrower member refusing by name
  */
-export function mlFs(call: FsTransport): Record<string, unknown> {
+export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record<string, unknown> {
+    const writes = opts.writes === true;
+    /** Whether a node is read-only to this `ml.fs`: every node while writes are off, else the reader's word. */
+    const roOf = (s: ReaderStat): boolean => !writes || s.readonly === true;
+    /** Node's `Stats` for a node, its mode as this `ml.fs` writes. */
+    const statsOf = (s: ReaderStat): Stats => new Stats(s, roOf(s));
+    /** Handles open for writing, each with its transaction's abort: a failed `writeFile` discards what it wrote. */
+    const aborters = new WeakMap<object, () => Promise<void>>();
+
     /** A reader op for a call that names `path`, its failure as Node's error for `syscall`. */
-    const ask = async <T>(op: FsReadOp, args: unknown[], syscall: string, path?: string): Promise<T> => {
+    const ask = async <T>(op: FsOp, args: unknown[], syscall: string, path?: string): Promise<T> => {
         try { return await call(op, args) as T; } catch (e) { throw asNodeError(e, syscall, path); }
     };
 
@@ -305,7 +380,7 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
             throw e;
         }
         if (ps.kind !== "dir") return "ENOTDIR";
-        return ps.readonly ? "EROFS" : "EPERM";
+        return roOf(ps) ? "EROFS" : "EPERM";
     };
 
     /** Every entry of one directory, page by page; `null` is `/` itself, which lists the roots. */
@@ -329,7 +404,7 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
         const parts: Uint8Array[] = [];
         let pos = from, total = 0;
         for (;;) {
-            if (signal?.aborted) throw Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" });
+            if (signal?.aborted) throw abortError();
             const r = await ask<{ n: number; b64: string }>("read", [fd, pos, ML_FS_READ_MAX], "read", given);
             if (!r.n) break;
             const b = fromB64(r.b64).subarray(0, r.n);
@@ -342,15 +417,34 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
         return out;
     };
 
-    /** Node's `FileHandle`, read-only: its own position, and EBADF once closed. */
+    /** What a handle opened for writing holds: its transaction, the path as written, and how it reads and writes. */
+    interface Writing { txn: number; given: string; read: boolean; append: boolean }
+
+    /**
+     * Node's `FileHandle`: its own position, and EBADF once closed. Opened for writing, its writes go to the file's
+     * pending part, which a read through it sees and which lands at `close` (one transaction), or not at all.
+     */
     class FileHandle {
         readonly fd: number;
-        #pos = 0; #closed = false;
-        readonly #size: number; readonly #dir: boolean;
-        constructor(fd: number, size: number, dir: boolean) { this.fd = fd; this.#size = size; this.#dir = dir; }
+        #pos = 0; #closed = false; #size: number;
+        readonly #dir: boolean; readonly #w: Writing | null;
+        constructor(fd: number, size: number, dir: boolean, w: Writing | null = null) {
+            this.fd = fd; this.#size = size; this.#dir = dir; this.#w = w;
+            if (w) aborters.set(this, async () => {
+                if (this.#closed) return;
+                this.#closed = true;
+                await call("abortTx", [w.txn]).catch(() => undefined);
+            });
+        }
         #live(syscall: string): void {
             if (this.#closed) throw nodeError("EBADF", syscall);
             if (this.#dir) throw nodeError("EISDIR", syscall);
+            if (syscall === "read" && this.#w && !this.#w.read) throw nodeError("EBADF", syscall);
+        }
+        /** The open writer, or EBADF: a handle opened for reading does not write. */
+        #writer(syscall: string): Writing {
+            if (this.#closed || !this.#w) throw nodeError("EBADF", syscall);
+            return this.#w;
         }
         /** Node's three forms: `(buffer, offset?, length?, position?)`, `(buffer, options)`, `(options?)`. */
         async read(a?: unknown, b?: unknown, c?: unknown, d?: unknown): Promise<{ bytesRead: number; buffer: Uint8Array }> {
@@ -373,7 +467,7 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
             this.#live("read");
             if (length === 0) return { bytesRead: 0, buffer };
             const at = typeof position === "bigint" ? Number(position) : typeof position === "number" && position >= 0 ? position : null;
-            const r = await ask<{ n: number; b64: string }>("read", [this.fd, at ?? this.#pos, Math.min(length, ML_FS_READ_MAX)], "read");
+            const r = await ask<{ n: number; b64: string }>("read", [this.fd, at ?? this.#pos, Math.min(length, ML_FS_READ_MAX)], "read", this.#w?.given);
             const bytes = r.n ? fromB64(r.b64).subarray(0, r.n) : new Uint8Array(0);
             buffer.set(bytes, offset);
             if (at === null) this.#pos += bytes.length;
@@ -384,7 +478,7 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
             noCallback("readFile", [options]);
             const enc = encodingOf(options);
             this.#live("read");
-            const b = await readAll(this.fd, this.#pos, this.#size, undefined, (options as { signal?: AbortSignal })?.signal);
+            const b = await readAll(this.fd, this.#pos, this.#size, this.#w?.given, (options as { signal?: AbortSignal })?.signal);
             this.#pos += b.length;
             return enc ? decode(b, enc) : b;
         }
@@ -420,18 +514,89 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
         }
         async stat(): Promise<Stats> {
             if (this.#closed) throw nodeError("EBADF", "fstat");
-            return new Stats(await ask<ReaderStat>("fstat", [this.fd], "fstat"));
+            return statsOf(await ask<ReaderStat>("fstat", [this.fd], "fstat"));
         }
-        /** Closes the handle; closing it again resolves, as Node's does. */
+        /** `bytes` at `at` (the end when appending), chunk by chunk; `signal` is checked between chunks. */
+        async #put(bytes: Uint8Array, at: number | null, signal?: AbortSignal): Promise<number> {
+            const w = this.#writer("write");
+            let pos = w.append ? this.#size : at ?? this.#pos;
+            for (let off = 0; off < bytes.length; off += ML_FS_READ_MAX) {
+                if (signal?.aborted) throw abortError();
+                const chunk = bytes.subarray(off, off + ML_FS_READ_MAX);
+                await ask("write", [this.fd, pos, toB64(chunk)], "write", w.given);
+                pos += chunk.length;
+                this.#size = Math.max(this.#size, pos);
+            }
+            if (w.append || at === null) this.#pos = pos;
+            return bytes.length;
+        }
+        /**
+         * Node's forms: `(buffer, offset?, length?, position?)`, `(buffer, options)`, and `(string, position?, encoding?)`.
+         * A position of null writes at the handle's own and moves it; a handle opened to append writes at the end.
+         */
+        async write(data: unknown, b?: unknown, c?: unknown, d?: unknown): Promise<{ bytesWritten: number; buffer: unknown }> {
+            noCallback("write", [data, b, c, d].filter((x) => x !== undefined));
+            const posOf = (p: unknown) => (typeof p === "bigint" ? Number(p) : typeof p === "number" && p >= 0 ? p : null);
+            if (typeof data === "string") {
+                const enc = encodingOf(typeof c === "string" ? c : typeof b === "string" ? b : undefined) ?? "utf8";
+                this.#writer("write");
+                return { bytesWritten: await this.#put(encode(data, enc), posOf(typeof b === "string" ? null : b)), buffer: data };
+            }
+            const v = bytesOf(data, "utf8");
+            let offset: number, length: number, position: unknown;
+            if (b && typeof b === "object") {
+                const o = b as { offset?: number; length?: number; position?: unknown };
+                offset = o.offset ?? 0; length = o.length ?? v.byteLength - offset; position = o.position ?? null;
+            } else { offset = (b as number) ?? 0; length = (c as number) ?? v.byteLength - offset; position = d ?? null; }
+            if (!Number.isInteger(offset) || offset < 0 || offset > v.byteLength) throw codeError("ERR_OUT_OF_RANGE", `The value of "offset" is out of range. It must be >= 0 && <= ${v.byteLength}. Received ${offset}`, RangeError);
+            if (!Number.isInteger(length) || length < 0 || offset + length > v.byteLength) throw codeError("ERR_OUT_OF_RANGE", `The value of "length" is out of range. It must be >= 0 && <= ${v.byteLength - offset}. Received ${length}`, RangeError);
+            this.#writer("write");
+            return { bytesWritten: await this.#put(v.subarray(offset, offset + length), posOf(position)), buffer: data };
+        }
+        /** `data` (a string, bytes, or an iterable of them) from the handle's position, as Node's `filehandle.writeFile`. */
+        async writeFile(data: unknown, options?: unknown): Promise<void> {
+            noCallback("writeFile", [data, options]);
+            const o = (typeof options === "string" ? { encoding: options } : options ?? {}) as { encoding?: unknown; signal?: AbortSignal };
+            const enc = encodingOf(o.encoding) ?? "utf8";
+            this.#writer("write");
+            if (o.signal?.aborted) throw abortError();
+            const iterable = typeof data !== "string" && !ArrayBuffer.isView(data) && data !== null && typeof data === "object"
+                && (Symbol.asyncIterator in data || Symbol.iterator in data);
+            if (!iterable) { await this.#put(bytesOf(data, enc), null, o.signal); return; }
+            for await (const part of data as AsyncIterable<unknown>) await this.#put(bytesOf(part, enc), null, o.signal);
+        }
+        /** As `writeFile`: Node's `filehandle.appendFile` is the same call, the handle's flags deciding where it lands. */
+        async appendFile(data: unknown, options?: unknown): Promise<void> { return this.writeFile(data, options); }
+        /** The file cut or zero-filled to `len` bytes; the handle's position stays. */
+        async truncate(len: unknown = 0): Promise<void> {
+            const w = this.#writer("ftruncate");
+            const n = typeof len === "number" && len > 0 ? Math.floor(len) : 0;
+            await ask("truncate", [this.fd, n], "ftruncate", w.given);
+            this.#size = n;
+        }
+        /** Nothing to flush: what was written lands at `close`, which is when another open sees it. */
+        async sync(): Promise<void> { if (this.#closed) throw nodeError("EBADF", "fsync"); }
+        async datasync(): Promise<void> { if (this.#closed) throw nodeError("EBADF", "fdatasync"); }
+        /**
+         * Closes the handle; closing it again resolves, as Node's does. A handle opened for writing commits here: the
+         * file lands, or the commit's error (ENOSPC, EACCES, …) is thrown with the path and the file is as it was.
+         */
         async close(): Promise<void> {
             if (this.#closed) return;
             this.#closed = true;
+            if (this.#w) {
+                const { txn, given } = this.#w;
+                try {
+                    await call("closeWrite", [this.fd]);
+                    await call("commitTx", [txn]);
+                } catch (e) {
+                    await call("abortTx", [txn]).catch(() => undefined);
+                    throw asNodeError(e, "close", given);
+                }
+                return;
+            }
             if (!this.#dir) await ask("close", [this.fd], "close");
         }
-        async write(): Promise<never> { throw nodeError("EBADF", "write"); }
-        async writeFile(): Promise<never> { throw nodeError("EBADF", "write"); }
-        async appendFile(): Promise<never> { throw nodeError("EBADF", "write"); }
-        async truncate(): Promise<never> { throw nodeError("EBADF", "ftruncate"); }
         async [Symbol.asyncDispose](): Promise<void> { await this.close(); }
     }
 
@@ -459,10 +624,29 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
         }
     }
 
-    /** Open for reading; any other flag writes, which is EROFS until the write side lands. */
+    /**
+     * Open as Node's `open` does: for reading, or with a flag that writes (`w`, `a`, `r+`, `wx`, …), its own transaction
+     * on the reader, which lands at the handle's close. While writes are off, a flag that writes is EROFS.
+     */
     async function open(path: unknown, flags: unknown = "r"): Promise<FileHandle> {
         const given = pathArg(path);
-        if (flags !== "r" && flags !== 0 && flags !== undefined) throw nodeError("EROFS", "open", given);
+        const spec = flagSpec(flags);
+        if (spec.write) {
+            if (!writes) throw nodeError("EROFS", "open", given);
+            const { rel } = locate(given, "open");
+            if (rel === null) throw nodeError("EISDIR", "open", given);
+            // A trailing slash names a folder: a file there is ENOTDIR, anything else is EISDIR, as Node's.
+            if (resolveFsPath(given).dirOnly) throw nodeError((await codeOf(statOf(given, "open"))) === "ENOTDIR" ? "ENOTDIR" : "EISDIR", "open", given);
+            const txn = await ask<number>("begin", [], "open", given);
+            let o: { wfd: number; size: number };
+            try { o = await ask<{ wfd: number; size: number }>("openWrite", [rel, spec.write, txn], "open", given); } catch (e) {
+                await call("abortTx", [txn]).catch(() => undefined);
+                // A folder is EISDIR before it is read-only, as Linux checks (`/files/agent`, `/files/attached`).
+                if ((e as NodeError)?.code === "EROFS" && (await statOf(given, "open").catch(() => null))?.kind === "dir") throw nodeError("EISDIR", "open", given);
+                throw e;
+            }
+            return new FileHandle(o.wfd, o.size, false, { txn, given, read: spec.read, append: spec.append });
+        }
         const { rel, dirOnly } = locate(given, "open");
         // `/` opens as a folder does; reading it is EISDIR.
         if (rel === null) return new FileHandle(-1, 0, true);
@@ -474,6 +658,24 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
         }
         if (dirOnly) { await call("close", [o.fd]).catch(() => undefined); throw nodeError("ENOTDIR", "open", given); }
         return new FileHandle(o.fd, o.size, false);
+    }
+
+    /**
+     * Write `data` to `file` (a path, or a handle, which writes from its position) through one open with `flag`: the
+     * file lands whole at the close, or, on an error or an abort, is as it was.
+     */
+    async function writeThrough(file: unknown, data: unknown, options: unknown, flag: string): Promise<void> {
+        if (file instanceof FileHandle) return file.writeFile(data, options);
+        const o = (typeof options === "string" ? { encoding: options } : options ?? {}) as { flag?: unknown; signal?: AbortSignal };
+        const given = pathArg(file);
+        encodingOf((o as { encoding?: unknown }).encoding);
+        if (o.signal?.aborted) throw abortError();
+        const h = await open(given, o.flag ?? flag);
+        try { await h.writeFile(data, options); } catch (e) {
+            await aborters.get(h)?.();
+            throw e;
+        }
+        await h.close();
     }
 
     /** The EventEmitter and stream members a ReadStream has and this one does not: each refuses by name. */
@@ -525,8 +727,7 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
             const enc = encodingOf(options);
             const flag = options && typeof options === "object" ? (options as { flag?: unknown }).flag : undefined;
             const given = pathArg(path);
-            if (flag !== undefined && flag !== "r") throw nodeError("EROFS", "open", given);
-            const h = await open(given);
+            const h = await open(given, flag ?? "r");
             try {
                 if (h.fd < 0) throw nodeError("EISDIR", "read", given);
                 const b = await h.readFile(options && typeof options === "object" ? { signal: (options as { signal?: AbortSignal }).signal } : undefined) as Uint8Array;
@@ -560,13 +761,13 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
             if (s.kind !== "dir") throw nodeError("ENOTDIR", "opendir", given);
             return new Dir(given, rel);
         },
-        async stat(path: unknown) { const given = pathArg(path); return new Stats(await statOf(given, "stat")); },
-        async lstat(path: unknown) { const given = pathArg(path); return new Stats(await statOf(given, "lstat")); },
+        async stat(path: unknown) { const given = pathArg(path); return statsOf(await statOf(given, "stat")); },
+        async lstat(path: unknown) { const given = pathArg(path); return statsOf(await statOf(given, "lstat")); },
         async access(path: unknown, mode: unknown = CONSTANTS.F_OK) {
             const given = pathArg(path);
             const s = await statOf(given, "access");
             const m = typeof mode === "number" ? mode : 0;
-            if (m & CONSTANTS.W_OK) throw nodeError("EROFS", "access", given);
+            if (m & CONSTANTS.W_OK && roOf(s)) throw nodeError("EROFS", "access", given);
             if (m & CONSTANTS.X_OK && s.kind !== "dir") throw nodeError("EACCES", "access", given);
         },
         async realpath(path: unknown) {
@@ -591,22 +792,33 @@ export function mlFs(call: FsTransport): Record<string, unknown> {
             throw nodeError(there ?? await linkRefusal(given, "link"), "link", from, given);
         },
         open: (path: unknown, flags?: unknown) => open(path, flags),
+        writeFile: (file: unknown, data: unknown, options?: unknown) => writeThrough(file, data, options, "w"),
+        appendFile: (file: unknown, data: unknown, options?: unknown) => writeThrough(file, data, options, "a"),
+        /** `len` bytes of the file at `path` (0 by default), cut or zero-filled, landing at once. */
+        async truncate(path: unknown, len?: unknown) {
+            const h = await open(pathArg(path), "r+");
+            try { await h.truncate(len); } catch (e) { await aborters.get(h)?.(); throw e; }
+            await h.close();
+        },
     };
     // A mode or times: nothing to change on a writable node, EROFS on a read-only one. An owner: EPERM, or EROFS on a
     // read-only node. A missing path is ENOENT first, as Node's.
     for (const [name, syscall] of Object.entries(NOOP_ATTR_OPS))
         members[name] = async (path: unknown) => {
             const given = pathArg(path);
-            if ((await statOf(given, syscall)).readonly) throw nodeError("EROFS", syscall, given);
+            if (roOf(await statOf(given, syscall))) throw nodeError("EROFS", syscall, given);
         };
     for (const [name, syscall] of Object.entries(OWNER_OPS))
         members[name] = async (path: unknown) => {
             const given = pathArg(path);
             const s = await statOf(given, syscall);
-            throw nodeError(s.readonly ? "EROFS" : "EPERM", syscall, given);
+            throw nodeError(roOf(s) ? "EROFS" : "EPERM", syscall, given);
         };
-    for (const [name, syscall] of Object.entries(WRITES))
-        members[name] = async (path: unknown) => { throw nodeError("EROFS", syscall, typeof path === "string" ? path : undefined); };
+    // While writes are off, a file write is EROFS before anything is opened, as before the write side; a name change is
+    // EROFS until it lands.
+    const erofs = (syscall: string) => async (path: unknown) => { throw nodeError("EROFS", syscall, typeof path === "string" ? path : undefined); };
+    if (!writes) for (const [name, syscall] of Object.entries(FILE_WRITES)) members[name] = erofs(syscall);
+    for (const [name, syscall] of Object.entries(NAME_WRITES)) members[name] = erofs(syscall);
 
     const fs: Record<string, unknown> = {};
     for (const [name, fn] of Object.entries(members)) {

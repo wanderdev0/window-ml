@@ -759,3 +759,57 @@ test("a trusted session-resumed clears currentPage; the page's copy of the note 
     assert.equal(ix.get("aaaa0001").currentPage, undefined);
     assert.deepEqual(ix.get("aaaa0001").page, { url: "https://resumed.example/", tabId: TAB_A });
 });
+
+// --- a run moved to another tab by the person (MOVE_RUN.md): `onTab`, the move's writer of the owner and the row's page ---
+
+test("onTab: the row names the new tab and its page, the binding follows, and the old tab's currentPage goes", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0001"), bg(TAB_A));
+    ix.pageMoved(TAB_A, "https://site/elsewhere");
+    const row = ix.onTab("mmmm0001", TAB_B, { url: "https://other/doc", title: "Other" });
+    assert.deepEqual(row.page, { url: "https://other/doc", title: "Other", tabId: TAB_B });
+    assert.equal(row.currentPage, undefined, "the old tab's navigation is not the new tab's page");
+    assert.deepEqual(ix.binding("mmmm0001"), { tabId: TAB_B, hostedBy: "background" });
+    assert.equal(ix.onTab("nobody01", TAB_B, { url: "https://other/doc" }), null, "a session not held: nothing");
+});
+
+test("onTab changes the owner and the page only: who started the session, its kind and its status stay", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0002", { startedBy: { kind: "person", surface: "hud" } }), bg(TAB_A));
+    ix.ingest(result("mmmm0002"), bg(TAB_A));
+    const before = structuredClone(ix.get("mmmm0002"));
+    const after = ix.onTab("mmmm0002", TAB_B, { url: "https://other/doc", title: "Other" });
+    const strip = ({ page: _p, currentPage: _c, lastTs: _l, ...rest }) => rest;
+    assert.deepEqual(strip(after), strip(before));
+});
+
+test("onTab: a trusted event from the tab it LEFT does not move the owner back; one from the new tab, or a replaced id, does", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0003"), bg(TAB_A));
+    ix.onTab("mmmm0003", TAB_B, { url: "https://other/doc" });
+    ix.ingest(step("mmmm0003", 1), bg(TAB_A));
+    assert.equal(ix.binding("mmmm0003").tabId, TAB_B, "a late event from the old tab");
+    ix.ingest(step("mmmm0003", 2), bg(TAB_C));
+    assert.equal(ix.binding("mmmm0003").tabId, TAB_C, "a tab Chrome handed a new id: the run's events follow it");
+    // Moved back by the person: the tab it left is now the other one.
+    ix.onTab("mmmm0003", TAB_A, { url: "https://site/11" });
+    ix.ingest(step("mmmm0003", 3), bg(TAB_C));
+    assert.equal(ix.binding("mmmm0003").tabId, TAB_A);
+});
+
+test("onTab after leftTab: the row names a tab again, and nothing of the detach says no tab", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0004"), bg(TAB_A));
+    ix.leftTab("mmmm0004");
+    assert.equal(ix.binding("mmmm0004").tabId, undefined);
+    const row = ix.onTab("mmmm0004", TAB_B, { url: "https://other/doc" });
+    assert.equal(row.page.tabId, TAB_B);
+    assert.equal(ix.binding("mmmm0004").tabId, TAB_B);
+});
+
+test("onTab with no page (privacy mode covers the tab, or the switch could not be read): the row names the tab and no URL or title", () => {
+    const ix = index();
+    ix.ingest(start("mmmm0005"), { ...bg(TAB_A), page: { url: "https://site/11", title: "Site" } });
+    const row = ix.onTab("mmmm0005", TAB_B, {});
+    assert.deepEqual(row.page, { url: "", tabId: TAB_B }, "neither the covered page nor the one it left");
+});

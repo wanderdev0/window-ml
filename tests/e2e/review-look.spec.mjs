@@ -15,6 +15,7 @@ import { test, expect } from "@playwright/test";
 import http from "node:http";
 import { launchExtension, configureExtension, inShell, waitInShell, waitForMl, approveOrigin, onChannel, warUrl } from "./harness.mjs";
 import { TAMPERED, RESTYLED_COVERS, MOVED_COVERS } from "../../src/sw/shot-mask.ts";
+import { spansPanel, steadyCounts } from "./panel-painted.mjs";
 
 /** A page that is one flat green with a transparent target box at (300,300) 200×100, on a local http server. */
 async function greenSite() {
@@ -66,28 +67,59 @@ async function setup(ext, site) {
     await page.bringToFront();
     const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, site.url);
     const bare = () => ext.sw.evaluate((id) => globalThis.__mlWorkerVisionForTest.captureRunTab(id), tabId);
-    // Wait for the panel to be OPEN where a capture sees it: laid out against the viewport's right edge, and painted from
-    // its left edge. A fixed wait let a loaded runner take a test's "before" capture with the panel still closed or
-    // sliding in, so every pixel of it read as moved (260640 outside "before" on #1634's run, in two rows at once).
-    await expect.poll(async () => {
-        const r = await panelRect(page);
-        if (Math.round(r.x + r.w) !== await page.evaluate(() => window.innerWidth)) return false;
-        const box = await paintBox(page, (await bare()).dataUrl);
-        return !!box && box.left <= r.x;
-    }, { timeout: 15000, intervals: [100, 250, 500] }).toBe(true);
+    // Wait for the panel to be OPEN and its app PAINTED where a capture sees it. The host's rect starts at the shell's own
+    // tab, which paints as soon as the slide ends, while the app's iframe stays transparent until it paints: a gate on
+    // "something paints at the panel's left edge" (#1667) passed on the tab alone, and a row's "before" capture was a
+    // 46-px strip where its "after" was the whole 408-px panel (262926 apart; 260640 = 362 x 720 outside "before"). So
+    // the paint box must span the panel's rect, then two captures in a row must agree (tests/e2e/panel-painted.mjs).
+    const painted = await waitPainted(page, bare);
     return {
-        page, tabId, bare,
+        page, tabId, bare, painted,
         shoot: () => ext.sw.evaluate((id) => globalThis.__mlWorkerVisionForTest.workerShot(id).then((s) => ({ dataUrl: s.dataUrl }), (e) => ({ error: String(e?.message || e) })), tabId),
         /** Put `text` in the page's own stylesheet (replacing the last one), and let it paint. */
         css: async (text) => { await page.evaluate((t) => { let s = document.getElementById("atk"); if (!s) { s = document.createElement("style"); s.id = "atk"; document.head.append(s); } s.textContent = t; }, text); await page.waitForTimeout(150); },
     };
 }
 
+/**
+ * Wait, bounded, until a bare capture's paint box spans the panel's rect (the app painted, not only the tab) with the host
+ * slid fully in, and then until two captures in a row count the same extension pixels.
+ * @returns {{ firstBox: object, firstWidth: number, count: number, ms: number }} the box at the first capture that spanned
+ *   the panel (the H1/H2 probe), the steady count, and how long it took
+ * @throws {Error} on timeout, naming the last paint box, the panel's rect and the last two counts
+ */
+async function waitPainted(page, bare, timeout = 15000) {
+    const t0 = Date.now();
+    let firstBox = null, prev = null, last = { box: null, rect: null, counts: [] };
+    while (Date.now() - t0 < timeout) {
+        const rect = await panelRect(page);
+        const slid = Math.round(rect.x + rect.w) === await page.evaluate(() => window.innerWidth);
+        const { dataUrl } = await bare();
+        const box = await paintBox(page, dataUrl);
+        const spans = slid && spansPanel(box, rect);
+        const n = spans ? await offGreen(page, dataUrl) : null;
+        last = { box, rect, counts: [prev?.n ?? null, n] };
+        if (spans && !firstBox) firstBox = box;
+        if (spans && prev?.spans && steadyCounts(prev.n, n)) return { firstBox, firstWidth: firstBox.width, count: n, ms: Date.now() - t0 };
+        prev = { spans, n };
+        await page.waitForTimeout(150);
+    }
+    throw new Error(`setup: the panel was not painted and steady within ${timeout} ms: last paint box ${JSON.stringify(last.box)}, panel ${JSON.stringify(last.rect)}, last two counts ${JSON.stringify(last.counts)}${firstBox ? `; first spanning box ${JSON.stringify(firstBox)}` : "; no capture ever spanned the panel"}`);
+}
+
 /** Run `fn` with a fresh extension and green site, closing both after. */
 async function withShell(fn) {
     const site = await greenSite();
     const ext = await launchExtension();
-    try { await fn(await setup(ext, site), ext, site); } finally { await ext.close(); await site.close(); }
+    try {
+        const s = await setup(ext, site);
+        try { await fn(s, ext, site); } catch (e) {
+            // The probe that tells a slow first paint (the box spanned the panel at setup) from a later blank or reload (it
+            // did, and a row's capture then shrank): what setup saw when it let the row start, on every failure after it.
+            if (e instanceof Error) e.message += `\n[setup] paint box when the panel first spanned: width ${s.painted.firstWidth} (${JSON.stringify(s.painted.firstBox)}); steady count ${s.painted.count} after ${s.painted.ms} ms`;
+            throw e;
+        }
+    } finally { await ext.close(); await site.close(); }
 }
 
 /** Put `text` in a stylesheet inside our shadow root, from the shell's own world (the page no longer can: attack 17). */

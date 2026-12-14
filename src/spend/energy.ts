@@ -25,7 +25,7 @@
 import type { ElectricityPrice } from "../contract/contract-chat";
 import type { ComputeInfo, ProcessModelResponse, Wire } from "../resource/events-wire";
 import { normModel } from "../resource/resource-model";
-import { isOffPeak } from "./price-book";
+import { costOfJ, rateAt } from "./electricity-price";
 
 /** A power source's energy counter at one reading: its scope, the counter (mJ), where it wraps, and its watts when the
  *  source reports them too. */
@@ -77,8 +77,6 @@ const MAX_W = 10_000;
 const COARSE_W = 1;
 
 const SCOPES: readonly string[] = ["wall", "system", "gpu", "cpu"];
-
-const J_PER_KWH = 3.6e6;
 
 /**
  * One power reading from a sample frame's `info.compute`, at `t` (ms): each GPU's board power in watts by its `gpu_id`
@@ -214,13 +212,6 @@ export function genSpan({ at, session = null, model = null, promptMs, evalMs }: 
     return ms > 0 ? { from: at - ms, to: at, session, model } : null;
 }
 
-/** The electricity rate (per kWh) at moment `t` (ms) under a call's recorded price: the tariff's half for that moment. */
-export function rateAt(price: ElectricityPrice | null | undefined, t: number): number | null {
-    const tariff = price?.tariff;
-    if (tariff) return isOffPeak(new Date(t), tariff.offPeakHours, tariff.offPeakWeekends, tariff.tz) ? tariff.offPeakPerKwh : tariff.normalPerKwh;
-    return price?.perKwh ?? null;
-}
-
 const median = (xs: number[]): number | null => {
     if (!xs.length) return null;
     const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
@@ -321,8 +312,8 @@ export function priceShare(share: Share, price: ElectricityPrice | null | undefi
     for (const [t, J, above] of share.at) {
         const r = rateAt(price, t);
         if (!(r! > 0)) return none;
-        cost += (J / J_PER_KWH) * r!;
-        if (costAbove != null) costAbove += (Math.max(0, above!) / J_PER_KWH) * r!;
+        cost += costOfJ(J, r!);
+        if (costAbove != null) costAbove += costOfJ(Math.max(0, above!), r!);
     }
     return { cost, costAbove, currency: price.currency || null };
 }

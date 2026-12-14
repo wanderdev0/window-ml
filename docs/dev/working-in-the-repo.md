@@ -139,8 +139,9 @@ file, so a move made with it never trips this.
 **RULE — JSDoc that CONTRADICTS the code is a defect; JSDoc that is INCOMPLETE is not.** In a `.ts` file the
 compiler treats JSDoc as prose — `@param` names and types are never checked — and this repo lifts the
 contract's JSDoc verbatim into what the MODEL reads, so drift there ships a wrong API reference. `node
-scripts/check-jsdoc.mjs` reports three things: a doc block immediately followed by another doc block (it
-documents nothing), a `@param` naming something the declaration does not have, and a `@param {string}` on an
+scripts/check-jsdoc.mjs` reports three things: a doc block followed by another doc block with only whitespace
+between (it documents nothing; the file's module header is exempt, and under `--new` this one is ratcheted by
+line, not by file), a `@param` naming something the declaration does not have, and a `@param {string}` on an
 `x: number` — the last only when both are concrete primitives that disagree, because `{Object}` for a `Record`
 is JSDoc's own vaguer spelling rather than drift. A MISSING `@param` is never reported, and neither is a block
 above `range: mlRange,` — a member documented where it joins the API but declared in another file, so nothing

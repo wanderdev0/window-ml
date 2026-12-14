@@ -187,6 +187,32 @@ wrapped in a `SessionEventEnvelope`: `v`, the global `session` id, an `epoch` an
   since `dirs` holds paths: the hub never reads it, and a hint its ring replays costs only a re-list. Additive: a client
   that does not know the type ignores it and loses nothing but freshness.
 
+- **`omitted`: what the runtime left out of an event so it fits one hub message.** The hub closes a connection that
+  sends a payload over its limit, and one screenshot step can be larger, so over a hub every event, live and in a
+  `session.backfill` page, goes through one rule (`fitEvent`, `src/session/fit-event.ts`) at one budget (the hub's
+  `max_payload_bytes` less a fixed room), and the two copies of an event agree. Measured in UTF-8 bytes of the JSON.
+  Every picture (`data:image/`, anywhere in the event except in the card of an event a person may answer: a gate's
+  `arguments`, `askWhy`, `argIssues`, a step's `asks`, a start `ask`, whose card is whole or the stub) goes first and
+  `omitted` is `["images"]`; then the largest other top-level fields, the text last, each named in `omitted`. A field a
+  reader dereferences without a guard (`request`) is reduced to a skeleton of the same shape, never removed. The fields
+  an approval card needs (`arguments`, `askWhy`, `asks`, the step's identity) are never dropped one at a time: a gate is
+  whole, or it is the STUB, `omitted: "all"`, which keeps only which event it is, carries `approvalOnComputer: true` IN
+  PLACE OF `awaitingApproval`, and is drawn "This approval waits on the computer" with no buttons; a client released
+  before `omitted` reads a running step, never a gate it could approve without its arguments. A site's start ask
+  (`agent-start-ask`) that cannot fit keeps its kind and its `ask`, cut to a skeleton (the site's `task`, `instructions`
+  and tool `lines` emptied), with `approvalOnComputer: true`; no client over a hub draws a start card's buttons
+  (SITE_ACCESS_SLICE3.md, Q7). An index row is fitted the same way, never a row or a field removed: its free text
+  (`page.title`, `title`, `task`, `model`, `startedBy.name`, `lineage.request`) is halved, longest first, ending in "…",
+  and a URL (`page.url`, `currentPage.url`) is cut once to what names its site: `https://host/…`,
+  `data:image/png;base64,…`, `<scheme>:…` for an opaque origin, and "…" for a host longer than 253 characters or
+  anything unparseable, so a reader that takes a host from it gets the real one or none. An upsert is fitted to a whole
+  frame. A `snapshot` is one frame, each row fitted to an equal share of it, row 0 included. One that still does not fit
+  is not sent, the connection stays up, and the hub's own log records "index frame dropped" (Open, "Index size"). An
+  event even the stub cannot fit is not sent, and the session's execution log records `hub frame-dropped (too-large)`. A
+  client draws "Too large to show over the hub; open this session on the computer." beside a slimmed event. Slimming is
+  on the wire only: the store, the export, the archive and the model's reads hold the whole event. Additive: an older
+  client ignores `omitted` and draws what arrived.
+
 ## Render descriptors: new kinds and fallbacks
 
 Tool output reaches a client as render descriptors (`renderIn` / `renderOut` on a step, `RenderDescriptor` in
@@ -219,7 +245,7 @@ runtime answers a type or option it does not offer with `unsupported`.
 | --- | --- | --- | --- |
 | `session.send`: text, images, files, or any of them; steers a running agent or starts the next turn. `files` (`AttachedFile[]`: `{ name, type, text }`, decoded text) is checked by the runtime (at most 10, a name of at most 255 characters, at most 32,000 characters of text across them, else `invalid` with the reason, never trimmed) and goes into the message as `<file>` blocks. A message with only files is valid; the same `files` field is on `chat.start` and `agent.start`. With `attachPdf`, a file to a chat may be a PDF, `{ name, type, data }` with its bytes as base64 (at most 20 MB), or over the hub `{ name, type, sha256, bytes }` naming one sent ahead in `file.put` chunks, which the runtime puts back first (`invalid`, "send it again", when it does not hold it): as a PDF only when `type` is `application/pdf`, and for any other type as the text its bytes decode to (UTF-8, no NUL), refused `invalid` naming the file when they are not text. A text file that will not go whole is sent ahead the same way, under its own type: the runtime reads it before the turn and answers `invalid` with the reason when it will not read, and sends its pages in order while their text fits (a share of the loaded model's context, else the text cap), naming the rest. On `agent.start`, and on any later message to a run the worker built, it is read the same way and held for the run's session as an `@file:` pointer, the message carrying its outline; there a text file is held as a pointer too, sent whole while the message's text fits and past that as its outline (the held text and PDFs at most 20 MB together), and a typed message of 4,000 characters or more is also held as `@file:"pasted text"`, named in one line after it (FILE_ATTACHMENTS.md, "Every attachment to an agent run as a pointer"). To a run a page built, a PDF or text past 32,000 characters is `invalid` with the reason ("this run was built by the page…"), never sent without it. `vision: true` on `session.send` (a chat) and `chat.start` claims the model sees images: sent when the person said yes, or when the model's vision is not reported and the person has not said no (Shane's ruling, 2026-11-15; a LOCAL model reported without image input is never claimed, and a cloud model's vision counts as not reported whatever its kinds list says); without it, images for a model whose vision is not reported and no reader model set are refused `unsupported` with the sentence (FILE_ATTACHMENTS.md). With files, a running agent is not steered directly (a steer carries text only) but through its page or the worker's resume, which frame it. A message takes at most 8 images (`TURN_IMAGES_MAX`) on every command and surface, else `invalid` ("a message takes up to 8 images; remove N"), never cut. Images on a message to a run the worker built go where its first turn's went (to a driver that sees, or as the reader's notes, `routeTurnImages`), on a steer as on its next turn; vision not known and no reader is `unsupported`, before anything is sent | drive | `attachFiles` for `files` | `sessionSend` → `ML_SESSION_REMOTE` / the page's handle registry |
 | `session.cancel` | drive | | `sessionCancel` → `CANCEL_RUN` |
-| `session.continue`: past the step cap, or after a failure (its Retry). A failure between steps (the model call cut mid-answer, the server's error written into the stream, an HTTP error) stored the history the turn reached, so Retry asks the call that failed again from the last finished step and no tool runs twice; a tool's own throw is its result, never a failure. A turn that failed with a step's calls still unanswered (the loop itself threw mid-step) stored nothing: on a first turn Retry is refused, `unavailable` here ("the page this session ran on is not reachable (reloaded, or the extension cannot run there)") and in the sidebar and the HUD the refused turn's line "The page that started this conversation is no longer open in this tab, so this message was not sent."; on a later turn Retry asks again from the end of the turn before, without the failed turn's message. Either form takes an optional `maxSteps` the person chose (a whole number, 1 to `MAX_CONTINUE_STEPS`; anything else is `invalid`, never rounded). Omitted keeps the cap the run was started with. A budget given here STICKS for the run's later turns, and the runtime announces it with an `agent-cap` so every surface counts against the same number. Answers `{ maxSteps }` when one was applied | drive | | `continueRun` |
+| `session.continue`: past the step cap, or after a failure (its Retry). A failure between steps (the model call cut mid-answer or closed before its end marker, the server's error written into the stream, an HTTP error) stored the history the turn reached, so Retry asks the call that failed again from the last finished step and no tool runs twice; a tool's own throw is its result, never a failure. A turn that failed with a step's calls still unanswered (the loop itself threw mid-step) stored nothing: on a first turn Retry is refused, `unavailable` here ("the page this session ran on is not reachable (reloaded, or the extension cannot run there)") and in the sidebar and the HUD the refused turn's line "The page that started this conversation is no longer open in this tab, so this message was not sent."; on a later turn Retry asks again from the end of the turn before, without the failed turn's message. Either form takes an optional `maxSteps` the person chose (a whole number, 1 to `MAX_CONTINUE_STEPS`; anything else is `invalid`, never rounded). Omitted keeps the cap the run was started with. A budget given here STICKS for the run's later turns, and the runtime announces it with an `agent-cap` so every surface counts against the same number. Answers `{ maxSteps }` when one was applied | drive | | `continueRun` |
 | `session.delete` | drive | `persistence` for saved sessions | nothing |
 | `session.rename`: a person's title, trimmed and capped (80); empty returns to a generated one; the row's `title` and `renamed` change by `upsert` | drive | | nothing |
 | `session.model`: switch the model from now on: a chat's next turn, a running agent's next model call (never one under way), a finished run's next turn; answers `{ model, applies: "next-step" \| "next-turn" }`; a model the runtime does not offer or its whitelist excludes is `invalid`; a session whose model belongs to the page running it is `unsupported`; the row's `model` changes by `upsert` at once | drive | `switchModel` | nothing |
@@ -259,6 +285,12 @@ It reads UPWARDS — the page ending just before `before`, oldest-first within t
 scrolls a transcript back. `before` and `from` are positions in the SESSION'S OWN HISTORY, 0 being its first event
 ever, and deliberately not the stream cursor: a cursor counts across every session on a runtime and is not kept for
 an event once it is on disk. A client pages by handing back the `from` it was given.
+
+**Over a hub a page is cut by BYTES as well as by count.** The runtime hands the handler its own budget
+(`CommandFrom.resultBytes`, from the hub's limit and the sealed result's overhead; never read from the command), each
+event is fitted as on the live stream (`omitted`, above), and whole events are packed newest first until the next would
+not fit. A page always carries at least one event, so `from` always moves down, and a page of screenshots that would be
+tens of megabytes arrives as several pages. A local caller gets the count alone and whole events.
 
 **Where the first page starts.** A subscription says where its events begin: `backfilled.from` is the history
 position of the contiguous run of events the stream ended with, and each event may carry its own `pos`. A client's
@@ -700,4 +732,11 @@ capabilities get protobuf messages with the hub; the event payload moves to prot
 - **The local runtime's id** before the extension has a key, and how the chat page avoids showing the same browser
   twice once it also connects to the hub.
 - **`session.send` for a chat** needs a background-hosted chat, which does not exist yet.
-- **Index size**: whether a snapshot pages once a runtime has thousands of saved sessions.
+- **Index size**: whether a snapshot pages once a runtime has thousands of saved sessions. Today the index holds at most
+  800 rows (300 unsaved, `SessionIndex`'s cap; 500 saved, `STORE_MAX_SESSIONS`, pinned ones among them). Over a hub a
+  snapshot is one frame of about 1,027,072 bytes of rows: a typical row is about 700 bytes, and at 800 rows each is cut
+  to a share of 1,283 bytes. A row's fixed fields can reach 1,546 bytes (two 253-character hosts, 64-character ids,
+  every count at its largest); an index of 800 such rows does not fit after every cut, and its snapshot is dropped and
+  logged (`omitted`, above), as is any snapshot of a runtime past its own caps.
+- **A site's start ask is not shown on the chat page or the phone**, whole or cut to fit a hub (`omitted`, above):
+  SITE_ACCESS_SLICE3.md, Q7. Whether a phone should say that a start request waits on the computer is open.

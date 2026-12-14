@@ -57,6 +57,7 @@ export function flatDetail(e: { detail?: RunLogDetail }): Record<string, string 
 //         answer-capped (reason: rows|columns|cell|cell-type|text|image|result): a page's answer cut to pageRead's caps
 //   cdp   attached (reason: already) · refused (reason: permission|busy) · detached
 //   tab   pinned (reason: hosting) · released · replaced
+//   hub   frame-dropped (reason: too-large): a session event that could not be fitted to the hub's limit (fit-event.ts) did not reach a remote reader
 //   cell  facts: one per exec/python_exec cell, detail `{ seq, cell }` (nested; docs/spec/CELL_FACTS.md); never model-facing
 //
 // Levels: `warn` for a page discarded (and then reloaded); `error` for a page unreachable, a reload that failed

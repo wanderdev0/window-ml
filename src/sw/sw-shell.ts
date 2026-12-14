@@ -138,6 +138,7 @@ function nativePort(port: chrome.runtime.Port): HostPort {
         send: (m) => port.postMessage(m),
         onMessage: (cb) => port.onMessage.addListener((m) => cb(m)),
         onClose: (cb) => port.onDisconnect.addListener(() => cb(chrome.runtime.lastError?.message || "the process host closed the connection")),
+        close: () => port.disconnect(),
     };
 }
 
@@ -262,10 +263,12 @@ export async function shellStatusRead(): Promise<ShellStatus> {
 /**
  * Ask whether a host answers, whatever the settings say: connect, say hello, close. For the "Check again" the person
  * presses in the installer guide, so ml.sh can be off and no folder set. Nothing is configured and nothing runs; extension
- * pages only (background.ts). A port already open answers without a second one.
+ * pages only (background.ts). A port already open answers without a second one, and so does a connect in flight: the
+ * probe waits for it, whatever it ends in, before deciding.
  */
 export async function probeShell(): Promise<ShellStatus> {
     await hostSeenRead;
+    if (connecting) await connecting.catch(() => undefined);
     if (current && !current.client.isClosed) {
         // An old host stays running after its binary is replaced: with nothing in flight, drop the port so this hello is
         // the new binary's, and the update guide can retire on "Check again".

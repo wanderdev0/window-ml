@@ -215,6 +215,27 @@ test("every python_exec Detached text carries the sign-in hint at the end of its
     assert.ok(withTail.includes(` ${SIGN_IN_HINT}\nOutput so far:\n`), "the hint is the extension's text, never placed after the program's output");
 });
 
+// --- a nested ask raised while the cell is attached (sw-asks.ts): the lease does not wait for the card ---
+
+test("a cell whose ask is still up at its lease detaches as any cell; the card stays, and an allow after the detach still reaches the call", T, async () => {
+    const { hostAsks, raiseAsk } = await import("../src/sw/sw-asks.ts");
+    const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
+    const c = cell({ expectMs: 40, seq: 3 });
+    const unhost = hostAsks({ runId: c.runId, unattended: false, routing: "ui", signal: c.ctl.signal, emit: () => {}, stepOf: () => 3, running: () => true });
+    c.start();
+    const asked = raiseAsk(c.runId, 3, { kind: "sh", facts: { argv: ["true"] }, deadline: { at: Date.now() + 60_000, limitMs: 60_000 } });
+    const r = await c.answer;
+    assert.ok(r.detached, "it detached at its lease with the card up: " + JSON.stringify(r));
+    const keys = [...pendingApprovals.keys()].filter((k) => k.startsWith(`${c.runId}:3#`));
+    assert.equal(keys.length, 1, "the card is still waiting after the detach");
+    assert.equal(resolveApproval(keys[0], { approved: true, source: "user" }), true);
+    const o = await asked;
+    assert.deepEqual([o.allowed, o.state], [true, "allowed"], "the detached cell's call gets the person's answer");
+    c.resolve({ out: "done" });
+    unhost();
+    await done(c);
+});
+
 // --- the kernel lock ---
 
 test("while a cell is detached pyKernelBusy names its task id; once the cell settles it is null again", T, async () => {

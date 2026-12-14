@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { fsOver } from "./ml-fs-harness.mjs";
-import { ML_FS_READFILE_MAX, ML_FS_READ_MAX, ML_FS_ROOTS, ML_FS_CWD, resolveFsPath, Stats, Dirent } from "../src/ml/ml-fs.ts";
+import { ML_FS_READFILE_MAX, ML_FS_READ_MAX, ML_FS_ROOTS, FS_WRITE_OPS, ML_FS_CWD, resolveFsPath, Stats, Dirent } from "../src/ml/ml-fs.ts";
 import { isoServer, ISO_REFUSED, ISO_FS_ASK_MAX, fsArgsOk } from "../src/sw/iso-channel.ts";
 import { fsServer, FS_IDLE_MS, FS_CHANNELS_MAX } from "../src/session/fs-serve.ts";
 import { fsCallFor, FS_CALL_FAILED } from "../src/sw/sw-fs-call.ts";
@@ -66,9 +66,10 @@ test("stat gives Node's fields the reader knows and leaves the rest absent, neve
     assert.equal(s.isSymbolicLink(), false);
     assert.equal(s.mtimeMs, 5000);
     assert.equal(s.mtime.getTime(), 5000);
-    for (const k of ["ino", "dev", "uid", "gid", "nlink", "blocks", "atimeMs", "mode"]) assert.equal(k in s, false, `${k} is absent`);
+    for (const k of ["ino", "dev", "uid", "gid", "nlink", "blocks", "atimeMs"]) assert.equal(k in s, false, `${k} is absent`);
     const d = await fs.stat("/files/attached");
     assert.equal(d.isDirectory(), true);
+    assert.deepEqual([s.mode, d.mode], [0o100444, 0o40555], "the type bits, and read-only permissions where code cannot write");
     assert.deepEqual(await fs.lstat("/files/attached/h1/notes.txt"), s, "lstat answers as stat: no links exist");
 });
 
@@ -183,9 +184,9 @@ test("readFile refuses past ML_FS_READFILE_MAX with Node's code, naming the rang
 
 // --- paths: `/` holds the roots, a relative path starts in /files/agent ---
 
-/** A session with one attachment and one file an earlier run kept under agent/. */
-async function withAgent() {
-    const o = fsOver({ agent: true, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: TEXT }] } });
+/** A session with one attachment and one file an earlier run kept under agent/; `over` as fsOver's (`writes`). */
+async function withAgent(over = {}) {
+    const o = fsOver({ agent: true, ...over, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: TEXT }] } });
     await o.put("s1", "agent/report.csv", "a,b\n1,2\n");
     return o;
 }
@@ -239,6 +240,8 @@ const SPELLINGS = {
     "///": "dir",
     // A trailing slash: a folder satisfies it, a file is ENOTDIR.
     "/files/attached/h1/notes.txt/": "ENOTDIR",
+    "/files/attached/h1/notes.txt/.": "ENOTDIR",
+    "/files/attached/h1/.": "dir",
     "/files/attached/h1/": "dir",
     "/files/": "dir",
     // A root's name as the prefix of a longer one names nothing, nor does a root not served (yet).
@@ -373,8 +376,18 @@ test("every *Sync member, every callback form and each listed member refuses at 
         assert.throws(() => fs[name]("/files"), { code: "ERR_ML_FS_UNSUPPORTED" }, name);
 });
 
+/**
+ * The attribute and link members, each with Node's syscall and its arguments for a path: with writes on, agent/ answers
+ * each as a file system without modes or links does (the two rows below); with writes off, EROFS (the row after them).
+ */
+const ATTR_AND_LINK = [
+    ["chmod", "chmod", (p) => [p, 0o444]], ["utimes", "utime", (p) => [p, 1, 1]], ["lutimes", "lutime", (p) => [p, 1, 1]],
+    ["chown", "chown", (p) => [p, 0, 0]], ["lchown", "lchown", (p) => [p, 0, 0]],
+    ["symlink", "symlink", (p) => ["/files/agent/report.csv", `${p}/l`]], ["link", "link", (p) => ["/files/agent/report.csv", `${p}/l`]],
+];
+
 test("a mode or times: no change and no error on a writable node, EROFS on a read-only one; an owner: EPERM; ENOENT first", T, async () => {
-    const { fs } = await withAgent();
+    const { fs } = await withAgent({ writes: true });
     const before = await fs.stat("/files/agent/report.csv");
     for (const [name, syscall] of [["chmod", "chmod"], ["utimes", "utime"], ["lutimes", "lutime"], ["chown", "chown"], ["lchown", "lchown"]]) {
         const owner = name.endsWith("chown");
@@ -391,7 +404,7 @@ test("a mode or times: no change and no error on a writable node, EROFS on a rea
 });
 
 test("no links: readlink of what exists is EINVAL; symlink and link are EPERM, EROFS in a read-only folder, EEXIST or ENOENT as Node's", T, async () => {
-    const { fs } = await withAgent();
+    const { fs } = await withAgent({ writes: true });
     for (const p of ["/files/agent/report.csv", "/files/agent", "/", "/files/attached/h1/notes.txt"])
         assert.deepEqual((({ code, syscall, path }) => [code, syscall, path])(await fails(fs.readlink(p))), ["EINVAL", "readlink", p]);
     assert.equal((await fails(fs.readlink("/files/agent/nope"))).code, "ENOENT");
@@ -408,6 +421,20 @@ test("no links: readlink of what exists is EINVAL; symlink and link are EPERM, E
     assert.deepEqual(await fs.readdir("/files/agent"), ["report.csv"], "nothing was made");
 });
 
+test("while writes are off, agent/ is read-only too: every attribute and link member, enumerated, is EROFS with the path", T, async () => {
+    const { fs } = await withAgent();
+    for (const [name, syscall, args] of ATTR_AND_LINK) {
+        for (const dir of ["/files/agent", "/files/agent/sub/.."]) {
+            const a = name === "symlink" || name === "link" ? args(dir) : args(`${dir}/report.csv`);
+            const e = await fails(fs[name](...a));
+            assert.deepEqual([e.code, e.syscall, e.path], ["EROFS", syscall, a[0]], `${name} ${a.join(" ")}`);
+        }
+    }
+    const s = await fs.stat("/files/agent");
+    assert.equal(s.mode, 0o40555, "and its listing says so");
+    assert.deepEqual(await fs.readdir("/files/agent"), ["report.csv"], "nothing was made");
+});
+
 test("an encoding outside the list is refused by name, with the list", T, async () => {
     const { fs } = files();
     const e = await fails(fs.readFile("/files/attached/h1/notes.txt", "ucs2"));
@@ -415,14 +442,17 @@ test("an encoding outside the list is refused by name, with the list", T, async 
     assert.match(e.message, /supported: utf8, utf-8, latin1, base64, hex/);
 });
 
-test("every write member, a write flag, and a readFile with a write flag reject EROFS until the write side lands", T, async () => {
+test("while writes are off, every write member, a write flag, and a readFile with a write flag reject EROFS without reaching the reader", T, async () => {
     const { fs, sent } = files();
     const before = sent.length;
     for (const [name, syscall] of [["writeFile", "open"], ["appendFile", "open"], ["mkdir", "mkdir"], ["rmdir", "rmdir"], ["rm", "rm"], ["unlink", "unlink"], ["rename", "rename"], ["copyFile", "copyfile"], ["cp", "cp"], ["truncate", "open"]]) {
         const e = await fails(fs[name]("/files/agent/x", "data"));
         assert.deepEqual([e.code, e.syscall], ["EROFS", syscall], name);
     }
-    for (const flag of ["w", "a", "r+", "wx", "w+", "a+", "ax", 1]) assert.equal((await fails(fs.open("/files/agent/x", flag))).code, "EROFS", String(flag));
+    for (const flag of ["w", "a", "r+", "wx", "w+", "a+", "ax", "rs+", "xa+"]) assert.equal((await fails(fs.open("/files/agent/x", flag))).code, "EROFS", String(flag));
+    // A flag Node does not know is Node's argument error; a numeric one is a form of the binding this one lacks.
+    assert.equal((await fails(fs.open("/files/agent/x", "rw"))).code, "ERR_INVALID_ARG_VALUE");
+    assert.equal((await fails(fs.open("/files/agent/x", 1))).code, "ERR_ML_FS_UNSUPPORTED");
     assert.equal((await fails(fs.readFile("/files/attached/h1/notes.txt", { flag: "w" }))).code, "EROFS");
     assert.equal(sent.length, before, "none of them reached the reader");
     const h = await fs.open("/files/attached/h1/notes.txt");
@@ -438,14 +468,33 @@ test("ml.fs.promises is ml.fs, and ml.fs cannot be changed by the script", () =>
     assert.equal(typeof fs.readFile, "function");
 });
 
-// --- the worker forwards read ops alone ---
+// --- the worker forwards read ops alone, unless built with writes ---
 
-test("a script that calls the channel itself reaches the read ops alone: a write op or a bad shape is never forwarded", T, async () => {
+/** One well-formed request per write op, so the refusal below is the switch's and never the argument check's. */
+const WRITE_REQ = { begin: [], openWrite: ["agent/x", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1] };
+
+test("a server and facade built as production builds them refuse every write op, enumerated from FS_WRITE_OPS: EROFS, never forwarded", T, async () => {
+    const { ask, sent, fs } = files();
+    const before = sent.length;
+    assert.deepEqual(Object.keys(WRITE_REQ).sort(), [...FS_WRITE_OPS].sort(), "a request for each op the worker could forward");
+    for (const op of FS_WRITE_OPS) {
+        assert.equal(fsArgsOk(op, WRITE_REQ[op]), true, `${op}: well-formed`);
+        await assert.rejects(ask({ op: "fs", call: op, args: WRITE_REQ[op] }), { message: ISO_REFUSED.fsReadOnly, code: "EROFS" }, op);
+    }
+    assert.equal(sent.length, before, "no write op reached the relay");
+    // The binding's facade, as sw-isolated-exec.ts builds it (no options): writes off.
+    assert.equal((await fails(fs.writeFile("/files/agent/x", "y"))).code, "EROFS");
+    assert.equal(sent.length, before);
+});
+
+test("a script that calls the channel itself reaches the reader's ops alone: anything else or a bad shape is never forwarded", T, async () => {
     const { ask, sent } = files();
     const before = sent.length;
     for (const req of [
-        { op: "fs", call: "openWrite", args: ["agent/x", "w", 1] },
-        { op: "fs", call: "begin", args: [] },
+        { op: "fs", call: "rename", args: ["agent/a", "agent/b", 1] },
+        { op: "fs", call: "unlink", args: ["agent/a", 1] },
+        { op: "fs", call: "openWrite", args: ["agent/x", "wx", 1] },
+        { op: "fs", call: "write", args: [1, 0, "not base64!"] },
         { op: "fs", call: "setSession", args: ["s2"] },
         { op: "fs", call: "dispose", args: [] },
         { op: "fs", call: "__proto__", args: [] },
@@ -462,9 +511,15 @@ test("a script that calls the channel itself reaches the read ops alone: a write
     assert.equal((await fails(ask({ op: "fs", call: "stat", args: ["../s2"] }))).code, "ENOENT");
 });
 
-test("the arguments each read op takes, enumerated", () => {
-    const ok = [["stat", ["x"]], ["open", [""]], ["opendir", ["", { limit: 1 }]], ["opendir", ["a", { limit: 1, cursor: "c" }]], ["read", [0, 0, 1]], ["read", [1, 2, ML_FS_READ_MAX]], ["fstat", [0]], ["close", [9]]];
-    const bad = [["stat", []], ["stat", [1]], ["open", ["a", "w"]], ["opendir", [""]], ["opendir", ["", null]], ["opendir", ["", { limit: -1 }]], ["opendir", ["", { limit: 1, cursor: 2 }]], ["read", [0, 0]], ["read", [0.5, 0, 1]], ["read", [0, 0, ML_FS_READ_MAX + 1]], ["fstat", ["0"]], ["close", []]];
+test("the arguments each op takes, enumerated", () => {
+    const chunkB64 = Buffer.alloc(ML_FS_READ_MAX).toString("base64");
+    const ok = [["stat", ["x"]], ["open", [""]], ["opendir", ["", { limit: 1 }]], ["opendir", ["a", { limit: 1, cursor: "c" }]], ["read", [0, 0, 1]], ["read", [1, 2, ML_FS_READ_MAX]], ["fstat", [0]], ["close", [9]],
+        ["begin", []], ["openWrite", ["agent/x", "w", 1]], ["openWrite", ["agent/x", "a", 1]], ["openWrite", ["agent/x", "r+", 1]], ["openWrite", ["agent/x", "x", 1]],
+        ["write", [1, 0, ""]], ["write", [1, 5, chunkB64]], ["truncate", [1, 0]], ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]]];
+    const bad = [["stat", []], ["stat", [1]], ["open", ["a", "w"]], ["opendir", [""]], ["opendir", ["", null]], ["opendir", ["", { limit: -1 }]], ["opendir", ["", { limit: 1, cursor: 2 }]], ["read", [0, 0]], ["read", [0.5, 0, 1]], ["read", [0, 0, ML_FS_READ_MAX + 1]], ["fstat", ["0"]], ["close", []],
+        ["begin", [1]], ["openWrite", ["agent/x", "w"]], ["openWrite", ["agent/x", "w+", 1]], ["openWrite", [1, "w", 1]], ["openWrite", ["agent/x", "w", -1]],
+        ["write", [1, 0]], ["write", [1, 0, new Uint8Array(1)]], ["write", [1, 0, chunkB64 + "AAAA"]], ["write", [1, -1, ""]], ["write", [1, 0, "a b"]],
+        ["truncate", [1]], ["truncate", [1, -1]], ["closeWrite", ["1"]], ["commitTx", []], ["abortTx", [1.5]]];
     for (const [op, a] of ok) assert.equal(fsArgsOk(op, a), true, `${op} ${JSON.stringify(a)}`);
     for (const [op, a] of bad) assert.equal(fsArgsOk(op, a), false, `${op} ${JSON.stringify(a)}`);
 });
@@ -499,13 +554,15 @@ test("the relay names the run's session and carries back a code alone, never the
     assert.equal(unused.length, 0, "an exec that never read sends no end");
 });
 
-test("an exec's channel keeps its session, closes its descriptors at the end, and only read ops are served", T, async () => {
+test("an exec's channel keeps its session, closes its descriptors at the end, and only ml.fs's ops are served", T, async () => {
     const opened = [];
-    const fake = () => { const ch = { session: null, disposed: false, setSession(s) { ch.session = s; }, dispose() { ch.disposed = true; }, stat: async (p) => ({ p, s: ch.session }), openWrite: async () => assert.fail("never called") }; opened.push(ch); return ch; };
+    const never = async () => assert.fail("never called");
+    const fake = () => { const ch = { session: null, disposed: false, setSession(s) { ch.session = s; }, dispose() { ch.disposed = true; }, stat: async (p) => ({ p, s: ch.session }), rename: never, unlink: never, mkdir: never, rmdir: never }; opened.push(ch); return ch; };
     const server = fsServer(fake);
     assert.deepEqual(await server.call("k1", "s1", "stat", ["a"]), { ok: { p: "a", s: "s1" } });
     assert.deepEqual(await server.call("k1", "s2", "stat", ["a"]), { code: "EBADF" }, "a key keeps the session it was opened with");
-    assert.deepEqual(await server.call("k1", "s1", "openWrite", ["a", "w", 1]), { code: "EINVAL" });
+    // The name changes are the reader's but not yet ml.fs's.
+    for (const [op, a] of [["rename", ["a", "b", 1]], ["unlink", ["a", 1]], ["mkdir", ["a", 1]], ["rmdir", ["a", 1]]]) assert.deepEqual(await server.call("k1", "s1", op, a), { code: "EINVAL" }, op);
     assert.deepEqual(await server.call("k1", "s1", "setSession", ["s2"]), { code: "EINVAL" });
     for (const [k, s] of [["", "s1"], ["k", ""], [1, "s1"], ["k", null]]) assert.deepEqual(await server.call(k, s, "stat", ["a"]), { code: "EINVAL" });
     assert.equal(opened.length, 1);

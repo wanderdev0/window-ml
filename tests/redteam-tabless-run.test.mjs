@@ -176,7 +176,8 @@ test("RED TEAM: every page tool that needs a page is answered with how the run g
     // tool even though their realm says so, and are asserted on their own below.
     // The wire carries no `capabilities`, so the loop's own tool is named: chat_metadata (ml-tool-factories.ts, `meta`).
     // `navigate` from no tab is the worker's (no-tab-nav.ts, TABLESS_RUN.md §As built, part 3): asserted on its own below.
-    const caps = (r.bodies()[0].tools ?? []).filter((t) => builtinTool(t.function?.name ?? t.name)?.realm === "page" && !["chat_metadata", "navigate"].includes(t.function?.name ?? t.name)).map((t) => t.function?.name ?? t.name);
+    // `exec` from no tab is the worker's read-only survey (TABLESS_RUN.md, tier 1): asserted on its own below too.
+    const caps = (r.bodies()[0].tools ?? []).filter((t) => builtinTool(t.function?.name ?? t.name)?.realm === "page" && !["chat_metadata", "navigate", "exec"].includes(t.function?.name ?? t.name)).map((t) => t.function?.name ?? t.name);
     assert.ok(caps.length > 8, `only ${caps.length} page tools offered (${caps.join(", ")}), too few to be the run's page set`);
     r.bg.closeTab(7);
     assert.ok(await until(() => r.rows().get(hash)?.background?.noTab === true));
@@ -184,6 +185,8 @@ test("RED TEAM: every page tool that needs a page is answered with how the run g
     for (const name of caps) r.script.push({ name, args: {} });
     assert.ok(offered.includes("navigate"), "the run offers navigate");
     r.script.push({ name: "navigate", args: {} });
+    assert.ok(offered.includes("exec"), "the run offers exec");
+    r.script.push({ name: "exec", args: {} }, exec, { name: "exec", args: { js: "JSON.parse = null" } });
     await send(r, hash, "try them all", 3);
     assert.deepEqual(r.bg.tabMessages.slice(since), [], "a page tool of a run with no tab reached a tab");
     const read = toolResults(r.bodies().at(-1));
@@ -193,6 +196,13 @@ test("RED TEAM: every page tool that needs a page is answered with how the run g
     assert.equal(read.filter((t) => /needs a page, and this run has no tab/.test(t)).length, caps.length, "a page tool ran instead of being answered");
     // A navigate with no URL is refused before any card, and reaches no tab (the slice above is empty).
     assert.ok(read.some((t) => t.startsWith("Error: this run has no tab, so navigate needs an absolute http(s) URL")), "navigate with no URL was not refused");
+    // exec with no tab (the slice above is empty for all three): an argument the survey refuses and a script that is not
+    // read-only read C3 with their reason; the destructive script reaches for `document` first and reads C2.
+    const C3 = "Error: with no tab, `exec` runs only a read-only script, and this one is not: ";
+    const execs = read.filter((t) => t.includes("exec")).join("\n");
+    assert.ok(read.includes(`${C3}"js" must be a string. Use \`python_exec\` for anything else.`), `exec with no js: ${execs}`);
+    assert.ok(read.includes(`${C3}can only assign to an object or array you built — never a DOM node, a page object, or the environment. Use \`python_exec\` for anything else.`), `exec that is not read-only: ${execs}`);
+    assert.ok(read.includes("Error: this run has no tab, so a script here has no `document` or page. `exec` runs a read-only script of the run's own context and its pointers; use `python_exec` for anything else. The person can bring this session to a tab."), `the destructive exec: ${execs}`);
     assert.equal(r.state().activeRuns.length, 0, "the detached run registered on a tab");
 });
 

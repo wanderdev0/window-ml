@@ -26,6 +26,15 @@ wire it speaks.
   host is not used (`reason: "protocol"`).
 - **Idle close after `SHELL_IDLE_MS`**, never while a call is in flight (`withShell`) or the host holds output a run
   may still read (`holdOutput`). The status survives an idle close: the host is still there to reach.
+- **Every close disconnects the port** (`HostClient.close` calls `HostPort.close`, `port.disconnect()` in
+  `nativePort`), so the host's stdin closes and its process exits. Before 2026-12-08 nothing disconnected: each idle
+  close, settings change, "Check again" and failed handshake left a host process running for as long as the worker
+  lived, and an open native port keeps an MV3 worker alive. A port whose host closed it first is never disconnected
+  again. "Check again" waits for a connect in flight, so it never opens a second port beside it.
+- **A settings change stops the calls in flight.** It closes the port whatever is running, and the host applies each
+  call's `onOwnerLoss` when its port closes. No caller sets `onOwnerLoss`, so every call is `"kill"`: a call still
+  running when the settings change is killed, and fails `Disconnected` in the worker. Before 2026-12-08 it went on
+  running, unreachable, in the leaked host process until the worker died.
 - **What dies with the worker:** the port (an MV3 eviction closes it, and the host then deletes the output it held).
   Declared as `shell.host` in the state registry.
 
@@ -341,6 +350,8 @@ Settings checkbox (a user gesture), is open: it has to work from both the overla
 
 - **`chrome.runtime.lastError` is the only place a native port says why it closed**, and only inside the disconnect
   listener (`nativePort`). Read later, it is gone.
+- **A dropped `HostClient` without `close` leaks a host process**: `close` is what disconnects the port. A test port
+  records it (`nativePorts[i].disconnects` in tests/helpers.js).
 - **The fake host answers synchronously enough to hide ordering bugs.** A test that depends on the port being open
   `flush()`es before asserting, as `tests/sh-host.test.mjs` does.
 
