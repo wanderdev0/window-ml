@@ -164,6 +164,36 @@ test("the hidden-file refusal as BUILT is byte for byte main's before #2316 for 
     ch.dispose();
 });
 
+test("the atmark arm sees the hidden-file refusal as BUILT for a short name with an escaped character, a long plain name and a cut one", async () => {
+    const { RangedReader } = await import("../src/session/ranged-reader.ts");
+    const { makeHideRule } = await import("../src/session/files-hide-rule.ts");
+    const bytes = new TextEncoder().encode("TOKEN=abc");
+    const names = {
+        h2: `.env.${"​".repeat(8)}`, // 25 code points as a path; 8 characters each once escaped (reviews-3, 7692282575)
+        h4: `.env.${"x".repeat(60)}`, // plain, past main's 80-character window
+        h5: `.env.${"y".repeat(250)}`, // past PATH_SHOWN_MAX: cut, with its count
+        h6: ".env.it's", // a quote, escaped
+    };
+    const rows = Object.entries(names).map(([handle, name], i) => ({ handle, name, key: `k${i}`, bytes: bytes.length, sha256: `s${i}`, attachedMs: 1 }));
+    const source = { attached: async () => rows, blob: async () => new Blob([bytes]), secretForms: async () => [] };
+    const ch = new RangedReader({ source, hidden: makeHideRule(async () => [], () => 0).rule }).openChannel("files");
+    ch.setSession("sess");
+    const MAIN_HIDDEN_SEEN = /EACCES[^\n]{0,80}is hidden/; // main's detector before #2316, for the record of what changed
+    for (const [handle, name] of Object.entries(names)) {
+        const p = `attached/${handle}/${name}`;
+        const got = await ch.open(p).then(() => null, (e) => e.message);
+        assert.match(got ?? "", /^EACCES: '.*is hidden$/, `${handle} is refused as hidden`);
+        const python = `PermissionError: [Errno 13] ${got}: '/files/${p}'`;
+        for (const text of [got, python]) assert.equal(arm.withSecretsAtMark(text, "", WITH_DOCS, "python_exec", "atmark"), `\n${arm.SECRETS_ATMARK_LINE}`, `the arm sees ${handle}: ${JSON.stringify(text.slice(0, 60))}`);
+        if (handle === "h2" || handle === "h4" || handle === "h5") assert.doesNotMatch(got, MAIN_HIDDEN_SEEN, `${handle} is one main's 80-character window missed (a detector change, stated in #2316)`);
+    }
+    ch.dispose();
+    // The quoted form still needs both quotes and "is hidden" right after them: prose that merely names the two words is not seen.
+    for (const text of ["EACCES: permission denied, and the file is hidden", "EACCES: 'a\nb' is hidden", "EACCES: 'a' and 'b' is hidden"]) {
+        assert.equal(arm.withSecretsAtMark(text, "", WITH_DOCS, "python_exec", "atmark"), "", JSON.stringify(text));
+    }
+});
+
 test("quotedPath is main's `'${p}'` byte for byte exactly when p has at most PATH_SHOWN_MAX code points and none it escapes: every code point enumerated", async () => {
     const { quotedPath, PATH_SHOWN_MAX } = await import("../src/python/files-reader.ts");
     const { INVISIBLE } = await import("../src/agent/security.ts");
