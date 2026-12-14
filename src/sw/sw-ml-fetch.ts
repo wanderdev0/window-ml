@@ -3,12 +3,14 @@
 // One core, `fetchCall(ctx, args)`, judged and performed by the worker; the wire member is its first transport. The
 // context is built by the worker from the handle it opened (run, realm, step), never from the request.
 //
-// The rule (PF-1, the narrow form until Shane rules):
+// The rule (PF-1, as Shane ruled it on 2026-12-14):
 // - Only a client bound to a run the worker built has the member. A page-started cell has none.
 // - A read-only client (a dialect cell) reads the run's fetch cache and never egresses: a miss is `Asks`.
 // - An approved client fetches a URL that is covered (`cellFetchCovered`: exactly that URL approved in this run, or the
 //   person's own allow policy). An origin grant does not cover it, and the page the run is on is never free. Anything
 //   else is a nested ask on the step that started the code, once per URL; a policy that refuses it refuses with no ask.
+// - Every redirect hop is judged by that rule alone, with no same-site pass; an uncovered hop is refused, naming its
+//   target, and is never asked mid-chain. The answer is cached under the URL asked, never the landing URL.
 // - Only a plain fetch: credentials, rendered and fresh are absent here, each needing its own consent path.
 
 import { WireError, type WireClient, type WireMember } from "./ml-wire-serve";
@@ -137,13 +139,15 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
         grantRunFetch(ctx.runId, url, false);
         askedNow = true;
     }
-    // No tab and no page: none of the tab's grants, no same-origin pass and no relative URL apply. A redirect hop is judged
-    // by the same narrow rule.
-    const r = await fetchUrlFor({ url, format }, {
-        untrusted: true, disclose: false,
-        consented: (u) => (askedNow && u === url) || cellFetchCovered(ctx.runId, u),
-        takeCred: () => false,
-    });
+    // No tab and no page: none of the tab's grants, no same-origin pass and no relative URL apply. Every redirect hop is
+    // judged by the same narrow rule alone (`hops`): no same-site pass. An uncovered target is refused, not asked: the
+    // error names it, and the code asks for it by calling ml.fetch on it.
+    const covered = (u: string): boolean => (askedNow && u === url) || cellFetchCovered(ctx.runId, u);
+    const r = await fetchUrlFor({ url, format }, { untrusted: true, disclose: false, consented: covered, takeCred: () => false, hops: covered });
+    if (r.refusedHop) {
+        const to = JSON.stringify(r.refusedHop.slice(0, 200));
+        throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) redirected to ${to}, which is not covered, so the redirect was not followed. Call ml.fetch(${to}) to ask for it.`);
+    }
     if (r.error || !r.data) throw new WireError("Failed", r.error || `the fetch of "${url.slice(0, 200)}" returned nothing`);
     const data = await settleCellFetch(ctx.runId, r.data, url, format);
     if (!data) throw new WireError("Absent", "ml.fetch is not available here: this run has no worker tools");

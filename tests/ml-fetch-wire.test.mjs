@@ -10,8 +10,18 @@ import assert from "node:assert/strict";
 
 /** The stored settings `chrome.storage.sync` answers over the defaults: the scrub row sets a server URL and key. */
 const SYNC = {};
+/** The webRequest headers listeners `watchRedirects` registers: a redirect is played as Chrome reports it (sw-redirects.test.mjs). */
+const hopListeners = [];
+/** Redirects by URL: the URL's `Location`. */
+const redirects = new Map();
 globalThis.chrome = {
-    runtime: { id: "test", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`, sendMessage: async () => undefined },
+    runtime: {
+        id: "test", lastError: undefined, onMessage: { addListener() {} }, getURL: (p = "") => `chrome-extension://test/${p}`,
+        // The offscreen document's HTML-to-Markdown answer, as it gives one.
+        sendMessage: async (m) => (m?.type === "HTML_TO_MD" ? { markdown: `md:${String(m.html).replace(/<[^>]+>/g, "").trim()}` } : undefined),
+    },
+    offscreen: { hasDocument: async () => true, createDocument: async () => {}, Reason: { WORKERS: "WORKERS", DOM_PARSER: "DOM_PARSER" } },
+    webRequest: { onHeadersReceived: { addListener: (fn) => hopListeners.push(fn) } },
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         sync: { get: async (d) => ({ ...(d ?? {}), ...SYNC }), set: async () => {} },
@@ -25,10 +35,17 @@ const bodies = new Map();
 globalThis.fetch = async (input) => {
     const url = typeof input === "string" ? input : input.url;
     requests.push(url);
+    if (redirects.has(url)) {
+        const d = { tabId: -1, statusCode: 302, url, initiator: new URL("chrome-extension://test/").origin, responseHeaders: [{ name: "Location", value: redirects.get(url) }] };
+        for (const fn of hopListeners) fn(d);
+        return { type: "opaqueredirect", ok: false, status: 0, url, headers: new Headers(), body: { cancel: async () => {} } };
+    }
     if (url.startsWith("https://owui.secret.example/")) throw new TypeError(`connect failed: ${url} (Bearer sk-scrubme-0123456789)`);
     const b = bodies.get(url);
     if (b === undefined) return new Response("not here", { status: 404, headers: { "content-type": "text/plain" } });
-    return new Response(b.body, { status: 200, headers: { ...(b.headers ?? {}), "content-type": b.type ?? "text/plain" } });
+    // A real response names the URL it came from; a constructed one has none.
+    const res = new Response(b.body, { status: 200, headers: { ...(b.headers ?? {}), "content-type": b.type ?? "text/plain" } });
+    return Object.defineProperty(res, "url", { value: url });
 };
 
 const { fetchCall, fetchMemberFor, CELL_FETCH_URL_MAX } = await import("../src/sw/sw-ml-fetch.ts");
@@ -39,6 +56,7 @@ const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent
 const { runControllers, turnByRun, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
 const { ensureRunState, grantRunOrigin, workerFetchCached, dropWorkerTools } = await import("../src/sw/worker-tools.ts");
 const P = await import("../src/sw/sw-policies.ts");
+(await import("../src/sw/sw-redirects.ts")).watchRedirects();
 await P.policiesReady;
 
 const SEQ = 4;
@@ -332,4 +350,97 @@ test("an error naming the server URL or the API key reaches code scrubbed: a ref
         assert.ok(!b.error.message.includes(SYNC.apiKey), `the key is scrubbed: ${b.error.message}`);
         assert.equal(cards(r.runId), 0, "a covered or refused URL raises no card");
     } finally { own.close(); P.removePolicy(deny.id); P.removePolicy(allow.id); delete SYNC.chatUrl; delete SYNC.apiKey; r.close(); }
+});
+
+// --- a redirect: every hop is judged by the cell's rule alone, with no same-site pass; an uncovered hop is refused, naming its target ---
+
+/**
+ * A covered start URL (the person's allow policy for exactly it) that redirects to `to`, fetched from code.
+ * @returns the outcome, the URLs requested, and a cleanup
+ */
+async function hopFrom(r, name, to, more = []) {
+    const start = `https://data.example/${name}/start`;
+    redirects.set(start, to);
+    const pols = [P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(start)}`, label: `allow-${name}` }), ...more];
+    const before = requests.length;
+    const o = await outcome(fetchCall(r.ctx(), [start]));
+    return { start, o, asked: requests.slice(before), done: () => { for (const p of pols) P.removePolicy(p.id); redirects.delete(start); } };
+}
+/** The refusal a hop to `to` gets: Denied, naming the target and how to ask for it. */
+function assertHopRefused(h, to) {
+    assert.equal(h.o.code, "Denied", JSON.stringify(h.o));
+    assert.ok(h.o.message.includes(`redirected to ${JSON.stringify(to)}, which is not covered`), h.o.message);
+    assert.ok(h.o.message.includes(`Call ml.fetch(${JSON.stringify(to)}) to ask for it.`), h.o.message);
+    assert.deepEqual(h.asked, [h.start], "the hop's target is never requested");
+}
+
+test("a same-site hop to a URL not approved is refused, naming it, with no card; ml.fetch on that URL then asks for it", async () => {
+    const r = run();
+    const to = served("hop-same/b");
+    const h = await hopFrom(r, "hop-same", to);
+    try {
+        assertHopRefused(h, to);
+        assert.equal(cards(r.runId), 0, "no ask mid-chain");
+        const p = outcome(fetchCall(r.ctx(), [to]));
+        await answerCard(r.runId, true);
+        assert.equal((await p).value?.status, 200, "asked on its own call, then fetched");
+    } finally { h.done(); r.close(); }
+});
+
+test("a hop to a URL under a deny policy is refused and never requested", async () => {
+    const r = run();
+    const to = served("hop-deny/secret");
+    const deny = P.addGlobalPolicy({ consumer: "fetch", effect: "deny", source: `(c) => c.url === ${JSON.stringify(to)}`, label: "deny-hop" });
+    const h = await hopFrom(r, "hop-deny", to, [deny]);
+    try { assertHopRefused(h, to); assert.equal(cards(r.runId), 0); } finally { h.done(); r.close(); }
+});
+
+test("a hop to a URL under an ask policy is refused, not asked mid-chain, even when the person approved that URL in this run", async () => {
+    const r = run();
+    const to = served("hop-ask/b");
+    const ask = P.addGlobalPolicy({ consumer: "fetch", effect: "ask", source: `(c) => c.url === ${JSON.stringify(to)}`, label: "ask-hop" });
+    const { grantRunFetch } = await import("../src/sw/worker-tools.ts");
+    grantRunFetch(r.runId, to, false);
+    const h = await hopFrom(r, "hop-ask", to, [ask]);
+    try { assertHopRefused(h, to); assert.equal(cards(r.runId), 0); } finally { h.done(); r.close(); }
+});
+
+test("a hop to a subdomain, and a hop to another site, are refused, even when the run holds a grant for that origin", async () => {
+    const r = run();
+    const sub = "https://private.data.example/x";
+    const other = "https://other.example/x";
+    bodies.set(sub, { body: "private" }); bodies.set(other, { body: "other" });
+    grantRunOrigin(r.runId, "https://private.data.example");
+    const h1 = await hopFrom(r, "hop-sub", sub);
+    const h2 = await hopFrom(r, "hop-other", other);
+    try { assertHopRefused(h1, sub); assertHopRefused(h2, other); assert.equal(cards(r.runId), 0); } finally { h1.done(); h2.done(); r.close(); }
+});
+
+test("a hop to a covered URL is followed; the answer names the landing URL and is cached under the URL asked, not the landing one", async () => {
+    const r = run();
+    const to = served("hop-ok/landing", "x,y\n1,2\n", "text/csv");
+    const allow = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(to)}`, label: "allow-landing" });
+    const h = await hopFrom(r, "hop-ok", to, [allow]);
+    try {
+        assert.equal(h.o.value?.status, 200, JSON.stringify(h.o));
+        assert.equal(h.o.value.url, to, "the answer's url is where the body came from");
+        assert.equal(h.o.value.redirected, true);
+        assert.deepEqual(h.asked, [h.start, to]);
+        assert.equal(workerFetchCached(r.runId, h.start)?.text, "x,y\n1,2\n", "cached under the URL asked: ml.table(<that url>) reads it");
+        assert.equal(workerFetchCached(r.runId, to), undefined, "not under the landing URL");
+    } finally { h.done(); r.close(); }
+});
+
+// --- an HTML answer on the cell path carries its Markdown ---
+
+test("an HTML answer carries `markdown`, distilled by the offscreen document, beside the raw `text`", async () => {
+    const r = run();
+    const url = served("page.html", "<html><body><h1>Title</h1></body></html>", "text/html");
+    const allow = P.addGlobalPolicy({ consumer: "fetch", effect: "allow", source: `(c) => c.url === ${JSON.stringify(url)}`, label: "allow-html" });
+    try {
+        const a = (await outcome(fetchCall(r.ctx(), [url]))).value;
+        assert.equal(a?.type, "html", JSON.stringify(a));
+        assert.equal(a.markdown, "md:Title");
+        assert.ok(a.text.includes("<h1>Title</h1>"), "the raw text is kept");
+    } finally { P.removePolicy(allow.id); r.close(); }
 });

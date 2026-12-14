@@ -36,7 +36,13 @@ owns (ruling 68).
   - Only a client bound to a run the worker built has the member. The worker judges and performs the fetch; the code's
     world has no network of its own.
   - A URL is covered when the person approved exactly that URL in this run, or one of their own policies allows it. An
-    origin grant does not cover it, and the page the run is on is not free. A redirect hop is judged by the same rule.
+    origin grant does not cover it, and the page the run is on is not free.
+  - Every redirect hop's target is judged by that rule alone: no same-site pass and no same-origin check, since both
+    are origin-shaped grants. A target under a deny or an ask policy, or one not covered, is refused before it is
+    requested, never asked mid-chain: the error names the target, and the code asks for it by calling `ml.fetch` on
+    it. `fetch_url`'s own redirects are unchanged.
+  - The answer's `url` is where the body came from. It is cached under the URL the code asked for, not the landing
+    URL, so `ml.table(<the url asked>)` reads it.
   - An uncovered URL stops the code and asks on the step that started it, once per URL. A policy that refuses it
     refuses with no ask; an `ask` policy asks every call.
   - Only `format` is taken. `credentials`, `rendered` and `fresh` are absent here, each needing its own consent path;
