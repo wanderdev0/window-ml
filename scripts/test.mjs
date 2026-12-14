@@ -16,7 +16,7 @@
 // a new test file lands in `core` and runs by default rather than falling out of every bucket and being
 // silently skipped, which is the failure mode a hand-kept list of ALL the genres would have. The cost is
 // that a new SLOW file lands in `core` and makes it less fast, which `--timings` is for.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import os from "node:os";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
@@ -24,6 +24,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stalenessReport } from "./check-dist-fresh.mjs";
+import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
 import { baselineCount, baselineRefusal, buildBaseline, finishRun, readBaseline, readHistory } from "./test-times.mjs";
@@ -225,12 +226,13 @@ const GENRES = {
         about: "the fetch surface: the page's cache and the ladder's presentation, and the release downloads fetch-hub and fetch-host retry and pin",
         files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
     },
-    // The runner's own tools: the queue, the test finders and the timing warnings. One subject, four files by name prefix.
+    // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
+    // subject, five files by name prefix.
     runner: {
-        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, and the timing warnings",
-        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs"],
+        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"],
     },
-    live: { about: "opt-in, hits the backend in .env", files: ["live.test.js"] },
+    live: { about: "opt-in (LIVE=1, set by asking for this genre), hits the configured backend", files: ["live.test.js"] },
 };
 const claimed = new Set(Object.values(GENRES).flatMap((g) => g.files));
 GENRES.core = {
@@ -252,6 +254,17 @@ if (args.includes("--list")) {
         console.log(`\n${name} — ${g.about}  (${g.files.length} files)`);
         console.log("  " + g.files.join(" "));
     }
+    process.exit(0);
+}
+
+// The live rows are armed by ASKING for them, and by nothing else; what counts as asking is test-live-arm.mjs's.
+armLive(args);
+// TEST_LIVE_ARM_REPORT=1 prints that decision and exits, because an UNARMED decision has no other observable effect:
+// the child rows in tests/live-rows.test.mjs read it. The flag is the PROCESS ENVIRONMENT's alone — test.mjs never
+// loads .env, and a value a file could set would turn a plain run into an exit-0 no-op. Synchronous, because the
+// checks below block the event loop: a write callback would fire only after the stale-bundle check had exited 1.
+if (process.env.TEST_LIVE_ARM_REPORT === "1") {
+    writeSync(1, `test.mjs: ${process.env.LIVE === "1" ? "ARMED" : "not armed"} for ${JSON.stringify(args)}\n`);
     process.exit(0);
 }
 
@@ -404,6 +417,11 @@ function bootsBundle(file, seen = new Set()) {
     const local = [...text.matchAll(/(?:from\s+|require\(\s*|import\(\s*)["'](\.\/[^"']+)["']/g)].map((m) => path.join(path.dirname(file), m[1]));
     return local.some((f) => bootsBundle(f, seen));
 }
+
+/** Asking for `live` (or naming live.test.js in `--files`) is the flag: the rows gate on LIVE=1 and a full run
+ *  never asks, so a .env on the machine cannot turn `npm test` into network calls. What counts as asking is
+ *  shouldArm's (test-live-arm.mjs), which tests/live-rows.test.mjs enumerates. */
+function armLive(argv) { if (shouldArm(askedFrom(argv))) process.env.LIVE = "1"; }
 
 function runFiles(list) {
     // Slowest first: a long file that starts last decides the wall clock while every other slot has gone idle.
