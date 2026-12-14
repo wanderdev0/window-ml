@@ -232,6 +232,19 @@ test(`key-name cap: a name of ${VIEW_MAX_KEY_CHARS} units is listed whole; one p
     assert.equal(formatKeyList([`${at}x`, "b"]), `keys: ${JSON.stringify(at)}…(+1 chars), b`);
 });
 
+test(`key-name cut: a surrogate pair ENDING at unit ${VIEW_MAX_KEY_CHARS} is kept whole and cut after; one STARTING there is left out whole`, () => {
+    const PAIR = "\u{1F600}";   // two code units: high 0xD83D, low 0xDE00
+    // Units 63-64 are the pair: unit 64 is its LOW half, so the pair is complete within the cap.
+    const ends = `${"a".repeat(VIEW_MAX_KEY_CHARS - 2)}${PAIR}bbb`;
+    assert.equal(ends.charCodeAt(VIEW_MAX_KEY_CHARS - 1), 0xde00, "control: unit 64 is the low half");
+    assert.equal(formatKeyName(ends), `${JSON.stringify(ends.slice(0, VIEW_MAX_KEY_CHARS))}…(+3 chars)`);
+    assert.ok(formatKeyName(ends).includes(PAIR), "the pair is listed whole");
+    // Units 64-65 are the pair: unit 64 is its HIGH half, so the cut backs off by one and the pair is left out whole.
+    const starts = `${"a".repeat(VIEW_MAX_KEY_CHARS - 1)}${PAIR}bbb`;
+    assert.equal(formatKeyName(starts), `${JSON.stringify(starts.slice(0, VIEW_MAX_KEY_CHARS - 1))}…(+5 chars)`);
+    assert.ok(!/[\ud800-\udfff]/.test(formatKeyName(starts).replace(/\\u[0-9a-f]{4}/gi, "")), "no half of the pair is listed");
+});
+
 test("model-facing text is never padded: no run of two spaces in any error or outline", () => {
     const r = checkTemplate("({ data }) => <Card><Text>{data.a.toFixed(2)}{data.b ? 1 : 2}</Text></Card>");
     for (const e of r.errors) assert.ok(!/ {2}/.test(e.text), e.text);
