@@ -145,36 +145,53 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
     const att = useImageAttach(() => back?.imgs ?? [], {
         files: { target: () => "agent", accepts: () => !appendTo || services().acceptsFiles(appendTo), acceptsPdf: () => !appendTo || services().acceptsPdf(appendTo), initial: () => back?.files ?? [] },
     });
-    // WHERE THE DRAFT IS KEPT, asked of the worker as the box opens: an opaque key for this tab's page (a hash of its origin
-    // and path), or null while privacy mode covers the tab. Until a key is known, and whenever there is none, nothing is
-    // saved or loaded and the box lasts as long as it is open, as before. A follow-up to a run is kept by the run's hash.
-    const [scope, setScope] = useState<string | null>(null);
+    // WHERE THE DRAFT IS KEPT, asked of the WORKER every time, never remembered here: an opaque key for the page this tab
+    // shows now (a hash of its origin and path), or null while privacy mode covers the tab. The box opens with what was kept
+    // under the key it is given then (`loaded`), and from then on a save, a send or a re-read happens only when a fresh
+    // answer is that SAME key: covered meanwhile, or a navigation to another page, and nothing is written or read. A box
+    // that opened with no key keeps nothing for as long as it is open, so it can never overwrite a draft it never showed.
+    // A follow-up to a run is kept by the run's hash, still only while the tab is not covered.
+    const ask = (): Promise<string | null> => (services().draftKey?.() ?? Promise.resolve(null))
+        .then((k) => (k ? (appendTo ? `hud:run:${appendTo}` : `hud:new:${k}`) : null), () => null);
+    const loaded = useRef<string | null>(null);
+    const [ready, setReady] = useState(false);
+    const cur = useRef({ text, imgs: att.imgs, docs: att.docs });
+    cur.current = { text, imgs: att.imgs, docs: att.docs };
+    /** Run `fn` with the key the box was loaded under, if the worker still answers that key now. */
+    const underKey = (fn: (key: string) => void): Promise<boolean> =>
+        ask().then((k) => { if (!k || k !== loaded.current || sent.current) return false; fn(k); return true; });
+    // Once the box has sent, a save still waiting on its answer must not write the sent text back as a draft.
+    const sent = useRef(false);
+    // The first answer: what was kept comes back. Text typed before it goes after the kept text; a refused send's text is
+    // already in the store (`held`), so it is read from there instead of being shown twice.
     useEffect(() => {
         let live = true;
-        void (services().draftKey?.() ?? Promise.resolve(null)).then((k) => { if (live) setScope(k); }, () => {});
+        void ask().then((k) => {
+            if (!live || !k) return;
+            const typed = cur.current;
+            const t = back?.held ? loadDraft(k) : joinDraft(loadDraft(k), typed.text);
+            setText(t);
+            if (back?.held || !typed.imgs.length) att.setImgs(loadDraftImages(k));
+            if (back?.held || !typed.docs.length) att.setDocs(loadDraftFiles(k));
+            loaded.current = k;
+            setReady(true);
+        });
         return () => { live = false; };
     }, []);
-    const key = scope ? (appendTo ? `hud:run:${appendTo}` : `hud:new:${scope}`) : null;
-    // The key has arrived: what was kept comes back. Text typed before the answer goes after it; a refused send's text is
-    // already in the store (`held`), so it is read from there instead of being shown twice. `ready` holds the saves off
-    // until then, so the box's empty first state never overwrites the stored one.
-    const [ready, setReady] = useState<string | null>(null);
-    const typed = useRef(text);
-    typed.current = text;
+    // Saved as typed and as attached, each time under a fresh answer.
     useEffect(() => {
-        if (!key) { setReady(null); return; }
-        const t = back?.held ? loadDraft(key) : joinDraft(loadDraft(key), typed.current);
-        setText(t);
-        saveDraft(key, t);
-        if (back?.held || !att.imgs.length) att.setImgs(loadDraftImages(key));
-        if (back?.held || !att.docs.length) att.setDocs(loadDraftFiles(key));
-        setReady(key);
-    }, [key]);
-    const keep = ready === key ? key : null;
-    useEffect(() => { if (keep) saveDraftImages(keep, att.imgs); }, [keep, att.imgs]);
-    useEffect(() => { if (keep) saveDraftFiles(keep, att.docs.filter(d => d.text !== undefined).map(d => ({ name: d.name, type: d.type, text: d.text! }))); }, [keep, att.docs]);
-    // A send that failed or a store restored after the box was drawn: show what came back.
-    useEffect(() => keep ? onDraftRestored((k) => { if (k === keep) { setText(loadDraft(keep)); att.setImgs(loadDraftImages(keep)); att.setDocs(loadDraftFiles(keep)); } }) : undefined, [keep]);
+        if (!ready) return;
+        void underKey((k) => {
+            const { text: t, imgs, docs } = cur.current;
+            saveDraft(k, t);
+            saveDraftImages(k, imgs);
+            saveDraftFiles(k, docs.filter(d => d.text !== undefined).map(d => ({ name: d.name, type: d.type, text: d.text! })));
+        });
+    }, [ready, text, att.imgs, att.docs]);
+    // A send that failed or a store restored after the box was drawn: show what came back, if the key still holds.
+    useEffect(() => ready ? onDraftRestored((r) => {
+        if (r === loaded.current) void underKey((k) => { setText(loadDraft(k)); att.setImgs(loadDraftImages(k)); att.setDocs(loadDraftFiles(k)); });
+    }) : undefined, [ready]);
     // Registered values in the draft (SECRET_HANDLES.md): chips with "send as is"; a detection never blocks the send.
     const scan = useTurnScan(text, att.docs, appendTo);
     const budget = composerMaxSteps.value;   // the step budget (persists across opens)
@@ -199,7 +216,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
         if (target.mode === "append") {
             toHost({ __mlSidebarApp: "sessionSend", hash: target.hash, text: t, images: att.imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined });
             // No answer comes back for a follow-up, so the kept draft is simply emptied with the box.
-            if (keep) { saveDraft(keep, ""); saveDraftImages(keep, []); saveDraftFiles(keep, []); }
+            if (ready) void underKey((k) => { saveDraft(k, ""); saveDraftImages(k, []); saveDraftFiles(k, []); }).then(() => { sent.current = true; });
             const s = sessionMap.get(target.hash);
             if (s) { s.status = "pending"; s.ended = false; s.lastTs = Date.now(); rev.value++; }
             close();
@@ -226,13 +243,22 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
         const t0 = Date.now();
         composerStarting.value = t0;
         setTimeout(() => { if (composerStarting.value === t0) composerStarting.value = 0; }, 10000);
-        // Kept until the worker takes the run: a refusal (`__mlStartRefused`) reopens the composer with all of it.
-        composerDraft.value = { text, imgs: att.imgs, files, element: el, ...(keep ? { held: true as const } : {}) };
-        // Held in the store until the worker answers: taken when the run surfaces, put back when it is refused, and put back
-        // by the next page load if this one dies first (drafts.ts).
-        if (keep) void sendHeld(keep, text, att.imgs, () => awaitStart(t0), files);
-        toHost({ __mlSidebarApp: "startRun", task: t, maxSteps: composerMaxSteps.value, model: model || undefined, vision, stream: composerStream.value || undefined, images: att.imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined });
+        const imgs = att.imgs;
+        const run = { __mlSidebarApp: "startRun", task: t, maxSteps: composerMaxSteps.value, model: model || undefined, vision, stream: composerStream.value || undefined, images: imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined };
         close();
+        sent.current = true;
+        // The key is asked again first, so the run goes once it is known whether the store holds the send. Kept until the
+        // worker takes the run: a refusal (`__mlStartRefused`) reopens the composer with all of it. Held in the store too
+        // when the key still holds: taken when the run surfaces, put back when it is refused, and put back by the next page
+        // load if this one dies first (drafts.ts).
+        void (ready ? ask() : Promise.resolve(null)).then((k) => {
+            const keep = k && k === loaded.current ? k : null;
+            composerDraft.value = { text, imgs, files, element: el, ...(keep ? { held: true as const } : {}) };
+            // Every start waits in line, held or not, so a refusal settles the send it answers.
+            const outcome = awaitStart(t0);
+            if (keep) void sendHeld(keep, text, imgs, () => outcome, files);
+            toHost(run);
+        });
     };
     return (
         <div class="card-app" data-rev={rev.value}>
@@ -264,7 +290,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
                 <textarea ref={ref} class="card-cmp-input" rows={3}
                     placeholder={el ? "Ask about the selected element…" : "Ask window.ml to do something on this page…"}
                     value={text}
-                    onInput={e => { const v = (e.target as HTMLTextAreaElement).value; setText(v); if (keep) saveDraft(keep, v); if (err) setErr(""); }}
+                    onInput={e => { setText((e.target as HTMLTextAreaElement).value); if (err) setErr(""); }}
                     onPaste={att.onPaste} onDragOver={att.onDragOver} onDrop={att.onDrop}
                     onKeyDown={e => {
                         if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
