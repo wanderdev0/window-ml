@@ -315,18 +315,19 @@ test("the answer text: three lines for a compiled view; a count, the placed line
     assert.ok(!/ {2}/.test(text), "model-facing text carries no run of two spaces");
 });
 
-// --- a real fetch_url JSON result as a handle: today it holds text (the gap the next PR closes) ---
+// --- a real fetch_url JSON result as a handle: a JSON pointer where the worker kept the body as JSON ---
 
-test("GAP (pinned): a real fetch_url JSON result, minted through the loop, is a text pointer, so ml.view.compile answers that it holds text, not JSON", async () => {
-    // The real tool, over a fake FETCH_URL answering JSON; its result goes through the real loop's mint. The tool's
-    // content opens with its "Fetched <url> — HTTP 200" head, so the loop's looksJson types the pointer "text".
-    // The PR after slice 1's PR 4 makes a JSON body a json pointer holding the body; this row flips there.
+/** The real fetch_url tool over a fake FETCH_URL answering `VALUE` as JSON, its result minted through the real loop; `keep`
+ *  is the worker's `_keepText` (absent on a page's own `ml`). The pointer it minted, and what the keep was asked. */
+async function fetchJsonThroughLoop(keep) {
     const { createRequire } = await import("node:module");
     const { loadPageWorld } = createRequire(import.meta.url)("./helpers");
     const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
     const url = "https://x.test/hotels.json";
     const world = loadPageWorld({ config: { model: "m" }, onRuntimeMessage: (m) => m.type === "FETCH_URL"
         ? { data: { url, status: 200, ok: true, type: "json", text: JSON.stringify(VALUE), json: VALUE } } : undefined });
+    const kept = new Map(), asked = [];
+    if (keep) world.ml._keepText = async (text, source, o) => { asked.push({ source, o: o ?? null }); const key = keep(text, o); if (key) kept.set(key, text); return key; };
     const out = await world.ml.fetchTool().run({ url });
     const content = typeof out === "string" ? out : out.content;
     assert.match(content, /^Fetched https:\/\/x\.test\/hotels\.json/, "control: the real tool's result opens with its head");
@@ -334,7 +335,8 @@ test("GAP (pinned): a real fetch_url JSON result, minted through the loop, is a 
     let turn = 0;
     await runAgentLoop("t", { tools: [{ name: "fetch_url", description: "", parameters: { type: "object", properties: {} } }], maxSteps: () => 4, toolTokens: true, runHash: RUN, tokenStore: store, claimValue: () => {} }, {
         callModel: async () => turn++ === 0 ? { content: "", tool_calls: [{ id: "c1", name: "fetch_url", arguments: { url } }] } : { content: "done", tool_calls: [] },
-        runTool: async () => ({ result: content, ...(typeof out === "object" && out.textValue ? { textValue: out.textValue, textChars: out.textChars } : {}) }),
+        // What the run host passes for a tool the worker ran itself: the envelope's textValue, textChars and textKind.
+        runTool: async () => ({ result: content, ...(typeof out === "object" && out.textValue ? { textValue: out.textValue, textChars: out.textChars, ...(out.textKind ? { textKind: out.textKind } : {}) } : {}) }),
         autoApprove: () => null,
         buildMessages: (task) => [{ role: "user", content: task }],
         pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
@@ -342,9 +344,32 @@ test("GAP (pinned): a real fetch_url JSON result, minted through the loop, is a 
     });
     const [p] = store.all();
     assert.ok(p, "the fetch_url step minted a pointer");
-    assert.equal(p.kind, "text", "today a JSON body mints a text pointer");
-    const r = await viewCallFor({ runHash: RUN, seq: 9 }, heldValues(store, async () => { throw new Error("not held"); }, NO_FORMS))(T("{data.a.b}"), `@tool:${p.id}`);
-    assert.ok(!compiled(r));
-    assert.match(r.errors[0].text, new RegExp(`^@tool:${p.id} holds text, not JSON`));
-    noValue(r, "the gap's answer");
+    const readStored = async (key) => { if (!kept.has(key)) throw new Error("not held"); return kept.get(key); };
+    return { p, store, asked, out, readStored };
+}
+
+test("a real fetch_url JSON result, kept by the worker, mints a JSON pointer holding the body, and ml.view.compile compiles it", async () => {
+    // A body far under the 4,000-character preview: kept anyway, because it is JSON and unpiped.
+    let n = 0;
+    const { p, store, asked, out, readStored } = await fetchJsonThroughLoop((text, o) => o?.json ? `vjson${n++}` : undefined);
+    assert.deepEqual(JSON.parse(JSON.stringify(asked)), [{ source: "https://x.test/hotels.json", o: { json: true } }], "the tool asked the keep to keep it as JSON (its args were made in the page world's realm)");
+    assert.equal(out.textKind, "json");
+    assert.equal(p.kind, "json", "the pointer is JSON although the model's copy opens with the Fetched line");
+    assert.equal(p.value, "vjson0", "it names the kept body");
+    assert.deepEqual(JSON.parse(await readStored(p.value)), VALUE, "the kept body is the JSON, without the head");
+    const r = await viewCallFor({ runHash: RUN, seq: 9 }, heldValues(store, readStored, NO_FORMS))(T("{data.a.b}"), `@tool:${p.id}`);
+    assert.ok(compiled(r), JSON.stringify(r));
+    noValue(r, "the compile over a fetched body");
+});
+
+test("with no keep (a page's own ml), or a keep that refuses (the budget, a body that does not parse), the pointer stays text and compile answers so", async () => {
+    for (const [why, keep] of [["no keep", null], ["a refusing keep", () => undefined]]) {
+        const { p, store, readStored } = await fetchJsonThroughLoop(keep);
+        assert.equal(p.kind, "text", `${why}: a text pointer over the model's copy`);
+        assert.equal(p.value, undefined, `${why}: it names no stored value`);
+        const r = await viewCallFor({ runHash: RUN, seq: 9 }, heldValues(store, readStored, NO_FORMS))(T("{data.a.b}"), `@tool:${p.id}`);
+        assert.ok(!compiled(r));
+        assert.match(r.errors[0].text, new RegExp(`^@tool:${p.id} holds text, not JSON`), why);
+        noValue(r, why);
+    }
 });

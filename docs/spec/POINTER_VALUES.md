@@ -311,6 +311,12 @@ Each slice ships and is useful without the next:
    run host takes the key only off an envelope the worker made by running the tool itself, never off a page's answer.
    Not kept: a body the fetch clipped at its read cap (8 MB), a page-hosted run's fetch, and every other clipped text
    (an `exec` or `python_exec` output, a page's answer), whose pointers read what they did before.
+   A JSON body (an unpiped `fetch_url` that parsed as JSON) is kept at ANY size since 2026-12-14, in the same store,
+   format and budget, and only if it parses again at the keep (`storeText`'s `json`). The tool then says so with
+   `textKind: "json"`, which the run host takes on the same terms as the key and the loop reads only beside the stored
+   whole: the step's pointer is a `json` pointer holding the pretty-printed body, so a view binds it
+   (`PROVENANCE_TEMPLATES.md`). The model's copy is unchanged; what it reads about the pointer is ("JSON, N chars" for
+   "text, N chars / M lines"). A body over the budget is refused whole, and its pointer is the text one it was before.
 
 The shippable step before all of it, and worth doing now: `python_exec` accepts `@tool:<id>` when the pointer's
 table is complete (`!truncated`), and refuses a prefix with an error naming the URL form. It gives the idiom
