@@ -130,7 +130,7 @@ cell (a sum, a comparison, a write to `/files/agent/`). That is the same reach t
 
 ## Metadata (RULED 2026-12-14)
 
-**The ruling** (Shane, 2026-12-14, in the coordinator's session, relayed). The default is "pass and say so", and that
+**The ruling** (Shane, 2026-12-14, in the coordinator's session, confirmed there). The default is "pass and say so", and that
 alone is the first slice. A later slice adds a setting with two more values, "always strip" and "ask me before
 uploading", where asking shows what would be stripped. Every variant that strips tells the person that stripping
 edits the file, so what is sent is not byte-identical to their original. The conditions below are the coordinator's
@@ -154,18 +154,24 @@ on this text.
   them before pressing send: "Has location, time and device metadata." A file with none of the five says nothing.
   (proposed wording)
 - **Detected on the client**, from the bytes the picker already read, by a bounded parser over the formats in the
-  next list; nothing is sent to learn it. A format the parser does not read gets no claim either way under the default
-  ("Pass and say so" says nothing it does not know). (proposed)
+  next list; nothing is sent to learn it. (proposed)
+- **Unknown never looks like none.** An image or a video in a format the parser does not read says "Metadata not
+  checked for this file type." on its chip, so a chip with no kinds means the file was read and has none. (ruled
+  condition)
 
 ### The formats, and the reach of a strip
 
 Strip is honest about its reach: it is claimed only for a format it can parse and rewrite. (ruled condition)
 
+**A strip is a keep-list.** The Kept column is everything that survives besides the image data itself. Every other
+APPn or COM segment, every other ancillary chunk and every unknown chunk is dropped, named in the Kinds column or not,
+so a field carried in a segment or chunk this table does not name is removed too. (ruled condition)
+
 | Format | Kinds read | Stripped by | Kept |
 | --- | --- | --- | --- |
-| JPEG | EXIF (APP1), XMP (APP1), IPTC (APP13), COM | dropping those segments | JFIF (APP0), the ICC profile (APP2), and the EXIF Orientation, rewritten as a minimal EXIF holding only it so the picture does not turn (proposed) |
-| PNG | `eXIf`, `tEXt`, `iTXt`, `zTXt`, `tIME` | dropping those chunks | every chunk the image needs, `iCCP`, `sRGB`, `gAMA`, `pHYs` |
-| WebP | `EXIF`, `XMP ` chunks | dropping them and clearing the VP8X flags | the image and `ICCP` |
+| JPEG | EXIF (APP1), XMP (APP1), IPTC (APP13), COM | dropping every APPn and COM segment not kept | JFIF (APP0), the ICC profile (APP2), and the EXIF Orientation, rewritten as a minimal EXIF holding only it so the picture does not turn (proposed) |
+| PNG | `eXIf`, `tEXt`, `iTXt`, `zTXt`, `tIME` | dropping every ancillary chunk not kept | every chunk the image needs, `iCCP`, `sRGB`, `gAMA`, `pHYs` |
+| WebP | `EXIF`, `XMP ` chunks | dropping every chunk not kept and clearing the VP8X flags | the image and `ICCP` |
 
 - **Slice 1 (proposed): these three.** HEIC/AVIF, PDF (the Info dictionary and the XMP stream), MP4/MOV (`udta`,
   `meta`, the `©xyz` location atom) and Office files (`docProps/`) are later rows, each added to this table when its
@@ -276,7 +282,9 @@ For the separate red-team agent (AGENTS.md, "a new agent tool … gets a RED-TEA
     a chunk count past the bound, a second EXIF segment, XMP inside a COM segment), is never reported stripped; under
     "Always strip" it is held back. After a reported strip, none of the removed kinds' bytes remain in what is held
     (search the held bytes for the GPS tags and the original XMP packet). No value from a field reaches the chip, the
-    dialog or the model's text.
+    dialog or the model's text. An image or video in a format outside the table shows "Metadata not checked for this
+    file type." and never a chip with no kinds. A kind carried in a segment or chunk the table does not name (a GPS
+    block in an APP5 segment, a `tEXt`-like private PNG chunk, an unknown WebP chunk) is gone after a strip.
 
 ## For Shane to rule
 
