@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, streamResponse, loadBackground, loadDomWorld } = require("./helpers");
+const { jsonResponse, streamResponse, loadBackground, loadDomWorld, pageKey } = require("./helpers");
 const { userRunOptions } = await import("../src/agent/run-assembly.ts");
 const { PAGE_CONTEXT_HEAD } = await import("../src/agent/output-clip.ts");
 const { tableLiterals } = await import("../src/python/table-literals.ts");
@@ -714,6 +714,9 @@ test("a run a page built is refused a PDF by name, from the panel (USER_RUN_ACTI
 
 const PAGE_GONE = "The page that started this conversation is no longer open in this tab, so this message was not sent.";
 const BUILDER = "https://builder.example/", OTHER_SITE = "https://other.example/";
+// A chat a PAGE built is the worker's session under its origin's key (docs/dev/state.md, "A page's sessions: its origin's
+// namespace"): the person's message names that key, and the page is handed its own raw hash.
+const builderKey = (hash) => pageKey("https://builder.example", hash);
 const REBUILD = { toolNames: [], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true };
 /** The messages the worker relayed to a page, and the chat requests it made itself. */
 const toPageMsgs = (bg) => bg.tabMessages.filter(([, m]) => m.type === "ML_SESSION_TO_PAGE");
@@ -807,11 +810,11 @@ test("a message to a hash no page was recorded as building is refused, never han
     assert.equal(toPageMsgs(w.bg).length, 0, "no page got it");
     // The positive control: a chat the tab's page started is the page's to frame.
     await pageChatEvent(w.bg, "chat0001");
-    const pdf = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "chat0001", action: "send", text: "x", files: [PDF] } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
+    const pdf = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: builderKey("chat0001"), action: "send", text: "x", files: [PDF] } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
     assert.deepEqual([pdf.data, pdf.refused], [null, PDF_TO_PAGE_RUN]);
-    const text = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "chat0001", action: "send", text: "x", files: [NOTES] } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
+    const text = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: builderKey("chat0001"), action: "send", text: "x", files: [NOTES] } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
     assert.deepEqual([text.data, text.refused], [null, undefined], "relayed by the shell to the page that built the chat");
-    void w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: "chat0001", text: "x", files: [NOTES], surface: "devtools" }, EXT);
+    void w.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: builderKey("chat0001"), text: "x", files: [NOTES], surface: "devtools" }, EXT);
     await flush(20);
     assert.deepEqual(JSON.parse(JSON.stringify(toPageMsgs(w.bg).map(([, m]) => m.files))), [[NOTES]]);
 });
@@ -847,9 +850,9 @@ test("the page route is one decision: the tab channel and the panel channel agre
         ["another tab's id", "refused", async () => { const w = pageWorld(); await pageStart(w.bg, "h3"); return { w, hash: "h3", tabId: 8, sender: AT8 }; }],
         ["a hash no record names", "refused", async () => ({ w: pageWorld(), hash: "h4", tabId: 7, sender: AT7 })],
         ["after an eviction, a page chat, tab still on its site", "page", async () => {
-            const first = pageWorld(); await pageChatEvent(first.bg, "h5");
+            const first = pageWorld(); await pageChatEvent(first.bg, "h5");   // the person names it by its key (see builderKey)
             const w = pageWorld({ local: { ml_site_always: ["https://builder.example", "https://other.example"], ...JSON.parse(JSON.stringify(first.bg.localStore)) }, session: JSON.parse(JSON.stringify(first.bg.sessionStore)) });
-            return { w, hash: "h5", tabId: 7, sender: AT7 };
+            return { w, hash: builderKey("h5"), tabId: 7, sender: AT7 };
         }],
         ["after an eviction, a run, tab now on another site", "refused", async () => {
             const first = pageWorld(); await pageStart(first.bg, "h6");
@@ -891,15 +894,33 @@ test("UPGRADE: a page chat from before builders were recorded is refused, not re
 test("a page-built chat survives an eviction on its builder's page", T, async () => {
     const first = pageWorld();
     await pageChatEvent(first.bg, "chatev01");
-    assert.equal(first.bg.sessionStore.ml_pagebuilt.chatev01.tabId, 7, "premise: recorded");
+    assert.equal(first.bg.sessionStore.ml_pagebuilt[builderKey("chatev01")].tabId, 7, "premise: recorded");
     const make = () => pageWorld({ local: { ml_site_always: ["https://builder.example", "https://other.example"], ...JSON.parse(JSON.stringify(first.bg.localStore)) }, session: JSON.parse(JSON.stringify(first.bg.sessionStore)) });
     const viaTab = make();
-    const r = await viaTab.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "chatev01", action: "send", text: "back again" } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
+    const r = await viaTab.bg.send({ type: "USER_RUN_ACTION", payload: { hash: builderKey("chatev01"), action: "send", text: "back again" } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
     assert.deepEqual([r.data, r.refused], [null, undefined], "the tab channel hands it to the page");
     const viaPanel = make();
-    void viaPanel.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: "chatev01", text: "back again", surface: "devtools" }, EXT);
+    void viaPanel.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: builderKey("chatev01"), text: "back again", surface: "devtools" }, EXT);
     await flush(30);
     assert.deepEqual(toPageMsgs(viaPanel.bg).map(([t, m]) => [t, m.text]), [[7, "back again"]]);
+});
+
+test("the tab's own panel names a page chat by the page's hash, and both channels reach the page with it, before and after an eviction", T, async () => {
+    // The panel in the tab draws the page's events as the page sent them, so its composer names the chat by the page's
+    // own hash; the record is under the site's key (pageSessionKey), so the route looks a raw hash up under the tab's site.
+    const first = pageWorld();
+    await pageChatEvent(first.bg, "rawchat1");
+    const r = await first.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "rawchat1", action: "send", text: "from the tab" } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
+    assert.deepEqual([r.data, r.refused], [null, undefined], "the tab channel hands the raw hash to the page");
+    const after = pageWorld({ local: { ml_site_always: ["https://builder.example", "https://other.example"], ...JSON.parse(JSON.stringify(first.bg.localStore)) }, session: JSON.parse(JSON.stringify(first.bg.sessionStore)) });
+    const r2 = await after.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "rawchat1", action: "send", text: "after" } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
+    assert.deepEqual([r2.data, r2.refused], [null, undefined], "and after an eviction");
+    void after.bg.send({ type: "ML_SESSION_REMOTE", tabId: 7, action: "send", hash: builderKey("rawchat1"), text: "from devtools", surface: "devtools" }, EXT);
+    await flush(30);
+    assert.deepEqual(toPageMsgs(after.bg).map(([t, m]) => [t, m.hash, m.text]), [[7, "rawchat1", "from devtools"]], "the page is handed its own name, read from the builder record");
+    // Another site's tab naming the same raw hash reaches nothing: its own key has no builder.
+    const other = await first.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "rawchat1", action: "send", text: "x" } }, { tab: { id: 8, url: OTHER_SITE }, url: OTHER_SITE });
+    assert.equal(other.refused, PAGE_GONE);
 });
 
 test("RED TEAM: the builder is the first stamp: a later page on the same tab cannot repoint it", T, async () => {
@@ -920,8 +941,8 @@ test("RED TEAM: the builder is the first stamp: a later page on the same tab can
 test("RED TEAM: a subframe's session event records no builder", T, async () => {
     const w = pageWorld();
     await pageChatEvent(w.bg, "framechat", 7, BUILDER, 3);
-    assert.equal(w.bg.sessionStore.ml_pagebuilt?.framechat, undefined, "only the top frame can build");
-    const r = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: "framechat", action: "send", text: "x" } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
+    assert.equal(w.bg.sessionStore.ml_pagebuilt?.framechat ?? w.bg.sessionStore.ml_pagebuilt?.[builderKey("framechat")], undefined, "only the top frame can build");
+    const r = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: builderKey("framechat"), action: "send", text: "x" } }, { tab: { id: 7, url: BUILDER }, url: BUILDER });
     assert.deepEqual([r.data, r.refused], [null, PAGE_GONE], "so no page frames a message to it");
 });
 
@@ -1175,7 +1196,7 @@ test("a page's events for a run the worker built reach neither the index nor a D
     // The control: the page's OWN session, one the worker has no part in, still goes in.
     await bg.send({ type: "ML_DEBUG_EVENT", event: { kind: "agent", id: "page0001", ts: 1, save: false, session: { hash: "page0001", turn: 0 }, task: "the page's own", model: "m", maxSteps: 5, config: null } }, page);
     await flush(5);
-    assert.equal(rows().get("page0001")?.task, "the page's own");
+    assert.equal(rows().get(pageKey("https://site.example", "page0001"))?.task, "the page's own");
     assert.ok(JSON.stringify(panel.messages).includes("the page's own"));
 });
 

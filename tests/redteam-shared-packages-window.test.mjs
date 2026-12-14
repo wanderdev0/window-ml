@@ -291,9 +291,9 @@ _r = [how, left]`);
 });
 
 test("a wheel that hits a file already in the tree leaves nothing a cell can write, and no window open", { skip, timeout: 180000 }, async () => {
-    // The repair's pre-check will refuse this before the first write; today the files before the clash land and are
-    // marked. Both states satisfy the claim, so the row asserts neither: whatever exists is read-only to a cell, and
-    // the write itself is refused.
+    // The pre-check refuses this before the first write. The row asserts the result of either shape — whatever exists
+    // is read-only to a cell, and the write itself is refused — so it does not depend on which part of the wheel is
+    // left behind.
     const r = await cell("pass", { wheels: rawInstall("underfile", zip([{ name: "wmlrt_part.py", data: "A=1" }, { name: "six.py/_wmlrt_sub.py", data: "B=1" }])) });
     assert.equal(r.installFailed, true, text(r));
     const after = await answer(`
@@ -311,14 +311,14 @@ _r = [mode, writable, how, os.path.exists(${Q(`${SHARED}/six.py/_wmlrt_sub.py`)}
     assert.deepEqual([after.value[1], after.value[2], after.value[3]], [false, "EROFS", false], JSON.stringify(after.value));
 });
 
-test("a refused install writes nothing at all: a clash against the tree is found before the first write", { skip, timeout: 180000, todo: "packages: the repair adds a pre-check (FS.lookupNode over every entry, refusing the wheel whole on ENOTDIR/EISDIR); today put writes the entries before the clash and marks them after, python-worker.ts installWheels' documented partial-tree shape" }, async () => {
+test("a refused install writes nothing at all: a clash against the tree is found before the first write", { skip, timeout: 180000 }, async () => {
     const r = await cell("pass", { wheels: rawInstall("underfile3", zip([{ name: "wmlrt_part3.py", data: "A=1" }, { name: "six.py/_wmlrt_sub3.py", data: "B=1" }])) });
     assert.equal(r.installFailed, true, text(r));
     const after = await answer(`import os\n_r = os.path.exists(${Q(`${SHARED}/wmlrt_part3.py`)})`);
     assert.equal(after.value, false, "a refused install left part of the wheel in the tree");
 });
 
-test("that failure names the entry and the errno, not \"[object Object]\"", { skip, timeout: 180000, todo: "packages: installWheels formats an Emscripten FS.ErrnoError with String(e?.message ?? e), and the error has no message and no toString, so the person and the model get neither the entry nor ENOTDIR (python-worker.ts:521); python-packages carries the repair (entry quoted by pkg-archive's q(), cut at 200 chars, plus the errno)" }, async () => {
+test("that failure names the entry and the errno, not \"[object Object]\"", { skip, timeout: 180000 }, async () => {
     const r = await cell("pass", { wheels: rawInstall("underfile2", zip([{ name: "wmlrt_part2.py", data: "A=1" }, { name: "six.py/_wmlrt_sub2.py", data: "B=1" }])) });
     assert.equal(r.installFailed, true, text(r));
     const err = String(r.error);

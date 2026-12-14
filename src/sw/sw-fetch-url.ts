@@ -12,6 +12,7 @@ import { judgeCall, fetchFacts } from "./sw-policies";
 import { storeFetchedBody, claimValue } from "./sw-values";
 import { hopIsOwn, RedirectRefused, type HopJudge } from "./sw-redirects";
 import { privacyRefusal, sessionCovered } from "./sw-privacy";
+import { canonicalFetchUrl, fetchKey } from "../fetch-canon";
 
 /** Who an `ml.fetch` is for: a page through the relay, or a run's tool answered in the worker. */
 export interface FetchCaller {
@@ -25,8 +26,8 @@ export interface FetchCaller {
     untrusted: boolean;
     /** The approvals this caller may use, when they are not the tab's: whether `url` was consented to, and spending a
      *  one-time as-you grant for it. Absent: the tab's (`fetchConsent`, `takeCredFetch`), as for a page. */
-    consented?: (url: string) => boolean;
-    takeCred?: (url: string) => boolean;
+    consented?: (url: string, spelled?: string) => boolean;
+    takeCred?: (url: string, spelled?: string) => boolean;
     /** Record a stored table's key as disclosed to the tab (`pageValueSession`), which entitles a page-hosted run there
      *  to read it. False for a run's own fetch in the worker: the key never reaches the page. */
     disclose: boolean;
@@ -39,26 +40,32 @@ export interface FetchCaller {
 }
 
 /** Whether the person's policies withdraw the tab's remembered consent for this fetch: an `ask` or a `deny` matches it,
- *  judged over the global policies and those of every run the tab hosts. A store not loaded yet withdraws it too. */
-function withdrawn(tabId: number, url: string, rendered: boolean): boolean {
-    const facts = fetchFacts(url, { credentials: false, rendered });
+ *  judged over the global policies and those of every run the tab hosts. A store not loaded yet withdraws it too.
+ *  `spelled`: the URL as the call wrote it, when that is not the canonical `url`, which a policy written before canonical
+ *  URLs may name. */
+function withdrawn(tabId: number, url: string, rendered: boolean, spelled?: string): boolean {
+    const facts = fetchFacts(url, { credentials: false, rendered, spelled });
     const runs: (string | undefined)[] = [undefined, ...(activeRuns.get(tabId) ?? [])];
     return runs.some((r) => { const d = judgeCall(r, "fetch", facts).decision; return d === "ask" || d === "deny"; });
 }
 
 /**
- * The absolute URL an `ml.fetch` asks for: `url` as given when it is absolute, else resolved against `base`, the URL of
- * the page the call is for. The result goes through the whole gate as an absolute URL would, so a relative one that
- * lands on another origin, or on a local file, is judged as that URL. With no page there is nothing to resolve against.
+ * The absolute URL an `ml.fetch` asks for, in its canonical form (fetch-canon.ts): `url` when it is absolute, else
+ * resolved against `base`, the URL of the page the call is for. The result goes through the whole gate as an absolute URL
+ * would, so a relative one that lands on another origin, or on a local file, is judged as that URL, and a second spelling
+ * of a URL as the first. With no page there is nothing to resolve against.
  * @param url what the call passed
  * @param base the caller's frame URL, else its tab's; absent for a call with no page
- * @returns the URL to judge and fetch, or the refusal
+ * @returns the URL to judge, approve and fetch, with `spelled`, the absolute URL as written when that differs from it; or
+ *   the refusal
  */
-export function fetchTarget(url: string, base: string | undefined): { url: string } | { error: string } {
+export function fetchTarget(url: string, base: string | undefined): { url: string; spelled?: string } | { error: string } {
     // An empty or blank URL names nothing, though resolving it would give the page itself.
     if (!url.trim()) return { error: `Refused: "${url}" is not a valid URL.` };
-    // An absolute URL is passed on as written: approvals are keyed by the string the call spelled out.
-    try { new URL(url); return { url }; } catch { /* relative, or not a URL */ }
+    // An absolute URL is judged, approved and requested as its canonical string, whatever its spelling: the raw string
+    // is kept only so a `deny` or an `ask` written against it before canonical URLs still matches (`fetchFacts`).
+    const canon = canonicalFetchUrl(url);
+    if (canon !== undefined) return canon === url ? { url: canon } : { url: canon, spelled: url };
     if (!base) return { error: `Refused: "${url}" is a relative URL, and this call has no page to resolve it against. Give the full URL, starting with https://.` };
     try { return { url: new URL(url, base).href }; } catch { return { error: `Refused: "${url}" is not a valid URL.` }; }
 }
@@ -81,6 +88,7 @@ export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promis
         const target = fetchTarget(asked, caller.frameUrl ?? caller.tabUrl);
         if ("error" in target) return target;
         const url = target.url;
+        const spelled = "spelled" in target ? target.spelled : undefined;
         const credentials = !!(message.payload as { credentials?: unknown; })?.credentials;
         const rendered = !!(message.payload as { rendered?: unknown; })?.rendered;
         // Privacy mode, "all tabs" (PRIVACY_MODE.md, gate 8): nothing uses the person's session, so a rendered fetch (it
@@ -132,7 +140,7 @@ export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promis
             // second tab of the page (re-running its scripts), which the page side never asks for — it
             // answers a session render of itself from its live DOM.
             const ownPage = !rendered && !!caller.frameUrl && isCurrentPage(url, caller.frameUrl);
-            if (untrusted && !sameOriginAsSender && !ownPage && !(caller.takeCred ? caller.takeCred(url) : takeCredFetch(tabId, url))) {
+            if (untrusted && !sameOriginAsSender && !ownPage && !(caller.takeCred ? caller.takeCred(url, spelled) : takeCredFetch(tabId, url))) {
                 return { error: `Refused: an as-you fetch of "${url}" wasn't approved. A fetch AS THE USER (${rendered ? "rendered in your session" : "cookies"}) must be approved per-URL via the fetch_url tool; it can't run inline in exec or reuse a prior grant.` };
             }
         } else {
@@ -151,8 +159,8 @@ export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promis
             // withdraws it: the page's script is refused and the agent's fetch_url puts the call to the person. The free
             // tiers above are not judged: the page can make those reads itself with a plain fetch(), so no card there
             // could stop it (docs/dev/policies.md, "What an ask cannot reach").
-            const remembered = !caller.consented && tabId != null && !!fetchConsent.get(tabId)?.has(url) && !withdrawn(tabId, url, rendered);
-            if (untrusted && !sameOriginAsSender && !execOpen && !selfSrc && !(caller.consented ? caller.consented(url) : tabId != null && (remembered || takeOnceFetch(tabId, url)))) {
+            const remembered = !caller.consented && tabId != null && !!fetchConsent.get(tabId)?.has(url) && !withdrawn(tabId, url, rendered, spelled);
+            if (untrusted && !sameOriginAsSender && !execOpen && !selfSrc && !(caller.consented ? caller.consented(url, spelled) : tabId != null && (remembered || takeOnceFetch(tabId, url)))) {
                 const inExec = tabId != null && !!tabGrants(tabId)?.fetchUrls;
                 return { error: inExec
                     ? `Refused: "${url}" is not spelled out in the approved script, so it was not approved. Write the URL as a string literal in ml.fetch("…"), or fetch it with the fetch_url tool.`
@@ -162,7 +170,8 @@ export async function fetchUrlFor(payload: unknown, caller: FetchCaller): Promis
         const execOpen = tabId != null && !!tabGrants(tabId)?.fetchUrls?.has(url);
         // Whether a URL a redirect reached was approved for this caller, as the first URL was above: a consent the tab
         // remembers counts only while no `ask` or `deny` withdraws it, or a redirect would reach what a direct fetch is refused.
-        const approved = (u: string): boolean => caller.consented ? caller.consented(u) : tabId != null && !!fetchConsent.get(tabId)?.has(u) && !withdrawn(tabId, u, rendered);
+        // A hop's URL is compared canonical, as the first URL was (a Location header can be spelled any way).
+        const approved = (to: string): boolean => { const u = fetchKey(to); return caller.consented ? caller.consented(u) : tabId != null && !!fetchConsent.get(tabId)?.has(u) && !withdrawn(tabId, u, rendered); };
         // Every hop of an untrusted caller's fetch is judged before its target is requested: the same site, an http to
         // https upgrade of the host, or a URL already approved (docs/spec/SITE_PRESENCE.md, "Redirects on auto-approved
         // fetches"). An approved exec's literal URLs keep following, as a trusted surface's do.

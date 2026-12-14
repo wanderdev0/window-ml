@@ -17,6 +17,16 @@ export const SPOT_SOURCE = "energy_charts_dayahead";
 /** The only unit the spot parser accepts; any other prices nothing, and the unit is never guessed. */
 export const SPOT_UNIT = "EUR / MWh";
 
+/** The longest feed licence string shown; a longer one is cut to this many characters. */
+export const MAX_LICENSE_CHARS = 200;
+
+/** The ways a call's electricity can be priced; "auto" (the default, and a config without the setting) derives
+ *  two-rate or flat from the off-peak price, as before the setting existed. */
+export const ELECTRICITY_MODES = ["auto", "flat", "two-rate", "dynamic"] as const;
+
+/** An `electricityMode` setting. */
+export type ElectricityMode = (typeof ELECTRICITY_MODES)[number];
+
 /** A quarter of an hour, in milliseconds: the spacing of the feed's points. */
 const QUARTER_MS = 15 * 60_000;
 
@@ -104,20 +114,77 @@ export function hourStart(t: number, tz: string): number | null {
 /**
  * The dynamic price per kWh of the hour starting at `start`: `P(h) = (1 + vat) · (spot(h) + addersPerKwh)`, or null
  * when the series has no price for that hour (unknown: unpriced, never zero and never a neighbour's price). Any finite
- * result counts, negative and zero included.
+ * result counts, negative and zero included. A VAT outside `vatValid` prices nothing.
  */
 export function dynamicPerKwh(series: SpotSeries, start: number, addersPerKwh: number, vat: number): number | null {
     const spot = series.perKwh.get(start);
-    if (spot == null || !Number.isFinite(addersPerKwh) || !Number.isFinite(vat)) return null;
+    if (spot == null || !Number.isFinite(addersPerKwh) || !vatValid(vat)) return null;
     const p = (1 + vat) * (spot + addersPerKwh);
     return Number.isFinite(p) ? p : null;
 }
 
+/** True for a VAT rate a dynamic price may use: a fraction, 0 <= vat < 1. A percent stored as a whole number (37), a
+ * negative or a non-number is refused, and prices nothing. */
+export function vatValid(vat: unknown): vat is number {
+    return typeof vat === "number" && Number.isFinite(vat) && vat >= 0 && vat < 1;
+}
+
+/** A stored VAT fraction as the percent the Settings field shows ("37" for 0.37), "" for 0 or a non-number; a stored
+ * value out of range shows as it is (150 for 1.5), so the person sees what is refused. */
+export function vatPercent(vat: unknown): string {
+    return typeof vat === "number" && Number.isFinite(vat) && vat !== 0 ? String(Number((vat * 100).toPrecision(12))) : "";
+}
+
+/** The electricity settings that decide which shape a call's price takes. */
+type ModeConfig = { electricityMode?: unknown; electricityOffPeakPerKwh?: unknown };
+
+/** The shape a call's electricity price takes under the settings: the stored mode, and for "auto" (or none, or one
+ * this code does not know) two-rate when an off-peak price is set, else flat, as before the setting existed. */
+export function electricityMode(config: ModeConfig | null | undefined): Exclude<ElectricityMode, "auto"> {
+    const m = config?.electricityMode;
+    if (m === "flat" || m === "two-rate" || m === "dynamic") return m;
+    const offPeak = Number(config?.electricityOffPeakPerKwh);
+    return Number.isFinite(offPeak) && offPeak > 0 ? "two-rate" : "flat";
+}
+
+/** This device's IANA time zone, or "" when the runtime cannot say. */
+export function deviceTz(): string {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; }
+}
+
+/** The clock a dynamic contract's hours are on: the `electricityTz` setting, or this device's zone when it is empty.
+ * A zone this runtime does not know is kept as written: it prices nothing, never on the device's clock. */
+export function contractTz(config: { electricityTz?: unknown } | null | undefined): string {
+    return String(config?.electricityTz ?? "").trim() || deviceTz();
+}
+
 /** True when the settings set an electricity price: the one test the worker, the spend chip, the inbox and the bench's
- * runner make, so they never disagree about whether energy is priced. */
-export function electricityPriceSet(config: { electricityPerKwh?: unknown } | null | undefined): boolean {
+ * runner make, so they never disagree about whether energy is priced. In dynamic mode a price is set when the zone is
+ * named (adders and VAT of 0 are values); otherwise when `electricityPerKwh` is above 0. */
+export function electricityPriceSet(config: ModeConfig & { electricityPerKwh?: unknown; electricityZone?: unknown } | null | undefined): boolean {
+    if (electricityMode(config) === "dynamic") return String(config?.electricityZone ?? "").trim() !== "";
     const perKwh = Number(config?.electricityPerKwh);
     return Number.isFinite(perKwh) && perKwh > 0;
+}
+
+/**
+ * The boundaries of `tz`'s clock hours strictly inside `(from, to)`, in order: where an energy interval is split so
+ * each part is priced at its own hour's rate. None for a zone this runtime does not know.
+ */
+export function hourCuts(tz: string): (from: number, to: number) => number[] {
+    return (from, to) => {
+        const out: number[] = [];
+        for (let b = hourStart(to, tz); b != null && b > from; b = hourStart(b - 1, tz)) if (b < to) out.unshift(b);
+        return out;
+    };
+}
+
+/** The attribution line for the spot prices a cost was priced from: the feed's own licence string, cut to
+ * `MAX_LICENSE_CHARS`, or a fallback when the feed stated none. Outside text: draw it as plain text only. */
+export function spotAttribution(license: string | null | undefined): string {
+    const l = String(license ?? "").trim();
+    if (!l) return "Hourly spot prices from the day-ahead feed your box serves; the feed stated no licence.";
+    return `Hourly spot prices: ${[...l].length > MAX_LICENSE_CHARS ? [...l].slice(0, MAX_LICENSE_CHARS).join("") : l}`;
 }
 
 /** The cost of `Wh` watt-hours at `perKwh`: the form the bench's forecast prices energy in. */
@@ -167,8 +234,10 @@ function clockIn(at: Date, tz?: string): { day: number; h: number } {
 /** The joules in one kilowatt-hour. */
 export const J_PER_KWH = 3.6e6;
 
-/** The electricity rate (per kWh) at moment `t` (ms) under a call's recorded price: the tariff's half for that moment. */
+/** The electricity rate (per kWh) at moment `t` (ms) under a call's recorded price: the tariff's half for that moment.
+ *  Null for a dynamic price, whose rate is its hour's and needs the spot series (`dynamicPerKwh`). */
 export function rateAt(price: ElectricityPrice | null | undefined, t: number): number | null {
+    if (price?.dynamic) return null;
     const tariff = price?.tariff;
     if (tariff) return isOffPeak(new Date(t), tariff.offPeakHours, tariff.offPeakWeekends, tariff.tz) ? tariff.offPeakPerKwh : tariff.normalPerKwh;
     return price?.perKwh ?? null;

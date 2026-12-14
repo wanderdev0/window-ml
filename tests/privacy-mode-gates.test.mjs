@@ -233,7 +233,7 @@ test("gate 8: fetchSheetCsv under \"all tabs\" rejects with the fixed text befor
 // --- the reviewer's mutants (PR #2260 review at f32c1c11): each row fails when its one line is broken, in the built worker or the module ---
 
 const require = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require("./helpers");
 const HOST = "http://host/api/chat/completions";
 const EXT = { url: "chrome-extension://test/sidebar.html" };
 const VAULT = "https://vault.test/secret?token=T0K3N";
@@ -313,7 +313,8 @@ async function pageLoopThenCovered() {
     await new Promise((r) => setTimeout(r, 50));
     cover(w.bg);
     await new Promise((r) => setTimeout(r, 50));
-    return { ...w, hash };
+    // The person names a page's chat by the worker's id, the page's origin key (docs/dev/state.md).
+    return { ...w, hash: pageKey("https://vault.test", hash) };
 }
 
 test("mutant 2 (background.ts:506): the composer's send to a page loop on a covered tab is answered with the person's sentence, the channel held open, the step list told, and nothing handed to the page", { timeout: 30000 }, async () => {

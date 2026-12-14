@@ -125,6 +125,12 @@ writes the entry's log, `api.metric(phase, ms)` a timing sample (the page charts
 props back (dragging a point on a canvas). `notes` is markdown, folded under the stage. The module must not touch the
 DOM at import: `list` imports it in Node. The gradient canvas (`src/gallery/gradient.gallery.ts`) is the worked example.
 
+An entry that reaches its state ASYNCHRONOUSLY (it clicks through its own component, or waits on a mock host) returns
+`ready`, a promise, beside `update` and `destroy`: the tile's status stays `pending` until it settles, so `shot` and a
+flow never run against a half-drawn entry, and a rejection is the tile's error, which fails `check`. Reject when the
+drawing does not match the props, so a variant cannot silently draw something other than its name. Never paper over a
+missing `ready` with `--wait`. The files-panel demo (`src/gallery/files-panel.gallery.tsx`, `drawn`) is the worked example.
+
 ## Shaders
 
 The gradient renderer's GLSL is written as `/* glsl */` template literals and type-checked without a browser by

@@ -175,6 +175,21 @@ export interface MlConfig {
     electricityOffPeakHours: string;
     /** Whether all of Saturday and Sunday are off-peak. */
     electricityOffPeakWeekends: boolean;
+    /** Which shape a call's electricity price takes: "flat", "two-rate", "dynamic" (each hour at its day-ahead spot
+     *  price, from the price service's spot source), or "auto" (the default, and a config without the key): two-rate
+     *  when `electricityOffPeakPerKwh` is above 0, else flat, as before the setting existed. */
+    electricityMode: "auto" | "flat" | "two-rate" | "dynamic";
+    /** Dynamic mode: the bidding zone the box's price service serves, as a label on each call's record. The box decides
+     *  which zone it serves; the extension cannot check this. "" (the default) is unset: dynamic mode prices nothing. */
+    electricityZone: string;
+    /** Dynamic mode: the contract's IANA time zone, whose clock hours are priced. "" (the default) is this device's zone.
+     *  A zone this browser does not know prices nothing, never on the device's clock. */
+    electricityTz: string;
+    /** Dynamic mode: the per-kWh surcharges added to the spot price, before VAT. Any finite number; 0 by default. */
+    electricityAddersPerKwh: number;
+    /** Dynamic mode: the VAT rate, as a FRACTION (0.2 is 20 %); the Settings field shows a percent. A stored value
+     *  outside 0 <= vat < 1 prices nothing and writes one housekeeping line. */
+    electricityVat: number;
     /** Small "utility" model for cheap side tasks (e.g. session-title summaries).
      *  Empty → fall back to the main `model`. numCtx/forceCpu apply only when set. */
     utilityModel: string;
@@ -360,6 +375,11 @@ export const DEFAULT_CONFIG: MlConfig = {
     electricityOffPeakPerKwh: 0,
     electricityOffPeakHours: "23-7",
     electricityOffPeakWeekends: true,
+    electricityMode: "auto",
+    electricityZone: "",
+    electricityTz: "",
+    electricityAddersPerKwh: 0,
+    electricityVat: 0,
     utilityModel: "",
     utilityNumCtx: 4096,
     utilityForceCpu: false,
@@ -434,6 +454,11 @@ export const SETTING_PLACES: Readonly<Partial<Record<keyof MlConfig, SettingPlac
     electricityOffPeakHours: { tab: "appearance", section: "spend" },
     electricityOffPeakWeekends: { tab: "appearance", section: "spend" },
     electricityCurrency: { tab: "appearance", section: "spend" },
+    electricityMode: { tab: "appearance", section: "spend" },
+    electricityZone: { tab: "appearance", section: "spend" },
+    electricityTz: { tab: "appearance", section: "spend" },
+    electricityAddersPerKwh: { tab: "appearance", section: "spend" },
+    electricityVat: { tab: "appearance", section: "spend" },
     sessionArchive: { tab: "appearance", section: "storage" },
     cardCorner: { tab: "appearance", section: "agenthud" },
     agentHud: { tab: "appearance", section: "agenthud" },

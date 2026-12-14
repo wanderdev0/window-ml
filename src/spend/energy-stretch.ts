@@ -8,12 +8,19 @@
 
 import type { ElectricityPrice } from "../contract/contract-chat";
 import type { WireFrame } from "../resource/events-wire";
-import { attribute, genSpan, intervals, priceShare, reading, REST_MS, TAIL_MS, type Reading, type Span } from "./energy";
+import { attribute, genSpan, intervals, priceShare, pricePeriods, reading, REST_MS, TAIL_MS, type PeriodEntry, type Reading, type Span, type SpotFor } from "./energy";
+import { costOfJ, dynamicPerKwh, hourCuts } from "./electricity-price";
 
 /** What one session drew over one stretch, as stored: energy in J (`aboveJ` null when the rest was not found), the
  *  basis words' key (`BASIS_WORDS`), generation time, cost at the call's electricity price (null without one), and
- *  whether the stretch is still being watched (`open`) or was stopped inside (`cut`). */
-export interface StretchRecord { J: number; aboveJ: number | null; basis: string; ms: number; cost: number | null; currency: string | null; open: boolean; cut: boolean }
+ *  whether the stretch is still being watched (`open`) or was stopped inside (`cut`). A session that ran under a
+ *  dynamic price also keeps its energy by clock hour (`periods`, by UTC-ms start, each with the price it was priced at
+ *  and that price's spot body, or unpriced), the energy no price covers (`unpricedJ`), and the spot feed's licence
+ *  string (`license`, outside text); `cost` is then the sum over priced energy. */
+export interface StretchRecord {
+    J: number; aboveJ: number | null; basis: string; ms: number; cost: number | null; currency: string | null; open: boolean; cut: boolean;
+    periods?: Record<string, PeriodEntry>; unpricedJ?: number; license?: string | null;
+}
 
 /** Readings older than this before the stretch's first request are dropped: the server's ring, the most a fresh
  *  connection backfills, and so the most a rest baseline can be found in. */
@@ -34,24 +41,31 @@ export class EnergyStretch {
     powered: boolean | null = null;
     private readings: Reading[] = [];
     private spans: Span[] = [];
-    private prices = new Map<string, ElectricityPrice | null>();
+    /** Each session's calls' prices, with when each took effect, in order; empty until a price is set. */
+    private prices = new Map<string, [number, ElectricityPrice | null][]>();
+    /** What each dynamically priced session's record said last: its hours keep the price they were given. */
+    private last = new Map<string, StretchRecord>();
     private pending = new Map<string, number>();
     private lastEnd = 0;
 
-    constructor(openedAt: number, private write: (session: string, id: string, rec: StretchRecord) => void) {
+    constructor(openedAt: number, private write: (session: string, id: string, rec: StretchRecord) => void, private spotFor: SpotFor = () => null) {
         this.openedAt = openedAt;
         this.id = String(openedAt);
     }
 
     /** One of our sessions sent a request. */
     requestStarted(session: string): void {
-        if (!this.prices.has(session)) this.prices.set(session, null);
+        if (!this.prices.has(session)) this.prices.set(session, []);
         this.pending.set(session, (this.pending.get(session) ?? 0) + 1);
     }
 
-    /** The electricity price a session's calls run under (the latest call's), for its cost. */
-    setPrice(session: string, price: ElectricityPrice | null): void {
-        this.prices.set(session, price);
+    /** The electricity price a session's call starting at `at` runs under. A flat or two-rate session is priced at its
+     *  latest call's price, as before; once a call ran under a dynamic price, each hour is priced with the parameters
+     *  of the latest call that started at or before it (`pricePeriods`). A call with no price set prices nothing. */
+    setPrice(session: string, price: ElectricityPrice | null, at: number = this.openedAt): void {
+        const list = this.prices.get(session) ?? [];
+        list.push([at, price]);
+        this.prices.set(session, list);
     }
 
     /** That request finished, answered or failed, at `t`. */
@@ -95,11 +109,28 @@ export class EnergyStretch {
 
     /** Write every session's share so far: `open` until the close writes it complete. */
     record(open: boolean): void {
-        const { sessions } = attribute(intervals(this.readings), this.spans);
-        for (const [session, share] of sessions) {
-            if (!this.prices.has(session)) continue;
-            const { cost, currency } = priceShare(share, this.prices.get(session) ?? null);
-            this.write(session, this.id, { J: share.J, aboveJ: share.aboveJ, basis: [...share.bases].sort().join(" / "), ms: Math.round(share.ms), cost, currency, open, cut: false });
+        // Split at the clock hours of every dynamic price in the stretch: an interval's energy is split for all the
+        // sessions in it, and a flat or two-rate share priced at its midpoint is not split, so it prices as before.
+        const tzs = new Set([...this.prices.values()].flatMap((l) => l.flatMap(([, p]) => (p?.dynamic ? [p.dynamic.tz] : []))));
+        const cuts = tzs.size ? (from: number, to: number) => [...new Set([...tzs].flatMap((tz) => hourCuts(tz)(from, to)))].sort((a, b) => a - b) : undefined;
+        const { sessions } = attribute(intervals(this.readings), this.spans, { cuts });
+        const flat = tzs.size ? attribute(intervals(this.readings), this.spans).sessions : sessions;
+        for (const [session, split] of sessions) {
+            const list = this.prices.get(session);
+            if (!list) continue;
+            const dynamic = list.some(([, p]) => p?.dynamic);
+            const share = dynamic ? split : flat.get(session) ?? split;
+            const base = { J: share.J, aboveJ: share.aboveJ, basis: [...share.bases].sort().join(" / "), ms: Math.round(share.ms), open, cut: false };
+            if (!dynamic) {
+                const { cost, currency } = priceShare(share, list.length ? list[list.length - 1][1] : null);
+                this.write(session, this.id, { ...base, cost, currency });
+                continue;
+            }
+            const was = this.last.get(session);
+            const priced = pricePeriods(share, list, this.spotFor, was?.periods);
+            const rec: StretchRecord = { ...base, cost: priced.cost, currency: priced.currency, periods: priced.periods, unpricedJ: priced.unpricedJ, license: priced.license ?? was?.license ?? null };
+            this.last.set(session, rec);
+            this.write(session, this.id, rec);
         }
     }
 }
@@ -114,4 +145,29 @@ export function cutOpen(records: Record<string, StretchRecord>): Record<string, 
         return [id, { ...r, open: false, cut: true }];
     }));
     return changed ? out : null;
+}
+
+/**
+ * A closed record's unpriced hours priced from a newer spot series, when it has them: each newly priced hour records
+ * that body's hash, its cost is added, and no hour already priced changes. Returns null when nothing changed (no
+ * unpriced hour, or none the series covers). A record still `open` is the live stretch's, and is left to it.
+ */
+export function repriceRecord(rec: StretchRecord, spotFor: SpotFor): StretchRecord | null {
+    if (!rec?.periods || rec.open) return null;
+    let added = 0, J = 0, changed = false, license: string | null = null;
+    const periods: Record<string, PeriodEntry> = {};
+    for (const [k, e] of Object.entries(rec.periods)) {
+        periods[k] = e;
+        if (e.perKwh != null) continue;
+        const s = spotFor(e.tz);
+        const p = s ? dynamicPerKwh(s.series, Number(k), e.addersPerKwh, e.vat) : null;
+        if (p == null) continue;
+        periods[k] = { ...e, perKwh: p, spot: s!.sha };
+        added += costOfJ(e.J, p);
+        J += e.J;
+        changed = true;
+        license = s!.series.license;
+    }
+    if (!changed) return null;
+    return { ...rec, periods, cost: (rec.cost ?? 0) + added, unpricedJ: Math.max(0, (rec.unpricedJ ?? 0) - J), license: license ?? rec.license ?? null };
 }

@@ -265,6 +265,17 @@ body { background: var(--bg); color: var(--fg); font: var(--fs)/1.5 system-ui, -
 /* The hovered band outlines itself, so you can see WHICH one you are reading rather than inferring it from
    the neighbours having dimmed. `paint-order` keeps the stroke outside the fill so a thin band still shows it. */
 .rc-band.hot { stroke: var(--fg); stroke-width: 1.5; paint-order: stroke fill; }
+/* A MODEL'S HOST RESERVATION on the System RAM track (§4.11): its mapped weights, drawn ABOVE the used stack as an
+   outline in the model's own colour, filled only up to what the kernel has in RAM and in a lighter tint than the band, so
+   it does not read as held memory. It takes no pointer events: the bands underneath own the hover. */
+.rc-resv { pointer-events: none; }
+.rc-resv-line { fill: none; stroke: var(--model); stroke-width: 1; stroke-dasharray: 3 2; stroke-opacity: .9; }
+.rc-resv-fill { fill: var(--model); fill-opacity: .55; stroke: none; }
+/* The facts under a model's reservation in the track's legend: what its mapped pages claim, and the runner's swap. */
+.rc-key-resv { flex: 1 0 100%; color: var(--fg-faint); }
+.rc-key-resv-head { color: inherit; }
+.rc-key-resv-sub { padding-left: 14px; }
+.rc-key-resv.warn { color: var(--warn, #d97706); }
 /* Follows the cursor (positioned inline), so it reads as "this band, here" rather than as a caption for the
    whole track. `pointer-events: none` keeps it from stealing the hover it is describing. */
 /* ONE look for every cursor-following tip (chart band, pool line, model row). Sized off the ROOT (--fs), not
@@ -4235,6 +4246,11 @@ pre.code.dlines > code.hljs { display: block; }
    — so it is marked rather than left to read as one more slice. */
 .rc-tip-part.odd .rc-tip-plabel { font-style: italic; }
 .rc-tip-warn { color: var(--warn, #d97706); }
+/* A model's host memory as two breakdowns of one total, side by side (host-columns.tsx): what the bytes are for,
+   and how the kernel holds them. `.one` is an old server's single column. */
+.rc-host-cols { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; align-self: stretch; }
+.rc-host-cols.one { grid-template-columns: 1fr; }
+.rc-host-col { display: flex; flex-direction: column; min-width: 0; }
 /* Which card this reading is of, beside the model's name — a split model shows one tip per track. */
 .rc-tip-onwhat { margin-left: auto; }
 /* The keys, under a tip the KEYBOARD is driving (never under one the pointer summoned). */
@@ -4668,11 +4684,17 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
        during the entrance would have met. `position: relative` + `top` creates no containing block at all. The
        0.98 scale went with it; the rise and the fade carry the entrance on their own. */
     position: relative; animation: chat-dialog-in .18s cubic-bezier(.2, .7, .3, 1) backwards;
+    /* Never taller than the window: a card that was (the session summary's resources tab on a phone) ran off the
+       screen with no way to reach its foot. The card scrolls inside the backdrop's padding instead. */
+    max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain;
 }
 @keyframes chat-dialog-in { from { opacity: 0; top: 6px; } }
 /* A dialog that ASKS something rather than confirming it (resuming a run: where to). It needs the room the picker
    rows want, and it is still the same card — a second shape would read as a different kind of thing. */
 .chat-dialog.wide { width: min(520px, 100%); }
+/* The session summary: a page in a card, whose resources tab draws the device's resource panel and a usage chart.
+   At the `wide` 520px those were squashed; this is the width they were drawn for. */
+.chat-dialog.wide:has(> .sum-page) { width: min(760px, 100%); }
 .chat-dialog:focus { outline: none; }
 .chat-dialog h2 { margin: 0 0 8px; font-size: 1.12em; font-weight: 600; }
 /* A dialog's heading with a control beside it (the resume dialog's info button). */

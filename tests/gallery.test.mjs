@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { galleryManifest, parseTags, placeholder, customEntryFiles } from "../scripts/gallery-gen.mjs";
@@ -149,5 +149,14 @@ test("shot --variant screenshots the named variant's tile, not the first", { ski
         };
         const closed = shot("closed"), open = shot("open");
         assert.ok(!closed.equals(open), "the closed and open variants of Disclosure rendered the same PNG");
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("shot fails when a custom entry draws something other than its props ask for (the stage's ready contract)", { skip: !HAVE_BROWSER && "no Playwright Chromium here (the gallery CI job runs it)" }, () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "gallery-mismatch-"));
+    try {
+        const r = spawnSync("node", ["scripts/gallery.mjs", "shot", "files-panel-demo", "--props", '{"folder":"agent/nope"}', "--out", path.join(dir, "x.png")], { cwd: ROOT, encoding: "utf8", timeout: 180_000 });
+        assert.notStrictEqual(r.status, 0, "a folder that does not exist was screenshotted as ok");
+        assert.match(r.stdout + r.stderr, /asked for the tree view of \/agent\/nope/);
     } finally { rmSync(dir, { recursive: true, force: true }); }
 });

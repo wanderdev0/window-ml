@@ -364,7 +364,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   **`node scripts/test.mjs --check-genres`** (pre-commit hook + CI's `tools` job) fails when four files sharing a
   name prefix all sit in `core`: four files on one subject are a subject, and a subject gets a genre. `redteam` is
   the one GLOB genre — every `tests/redteam-*.test.mjs` no other genre names lands there with no edit to the table —
-  and `--check-genres` also refuses a `redteam-*python*` row that neither `python` nor `python-host` names.
+  and `--check-genres` also refuses a `redteam-*python*` row that neither `python` nor `python-host` names. The
+  `electricity-*` files reached four with the dynamic price and became the `electricity` genre, with `energy-stretch`.
   **`--files a.test.mjs b.test.mjs`** runs exactly those, which is what `scripts/test-cover.mjs` prints.
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one
@@ -394,7 +395,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   `tests/relay.test.js` for any new primitive. DOM-manipulating helpers
   (the agent tools) are tested against a real DOM via `loadDomWorld(html)`, which
   boots `injected.js` over a `jsdom` document. Live tests (`tests/live.test.js`)
-  are opt-in via `.env` (see `.env.example`). **Real-CPython tests**
+  are opt-in: `npm run test:live` sets `LIVE=1` for the genre, and a plain `npm test` never runs them even with a
+  `.env` at the repo root — that file is read only once `LIVE=1` has armed the rows (see `.env.example`). **Real-CPython tests**
   (`tests/python.test.mjs`) load Pyodide-in-Node against the shared
   `python-runtime.ts` (built to `dist/python-runtime.js`) — the actual PRELUDE +
   `wrapUserCode` the offscreen sandbox runs, so the tables→df/auto-cast/`tables`

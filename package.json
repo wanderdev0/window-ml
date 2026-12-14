@@ -19,6 +19,7 @@
     "test:panel": "node scripts/test.mjs panel",
     "test:ext": "node scripts/test.mjs ext",
     "test:python": "node scripts/test.mjs python",
+    "test:live": "node scripts/test.mjs live",
     "test:mobile": "npm run build:all && playwright test --grep @mobile",
     "test:security": "npm run build:all && playwright test --grep @security",
     "test:chat": "npm run build:all && node scripts/test.mjs chat && playwright test tests/e2e/chat-web.spec.mjs tests/e2e/chat-page.spec.mjs tests/e2e/native-embed.spec.mjs",
