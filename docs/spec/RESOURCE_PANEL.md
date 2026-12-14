@@ -7,7 +7,9 @@ and events drawn onto the time axis.
 **Status: built, and past what this document originally planned.** §5's build order shipped in
 order; §4.7–4.9 are the parts it did not anticipate — the keyboard reading model, the per-model
 memory breakdown, and which instant a figure describes. Where this document and the code disagree,
-the code is right and this is a bug in the document.
+the code is right and this is a bug in the document. **The exception is host memory (§2.5's last
+subsection, §2.6, §3.5, §4.11, §5.2): PROPOSED-to-build on 2026-12-14, for a server change not yet
+deployed, and no code reads it yet.**
 
 **What this document is for**, now that it is not a plan: the CAPTURES (§2, real readings from a
 CUDA box and a Metal Mac, several of them counter-intuitive) and the REFUSALS — the places the panel
@@ -145,6 +147,8 @@ yet and both drive real UI:
 - `/api/ps` for a model placed on **card 1 only** — the handover's caveat 2 says it reports
   `size_vram: 0` per device under a correct total. The panel renders that as an explicit
   "placement unknown" band, and the exact shape should be pinned before that path is trusted.
+- `/api/ps` from **llama.cpp on Metal** under the patched server, to see what `host_memory` (§2.6)
+  means on one pool. §6 carries the question.
 
 ## 2.4 Units: everything is binary, always labelled
 
@@ -248,6 +252,88 @@ that does not exist. Not worth trying to correct; worth a tooltip (`OTHER_BAND_N
 From `/api/ps`, `size_vram` is the total and `gpus[].size_vram` the per-device split. These sum
 exactly on the current build (verified across 13 models), so a disagreement in the UI is a real bug,
 not a rounding artifact.
+
+### Host memory on a row: `memory_host` and `host_memory` (PROPOSED, 2026-12-14)
+
+The patched Ollama at fork commit `4bd463a6` (branch `slop-next`, built, not deployed) changes what a
+row says about host memory, on `/api/ps` and on the `load.complete` frame alike. `size` and
+`size_vram` keep their meaning: `size > size_vram` still means layers spilled.
+
+**`memory_host` CHANGES MEANING.** Same shape as before (`weights`, `kv_cache`, `compute`, `output`).
+Old: the spill only, absent on a full offload. New: everything the model holds in host memory, on
+every load. On a spill its total still equals `size - size_vram` to the byte; on a full offload
+`size == size_vram` and `memory_host` can still be large (5.32 GiB in §2.6, against a model whose
+`size` is 3.09 GiB).
+
+**`host_memory` is new**, present exactly when `memory_host` is, and regroups the same bytes by what
+the kernel can do with them. `mapped + pinned + allocated` equals `memory_host`'s total, to the byte.
+
+| Field | What it is | In RAM? |
+| --- | --- | --- |
+| `mapped` | file-backed views of the model file | only the touched pages; dropped under pressure and re-read, never swapped |
+| `pinned` | page-locked CUDA_Host staging buffers (shmem-backed under CUDA) | always |
+| `allocated` | ordinary anonymous buffers | yes, unless swapped |
+| `resident.mapped` | how much of `mapped` is in RAM now | the model's alone |
+| `resident.anon` / `.shmem` / `.swap` | the RUNNER PROCESS's counters | whole process, not the model's |
+
+`resident` is optional: sampled at most every 2 s, and absent off Linux or when `/proc` cannot be
+read. Its `anon`, `shmem` and `swap` include the engine heap and the CUDA runtime, a few hundred MiB,
+so none of them is a figure about the model.
+
+**The version test is `host_memory`, never `resident`.**
+
+| Row carries | Server | `memory_host` means |
+| --- | --- | --- |
+| `memory_host` and `host_memory` | new | everything on the host |
+| `memory_host` only | old | the spill only |
+| neither | either | nothing on the host, or the MLX runner (no breakdown on old or new servers) |
+
+**Where these sit against the host's "used".** The capacity frame's host free figure (`/api/info`
+`compute.free_memory`) is the kernel's `MemAvailable`, so "used" = total − `MemAvailable`. File-mapped
+pages count as available, so `resident.mapped` is OUTSIDE "used"; shmem, and so `pinned`, is INSIDE
+it, as is resident `allocated`. Measured on gpubox loading `gemma4:e2b` fully offloaded: Shmem rose
+652 MiB and `MemAvailable` fell 941 MiB (about shmem + anon), while the 315 MiB of resident mapped
+pages did not reduce `MemAvailable` at all.
+
+The proto carries both as messages `HostMemory` and `HostResidency`: `EventFrame.host_memory = 32`,
+`ProcessModelResponse.host_memory = 20`.
+
+### 2.6 Captured samples — host memory (gpubox, patched Ollama `4bd463a6`, 2026-12-14)
+
+`gemma4:e2b` on one card, two ways, each captured as an `/api/ps` row and a `load.complete` frame.
+Rows trimmed to the host-memory fields:
+
+Fully offloaded (`size == size_vram`):
+
+```json
+{ "size": 3321416908, "size_vram": 3321416908,
+  "memory_host": { "weights": 5027921920, "kv_cache": 0, "compute": 678575472, "output": 1048576 },
+  "host_memory": { "mapped": 5027921920, "pinned": 672525189, "allocated": 7098859,
+                   "resident": { "mapped": 330584064, "anon": 422359040,
+                                 "shmem": 760184832, "swap": 0 } } }
+```
+
+Spilling, with `num_gpu: 10`:
+
+```json
+{ "size": 9472290306, "size_vram": 1780880506,
+  "memory_host": { "weights": 5798814007, "kv_cache": 836763648, "compute": 1054783569, "output": 1048576 },
+  "host_memory": { "mapped": 5798814007, "pinned": 905204203, "allocated": 987391590,
+                   "resident": { "mapped": 1464455168, "anon": 2208518144,
+                                 "shmem": 992862208, "swap": 0 } } }
+```
+
+| | Full offload | Spill |
+| --- | --- | --- |
+| `memory_host` total | 5.32 GiB | 7.16 GiB (= `size - size_vram`, to the byte) |
+| `mapped` | 4.68 GiB | 5.40 GiB |
+| `resident.mapped` | 315 MiB | 1.36 GiB |
+| `pinned + allocated` | 648 MiB | 1.76 GiB (1,892,595,793 bytes) |
+| today's host band (`size - size_vram`) | 0 | 7.16 GiB |
+
+Two things these show. `mapped` equals `memory_host.weights` in both: the weights on the host are a
+view of the file, mostly not in RAM. And `resident.shmem` exceeds `pinned` in both, by the CUDA
+runtime's share, which is why it is never drawn as the model's.
 
 ## 3. Data model
 
@@ -358,6 +444,46 @@ the news is the DELTA (read as a value, one hiccup leaves the chart in permanent
 SUBSCRIBER, so a `hello` resets it and the reconnect seam is covered by the backfill `sinceFor` already
 asks for; and a counter going BACKWARDS is a restart we did not see, where claiming a loss would invent
 a number and draw it as a hole somewhere specific.
+
+### 3.5 Host RAM on a discrete box: what a model holds inside "used" (PROPOSED, 2026-12-14)
+
+Decided, not built (§5.2). Applies to a DISCRETE-GPU box (§3.2); the reading of each field is §2.5's
+last subsection.
+
+**With `host_memory` present, a model's band in the host stack is `pinned + allocated`.** Not
+`size - size_vram`, and not `memory_host`'s total. Those are the bytes the model holds that the
+kernel counts in "used" (total − `MemAvailable`), and the stack's job is to divide "used".
+
+- **`mapped` is drawn OUTSIDE the used stack, as a reservation**: the model's claim on reclaimable page
+  cache, filled to `resident.mapped`. With `resident` absent the reservation is drawn unfilled and its
+  fill reads "not reported", never zero.
+- **`resident.swap` is shown only above zero**, as a warning on the model, labelled as the runner
+  process's figure.
+- **`resident.anon` and `resident.shmem` are never drawn as the model's own**: they are whole-process
+  counters. The drilled-in view (§4.8) may show them, labelled as the runner process's.
+- **With `memory_host` but no `host_memory`** (an old server), today's rule is unchanged: the band is
+  `size - size_vram`.
+
+**Today's rule over-attributes on a spill.** In §2.6's spill sample the band is 7.16 GiB, while only
+`pinned + allocated`, 1.76 GiB, is inside "used". The other 5.40 GiB is exactly `mapped`, of which
+1.36 GiB was in RAM and none of it in "used"; it is subtracted from the unattributed band, which is
+under-counted by that much, or clamped to zero where it was smaller. On a full offload the error runs the other way:
+today's band is 0 and the 648 MiB the model holds inside "used" lands in unattributed. New servers get
+the corrected band; old servers keep the known error, because nothing on their row can correct it.
+
+**A stated limit.** `allocated` pages that were swapped out are no longer in "used", and the
+per-model swapped amount is not reported, only the runner's whole-process `resident.swap`. So the
+band can over-count by at most that figure, which is also why the swap warning exists.
+
+**How it enters the stacking check (§3.3).** The host stack still claims model bands + unattributed +
+free = total, and that holds only if the sum of the model bands is at most "used". Under this rule the
+sum is Σ(`pinned + allocated`); `mapped` is not in it, since it is drawn outside the stack, so a large
+mapped model cannot push the stack over its ceiling. A sum above "used" is bounded by the runners'
+`resident.swap` (the limit above); beyond that it is a server bug to report, not a remainder to
+invent.
+
+**Unified memory (Mac, §3.2, §4.3): no change is ruled here.** MLX reports neither field; what
+`host_memory` means for llama.cpp on Metal is an open question (§6).
 
 ## 4. UI
 
@@ -614,6 +740,11 @@ subdivided with, so the tip and the plot are one picture rather than two picture
   KV — so drawn on a shared scale the two would disagree, correctly, and read as a bug. Matched on the
   ENGINE's device name, never the ollama `gpu_id`; a card whose name is not in the list shows nothing
   rather than the entry at its ordinal.
+- **On the host, two breakdowns of one total** (PROPOSED, §3.5). `memory_host` (`weights`,
+  `kv_cache`, `compute`, `output`) says what the host bytes are FOR; `host_memory` (`mapped`, `pinned`,
+  `allocated`) regroups the same bytes by what the kernel can do with them. Both sum to the same total,
+  to the byte, so the tip shows them as two columns over one figure, never as one stack of seven. The
+  runner's `resident.anon`, `.shmem` and `.swap` may follow, labelled as the runner process's.
 
 ### 4.9 Which instant a figure describes
 
@@ -677,6 +808,32 @@ it honestly is. The phase chip is also kept separate from the keep-alive chip ra
 "in use": they are different facts and they disagree exactly where it matters, since a request in flight
 while the slot has not started reads `busy: true, phase: idle`.
 
+### 4.11 The System RAM track: band, reservation, warning (PROPOSED, 2026-12-14)
+
+How §3.5 draws on the System RAM track of a discrete box (§4.2), with `host_memory` present:
+
+```
+│ System RAM                  21.4 / 121 GiB   │
+│      ┊┊┊┊┊┊┊┊┊▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒       │  ← reservation: mapped, filled to resident.mapped
+│      │░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░       │  ← unattributed (hatched)
+│      │██████████████████████████████████     │  ← gemma4:e2b  pinned + allocated
+│      └──────────────────────────────────────│
+│ ● gemma4:e2b  1.76 GiB in use                │
+│     + 5.40 GiB mapped, 1.36 GiB in RAM       │
+│     ⚠ runner swapped 412 MiB                 │  ← only when resident.swap > 0 (figure illustrative)
+```
+
+- **The used stack** is the model bands (`pinned + allocated`), then unattributed, then free, as today.
+  The header's held figure is "used", unchanged.
+- **The reservation sits outside the stack**, drawn in the model's colour as an outline the height of
+  `mapped`, filled to `resident.mapped`. It is cache the kernel may take back, so it must not read as
+  held memory, and it is never added into the header. With `resident` absent it is the outline alone,
+  and the row says "in RAM: not reported".
+- **The swap warning** is on the model's row, worded as the runner's ("runner swapped"), and absent at
+  zero, not drawn as "0 B swapped".
+- **An old server** (`memory_host` without `host_memory`) draws the band as `size - size_vram` with no
+  reservation and no warning: it has nothing to draw them from.
+
 ## 5. Build order — SHIPPED
 
 All five steps are built, along with several things this document did not anticipate (§4.7–4.9). Kept
@@ -715,6 +872,16 @@ of them.
 - **Hover names the band**: the same facts as the legend row, from one shared component, so a badge
   added later appears in both.
 
+## 5.2 Not built yet — host memory (PROPOSED, 2026-12-14)
+
+Separate from the shipped order above. §3.5, §4.11 and the host line of §4.8 wait on two things: the
+fork commit `4bd463a6` being deployed, and a client build, which follows in a builder lane's PR.
+Until then the panel draws `size - size_vram`, the old rule of §3.5 and the only one the deployed
+server's row supports. The build reads `host_memory` from `/api/ps` and the `load.complete` frame
+(proto fields in §2.5), takes its presence as the version test (§2.5), and pins §2.6's four
+captures as fixtures, plus an old-server row (`memory_host` without `host_memory`) to prove the old
+rule still applies there.
+
 ## 6. Open questions
 
 **Answered since:**
@@ -746,3 +913,7 @@ of them.
   and the cards the model is not on give up their height, but a tip can still cover part of a
   neighbouring plot. The structural answer is more height for the tracks that are drawing something,
   which moves the layout mid-mode.
+- **What `host_memory` means on Metal with llama.cpp.** §3.5 rules a discrete box only, and MLX
+  reports neither field. On one pool, `mapped`, `pinned` and `allocated` may not separate the way they
+  do under CUDA, and whether any of them belongs outside "used" there is unmeasured. A sample is wanted
+  (§2.3) before the unified rule changes.
