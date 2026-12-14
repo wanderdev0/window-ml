@@ -215,7 +215,9 @@ matches `data.example.`; an `allow` does not cover a trailing-dot host (`judgeCa
 URL keeps its dot, so approving one spelling does not approve the other. State keyed by a spelling before this
 (a consent, a remembered allow) no longer matches, so that call asks again; a `deny` or an `ask` written against a
 spelling, or against a host with its dot, still matches, because `fetchFacts` keeps the former facts beside the new ones
-and `judgeCall` reads them for those two effects only.
+and `judgeCall` reads them for those two effects only. A click or a type (`actFacts`) gets the same `host` fact and
+the same rule: a host `deny` or `ask` covers the page `site.example.`, an `allow` does not, and a `deny` or an `ask`
+written against the dotted host still matches it.
 
 It used to write the TAB's consent ledger (`fetchConsent`, through `persistGrants`, now removed). A hostile page on that
 tab could then fetch a URL the person had remembered for a run. A second bug sat beside it: `runFetchConsented` returns
