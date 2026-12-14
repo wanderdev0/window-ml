@@ -657,7 +657,10 @@ model's. This member is for how the model writes, not for routing.
   file's comment counts the request as something a page can send. Confirm the content shell is its only sender before
   a local kind is recorded from it; otherwise record the channel only.
 
-### Open
+### Decided (Shane, 2026-12-14)
+
+Each question below was put to Shane with its recommendation, and every recommendation is accepted as written. The
+checks a recommendation names ("after checking that") are still owed when building.
 
 - **One entry per kind, or a count of devices?** Recommended: one per kind. Two phones on the hub read as one `chat`
   entry with the newer age. A count would tell two devices of one kind apart, which the narrowed rule forbids, and no
