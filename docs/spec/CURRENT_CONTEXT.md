@@ -495,7 +495,8 @@ id or name, no text of anything typed, and no count that tells two devices of th
 session. A run woken later (a detached call's answer, a background task finishing, an event:
 [`ASYNC_CALLS.md`](ASYNC_CALLS.md)) reads the sender of a message that may be hours old, while the person has since
 moved to the phone, or back. The runtime knows more than that: every session on it hears from the person, and it
-knows from the channel where each of those messages came from. This member gives the model that, as kinds and ages and nothing else.
+knows from the channel where each of those messages came from. This member gives the model that, as kinds and ages
+and nothing else.
 
 ```js
 ml.current.presence   // the person's LAST ACTIVITY per surface kind, across every session on this runtime
@@ -529,7 +530,7 @@ entry per kind, at most one per `via` and `surface` pair, in no promised order.
 | --- | --- | --- |
 | `via`, `surface` | the `PromptOrigin` the activity carried, through `clientOf` (`current-client.ts`), the same projection `client` uses, so the pair means the same thing in both members. A hub sender is always `chat` (`commandOrigin`, `session-commands.ts`), so the hub has one kind | the channel |
 | `ageMs` | the snapshot's instant minus the stored time of that kind's last activity, rounded down (below). Absent when no activity of the kind is recorded | this runtime's clock, at an event it verified |
-| `latest` | `true` on the entry with the smallest `ageMs`, absent on the others and on an entry with no `ageMs` | derived |
+| `latest` | `true` on the one entry whose stored time is the newest, compared BEFORE rounding, so two kinds in the same step never both carry it and never tie. Absent on the others and on an entry with no `ageMs` | derived |
 | `connected` | only where this worker holds the connection: `devtools` (an entry in `devtoolsPorts`, `sw-debug.ts`) and this browser's `chat` (a port `serveSessionsPort` accepted, `sw-sessions.ts`). Absent for every other kind, the hub included | the worker's own ports |
 
 The kinds are a closed set, the product of `via` and `PromptSurface` (`contract-run.ts`), minus two:
