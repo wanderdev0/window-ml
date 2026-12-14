@@ -164,6 +164,27 @@ test("the hidden-file refusal as BUILT is byte for byte main's before #2316 for 
     ch.dispose();
 });
 
+test("quotedPath is main's `'${p}'` byte for byte exactly when p has at most PATH_SHOWN_MAX code points and none it escapes: every code point enumerated", async () => {
+    const { quotedPath, PATH_SHOWN_MAX } = await import("../src/python/files-reader.ts");
+    const { INVISIBLE } = await import("../src/agent/security.ts");
+    const invisible = new RegExp(INVISIBLE.source, "u");
+    // The escaped set, written out here from the ruling, not read from files-reader.ts.
+    const escaped = (cp) => cp === 0x27 || cp === 0x5c || cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f) || cp === 0x2028 || cp === 0x2029
+        || (cp >= 0xd800 && cp <= 0xdfff) || invisible.test(String.fromCodePoint(cp));
+    let differ = 0;
+    for (let cp = 0; cp <= 0x10ffff; cp++) {
+        const p = `attached/h1/a${String.fromCodePoint(cp)}b`;
+        const same = quotedPath(p) === `'${p}'`;
+        if (same === escaped(cp)) assert.fail(`U+${cp.toString(16).toUpperCase()}: ${same ? "shown as main showed it, but it is escaped" : "differs from main, but it is not escaped"}`);
+        if (!same) differ++;
+    }
+    assert.ok(differ > 2048 && differ < 0x10ffff / 2, `the escaped set is the surrogates, the controls and the invisibles, not most of Unicode (${differ})`);
+    const at = (n) => "x".repeat(n);
+    assert.equal(quotedPath(at(PATH_SHOWN_MAX)), `'${at(PATH_SHOWN_MAX)}'`, "a plain path of PATH_SHOWN_MAX code points is main's");
+    assert.notEqual(quotedPath(at(PATH_SHOWN_MAX + 1)), `'${at(PATH_SHOWN_MAX + 1)}'`, "one more and it is cut");
+    assert.equal(quotedPath("\u{1D4B3}".repeat(PATH_SHOWN_MAX)), `'${"\u{1D4B3}".repeat(PATH_SHOWN_MAX)}'`, "counted in code points, not UTF-16 units or bytes (each is two units)");
+});
+
 test("`atmark`: the pointer line at a mark, a GitHub token, a count line or either hidden-file refusal, once, and nowhere else", () => {
     const L = arm.SECRETS_ATMARK_LINE, a = "atmark";
     assert.equal(L, '[what this means: agent_api_docs({search: "Secrets"})]');
