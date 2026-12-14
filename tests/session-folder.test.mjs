@@ -17,13 +17,16 @@ const CREATED = new Date(2026, 10, 20, 12).getTime();
 /**
  * A host that holds folders per workspace, answering `mount` as host slice 1 does: `create` makes the folder or is
  * `Exists`; a remount of a missing one is `FolderGone`; a malformed `uploads` is `BadRequest`; `create` read-only is
- * `EROFS`.
+ * `EROFS`. With H19 and the alphabet (host#75, #76, #77): a create writes the session's owner marker (`markers`, by
+ * folder key); a remount whose marker is another session's is `FolderTaken`; a remount of a folder with no marker
+ * adopts it when read-write; a name in `rewrites` is one the volume shows under other bytes, `NameRewritten` on a
+ * create (which makes nothing) and on a remount.
  */
-function fakeHost({ dirs = [], readOnly = false } = {}) {
+function fakeHost({ dirs = [], readOnly = false, markers = new Map(), rewrites = new Set() } = {}) {
     const disk = new Set(dirs);
     const calls = [];
     return {
-        calls, disk,
+        calls, disk, markers, rewrites,
         async mount(a) {
             calls.push({ ...a });
             const base = { id: `m${calls.length}`, path: a.path, root: a.path, mode: a.mode, uploads: a.uploads ?? null };
@@ -33,10 +36,15 @@ function fakeHost({ dirs = [], readOnly = false } = {}) {
             if (a.create) {
                 if (a.mode === "ro" || readOnly) throw new HostError("EROFS", "read-only");
                 if (disk.has(key)) throw new HostError("Exists", `${a.uploads} already exists`);
+                if (rewrites.has(a.uploads)) throw new HostError("NameRewritten", `${a.uploads}: the volume stores or shows the folder's name as other bytes`);
                 disk.add(key);
+                markers.set(key, a.session);
                 return base;
             }
             if (!disk.has(key)) throw new HostError("FolderGone", `${a.uploads} is gone`);
+            if (rewrites.has(a.uploads)) throw new HostError("NameRewritten", `${a.uploads}: the volume stores or shows the folder's name as other bytes`);
+            if (!markers.has(key)) { if (a.mode === "rw") markers.set(key, a.session); return base; }
+            if (markers.get(key) !== a.session) throw new HostError("FolderTaken", `${a.uploads} belongs to another session: its marker names another session`);
             return base;
         },
     };
@@ -342,6 +350,106 @@ test("every other refusal passes through and records nothing", async () => {
     }
 });
 
+// --- the owner marker and the name read back (host H19, the alphabet) ---
+
+const NAME = "2026-11-20-q3-sales-7c41e2";
+const KEY = `${WS}/window-ml-files/${NAME}`;
+
+test("FolderTaken: the recorded folder is another session's, so a new one is made under the next suffix, and the other is left", async () => {
+    const host = fakeHost({ dirs: [KEY], markers: new Map([[KEY, "7c41e2ff"]]) });
+    const storage = new Map([[FOLDER_KEY("7c41e2aa"), { root: WS, name: NAME }]]);
+    const { f, notes, logs } = world({ storage });
+    const r = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw", startedBy: "person" });
+    assert.deepEqual(r.taken, { root: WS, name: NAME });
+    assert.equal(r.gone, undefined);
+    assert.deepEqual(r.folder, { root: WS, name: `${NAME}-2` });
+    assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: `${NAME}-2` });
+    assert.equal(host.markers.get(KEY), "7c41e2ff");
+    assert.equal(host.markers.get(`${KEY}-2`), "7c41e2aa");
+    assert.deepEqual(notes, [{ hash: "7c41e2aa", text: `This session's folder ${NAME} in ${WS}/window-ml-files belongs to another session, so a new one was made: ${NAME}-2. The other folder was not changed.` }]);
+    assert.deepEqual(logs.map((l) => [l.kind, l.path]), [["folder-taken", KEY], ["folder-made", `${KEY}-2`]]);
+});
+
+test("FolderTaken on a read-only mount: no create, no folder, the record stays, and the new one is made at the next read-write mount", async () => {
+    const host = fakeHost({ dirs: [KEY], markers: new Map([[KEY, "7c41e2ff"]]) });
+    const storage = new Map([[FOLDER_KEY("7c41e2aa"), { root: WS, name: NAME }]]);
+    const { f, notes, logs } = world({ storage });
+    const r = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "ro", startedBy: "person" });
+    assert.ok(host.calls.every((c) => !c.create));
+    assert.equal(r.folder, null);
+    assert.equal(r.plain, true);
+    assert.deepEqual(r.taken, { root: WS, name: NAME });
+    assert.deepEqual(host.calls.at(-1), { session: "7c41e2aa", path: WS, mode: "ro" });
+    assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: NAME });
+    assert.deepEqual(notes.map((n) => n.text), [`This session's folder ${NAME} in ${WS}/window-ml-files belongs to another session; a new one is made at the next read-write mount.`]);
+    assert.deepEqual(logs.map((l) => l.kind), ["folder-taken"]);
+});
+
+test("the default: a remount whose marker is this session's goes on, with no note, no log and no record written", async () => {
+    const host = fakeHost({ dirs: [KEY], markers: new Map([[KEY, "7c41e2aa"]]) });
+    const storage = new Map([[FOLDER_KEY("7c41e2aa"), { root: WS, name: NAME }]]);
+    const { w, f, notes, logs } = world({ storage });
+    const sets = [];
+    const set = w.kept.set;
+    w.kept.set = async (k, v) => { sets.push(k); return set(k, v); };
+    for (const mode of ["rw", "ro"]) {
+        const r = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode, startedBy: "person" });
+        assert.deepEqual(r.folder, { root: WS, name: NAME }, mode);
+        assert.equal(r.taken, undefined);
+    }
+    assert.deepEqual([notes, logs, sets], [[], [], []]);
+});
+
+test("MountRefused, whatever its message says, still passes through: only the code FolderTaken makes a new folder", async () => {
+    for (const message of [`window-ml-files/${NAME} belongs to another session: its marker names another session`, `window-ml-files/${NAME} is a symlink`]) {
+        // Only the remount is refused: a create would succeed, so a worker that read this as taken would make a folder.
+        const host = fakeHost();
+        const make = host.mount;
+        host.mount = async (a) => { if (a.uploads && !a.create) throw new HostError("MountRefused", message); return make(a); };
+        const storage = new Map([[FOLDER_KEY("7c41e2aa"), { root: WS, name: NAME }]]);
+        const { f, notes, logs } = world({ storage });
+        await assert.rejects(f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw", startedBy: "person" }), (e) => e.code === "MountRefused");
+        assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: NAME });
+        assert.deepEqual([notes, logs], [[], []]);
+        assert.deepEqual(host.disk, new Set());
+    }
+});
+
+test("NameRewritten on a create: one create only, no further suffix, no folder, nothing recorded, and one line says why", async () => {
+    const host = fakeHost({ rewrites: new Set([`window-ml-files/${NAME}`, `window-ml-files/${NAME}-2`]) });
+    const { f, notes, logs } = world();
+    const r = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw", startedBy: "person" });
+    assert.equal(host.calls.filter((c) => c.create).length, 1);
+    assert.deepEqual(host.calls.at(-1), { session: "7c41e2aa", path: WS, mode: "rw" });
+    assert.equal(r.folder, null);
+    assert.equal(r.plain, true);
+    assert.equal(r.unmade, NAME);
+    assert.equal(await f.get("7c41e2aa"), null);
+    assert.deepEqual(host.disk, new Set());
+    assert.deepEqual(notes.map((n) => n.text), [`This session's folder could not be made in ${WS}/window-ml-files: this disk stores the name ${NAME} differently from how it was written. /files is the browser copy here.`]);
+    assert.deepEqual(logs.map((l) => [l.kind, l.path]), [["folder-refused", KEY]]);
+});
+
+test("NameRewritten on a remount (the folder renamed in Finder, shown under other bytes): treated as gone, with its own line", async () => {
+    const host = fakeHost({ dirs: [KEY], markers: new Map([[KEY, "7c41e2aa"]]), rewrites: new Set([`window-ml-files/${NAME}`]) });
+    const storage = new Map([[FOLDER_KEY("7c41e2aa"), { root: WS, name: NAME }]]);
+    const { f, notes, logs } = world({ storage });
+    const ro = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "ro", startedBy: "person" });
+    assert.equal(ro.folder, null);
+    assert.deepEqual([ro.gone, ro.renamed], [{ root: WS, name: NAME }, true]);
+    assert.ok(host.calls.every((c) => !c.create));
+    assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: NAME });
+    // Read-write: the base is Exists (the renamed folder holds it, case-insensitively), so the next suffix is made.
+    const rw = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw", startedBy: "person" });
+    assert.deepEqual(rw.folder, { root: WS, name: `${NAME}-2` });
+    assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: `${NAME}-2` });
+    assert.deepEqual(notes.map((n) => n.text), [
+        `This session's folder ${NAME} in ${WS}/window-ml-files now has another name on disk; a new one is made at the next read-write mount.`,
+        `This session's folder ${NAME} in ${WS}/window-ml-files now has another name on disk; a new one was made.`,
+    ]);
+    assert.deepEqual(logs.map((l) => l.kind), ["folder-gone", "folder-gone", "folder-made"]);
+});
+
 // --- the title and the scrub ---
 
 test("a title the registry scrub cuts gives no slug, and so does a scrub that cannot say", async () => {
@@ -435,6 +543,35 @@ test("UPGRADE: an old row renamed since it was made is named from the title at t
     titles.set("7c41e2aa", "Renamed later");
     const r = await f.mount(fakeHost(), HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw" , startedBy: "person" });
     assert.equal(r.folder.name, "2026-11-20-renamed-later-7c41e2");
+});
+
+test("UPGRADE: a folder made before H19 (no marker), recorded on the row or in session storage, is adopted by its own session's rw mount with nothing said; then another session recording it is FolderTaken", async () => {
+    for (const where of ["row", "kept"]) {
+        // What v0.12.0/v0.12.1 left: the folder, no marker. What the current build recorded: { root, name }.
+        const host = fakeHost({ dirs: [KEY] });
+        const storage = new Map(where === "kept" ? [[FOLDER_KEY("7c41e2aa"), { root: WS, name: NAME }]] : []);
+        const { store } = await savedStore(where === "row" ? ["7c41e2aa"] : []);
+        if (where === "row") assert.equal(await store.setFolder("7c41e2aa", { root: WS, name: NAME }), true);
+        const { f, notes, logs } = world({ store: where === "row" ? store : null, storage });
+        // A read-only mount first adopts nothing.
+        const ro = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "ro", startedBy: "person" });
+        assert.deepEqual(ro.folder, { root: WS, name: NAME }, where);
+        assert.equal(host.markers.has(KEY), false, where);
+        const rw = await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw", startedBy: "person" });
+        assert.deepEqual(rw.folder, { root: WS, name: NAME }, where);
+        assert.equal(rw.made, undefined);
+        assert.equal(host.markers.get(KEY), "7c41e2aa", where);
+        assert.deepEqual(await f.get("7c41e2aa"), { root: WS, name: NAME }, where);
+        assert.deepEqual([notes, logs], [[], []], where);
+        assert.ok(host.calls.every((c) => !c.create), where);
+        // A second session whose record names the same folder (six shared characters, or a crafted file) gets its own.
+        const other = world({ storage: new Map([[FOLDER_KEY("7c41e2bb"), { root: WS, name: NAME }]]) });
+        const b = await other.f.mount(host, HELLO, { session: "7c41e2bb", workspace: WS, mode: "rw", startedBy: "person" });
+        assert.deepEqual(b.taken, { root: WS, name: NAME }, where);
+        assert.deepEqual(b.folder, { root: WS, name: `${NAME}-2` }, where);
+        assert.equal(host.markers.get(KEY), "7c41e2aa", where);
+        assert.deepEqual((await f.mount(host, HELLO, { session: "7c41e2aa", workspace: WS, mode: "rw", startedBy: "person" })).folder, { root: WS, name: NAME }, where);
+    }
 });
 
 // --- archived and brought back ---
