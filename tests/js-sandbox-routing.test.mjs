@@ -291,9 +291,9 @@ test("a cell's printed lines reach the model, and an output past exec's cap is c
     assert.ok(!long.includes("x".repeat(cap + 1)), `the model read more than the cap: ${long.length} characters`);
 });
 
-// --- RED TEAM: a secret at the cut (the tier 1 lesson: scrub, then cut, with the secret slid across the boundary) ---
+// --- builder adversarial rows (not the red-team session's pass over the new surface): a secret at the cut (the tier 1 lesson: scrub, then cut, with the secret slid across the boundary) ---
 
-test("RED TEAM: a registered secret a cell returns ACROSS exec's output cut leaves no prefix of itself, at every offset", { ...T, todo: OPEN }, async () => {
+test("builder adversarial: a registered secret a cell returns ACROSS exec's output cut leaves no prefix of itself, at every offset", { ...T, todo: OPEN }, async () => {
     const VALUE = "Zq9SecretValue7731";
     const cap = OUTPUT_CAP.exec.default;
     // The formatting around the value is P3's, so the sweep is wide: every offset from well before the cap to past it.
@@ -312,7 +312,7 @@ test("RED TEAM: a registered secret a cell returns ACROSS exec's output cut leav
     }
 });
 
-test("RED TEAM: a registered secret in a cell's printed line never reaches the model, at the start or across the cut", { ...T, todo: OPEN }, async () => {
+test("builder adversarial: a registered secret in a cell's printed line never reaches the model, at the start or across the cut", { ...T, todo: OPEN }, async () => {
     const VALUE = "Zq9SecretValue7731";
     const cap = OUTPUT_CAP.exec.default;
     const lines = ["ffff" + VALUE, "ffff" + "e".repeat(cap - 10) + VALUE, "ffff" + "e".repeat(cap - 6) + VALUE];
