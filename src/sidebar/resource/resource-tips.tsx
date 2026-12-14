@@ -6,7 +6,7 @@
 
 import { useLayoutEffect } from "preact/hooks";
 import { sampleAtFraction } from "../../resource/resource-axis";
-import { type Band, OUTSIDE_VIEW_LABEL } from "../../resource/resource-bands";
+import { type Band, OUTSIDE_VIEW_LABEL, hostReservationLines } from "../../resource/resource-bands";
 import { type ResourceSample, type MemoryBreakdown, memoryParts, formatBytes, percentOf, type LayerPlacement, layersOnCard } from "../../resource/resource-model";
 import { utilOf, type DeviceCapacity } from "../../resource/resource-capacity";
 import { cursorOn, live, poolHover, gapHover, cursorAt, eventHover } from "./chart-interaction";
@@ -20,6 +20,7 @@ import { tileOffsets } from "../tip";
 import { useTipPlacement } from "../use-tip";
 import { kbFocus, hoverModel, focusDepth } from "./vram-focus";
 import { OwnerTag, OwnerNote } from "./owner-tag";
+import { HostColumns } from "./host-columns";
 
 /** The sample under the pointer, or null when the pointer is not over this plot. The fraction comes from the
  *  crosshair — one pointermove sets both — so a tooltip can never name a different datapoint than the line
@@ -290,13 +291,19 @@ export function BandTip({ bands, frame, history, samples, ceiling, scope, label,
                 the whole, and say what share of it this card is holding, which is the relationship between
                 the two numbers rather than a third number to reconcile. Only when it IS split: on one card
                 the card's figure IS the total, and printing it twice is the noise a total row would be. */}
+            {/* WHAT ITS MAPPED PAGES CLAIM, outside the band (§4.11): the same lines as the track's legend. */}
+            {!deep ? hostReservationLines(band).map((l, i) =>
+                <div class={`rc-tip-line ${l.warn ? "rc-tip-warn" : "rc-tip-of"}`} key={`resv${i}`}>{l.text}</div>) : null}
             {across && across.cards > 1
                 ? <div class="rc-tip-line rc-tip-of">{formatBytes(across.bytes)} across {across.cards} cards
                     <span class="rc-tip-here">{percentOf(band.bytes, across.bytes)} here</span></div>
                 : null}
             {deep && band.parts ? <HoldingRows model={name} parts={band.parts} /> : null}
             {deep && res?.placement && label ? <LayerRows placement={res.placement} device={label} cardId={cardId} /> : null}
-            {deep && !band.parts
+            {/* ON THE HOST OF A DISCRETE BOX, from a server that sends `host_memory`: the band is `pinned +
+                allocated`, and the two breakdowns of what the model holds there say why (§3.5, §4.8). */}
+            {deep && band.host ? <HostColumns model={name} split={band.host.split} memory={band.host.memory} /> : null}
+            {deep && !band.parts && !band.host
                 // ABSENT IS NOT ZERO. A loading row, an MLX runner, or a build predating the field reports no
                 // split at all — and an empty decomposition would read as "it is holding nothing".
                 ? <div class="rc-tip-line rc-tip-dim">the server did not report what this is holding</div>
