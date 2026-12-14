@@ -1638,6 +1638,76 @@ test("Summary opens the session's summary page from a row's menu and from the op
     await p.close();
 });
 
+/**
+ * Hover `trigger`, wait for the cursor tip, and return what is drawn at the tip's centre: true when it is the tip.
+ * The tip has `pointer-events: none`, which `elementFromPoint` skips, so it is switched on for the one probe.
+ */
+async function tipIsOnTop(page, trigger) {
+    await trigger.hover();
+    const tip = page.locator(".cursor-tip").last();
+    await expect(tip).toBeVisible();
+    return tip.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        el.style.pointerEvents = "auto";
+        const hit = el.ownerDocument.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        el.style.pointerEvents = "";
+        return !!hit && el.contains(hit);
+    });
+}
+
+test("a cursor tip paints over the dialog and the popover it was hovered in", async () => {
+    // The tip was under the modal: `.chat .cursor-tip { z-index: 70 }` outranked the tip's own layer and sat below the
+    // backdrop's 80, so the "Pick a tab" (i) opened its tip behind the card.
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.locator(".composer .chat-pagepick-go").click();
+    const dialog = page.getByRole("dialog", { name: "Pick a tab" });
+    await expect(dialog).toBeVisible();
+    expect(await tipIsOnTop(page, dialog.getByRole("button", { name: "What carries over" })), "the (i) tip over the dialog").toBe(true);
+    // The tab picker's list is a popover inside the dialog; a row's host has the full address as its tip.
+    await dialog.locator(".tp-pill-tab").click();
+    const host = page.locator(".tp-list .tp-host").first();
+    await expect(host).toBeVisible();
+    expect(await tipIsOnTop(page, host), "a tab row's address tip over the picker's list").toBe(true);
+    await page.keyboard.press("Escape");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the session summary fits the window and scrolls inside it, on a phone and on a desktop", async () => {
+    // It was the generic `wide` card (520px) with no height bound: the resources tab ran off a phone's screen and
+    // could not be scrolled to its Close.
+    for (const [vp, minWidth] of [[PHONE, PHONE.width - 32], [DESKTOP, 700]]) {
+        const { page, errors } = await open(vp, `#s=${encodeURIComponent(WAITING)}`);
+        await page.locator(".chat-head-more").first().click();
+        await page.getByRole("menuitem", { name: "Summary" }).click();
+        const dialog = page.getByRole("dialog", { name: "Cheapest AMS → LIS fare" });
+        await expect(dialog).toBeVisible();
+        await dialog.getByRole("tab", { name: "Resources" }).click();
+        const box = await dialog.evaluate((el) => {
+            const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+            return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, overflowY: cs.overflowY, transform: cs.transform };
+        });
+        const label = `${vp.width}x${vp.height}`;
+        expect(box.top, `${label}: the card's top is on screen`).toBeGreaterThanOrEqual(0);
+        expect(box.bottom, `${label}: the card's foot is on screen`).toBeLessThanOrEqual(vp.height);
+        expect(box.left, `${label}: the card's left edge is on screen`).toBeGreaterThanOrEqual(0);
+        expect(box.right, `${label}: the card's right edge is on screen`).toBeLessThanOrEqual(vp.width);
+        expect(box.width, `${label}: the card is not squashed to the generic dialog's width`).toBeGreaterThanOrEqual(minWidth);
+        expect(box.overflowY, `${label}: a card taller than the window scrolls`).toBe("auto");
+        // A transform makes the card the containing block of the pickers' fixed popovers (sidebar.css, `.chat-dialog`).
+        expect(box.transform, `${label}: no transform on the card`).toBe("none");
+        // Squeeze the window under the card's content: its Close is still reachable by scrolling the card.
+        await page.setViewportSize({ width: vp.width, height: 360 });
+        const close = dialog.getByRole("button", { name: "Close" });
+        await close.scrollIntoViewIfNeeded();
+        await expect(close).toBeInViewport();
+        const fits = await dialog.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight);
+        expect(fits, `${label} squeezed to 360px: the card stays inside the window`).toBe(true);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
 test("a thing that cannot be done stays on the menu and says why, in words, not a tooltip", async () => {
     // Dropping the row taught nothing and made the menu a different shape every time; a greyed row with a tooltip
     // would be worse again, since a disabled control is not hoverable and a phone has no hover at all. So the reason
