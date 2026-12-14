@@ -31,6 +31,9 @@ Two asks:
   run as a pointer", Boundary). Both keep refusing a binary, with a reason that says where it would work. (proposed)
 - **The scrub's reach on bytes is stated, not widened.** It masks registered secret values found as UTF-8 bytes; it
   does not read pixels, metadata, compressed or encoded content. See "What the scrub covers". (proposed)
+- **Metadata: pass and say so, by default (RULED, Shane, 2026-12-14).** A file's metadata is held as attached, and the
+  person is told which KINDS of field it carries before sending. A later slice adds one setting with two more values,
+  "always strip" and "ask each time". See "Metadata". (ruled)
 - **Video is two tools over an attached or run-made file: `video_info` and `video_frames`.** Frames are decoded in the
   offscreen document under hard bounds and held as `@tool:` image values the model looks at with `look`, or as one
   contact sheet. (proposed)
@@ -118,12 +121,90 @@ scrub misses may not.
 | `/files` reads (Python, `ml.fs`) of `data` | A registered value appearing as UTF-8 bytes, masked same-length (`src/secret-mask.ts`, applied on every mount read) | The value in UTF-16, base64, hex, URL-encoded, compressed (zip, xlsx, docx, PNG's deflate) or encrypted form |
 | A tool result's text (`python_exec` output, the `bytes` hex dump) | The value in the result text, by `forModel` | The value as hex in the dump: a hex string does not contain the UTF-8 match **(proposed: the hex view is masked from the masked bytes, so this row becomes covered)** |
 | Image data (an attached image, a video frame) | Nothing: "Image data is not scanned"; keys `src`, `image`, `rawImage` are skipped (`src/sw/sw-scrub.ts:84`, `:91`) | Text in the pixels; a secret on a screenshot |
-| Metadata (EXIF GPS and camera serial, a PDF's author, a video's location atom, an Office file's author) | Nothing: no metadata is stripped anywhere **(searched: the only EXIF reference is a comment on header size, `src/session/session-commands.ts:1053`)** | All of it reaches the model once code reads the bytes |
+| Metadata (EXIF GPS and camera serial, a PDF's author, a video's location atom, an Office file's author) | Not by the scrub: no metadata is stripped anywhere today **(searched: the only EXIF reference is a comment on header size, `src/session/session-commands.ts:1053`)**. The person is told the kinds before sending, and a later setting strips them ("Metadata") | Under the default, all of it reaches the model once code reads the bytes |
 | File names | Scrubbed, and masked in mount listings | none known |
 
 **(inference)** A secret the model decodes from a compressed file is still masked when it PRINTS it, because the
 output text goes through `forModel`; what the scrub cannot stop is the model using the decoded value inside the same
 cell (a sum, a comparison, a write to `/files/agent/`). That is the same reach the model has over a text file today.
+
+## Metadata (RULED 2026-12-14)
+
+**The ruling** (Shane, 2026-12-14, in the coordinator's session, confirmed there). The default is "pass and say so", and that
+alone is the first slice. A later slice adds a setting with two more values, "always strip" and "ask me before
+uploading", where asking shows what would be stripped. Every variant that strips tells the person that stripping
+edits the file, so what is sent is not byte-identical to their original. The conditions below are the coordinator's
+on this text.
+
+### The setting (later slice)
+
+- **One setting, three values:** "Pass and say so" (the default), "Always strip", "Ask each time". It goes in the
+  DevTools Settings panel, as every flag does (AGENTS.md, "a new settings flag goes in the DevTools Settings panel");
+  the popup may carry it too.
+- **The setting's own text says what stripping does**, beside "Always strip" and beside "Ask each time", before the
+  person chooses: stripping edits the file, so what is sent is not byte-identical to the original; the original file
+  on disk is never touched. (proposed wording: "Removes location, time, device, author and software fields. The file
+  sent is an edited copy, not byte-identical to yours; your original is not changed.")
+
+### Which kinds, and where the person sees them
+
+- **Kinds, never values.** "Say so" names the KINDS of field found: location, time, device, author, software. It never
+  shows a value (no coordinates, no serial, no name). (ruled condition)
+- **On the attachment, before sending.** The kinds appear on the file's chip in the composer, where the person sees
+  them before pressing send: "Has location, time and device metadata." A file with none of the five says nothing.
+  (proposed wording)
+- **Detected on the client**, from the bytes the picker already read, by a bounded parser over the formats in the
+  next list; nothing is sent to learn it. (proposed)
+- **Unknown never looks like none.** An image or a video in a format the parser does not read says "Metadata not
+  checked for this file type." on its chip, so a chip with no kinds means the file was read and has none. (ruled
+  condition)
+
+### The formats, and the reach of a strip
+
+Strip is honest about its reach: it is claimed only for a format it can parse and rewrite. (ruled condition)
+
+**A strip is a keep-list.** The Kept column is everything that survives besides the image data itself. Every other
+APPn or COM segment, every other ancillary chunk and every unknown chunk is dropped, named in the Kinds column or not,
+so a field carried in a segment or chunk this table does not name is removed too. (ruled condition)
+
+| Format | Kinds read | Stripped by | Kept |
+| --- | --- | --- | --- |
+| JPEG | EXIF (APP1), XMP (APP1), IPTC (APP13), COM | dropping every APPn and COM segment not kept | JFIF (APP0), the ICC profile (APP2), and the EXIF Orientation, rewritten as a minimal EXIF holding only it so the picture does not turn (proposed) |
+| PNG | `eXIf`, `tEXt`, `iTXt`, `zTXt`, `tIME` | dropping every ancillary chunk not kept | the critical chunks (`IHDR`, `PLTE`, `IDAT`, `IEND`), `tRNS`, `iCCP`, `sRGB`, `gAMA`, `cHRM`, `pHYs`; APNG's `acTL`, `fcTL`, `fdAT` |
+| WebP | `EXIF`, `XMP ` chunks | dropping every chunk not kept and clearing the VP8X flags | the image and `ICCP` |
+
+- **Slice 1 (proposed): these three.** HEIC/AVIF, PDF (the Info dictionary and the XMP stream), MP4/MOV (`udta`,
+  `meta`, the `©xyz` location atom) and Office files (`docProps/`) are later rows, each added to this table when its
+  parser lands, never claimed before.
+- **A format it cannot parse is never called stripped.** Under "Always strip" such a file is HELD BACK from the message
+  with a line saying why ("Cannot remove metadata from a .heic file. Send it as it is, or remove it."), and the person
+  chooses to send it as is or not. A file the parser reads but finds malformed is treated the same way. (ruled
+  condition; proposed wording)
+- **The parser is bounded.** It walks segment and chunk headers only, up to a fixed count and offset, and never
+  decodes an image; a file past the bounds counts as one it cannot parse. (proposed)
+
+### After a strip
+
+- **The held bytes are the stripped ones.** The pointer, `sha256`, `bytes` and every byte offset the model reads
+  refer to the stripped file; the original's bytes are not held. (ruled condition)
+- **The attachment says so in plain words:** the file was edited and is not byte-identical to the original, which
+  kinds were removed, and that the original on disk is unchanged: "Location and time removed. This is an edited copy,
+  not identical to your file; your file is unchanged." (ruled; proposed wording)
+
+### Ask each time
+
+- **The dialog** shows the file's name and the kinds found, and offers "Keep" or "Strip" for this file. Beside
+  "Strip" it says that stripping sends an edited copy, not byte-identical to the original, and that the original is
+  not changed. (ruled condition)
+- **No remembered answer in this slice:** every file asks. A file with none of the five kinds, or in a format the
+  parser does not read, does not ask; the second case shows the "cannot remove" line instead. (ruled condition;
+  the second half proposed)
+
+### What the model reads
+
+- **One true line or nothing.** After a strip, the file's line carries `metadata removed: location, time`. When
+  metadata was passed, the model's text has nothing new in it; a line for that case comes to the coordinator first.
+  (ruled condition)
 
 ## Part 2: video tools
 
@@ -197,13 +278,20 @@ For the separate red-team agent (AGENTS.md, "a new agent tool … gets a RED-TEA
 8. **Privacy mode.** Neither video tool touches a tab; assert they run under privacy mode with no tab access, and that
    none takes a tab, a URL or a page selector as `file`.
 9. **The `bytes` pipe stage.** The dialect extension's own adversarial rows (Part 1, "A bounded byte view").
+10. **Strip is honest.** A file in a format outside the table, or malformed inside one (a segment length past the end,
+    a chunk count past the bound, a second EXIF segment, XMP inside a COM segment), is never reported stripped; under
+    "Always strip" it is held back. After a reported strip, none of the removed kinds' bytes remain in what is held
+    (search the held bytes for the GPS tags and the original XMP packet). No value from a field reaches the chip, the
+    dialog or the model's text. An image or video in a format outside the table shows "Metadata not checked for this
+    file type." and never a chip with no kinds. A kind carried in a segment or chunk the table does not name (a GPS
+    block in an APP5 segment, a `tEXt`-like private PNG chunk, an unknown WebP chunk) is gone after a strip.
 
 ## For Shane to rule
 
 1. **Any type, or a deny list?** We never execute an attached file, but `ml.sh.put` can write one to the person's disk.
    Proposal: any type, no deny list; the host decides about execution.
-2. **Metadata.** Pass it as attached (ruling 132's "the bytes as attached"), strip it on attach, or pass it and say so
-   in the outline ("has location metadata")? Proposal: pass and say so, for images and videos.
+2. **Metadata. RULED 2026-12-14:** pass and say so by default (slice 1); a later setting adds "always strip" and "ask
+   each time", each telling the person the stripped file is not byte-identical to the original. See "Metadata".
 3. **Caps.** The per-file cap for a video (20 MiB is about 20 seconds of 1080p at 8 Mbit/s, inference). Proposal:
    512 MiB for a binary on an agent run, counted against the session quota, with the picker naming the figure. The cap
    is ruled only after a measurement of holding and hashing one file of the proposed size in the value store (peak
@@ -221,3 +309,7 @@ For the separate red-team agent (AGENTS.md, "a new agent tool … gets a RED-TEA
 2. The `bytes` pipe stage, with its dialect rows.
 3. Images held as `@file:` as well as sent.
 4. `video_info` and `video_frames` with the bounds; the measurements notebook first; red-team rows 3, 7, 8.
+5. Metadata, "pass and say so": the client parser for the three formats and the kinds on the chip (the ruled first
+   slice of "Metadata"; it can land with slice 1 or before it, for images already attached today).
+6. The metadata setting's "Always strip" and "Ask each time", with the held-back line and the model's one line;
+   red-team row 10.
