@@ -379,3 +379,109 @@ test("eviction is for the spot source over the cap only: another source's stored
     assert.notEqual(await priceBody(sha(at)), null);
     assert.ok(!(await since(from)).recs.some((r) => r.kind === "evict"), "nothing evicted");
 });
+
+// --- a dynamic price: what a call records, and the spot reader (docs/spec/DYNAMIC_ELECTRICITY.md, sections 3, 6, 10) ---
+
+const DYN_CFG = { electricityMode: "dynamic", electricityZone: "ZZ", electricityTz: "UTC", electricityAddersPerKwh: 0.1, electricityVat: 0.2, electricityCurrency: "EUR", electricityPerKwh: 0 };
+
+test("mode: an explicit flat ignores an off-peak price; an explicit two-rate with none is the single rate; auto is as before", async () => {
+    const { electricityForCall } = await fresh(async () => new Response("", { status: 404 }));
+    const cfg = { electricityPerKwh: 0.26, electricityCurrency: "EUR", electricityOffPeakPerKwh: 0.22, electricityOffPeakHours: "23-7", electricityOffPeakWeekends: true };
+    const night = new Date(2026, 9, 5, 23, 30);
+    assert.deepEqual(electricityForCall({ ...cfg, electricityMode: "flat" }, night), { perKwh: 0.26, currency: "EUR" });
+    assert.deepEqual(electricityForCall({ ...cfg, electricityMode: "two-rate", electricityOffPeakPerKwh: 0 }, night), { perKwh: 0.26, currency: "EUR" });
+    assert.deepEqual(electricityForCall({ ...cfg, electricityMode: "auto" }, night), electricityForCall(cfg, night), "auto and a config without the key record the same");
+    assert.equal(electricityForCall(cfg, night).rate, "off-peak");
+});
+
+test("dynamic: a call records the parameters, the spot body its snapshot named and its own hour's price from that body", async () => {
+    const h = sha(BEFORE);
+    const svc = service({ bodies: { [h]: BEFORE }, sources: { [SPOT]: { sha256: h } } });
+    const { spendForCall } = await fresh(svc.fetch);
+    const got = await spendForCall({ ...DYN_CFG, priceSnapshotUrl: "http://box:3002" }, new Date(HOUR + 20 * 60_000));
+    assert.deepEqual(got.prices.sources, { [SPOT]: h });
+    const e = got.electricity;
+    assert.deepEqual(e.dynamic, { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0.1, vat: 0.2, spot: h });
+    assert.ok(Math.abs(e.perKwh - 1.2 * (0.1 + 0.1)) < 1e-12, `P of 10:00 UTC, got ${e.perKwh}`);
+    assert.equal(e.currency, "EUR");
+    const outside = await spendForCall({ ...DYN_CFG, priceSnapshotUrl: "http://box:3002" }, new Date(HOUR + 3 * 3_600_000));
+    assert.equal(outside.electricity.perKwh, null, "an hour the body does not hold: null, never a neighbour's price");
+});
+
+test("dynamic with spend tracking off: the parameters are recorded with no spot body, and no request is made", async () => {
+    const svc = service({ bodies: {}, sources: {} });
+    const { spendForCall } = await fresh(svc.fetch);
+    const got = await spendForCall({ ...DYN_CFG, priceSnapshotUrl: "" });
+    assert.deepEqual(Object.keys(got), ["electricity"]);
+    assert.equal(got.electricity.dynamic.spot, null);
+    assert.equal(got.electricity.perKwh, null);
+    assert.deepEqual(svc.asked, []);
+    assert.deepEqual(await spendForCall({ ...DYN_CFG, electricityZone: "", priceSnapshotUrl: "" }), {}, "no zone: no price is set");
+});
+
+test("VAT out of range: the call records it as stored, prices nothing, and ONE housekeeping line is written per value", async () => {
+    const { electricityForCall } = await fresh(async () => new Response("", { status: 404 }));
+    const { parseSpot: parse } = await import("../src/spend/electricity-price.ts");
+    const series = parse(BEFORE, "UTC");
+    const at = new Date(HOUR + 60_000);
+    const from = (await housekeeping.all()).length;
+    for (const vat of [0, 0.99]) assert.notEqual(electricityForCall({ ...DYN_CFG, electricityVat: vat }, at, { sha: "x", series }).perKwh, null, `vat ${vat} prices`);
+    for (const vat of [1, 21, -0.2, NaN, 21, 21]) {
+        const e = electricityForCall({ ...DYN_CFG, electricityVat: vat }, at, { sha: "x", series });
+        assert.equal(e.perKwh, null, `vat ${vat} prices nothing`);
+        assert.ok(Object.is(e.dynamic.vat, vat), "recorded as stored");
+    }
+    const lines = (await since(from)).recs.filter((r) => r.kind === "bad-vat");
+    assert.deepEqual(lines.map((r) => r.detail.vat), ["1", "21", "-0.2", "NaN"], "one line per refused value, not per call");
+    assert.ok(lines.every((r) => r.level === "warn" && r.key === "electricityVat"));
+});
+
+test("the spot reader: a body the parser refuses prices nothing and writes ONE housekeeping line with the refusal", async () => {
+    const bad = Buffer.from(JSON.stringify({ license_info: "x", unix_seconds: [HOUR / 1000], price: [80], unit: "EUR / kWh" }));
+    const hb = sha(bad);
+    const svc = service({ bodies: { [hb]: bad }, sources: { [SPOT]: { sha256: hb } } });
+    const { spendForCall, spotSeries } = await fresh(svc.fetch);
+    const from = (await housekeeping.all()).length;
+    const cfg = { ...DYN_CFG, priceSnapshotUrl: "http://box:3002" };
+    const a = await spendForCall(cfg, new Date(HOUR));
+    await spendForCall(cfg, new Date(HOUR + 60_000));
+    assert.equal(a.electricity.perKwh, null);
+    assert.equal(a.electricity.dynamic.spot, hb, "the body is still named: the record says what it was priced from");
+    assert.equal(await spotSeries(hb, "UTC"), null);
+    const lines = (await since(from)).recs.filter((r) => r.kind === "spot-refused");
+    assert.equal(lines.length, 1, "once per body, clock and reason");
+    assert.deepEqual([lines[0].reason, lines[0].key, lines[0].level], ["bad-unit", SPOT, "warn"]);
+});
+
+test("the spot reader: an unknown contract zone is refused as bad-zone, never priced on the device's clock", async () => {
+    const h = sha(BEFORE);
+    const svc = service({ bodies: { [h]: BEFORE }, sources: { [SPOT]: { sha256: h } } });
+    const { spendForCall } = await fresh(svc.fetch);
+    const from = (await housekeeping.all()).length;
+    const got = await spendForCall({ ...DYN_CFG, electricityTz: "Not/AZone", priceSnapshotUrl: "http://box:3002" }, new Date(HOUR + 60_000));
+    assert.equal(got.electricity.perKwh, null);
+    assert.equal(got.electricity.dynamic.tz, "Not/AZone");
+    assert.deepEqual((await since(from)).recs.filter((r) => r.kind === "spot-refused").map((r) => r.reason), ["bad-zone"]);
+});
+
+test("a refresh naming a new spot body tells its listeners the hash; one naming the same body does not", async () => {
+    const h1 = sha(BEFORE), b2 = Buffer.from(BEFORE.toString().replace("invented", "invented 2")), h2 = sha(b2);
+    let sources = { [SPOT]: { sha256: h1 } };
+    const bodies = { [h1]: BEFORE, [h2]: b2 };
+    const { pricesReady, onSpotChange, currentSpotSha } = await fresh(async (url) => service({ bodies, sources }).fetch(url));
+    const heard = [];
+    onSpotChange((s) => heard.push(s));
+    const t0 = Date.now();
+    await pricesReady("http://box:3002");
+    assert.equal(currentSpotSha(), h1);
+    const now = Date.now;
+    try {
+        Date.now = () => t0 + 2 * 3_600_000;
+        await pricesReady("http://box:3002");
+        sources = { [SPOT]: { sha256: h2 } };
+        Date.now = () => t0 + 4 * 3_600_000;
+        await pricesReady("http://box:3002");
+    } finally { Date.now = now; }
+    assert.deepEqual(heard, [h1, h2]);
+    assert.equal(currentSpotSha(), h2);
+});

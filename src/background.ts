@@ -35,7 +35,7 @@ import { fetchSheetCsv, SHEET_URL_OK, sheetNameFromDisposition } from "./sw/sw-f
 import { executeServerTool, serverToolResult } from "./sw/sw-tools";   // run ONE OpenWebUI-configured tool ourselves (privileged fetch)
 import { fetchOllamaInfo, getConfig, fetchLLM, streamLLM, prepareRequest, observeRequests, modelCapabilities, listAvailableModels, listServerTools, setModel, listLoadedModels, unloadModels, modelCapabilitiesBatch, embedTexts } from "./sw/sw-llm";   // LLM request/response layer (config, per-format request build, chat calls, model plumbing)
 import { subscribeResourceEvents, recentFrames, resourceStreamStatus } from "./sw/sw-events";
-import { energyRequest, cutOpenStretches, watchPower } from "./sw/sw-energy";
+import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-energy";
 import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, saveChatSession, senderPage, serveSessionsPort, sessionServer, sessionStorageStats, sessionStore, storageReport } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
 import { folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
@@ -125,9 +125,11 @@ const inflight = new Map<string, AbortController>();
 // Logs this worker's start, and infers the previous one's eviction from a heartbeat it left in storage.session.
 void housekeeping.start();
 // The energy hold (sw-energy.ts): a record a dead worker left open is marked cut first, then every session's model
-// call is heard, so a local runtime's draw is watched while it generates; every stream says whether its box reports power.
+// call is heard, so a local runtime's draw is watched while it generates; every stream says whether its box reports power;
+// a newer spot body prices the hours a dynamic price left unpriced.
 void cutOpenStretches();
 watchPower();
+watchSpot();
 observeRequests(energyRequest);
 // A worker evicted mid-run leaves its tabs pinned against discard with nobody left who knows why. After the
 // rehydrate — so a run that came back keeps its own tab — release the ones that did not.

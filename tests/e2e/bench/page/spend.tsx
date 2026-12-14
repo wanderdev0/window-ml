@@ -7,6 +7,7 @@ import type { EnergyForecast, EnergyForecastTally, EnergyTally, ForecastTally, S
 import { fmtMoney } from "./format";
 import { IconWarn } from "../../../../src/sidebar/icons";
 import { BASIS_WORDS } from "../../../../src/spend/energy";
+import { spotAttribution } from "../../../../src/spend/electricity-price";
 import { estimateLine } from "../estimate-line.mjs";
 
 /** What one tally covers, said in full: the tip of every spend figure. */
@@ -69,6 +70,9 @@ export function energyTip(t: EnergyTally, whose: string): string {
         `Measured as: ${t.basis.split(" / ").map((b) => BASIS_WORDS[b] ?? b).join("; ")}.`,
         t.cost != null ? `At the electricity price the runs' calls recorded, each moment at its own rate: ${fmtMoney(t.cost, t.currency ?? "")}${t.costAbove != null ? ` (${fmtMoney(t.costAbove, t.currency ?? "")} above rest)` : ""}.` : null,
         t.unpriced ? `${runs(t.unpriced)} had no electricity price, so their energy is shown but not costed. Set the average price per kWh in DevTools Settings > Spend.` : null,
+        t.partly ? `${runs(t.partly)} priced only in part: ${(t.unpricedWh ?? 0).toFixed(2)} Wh fell in hours with no published price yet, and is not in the cost.` : null,
+        // Outside text: this tip is a data-tip, which the tooltip layer sets as text, never parsed.
+        t.dynamic ? spotAttribution(t.license) : null,
     ].filter(Boolean).join(" ");
 }
 

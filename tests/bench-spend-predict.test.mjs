@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { JSDOM } from "jsdom";
-import { pastRuns, repriced, predictCells, forecast, forecastText, estimateCheck, latestPrices, newestLoggedPrices, openPool, RECENT, predictEnergy, energyForecast, energyForecastText, priceFromSettings } from "../tests/e2e/bench/spend-predict.mjs";
+import { pastRuns, repriced, predictCells, forecast, forecastText, estimateCheck, latestPrices, newestLoggedPrices, openPool, RECENT, predictEnergy, energyForecast, energyForecastText, priceFromSettings, forecastClock } from "../tests/e2e/bench/spend-predict.mjs";
 import { estimateLine } from "../tests/e2e/bench/estimate-line.mjs";
 import { openScores } from "../tests/e2e/bench/scores.mjs";
 import { logCalls, logSnapshot } from "../tests/e2e/bench/spend.mjs";
@@ -261,6 +261,10 @@ test("the electricity forecast narrows as runs finish, and prices the rest at th
 
 test("the coming runs' electricity price comes from the runner's settings, a tariff on this device's zone", () => {
     assert.equal(priceFromSettings({}), null);
+    assert.deepEqual(priceFromSettings({ electricityMode: "dynamic", electricityZone: "ZZ", electricityTz: "UTC", electricityAddersPerKwh: 0.1, electricityVat: 0.2, electricityCurrency: "EUR" }),
+        { perKwh: null, currency: "EUR", dynamic: { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0.1, vat: 0.2, spot: null } });
+    assert.equal(priceFromSettings({ electricityMode: "dynamic", electricityPerKwh: 0.3 }), null, "dynamic with no zone: no price");
+    assert.deepEqual(priceFromSettings({ electricityMode: "flat", electricityPerKwh: 0.26, electricityOffPeakPerKwh: 0.22 }), { perKwh: 0.26, currency: "EUR" }, "an explicit flat ignores the off-peak price");
     assert.deepEqual(priceFromSettings({ electricityPerKwh: 0.26, electricityCurrency: "GBP" }), { perKwh: 0.26, currency: "GBP" });
     const t = priceFromSettings({ electricityPerKwh: 0.26, electricityOffPeakPerKwh: 0.22, electricityOffPeakHours: "23-7" });
     assert.deepEqual({ ...t.tariff, tz: typeof t.tariff.tz }, { normalPerKwh: 0.26, offPeakPerKwh: 0.22, offPeakHours: "23-7", offPeakWeekends: true, tz: "string" });
@@ -310,4 +314,60 @@ test("one line says what the runs left will cost, cloud and local apart, countin
     assert.equal(estimateLine(null, ef()), "estimate for the 10 runs left: local about 41.5 Wh, 0.01 EUR", "no price data: the cloud unsaid");
     assert.equal(estimateLine(f({ left: 0 }), ef({ left: 0 })), null, "nothing left");
     assert.equal(estimateLine(null, null), null);
+});
+
+// --- the forecast priced by period (docs/spec/DYNAMIC_ELECTRICITY.md, section 8; the clock is PROVISIONAL) ---
+
+const { parseSpot: parseSpotBody, SPOT_UNIT: UNIT } = await import("../src/spend/electricity-price.ts");
+const MIN = 60_000, HOUR_MS = 3_600_000;
+
+test("forecast clock: the pace is the MEDIAN gap between finished runs' starts, so one long pause does not swamp it", () => {
+    assert.equal(forecastClock([], 0), null);
+    assert.equal(forecastClock([5], 0), null, "one finished run: no pace yet");
+    assert.equal(forecastClock([0, 0], 0), null, "no gap: no pace");
+    const c = forecastClock([0, 10 * MIN, 20 * MIN, 30 * MIN, 30 * MIN + 10 * HOUR_MS], 1000);
+    assert.equal(c.pace, 10 * MIN, "four gaps of 10 min and one of 10 h: the median is 10 min");
+    assert.deepEqual([c.slot(0), c.slot(2)], [[1000, 1000 + 10 * MIN], [1000 + 20 * MIN, 1000 + 30 * MIN]]);
+    assert.equal(forecastClock([30 * MIN, 0, 10 * MIN, null, NaN], 0).pace, 15 * MIN, "unordered; an even count takes the middle two");
+});
+
+/** Four runs: two done (started 30 min apart), two left of 3 Wh each, all on one model. */
+const fourRuns = (extra) => energyForecast([{ Wh: 3, basis: "item" }, { Wh: 3, basis: "item" }, { Wh: 3, basis: "item" }, { Wh: 3, basis: "item" }],
+    { stateOf: (i) => (i < 2 ? "done" : "pending"), modelOf: () => "m", startOf: (i) => [0, 30 * MIN][i] ?? null, ...extra });
+
+test("forecast, two-rate: each remaining run's energy is priced in the periods its slot falls in, not at now's rate", () => {
+    const now = Date.UTC(2026, 5, 10, 22, 30);   // 22:30 UTC: the first slot is normal, the second off-peak
+    const price = { perKwh: 0.3, currency: "EUR", rate: "normal", tariff: { normalPerKwh: 0.3, offPeakPerKwh: 0.1, offPeakHours: "23-7", offPeakWeekends: false, tz: "UTC" } };
+    const f = fourRuns({ price, now });
+    assert.equal(f.paced, true);
+    assert.equal(f.pace, 30 * MIN);
+    assert.ok(Math.abs(f.remainingCost - (3 / 1000 * 0.3 + 3 / 1000 * 0.1)) < 1e-15, `got ${f.remainingCost}`);
+    assert.equal(f.unpricedWh, 0);
+    assert.match(energyForecastText(f), /about 0\.0012 EUR for them for the hours priced\)$/);
+});
+
+test("forecast, dynamic: hours the spot body covers are priced at their own P(h); the rest is Wh with no price yet", () => {
+    const now = Date.UTC(2026, 5, 10, 14, 0);   // slots 14:00-14:30 and 14:30-15:00, then 15:00 is not in the body
+    const text = JSON.stringify({ license_info: "x", unit: UNIT, unix_seconds: [0, 1, 2, 3].map((i) => (now + i * 900_000) / 1000), price: [200, 200, 200, 200] });
+    const spotFor = (tz) => ({ sha: "d".repeat(64), series: parseSpotBody(text, tz) });
+    const price = { perKwh: null, currency: "EUR", dynamic: { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0, vat: 0, spot: null } };
+    const three = energyForecast([...Array(5)].map(() => ({ Wh: 3, basis: "item" })), { stateOf: (i) => (i < 2 ? "done" : "pending"), modelOf: () => "m", startOf: (i) => [0, 30 * MIN][i] ?? null, price, now, spotFor });
+    assert.ok(Math.abs(three.remainingCost - (6 / 1000) * 0.2) < 1e-15, "two runs inside 14:00 at 0.20");
+    assert.equal(three.unpricedWh, 3, "the third run, at 15:00, has no price yet");
+    assert.match(energyForecastText(three), /about 0\.0012 EUR for them for the hours priced; 3\.00 Wh in hours with no price yet\)$/);
+    assert.match(energyForecastText(three, { start: true }), /about 9\.00 Wh for the 3 runs to run, about 0\.0012 EUR for the hours priced; 3\.00 Wh in hours with no price yet$/);
+    const none = fourRuns({ price, now: now + 2 * HOUR_MS, spotFor });
+    assert.equal(none.remainingCost, null, "no hour priced: no cost, never 0");
+    assert.match(energyForecastText(none), /; 6\.00 Wh in hours with no price yet: energy only\)$/);
+});
+
+test("forecast: with fewer than two finished runs a two-rate or dynamic price gives Wh only, 'no pace yet'; flat is as before", () => {
+    const price = { perKwh: null, currency: "EUR", dynamic: { zone: "ZZ", tz: "UTC", granularity: "1h", addersPerKwh: 0, vat: 0, spot: null } };
+    const f = energyForecast([{ Wh: 3, basis: "item" }, { Wh: 3, basis: "item" }], { stateOf: (i) => (i ? "pending" : "done"), modelOf: () => "m", startOf: () => 0, price });
+    assert.deepEqual([f.paced, f.remainingCost, f.unpricedWh], [false, null, null]);
+    assert.match(energyForecastText(f), /; no pace yet: energy only\)$/);
+    assert.match(energyForecastText(f, { start: true }), /to run \(no pace yet: energy only\)$/);
+    const flat = energyForecast([{ Wh: 3, basis: "item" }], { stateOf: () => "pending", modelOf: () => "m", price: { perKwh: 0.25, currency: "EUR" } });
+    assert.equal(flat.paced, undefined, "a flat price needs no clock");
+    assert.match(energyForecastText(flat, { start: true }), /about 0\.0008 EUR at 0\.25 EUR\/kWh$/);
 });

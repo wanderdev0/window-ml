@@ -10,7 +10,7 @@ import { recordHousekeeping } from "./sw-housekeeping";
 import { defineJob } from "../job-registry";
 import type { PriceRef, TokenUsage } from "../contract/contract-chat";
 import { priceBook, callCost, type PriceOf, type CallCost, type CallToPrice } from "../spend/price-book";
-import { electricityPriceSet, isOffPeak, MAX_SPOT_BODY_BYTES, SPOT_SOURCE } from "../spend/electricity-price";
+import { contractTz, deviceTz, dynamicPerKwh, electricityMode, electricityPriceSet, hourStart, isOffPeak, MAX_SPOT_BODY_BYTES, parseSpot, SPOT_SOURCE, vatValid, type SpotSeries } from "../spend/electricity-price";
 import { readCapped } from "./body-read";
 import { bytesToB64 } from "../contract/bytes-b64";
 
@@ -121,6 +121,7 @@ async function refresh(base: string): Promise<{ sources: number; fetched: number
     }
     current = { ref: { fetchedAt: String(latest.fetched_at || new Date(now).toISOString()), sources }, checkedAt: now };
     await store(META, "readwrite").then((st) => st && done(st.put(current, "current")));
+    if (sources[SPOT_SOURCE] && sources[SPOT_SOURCE] !== before[SPOT_SOURCE]) for (const f of spotListeners) { try { f(sources[SPOT_SOURCE]); } catch { /* a listener's failure is its own */ } }
     await sweep(now);
     return { sources: Object.keys(sources).length, fetched };
 }
@@ -155,7 +156,7 @@ defineJob({
     id: "prices.refresh",
     title: "Price snapshot refresh",
     trigger: "on a model call while spend tracking is on and the price snapshot is over an hour old",
-    log: { subsystem: "prices", start: "refresh", done: ["refresh-done"], failed: ["refresh-failed"], also: ["hash-mismatch", "too-large", "evict"] },
+    log: { subsystem: "prices", start: "refresh", done: ["refresh-done"], failed: ["refresh-failed"], also: ["hash-mismatch", "too-large", "evict", "spot-refused", "bad-vat"] },
     live: () => ({ running: refreshing != null }),
 });
 
@@ -191,7 +192,74 @@ export async function pricesReady(setting: unknown): Promise<PriceRef | null> {
 }
 
 /** The electricity settings a call's price is read from. */
-type ElectricityConfig = { electricityPerKwh?: unknown; electricityCurrency?: unknown; electricityOffPeakPerKwh?: unknown; electricityOffPeakHours?: unknown; electricityOffPeakWeekends?: unknown };
+type ElectricityConfig = { electricityPerKwh?: unknown; electricityCurrency?: unknown; electricityOffPeakPerKwh?: unknown; electricityOffPeakHours?: unknown; electricityOffPeakWeekends?: unknown;
+    electricityMode?: unknown; electricityZone?: unknown; electricityTz?: unknown; electricityAddersPerKwh?: unknown; electricityVat?: unknown };
+
+// state: plumbing (who hears that the snapshot names a new spot body: the energy hold, to price hours left unpriced)
+const spotListeners = new Set<(sha: string) => void>();
+
+/** Call `f` with the spot body's hash each time a refresh makes a snapshot naming a different one. Returns the
+ *  unsubscribe. */
+export function onSpotChange(f: (sha: string) => void): () => void {
+    spotListeners.add(f);
+    return () => { spotListeners.delete(f); };
+}
+
+/** The hash of the spot body the newest snapshot this worker holds names, or null. */
+export function currentSpotSha(): string | null {
+    return current?.ref.sources[SPOT_SOURCE] ?? null;
+}
+
+/** How many parsed spot series stay cached (by body and clock). */
+const SPOT_CACHE_MAX = 8;
+// state: cache (parsed spot series by `<sha>|<tz>`, null for a body that is not held or was refused; rebuilt from IndexedDB on a miss)
+const spotCache = new Map<string, Promise<SpotSeries | null>>();
+// state: cache (the refusals already written as a housekeeping line, by `<sha>|<tz>|<reason>`, so each is written once per worker)
+const spotRefusalsLogged = new Set<string>();
+
+/**
+ * The spot series a stored spot body gives on the contract clock `tz`, or null when this browser does not hold the
+ * body or the parser refused it. A refusal (over a bound, another unit, an unknown zone) is written as ONE
+ * housekeeping line per body, clock and reason, as a hash mismatch is.
+ * @param sha the spot body's sha256, as a snapshot names it
+ * @param tz the contract's IANA zone
+ */
+export function spotSeries(sha: string, tz: string): Promise<SpotSeries | null> {
+    const key = `${sha}|${tz}`;
+    let got = spotCache.get(key);
+    if (!got) {
+        got = (async () => {
+            const row = await store(BODIES, "readonly").then((st) => st ? done(st.get(sha)) as Promise<BodyRow | undefined> : undefined).catch(() => undefined);
+            // A body not held yet may arrive with the next refresh: only a parsed or refused body stays cached.
+            if (!row) { spotCache.delete(key); return null; }
+            const parsed = parseSpot(new Uint8Array(row.bytes), tz);
+            if ("refused" in parsed) {
+                const k = `${key}|${parsed.refused}`;
+                if (!spotRefusalsLogged.has(k)) {
+                    spotRefusalsLogged.add(k);
+                    recordHousekeeping({ level: "warn", subsystem: "prices", kind: "spot-refused", reason: parsed.refused, key: SPOT_SOURCE, detail: { why: "the spot price body was refused, so the hours it holds are not priced from it", tz } });
+                }
+                return null;
+            }
+            return parsed;
+        })();
+        void got.catch(() => spotCache.delete(key));
+        spotCache.set(key, got);
+        while (spotCache.size > SPOT_CACHE_MAX) spotCache.delete(spotCache.keys().next().value!);
+    }
+    return got;
+}
+
+// state: cache (the VAT values already written as refused, so each is written once per worker)
+const badVatLogged = new Set<string>();
+
+/** Write one housekeeping line for a stored VAT outside 0 <= vat < 1, once per value per worker. */
+function noteBadVat(vat: unknown): void {
+    const k = String(vat);
+    if (badVatLogged.has(k)) return;
+    badVatLogged.add(k);
+    recordHousekeeping({ level: "warn", subsystem: "prices", kind: "bad-vat", key: "electricityVat", detail: { why: "the VAT setting is not a fraction from 0 to under 1 (a percent stored as 21 is 2,100 %), so a dynamic price prices nothing", vat: k } });
+}
 
 /**
  * What a model call records for spend: the price snapshot (when the service is set) and the electricity price (when
@@ -202,24 +270,42 @@ export async function spendForCall(config: { priceSnapshotUrl?: unknown } & Elec
     const out: Pick<TokenUsage, "prices" | "electricity"> = {};
     const prices = await pricesForCall(config.priceSnapshotUrl).catch(() => null);
     if (prices) out.prices = prices;
-    const electricity = electricityForCall(config, now);
+    const sha = prices?.sources[SPOT_SOURCE] ?? null;
+    const spot = sha && electricityMode(config) === "dynamic" && electricityPriceSet(config)
+        ? await spotSeries(sha, contractTz(config)).then((series) => series ? { sha, series } : { sha, series: null }).catch(() => ({ sha, series: null }))
+        : null;
+    const electricity = electricityForCall(config, now, spot);
     if (electricity) out.electricity = electricity;
     return out;
 }
 
-/** The electricity price a call runs under, or null when none is set: the rate in effect at `now`, and for a two-rate
- *  tariff the whole tariff. */
-export function electricityForCall(config: ElectricityConfig, now: Date = new Date()): NonNullable<TokenUsage["electricity"]> | null {
+/**
+ * The electricity price a call runs under, or null when none is set: the rate in effect at `now`, for a two-rate tariff
+ * the whole tariff, and for a dynamic contract its parameters, the spot body the call's snapshot named (`spot`) and the
+ * price of the call's own hour when that body has one. A stored VAT outside 0 <= vat < 1 is recorded as it is, prices
+ * nothing, and writes one housekeeping line.
+ */
+export function electricityForCall(config: ElectricityConfig, now: Date = new Date(), spot: { sha: string; series: SpotSeries | null } | null = null): NonNullable<TokenUsage["electricity"]> | null {
     if (!electricityPriceSet(config)) return null;
-    const perKwh = Number(config.electricityPerKwh);
     const currency = String(config.electricityCurrency || "").trim().toUpperCase();
+    const mode = electricityMode(config);
+    if (mode === "dynamic") {
+        const tz = contractTz(config);
+        const adders = Number(config.electricityAddersPerKwh);
+        const addersPerKwh = Number.isFinite(adders) ? adders : 0;
+        const vat = typeof config.electricityVat === "number" ? config.electricityVat : Number(config.electricityVat ?? 0);
+        if (!vatValid(vat)) noteBadVat(config.electricityVat);
+        const start = hourStart(now.getTime(), tz);
+        const perKwh = spot?.series && start != null ? dynamicPerKwh(spot.series, start, addersPerKwh, vat) : null;
+        return { perKwh, currency, dynamic: { zone: String(config.electricityZone ?? "").trim(), tz, granularity: "1h", addersPerKwh, vat, spot: spot?.sha ?? null } };
+    }
+    const perKwh = Number(config.electricityPerKwh);
     const offPeak = Number(config.electricityOffPeakPerKwh);
-    if (Number.isFinite(offPeak) && offPeak > 0) {
+    if (mode === "two-rate" && Number.isFinite(offPeak) && offPeak > 0) {
         const offPeakHours = String(config.electricityOffPeakHours ?? ""), offPeakWeekends = config.electricityOffPeakWeekends !== false;
         const off = isOffPeak(now, offPeakHours, offPeakWeekends);
-        const tz = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
         return { perKwh: off ? offPeak : perKwh, currency, rate: off ? "off-peak" : "normal",
-            tariff: { normalPerKwh: perKwh, offPeakPerKwh: offPeak, offPeakHours, offPeakWeekends, tz } };
+            tariff: { normalPerKwh: perKwh, offPeakPerKwh: offPeak, offPeakHours, offPeakWeekends, tz: deviceTz() } };
     }
     return { perKwh, currency };
 }

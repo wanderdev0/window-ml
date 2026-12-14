@@ -1,9 +1,11 @@
 # Spec: dynamic electricity pricing for a local model's energy
 
-**Status: PROPOSED, nothing built.** Shane decided the direction on 2026-12-08: the spend pricing of a LOCAL model's
-electricity follows a dynamic (hourly spot) electricity contract. They answered the four open questions the same day
-(section 12). Still nothing is built. A design point no answer covers remains the coordinator's recommendation until
-ruled. Facts about the code were read on main at `dc14fb1fa`; nothing was run.
+**Status: PARTLY BUILT.** Shane decided the direction on 2026-12-08: the spend pricing of a LOCAL model's electricity
+follows a dynamic (hourly spot) electricity contract. They answered the four open questions the same day (section 12).
+Built: the pure module `src/spend/electricity-price.ts` with the spot parser and the store-side cap (PR 1); the
+settings (section 6), the per-call dynamic price, the split at period boundaries and the per-period record (section 3),
+and the spot reader's refusal line (PR 2). A design point no answer covers remains the coordinator's recommendation
+until ruled.
 
 There is one metered device, the GPU box. The contract is described generically on purpose: this repository is public,
 so no supplier, grid operator, contract product or real fee figure appears here. Every number below is an invented
@@ -101,8 +103,8 @@ The rule: a third form of `ElectricityPrice`, beside the flat and two-rate ones:
         spot            // the spot series this call is priced from, by content hash, in the manner of PriceRef
     }
 
-`currency` stays where it is. `perKwh` for a dynamic price holds `P` of the call's own hour when known, for readers that
-show one rate, and is never used to price energy.
+`currency` stays where it is. `perKwh` for a dynamic price holds `P` of the call's own hour when known, else null, for
+readers that show one rate, and is never used to price energy (`rateAt` answers null for a dynamic price).
 
 Why: the record must say both the PARAMETERS in effect (they change with notice) and the exact spot BYTES it is priced
 from, so a later reader can redo the arithmetic and get the same number. `PriceRef` already names a snapshot's sources
@@ -229,8 +231,14 @@ never given the last known value (section 3, point 3).
 
 ### Attribution
 
-The rule: the licence asks for attribution, so the spend view shows it wherever a dynamically priced cost is shown, as
-a tip or a line. The exact place is for the builder; the text is the coordinator's. The body carries `license_info`.
+The rule: the licence asks for attribution, so it is shown wherever a cost with a dynamically priced part is shown, and
+only there (`hasDynamicPart`, `src/spend/energy.ts`). The text is `spotAttribution` (`src/spend/electricity-price.ts`):
+"Hourly spot prices: " and the body's `license_info`, cut to `MAX_LICENSE_CHARS` (200) characters, or, when the feed
+stated none, "Hourly spot prices from the day-ahead feed your box serves; the feed stated no licence."
+
+Where, as built: the bench's status.md (`energyLine`) and its sweep page (the electricity figure's tip, a `data-tip`
+the tooltip layer sets as text). No sidebar surface draws a session's energy cost yet; the lane that draws it shows the
+line there, through `cursorTipPlain`.
 
 Text from the body is outside text: it is shown as plain text, never as markdown (AGENTS.md's tooltip rule,
 `cursorTipPlain`).
@@ -268,23 +276,31 @@ The rule: the Spend section gains a mode and the dynamic parameters. Each goes i
 a new settings flag goes there, always; `SETTING_PLACES` in `src/contract/contract-config.ts` places the existing ones at
 `{ tab: "appearance", section: "spend" }`). The popup does not show the electricity settings today and need not.
 
-| Setting (name not final) | Type | Default | Meaning |
+| Setting | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| electricityMode | "flat" \| "two-rate" \| "dynamic" | derived (below) | which shape a call records |
-| electricityZone | string | "" (unset) | bidding zone code |
-| electricityTz | string | "" (the zone's usual IANA zone, else the device's) | the contract's clock |
-| electricityAddersPerKwh | number | 0 (unset) | per-kWh surcharges, excl. VAT |
-| electricityVat | number | 0 (unset) | VAT as a fraction |
+| electricityMode | "auto" \| "flat" \| "two-rate" \| "dynamic" | "auto" | which shape a call records |
+| electricityZone | string | "" (unset) | the bidding zone, a label the extension cannot check |
+| electricityTz | string | "" (the device's IANA zone) | the contract's clock |
+| electricityAddersPerKwh | number | 0 | per-kWh surcharges, excl. VAT; any finite number |
+| electricityVat | number | 0 | VAT as a fraction; the Settings field shows a percent |
 
 There is no granularity setting for now: `"15m"` is not built (section 2), so every dynamic price records `"1h"`.
 
-Defaults leave everything unset, as `electricityPerKwh` is today (0). The mode's default is derived from the existing
-settings so nothing changes for anyone: two-rate when `electricityOffPeakPerKwh > 0`, else flat. The flat and two-rate
+"auto" is the stored default, and a config without the key reads as "auto". It derives the shape from the existing
+settings, so nothing changes for anyone: two-rate when `electricityOffPeakPerKwh > 0`, else flat. The flat and two-rate
 settings keep working unchanged, and `electricityCurrency` serves all three modes.
+
+The box decides which zone its price service serves; `electricityZone` names it on the record of each call. There is
+no table from zone to time zone in the repository: `electricityTz` empty means the device's zone. A zone this runtime
+does not know prices nothing (the parser's `bad-zone`), never on the device's clock.
+
+A stored `electricityVat` outside `0 <= vat < 1` is refused: a percent stored as 21 would otherwise price at 2,100 %. It
+prices nothing, is recorded as stored, and writes one housekeeping line (`bad-vat`) per value per worker.
 
 Two readers test "a price is set" by `electricityPerKwh > 0` today and must learn the dynamic mode: the spend chip's
 warning (`src/sidebar/transcript/spend.tsx`, `noPower`) and the inbox's "spend-no-electricity-price" item
 (`src/sw/sw-attention.ts`). In dynamic mode a price is set when the zone is set; adders and VAT of 0 are valid values.
+Both now ask `electricityPriceSet` (`src/spend/electricity-price.ts`).
 
 Where the new state lives: the settings in `chrome.storage.sync` beside the other `electricity*` keys
 (`DEFAULT_CONFIG`); the spot bodies in the existing `ml-prices` store; the per-period figures inside the existing
@@ -315,8 +331,15 @@ cost a person sees.
 `runEnergy` (`tests/e2e/bench/electricity.mjs`) reads each run's recorded price (`usage.electricity`) and prices the
 merged share with `priceShare`. It needs the same per-period pricing, and a way to read the spot body a dynamic price
 names: the bench already reads stored price bodies through the worker (`priceBody` in `src/sw/sw-prices.ts`).
-`energyByModel` counts a run with no cost as unpriced; a run with some hours unpriced needs its own count, so a partly
-priced figure is never read as whole.
+`energyByModel` counts a run with no cost as unpriced; a run with some hours unpriced has its own count (`partly`, with
+the Wh in those hours), so a partly priced figure is never read as whole. `runEnergy` takes a `spotFor` reader; until
+the runner passes one, a dynamic run shows energy only.
+
+The forecast (`energyForecast`, `tests/e2e/bench/spend-predict.mjs`) prices a two-rate or dynamic price by period, on
+a PROVISIONAL time model that is Shane's to change and lives in one function, `forecastClock`: the pace is the median
+gap between consecutive starts of the sweep's finished runs, the remaining runs go in order from now one per gap, and
+each run's Wh is spread evenly over its slot. With fewer than two finished runs it gives Wh only ("no pace yet"). An
+hour the spot body does not cover is left unpriced and said apart. A flat price is unchanged.
 
 The notebook `notebooks/bench/make-secrets-section.py` hard-codes `EUR_PER_KWH = 0.0781 / 0.29793` (line 1316): one
 pilot sweep's bench cost divided by its energy, an effective rate of about 0.262 per kWh, applied to every projected run.
@@ -378,6 +401,11 @@ outside it, so the session costs never add up to a bill.
 | A period outside the body's `unix_seconds` is unpriced, never extrapolated, never the last known value | the spot parser's tests, and `tests/sw-energy.test.mjs` |
 | The attribution is shown as plain text; a body with markdown or markup in `license_info` draws it inert | the spend view's tests (found with `node scripts/test-cover.mjs`), beside `tests/tooltip-text.test.mjs` |
 | A body whose `unit` is not the expected one prices nothing; the unit is never guessed | the spot parser's tests |
+| A config without `electricityMode` reads as "auto" and prices as before | `tests/electricity-dynamic.test.mjs`, `tests/sw-prices.test.mjs` |
+| A stored VAT of 1, 21, a negative or NaN prices nothing and writes one housekeeping line; 0 and 0.99 price | the same |
+| An unknown contract zone prices nothing (`bad-zone`), never on the device's clock; a 23- and a 25-hour day on a zone that is not the device's | `tests/electricity-dynamic.test.mjs` |
+| The licence string is cut at 200 characters; markup in it draws inert | `tests/electricity-dynamic.test.mjs`, `tests/bench-electricity.test.mjs` |
+| The forecast's pace is the median gap; fewer than two finished runs give Wh only | `tests/bench-spend-predict.test.mjs` |
 
 ## 12. Decided by the owner, 2026-12-08
 
@@ -392,7 +420,6 @@ Shane answered the four questions on 2026-12-08.
 
 Still open:
 
-- The exact setting names (section 6).
-- Where the attribution is drawn (section 5).
+- The forecast's time model (section 8): provisional, in `forecastClock`.
 - Who builds the extension half.
 - The box's deploy: the owner's go on the box.

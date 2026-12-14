@@ -1092,6 +1092,13 @@ test("capabilities.attention: what needs a hand on this runtime, as codes, sent 
     await until(["python-packages-missing", "spend-no-electricity-price"]);
     bg.setSync({ electricityPerKwh: 0.3 });
     await until(["python-packages-missing"]);
+    // Dynamic mode: a zone is what sets a price; the flat price does not, and naming the zone clears the item again.
+    bg.setSync({ electricityMode: "dynamic" });
+    await until(["python-packages-missing", "spend-no-electricity-price"]);
+    bg.setSync({ electricityZone: "ZZ" });
+    await until(["python-packages-missing"]);
+    bg.setSync({ electricityMode: "auto", electricityZone: "" });
+    await until(["python-packages-missing"]);
 
     // The server went away and the URL was changed: asked again at once, not at the next page.
     answering = false;

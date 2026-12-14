@@ -12,7 +12,7 @@ const own = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.c
 export const CONFIG_ENUMS: Readonly<Record<string, readonly string[]>> = Object.freeze({
     apiFormat: ["openai", "ollama"], theme: ["auto", "dark", "light"], agentHud: ["progress", "quiet"], debugMode: ["off", "overlay", "devtools"],
     cardCorner: ["bottom-right", "bottom-left", "top-right", "top-left"], labelMatch: LEXICAL_METRICS, defaultModelVision: ["", "yes", "no"],
-    execDefaultWorld: ["", "page", "isolated"], protoStream: ["off", "auto", "on"],
+    execDefaultWorld: ["", "page", "isolated"], protoStream: ["off", "auto", "on"], electricityMode: ["auto", "flat", "two-rate", "dynamic"],
 });
 
 /** Whether `v` has the type of the key's default: the config is typed, and a restore must not write a string where a flag goes. */
@@ -34,13 +34,15 @@ export type SettingClass = "secret" | "gate" | "guarded" | "ordinary";
 export type SettingDomain =
     | { kind: "boolean" }
     | { kind: "enum"; words: readonly string[] }
-    | { kind: "number"; min: number; max?: number; integer?: true }
+    | { kind: "number"; min: number; max?: number; below?: number; integer?: true }   // `below`: an upper bound the value stays under
     | { kind: "model" }
     | { kind: "hours" }
-    | { kind: "currency" };
+    | { kind: "currency" }
+    | { kind: "timezone" }   // an IANA zone the runtime knows (Intl.supportedValuesOf, and "UTC"), or "" for this device's
+    | { kind: "zone-code" }; // a bidding zone's code: 1 to 32 letters, digits, "-" or "_", or "" for none
 
 /** The kinds a domain may be, for a test that checks a declaration built at run time. */
-export const DOMAIN_KINDS: readonly SettingDomain["kind"][] = ["boolean", "enum", "number", "model", "hours", "currency"];
+export const DOMAIN_KINDS: readonly SettingDomain["kind"][] = ["boolean", "enum", "number", "model", "hours", "currency", "timezone", "zone-code"];
 
 /** One setting's declaration. A guarded key with no `widens` is guarded in both directions, so a missing one fails closed. */
 export type SettingDecl =
@@ -129,6 +131,12 @@ export const SETTING_CLASSES: Readonly<{ [K in keyof MlConfig]: SettingDecl }> =
     electricityOffPeakPerKwh: { class: "ordinary", domain: { kind: "number", min: 0 } },
     electricityOffPeakHours: { class: "ordinary", domain: { kind: "hours" } },
     electricityOffPeakWeekends: { class: "ordinary", domain: bool },
+    electricityMode: { class: "ordinary", domain: words("electricityMode") },
+    electricityZone: { class: "ordinary", domain: { kind: "zone-code" } },
+    electricityTz: { class: "ordinary", domain: { kind: "timezone" } },
+    // A per-kWh surcharge past a thousand in any currency is not a contract; pricing itself takes any finite number.
+    electricityAddersPerKwh: { class: "ordinary", domain: { kind: "number", min: -1000, max: 1000 } },
+    electricityVat: { class: "ordinary", domain: { kind: "number", min: 0, below: 1 } },
     utilityModel: { class: "ordinary", domain: model },
     utilityNumCtx: { class: "ordinary", domain: { kind: "number", min: 512, integer: true } },
     utilityForceCpu: { class: "ordinary", domain: bool },
@@ -171,6 +179,17 @@ export function settingWidens(key: string, from: unknown, to: unknown): boolean 
 /** The ISO 4217 codes this runtime knows, read on first use. */
 let currencies: ReadonlySet<string> | null = null; // state: cache
 
+/** The IANA zones this runtime lists, and "UTC" (which some runtimes leave out of the list), read on first use. */
+export function knownTimeZones(): readonly string[] {
+    return (zones ??= [...new Set([...(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : []), "UTC"])]);
+}
+let zones: readonly string[] | null = null; // state: cache
+
+/** Whether `v` is a bidding zone's code as `electricityZone` takes it: 1 to 32 letters, digits, "-" or "_", or "". */
+export function zoneCodeOk(v: unknown): boolean {
+    return typeof v === "string" && /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,31})?$/.test(v);
+}
+
 /** Whether `v` is an off-peak span of whole hours on a 24-hour clock, "23-7" style, two different hours. */
 export function hoursOk(v: unknown): boolean {
     const m = typeof v === "string" ? /^(\d{1,2})-(\d{1,2})$/.exec(v) : null;
@@ -189,11 +208,13 @@ export function domainAllows(d: SettingDomain, v: unknown): boolean | null {
     switch (d.kind) {
         case "boolean": return typeof v === "boolean";
         case "enum": return typeof v === "string" && d.words.includes(v);
-        case "number": return typeof v === "number" && Number.isFinite(v) && v >= d.min && (d.max === undefined || v <= d.max) && (!d.integer || Number.isInteger(v));
+        case "number": return typeof v === "number" && Number.isFinite(v) && v >= d.min && (d.max === undefined || v <= d.max) && (d.below === undefined || v < d.below) && (!d.integer || Number.isInteger(v));
         case "hours": return hoursOk(v);
         case "currency":
             currencies ??= new Set(typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("currency") : []);
             return typeof v === "string" && currencies.has(v);
+        case "timezone": return v === "" || (typeof v === "string" && knownTimeZones().includes(v));
+        case "zone-code": return zoneCodeOk(v);
         case "model": return null;
     }
 }
