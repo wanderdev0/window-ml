@@ -946,7 +946,7 @@ const main = async () => {
     function energyForecastNow(energy) {
         if (!predictedPower) return null;
         return energyForecast(predictedPower.cells, { stateOf: (i) => runsState[i]?.state ?? "pending", spentOf: (i) => energy?.runs?.[i] ?? null, modelOf: driverOf,
-            cachedOf: (i) => i >= nRun || !predictedPower.toRun[i] || !!runsState[i]?.cached, price: predictedPower.price });
+            cachedOf: (i) => i >= nRun || !predictedPower.toRun[i] || !!runsState[i]?.cached, price: predictedPower.price, startOf: (i) => runsState[i]?.startedAt ?? null });
     }
     // What the box drew for this invocation's runs, read from the box log (electricity.mjs). The read is a few queries and
     // a parse of the sweep's samples, so it is redone at most every ENERGY_MS, and once more at the end.

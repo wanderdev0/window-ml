@@ -10,9 +10,11 @@
 
 import { defineState } from "../state-registry";
 import { hintSession } from "../contract/contract-run";
-import { EnergyStretch, cutOpen, hasPower, type StretchRecord } from "../spend/energy-stretch";
+import { EnergyStretch, cutOpen, hasPower, repriceRecord, type StretchRecord } from "../spend/energy-stretch";
+import type { SpotFor } from "../spend/energy";
+import { contractTz, electricityMode, type SpotSeries } from "../spend/electricity-price";
 import { getConfig } from "./sw-llm";
-import { electricityForCall } from "./sw-prices";
+import { currentSpotSha, electricityForCall, onSpotChange, spotSeries } from "./sw-prices";
 import { holdResourceEvents, onResourceFrame, recentFrames } from "./sw-events";
 import type { MlConfig } from "../contract/contract-config";
 
@@ -63,6 +65,52 @@ export function watchPower(): () => void {
     });
 }
 
+// state: cache (the newest spot series per contract clock, so a record written at a gen.end prices its hours without
+// waiting; reloaded when a refresh names a new spot body)
+const spotNow = new Map<string, { sha: string; series: SpotSeries }>();
+
+/** The newest spot series held for a contract clock, for the stretch's synchronous writes. */
+const spotFor: SpotFor = (tz) => spotNow.get(tz) ?? null;
+
+/** Load the spot series the newest snapshot names, on clock `tz`. */
+async function loadSpot(tz: string): Promise<void> {
+    const sha = currentSpotSha();
+    if (!sha || spotNow.get(tz)?.sha === sha) return;
+    const series = await spotSeries(sha, tz);
+    if (series) spotNow.set(tz, { sha, series });
+}
+
+/** A refresh named a new spot body: load it for every clock in use, then price the hours stored records left unpriced. */
+export function watchSpot(): () => void {
+    return onSpotChange(() => {
+        void (async () => {
+            for (const tz of [...spotNow.keys()]) await loadSpot(tz);
+            const config = await getConfig();
+            if (electricityMode(config) === "dynamic") await loadSpot(contractTz(config));
+            await repriceStored();
+        })().catch(() => {});
+    });
+}
+
+/** Price, in every stored session's records, the hours a newer spot body covers that were left unpriced. */
+export function repriceStored(): Promise<void> {
+    return (writing = writing.then(async () => {
+        const all = await chrome.storage.local.get(null);
+        const fix: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(all)) {
+            if (!k.startsWith("ml_energy_") || !v || typeof v !== "object") continue;
+            let changed = false;
+            const recs = Object.fromEntries(Object.entries(v as Record<string, StretchRecord>).map(([id, r]) => {
+                const n = repriceRecord(r, spotFor);
+                if (n) changed = true;
+                return [id, n ?? r];
+            }));
+            if (changed) fix[k] = recs;
+        }
+        if (Object.keys(fix).length) await chrome.storage.local.set(fix);
+    }).catch(() => { /* storage unavailable */ }));
+}
+
 // Serialized: two sessions' records written at one gen.end would otherwise race the read-modify-write.
 let writing: Promise<void> = Promise.resolve();   // state: plumbing
 function store(session: string, id: string, rec: StretchRecord): void {
@@ -110,7 +158,7 @@ export function energyRequest(session: string): () => void {
 /** Join the live stretch, opening it (and the hold) when there is none. */
 function join(session: string, config: MlConfig): () => void {
     if (!live) {
-        const s = new EnergyStretch(Date.now(), store);
+        const s = new EnergyStretch(Date.now(), store, spotFor);
         const l: Live = { s, release: () => {}, unlisten: () => {}, timer: null };
         live = l;
         const feed = (frame: Parameters<EnergyStretch["frame"]>[0], at: number): void => {
@@ -131,7 +179,8 @@ function join(session: string, config: MlConfig): () => void {
     if (!l) return () => {};
     if (l.timer) { clearTimeout(l.timer); l.timer = null; }
     l.s.requestStarted(session);
-    l.s.setPrice(session, electricityForCall(config));
+    if (electricityMode(config) === "dynamic") void loadSpot(contractTz(config)).catch(() => {});
+    l.s.setPrice(session, electricityForCall(config), Date.now());
     let ended = false;
     return () => {
         if (ended || live !== l) return;
@@ -160,5 +209,5 @@ export function cutOpenStretches(): Promise<void> {
 export function _resetEnergy(): void {
     if (live?.timer) clearTimeout(live.timer);
     live?.unlisten(); live?.release();
-    live = null; powerBy = null; writing = Promise.resolve();
+    live = null; powerBy = null; writing = Promise.resolve(); spotNow.clear();
 }
