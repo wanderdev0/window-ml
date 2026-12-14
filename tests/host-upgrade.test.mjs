@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
-const { jsonResponse, loadBackground } = require_("./helpers");
+const { jsonResponse, loadBackground, pageKey } = require_("./helpers");
 
 const OLD_NAME = "com.parawanderer.window_ml_host";
 const SETTINGS = { url: "chrome-extension://test/sidebar.html" };
@@ -62,7 +62,7 @@ test("the attention list offers the update, and not 'connect window-ml-host' bes
     void bg.send({ type: "ML_DEBUG_EVENT", event }, { tab: { id: 7, url: "https://site7.example/", title: "Site 7" }, url: "https://site7.example/" });
     // Wait for the session to be INDEXED (the worker only suggests connecting once one exists), then for the list to
     // stop changing: asserting before the index has the session would pass with or without the rule under test.
-    const indexed = () => port.messages.some((m) => m.type === "index" && m.update.type === "upsert" && m.update.session.id.hash === "ffff0009");
+    const indexed = () => port.messages.some((m) => m.type === "index" && m.update.type === "upsert" && m.update.session.id.hash === pageKey("https://site7.example", "ffff0009"));
     for (let i = 0; i < 100 && !indexed(); i++) await new Promise((r) => setTimeout(r, 20));
     assert.ok(indexed(), "the session reached the index");
     for (let seen = -1, i = 0; i < 50 && seen !== port.messages.length; i++) { seen = port.messages.length; await new Promise((r) => setTimeout(r, 50)); }

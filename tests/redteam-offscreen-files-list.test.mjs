@@ -1,5 +1,6 @@
 // redteam-offscreen-files-list.test.mjs — RED TEAM for the offscreen document's half of the file browser (#2183):
-// the FILES_LIST listener's sender gate, and what a listing of a hidden directory must show.
+// the FILES_LIST listener's sender gate, and what a listing of a hidden directory must show. Its sibling FILES_THUMB
+// (FILE_THUMBNAILS.md, slice 1) holds the same gate, and its section is at the end of this file.
 //
 // The property: only the service worker's word opens a directory. A content script (a tab's page), another
 // extension, and a message with no sender are answered nothing and never reach the reader — no channel is opened and
@@ -220,4 +221,25 @@ test("RED TEAM: an unreadable registry fails the listing, and the error's text i
     assert.ok(a.fail === "invalid" || a.fail === "not-found");
     assert.ok(!JSON.stringify(a).includes("secret.example"), "the registry's address in the throw never reaches the answer");
     assert.ok(!JSON.stringify(a).includes("sekret"), "and no stored name does either");
+});
+
+// --- FILES_THUMB: the same sender gate, before the worker's ask ---
+
+test("RED TEAM (thumbnail): FILES_THUMB from a tab, another extension or no sender gets no answer and asks the worker nothing; the service worker's own ask is answered", { ...T, todo: "slice 1 of FILE_THUMBNAILS.md: the offscreen listener has no FILES_THUMB branch yet (src/offscreen.ts:116-122), so even the service worker's ask is unanswered" }, async () => {
+    const before = asks().length;
+    const sentBefore = sentToWorker.length;
+    for (const sender of [
+        { id: "test", url: "https://news.example/article", tab: { id: 7, url: "https://news.example/article" }, frameId: 0 },
+        { id: "evil", url: "chrome-extension://evil/offscreen.html" },
+        { url: "chrome-extension://test/offscreen.html", tab: { id: 7, url: "https://news.example/" } },
+        {},
+    ]) {
+        assert.equal(await send({ type: "FILES_THUMB", session: "s1", path: "agent/x.png" }, sender), undefined);
+        await tick();
+    }
+    assert.equal(asks().length, before, "a refused FILES_THUMB opened no channel and asked the worker nothing");
+    assert.equal(sentToWorker.length, sentBefore, "and it asked the worker nothing at all");
+    // Positive control: the service worker's own word is answered — some refusal of an empty store, never undefined.
+    const answer = await send({ type: "FILES_THUMB", session: "s1", path: "agent/x.png" });
+    assert.notEqual(answer, undefined, "the service worker's FILES_THUMB is answered");
 });

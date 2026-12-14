@@ -4668,11 +4668,17 @@ button.chat-chip.on { background: var(--accent); color: var(--accent-fg); }
        during the entrance would have met. `position: relative` + `top` creates no containing block at all. The
        0.98 scale went with it; the rise and the fade carry the entrance on their own. */
     position: relative; animation: chat-dialog-in .18s cubic-bezier(.2, .7, .3, 1) backwards;
+    /* Never taller than the window: a card that was (the session summary's resources tab on a phone) ran off the
+       screen with no way to reach its foot. The card scrolls inside the backdrop's padding instead. */
+    max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain;
 }
 @keyframes chat-dialog-in { from { opacity: 0; top: 6px; } }
 /* A dialog that ASKS something rather than confirming it (resuming a run: where to). It needs the room the picker
    rows want, and it is still the same card — a second shape would read as a different kind of thing. */
 .chat-dialog.wide { width: min(520px, 100%); }
+/* The session summary: a page in a card, whose resources tab draws the device's resource panel and a usage chart.
+   At the `wide` 520px those were squashed; this is the width they were drawn for. */
+.chat-dialog.wide:has(> .sum-page) { width: min(760px, 100%); }
 .chat-dialog:focus { outline: none; }
 .chat-dialog h2 { margin: 0 0 8px; font-size: 1.12em; font-weight: 600; }
 /* A dialog's heading with a control beside it (the resume dialog's info button). */

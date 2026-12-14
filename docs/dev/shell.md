@@ -242,7 +242,10 @@ disk (ruling 91, H16) is not built.
 - The session's own folder (ruling 91, H16; `session-folder.ts`, bound in `sw-session-folder.ts`), only when
   `hello.sessionFolders` is exactly `true`. `mountForSession` sends `uploads: window-ml-files/<name>` with `create` the
   first time and without it after; `Exists` takes the next suffix up to `-20`, `FolderGone` makes a new folder and says
-  so on the session, and `EROFS` or a read-only mount means no folder. The record is the name the host answered with:
+  so on the session, `FolderTaken` (the folder's owner marker is another session's, H19) and `NameRewritten` on a
+  remount (the volume shows the folder under another name) do the same with their own lines, `NameRewritten` on a
+  create stops at that name with no folder, and `EROFS` or a read-only mount means no folder. The worker reads the code,
+  never the message. The record is the name the host answered with:
   on the saved row (`StoredSessionRow.folder`), or in `chrome.storage.session` (`ml_session_folder:<hash>`) for an
   unsaved session, so an eviction does not make a second folder. Never on `SessionSummary`. `startedBy` is required:
   anything but `"person"` (sw-runs.ts `runStartedBy`: the run payload's `startedBy`, written once where the worker

@@ -1700,6 +1700,38 @@ test("requestAccess — a page a running agent opened is refused and recorded on
     assert.deepEqual(raPlain(other.data), { state: "pending" });
 });
 
+// --- files.thumbnail (FILE_THUMBNAILS.md, slice 1): the extension pages' command only, no page's route ---
+
+test("RED TEAM (thumbnail): a page's main world and its content script cannot reach files.thumbnail, and this browser's command is a type the worker answers", { todo: "slice 1 of FILE_THUMBNAILS.md: `files.thumbnail` has no handler on main, so the dispatcher answers it as an unknown type (session-commands.ts:1029) — the hostile halves below hold today, the control is the half this row is red for" }, async () => {
+    const bg = loadBackground({ config: baseConfig() });
+    // No HANDLE_MAP entry names it, and it is no page-started type: the relay's table is a page's only road to the worker.
+    const mapped = Object.entries(HANDLE_MAP).flatMap(([k, v]) => [k, v.type, v.responseType]).join(" ");
+    assert.doesNotMatch(mapped, /THUMB|thumbnail/i);
+    assert.ok(!PAGE_STARTED_TYPES.has("FILES_THUMB"));
+    assert.ok(!PAGE_STARTED_TYPES.has("FILES_THUMB_REQUEST"));
+    // A content script's port is disconnected (the index is the extension pages' alone), so a page hears nothing.
+    const page = bg.connect("ml-sessions", { url: "https://news.example/article", tab: { id: 7, url: "https://news.example/article" } });
+    page.send({ type: "cmd", id: 1, command: { type: "files.thumbnail", session: { runtime: "local", hash: "aaaa0001" }, path: "agent/x.png" } });
+    await tick();
+    assert.equal(page.wasDisconnected(), true);
+    assert.deepEqual(page.messages, [], "a page that opens the index port hears nothing, not even an error");
+    // Control: the person's own page IS the channel, and the command reaches a files.thumbnail handler. That handler
+    // refuses a session this device does not hold with the spec's own sentence (FILE_THUMBNAILS.md, "Failures, and
+    // their text"); today the runtime answers an unknown type instead ("this runtime does not know that command",
+    // session-server.ts:213), which is the half this row is written against. Binding to the exact sentence, not to a
+    // code, is what keeps this from passing on today's answer or on any other `unsupported`.
+    const ext = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    ext.send({ type: "cmd", id: 2, command: { type: "files.thumbnail", session: { runtime: "local", hash: "aaaa0001" }, path: "agent/x.png" } });
+    for (let i = 0; i < 50 && !ext.messages.some((m) => m.id === 2); i++) await tick();
+    const reply = ext.messages.find((m) => m.id === 2);
+    assert.ok(reply, "the extension page's command is answered");
+    assert.deepEqual(
+        [reply.result?.ok, reply.result?.error?.code, reply.result?.error?.message],
+        [false, "not-found", "no such session on this browser"],
+        "the runtime routed files.thumbnail to its handler, whose refusal of an unheld session is the spec's sentence",
+    );
+});
+
 test("PROBED AND NOT GOTTEN: the shapes this pass tried against ml.requestAccess and why each is not pinned further", () => {
     const reasons = [
         "markup in the reason (<b>, <img onerror>): already pinned, popup-whitelist.test.js 'site's words never become markup' and sidebar-settings.test.js the same, both textContent/JSX",
