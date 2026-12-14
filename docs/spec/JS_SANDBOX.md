@@ -87,7 +87,13 @@ table.
   top-level `await` works.
 - **The step's record carries the script, its output and each `ml` call the cell made**, as a Python cell's does, in
   the sidebar and both exports, with the exact arguments and results beside any pretty view (AGENTS.md, "Showing a
-  run").
+  run"). The script and output are the `exec` step's own arguments and result. The calls are its `cell` facts
+  ([`CELL_FACTS.md`](CELL_FACTS.md)): `realm: "sandbox"`, with `wire` kept for this outside cell because its calls
+  come from its own client. That lands in P3 with the writer, the routing's call of the sender (ruled 2026-12-14),
+  with these rows:
+  - end to end, the sidebar log and both exports carry the realm, the wire counts and the raw view;
+  - an old record with `worker` or `page` reads the same;
+  - an unknown realm from a stored record is dropped, never coerced to `sandbox`.
 
 ## Its `ml`
 
