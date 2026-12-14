@@ -188,6 +188,9 @@ function folderOf(v: unknown): SessionFolder | null {
 export function sessionFolders(w: SessionFolderWorld) {
     /** Sessions told this life that their folder is in another workspace, so the note is said once. */
     const toldElsewhere = new Set<string>(); // state: cache — a second note after an eviction is the cost
+    /** Sessions told this life that their folder is another session's and no new one could be made, so the line is
+     *  said once: the record keeps the taken name, so every later mount meets the same pair. */
+    const toldTakenUnmade = new Set<string>(); // state: cache — a second note after an eviction is the cost
 
     async function get(hash: string): Promise<SessionFolder | null> {
         const row = await w.store?.folder(hash);
@@ -240,13 +243,21 @@ export function sessionFolders(w: SessionFolderWorld) {
                     ? `This session's folder ${r.gone.name} in ${r.gone.root}/${SESSIONS_DIR} now has another name on disk; ${next}`
                     : `This session's folder ${r.gone.name} is gone from ${r.gone.root}/${SESSIONS_DIR}; ${next}`);
             }
-            if (r.taken) {
+            if (r.taken && r.unmade) {
+                // One line for the pair: the folder is another session's, and the disk refused the new one's name. The
+                // record keeps the taken name, which is never mounted (each remount reads its marker again).
+                w.log(hash, "folder-taken", at(r.taken));
+                w.log(hash, "folder-refused", at({ root: a.workspace, name: r.unmade }));
+                if (!toldTakenUnmade.has(hash)) {
+                    toldTakenUnmade.add(hash);
+                    w.note(hash, `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session, and a new one could not be made: this disk stores the name ${r.unmade} differently from how it was written. /files is the browser copy here.`);
+                }
+            } else if (r.taken) {
                 w.log(hash, "folder-taken", at(r.taken));
                 w.note(hash, r.folder
                     ? `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session, so a new one was made: ${r.folder.name}. The other folder was not changed.`
                     : `This session's folder ${r.taken.name} in ${r.taken.root}/${SESSIONS_DIR} belongs to another session; a new one is made at the next read-write mount.`);
-            }
-            if (r.unmade) {
+            } else if (r.unmade) {
                 w.log(hash, "folder-refused", at({ root: a.workspace, name: r.unmade }));
                 w.note(hash, `This session's folder could not be made in ${a.workspace}/${SESSIONS_DIR}: this disk stores the name ${r.unmade} differently from how it was written. /files is the browser copy here.`);
             }
