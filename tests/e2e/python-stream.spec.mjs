@@ -3,7 +3,7 @@
 // offscreen → background → content → page → the tool's ctx.stream → an agent-step `streamOutput` delta on the
 // debug bus. A page-hosted (overlay) run under the deterministic fake-LLM; the python bundle is required, so
 // the test self-skips when it's absent (mirrors tests/python.test.mjs).
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";

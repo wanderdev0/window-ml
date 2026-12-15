@@ -499,13 +499,18 @@ export interface DebugAgentTaskSay extends DebugBase {
  *  had a task. `releaseAt` is set only while a release deadline is set. Present when `backgroundOf` says so, else absent. */
 export type TaskBackground = {
     running: number; waiting: number; noTab?: true;
+    /** Of `waiting`, how many ended by the person's own Stop from the task list (`personStopped`): never more than
+     *  `waiting`, absent when 0. Not news to the person, so a notification counts `waiting - stopped`; the card's mark
+     *  and the model read `waiting` as it is. A runtime that predates it sends none, read as 0. */
+    stopped?: number;
     /** When the run's release deadline falls (epoch ms); absent while none is set. */
     releaseAt?: number;
 };
 
 /**
  * THE one presence rule for `TaskBackground`: what a row, a setter or a card holds is this function's answer. Undefined when
- * nothing is true (both counts 0, no `noTab`, no `releaseAt`); otherwise a normalised copy with only the true fields.
+ * nothing is true (both counts 0, no `noTab`, no `releaseAt`); otherwise a normalised copy with only the true fields,
+ * `stopped` clamped to `waiting`.
  * @param b a candidate marker, or null or undefined for none
  * @returns the marker to carry, or undefined for no field
  */
@@ -515,7 +520,8 @@ export function backgroundOf(b: TaskBackground | null | undefined): TaskBackgrou
     const running = count(b.running), waiting = count(b.waiting);
     const releaseAt = typeof b.releaseAt === "number" && Number.isFinite(b.releaseAt) ? b.releaseAt : undefined;
     if (running + waiting === 0 && !b.noTab && releaseAt === undefined) return undefined;
-    return { running, waiting, ...(b.noTab ? { noTab: true as const } : {}), ...(releaseAt !== undefined ? { releaseAt } : {}) };
+    const stopped = Math.min(count(b.stopped), waiting);
+    return { running, waiting, ...(stopped ? { stopped } : {}), ...(b.noTab ? { noTab: true as const } : {}), ...(releaseAt !== undefined ? { releaseAt } : {}) };
 }
 
 /** A run's background-task counts changed (`null`: it has none now), for the card's mark. Worker-only: a page that could
@@ -537,3 +543,33 @@ export interface MlDebugMessage { __mlDebug: MlDebugEvent; }
 /** The sidebar app saying it has mounted and will now receive events live. Until it does, the core BUFFERS
  *  rather than dropping, so a run started before the panel opened is not half-missing from the transcript. */
 export interface MlSidebarReady { __mlSidebar: "ready"; }
+
+/** One background task as the task list draws it. Built by the worker from the task table; never from a page.
+ *  The worker's feed is sw-task-feed.ts (TASK_LIST); the UI's rules over it are src/chat/task-rows.ts. */
+export interface TaskRow {
+    /** the task id the model uses ("t3") */
+    id: string;
+    /** What runs it. The UI maps it to the tool's name: sh → ml.sh, python → python_exec, exec → exec, fetch → fetch. */
+    kind: "sh" | "python" | "exec" | "fetch";
+    lifetime: "overran" | "background" | "survives";
+    /** One line saying what it runs, scrubbed for a page (ruling 134), whitespace collapsed, at most 120 characters with
+     *  "…". Model-written: drawn as text, never as markup or a link. Shown in the app's lists, never in a notification. */
+    summary: string;
+    /** `orphaned`: the cancel was not confirmed, or the worker lost the call. A process the host keeps (5b) is `running`
+     *  with lifetime `survives`, never `orphaned`. */
+    status: "running" | "done" | "failed" | "cancelled" | "orphaned";
+    startedMs: number;
+    /** `session` is the runtime:hash key (split on the LAST ':'). A live session's header reads its title from the session
+     *  list; when `gone`, the header uses `title`, the last known title, drawn as text, null if none was known. */
+    owner: { session: string; run: string; step: number | null; gone: boolean; title: string | null };
+    /** set once ended */
+    end?: { ms: number; code: number | null };
+    /** its result has not reached the model yet */
+    waiting: boolean;
+    /** What Stop really does; the UI owns the words. */
+    stopCost: "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
+}
+
+/** What the feed answers: every task the runtime holds, sorted by session then newest start first, and the runtime's clock
+ *  when it answered (epoch ms). */
+export interface TaskFeed { rows: TaskRow[]; at: number }

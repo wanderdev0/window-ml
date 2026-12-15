@@ -128,6 +128,8 @@ one map (`wireByClient`), so the later `ML_ANSWER` serves both. Each entry names
 one sandbox is never bound to the other (that cell runs with no wire), and each side relays a call only on an entry of
 its own. An answer therefore never crosses between the two workers even if two handles were ever equal; the service
 worker's handles being unique is a second guard, not the only one. The entry is deleted at every end a cell has.
+`ML_ANSWER` is answered only to the service worker: a sender with a tab, or from another extension, gets no answer and
+reaches no cell.
 
 ## `ml.fetch` over the wire
 
@@ -234,6 +236,11 @@ every deep native path tried (the row "the stack bound"). The cost: plain JS rec
   answered yet is something that can answer, and the cell waits for it.
 - The engine itself failing (a wasm abort, which the stack bound exists to prevent): "The script's sandbox failed and was
   restarted; nothing of the script was kept." The module is not used again; the worker loads it anew for the next cell.
+  A promise job chain interrupted by the time bound can end either as the time bound or as this end (the engine's
+  teardown assertion fails), and the next cell is clean either way (the red-team rows of part A).
+- The engine not loading at all (P2, ruled 2026-12-14): "The script's sandbox failed to start; nothing of the script
+  ran.", never the loader's error, which can name a URL or a path; that error goes to the worker's own console. The next
+  cell loads the engine anew.
 - A result that cannot be read as JSON (a cycle, a `BigInt`, a nesting past the stack, a forged `JSON.stringify`) ends
   with one fixed sentence, "The script's result could not be read as JSON." (ruled 2026-12-09), never an error's own
   message, which can quote the value. The result is written by the realm's own `JSON.stringify` and only PARSED in the

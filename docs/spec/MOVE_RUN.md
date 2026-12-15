@@ -30,7 +30,7 @@ that URL opens. The person has already done the navigating: the run should follo
   a tab of another runtime (another browser, through the hub) is out of scope until this one exists.
 - **Started only by the person**, from one of two surfaces they own:
   - **The HUD on the destination page** (the off-mode card and its composer, `hud-card.tsx`): "bring a session here",
-    listing this browser's paused and finished sessions (shape (a) below): all of them, this tab's site's first
+    listing this browser's stopped and finished sessions (shape (a) below): all of them, this tab's site's first
     (Shane, 2026-11-12).
   - **The chat page**: a session's "move to tab…", picking from the runtime's open tabs (`tab-tree.ts`).
 
@@ -45,7 +45,7 @@ EVERY turn, deletes the run's inbox, lets go of its tasks (`closeTurnTasks`: a d
 for the next turn, `ASYNC_CALLS.md` rule 4b) and ends the turn's Python state (`endPythonTurn`; the run's own namespace
 stays, it lives per run). So:
 
-- **(a) A move BETWEEN TURNS. Ships first.** The run is paused or finished; its in-memory `bgRuns` entry's tab is re-homed, and
+- **(a) A move BETWEEN TURNS. Ships first.** The run is stopped or finished; its in-memory `bgRuns` entry's tab is re-homed, and
   its next turn is hosted on the new tab from the start. It is cheap, and it covers both headline cases. It covers the
   crash case once the turn has ended: on a crashed tab a page tool fails at once (`PageUnreachable`, "crashed") and the
   run goes on, so the turn ends when the model stops calling page tools or the person stops the run, and the person

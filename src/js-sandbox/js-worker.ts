@@ -4,7 +4,7 @@
 
 import variant from "@jitl/quickjs-ng-wasmfile-release-sync";
 import { newQuickJSWASMModuleFromVariant, newVariant, type QuickJSWASMModule } from "quickjs-emscripten-core";
-import { runCell, type CellOutcome } from "./js-cell";
+import { runCell, START_FAILED, type CellOutcome } from "./js-cell";
 
 /** The engine's wasm, as `build.mjs` (`copyQuickjs`) puts it beside this bundle. Nothing is fetched from anywhere else. */
 export const JS_WASM_FILE = "quickjs-ng.wasm";
@@ -56,7 +56,8 @@ self.onmessage = async (e: MessageEvent<JsCellRequest & { mlAnswer?: { seq: numb
         out = await runCell(await load(), script, { ml: wireFor(id), onEngine: (state) => post({ id, engine: state }) });
     } catch (err) {
         engine = null;
-        out = { ok: false, stop: "threw", message: `The sandbox failed to start: ${(err as Error)?.message ?? String(err)}`, logs: [], droppedLogChars: 0, broken: true };
+        console.error("js-worker: the engine did not load", err);   // the worker's own console, never the cell
+        out = { ok: false, stop: "threw", message: START_FAILED, logs: [], droppedLogChars: 0, broken: true };
     }
     if (out.broken) engine = null;
     for (const key of [...waiting.keys()]) if (key.startsWith(`${id}:`)) waiting.delete(key);

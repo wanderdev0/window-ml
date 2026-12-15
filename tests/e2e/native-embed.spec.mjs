@@ -1,7 +1,7 @@
 // native-embed.spec.mjs — THE PHONE APP'S PAGE (src/chat/native-embed.tsx) with no app: the demo page in a phone-sized
 // Chromium, this test playing the app. It sends what the app would (`__wmlReceive`) and reads what the page posts
 // (`__nativeOut`, where `post` puts messages when there is no ReactNativeWebView). The app's own screens are Maestro's.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

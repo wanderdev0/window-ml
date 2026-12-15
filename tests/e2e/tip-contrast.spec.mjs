@@ -4,7 +4,7 @@
 // each piece of text's own colour (its opacity included) against the fill, held to WCAG AA for small text (4.5:1).
 //
 // No extension, no build: a page with the two stylesheets, so it runs in a second.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 

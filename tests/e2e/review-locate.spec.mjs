@@ -6,7 +6,7 @@
 //
 // tests/review-locate.test.mjs has the node:vm half (the same events fired by the fake chrome); here the events and their
 // order relative to the page's answer are Chrome's own.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { launchExtension, configureExtension, waitForMl, onChannel } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";

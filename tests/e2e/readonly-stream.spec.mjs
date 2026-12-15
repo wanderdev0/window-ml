@@ -3,7 +3,7 @@
 // its lines posted back through the worker to the loop's fan), once through the human gate (the page's real eval).
 // Each prints a line, AWAITS a call the test holds open, then prints another, so "streamed before the step finished"
 // is a state the test looks at rather than a race it happens to win.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

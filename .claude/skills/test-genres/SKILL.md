@@ -34,10 +34,12 @@ Match it to what you touched, not to what you hope passes:
 | --- | --- |
 | a pure module (`src/*.ts` with no chrome/DOM) | `core` |
 | `src/sidebar/*` | `panel` — and `core`, since `model-stats`/`resource-model`/`timestamps` live there |
+| `src/sidebar/card/*` (the HUD card) | `card` (`node scripts/test.mjs card`) |
 | `background.ts`, `sw-*.ts`, `content.ts`, `injected.ts` | `ext` |
 | `python-runtime.ts` / `python-worker.ts` | `python` |
 | `offscreen.ts`, `py-reap.ts`, `sw-python.ts` (the sandbox's host side) | `python-host` (`node scripts/test.mjs python-host`) |
 | the policy store's consumers or views (`sw-policies.ts`, `sw-policy-view.ts`, asks over a policy, the lifter, proposals) | `policy` (`node scripts/test.mjs policy`) |
+| electricity prices and energy records (`electricity-price.ts`, `energy.ts`, `energy-stretch.ts`) | `electricity` (`node scripts/test.mjs electricity`) |
 | anything security-relevant (a tool, a member, a page-started message) | `redteam` |
 | the real backend's routes and capabilities (needs a live one) | `live` (`npm run test:live`) |
 | anything you are about to commit | `npm test` |
@@ -57,6 +59,9 @@ genre or make it fast.
 
 - **A genre naming a file that no longer exists is a hard error**, not a warning — a stale entry means
   those tests stop running and nothing says so.
+- **A genre key listed twice in the `GENRES` table is refused at load**, before anything runs: an object
+  literal keeps only the last key, so the earlier entry's files would silently run in no named genre
+  (`fetch` was listed twice once, dropping `fetch-target.test.mjs`). Merge the entries into one.
 - **`redteam` membership is a glob, not a list**: every `tests/redteam-*.test.mjs` no other genre names is
   claimed there (plus the two the glob cannot see, `redteam.test.js` and `lapsed-ask-redteam.test.mjs`). A row
   another genre names keeps that home, and `--check-genres` refuses a `redteam-*python*` row that neither

@@ -65,7 +65,7 @@ export async function refreshTaskRow(hash: string): Promise<void> {
     // The table may have moved on while the tab was asked: the row says what it holds now.
     const c = taskCounts(hash);
     if (has(c) !== has(early)) noTab = has(c) ? !(await hasTab(hash)) : !!(await noTabReader?.(hash));
-    const next = backgroundOf({ ...c, ...(noTab ? { noTab: true as const } : {}), ...(typeof releaseAt === "number" ? { releaseAt } : {}) }) ?? null;
+    const next = backgroundOf({ running: c.running, waiting: c.waiting, stopped: c.stopped, ...(noTab ? { noTab: true as const } : {}), ...(typeof releaseAt === "number" ? { releaseAt } : {}) }) ?? null;
     server.background(hash, next);
     announceTasks(hash, c.running + c.waiting === 0 ? null : next);
 }

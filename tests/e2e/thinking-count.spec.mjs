@@ -2,7 +2,7 @@
 // ENGINE's count when the server gives one, and with an honest `~` estimate when it does not. The count is stamped in
 // the service worker from the per-chunk usage, rides the step's usage to the sidebar, and only a real browser runs that
 // whole path. Each case is a stream SHAPE measured against a real server (2026-09-16), not an invented one.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

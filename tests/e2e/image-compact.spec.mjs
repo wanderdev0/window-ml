@@ -2,7 +2,7 @@
 // document's relay (IMAGE_COMPACT), the dedicated image worker, libwebp's wasm found beside a classic bundle, and the
 // pixel check. None of that exists in node, where the walk, the store's rewrite and the pass are tested
 // (tests/image-compaction.test.mjs) against a fake encoder.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

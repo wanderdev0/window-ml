@@ -651,6 +651,17 @@ test("spend chip: spend on, a local call and an electricity price set is no warn
     }
 });
 
+test("spend chip, dynamic mode: a named zone is a price set, with or without a flat price; no zone is the warning", async () => {
+    for (const [sync, warns] of [[{ electricityZone: "ZZ", electricityPerKwh: 0 }, false], [{ electricityZone: "", electricityPerKwh: 0.27 }, true]]) {
+        const w = await loadSidebarWorld({ priceCalls: priceLikeWorker, sync: { priceSnapshotUrl: "http://box:3002", electricityMode: "dynamic", ...sync } });
+        await w.dispatch(chatStart("lp", 0, "hi", { model: "qwen3:8b" }));
+        await w.dispatch(chatResult("lp", 0, "a", { model: "qwen3:8b", usage: { promptTokens: 80, completionTokens: 20, totalTokens: 100 } }));
+        w.shadow.querySelector(".row").click();
+        await w.tick(); await w.flush(); await w.tick();
+        assert.equal(!!w.shadow.querySelector(".usage-spend .spend-warn"), warns, JSON.stringify(sync));
+    }
+});
+
 test("composer: typing enables Send and posts sessionSend; an empty box on a running session is the Stop button", async () => {
     const w = await loadSidebarWorld();
     const posted = [];

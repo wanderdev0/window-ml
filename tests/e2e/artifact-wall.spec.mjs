@@ -1,7 +1,7 @@
 // artifact-wall.spec.mjs — what leaves an artifact's sandbox frame by each route, under today's manifest and under the
 // second wall docs/spec/ARTIFACTS.md proposes, counted by a server the frame is pointed at. The probe runs UNMEDIATED
 // (tests/e2e/fixtures/artifact-wall/probe.js): it stands for an evaluator that has been escaped.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

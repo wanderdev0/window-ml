@@ -96,9 +96,17 @@ test("the realm holds ml, MlError and MlPointer, never the transport: no global 
         const tries = [];
         for (const f of [() => { ml.x = 1 }, () => { delete ml.config }, () => { Object.defineProperty(ml, "y", { value: 1 }) }, () => { ml.sh.run = 1 }])
             try { f(); tries.push("allowed") } catch (e) { tries.push(e.name) }
-        return [names, tries, ml._private === undefined, ml.then === undefined, ml.sh.run.deeper === undefined, typeof ml.config]`, { ml: t.ml });
-    assert.deepEqual(r.value, [[], ["TypeError", "TypeError", "TypeError", "TypeError"], true, true, true, "function"]);
+        return [names, tries, ml._private === undefined, ml.then === undefined, ml.sh.run.deeper === undefined, typeof ml.config,
+            [typeof fetch, typeof XMLHttpRequest, typeof WebSocket, typeof EventSource]]`, { ml: t.ml });
+    assert.deepEqual(r.value, [[], ["TypeError", "TypeError", "TypeError", "TypeError"], true, true, true, "function", ["undefined", "undefined", "undefined", "undefined"]]);
     assert.equal(t.sent.length, 0, "reading members sent nothing");
+});
+
+test("awaiting a member without calling it sends nothing: a member is not a thenable", async () => {
+    const t = transport(value(1));
+    const r = await runCell(mod, "const f = await ml.fetch; const g = await ml.sh.run; return [typeof f, typeof g]", { ml: t.ml });
+    assert.deepEqual(r.value, ["function", "function"]);
+    assert.deepEqual(t.sent, [], "no wire call, not fetch.then nor sh.run.then");
 });
 
 test("a script that replaces JSON, or Object.keys, before calling breaks nothing the facade does", async () => {

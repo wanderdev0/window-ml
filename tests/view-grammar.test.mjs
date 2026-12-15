@@ -7,8 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { checkTemplate } = await import("../src/view/view-compile.ts");
-const { formatErrors, formatKeyList } = await import("../src/view/view-outline.ts");
-const { VIEW_MAX_CHARS, VIEW_MAX_DEPTH, VIEW_MAX_ERRORS, VIEW_MAX_KEYS, VIEW_COMPONENTS } = await import("../src/view/view-node.ts");
+const { formatErrors, formatKeyList, formatKeyName } = await import("../src/view/view-outline.ts");
+const { VIEW_MAX_CHARS, VIEW_MAX_DEPTH, VIEW_MAX_ERRORS, VIEW_MAX_KEYS, VIEW_MAX_KEY_CHARS, VIEW_COMPONENTS } = await import("../src/view/view-node.ts");
 const { ACCEPTED } = await import("./fixtures/view/accepted.mjs");
 
 /** The checked tree of a template that must be accepted. */
@@ -223,6 +223,26 @@ test(`key-list cap: ${VIEW_MAX_KEYS} keys are named; past that the rest are coun
     assert.ok(!past.includes(`k${VIEW_MAX_KEYS}`), "the key past the cap is not named");
     assert.equal(formatKeyList(["a", "b c"]), 'keys: a, "b c"');
     assert.equal(formatKeyList([]), "no keys");
+});
+
+test(`key-name cap: a name of ${VIEW_MAX_KEY_CHARS} units is listed whole; one past it is quoted and cut, with the rest counted`, () => {
+    const at = "k".repeat(VIEW_MAX_KEY_CHARS);
+    assert.equal(formatKeyName(at), at);
+    assert.equal(formatKeyName(`${at}x`), `${JSON.stringify(at)}…(+1 chars)`);
+    assert.equal(formatKeyList([`${at}x`, "b"]), `keys: ${JSON.stringify(at)}…(+1 chars), b`);
+});
+
+test(`key-name cut: a surrogate pair ENDING at unit ${VIEW_MAX_KEY_CHARS} is kept whole and cut after; one STARTING there is left out whole`, () => {
+    const PAIR = "\u{1F600}";   // two code units: high 0xD83D, low 0xDE00
+    // Units 63-64 are the pair: unit 64 is its LOW half, so the pair is complete within the cap.
+    const ends = `${"a".repeat(VIEW_MAX_KEY_CHARS - 2)}${PAIR}bbb`;
+    assert.equal(ends.charCodeAt(VIEW_MAX_KEY_CHARS - 1), 0xde00, "control: unit 64 is the low half");
+    assert.equal(formatKeyName(ends), `${JSON.stringify(ends.slice(0, VIEW_MAX_KEY_CHARS))}…(+3 chars)`);
+    assert.ok(formatKeyName(ends).includes(PAIR), "the pair is listed whole");
+    // Units 64-65 are the pair: unit 64 is its HIGH half, so the cut backs off by one and the pair is left out whole.
+    const starts = `${"a".repeat(VIEW_MAX_KEY_CHARS - 1)}${PAIR}bbb`;
+    assert.equal(formatKeyName(starts), `${JSON.stringify(starts.slice(0, VIEW_MAX_KEY_CHARS - 1))}…(+5 chars)`);
+    assert.ok(!/[\ud800-\udfff]/.test(formatKeyName(starts).replace(/\\u[0-9a-f]{4}/gi, "")), "no half of the pair is listed");
 });
 
 test("model-facing text is never padded: no run of two spaces in any error or outline", () => {

@@ -364,7 +364,10 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   **`node scripts/test.mjs --check-genres`** (pre-commit hook + CI's `tools` job) fails when four files sharing a
   name prefix all sit in `core`: four files on one subject are a subject, and a subject gets a genre. `redteam` is
   the one GLOB genre — every `tests/redteam-*.test.mjs` no other genre names lands there with no edit to the table —
-  and `--check-genres` also refuses a `redteam-*python*` row that neither `python` nor `python-host` names.
+  and `--check-genres` also refuses a `redteam-*python*` row that neither `python` nor `python-host` names. The
+  `electricity-*` files reached four with the dynamic price and became the `electricity` genre, with `energy-stretch`.
+  `scripts/test.mjs` also refuses, at load, a genre key listed twice in the `GENRES` source (`duplicateObjectKeys`,
+  `scripts/js-scan.mjs`): an object literal hides the first entry, so its files would silently run in no named genre.
   **`--files a.test.mjs b.test.mjs`** runs exactly those, which is what `scripts/test-cover.mjs` prints.
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one

@@ -117,6 +117,8 @@ test("a repeated mark changes nothing: run after run does not re-arm a fresh bud
     advance(30);
     workers[0].say({ id: 1, engine: "wait" });
     workers[0].say({ id: 1, engine: "wait" });
+    advance(200);
+    assert.equal(workers[0].terminated, false, "no kill timer armed by the repeated run fires while the engine waits on ml");
     workers[0].say({ id: 1, engine: "run" });
     advance(29);
     assert.equal(workers[0].terminated, false);

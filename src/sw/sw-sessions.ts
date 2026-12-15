@@ -25,6 +25,9 @@ import type { NeutralMessage } from "../contract/contract-chat";
 import { cleanTitle, titleMessages } from "../session/session-title";
 import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
+import { bindTaskFeed } from "./sw-task-feed";
+import { bindRunRows } from "./run-covered";
+import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
 import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -817,7 +820,7 @@ async function readKept(hash: string): Promise<MlDebugEvent[]> {
 }
 
 /** The index and its server, for this worker's life. */
-export const sessionServer = new SessionServer(new SessionIndex({ runtime: localRuntimeId(), spawn }), {
+export const sessionServer = new SessionServer(new SessionIndex({ runtime: localRuntimeId(), spawn, onPageTab: noteRowTab }), {
     runtime: localRuntime,
     command: runCommand,
     // Every row leaves through the by-value scrub (SECRET_HANDLES.md, "A session row leaves the worker scrubbed").
@@ -829,6 +832,8 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
 });
 
 bindTaskRows(sessionServer);
+bindTaskFeed(sessionServer, localRuntimeId, isLocalRuntime);
+bindRunRows(sessionServer);
 // A row withheld before the registry's first read, or sent before a value was registered, is sent again scrubbed.
 onRegistryChanged(() => sessionServer.reshow());
 
@@ -869,7 +874,9 @@ if (sessionStore) {
         .then(() => store.open())
         .then(async (rows) => {
             const openTabs = await tabsOfThisBrowser().catch(() => undefined);
-            const restored = sessionServer.index.restore(rows.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
+            // A row keeps a tab id only when this browser session gave that row that tab (row-tabs.ts), and that tab is open.
+            const own = keepOwnTabs(rows, await rowTabsNow());
+            const restored = sessionServer.index.restore(own.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
             sessionServer.restored(restored);
             // A page's own run (never saved, so no row lists it) live when the browser restarted: nobody can reach it, and its
             // snapshot holds page content, so it is deleted (TABLESS_RUN.md, "A run live when the browser restarted").
@@ -1209,7 +1216,9 @@ export async function unarchiveSession(hash: string): Promise<boolean | "live"> 
         get: async (k) => (await chrome.storage.local.get(k))[k],
         set: (k, v) => chrome.storage.local.set({ [k]: v }),
     }).catch(() => { /* storage unavailable: the chat reads, it just does not resume */ });
-    // An archived session has no live tab behind it: whatever id its row kept names another tab now, or none.
+    // An archived session has no live tab behind it: whatever id its row kept names another tab now, or none. Its row on
+    // disk still names it, so this browser session's record for it goes too: a later restore voids that id.
+    noteRowTab(got.summary.id.hash, undefined);
     sessionServer.restored(sessionServer.index.restore([{ summary: got.summary, count: got.events.length }], new Set()));
     await archiveCall("remove", { hash }).catch(() => { /* in both until the next archive: harmless */ });
     scheduleFolderSync();

@@ -39,14 +39,35 @@ export interface ToolCall {
     arguments: Record<string, unknown> | string;
 }
 
-/** The electricity price a call ran under: the rate in effect then, and for a two-rate tariff the whole tariff. */
+/** The electricity price a call ran under: the rate in effect then, for a two-rate tariff the whole tariff, and for a
+ *  dynamic (hourly spot) contract its parameters and the spot body it is priced from. */
 export interface ElectricityPrice {
-    perKwh: number;
+    /** the rate per kWh in effect when the call ran; for a dynamic price, the price of the call's own hour, or null when
+     *  that hour has no published price (shown, never used to price energy: each hour is priced at its own rate) */
+    perKwh: number | null;
     currency: string;
     /** which rate applied, for a two-rate tariff */
     rate?: "normal" | "off-peak";
     /** the whole tariff, so energy over a stretch that crosses into off-peak is priced by each moment's own rate */
     tariff?: ElectricityTariff;
+    /** a dynamic contract: each hour on its clock priced at `(1 + vat) * (spot + addersPerKwh)` */
+    dynamic?: DynamicElectricity;
+}
+
+/** A dynamic (hourly spot) electricity contract as a call records it (docs/spec/DYNAMIC_ELECTRICITY.md, section 3). */
+export interface DynamicElectricity {
+    /** the bidding zone the box's price feed serves, as the person named it (a label; the extension cannot check it) */
+    zone: string;
+    /** the contract's IANA time zone: its hours are on this clock */
+    tz: string;
+    /** the billing period: "1h", the mean of an hour's four quarters ("15m" is reserved, not built) */
+    granularity: "1h";
+    /** the sum of the per-kWh surcharges, before VAT */
+    addersPerKwh: number;
+    /** the VAT rate, as a fraction (0.2 is 20 %); one outside 0 <= vat < 1 prices nothing */
+    vat: number;
+    /** the sha256 of the spot body the call's snapshot named, or null when it named none */
+    spot: string | null;
 }
 
 /** A two-rate electricity tariff. The hours are on the clock of `tz`, the device's IANA time zone. */

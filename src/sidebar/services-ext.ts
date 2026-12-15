@@ -8,6 +8,7 @@ import { config, sessionMap, surface, view } from "./store";
 import { formatAddress, type PanelRoute } from "../link-address";
 import { bareHash, type SidebarServices, type SideCallRequest, type SideCallResult } from "./services";
 import { residentNow } from "./resource/panel-facts";
+import { cancelTask, listTasks, THIS_BROWSER_RUNTIME } from "./task-feed-client";
 import { downloadBlob } from "./export/download";
 import { printInFrame } from "./export/print-frame";
 import { toHost } from "./parent-channel";
@@ -55,6 +56,10 @@ function sideCall(req: SideCallRequest): Promise<SideCallResult> {
 /** The extension frames' services. Installed by `app.tsx` before it renders. */
 export const extensionServices: SidebarServices = {
     sideCall,
+    // The session summary's tasks tab: this browser's worker's task table (TASK_LIST), and Stop on a click (TASK_CANCEL).
+    tasks: listTasks,
+    cancelTask,
+    tasksRuntime: THIS_BROWSER_RUNTIME,
     // Without a utility model, `extend: "utility"` falls back to the (expensive) main model, and someone who has not
     // set one has not asked for glosses.
     sideCalls: () => !!config.value.utilityModel.trim(),
@@ -86,6 +91,11 @@ export const extensionServices: SidebarServices = {
     bringable: () => new Promise((resolve) => {
         try { chrome.runtime.sendMessage({ type: "LIST_BRINGABLE" }, (resp: { data?: unknown } | undefined) => resolve(Array.isArray(resp?.data) ? resp.data : [])); }
         catch { resolve([]); }
+    }),
+    // The worker answers for the tab this frame sits in; any failure is "no key", so nothing is kept.
+    draftKey: () => new Promise((resolve) => {
+        try { chrome.runtime.sendMessage({ type: "HUD_DRAFT_KEY" }, (resp: { data?: unknown } | undefined) => { void chrome.runtime.lastError; resolve(typeof resp?.data === "string" && /^[0-9a-f]{64}$/.test(resp.data) ? resp.data : null); }); }
+        catch { resolve(null); }
     }),
     bringHere: (hash) => new Promise((resolve) => {
         try { chrome.runtime.sendMessage({ type: "MOVE_RUN", payload: { runId: hash } }, (resp: { data?: unknown; error?: string } | undefined) => resolve(resp?.data ? { ok: true, ...(typeof (resp.data as { queued?: unknown }).queued === "string" ? { queued: (resp.data as { queued: string }).queued } : {}) } : { error: resp?.error || "The session was not brought here." })); }

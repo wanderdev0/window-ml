@@ -39,6 +39,7 @@ import { tableFromDelimited } from "../table/table-data";
 import { derivedFetchFields, cacheCopy, fetchIsCacheable } from "../ml/fetch-result";
 import { hintSession } from "../contract/contract-run";
 import { fetchTarget, fetchUrlFor } from "./sw-fetch-url";
+import { fetchKey } from "../fetch-canon";
 import { apiDocsTool } from "../tools/api-docs-tool";
 import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { makeDomTools } from "../tools/tools";
@@ -145,9 +146,55 @@ export function ensureRunState(runId: string, tabId: number, tabUrl: () => strin
 const newRunCtx = (runId: string, tabId: number, tabUrl: () => string, python: boolean): RunCtx =>
     ({ runId, tabId, tabUrl, python, cache: new Map(), spent: { prompt: 0, completion: 0, calls: 0 }, consented: new Set(), credOnce: new Set(), origins: new Set() });
 
+/**
+ * What every fetch a run makes in the worker does once its body is in: the Markdown distillation, the derived fields, and
+ * the run's fetch cache (the page's cache rule, the same function), keyed as the fetch was judged so `ml.table(url)` finds
+ * it by the absolute URL.
+ * @param ctx the run
+ * @param data the fetch's result, completed in place
+ * @param key the absolute URL it was judged as
+ * @param mode the mode it was fetched in
+ * @returns `data`
+ */
+async function settleFetch(ctx: RunCtx, data: FetchResult, key: string, mode: { credentials: boolean; rendered: boolean; format: "html" | "markdown" }): Promise<FetchResult> {
+    const md = data.type === "html" && typeof data.text === "string" && data.markdown === undefined ? await htmlToMarkdownOffscreen(data.text) : undefined;
+    derivedFetchFields(data, { markdown: () => md, python: ctx.python });
+    if (fetchIsCacheable(data, mode)) ctx.cache.set(key, cacheCopy(data));
+    return data;
+}
+
+/**
+ * Whether a fetch made from a cell's code is covered for this run with no ask (ML_TABLE.md; PF-1's narrow rule): no policy
+ * asks about or refuses it, and the person approved exactly this URL in this run, or one of their own policies allows it.
+ * Narrower than `fetch_url`'s choke point: an origin grant does not cover it, and neither does the page the run is on.
+ * @param runId the run
+ * @param url the absolute URL
+ * @param spelled the URL as the call wrote it, when that differs: a deny or an ask naming that spelling still applies
+ */
+export function cellFetchCovered(runId: string, url: string, spelled?: string): boolean {
+    const ctx = runs.get(runId);
+    if (!ctx) return false;
+    const j = judgeCall(runId, "fetch", fetchFacts(url, { spelled }));
+    if (j.decision === "ask" || j.decision === "deny") return false;
+    return ctx.consented.has(fetchKey(url)) || (j.decision === "allow" && !!j.by && j.by !== "builtin");
+}
+
+/**
+ * Finish a fetch a cell's code made through `fetchUrlFor`: as {@link settleFetch} does for the run's own fetches.
+ * @param runId the run
+ * @param data the result
+ * @param key the absolute URL it was judged as
+ * @param format the format it was fetched in
+ * @returns the result, or undefined when the run has no worker tools here
+ */
+export async function settleCellFetch(runId: string, data: FetchResult, key: string, format: "html" | "markdown"): Promise<FetchResult | undefined> {
+    const ctx = runs.get(runId);
+    return ctx ? settleFetch(ctx, data, key, { credentials: false, rendered: false, format }) : undefined;
+}
+
 /** A successful default-mode fetch this run already made, for a read-only survey's `ml.fetch` (never egresses). */
 export function workerFetchCached(runId: string, url: string): FetchResult | undefined {
-    return runs.get(runId)?.cache.get(url);
+    return runs.get(runId)?.cache.get(fetchKey(url));
 }
 
 /**
@@ -162,7 +209,7 @@ export function workerFetchCached(runId: string, url: string): FetchResult | und
 export function grantRunFetch(runId: string, url: string, credentials: boolean): boolean {
     const ctx = runs.get(runId);
     if (!ctx) return false;
-    (credentials ? ctx.credOnce : ctx.consented).add(url);
+    (credentials ? ctx.credOnce : ctx.consented).add(fetchKey(url));
     return true;
 }
 
@@ -192,10 +239,11 @@ export function runOriginGranted(runId: string, url: string): boolean {
 /** Whether `url`'s origin is one of the run's origin grants. Exact origin: a subdomain is another origin. */
 const originGranted = (ctx: RunCtx, url: string): boolean => { try { return ctx.origins.has(new URL(url).origin); } catch { return false; } };
 
-/** Whether an origin grant covers this fetch: `url` is under one, and no policy asks about or refuses the fetch. */
-function originCovers(ctx: RunCtx, url: string, mode: { credentials: boolean; rendered: boolean }): boolean {
+/** Whether an origin grant covers this fetch: `url` is under one, and no policy asks about or refuses the fetch. `spelled`:
+ *  the URL as the call wrote it, when not canonical (`fetchFacts`). */
+function originCovers(ctx: RunCtx, url: string, mode: { credentials: boolean; rendered: boolean }, spelled?: string): boolean {
     if (!originGranted(ctx, url)) return false;
-    const d = judgeCall(ctx.runId, "fetch", fetchFacts(url, mode)).decision;
+    const d = judgeCall(ctx.runId, "fetch", fetchFacts(url, { ...mode, spelled })).decision;
     return d !== "ask" && d !== "deny";
 }
 
@@ -258,12 +306,12 @@ export function takePyFacts(runId: string): PyCellFacts | undefined {
 
 /** Whether this run's worker-side fetch_url was already approved for `url` (a new one goes to the gate). */
 export function runFetchConsented(runId: string, url: string): boolean | undefined {
-    return runs.get(runId)?.consented.has(url);
+    return runs.get(runId)?.consented.has(fetchKey(url));
 }
 
 /** Whether a person's policy (not the built-in default) allows this run an uncredentialed fetch of `url`. */
-function policyAllows(runId: string, url: string): boolean {
-    const j = judgeCall(runId, "fetch", fetchFacts(url));
+function policyAllows(runId: string, url: string, spelled?: string): boolean {
+    const j = judgeCall(runId, "fetch", fetchFacts(url, { spelled }));
     return j.decision === "allow" && j.by !== "builtin";
 }
 
@@ -355,16 +403,11 @@ function runMl(ctx: RunCtx): MlApi {
                 // here again at the choke point rather than trusted from the gate's earlier answer.
                 // An origin the person approved a navigate to covers every URL under it, as you or not, and is not spent;
                 // an `ask` or a `deny` over the fetch withdraws it, as it withdraws a tab's remembered consent.
-                consented: (u) => ctx.consented.has(u) || originCovers(ctx, u, { credentials, rendered }) || policyAllows(ctx.runId, u),
-                takeCred: (u) => ctx.credOnce.delete(u) || originCovers(ctx, u, { credentials, rendered }),
+                consented: (u, spelled) => ctx.consented.has(fetchKey(u)) || originCovers(ctx, u, { credentials, rendered }, spelled) || policyAllows(ctx.runId, u, spelled),
+                takeCred: (u, spelled) => ctx.credOnce.delete(fetchKey(u)) || originCovers(ctx, u, { credentials, rendered }, spelled),
             });
             if (r.error || !r.data) throw new Error(r.error || `the fetch of "${url}" returned nothing`);
-            const data = r.data;
-            const md = data.type === "html" && typeof data.text === "string" && data.markdown === undefined ? await htmlToMarkdownOffscreen(data.text) : undefined;
-            derivedFetchFields(data, { markdown: () => md, python: ctx.python });
-            // The page's cache rule, the same function.
-            if (fetchIsCacheable(data, { credentials, rendered, format })) ctx.cache.set("url" in target ? target.url : String(url), cacheCopy(data));   // keyed as the fetch was judged, so `tables:` finds it by the absolute URL
-            return data;
+            return settleFetch(ctx, r.data, "url" in target ? target.url : String(url), { credentials, rendered, format });
         },
         // No page here: python_exec's selector warning finds nothing (a send naming a selector goes to the page).
         _queryAll: () => [],
@@ -491,7 +534,7 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         const t = await ctx.media.table(url, raw);
         return { source: { kind: "dom", label: t.label }, data: t.data };
     }
-    const cached = ctx.cache.get(url);
+    const cached = ctx.cache.get(fetchKey(url));
     if (cached?.table) {
         // The cache's parse is the table; a caller's own delimiter, header or raw parses its text again for this call.
         if ((opts.delimiter !== undefined || opts.header !== undefined || raw) && typeof cached.text === "string" && !cached.truncated) {
@@ -570,7 +613,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = opts.late!;
-    const r = await leaseCell({ runId: ctx.runId, cell: requestId, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: () => { attached = false; },
+    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: () => { attached = false; },
         late: async (x) => { let res: Record<string, unknown>; try { res = shape(x); } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return late(res); } });
     return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
 }
