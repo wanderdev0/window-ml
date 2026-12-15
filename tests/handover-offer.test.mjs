@@ -43,13 +43,13 @@ const rebuildFor = (tools, driverSees = true) => ({
  * `(body) => call | null`, or null for the final answer. `navigate` commits at its URL and the destination re-adopts the
  * run, as nav-handover.test.mjs plays it. Every approval card is answered yes.
  */
-function browser({ calls, local = {}, url = BUILDER, runId = "offer-run", via = "navigate", sees = true, ocrModel = "" }) {
+function browser({ calls, local = {}, url = BUILDER, runId = "offer-run", via = "navigate", sees = true, ocrModel = "", onPage = () => undefined }) {
     const bodies = [];
     const tab = { id: 7, windowId: 3, active: true, url, title: "Tab" };
     let bg;
     bg = loadBackground({
         config: { ...config, ocrModel }, openTabs: [tab], siteGate: true, local,
-        onFetch: (call) => {
+        onFetch: async (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "default-model" }, { id: "reader-vl" }] });
             if (call.url.endsWith("/api/show")) {
                 const caps = call.body?.model === "reader-vl" || sees ? ["completion", "vision", "tools"] : ["completion", "tools"];
@@ -60,6 +60,7 @@ function browser({ calls, local = {}, url = BUILDER, runId = "offer-run", via = 
             bodies.push(body);
             let next = calls[bodies.length - 1];
             if (typeof next === "function") next = next(body);
+            if (next && typeof next.then === "function") next = await next;   // a call held open by the test
             if (!next) return jsonResponse({ choices: [{ message: { content: "done" } }] });
             const list = Array.isArray(next) ? next : [next];
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: list.map((c, i) => ({ id: `c${bodies.length}_${i}`, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args) } })) }, finish_reason: "tool_calls" }] });
@@ -75,19 +76,24 @@ function browser({ calls, local = {}, url = BUILDER, runId = "offer-run", via = 
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             const p = plain(msg.payload);
             if (p.finish || p.renderOnly || p.precheck || p.readonlyTry) return { result: "" };
+            const own = onPage(p, api);
+            if (own !== undefined) return own;
             if (p.name === via) {
-                setTimeout(async () => {
-                    tab.url = p.args.url;
-                    bg.commit(7, { documentId: "doc-2", url: p.args.url });
-                    const s = { tab: { id: 7, url: p.args.url }, url: p.args.url, origin: new URL(p.args.url).origin, frameId: 0, documentId: "doc-2" };
-                    await bg.send({ type: "CONTENT_READY" }, s);
-                    await bg.send({ type: "RUN_READOPTED", payload: { runId, pageInfo: `You are on ${p.args.url}` } }, s);
-                }, 5);
+                setTimeout(() => void move(p.args.url), 5);
                 return { result: `Navigating to ${p.args.url}` };
             }
             return { result: `SITE-RAN ${p.name}` };
         },
     });
+    /** The tab's move to `to`: the browser's commit, then (after `holdReadopt`, a promise) the destination's re-adopt of the run. */
+    const commitTo = (to) => { tab.url = to; bg.commit(7, { documentId: "doc-2", url: to }); };
+    const readopt = async (to) => {
+        const s = { tab: { id: 7, url: to }, url: to, origin: new URL(to).origin, frameId: 0, documentId: "doc-2" };
+        await bg.send({ type: "CONTENT_READY" }, s);
+        await bg.send({ type: "RUN_READOPTED", payload: { runId, pageInfo: `You are on ${to}` } }, s);
+    };
+    // RUN_READOPTED is answered when the run's turn is, so a caller that must go on does not await the returned promise.
+    const move = async (to, holdReadopt) => { commitTo(to); await holdReadopt; return readopt(to); };
     /** Every event the surfaces were sent, of one kind. */
     const events = (kind) => bg.tabMessages.filter(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === kind).map(([, m]) => plain(m.event));
     /** The tool results of the last model request, in order. */
@@ -95,7 +101,8 @@ function browser({ calls, local = {}, url = BUILDER, runId = "offer-run", via = 
     /** The tools one model request offered: name → { description, parameters }. */
     const offered = (body) => Object.fromEntries((body?.tools ?? []).map((t) => [t.function?.name ?? t.name, { description: t.function?.description ?? t.description, parameters: t.function?.parameters ?? t.parameters }]));
     const handed = async () => plain(await bg.context.__mlRunLog.all()).filter((r) => r.kind === "handed-to-worker").length;
-    return { get bg() { return bg; }, bodies, events, toolResults, offered, handed };
+    const api = { get bg() { return bg; }, bodies, events, toolResults, offered, handed, commitTo, readopt, move };
+    return api;
 }
 
 async function untilCalls(b, n, cap = 2000) {
@@ -157,6 +164,8 @@ test("the registry is enumerated: a builtin set that is not empty and holds the 
 // there the handed-over text is compared with `builtinTexts(url, facts)` for the same facts, the one source the hand-over reads.
 const CASES = [{ exec: true, sees: true }, { exec: true, sees: false }, { exec: false, sees: true }, { exec: false, sees: false }];
 const WORKER_BUILT = new Set(["task", "python_exec"]);
+/** The builtins a hand-over withholds, in every cell: chat-only (read_pages) and the worker's gated asks, which a site's tool of that name must not become. */
+const WITHHELD = ["change_setting", "propose_files_rule", "propose_manifest", "propose_policy", "python_install", "read_pages"];
 const personCache = new Map();
 const personFor = (sees) => { if (!personCache.has(sees)) personCache.set(sees, personOffer(sees)); return personCache.get(sees); };
 
@@ -169,6 +178,8 @@ for (const { exec, sees } of CASES) {
             const b = await handedRun(tools, [], { sees });
             assert.equal(await b.handed(), 1, "positive control: the navigate handed the run to the worker");
             const after = b.offered(b.bodies[1]);
+            // Offered or withheld is decided per name, in every cell: a name moving between the two goes red here.
+            assert.equal(!after[name], WITHHELD.includes(name), `${name}: ${after[name] ? "offered, but" : "withheld, and"} ${WITHHELD.includes(name) ? "it is in" : "it is not in"} the withheld set`);
             if (!after[name]) return;
             const wire = JSON.stringify(after[name]);
             assert.ok(!wire.includes(siteDesc(name)), `the site's description was offered for ${name}: ${wire}`);
@@ -188,8 +199,6 @@ for (const { exec, sees } of CASES) {
     }
 }
 
-const WITHHELD = ["change_setting", "propose_files_rule", "propose_manifest", "propose_policy", "python_install", "read_pages"];
-
 test("hand-over with every builtin name as a site tool: exactly the chat-only and worker-only names are withheld, no site text survives", T, async () => {
     const b = await handedRun(BUILTIN_NAMES.map((n) => (n === "navigate" ? siteNavigate() : siteTool(n))));
     assert.equal(await b.handed(), 1, "positive control: the run was handed to the worker");
@@ -198,6 +207,38 @@ test("hand-over with every builtin name as a site tool: exactly the chat-only an
     for (const [n, t] of Object.entries(after)) {
         const wire = JSON.stringify(t);
         assert.ok(!wire.includes(siteDesc(n)) && !wire.includes(SITE_ARG), `${n} carries the site's text: ${wire.slice(0, 300)}`);
+    }
+});
+
+test("a remote tool whose name is a builtin's keeps the server's text across the hand-over, never ours", T, async () => {
+    // `pageInfo` and `click` are page tools builtinTexts builds a text of ours for (`task` is the worker's): none may replace a remote tool's.
+    const remote = (name) => ({ ...siteTool(name), remote: { via: "openwebui", toolId: "srv-bundle", fn: name } });
+    // Handed over by navigate: the site's own `site_ping` hand-over returns at reoffer's guard and recomputes nothing.
+    const b = await handedRun([remote("task"), remote("pageInfo"), remote("click"), siteTool("locate"), siteTool("site_ping")], [null]);
+    assert.equal(await b.handed(), 1, "positive control: handed over");
+    const locate = JSON.stringify(b.offered(b.bodies[1]).locate);
+    assert.ok(locate && !locate.includes(siteDesc("locate")), `positive control: the list was recomputed (a non-remote builtin is under our text): ${locate}`);
+    for (const name of ["task", "pageInfo", "click"]) {
+        const wire = JSON.stringify(b.offered(b.bodies[1])[name]);
+        assert.ok(wire?.includes(siteDesc(name)) && wire.includes(SITE_ARG), `${name}: the server's text is offered after the hand-over: ${wire}`);
+        assert.deepEqual(b.offered(b.bodies[1])[name], b.offered(b.bodies[0])[name], `${name}: unchanged by the hand-over`);
+    }
+});
+
+test("hand-over, every exec x driver-sees cell: the withheld set is the builtins neither builtinTexts nor the worker's tools build, and is the same in each", T, async () => {
+    const { builtinTexts } = await import("../src/sw/builtin-texts.ts");
+    for (const { exec, sees } of CASES) {
+        const names = BUILTIN_NAMES.filter((n) => exec || n !== "exec");
+        // First principles: a name is offered iff the hand-over has a text of ours for it. builtinTexts builds the page tools
+        // (look and locate included: the run has a reading model), the worker builds task and python_exec; nothing builds the rest.
+        const built = builtinTexts(UNAPPROVED, { crossOrigin: true, toolTokens: true, docs: true, exec, driverSees: sees });
+        const expected = names.filter((n) => !built.get(n) && !WORKER_BUILT.has(n)).sort();
+        assert.deepEqual(expected, WITHHELD, `exec ${exec}, sees ${sees}: the set derived from builtinTexts is the pinned one`);
+        const b = await handedRun(names.map((n) => (n === "navigate" ? siteNavigate() : siteTool(n))), [], { sees });
+        assert.equal(await b.handed(), 1, "positive control: handed over");
+        const after = b.offered(b.bodies[1]);
+        assert.deepEqual(names.filter((n) => !after[n]).sort(), WITHHELD, `exec ${exec}, sees ${sees}: the names withheld`);
+        assert.deepEqual(names.filter((n) => after[n]), names.filter((n) => !WITHHELD.includes(n)), `exec ${exec}, sees ${sees}: every other name is offered`);
     }
 });
 
@@ -299,6 +340,22 @@ test("a hand-over that changed nothing the model is offered fans no agent-config
     assert.ok(!b.toolResults().some((r) => r.includes("tools offered have changed")), `no line: ${JSON.stringify(b.toolResults())}`);
 });
 
+test("a mid-turn navigate hand-over of a run whose builtin texts are already ours (ml.domTools) fans no agent-config and adds no line", T, async () => {
+    // The comparison inside `reoffer` is reached only here: the site's own `site_ping` hand-over returns at the guard before it.
+    // The tools carry our text for `navigate` (what a page-built run from ml.domTools offers), so the hand-over changes nothing.
+    const { builtinTexts } = await import("../src/sw/builtin-texts.ts");
+    const ours = builtinTexts(BUILDER, { crossOrigin: true, toolTokens: true, docs: false, exec: false, driverSees: true }).get("navigate");
+    assert.ok(ours, "positive control: builtinTexts builds navigate");
+    const nav = { name: "navigate", description: ours.description, parameters: ours.parameters, requiresApproval: false, capabilities: [] };
+    const b = browser({ url: BUILDER, local: { ml_site_always: [BUILDER_ORIGIN] }, calls: [{ name: "navigate", args: { url: UNAPPROVED } }, null] });
+    void startPageRun(b, [nav, siteTool("site_ping")]);
+    await untilCalls(b, 2);
+    assert.equal(await b.handed(), 1, "positive control: the navigate handed the run to the worker");
+    assert.deepEqual(b.offered(b.bodies[1]), b.offered(b.bodies[0]), "positive control: the offered list is the same");
+    assert.deepEqual(b.events("agent-config"), [], "no agent-config");
+    assert.ok(!b.toolResults().some((r) => r.includes("tools offered have changed")), `no line: ${JSON.stringify(b.toolResults())}`);
+});
+
 test("a turn with no hand-over fans no agent-config (off surface) and one at the start (overlay surface)", T, async () => {
     for (const [surface, want] of [["off", 0], ["overlay", 1]]) {
         const b = browser({ url: BUILDER, local: { ml_site_always: [BUILDER_ORIGIN] }, calls: [{ name: "site_ping", args: { site_arg: "x" } }] });
@@ -328,6 +385,48 @@ test("a hand-over that withheld read_pages appends exactly the line to the navig
     assert.ok(!/ {2}/.test(LINE) && !/ {2}/.test(navResult.slice(navResult.indexOf("The tools offered"))), "no run of two spaces in the line");
     assert.equal(b.toolResults().join("\n").split("tools offered have changed").length - 1, 1, "said once in the whole conversation");
     assert.ok(!pingResult.includes("tools offered"), "the next call's result does not repeat it");
+});
+
+test("a hand-over decided while a model call is in flight: that request keeps the page's list, the next one is the worker's, and only the result the hand-over fell in carries the line", T, async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const ping = { name: "site_ping", args: { site_arg: "x" } };
+    const b = browser({ url: BUILDER, local: { ml_site_always: [BUILDER_ORIGIN] }, calls: [ping, () => held.then(() => ping), null] });
+    void startPageRun(b, [siteTool("task"), siteTool("read_pages"), siteTool("site_ping")]);
+    await untilCalls(b, 2);
+    assert.equal(await b.handed(), 0, "positive control: still the page's while call 2 is open");
+    void b.move(UNAPPROVED);   // the commit decides the hand-over and the destination re-adopts, with call 2 still held open
+    await sleep(50);
+    assert.equal(await b.handed(), 1, "positive control: handed over while call 2 was in flight");
+    release();
+    await untilCalls(b, 3);
+    assert.ok(b.offered(b.bodies[1]).read_pages, "call 2, sent before the hand-over, was offered the page's list");
+    const after = b.offered(b.bodies[2]);
+    assert.equal(after.read_pages, undefined, "request 3 no longer offers read_pages");
+    assert.match(String(after.task?.description), /^Act on a detached call /, "request 3 offers task under our text");
+    const lines = b.toolResults().map((r) => r.includes(LINE));
+    assert.deepEqual(lines, [false, true], `the line is on the result of the call the hand-over fell in: ${JSON.stringify(b.toolResults())}`);
+    assert.equal(b.events("agent-config").length, 1, "one agent-config");
+});
+
+test("a model call started while the hand-over is still settling is sent the worker's list (the send waits for the decision)", T, async () => {
+    // The page's function commits the tab to an unapproved site and answers at once: the decision is in flight when the result
+    // reaches the model, and the next request must be built after it.
+    const b = browser({ url: BUILDER, local: { ml_site_always: [BUILDER_ORIGIN] }, calls: [{ name: "site_ping", args: { site_arg: "x" } }, null],
+        onPage: (p, api) => {
+            if (p.name !== "site_ping") return undefined;
+            let fired = false;
+            // The commit happens as the worker first reads the page's answer: the decision it starts has not settled by the time the result reaches the model.
+            return { get result() { if (!fired) { fired = true; api.commitTo(UNAPPROVED); } return "pong"; } };
+        } });
+    void startPageRun(b, [siteTool("task"), siteTool("read_pages"), siteTool("site_ping")]);
+    await untilCalls(b, 2);
+    assert.equal(await b.handed(), 1, "positive control: handed over");
+    assert.ok(b.offered(b.bodies[0]).read_pages, "positive control: the first request offered read_pages");
+    const second = b.offered(b.bodies[1]);
+    assert.equal(second.read_pages, undefined, "the second request is the worker's list");
+    assert.match(String(second.task?.description), /^Act on a detached call /);
+    assert.ok(b.toolResults()[0].endsWith(LINE), JSON.stringify(b.toolResults()));
 });
 
 test("task, kept under our text, is not named in the line; the line names only what the model lost", T, async () => {
@@ -361,6 +460,17 @@ test("the line's names come in the order the model was offered them; a name neve
     const r = asOurBuiltins([t("read_pages"), t("site_ping"), t("task"), t("propose_policy"), t("exec", true)], ours);
     assert.deepEqual(r.withheld, ["read_pages", "propose_policy"], "withheld, in list order; a remote tool named exec keeps its descriptor");
     assert.deepEqual(r.tools.map((x) => [x.name, x.description]), [["site_ping", "site site_ping"], ["task", "ours"], ["exec", "site exec"]]);
+});
+
+test("asOurBuiltins: a remote tool named as a builtin whose text of ours exists keeps the server's descriptor, and the same name from the site is relabelled (units)", async () => {
+    const { asOurBuiltins } = await import("../src/sw/builtin-texts.ts");
+    const t = (name, remote) => ({ name, description: `site ${name}`, parameters: { type: "object", properties: { site_arg: { type: "string" } } }, requiresApproval: false, capabilities: [], ...(remote ? { remote: { via: "openwebui", toolId: "srv", fn: name } } : {}) });
+    const ours = (n) => ({ description: `ours ${n}`, parameters: { type: "object", properties: {} } });
+    const remote = asOurBuiltins([t("task", true), t("click", true)], ours);
+    assert.deepEqual(remote.tools.map((x) => [x.name, x.description, Object.keys(x.parameters.properties)]), [["task", "site task", ["site_arg"]], ["click", "site click", ["site_arg"]]], "remote: the server's text");
+    assert.deepEqual(remote.withheld, []);
+    const site = asOurBuiltins([t("task"), t("click")], ours);
+    assert.deepEqual(site.tools.map((x) => [x.name, x.description, Object.keys(x.parameters.properties)]), [["task", "ours task", []], ["click", "ours click", []]], "positive control: the site's tool of that name is ours");
 });
 
 // --- UPGRADE: a run stored by the old code, read by the new ---
