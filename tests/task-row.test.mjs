@@ -239,6 +239,8 @@ test("UPGRADE: a stored row from before personStopped hydrates as not stopped, w
     r.bg.sessionStore[`ml_tasks:${r.hash}`] = rows;
     await r.bg.context.__mlEvictForTest();
     assert.ok(await until(() => r.bgOf()?.waiting === 1 && r.bgOf()?.stopped === undefined), JSON.stringify(r.bgOf()));
+    // A client that saw the old runtime's counts for the same task posts nothing across the upgrade.
+    assert.equal(announce({ running: 0, waiting: 1 }, r.bgOf()), null);
 });
 
 test("the card's mark and the model are unchanged by a Stop: agent-tasks carries running and waiting only", T, async () => {

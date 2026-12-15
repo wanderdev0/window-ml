@@ -12,7 +12,7 @@
 import { useEffect, useRef } from "react";
 import * as Notifications from "expo-notifications";
 import { AppState, Platform } from "react-native";
-import { NOTIFY_WHAT, approvalAlert, approvalCounts, taskAlert, taskCounts, type ApprovalAlert, type Reminder } from "../../src/chat/reminders";
+import { NOTIFY_WHAT, noticeStep, type ApprovalAlert, type NoticeCounts, type Reminder } from "../../src/chat/reminders";
 
 /** The one channel Android needs before anything can be posted to it. Named for what it is about rather than for the
  *  app, because this is a row in the phone's own settings and "window.ml" there says nothing. */
@@ -151,19 +151,14 @@ export function useNotices(
     demo: boolean,
 ): void {
     useEffect(() => { if (!demo) setAppBadge(count); }, [count, demo]);
-    const before = useRef<{ approvals: Map<string, number>; tasks: Map<string, number> } | null>(null);
+    const before = useRef<NoticeCounts | null>(null);
     useEffect(() => {
         const entries = sessions.map((s) => [`${s.id.runtime}:${s.id.hash}`, s] as const);
-        const now = { approvals: approvalCounts(entries), tasks: taskCounts(entries) };
-        const prev = before.current;
-        before.current = now;
-        // The first report is the BASELINE, never news: an app opened with approvals already waiting would otherwise
-        // announce them, and the screen that just opened is where they are all listed.
-        if (!prev || demo) return;
-        const visible = AppState.currentState === "active";
-        const alert = approvalAlert(prev.approvals, now.approvals, visible);
-        if (alert) void postApprovalAlert(alert);
-        const done = taskAlert(prev.tasks, now.tasks, visible);
-        if (done) void postApprovalAlert(done);
+        // The first report is the baseline, never news (`noticeStep`). The demo world keeps its baseline and posts nothing.
+        const step = noticeStep(before.current, entries, AppState.currentState === "active");
+        before.current = step.counts;
+        if (demo) return;
+        if (step.approval) void postApprovalAlert(step.approval);
+        if (step.task) void postApprovalAlert(step.task);
     }, [sessions, demo]);
 }

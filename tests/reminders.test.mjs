@@ -4,7 +4,7 @@
 // section is the hosted client's own timer, over a stubbed Notification and storage (docs/spec/NOTIFICATIONS.md).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approvalAlert, approvalCounts, certReminders, taskAlert, taskCounts, dueReminders, nextReminderMs, notifyDeniedNote, reminderPlanId, reminderShownKey } from "../src/chat/reminders.ts";
+import { approvalAlert, approvalCounts, certReminders, taskAlert, taskCounts, dueReminders, nextReminderMs, noticeStep, notifyDeniedNote, reminderPlanId, reminderShownKey } from "../src/chat/reminders.ts";
 import { CERT_URGENT_MS, CERT_WARN_MS } from "../src/chat/attention.ts";
 
 const DAY = 86_400_000;
@@ -316,6 +316,47 @@ test("UPGRADE: a summary from a runtime that predates background reporting annou
     const old = [["hub:1", { pendingApprovals: 0 }], ["hub:2", { pendingApprovals: 1 }], ["hub:3", { background: { waiting: Number.NaN } }]];
     assert.equal(taskCounts(old).size, 0);
     assert.equal(taskAlert(counts(), taskCounts(old), false), null);
+});
+
+// --- one look at the index: what both surfaces post (noticeStep, called by the web client's and the phone's hook) ---
+
+const row = (approvals, waiting) => ({ pendingApprovals: approvals, background: { running: 0, waiting } });
+
+test("the first look posts nothing, even with approvals and finished tasks already waiting", () => {
+    const step = noticeStep(null, [["local:a", row(2, 3)], ["hub:b", row(1, 1)]], false);
+    assert.equal(step.approval, null);
+    assert.equal(step.task, null);
+    assert.deepEqual([...step.counts.approvals], [["local:a", 2], ["hub:b", 1]], "it is the baseline for the next look");
+    assert.deepEqual([...step.counts.tasks], [["local:a", 3], ["hub:b", 1]]);
+    // The next look with the same counts is not a rise either.
+    const again = noticeStep(step.counts, [["local:a", row(2, 3)], ["hub:b", row(1, 1)]], false);
+    assert.equal(again.approval, null);
+    assert.equal(again.task, null);
+});
+
+test("a task finishing while hidden posts only the task line", () => {
+    const first = noticeStep(null, [["local:a", row(1, 0)]], false);
+    const step = noticeStep(first.counts, [["local:a", row(1, 1)]], false);
+    assert.deepEqual(step.task, { id: "task-done", title: "1 background task finished", body: "Open window.ml to see it." });
+    assert.equal(step.approval, null, "the approval already waiting is not announced again");
+});
+
+test("an approval arriving while hidden posts only the approval line", () => {
+    const first = noticeStep(null, [["local:a", row(0, 2)]], false);
+    const step = noticeStep(first.counts, [["local:a", row(1, 2)]], false);
+    assert.deepEqual(step.approval, { id: "approval", title: "An approval is waiting", body: "Open window.ml to answer it." });
+    assert.equal(step.task, null, "the results already waiting are not announced again");
+});
+
+test("both rising on one look posts both lines; on screen, neither", () => {
+    const first = noticeStep(null, [["local:a", row(0, 0)]], false);
+    const both = noticeStep(first.counts, [["local:a", row(1, 2)]], false);
+    assert.equal(both.approval?.id, "approval");
+    assert.equal(both.task?.title, "2 background tasks finished");
+    const seen = noticeStep(first.counts, [["local:a", row(1, 2)]], true);
+    assert.equal(seen.approval, null);
+    assert.equal(seen.task, null);
+    assert.equal(noticeStep(seen.counts, [["local:a", row(1, 2)]], false).task, null, "seen on screen, so not news later");
 });
 
 // --- the hosted client's timer, which is all a web page gets ---

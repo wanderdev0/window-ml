@@ -216,3 +216,31 @@ export function taskCounts(sessions: Iterable<readonly [string, { background?: {
     }
     return out;
 }
+
+/** The per-session counts one look at the index amounts to, kept by a surface as the baseline for its next look. */
+export interface NoticeCounts {
+    approvals: Map<string, number>;
+    tasks: Map<string, number>;
+}
+
+/**
+ * One look at the index by a surface that posts notifications: the counts to keep for the next look, and the lines to
+ * post now (an approval's, a finished task's, either or both null). The web client's and the phone's hooks both call
+ * this, so what each posts is decided here, where a test reaches it, and the hook only reads `visible` and posts.
+ *
+ * THE FIRST LOOK (`prev` null) IS THE BASELINE, never news: an app opened with three approvals already waiting would
+ * otherwise announce all three, and the one place they are all visible is the screen that just opened.
+ */
+export function noticeStep(
+    prev: NoticeCounts | null,
+    entries: readonly (readonly [string, { pendingApprovals: number; background?: { waiting: number; stopped?: number } }])[],
+    visible: boolean,
+): { counts: NoticeCounts; approval: ApprovalAlert | null; task: ApprovalAlert | null } {
+    const counts: NoticeCounts = { approvals: approvalCounts(entries), tasks: taskCounts(entries) };
+    if (!prev) return { counts, approval: null, task: null };
+    return {
+        counts,
+        approval: approvalAlert(prev.approvals, counts.approvals, visible),
+        task: taskAlert(prev.tasks, counts.tasks, visible),
+    };
+}

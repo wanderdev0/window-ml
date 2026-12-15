@@ -14,7 +14,7 @@
 // past date out, and opening the app is the moment the inbox says it on screen anyway.
 import { effect, signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
-import { approvalAlert, approvalCounts, certReminders, taskAlert, taskCounts, dueReminders, nextReminderMs, reminderPlanId, reminderShownKey, type ApprovalAlert, type CertDeadline, type Reminder } from "./reminders";
+import { certReminders, dueReminders, nextReminderMs, noticeStep, reminderPlanId, reminderShownKey, type ApprovalAlert, type CertDeadline, type NoticeCounts, type Reminder } from "./reminders";
 
 /** What this page may do about notifications: ask, show, or nothing at all. */
 export type NotifyState = "unsupported" | "default" | "granted" | "denied";
@@ -135,21 +135,15 @@ export function useNotifications(cert: CertDeadline | null, index: { value: Iter
     // from it, and this one draws the whole client: every event's timestamp would redraw the page.
     useEffect(() => {
         if (!allowed) return;
-        let prev: { approvals: Map<string, number>; tasks: Map<string, number> } | null = null;
+        let prev: NoticeCounts | null = null;
         return effect(() => {
-            const entries = [...index.value];
-            const now = { approvals: approvalCounts(entries), tasks: taskCounts(entries) };
-            const before = prev;
-            prev = now;
-            // THE FIRST LOOK IS THE BASELINE, never news: an app opened with three approvals already waiting would
-            // otherwise announce all three, and the one place they are all visible is the screen that just opened.
-            if (!before) return;
             let visible = true;
             try { visible = document.visibilityState === "visible"; } catch { /* no document: treat as watched */ }
-            const alert = approvalAlert(before.approvals, now.approvals, visible);
-            if (alert) void showApprovalAlert(alert);
-            const done = taskAlert(before.tasks, now.tasks, visible);
-            if (done) void showNotice(done);
+            // The first look is the baseline, never news (`noticeStep`).
+            const step = noticeStep(prev, [...index.value], visible);
+            prev = step.counts;
+            if (step.approval) void showApprovalAlert(step.approval);
+            if (step.task) void showNotice(step.task);
         });
     }, [allowed, index]);
 }
