@@ -198,8 +198,8 @@ each page call it makes is refused.
 
 ## A run's tab id and its pages
 
-The cover is kept by tab id, but a run can hold a tab id the switch no longer lists: one from before a browser restart, a
-rebind the restart match missed, or a close the worker slept through (found by the red team, #2387). Two rules close it.
+The cover is kept by tab id, but a run can hold a tab id the switch no longer lists: one from before a browser restart,
+a rebind the restart match missed, or a close the worker slept through (the red team's #2387). Two rules close it.
 
 1. A run's stored tab id belongs to the browser session that wrote it. A run's snapshot (`ml_bgrun_*`) is stamped with
    a token kept in `chrome.storage.session` (`ml_browser_token`, made once per browser session, compared for equality
@@ -208,8 +208,8 @@ rebind the restart match missed, or a close the worker slept through (found by t
    browser session gave the row that tab. It holds no URL and follows the same rules. An id with another stamp or entry,
    or with none (what the code before this wrote), is void: the run or the row has no tab, and every reader takes its
    no-tab path. Neither key is backed up.
-2. Whether privacy mode covers a RUN is judged by the run, not by its tab alone (`runCovered`, `run-covered.ts`): its tab
-   is covered, or ANY page URL recorded for the run is one the switch holds, bound to a tab or pending. The recorded
+2. Whether privacy mode covers a RUN is judged by the run, not by its tab alone (`runCovered`, `run-covered.ts`): its
+   tab is covered, or ANY page URL recorded for the run is one the switch holds, bound to a tab or pending. The recorded
    URLs are where the run started or was last moved (`p.pageUrl`), its session row's page and current page, and what its
    tab last showed. It is read at gate 6 (`ml.current.env`), at gate 1 (a page tool's call, and the send itself in
    `delegateSend`: the call, its answer, a verify, the turn's finish), at the state inspector's page read and its

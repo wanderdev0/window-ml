@@ -252,12 +252,12 @@ is the tab alone, **URL** is the stored URL of a run with no tab, **none** reads
 | `runLacksTab` (`sw-release.ts`), `hasTab` (`sw-task-rows.ts`), `runHasNoTab`, `stateKeyFor` (`sw-runs.ts`) | whether the tab exists, or which tab a state read is for | none |
 | `canPeek` (`native/snapshot.ts`), `chat/grants.ts`, `chat/host-services.ts` | UI flags from a row's `page.tabId` | none |
 
-The "unchecked" rows are a probe list for the red team, not a finding: with the two stores above, their id is the run's own
-tab. No check enforces this table. A grep ratchet was weighed and not built: it would see `bgRuns.get(…).tabId` and its
-kin, but not an alias (`const snap = bgRuns.get(id)`, about forty of them) nor a tab id passed as a parameter (the
-turn's `tabId` in `sw-run-host.ts`), so it would read as coverage it does not give. Only the compiler (property access on
-the run snapshot's, the inbox's and `SessionSummary.page`'s types) could make it complete. A new reader of a run's tab
-id gets a row here.
+The "unchecked" rows are a probe list for the red team, not a finding: with the two stores above, their id is the run's
+own tab. No check enforces this table. A grep ratchet was weighed and not built: it would see `bgRuns.get(…).tabId` and
+its kin, but not an alias (`const snap = bgRuns.get(id)`, about forty of them) nor a tab id passed as a parameter (the
+turn's `tabId` in `sw-run-host.ts`), so it would read as coverage it does not give. Only the compiler (property access
+on the run snapshot's, the inbox's and `SessionSummary.page`'s types) could make it complete. A new reader of a run's
+tab id gets a row here.
 
 ## Copies that can disagree
 
