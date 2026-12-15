@@ -291,7 +291,7 @@ test("a cell's printed lines reach the model, and an output past exec's cap is c
     assert.ok(!long.includes("x".repeat(cap + 1)), `the model read more than the cap: ${long.length} characters`);
 });
 
-// --- builder adversarial rows (not the red-team session's pass over the new surface): a secret at the cut (the tier 1 lesson: scrub, then cut, with the secret slid across the boundary) ---
+// --- builder adversarial rows, the builder's own (the security pass over P3 is separate and still owed): a secret at the cut (the tier 1 lesson: scrub, then cut, with the secret slid across the boundary) ---
 
 test("builder adversarial: a registered secret a cell returns ACROSS exec's output cut leaves no prefix of itself, at every offset", { ...T, todo: OPEN }, async () => {
     const VALUE = "Zq9SecretValue7731";
@@ -391,7 +391,7 @@ test("each ml member the wire does not serve a sandbox cell fails with the wire'
     assert.ok(seen.every(([, a]) => !/cannot call ml over the wire/.test(a?.error?.message ?? "")), "the client was open");
 });
 
-test("ml.fetch, the new wire member, is served to a sandbox cell", { ...T, todo: "open until packages' wire member `fetch` lands, and P3 routes the cell (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
+test("ml.fetch, the new wire member, is served to a sandbox cell", { ...T, todo: "open until P3 routes the cell; the wire member `fetch` is on main (#2356) (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
     const seen = [];
     const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([["fetch", [SITE_URL]]], seen) });
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
