@@ -80,7 +80,9 @@ import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
-import { heldValues, viewCallFor, type HeldValues } from "./sw-view-compile";
+import { compileView, heldValues, viewCallFor, type HeldValues } from "./sw-view-compile";
+import { compileViewTool, COMPILE_VIEW_WORKER_ONLY } from "../tools/compile-view-tool";
+import { defineTool } from "../ml/ml-tool-factories";
 import { fsCallFor, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
@@ -1506,6 +1508,15 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     const callKey = {};
                     // Every routing decision below reads `byWorker()`: a navigation's hand-over must be decided first.
                     await handOverSettled(tabId);
+                    // compile_view is answered here, for a run the worker built only, minted at this call's step (the one
+                    // compile ml.view's exec path reaches, sw-view-compile.ts); a page-built run never reaches the worker's values.
+                    if (name === "compile_view") {
+                        if (!byWorker() || !call) return { result: COMPILE_VIEW_WORKER_ONLY };
+                        const mint = { runHash: runId, seq: seqBase + call.seq, n: 0 };
+                        const held = runHeldValues(runId);
+                        try { return { result: await compileViewTool(defineTool, { compile: (t, h) => compileView(t, h, mint, held) }).run(args) as string }; }
+                        catch (e) { return { result: `Error: ${(await forPage({ error: (e as Error)?.message || String(e) })).error}` }; }
+                    }
                     // Routed for the page that built the run: sent only while the run is still the page's (`sendTool`).
                     const pageRouted = !byWorker();
                     // Where an approved exec of a run the worker built runs (exec-routing.ts): the page's world, an isolated

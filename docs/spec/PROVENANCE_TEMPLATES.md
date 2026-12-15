@@ -789,9 +789,12 @@ const r = await ml.view.compile(template, [handle]);
 - Applying from code: the embed string `![caption](@tool:<id> | view:<view-id>)`, added to the answer set with
   `ml.answer({ add })` ([`TOOL_TOKENS.md`](TOOL_TOKENS.md)) or written in the final prose. Not checked: whether
   `ml.answer`'s `add` accepts an embed with a pipe today.
-- `compile_view` the tool is exactly one call, `ml.view.compile(args.template, args.tokens)`, and its answer is the
+- `compile_view` the tool is exactly one call, `ml.view.compile(args.template, args.tokens[0])`, and its answer is the
   result written as the text lines of [What the model gets back](#what-the-model-gets-back). Same arguments, same
-  answer; a test asserts it per fixture. Both forms exist because small models keep the tool form.
+  answer; a test asserts it per fixture. Both forms exist because small models keep the tool form. `tokens` stays a
+  list for a later slice's several handles; in slice 1 a list of any other length, or an entry that is not one bare
+  `@tool:<id>` (a non-string, a piped handle, a `@view:` id, a label), is refused with one sentence and nothing is
+  compiled (the coordinator's ruling on PR 5's plan, 2026-12-15).
 - `agent_api_docs` documents the function; the tool's description points at it.
 
 ### Where it is reachable

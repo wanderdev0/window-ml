@@ -107,6 +107,9 @@ defineBuiltinTool({ name: "change_setting", factories: ["src/tools/change-settin
 // task acts on the run's own detached calls (sw-tasks.ts): nothing outside the run, and the run is the worker's word.
 defineBuiltinTool({ name: "task", factories: ["src/tools/task-tool.ts"], gated: false, citable: false, realm: "worker", cardLine: null });
 defineBuiltinTool({ name: "agent_api_docs", factories: ["src/tools/api-docs-tool.ts"], gated: false, citable: true, realm: "worker", cardLine: null });
+// compile_view compiles a view against a handle the run holds (PROVENANCE_TEMPLATES.md): the run host answers each call of
+// a worker-built run at the call's own step; it reads only what the run already holds and answers no value of it.
+defineBuiltinTool({ name: "compile_view", factories: ["src/tools/compile-view-tool.ts"], gated: false, citable: false, realm: "worker", cardLine: null });
 // A worker chat's one tool: the text of its own attached PDFs' pages the message did not send (FILE_ATTACHMENTS.md).
 defineBuiltinTool({ name: "read_pages", factories: ["src/tools/read-pages-tool.ts"], gated: false, citable: false, realm: "worker", cardLine: null });
 

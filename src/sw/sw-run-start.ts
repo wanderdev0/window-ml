@@ -40,6 +40,7 @@ import { proposePolicyTool } from "../tools/propose-policy-tool";
 import { changeSettingTool } from "../tools/change-setting-tool";
 import { proposeManifestTool } from "../tools/propose-manifest-tool";
 import { proposeFilesRuleTool } from "../tools/propose-files-rule-tool";
+import { compileViewTool } from "../tools/compile-view-tool";
 import { pythonInstallTool } from "../tools/python-install-tool";
 import { offersTask, taskTool } from "../tools/task-tool";
 import { shellOffered } from "./sw-shell";
@@ -58,6 +59,10 @@ import { PlacementRefused } from "../privacy-placement";
 /** Whether a run the worker builds offers `python_install`. On since the install step (docs/plan/repl/PACKAGES_INSTALL.md,
  *  slice 4): an approved card is installed into the run's own Python worker. */
 export const OFFER_PYTHON_INSTALL = true;
+
+/** Whether a run the worker builds offers `compile_view` (PROVENANCE_TEMPLATES.md, slice 1). Off until the `| view:`
+ *  embed draws a compiled view (PR 6): before that a compile leads to nothing the person sees, so no run pays its text. */
+export const OFFER_COMPILE_VIEW = false;
 
 /** What a run is given when the person set no step budget: the same default `ml.agent` and `createAgent` use. */
 const DEFAULT_MAX_STEPS = 10;
@@ -133,7 +138,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     // isolated exec past its (sw-exec-task.ts).
     const base = [...(recipe.options.tools ?? (ml as { domTools?: { name: string }[] }).domTools ?? []), ...(recipe.options.extraTools ?? [])];
     const extraTools = [...(recipe.options.extraTools ?? []), proposePolicyTool(defineTool), changeSettingTool(defineTool), ...(shellOn ? [proposeManifestTool(defineTool), proposeFilesRuleTool(defineTool)] : []), ...(offersTask(shellOn, base.map((t) => t?.name)) ? [taskTool(defineTool)] : []),
-        ...(OFFER_PYTHON_INSTALL ? [pythonInstallTool(defineTool)] : [])];
+        ...(OFFER_PYTHON_INSTALL ? [pythonInstallTool(defineTool)] : []), ...(OFFER_COMPILE_VIEW ? [compileViewTool(defineTool)] : [])];
     const asm = await assembleRun(ml, recipe.task, { ...recipe.options, extraTools, ...(shellOn ? { shell: true } : {}), ...(opts.answer ? { answer: true } : {}) });
     const rebuild = rebuildFor(asm, true, "worker");
     noteWorkerVision(runId);   // its vision facts are the worker's own (run-vision.ts)

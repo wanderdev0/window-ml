@@ -1,0 +1,141 @@
+// compile-view-tool.test.mjs — the `compile_view` tool (compile-view-tool.ts): its argument shape (exactly one bare
+// handle, or one sentence), the same answer as `ml.view.compile` for the same arguments, its descriptor and registry
+// entry, and the run's exports carrying the step (docs/spec/PROVENANCE_TEMPLATES.md, "The function form", "The compile
+// step", "State"). The whole-run rows, the host's answer and the not-offered path, are in compile-view-host.test.mjs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import "./stub-css.mjs";   // export.ts imports a bundled .css: stubbed before its import below
+
+const { compileViewTool, compileViewArgs, COMPILE_VIEW_NO_TEMPLATE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_WORKER_ONLY } = await import("../src/tools/compile-view-tool.ts");
+const { compileView, compileAnswerText } = await import("../src/sw/sw-view-compile.ts");
+const { defineTool } = await import("../src/ml/ml-tool-factories.ts");
+const { builtinTool } = await import("../src/tools/tool-registry.ts");
+const { toolToken } = await import("../src/util.ts");
+const { ACCEPTED } = await import("./fixtures/view/accepted.mjs");
+const { serializeSession } = await import("../src/sidebar/export/export.ts");
+const { serializeSessionJson } = await import("../src/sidebar/export/export-json.ts");
+
+const RUN = "runT";
+const MINT = { runHash: RUN, seq: 3, n: 0 };
+const T = `({ data }) => <Text>{data.a}</Text>`;
+const ptrId = toolToken(RUN, 1);
+const HANDLE = `@tool:${ptrId}`;
+
+/** The run's held values over one JSON pointer holding `value`. */
+const heldOver = (value) => {
+    const p = { id: ptrId, tool: "fetch_url", kind: "json", t: 0, step: 1, out: JSON.stringify(value) };
+    return { pointer: (id) => (id === ptrId ? p : null), readStored: async () => { throw new Error("none"); }, forms: async () => [] };
+};
+/** The tool as the run host builds it for one call: the shared compile at `MINT` over `value`, counting its calls. */
+const toolOver = (value) => {
+    const calls = [];
+    const held = heldOver(value);
+    const tool = compileViewTool(defineTool, { compile: (t, h) => { calls.push([t, h]); return compileView(t, h, MINT, held); } });
+    return { tool, calls, held };
+};
+
+// --- the arguments: one bare handle, or one sentence ---
+
+test("compileViewArgs takes a template and exactly one bare handle, and refuses every other shape with its one sentence", () => {
+    assert.deepEqual(compileViewArgs({ template: T, tokens: [HANDLE] }), { template: T, handle: HANDLE });
+    const cases = [
+        [{ tokens: [HANDLE] }, COMPILE_VIEW_NO_TEMPLATE, "no template"],
+        [{ template: "", tokens: [HANDLE] }, COMPILE_VIEW_NO_TEMPLATE, "an empty template"],
+        [{ template: "  \n", tokens: [HANDLE] }, COMPILE_VIEW_NO_TEMPLATE, "a blank template"],
+        [{ template: 7, tokens: [HANDLE] }, COMPILE_VIEW_NO_TEMPLATE, "a template that is not text"],
+        [{ template: T }, COMPILE_VIEW_ONE_HANDLE, "no tokens"],
+        [{ template: T, tokens: [] }, COMPILE_VIEW_ONE_HANDLE, "tokens of length 0"],
+        [{ template: T, tokens: [HANDLE, HANDLE] }, COMPILE_VIEW_ONE_HANDLE, "tokens of length 2"],
+        [{ template: T, tokens: HANDLE }, COMPILE_VIEW_ONE_HANDLE, "tokens as a bare string"],
+        [{ template: T, tokens: { 0: HANDLE, length: 1 } }, COMPILE_VIEW_ONE_HANDLE, "an array-like object"],
+        [{ template: T, tokens: [7] }, COMPILE_VIEW_BARE_HANDLE, "a number"],
+        [{ template: T, tokens: [null] }, COMPILE_VIEW_BARE_HANDLE, "null"],
+        [{ template: T, tokens: [{ token: HANDLE }] }, COMPILE_VIEW_BARE_HANDLE, "an object carrying a handle"],
+        [{ template: T, tokens: [[HANDLE]] }, COMPILE_VIEW_BARE_HANDLE, "a nested list"],
+        [{ template: T, tokens: [`${HANDLE} | head -3`] }, COMPILE_VIEW_BARE_HANDLE, "a handle with a pipe"],
+        [{ template: T, tokens: [`${HANDLE}|head`] }, COMPILE_VIEW_BARE_HANDLE, "a handle with a pipe and no space"],
+        [{ template: T, tokens: [`@view:${ptrId}`] }, COMPILE_VIEW_BARE_HANDLE, "a view id"],
+        [{ template: T, tokens: [ptrId] }, COMPILE_VIEW_BARE_HANDLE, "an id with no @tool:"],
+        [{ template: T, tokens: [` ${HANDLE}`] }, COMPILE_VIEW_BARE_HANDLE, "a handle with a leading space"],
+        [{ template: T, tokens: ["@tool:\"d\""] }, COMPILE_VIEW_BARE_HANDLE, "a label reference"],
+    ];
+    for (const [args, error, why] of cases) assert.deepEqual(compileViewArgs(args), { error }, why);
+});
+
+test("a refused call compiles nothing: the tool answers the sentence and never calls the compile", async () => {
+    const { tool, calls } = toolOver({ a: "x" });
+    for (const args of [{ template: T, tokens: [] }, { template: T, tokens: [HANDLE, HANDLE] }, { template: T, tokens: [7] }, { template: T, tokens: [`${HANDLE} | head`] }, { tokens: [HANDLE] }])
+        assert.match(await tool.run(args), /^Error: /, JSON.stringify(args));
+    assert.equal(calls.length, 0);
+});
+
+test("the refusal sentences are model-facing: each is one line, names compile_view or tokens, and carries no double space", () => {
+    for (const s of [COMPILE_VIEW_NO_TEMPLATE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_WORKER_ONLY]) {
+        assert.ok(s.startsWith("Error: "), s);
+        assert.ok(!s.includes("\n") && !s.includes("  "), s);
+        assert.match(s, /compile_view|tokens/, s);
+    }
+});
+
+// --- the same answer as ml.view.compile ---
+
+test("PARITY: for every accepted fixture the tool's answer is the function's result as text, at the same mint", async () => {
+    for (const f of ACCEPTED) {
+        const { tool, calls, held } = toolOver(f.value);
+        const got = await tool.run({ template: f.template, tokens: [HANDLE] });
+        assert.equal(got, compileAnswerText(await compileView(f.template, HANDLE, MINT, held)), f.name);
+        assert.deepEqual(calls, [[f.template, HANDLE]], `${f.name}: one compile, of exactly the template and the handle`);
+        assert.match(got, /^compiled @view:/, f.name);
+    }
+});
+
+test("PARITY: an error answers the same text from both: a level-1 error, a level-2 mismatch, an unknown handle, a cut value", async () => {
+    const other = `@tool:${toolToken(RUN, 9)}`;
+    const cases = [
+        ["({ data }) => <Text>{1+1}</Text>", HANDLE, { a: "x" }, "level 1"],
+        ["({ data }) => <Text>{data.missing}</Text>", HANDLE, { a: "x" }, "level 2"],
+        [T, other, { a: "x" }, "a handle the run does not hold"],
+        [T, HANDLE, "not json {", "a value that is not one JSON value"],
+    ];
+    for (const [tpl, h, value, why] of cases) {
+        const held = value === "not json {" ? { ...heldOver({}), pointer: (id) => (id === ptrId ? { id: ptrId, tool: "fetch_url", kind: "json", t: 0, step: 1, out: value } : null) } : heldOver(value);
+        const tool = compileViewTool(defineTool, { compile: (t, hh) => compileView(t, hh, MINT, held) });
+        const got = await tool.run({ template: tpl, tokens: [h] });
+        assert.equal(got, compileAnswerText(await compileView(tpl, h, MINT, held)), why);
+        assert.match(got, /^not compiled, \d+ errors?/, why);
+    }
+});
+
+// --- the descriptor and its registry entry ---
+
+test("the descriptor: never gated, its run refuses without the host's compile (after the shape check), and its registry entry", async () => {
+    const d = compileViewTool(defineTool);
+    assert.equal(d.name, "compile_view");
+    assert.ok(!d.requiresApproval, "not gated: it reads only what the run holds and answers no value");
+    assert.deepEqual(d.parameters.required, ["template", "tokens"]);
+    assert.equal(await d.run({ template: T, tokens: [HANDLE] }), COMPILE_VIEW_WORKER_ONLY);
+    assert.equal(await d.run({ template: T, tokens: [] }), COMPILE_VIEW_ONE_HANDLE, "the shape is checked first, wherever it runs");
+    const entry = builtinTool("compile_view");
+    assert.ok(entry, "declared in the tool registry");
+    assert.deepEqual({ gated: entry.gated, citable: entry.citable, realm: entry.realm }, { gated: false, citable: false, realm: "worker" });
+});
+
+// --- the log and the exports carry what the model saw ---
+
+test("EXPORTS: run.md and run.json carry a compile_view step's template, handle and compile answer", async () => {
+    const { tool } = toolOver({ a: "x" });
+    const answer = await tool.run({ template: T, tokens: [HANDLE] });
+    const s = {
+        hash: "cv1", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "show it",
+        answers: [{ text: "done", ts: 3, atStep: 1, status: "ok" }],
+        steps: [{ step: 1, localStep: 1, tool: "compile_view", arguments: { template: T, tokens: [HANDLE] }, result: answer }],
+    };
+    const { md } = serializeSession(s);
+    const json = serializeSessionJson(s);
+    const viewLine = answer.split("\n")[0];
+    for (const [name, text] of [["run.md", md], ["run.json", json]]) {
+        assert.ok(text.includes("data.a"), `${name}: the template`);
+        assert.ok(text.includes(HANDLE), `${name}: the handle`);
+        assert.ok(text.includes(viewLine), `${name}: the compile answer`);
+    }
+});

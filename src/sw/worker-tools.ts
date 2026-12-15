@@ -12,6 +12,7 @@ import { changeSettingTool } from "../tools/change-setting-tool";
 import { changeSettingApproved } from "./sw-change-setting";
 import { proposeManifestTool } from "../tools/propose-manifest-tool";
 import { proposeFilesRuleTool } from "../tools/propose-files-rule-tool";
+import { compileViewTool } from "../tools/compile-view-tool";
 import { filesRuleOutcome } from "./sw-files-proposal";
 import { pythonInstallTool } from "../tools/python-install-tool";
 import { installOutcome } from "./sw-pkg-install";
@@ -687,5 +688,7 @@ function makeWorkerTools(runId: string, ctx: RunCtx, wanted: readonly string[]):
         : n === "propose_files_rule" ? proposeFilesRuleTool(defineTool, { outcome: (a) => filesRuleOutcome(runId, a) })
         : n === "python_install" ? pythonInstallTool(defineTool, { outcome: (a) => installOutcome(runId, a) })
         : n === "change_setting" ? changeSettingTool(defineTool, { write: (a) => changeSettingApproved(runId, a) })
+        // The descriptor only: a call is answered by the run host at its own step (sw-run-host.ts); a preview reads this.
+        : n === "compile_view" ? compileViewTool(defineTool)
         : null)).filter((t): t is MlTool => !!t);
 }
