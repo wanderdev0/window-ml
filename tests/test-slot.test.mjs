@@ -1356,10 +1356,11 @@ test("wait names the ending of a ticket whose record was pruned, from its footpr
     fs.mkdirSync(dir, { recursive: true });
     const line = (ticket, extra) => JSON.stringify({ at, kind: "unit", jobs: 2, peakRss: 2 * GB, perWorker: GB, runs: 1, durationMs: 45 * 60_000, ticket, ...extra });
     fs.writeFileSync(path.join(dir, "footprints.jsonl"), `${line("pruned", { exit: 1 })}\n${line("silent", {})}\n${line("archived", { exit: 0 })}\n`);
-    fs.writeFileSync(path.join(dir, "pruned.jsonl"), `${JSON.stringify({ ticket: "archived", endedAt: at })}\n`);
+    fs.writeFileSync(path.join(dir, "pruned.jsonl"), `${JSON.stringify({ ticket: "archived", endedAt: at })}\n${JSON.stringify({ ticket: "archived-nofoot", endedAt: at })}\n`);
     await assert.rejects(waitFor("pruned", { dir }), /no ticket pruned: it finished 150m\d+s ago after 45 min with exit 1, and the queue pruned its record \(finished records are kept an hour, and the newest 20 finished\)$/);
     await assert.rejects(waitFor("silent", { dir }), /no ticket silent: it finished 150m\d+s ago after 45 min \(its footprint records no exit\), and the queue pruned its record/, "a footprint from before the exit was recorded says so, rather than guessing");
     await assert.rejects(waitFor("archived", { dir }), /no ticket archived: it finished 150m\d+s ago after 45 min with exit 0, and the queue pruned its record \(finished records are kept an hour, and the newest 20 finished\); its log is archived at pruned\/archived\.log$/, "a record in the archive says where its log went");
+    await assert.rejects(waitFor("archived-nofoot", { dir }), /no ticket archived-nofoot \(finished jobs are kept for the last 20\); its log is archived at pruned\/archived-nofoot\.log$/, "an archived ticket with no footprint line still says where its log went");
     await assert.rejects(waitFor("never", { dir }), /no ticket never \(finished jobs are kept for the last 20\)$/);
 });
 
