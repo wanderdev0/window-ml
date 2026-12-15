@@ -9,7 +9,7 @@
 //
 // Reads OPENWEBUI_URL / OPENWEBUI_KEY / OPENWEBUI_MODEL from .env. Skips itself entirely without USE_ENV,
 // because the backend is live, it spends GPU time, and CI has neither.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { readFileSync } from "node:fs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 

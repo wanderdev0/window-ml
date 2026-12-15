@@ -8,7 +8,7 @@
 // which is dynamically imported into a CLASSIC (non-module) MV3 service worker bundle, actually loads there.
 // The large file is not padding either: it is the case the whole feature is for, where a 4,000-character clip
 // would hide from the model that there are 50,000 rows.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";

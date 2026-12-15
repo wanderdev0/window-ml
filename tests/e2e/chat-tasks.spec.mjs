@@ -1,7 +1,7 @@
 // THE BACKGROUND-TASK LIST ON THE CHAT PAGE: the `#/tasks` page and a session summary's tasks tab, against the web build's
 // fixture feed (src/chat/task-fixture.ts, `window.__chatTasks`: its rows, its recorded Stops, the ids it will not confirm).
 // docs/spec/CHAT_PAGE.md, "Background tasks"; docs/spec/SESSION_SUMMARY.md, "Tasks tab".
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

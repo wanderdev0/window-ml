@@ -2,8 +2,15 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { startFakeLlm } from "./e2e/fake-llm.mjs";
-import { buildFakeLog } from "./e2e/fake-log.mjs";
+import { buildFakeLog, shouldAttachFakeLog } from "./e2e/fake-log.mjs";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** POST one chat request to the fake. */
 async function chat(fake, content, tools = true) {
@@ -42,4 +49,88 @@ test("buildFakeLog names the test's outcome and marks this test's call and reque
         test: "a row", status: "failed", expected: "passed", retry: 0,
         fakes: [{ origin: "http://x", window: { calls: [1, 3], requests: [1, 2] }, calls: snap.calls, requests: snap.requests }],
     });
+});
+
+// --- shouldAttachFakeLog: every status Playwright can report ---
+test("shouldAttachFakeLog writes nothing for a clean pass or expected failure, and attaches on any other status or a retry", () => {
+    const PLAYWRIGHT_STATUSES = ["passed", "failed", "timedOut", "skipped", "interrupted"];
+    const cases = [
+        { status: "passed", expectedStatus: "passed", retry: 0, attach: false, why: "clean first-try pass" },
+        { status: "failed", expectedStatus: "passed", retry: 0, attach: true, why: "failed first attempt" },
+        { status: "timedOut", expectedStatus: "passed", retry: 0, attach: true, why: "timed-out first attempt" },
+        { status: "skipped", expectedStatus: "passed", retry: 0, attach: true, why: "skipped when passed was expected" },
+        { status: "interrupted", expectedStatus: "passed", retry: 0, attach: true, why: "interrupted first attempt" },
+        { status: "failed", expectedStatus: "failed", retry: 0, attach: false, why: "expected failure (test.fail) on its first try" },
+        { status: "passed", expectedStatus: "passed", retry: 1, attach: true, why: "retry that passes" },
+        ...PLAYWRIGHT_STATUSES.map((status) => ({ status, expectedStatus: status, retry: 0, attach: false, why: `${status} matching its expected status on the first try` })),
+        ...PLAYWRIGHT_STATUSES.map((status) => ({ status, expectedStatus: status, retry: 1, attach: true, why: `${status} on a retry` })),
+    ];
+    for (const c of cases) assert.equal(shouldAttachFakeLog(c), c.attach, c.why);
+    assert.deepEqual(PLAYWRIGHT_STATUSES, ["passed", "failed", "timedOut", "skipped", "interrupted"], "every Playwright TestResult status has a row above");
+});
+
+// --- every e2e spec gets the hook: import it from the fixture module, never straight from @playwright/test ---
+test("every e2e spec imports test from fake-log-fixture.mjs and none imports @playwright/test directly", () => {
+    const dir = path.join(ROOT, "tests", "e2e");
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".spec.mjs")).sort();
+    assert.ok(files.length > 0, "there are e2e spec files to check");
+    for (const f of files) {
+        const src = fs.readFileSync(path.join(dir, f), "utf8");
+        assert.match(src, /from "\.\/fake-log-fixture\.mjs";/, `${f} imports the Playwright test fixture, so its spec file gets the fake-log hook`);
+        assert.doesNotMatch(src, /from "@playwright\/test";/, `${f} imports test straight from @playwright/test, which would skip the hook`);
+    }
+});
+
+// --- the two-file row: a worker's second spec file still attaches its fake's log ---
+test("a second spec file in the same Playwright worker attaches fake-calls on both its failed attempt and its retry pass", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fake-log-twofile-"));
+    try {
+        const fixture = pathToFileURL(path.join(ROOT, "tests", "e2e", "fake-log-fixture.mjs")).href;
+        const logMod = pathToFileURL(path.join(ROOT, "tests", "e2e", "fake-log.mjs")).href;
+        for (const name of ["za", "zb"]) {
+            fs.writeFileSync(path.join(tmp, `${name}.spec.mjs`), `import { test, expect } from ${JSON.stringify(fixture)};
+import { registerFake } from ${JSON.stringify(logMod)};
+test("fails first try, passes on retry (${name})", async ({}, testInfo) => {
+    registerFake({ origin: "http://${name}", snapshot: () => ({ calls: [{ at: 1 }], requests: [] }) });
+    if (testInfo.retry === 0) throw new Error("first attempt fails");
+    expect(1).toBe(1);
+});
+`);
+        }
+        fs.writeFileSync(path.join(tmp, "playwright.config.mjs"), `export default { testDir: ".", testMatch: /\\.spec\\.mjs$/, workers: 1, retries: 1, timeout: 5000, reporter: [["json", { outputFile: "./report.json" }]] };\n`);
+        const cli = path.join(ROOT, "node_modules", "@playwright", "test", "cli.js");
+        const r = spawnSync(process.execPath, [cli, "test", "--config", path.join(tmp, "playwright.config.mjs")], { cwd: tmp, encoding: "utf8", timeout: 60_000 });
+        assert.equal(r.status, 0, `playwright run failed (status=${r.status}, signal=${r.signal}, error=${r.error?.code}):\n${r.stdout}\n${r.stderr}`);
+        const report = JSON.parse(fs.readFileSync(path.join(tmp, "report.json"), "utf8"));
+        const results = [];
+        const walk = (s) => {
+            for (const sp of s.specs || []) for (const t of sp.tests || []) for (const res of t.results) results.push({ file: path.basename(sp.file), ...res });
+            for (const c of s.suites || []) walk(c);
+        };
+        walk(report);
+        for (const file of ["za.spec.mjs", "zb.spec.mjs"]) {
+            const rs = results.filter((x) => x.file === file);
+            assert.equal(rs.length, 2, `${file} ran a failed attempt and a retry pass`);
+            for (const res of rs) {
+                const att = (res.attachments || []).find((a) => a.name === "fake-calls");
+                assert.ok(att, `${file} attempt retry=${res.retry} (${res.status}) attached fake-calls`);
+            }
+        }
+        const zbRetry = results.find((x) => x.file === "zb.spec.mjs" && x.retry === 1);
+        const att = zbRetry.attachments.find((a) => a.name === "fake-calls");
+        const findFile = (dir, base) => {
+            for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, e.name);
+                if (e.isDirectory()) { const hit = findFile(p, base); if (hit) return hit; }
+                else if (e.name === base) return p;
+            }
+            return null;
+        };
+        const attPath = fs.existsSync(att.path) ? att.path : findFile(path.join(tmp, "test-results"), path.basename(att.path));
+        assert.ok(attPath, `attachment file for fake-calls found (reported path: ${att.path})`);
+        const body = JSON.parse(fs.readFileSync(attPath, "utf8"));
+        assert.ok(body.fakes.some((f) => f.origin === "http://zb"), "the second file's attached log carries its own fake");
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
 });

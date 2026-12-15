@@ -456,7 +456,10 @@ thing. The parts:
   full request log — every chat request's body (messages, tools, model), arrival time, route and the
   script step it took (`scriptIndex`, `side`), plus every other request's method, path and time — is
   attached as `fake-calls.json` to the Playwright result of any test that failed or passed on retry
-  (`fake-log.mjs`, registered by `startFakeLlm`; a clean pass writes nothing). CI uploads `test-results/`
+  (`fake-log.mjs`, registered by `startFakeLlm`; a clean pass writes nothing). Every e2e spec imports
+  `test` from `fake-log-fixture.mjs`, whose automatic fixture attaches the log for each spec file a worker
+  loads; `tests/fake-llm-log.test.mjs` fails if any spec imports `test` straight from `@playwright/test`.
+  CI uploads `test-results/`
   on every shard run (`if-no-files-found: ignore`), so a flaky pass's failed-attempt log is an artifact
   too: `gh run download <run> -n e2e-results-<shard>`.
 - **The suite is `fullyParallel`** (3 workers in CI, half the cores locally). Each test gets its own browser and

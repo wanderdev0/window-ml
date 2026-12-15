@@ -4,7 +4,7 @@
 //
 // The page is driven through its own UI, and the fake host is read back through `window.__chatFake`: what command
 // did the approve button send, and did the transcript change because the runtime said so.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
