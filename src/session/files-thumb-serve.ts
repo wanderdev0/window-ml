@@ -146,6 +146,9 @@ async function readInto(ch: FilesChannel, fd: number, dest: Uint8Array, position
  * @returns `thumbnail`, which answers one request
  */
 export function filesThumbServer(deps: FilesThumbDeps) {
+    // Requests past the drawing's queue plus the one in flight are refused before a channel opens, so at most that many
+    // file buffers (each up to THUMB_SOURCE_MAX) are held at once, however many tiles a grid asks for.
+    let admitted = 0;   // state: plumbing, requests between admission and answer
     return {
         /**
          * A picture of one file.
@@ -155,59 +158,70 @@ export function filesThumbServer(deps: FilesThumbDeps) {
         async thumbnail(session: unknown, path: unknown): Promise<FilesThumbAnswer> {
             if (typeof session !== "string" || !session) return { fail: "unavailable", message: THUMB_SENTENCE.unavailable };
             if (!isFilePath(path)) return { fail: "invalid", message: THUMB_SENTENCE.path };
-            const ch = deps.open();
-            let fd: number | null = null;
-            try {
-                ch.setSession(session);
-                // The stat decides before a byte is read: a directory, a hidden entry, a file past the byte bound.
-                let st: FileStat;
-                try { st = await ch.stat(path); } catch (e) { return readerRefusal((e as { code?: unknown })?.code, "stat"); }
-                if (st.kind !== "file") return { fail: "invalid", message: THUMB_SENTENCE.notAFile };
-                if (st.hidden) return { fail: "forbidden", message: THUMB_SENTENCE.hidden };
-                if (st.size > THUMB_SOURCE_MAX) return { fail: "invalid", message: tooLargeBytes(st.size) };
-                let size: number;
-                try { ({ fd, size } = await ch.open(path)); } catch (e) { return readerRefusal((e as { code?: unknown })?.code, "open"); }
-                if (size > THUMB_SOURCE_MAX) return { fail: "invalid", message: tooLargeBytes(size) };
-                // The header: the format by magic bytes and the size it claims, holding at most THUMB_HEAD_BYTES.
-                const headLen = Math.min(size, THUMB_HEAD_BYTES);
-                const head = new Uint8Array(headLen);
-                const gotHead = await readInto(ch, fd, head, 0, headLen);
-                const first = head.subarray(0, gotHead);
-                const header: ImageHeader | null = imageHeader(first);
-                if (!header) {
-                    const named = imageMime(first);
-                    // One of the five formats whose header names no size is refused as such; anything else is not a raster here.
-                    return named && /^image\/(png|jpeg|gif|webp|bmp)$/.test(named) ? { fail: "invalid", message: THUMB_SENTENCE.noSize } : { fail: "unsupported", message: THUMB_SENTENCE.noRaster };
-                }
-                if (header.width * header.height > THUMB_PIXELS_MAX) return { fail: "invalid", message: tooLargePixels(header.width * header.height) };
-                // The rest, into one buffer that is transferred to the worker.
-                const all = new Uint8Array(size);
-                all.set(first);
-                const rest = gotHead < size ? await readInto(ch, fd, all.subarray(gotHead), gotHead, size - gotHead) : 0;
-                const bytes = all.buffer.slice(0, gotHead + rest);
-                const fit = thumbFit(header.width, header.height);
-                let drawn: ThumbDrawn;
-                try { drawn = await deps.draw({ bytes, ...fit }); } catch { return { fail: "failed", message: THUMB_SENTENCE.notDrawn }; }
-                if ("refused" in drawn) {
-                    if (drawn.refused === "busy") return { fail: "unavailable", message: THUMB_SENTENCE.busy };
-                    return { fail: "failed", message: drawn.refused === "timeout" ? THUMB_SENTENCE.tooLong : THUMB_SENTENCE.notDrawn };
-                }
-                // Checked again here, whatever the drawing said: the side, and the image's shape and bytes.
-                if (!isThumbImage(drawn.image) || !Number.isInteger(drawn.width) || !Number.isInteger(drawn.height)
-                    || drawn.width < 1 || drawn.height < 1 || drawn.width > THUMB_SIDE || drawn.height > THUMB_SIDE) {
-                    return { fail: "failed", message: THUMB_SENTENCE.notDrawn };
-                }
-                return { ok: {
-                    image: drawn.image, width: drawn.width, height: drawn.height,
-                    source: { width: header.width, height: header.height, format: header.format },
-                    size, mtimeMs: st.mtimeMs,
-                } };
-            } catch {
-                return { fail: "unavailable", message: THUMB_SENTENCE.unavailable };
-            } finally {
-                if (fd !== null) { try { await ch.close(fd); } catch { /* the channel is going anyway */ } }
-                ch.dispose();
-            }
+            if (admitted > THUMB_QUEUE_MAX) return { fail: "unavailable", message: THUMB_SENTENCE.busy };
+            admitted++;
+            try { return await one(session, path); } finally { admitted--; }
         },
     };
+
+    /** One admitted request: stat, header, body, drawing, with the channel closed on every path. */
+    async function one(session: string, path: string): Promise<FilesThumbAnswer> {
+        const ch = deps.open();
+        let fd: number | null = null;
+        try {
+            ch.setSession(session);
+            // The stat decides before a byte is read: a directory, a hidden entry, a file past the byte bound.
+            let st: FileStat;
+            try { st = await ch.stat(path); } catch (e) { return readerRefusal((e as { code?: unknown })?.code, "stat"); }
+            if (st.kind !== "file") return { fail: "invalid", message: THUMB_SENTENCE.notAFile };
+            if (st.hidden) return { fail: "forbidden", message: THUMB_SENTENCE.hidden };
+            if (st.size > THUMB_SOURCE_MAX) return { fail: "invalid", message: tooLargeBytes(st.size) };
+            let size: number;
+            try { ({ fd, size } = await ch.open(path)); } catch (e) { return readerRefusal((e as { code?: unknown })?.code, "open"); }
+            if (size > THUMB_SOURCE_MAX) return { fail: "invalid", message: tooLargeBytes(size) };
+            // The header: the format by magic bytes and the size it claims, holding at most THUMB_HEAD_BYTES.
+            const headLen = Math.min(size, THUMB_HEAD_BYTES);
+            const head = new Uint8Array(headLen);
+            const gotHead = await readInto(ch, fd, head, 0, headLen);
+            const first = head.subarray(0, gotHead);
+            const header: ImageHeader | null = imageHeader(first);
+            if (!header) {
+                const named = imageMime(first);
+                // One of the five formats whose header names no size is refused as such; anything else is not a raster here.
+                return named && /^image\/(png|jpeg|gif|webp|bmp)$/.test(named) ? { fail: "invalid", message: THUMB_SENTENCE.noSize } : { fail: "unsupported", message: THUMB_SENTENCE.noRaster };
+            }
+            if (header.width * header.height > THUMB_PIXELS_MAX) return { fail: "invalid", message: tooLargePixels(header.width * header.height) };
+            // The rest, into one buffer that is transferred to the worker.
+            const all = new Uint8Array(size);
+            all.set(first);
+            const rest = gotHead < size ? await readInto(ch, fd, all.subarray(gotHead), gotHead, size - gotHead) : 0;
+            // Transferred whole when the read filled it; a file that shrank under the read is cut to what was read.
+            const bytes = gotHead + rest === size ? all.buffer : all.buffer.slice(0, gotHead + rest);
+            // A JPEG whose EXIF turns it a quarter turn is decoded upright, so the box is fitted to the turned size.
+            const turned = header.orientation !== undefined && header.orientation >= 5;
+            const shown = turned ? { width: header.height, height: header.width } : { width: header.width, height: header.height };
+            const fit = thumbFit(shown.width, shown.height);
+            let drawn: ThumbDrawn;
+            try { drawn = await deps.draw({ bytes, ...fit }); } catch { return { fail: "failed", message: THUMB_SENTENCE.notDrawn }; }
+            if ("refused" in drawn) {
+                if (drawn.refused === "busy") return { fail: "unavailable", message: THUMB_SENTENCE.busy };
+                return { fail: "failed", message: drawn.refused === "timeout" ? THUMB_SENTENCE.tooLong : THUMB_SENTENCE.notDrawn };
+            }
+            // Checked again here, whatever the drawing said: the side, and the image's shape and bytes.
+            if (!isThumbImage(drawn.image) || !Number.isInteger(drawn.width) || !Number.isInteger(drawn.height)
+                || drawn.width < 1 || drawn.height < 1 || drawn.width > THUMB_SIDE || drawn.height > THUMB_SIDE) {
+                return { fail: "failed", message: THUMB_SENTENCE.notDrawn };
+            }
+            return { ok: {
+                image: drawn.image, width: drawn.width, height: drawn.height,
+                source: { width: shown.width, height: shown.height, format: header.format },
+                size, mtimeMs: st.mtimeMs,
+            } };
+        } catch {
+            return { fail: "unavailable", message: THUMB_SENTENCE.unavailable };
+        } finally {
+            if (fd !== null) { try { await ch.close(fd); } catch { /* the channel is going anyway */ } }
+            ch.dispose();
+        }
+    }
 }

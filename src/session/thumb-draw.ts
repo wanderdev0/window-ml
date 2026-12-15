@@ -1,4 +1,4 @@
-// thumb-draw.ts — draws one thumbnail in the image worker: decode at the fitted size, check the decoded size again, encode WebP, step the quality down while over the byte cap (FILE_THUMBNAILS.md, "The decode and the encode").
+// thumb-draw.ts — draws one thumbnail in the image worker: decode at the fitted size, check the bitmap is within the side, encode WebP, step the quality down while over the byte cap (FILE_THUMBNAILS.md, "The decode and the encode").
 
 // Runs in image-worker.ts. The decoder and canvas are passed in so the stepping and the checks run in node with fakes;
 // the real ones (createImageBitmap, OffscreenCanvas) are exercised by the e2e spec in the real offscreen document.
@@ -35,7 +35,8 @@ export async function drawThumb(req: ThumbDrawRequest, realm: DrawRealm): Promis
     if (!(req.width >= 1 && req.height >= 1 && req.width <= THUMB_SIDE && req.height <= THUMB_SIDE)) throw new Error("bad size");
     const bitmap = await realm.decode(new Blob([req.bytes]), { resizeWidth: req.width, resizeHeight: req.height, resizeQuality: "medium" });
     try {
-        // The decoded size again: a body may decode to other than its header said, and nothing past the side is drawn.
+        // The decoder was asked for the fitted size, so this holds for an honest decoder; it stays as the guard that nothing
+        // past the side is drawn whatever the decoder returns. A body larger than its header is bounded by the host's cap.
         if (bitmap.width > THUMB_SIDE || bitmap.height > THUMB_SIDE || bitmap.width < 1 || bitmap.height < 1) throw new Error("decoded past the side");
         const canvas = realm.canvas(bitmap.width, bitmap.height);
         const g = canvas.getContext("2d");
