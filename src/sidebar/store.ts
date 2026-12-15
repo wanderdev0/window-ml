@@ -139,6 +139,8 @@ export interface Session {
     // `endedStep`) unseals it. Without this the DevTools footer + composer stay stuck "running" post-cancel.
     ended?: boolean;
     endedStep?: number;
+    /** the sealing agent-result's `ts`: a step stamped at or before it is the run's own late step, not a new turn (run-seal.ts) */
+    endedTs?: number;
     // A multi-turn agent session renders as a CHAT LOG. Every user message — the initial task, a follow-up
     // run()'s task, and a mid-run say() — is a `say` (all rendered identically as "you"); every turn's final
     // answer is an `answer`. `atStep` is the cumulative step count when it arrived, so the render interleaves
