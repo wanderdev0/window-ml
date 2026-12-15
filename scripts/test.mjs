@@ -24,6 +24,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stalenessReport } from "./check-dist-fresh.mjs";
+import { duplicateObjectKeys } from "./js-scan.mjs";
 import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
@@ -141,11 +142,13 @@ const GENRES = {
         about: "the resource panel's pure model: bands, events, ownership, and thinning a run to the plot's width",
         files: ["resource-model.test.mjs", "resource-events.test.mjs", "resource-ownership.test.mjs", "resource-decimate.test.mjs"],
     },
-    // ml.fetch's pure parts: the page's budgeted fetch cache, the ladder's presentation that the sidebar and both exports
-    // share, and how a relative URL resolves against its page. fetch-hub-asset is the CI download script's, so it stays in core.
+    // Everything named `fetch-*`, which is two subjects the filename prefix alone joins: the page's fetch
+    // machinery (the cache's budget, the ladder's presentation both sinks share, a relative URL resolved against
+    // its page, a fetched JSON body kept as JSON) and the release-download scripts the CI gates fetch binaries
+    // with (fetch-hub's retry and fallback, fetch-host's pin).
     fetch: {
-        about: "ml.fetch's pure parts: the page's fetch cache, the ladder's presentation, a relative URL resolved against its page",
-        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs"],
+        about: "the fetch surface: the page's cache and the ladder's presentation, a relative URL resolved against its page, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
+        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
     },
     ext: {
         about: "the extension's own worlds — background, relay, CDP, the page loop",
@@ -224,13 +227,6 @@ const GENRES = {
     // Workers, the prelude's environment and the table sources. Fast; `python` below is the real interpreter.
     "python-host": { about: "the Python sandbox's host side without Pyodide: offscreen routing, the idle reap, the env, table sources, the install verdict and its candidate, the platform scan's note, a cell's lease and detach, the outside mark", files: ["python-outside-mark.test.mjs", "redteam-python-outside-mark.test.mjs", "pkg-verdict.test.mjs", "pkg-card.test.mjs", "pkg-index.test.mjs", "pkg-mirror.test.mjs", "pkg-archive.test.mjs", "pkg-pep.test.mjs", "pkg-scan-note.test.mjs", "redteam-pkg-scan-note.test.mjs", "pkg-install-offscreen.test.mjs", "python-env.test.mjs", "python-reap.test.mjs", "python-ns-dropped.test.mjs", "python-run-namespace.test.mjs", "python-table-sources.test.mjs", "redteam-python-keep.test.mjs", "python-keep-fixes.test.mjs", "python-lease.test.mjs", "python-lease-offscreen.test.mjs", "redteam-python-lease.test.mjs"] },
     python: { about: "real CPython in Pyodide (self-skips without dist/pyodide)", files: ["python.test.mjs", "python-outside-plant.test.mjs", "pkg-install-py.test.mjs", "pkg-scan-py.test.mjs", "pkg-install-fatal-worker.test.mjs", "pyodide-no-cdn.test.mjs", "redteam-python-sandbox.test.mjs", "redteam-python-regex-backtrack.test.mjs", "python-lockdown.test.mjs", "python-run-namespace-py.test.mjs", "python-dialect-vectors-wasm.test.mjs", "regex-corpus-core.test.mjs", "regex-cost-core.test.mjs", "python-matplotlib.test.mjs", "python-dialect-inside.test.mjs", "python-os-inside.test.mjs", "redteam-python-os-subset.test.mjs", "python-table-charge.test.mjs", "python-dialect-buffer-args.test.mjs", "python-dialect-out-args.test.mjs", "python-dialect-str-kind.test.mjs", "redteam-python-dialect-buffer-args.test.mjs", "python-dialect-vocab.test.mjs", "redteam-python-dialect-vocab.test.mjs", "redteam-python-inside.test.mjs", "python-dialect-library.test.mjs", "python-dialect-library-redteam.test.mjs", "redteam-python-lockdown.test.mjs", "redteam-hard-python-lockdown.test.mjs", "redteam-hard-python-realm.test.mjs", "redteam-hard-python-cancel.test.mjs", "python-spend-queue.test.mjs", "python-worker-bridges.test.mjs", "python-bench-stop.test.mjs", "python-kernel-death.test.mjs", "redteam-python-kernel-death.test.mjs", "redteam-python-table.test.mjs", "redteam-python-hold.test.mjs", "python-read-csv-inside.test.mjs", "python-read-csv-worker.test.mjs", "redteam-python-read-csv.test.mjs", "redteam-python-dialect-coverage.test.mjs", "local-address-py.test.mjs", "shared-packages-py.test.mjs", "shared-packages-full-py.test.mjs", "redteam-shared-packages.test.mjs", "redteam-shared-packages-window.test.mjs", "redteam-shared-packages-realm.test.mjs"] },
-    // Everything named `fetch-*`, which is two subjects the filename prefix alone joins: the page's fetch
-    // machinery (the cache's budget, the ladder's presentation both sinks share) and the release-download
-    // scripts the CI gates fetch binaries with (fetch-hub's retry and fallback, fetch-host's pin).
-    fetch: {
-        about: "the fetch surface: the page's cache and the ladder's presentation, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
-        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
-    },
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.
     runner: {
@@ -244,6 +240,16 @@ GENRES.core = {
     about: "everything else: pure modules, fast",
     get files() { return ALL.filter((f) => !claimed.has(f)); },
 };
+
+// AN OBJECT LITERAL HIDES A DUPLICATE KEY: the later entry wins and the earlier one is dead. GENRES once listed
+// `fetch` twice — the first entry named fetch-target.test.mjs — so that file ran in no named genre and nothing
+// said so. Read from the SOURCE, since the runtime object has already collapsed the pair.
+const duplicated = duplicateObjectKeys(readFileSync(fileURLToPath(import.meta.url), "utf8"), "GENRES");
+if (duplicated.length) {
+    console.error(`scripts/test.mjs: GENRES lists ${duplicated.length} genre key(s) more than once: ${duplicated.join(", ")}`);
+    console.error("Merge each into one entry — an object literal keeps only the last, so the earlier entry's files are dropped.");
+    process.exit(1);
+}
 
 // A genre naming a file that no longer exists is a silent hole — it stops running and nothing says so.
 const missing = [...claimed].filter((f) => !ALL.includes(f));
