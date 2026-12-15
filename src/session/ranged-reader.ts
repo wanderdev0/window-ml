@@ -478,7 +478,7 @@ export class RangedReader {
          * A path a write may name: under `agent/`, with a store to keep it; else EROFS (the root, `attached/`). Resolved
          * as a read resolves it, so a shown name addresses its file. A path naming no file whose last segment holds a
          * marker a shown name can carry (`SHOWN_MARKERS`, static whether or not that secret is set, and any form's `put` at
-         * the call) is EACCES, reserved: it would make a second file under a shown name. Hidden is EACCES.
+         * the call), in any segment, is EACCES, reserved: it would make a second file under a shown name. Hidden is EACCES.
          * @returns the stored path, the path as written, and the node there or null
          */
         const writable = async (s: string, path: unknown, syscall: string): Promise<{ path: string; given: string; node: VNode | null }> => {
@@ -486,10 +486,13 @@ export class RangedReader {
             if (!agent || !given.startsWith("agent/")) throw fsError("EROFS", syscall, given, "read-only file system");
             const { path: p, node } = await lookup(s, given, syscall);
             if (!node) {
-                const last = baseName(given);
-                // The static list, whether or not a secret is set (no oracle), and any put the forms carry at this
-                // call besides, so a put added to the scrub before the list still reserves (rule 8; ruling 131).
-                if (holdsShownMarker(last) || (await formsNow(s)).some((f) => !!f.put && last.includes(f.put))) throw fsError("EACCES", syscall, given, `EACCES: ${quotedPath(given)} is reserved: it holds a marker a masked name is shown with`);
+                // Every segment under agent/, not only the last: a folder with a marker (stored before it was one, or
+                // restored) must not take a new name under it either. The static list, whether or not a secret is set
+                // (no oracle), and any put the forms carry at this call besides, so a put added to the scrub before the
+                // list still reserves (rule 8; ruling 131).
+                const segs = given.split("/").slice(1);
+                const puts = (await formsNow(s)).map((f) => f.put).filter((x): x is string => !!x);
+                if (segs.some((g) => holdsShownMarker(g) || puts.some((q) => g.includes(q)))) throw fsError("EACCES", syscall, given, `EACCES: ${quotedPath(given)} is reserved: it holds a marker a masked name is shown with`);
             }
             if (await isHidden(s, p)) throw hiddenRefusal(syscall, given);
             return { path: p, given, node };

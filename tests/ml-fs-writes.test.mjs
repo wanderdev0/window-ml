@@ -192,6 +192,20 @@ test("a name holding a marker a masked name is shown with is EACCES, reserved, a
     }
 });
 
+test("a folder holding a marker takes no new name under it, at any depth; a file already stored there is written as any other", T, async () => {
+    // How such a folder exists: a put added to the forms after it was named, a file stored before the reservation, a restore.
+    // Stored straight into the store, as a restore would: the reader itself no longer makes it.
+    const { fs, store, get } = writable({ agent: true });
+    await store.commit("s1", [{ op: "mkdir", path: "[REDACTED]d" }, { op: "put", path: "[REDACTED]d/old.txt", data: new Blob(["kept"]) }]);
+    for (const p of ["/files/agent/[REDACTED]d/new.txt", "/files/agent/[REDACTED]d/sub/new.txt", "/files/agent/x[REDACTED:TOK]/new.txt"]) {
+        assert.deepEqual(await fails(fs.writeFile(p, "y")), { code: "EACCES", syscall: "open", path: p }, p);
+        assert.equal(await get("s1", p.slice("/files/".length)), null, p);
+    }
+    // Writing it makes no second name: the reservation is about making names (FILE_ATTACHMENTS.md, "Writes").
+    await fs.writeFile("/files/agent/[REDACTED]d/old.txt", "new");
+    assert.equal(await fs.readFile("/files/agent/[REDACTED]d/old.txt", "utf8"), "new");
+});
+
 test("a relative path writes under the working directory, /files/agent/", T, async () => {
     const { fs } = writable();
     await fs.writeFile("rel.txt", "here");
