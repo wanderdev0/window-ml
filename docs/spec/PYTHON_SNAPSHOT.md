@@ -98,18 +98,26 @@ together, so one delete removes all of it and one MAC covers all of it.
 | Surface | What it shows | What must be added |
 | --- | --- | --- |
 | Files panel (`src/chat/files-panel.tsx`) | a `system` folder and a `python-state` row: name, size, modified, like any row | the person's channel listing `system/` (above); a readable label for the folder, recommended "System (kept by window.ml)"; the row drawn as not previewable; no Hide/Show menu on it (a hide rule there is meaningless) |
-| Delete | the row's Delete in the panel's menu | a delete command. NONE EXISTS: the session contract has `files.list` and no file delete (`src/session/session-commands.ts`, `COMMAND_SCOPE` in `src/session/session-host.ts`); the panel's menu holds only Hide and Show |
+| Delete | the files panel's own delete, on the row | nothing in this spec: the delete is the planned file-management spec's (below). None exists today: the session contract has `files.list` and no file delete (`src/session/session-commands.ts`, `COMMAND_SCOPE` in `src/session/session-host.ts`), and the panel's menu holds only Hide and Show |
 | Session summary, Summary tab (`summaryLines`, `src/chat/session-summary.tsx`) | one line, "Python state" (SESSION_SUMMARY.md already lists "Python kernel loaded" as needed) | the line, read from a `files.list` of `system/` so there is no second copy of the fact |
 | Storage overview (`storageReport`, `src/sw/sw-sessions.ts`; `StorageBody`, `src/sidebar/settings/storage-section.tsx`) | the file tree's total, the image within it | a line. Today `storageReport` counts the session store's rows (`snapshotRows`, `largest`) and the archive, and NO byte of `/files`: neither `agent/` nor attachments nor a reserved folder. The line is the tree's, for every file, not a Python figure |
 
-**The delete command.** Recommended: `files.delete { session, path }`, scope `drive` in `COMMAND_SCOPE`, the scope
-`session.delete` takes. It reaches the worker only through the `ml-sessions` port, which `serveSessionsPort`
-(`src/sw/sw-sessions.ts`) serves only to an extension page (`isExtensionSender`), or through a hub client of the
-session's runtime holding `drive`. It is not in `HANDLE_MAP` or `PAGE_STARTED_TYPES` (`src/page-relay.ts`), and no tool,
-`ml.*` member or dialect form reaches it. For this feature it must delete `system/python-state`; whether it also
-deletes under `agent/` (FILE_ATTACHMENTS.md, use case 4, "The person deletes or moves a file", not built) is the files
-spec's call. It deletes in the service worker's own handle on the database (as `forgetAgentFiles` does), so it wakes no
-Python worker and starts no turn.
+**Deleting it.** The person deletes the saved state with the files panel's own delete. That command belongs to the
+file-management spec the chat-page lane is planning (FILE_MANAGE, not yet written: rename and delete with locks,
+multi-select, bulk delete and move, a mounted folder managed as fully as the virtual store), which takes up
+FILE_ATTACHMENTS.md's use case 4 ("The person deletes or moves a file", not built). This spec defines no delete command
+of its own. Its requirements on that command:
+
+- It can delete an entry under `system/`.
+- It is answered only to an extension page (the `ml-sessions` port, which `serveSessionsPort` in `src/sw/sw-sessions.ts`
+  serves only when `isExtensionSender` holds) or to a hub client of the session's own account, with the scope that
+  spec chooses. It is absent from `HANDLE_MAP` and `PAGE_STARTED_TYPES` (`src/page-relay.ts`), and no tool, `ml.*`
+  member or dialect form reaches it for `system/`.
+- Deleting wakes no Python worker and starts no turn: it can delete in the service worker's own handle on the database,
+  as `forgetAgentFiles` does.
+- Rename and move of a `system/` entry are refused. A renamed image would fail no check, but the restore looks for it
+  under its one name only, so it would never be found: the run would cold-start, and the renamed file would sit in the
+  tree as dead weight until the session goes.
 
 **Words, proposed.**
 
@@ -121,14 +129,14 @@ Python worker and starts no turn.
 | Files row, stale | the row's kind column reads `no longer usable with this version, will be removed` |
 | Delete confirmation | `Delete the saved Python state (55 MB)? The session's variables are gone the next time it runs Python. Your files are not affected.` |
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
-| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `privacy mode was on`, `a registered secret was in memory`, `too large`, `not enough memory`, `turned off in Settings` |
-| Summary line, not saved, a hub client | `Python state: not saved`, with the same reasons except the secret and privacy ones, which collapse to no reason |
+| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `a registered secret was in memory`, `too large`, `not enough memory`, `turned off in Settings` |
+| Summary line, not saved, a hub client | `Python state: not saved`, with the same reasons except the secret one, which collapses to no reason |
 | Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs` |
 
 The person may see the fine reason; the model never does (Conditions 4). Where the line is drawn for a hub client, the
-`secret` and `privacy` reasons are left out of the answer, decided by the sender as `files.list` decides `detail`
-(`from.via === "this browser"`, `src/session/session-commands.ts`), never by a field of the command: they are shown only
-on this browser's own pages, the surface where the person manages their secrets and privacy mode. A skip leaves no
+`secret` reason is left out of the answer, decided by the sender as `files.list` decides `detail`
+(`from.via === "this browser"`, `src/session/session-commands.ts`), never by a field of the command: it is shown only
+on this browser's own pages, the surface where the person manages their secrets. A skip leaves no
 file, so the line's reason for one comes from the session's namespace record (`noteNsDropped`, `src/sw/sw-sessions.ts`),
 not from a listing.
 
@@ -159,7 +167,7 @@ for a top-level name that does not exist (`nosuch/…`): `ENOENT` for a read, a 
 | A `python_install` candidate, the bench, a page's `ml.pythonExec`, `library` | no mount (`attachFiles` serves `run:` principals only) | no channel at all | no |
 | `ml.dereference`, `@file:` pointers | attachments and frozen versions, not the live tree | not under `system/` | no |
 | Backup and the archive folder carrying files | not built (FILE_ATTACHMENTS.md, rulings 35 and 47) | rule for when built: they read `AgentFiles.all` or a non-person channel, so `system/` is skipped by construction; a test row | yes, recorded now |
-| A hub client | `files.list` over the hub | lists the row (name, size, date), never bytes; `files.delete` with `drive` | no |
+| A hub client | `files.list` over the hub | lists the row (name, size, date), never bytes; the file-management spec's delete, under the requirements above | no |
 | `policy.files` hide rules | rules over paths | the panel offers no Hide/Show on `system/`; a rule there changes nothing for runs, which never see it | no |
 
 ## Integrity: a keyed MAC, required
@@ -218,11 +226,10 @@ Each is a test or a row a builder writes.
    check (below) alone. What is lost by design (open file objects, JS references, pending tasks) is stated once. The
    facts the line carries: `restored` with the time the image was taken, or `lost` with one reason from a CLOSED,
    coarse set: `not-saved` (no image was taken), `refused` (an image existed and failed a check), `removed` (evicted,
-   deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `privacy`, `secret`,
-   `memory`, `size`, `setting-off`, `mac`, `build`, `layout`, `evicted`, `deleted`, `archived`) go only to the
-   housekeeping log and the person's summary line, never to the model, a page or a tool result: `secret` would tell a
-   model that a registered value reached its memory unfaked, an oracle on what the scrub misses, and `privacy` that a
-   tab was covered. They plug into what exists: `nsLoss` and `dropNamespace`
+   deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `secret`, `memory`,
+   `size`, `setting-off`, `mac`, `build`, `layout`, `evicted`, `deleted`, `archived`) go only to the housekeeping log
+   and the person's summary line, never to the model, a page or a tool result: `secret` would tell a model that a
+   registered value reached its memory unfaked, an oracle on what the scrub misses. They plug into what exists: `nsLoss` and `dropNamespace`
    (`src/offscreen.ts`), `nsResetWords` (`src/python/ns-reset.ts`), `PY_HAS_RUN` for the resume divider. The wording is
    model-facing and goes to the coordinator with a bench check (`docs/spec/PROMPT_BUDGET.md`); this spec proposes no
    wording.
@@ -259,17 +266,42 @@ Each is a test or a row a builder writes.
     degrade every dict and set to quadratic time, which is what hash randomisation exists to prevent.
 11. **Privacy and secrets.** The image holds everything the cells read; it has the session's retention and is deleted
     with it.
-    - Privacy mode (`docs/spec/PRIVACY_MODE.md`) covers pages, not sandboxed Python ("sandboxed Python and `ml.sh` still
-      run"). Recommended: no image when the run's tab is covered, or "All tabs" is on, at the moment of taking
-      (`privacy`). Content read before the switch was set is not tracked: a stated limit.
-    - Registered secrets. Code reads every worker-served input faked (SECRET_HANDLES.md, "What the worker serves to code
-      is faked", ruling 133; `/files` bytes by rulings 100 and 101). But the same section's "Known limits" name what
-      still reaches code unfaked: a value split across two answers, a spelling no form matches, a value in a number,
-      date or boolean column. So a registered value CAN be in Python memory, and the image is a NEW place it is stored,
-      at rest, for as long as the session. Recommended rule: before the image is written, scan the uncompressed heap for
-      every registered form with the matcher `/files` reads already use (`secret-fake.ts`); on a hit, no image
-      (`secret`). A value held only as a number is not found: a stated limit. The scan's cost is unmeasured
-      (slice 0).
+    - Privacy mode needs no rule here (decided 2026-12-15; an image is taken whatever the switch says). Privacy mode
+      gates a run's reach into a covered tab (`docs/spec/PRIVACY_MODE.md`, "The choke points"), so a covered tab's
+      content does not enter Python while it is covered. What the heap holds came from before the cover, which is not
+      tracked, or from elsewhere. Each way page-derived content reaches a cell, read from main:
+
+      | Path into a cell | The gate for a covered tab |
+      | --- | --- |
+      | `python_exec`'s `tables:` from the page, and `ml.table` of a page table from a cell | `workerTableRead` (`src/sw/worker-tools.ts`) sends a page table to `ctx.media.table`; the read is `src/sw/worker-page-read.ts`, which calls `refuseIfCovered` then `delegateSend` (gate 1) |
+      | `python_exec`'s image media (geometry, pixels) | `src/sw/worker-media.ts`: geometry through `delegateSend` (gate 1), pixels through `workerShot` (gates 2 and 3) |
+      | `ml.table("current")` on a Sheet's tab, a relative path on the tab's site | `ctx.tabUrl()` is `tabUrlNow` (`src/sw/sw-run-host.ts`), which is `pageUrlShown` and reads a covered tab as no page (gate 6) |
+      | a `@tool:` value dereferenced in a cell (`ml.dereference`, `ml.table` of a pointer) | a stored value; no page tool can make a new one from a covered tab (gates 1 to 4), so it predates the cover |
+      | `ml.fetch` from a cell | plain only: `credentials`, `rendered` and `fresh` raise `Absent` (`src/sw/sw-ml-fetch.ts`), so it never carries the person's session; a relative URL resolves against no page (gate 6) |
+      | a cell a page started (`ml.pythonExec`), with its hoisted tables | the router refuses every page-started type from a covered tab (gate 9) |
+      | a file a page tool wrote under `/files` | none can: no page tool writes the tree (the dump into `agent/` is not built) |
+
+      Not a covered tab's content, and outside this rule: in "This tab" mode the model may still fetch the same URL with
+      the person's session through the `fetch_url` tool (`credentials` or `rendered`) or read a Sheet with their login,
+      when approved, since only "All tabs" covers the person's session (PRIVACY_MODE.md, ruling 2; gate 8). Such a
+      result can reach a cell as a `@tool:` value. A rule keyed on the run's own tab would not have stopped that either.
+    - Registered secrets. By design Python holds none: everything the worker serves to code reaches it faked
+      (SECRET_HANDLES.md, "What the worker serves to code is faked", ruling 133; `/files` bytes by rulings 100 and 101).
+      The residue is what that section's "Known limits" state: a value no form matches (split across two cells or two
+      answers, or a spelling not among its forms); a value held as a number, a decimal, a date or a boolean; an error's
+      text (which reads `[REDACTED]`, so it carries no value); the live page; the page's own `window.ml` in a main-world
+      exec. One more case: a value the person sent as is (the scrub of what the person sends spares it, SECRET_HANDLES.md,
+      "What the model can see of a secret", ruling 39) reaches the model, which can write it into a cell.
+    - What is already at rest. The session store keeps a tool result as the model saw it, after the scrub
+      (SECRET_HANDLES.md, the first table: "what the run stores beside a result" reads `[REDACTED:<NAME>]`; "What is
+      stored and exported stays what the model saw"). So a value a cell printed in a spelling no form matches is already
+      in the session's history in that spelling; one a form matches is stored as its marker. The image is a new place
+      only for values that stayed in memory unprinted, and for a split value a cell joined in memory.
+    - The scan, recommended and conditional. Before the image is written, scan the uncompressed heap for every
+      registered form with the matcher `/files` reads already use (`secret-fake.ts`); on a hit, no image (`secret`, to the
+      housekeeping log and the person only). Slice 0 measures its cost: if it takes more than a quarter of the take's
+      own time (copy plus compression), it is dropped and the residue above is a stated limit. A value held only as a
+      number is never found: a stated limit either way.
     - Never in a backup or the archive folder, never sent to a hub or another device (Conditions 1, the table's backup
       and hub rows). It is a rebuildable cache, and large.
 12. **Memory.** Copying a 241 MiB heap doubles the worker's memory for a moment (README, "What I could not establish";
@@ -297,9 +329,9 @@ Each is a test or a row a builder writes.
     first: a run cannot read, write, stat or list the image by any path (every row above); a tampered image (one flipped
     byte of `restricted.c`'s allow tables, a wrong layout, a truncation, an image copied from another session) is
     refused by the MAC before any write; the same images with the MAC key known are refused by the guard where the
-    layout differs; no page-started type reaches `files.delete` or the image; a privacy-covered run takes none; an
+    layout differs; no page-started type, tool, `ml.*` member or dialect form deletes, renames or moves a `system/` entry; an
     image of an outside-marked worker restores with the mark set; the model's line is identical whether the image was
-   skipped for a secret, for privacy or for a pending task.
+    skipped for a secret or for a pending task.
 19. **Internals risk.** The route uses Pyodide internals that are not public API: `_api.serializeHiwireState`,
     `_module.__hiwire_set`, `LDSO`, `wasmTable`, `growMemory`, `FS.createStream` (README, "What a design would have to
     record and guarantee"). In the worker they must be captured before the lockdown strips them, as `_api.on_fatal`
@@ -344,7 +376,7 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
 | 0 | MEASUREMENT in the real extension worker in Chrome: the restore works under the real lockdown and files mount; the internals captured before the strip; the boot-captured addresses stable; timings; `CompressionStream` gzip against a wasm zstd, both ways; the peak memory of a whole copy against a chunked one; the secret scan's cost. Added to `notebooks/python-snapshot/README.md` | no |
 | 1 | Loading order and hash seed made deterministic for every run, no image yet, with its cost in Chrome measured | yes (every run's boot) |
 | 2 | Take and restore, the MAC, the guard and the repairs, behind a setting OFF by default (in the DevTools Settings panel, AGENTS.md's rule for a new flag); the reserved `system` store and the person-only channel rule; delete on archive, on session delete and on invalidation; the sweep and its records; the facts of the truth line; the marks | yes, behind the setting |
-| 3 | The files panel's `system/` row and label, `files.delete`, the summary line, the flag, the storage overview's file-tree line | yes |
+| 3 | The files panel's `system/` row and label, the summary line, the flag, the storage overview's file-tree line. DEPENDS on the file-management spec's delete landing, with the requirements above | yes |
 | 4 | Optional fork change (README, "What a fork change would buy"): the built-in restore grows the memory to the image's size; `serializeHiwireState` takes the loaded-packages record, primitives and unknown objects as dead markers; the dynamic linker loads each library at the image's recorded bases, removing the seed pin and the sequential loads. Any fork commit or pin bump comes to the coordinator as a plan first | yes |
 
 ## How this relates to other specs
@@ -357,7 +389,8 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
   running task keeps its worker busy and no reap, hence no image, happens until it is idle; a held session that is
   idle is reaped and imaged like any other. Archive there ends the tasks; here it also deletes the image.
 - `docs/spec/FILE_ATTACHMENTS.md` owns the file tree, its layout and its panel; this spec adds a third top-level
-  folder that only the person's listing names, and asks that spec's delete command to exist.
+  folder that only the person's listing names. The person's delete is the planned file-management spec's (FILE_MANAGE,
+  not yet written); this spec states only its requirements on it.
 - `docs/spec/SESSION_SUMMARY.md` lists "Python kernel loaded" as needed; the summary line here is that row's saved
   half.
 - `docs/spec/REPL_STATE_SLOT.md` (open question) is about the model knowing which names exist; a restore makes the
@@ -366,7 +399,7 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
 ## Open points
 
 1. The folder's and the file's names (`system/`, `python-state`), and the panel's label for the folder.
-2. Whether `files.delete` is general (also `agent/`) or reserved-folder-only in its first slice.
+2. Whether the file-management spec's delete lands before slice 3, or slice 3 waits for it.
 3. Where the MAC key lives: `chrome.storage.local` is the fakes' key's class, but `storage.local` is readable by the
    extension's content scripts by default; whether to restrict its access level, or keep the key in
    `chrome.storage.session` (lost at a browser restart, which deletes every image by failing the MAC). What main does
@@ -381,8 +414,7 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
 5. Pending tasks: skip (recommended) or cancel.
 6. Compression: gzip through `CompressionStream`, or a wasm zstd as a new dependency (coordinator first).
 7. The quota figures (256 MiB per image, 1 GiB per profile) and the eviction order.
-8. The privacy rule (no image while the run's tab is covered) and the secret rule (scan, no image on a hit); the scan's
-   cost.
+8. The secret rule (scan, no image on a hit), kept only if slice 0 measures it under a quarter of the take's time.
 9. Whether `PYTHONHASHSEED` is removed from `os.environ` after the boot, so a cell cannot print it.
 10. The core's identity for the cheap check: a generated constant from `build.mjs` (recommended), or the lock plus a
     hashed wasm.
