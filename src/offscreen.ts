@@ -61,6 +61,7 @@ import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
+import { JsHost, jsTableRefusal, type JsWorkerLike } from "./js-sandbox/js-host";
 import { shownText } from "./python/pkg-card";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
@@ -236,7 +237,21 @@ type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // document's to stamp — the worker never sees it (LANE_1_PR2_DESIGN.md "Who stamps the handle"). An
 // `ask` first answer is NOT relayed down: the cell's `send` stays pending until the later `ML_ANSWER`
 // push, matched by `client`, arrives here.
-const wireByClient = new Map<string, { post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string> }>();   // state: plumbing — one in-flight cell each
+// `sandbox` is whose cell the entry serves: one handle is bound to ONE sandbox at a time, and each side relays a call only
+// on an entry that is its own, so even two equal handles never carry one sandbox's answer to the other's worker.
+const wireByClient = new Map<string, { sandbox: "py" | "js"; post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string> }>();   // state: plumbing — one in-flight cell each
+
+/**
+ * Unbind a Python cell's wire handle at its end, whichever end it is (a result, a kill, a timeout): the entry is the
+ * cell's own only while it is Python's and names this cell's run id, so a later bind of the same handle is left alone.
+ * @param id the cell's `PY_RUN` id
+ * @param wire the cell's wire stamp, absent for a cell with no wire
+ */
+function unbindPyWire(id: number, wire: WireStamp | undefined): void {
+    if (!wire) return;
+    const entry = wireByClient.get(wire.client);
+    if (entry?.sandbox === "py" && entry.runMsgId === id) wireByClient.delete(wire.client);
+}
 
 /**
  * Post a wire call's final answer to the cell that made it. An `ml.table` answer over a stored table or a `/files/` file
@@ -250,7 +265,9 @@ async function postWireAnswer(client: string, seq: number, answer: unknown): Pro
     if (!entry) return;
     const call = entry.calls.get(seq);
     entry.calls.delete(seq);
-    const ready = call === "table"
+    // A JS cell has no reader for a table's bytes: refused here, before the store, the file or the secret forms are read.
+    const refusal = call === "table" && entry.sandbox === "js" ? jsTableRefusal(answer) : null;
+    const ready = refusal ? { answer: refusal } : call === "table"
         ? await tableAnswerBytes(answer, {
             stored: async (key) => { const { row, blob } = await store().get(key); return { format: row.format, buffer: await blob.arrayBuffer() }; },
             file: (path) => readWholeFile(entry.principal, path, ML_TABLE_FILE_MAX),
@@ -312,6 +329,7 @@ function killAfter(id: number, ms: number, error: string | ((why: CellCancelWhy)
             text = String(error);   // a timeout's kill carries its own sentence
         }
         pending.delete(id);
+        unbindPyWire(id, entry.wire);
         // Past the cell's own code: the cancel was spending a task the cell left, which would not stop (a loop inside a
         // C function is beyond the spend's bound, python-runtime.ts). Not the cell's computation, so not "simplify".
         entry.resolve({ ok: false, stdout: "", error: entry.spending && reason === "timeout" ? SPEND_KILLED : text, ...(reason === "stopped" ? { stopped: "restarted" as const } : {}), ...(entry.markSet ? { markSet: true as const } : {}) });
@@ -396,6 +414,7 @@ function killWorker(principal: string, reason: string): void {
         clearTimeout(p.timer);
         p.resolve({ ok: false, stdout: "", error: MEMORY_DEATH.test(reason) ? memoryKilled(reason, !!p.spending) : `Python worker stopped (${reason}).` });
         pending.delete(id);
+        unbindPyWire(id, p.wire);
     }
 }
 
@@ -566,7 +585,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
             const entry = own(e.data.id, "ml-call");
             const wire = entry?.wire;
             const { seq, call, args } = e.data.mlCall as { seq: number; call: string; args: unknown[] };
-            if (!wire) {
+            if (!wire || wireByClient.get(wire.client)?.sandbox !== "py") {
                 w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Refused", message: "this cell has no ml wire" } } } });
                 return;
             }
@@ -613,7 +632,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                 Object.assign(result, { stdout: result.stdout ? `${line}\n${result.stdout}` : line, nsReset: line, nsResetAt: loss.at });
             }
         }
-        if (entry) { pending.delete(id); clearTimeout(entry.timer); entry.resolve(result); armReap(entry.principal); }
+        if (entry) { pending.delete(id); unbindPyWire(id, entry.wire); clearTimeout(entry.timer); entry.resolve(result); armReap(entry.principal); }
         // The kernel death's namespace record is `killWorker`'s (`dropNamespace`, reason "kernel-death"): one writer.
         if (died && workers.get(principal)?.w === w) killWorker(principal, "kernel-death");
     };
@@ -808,7 +827,7 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // THE `ml` WIRE: the handle stays HERE. The worker is told only that this run has a wire and which
         // run's namespace it is — never `client` (LANE_1_PR2_DESIGN.md, "Who stamps the handle").
         if ((inside && Array.isArray(libraries?.libraries) && libraries.libraries.length) || libraries?.library) libraryPrincipals.add(principal);
-        if (wire) wireByClient.set(wire.client, { post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map() });
+        if (wire && wireByClient.get(wire.client)?.sandbox !== "js") wireByClient.set(wire.client, { sandbox: "py", post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map() });
         // A leased cell always streams to this document, which keeps its tail; the chunks go on only for a `streamId`.
         w.postMessage({ id, code, image, hardened, stream: stream || cell !== undefined, ...(wire ? { wire: true, run: wire.run } : {}), ...(env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(bench?.persist ? { persist: true } : {}), ...(bench?.reset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}),
             // The person's approved tier 3 libraries ride an inside run; a library op (its card's shape, its load after
@@ -865,6 +884,49 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
         void imageWorkers.compact({ url: msg.url }).then(sendResponse);
         return true;
     }
+    return undefined;
+});
+
+// ---- The JS sandbox (js-host.ts, docs/spec/JS_SANDBOX.md): an approved script of a run with no page ----
+// One js-worker per run; its `ml` calls go out as Python's do, stamped HERE with the step's client handle, and their
+// answers come back through `wireByClient`, so `ML_ANSWER` and `postWireAnswer` serve both sandboxes.
+const jsHost = new JsHost({   // state: plumbing — its workers die with this document
+    newWorker: () => new Worker(chrome.runtime.getURL("js-worker.js"), { name: "js" }) as unknown as JsWorkerLike,
+    bindWire: (wire, post, cellId) => {
+        if (wireByClient.has(wire.client)) return false;   // bound already, to either sandbox: this cell gets no wire
+        const stamp: WireStamp = { client: wire.client, run: wire.run, worker: true };
+        wireByClient.set(wire.client, { sandbox: "js", post, runMsgId: cellId, principal: `run:${wire.run}`, fakeKey: fakeKeyOf(stamp, wire.client), calls: new Map() });
+        return true;
+    },
+    unbindWire: (wire, cellId) => {
+        const entry = wireByClient.get(wire.client);
+        if (entry?.sandbox === "js" && entry.runMsgId === cellId) wireByClient.delete(wire.client);
+    },
+    relay: (wire, { seq, call, args }, failed) => {
+        const entry = wireByClient.get(wire.client);
+        if (entry?.sandbox !== "js") { failed("this cell has no ml wire"); return; }
+        entry.calls.set(seq, call);
+        chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args })
+            .then((answer: { seq?: number; ask?: unknown } | undefined) => {
+                if (answer && typeof answer === "object" && "ask" in answer) return;   // the later ML_ANSWER resolves it
+                return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
+            })
+            .catch((err: unknown) => failed(String((err as Error)?.message || err)));
+    },
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    now: () => performance.now(),
+});
+
+chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
+    // The service worker's word only: a run's approved cell (JS_RUN), and a run's end (JS_END_RUN).
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
+    if (msg?.type === "JS_RUN" && typeof msg.run === "string" && msg.run && typeof msg.script === "string") {
+        const wire = msg.wire && typeof msg.wire.client === "string" ? { client: String(msg.wire.client), run: msg.run } : undefined;
+        void jsHost.runCell(msg.run, msg.script, wire).then(sendResponse);
+        return true;
+    }
+    if (msg?.type === "JS_END_RUN" && typeof msg.run === "string") jsHost.endRun(msg.run);
     return undefined;
 });
 
@@ -1088,9 +1150,11 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 
 // THE `ml` WIRE'S LATER ANSWER (ML_WIRE.md): a call that answered `ask` first is resolved here when the
 // person decides. Matched by the client handle this document stamped; the worker is told only `seq` +
-// the answer. Not in HANDLE_MAP — only the worker's `deliverLater` push reaches this listener.
-chrome.runtime.onMessage.addListener((msg: any, _sender, sendResponse) => {
+// the answer. Not in HANDLE_MAP, and answered only to the service worker's `deliverLater` push: a content script
+// or a tab-relayed sender (any sender with `tab`) never feeds an answer to a cell.
+chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type !== "ML_ANSWER" || typeof msg.client !== "string") return undefined;
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
     if (!wireByClient.has(msg.client)) return undefined;
     void postWireAnswer(msg.client, msg.answer?.seq, msg.answer);
     sendResponse({ ok: true });
