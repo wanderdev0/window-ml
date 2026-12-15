@@ -1,0 +1,3775 @@
+{
+  "commit": "ba53dfe7ec929a9544bbf99408f0b2479bed6b17",
+  "extracted_at": "2026-12-15T09:47:42+00:00",
+  "rows": {
+    "cores": {
+      "fork": {
+        "buildId": "8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "wasmBytes": 9619465
+      },
+      "oldFork": {
+        "buildId": "0a62e65117b41d36e837182e3eec57d75a664bb5521fbb56b07d0b4f1327f313",
+        "wasmBytes": 9618949
+      },
+      "stock": {
+        "buildId": "2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05",
+        "wasmBytes": 9596462
+      }
+    },
+    "date": "2026-12-15T09:11:08.982Z",
+    "item": "breaks",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "node": "v26.12.1",
+      "platform": "darwin"
+    },
+    "rows": [
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "async": {
+            "ok": true,
+            "value": "{\"sleep\": \"'woke'\", \"jsPromise\": \"7\"}"
+          },
+          "fdReuse": {
+            "ok": true,
+            "value": "(5, 3, 'line1\\nline2\\nline3\\n')"
+          },
+          "fileFresh": {
+            "ok": true,
+            "value": "line1\nline2\nline3\n"
+          },
+          "fileRead": {
+            "ok": true,
+            "value": "line2\n"
+          },
+          "fileSeekRead": {
+            "ok": true,
+            "value": "line1\nline2\nline3\n"
+          },
+          "fileWrite": {
+            "ok": true,
+            "value": "flushed"
+          },
+          "jsGlobalPath": {
+            "ok": true,
+            "value": "int"
+          },
+          "jsMethod": {
+            "ok": true,
+            "value": "1"
+          },
+          "jsNew": {
+            "ok": true,
+            "value": "True"
+          },
+          "jsObject": {
+            "ok": true,
+            "value": "5"
+          },
+          "newTask": {
+            "ok": true,
+            "value": "fresh task ran"
+          },
+          "random": {
+            "ok": true,
+            "value": "[0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          },
+          "timeMoves": {
+            "ok": true,
+            "value": "True"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 2,
+          "immortals": 3,
+          "primitive": 1,
+          "slots": 11
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "out": "breaks-1.json",
+          "role": "make-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.48,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 358,
+        "sha256": "fcbbc289ee8b71cbe9778ea4d4770127a6814ab11b3bbae2b249f1c013c6c502",
+        "size": {
+          "gzip": 6000889,
+          "gzipMs": 355.78,
+          "pages": 480,
+          "raw": 31457280,
+          "zeroPages": 202,
+          "zstd": 6005796,
+          "zstdDecompressMs": 16.06,
+          "zstdMs": 35.85
+        },
+        "streams": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "t": {
+          "boot": 809.09,
+          "copy": 2.68,
+          "load": 0.01,
+          "setup": 46.51
+        },
+        "tableAdded": [],
+        "variant": "make (expected values)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "async": {
+            "ok": true,
+            "value": "{\"sleep\": \"pending\", \"jsPromise\": \"pending\"}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "async",
+          "out": "breaks-2.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.48,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "async",
+        "rssMB": 314,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 805.3,
+          "check": 813.32,
+          "decompress": 19.17,
+          "load": 0,
+          "overwrite": 1.81,
+          "read": 0.61,
+          "total": 1642.95
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileRead": {
+            "ok": true,
+            "value": "line2\n"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileRead",
+          "out": "breaks-3.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.48,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileRead",
+        "rssMB": 295,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 823.28,
+          "check": 5.83,
+          "decompress": 19.73,
+          "load": 0,
+          "overwrite": 1.76,
+          "read": 0.59,
+          "total": 854
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileWrite": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fileWrite",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileWrite",
+          "out": "breaks-4.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileWrite",
+        "rssMB": 314,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 805.81,
+          "check": 7.29,
+          "decompress": 19.74,
+          "load": 0,
+          "overwrite": 2.2,
+          "read": 0.61,
+          "total": 839.61
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileFresh": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | FileNotFoundError: [Errno 44] No such file or directory: '/home/pyodide/data.txt'",
+            "fatal": false,
+            "label": "fileFresh",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileFresh",
+          "out": "breaks-5.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileFresh",
+        "rssMB": 315,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 824.16,
+          "check": 7.26,
+          "decompress": 19.83,
+          "load": 0,
+          "overwrite": 2.88,
+          "read": 0.56,
+          "total": 858.2
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileSeekRead": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fileSeekRead",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileSeekRead",
+          "out": "breaks-6.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileSeekRead",
+        "rssMB": 316,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 816.12,
+          "check": 7.6,
+          "decompress": 19.77,
+          "load": 0,
+          "overwrite": 1.78,
+          "read": 0.59,
+          "total": 848.98
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fdReuse": {
+            "ok": true,
+            "value": "(3, 3, 'OTHER FILE')"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fdReuse",
+          "out": "breaks-7.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fdReuse",
+        "rssMB": 315,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 824.12,
+          "check": 8.14,
+          "decompress": 20.98,
+          "load": 0,
+          "overwrite": 2.06,
+          "read": 0.64,
+          "total": 858.94
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "jsObject": {
+            "error": "  File \"<repo>/notebooks/python-snapshot/snap-child.mjs\", line 148, in Object.get |   File \"<repo>/notebooks/python-snapshot/snap-child.mjs\", line 147, in fail | pyodide.ffi.JsException: Error: JS reference lost in a snapshot restore ([object Object] Object)",
+            "fatal": false,
+            "label": "jsObject",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "jsObject",
+          "out": "breaks-8.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "jsObject",
+        "rssMB": 326,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 810.51,
+          "check": 32.18,
+          "decompress": 19.33,
+          "load": 0,
+          "overwrite": 2.05,
+          "read": 0.57,
+          "total": 867.68
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "jsGlobalPath": {
+            "ok": true,
+            "value": "int"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "jsGlobalPath",
+          "out": "breaks-9.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "jsGlobalPath",
+        "rssMB": 317,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 824.71,
+          "check": 6.05,
+          "decompress": 19.89,
+          "load": 0,
+          "overwrite": 1.98,
+          "read": 0.61,
+          "total": 856.38
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "jsMethod": {
+            "ok": true,
+            "value": "1"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "jsMethod",
+          "out": "breaks-10.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.18,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "jsMethod",
+        "rssMB": 314,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 817.72,
+          "check": 6.68,
+          "decompress": 20.09,
+          "load": 0,
+          "overwrite": 2.06,
+          "read": 0.62,
+          "total": 850.16
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "jsNew": {
+            "ok": true,
+            "value": "True"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "jsNew",
+          "out": "breaks-11.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.18,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "jsNew",
+        "rssMB": 297,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 845.98,
+          "check": 6.93,
+          "decompress": 22.04,
+          "load": 0,
+          "overwrite": 2.38,
+          "read": 0.59,
+          "total": 880.81
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "random": {
+            "ok": true,
+            "value": "[0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "random",
+          "out": "breaks-12.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.18,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "random",
+        "rssMB": 313,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 885.91,
+          "check": 9.63,
+          "decompress": 33.45,
+          "load": 0.01,
+          "overwrite": 4.96,
+          "read": 0.99,
+          "total": 939.28
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          },
+          "timeMoves": {
+            "ok": true,
+            "value": "True"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "timeMoves",
+          "out": "breaks-13.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.18,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "timeMoves",
+        "rssMB": 321,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 1143.48,
+          "check": 8.23,
+          "decompress": 25.4,
+          "load": 0.01,
+          "overwrite": 4.09,
+          "read": 0.67,
+          "total": 1187.3
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "newTask": {
+            "ok": true,
+            "value": "fresh task ran"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "newTask",
+          "out": "breaks-14.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.37,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "newTask",
+        "rssMB": 316,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 827.2,
+          "check": 61.53,
+          "decompress": 21.5,
+          "load": 0.01,
+          "overwrite": 2.17,
+          "read": 0.61,
+          "total": 916.65
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "async": {
+            "error": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set).",
+            "fatal": true,
+            "hang": false,
+            "label": "async",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). | Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | Error: Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "async",
+          "out": "breaks-15.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.37,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "async",
+        "rssMB": 331,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 797.1,
+          "check": 26.99,
+          "decompress": 19.51,
+          "load": 0,
+          "overwrite": 1.69,
+          "read": 0.6,
+          "total": 848.7
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileRead": {
+            "ok": true,
+            "value": "line2\n"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileRead",
+          "out": "breaks-16.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.37,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileRead",
+        "rssMB": 298,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 787.7,
+          "check": 6.5,
+          "decompress": 16.18,
+          "load": 0,
+          "overwrite": 1.79,
+          "read": 0.58,
+          "total": 816.02
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileWrite": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fileWrite",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileWrite",
+          "out": "breaks-17.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.37,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileWrite",
+        "rssMB": 313,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 790.98,
+          "check": 7.18,
+          "decompress": 19.71,
+          "load": 0,
+          "overwrite": 1.82,
+          "read": 0.6,
+          "total": 822.93
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileFresh": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | FileNotFoundError: [Errno 44] No such file or directory: '/home/pyodide/data.txt'",
+            "fatal": false,
+            "label": "fileFresh",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileFresh",
+          "out": "breaks-18.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.37,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileFresh",
+        "rssMB": 311,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 793.47,
+          "check": 7.29,
+          "decompress": 19.38,
+          "load": 0,
+          "overwrite": 1.8,
+          "read": 0.58,
+          "total": 825.14
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileSeekRead": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fileSeekRead",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileSeekRead",
+          "out": "breaks-19.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.37,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileSeekRead",
+        "rssMB": 298,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 793.09,
+          "check": 7.44,
+          "decompress": 19.19,
+          "load": 0,
+          "overwrite": 1.73,
+          "read": 0.59,
+          "total": 825.46
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fdReuse": {
+            "ok": true,
+            "value": "(3, 3, 'OTHER FILE')"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fdReuse",
+          "out": "breaks-20.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.58,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fdReuse",
+        "rssMB": 313,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 797.51,
+          "check": 6.59,
+          "decompress": 19.17,
+          "load": 0,
+          "overwrite": 1.85,
+          "read": 0.58,
+          "total": 828.3
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "jsObject": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "jsObject",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "jsObject",
+          "out": "breaks-21.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.58,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "jsObject",
+        "rssMB": 297,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 804.92,
+          "check": 8.09,
+          "decompress": 16.01,
+          "load": 0,
+          "overwrite": 2.25,
+          "read": 0.6,
+          "total": 834.73
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "jsGlobalPath": {
+            "error": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set).",
+            "fatal": false,
+            "label": "jsGlobalPath",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set)."
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "jsGlobalPath",
+          "out": "breaks-22.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.58,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "jsGlobalPath",
+        "rssMB": 309,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 800.11,
+          "check": 27.45,
+          "decompress": 15.98,
+          "load": 0,
+          "overwrite": 1.99,
+          "read": 0.59,
+          "total": 848.91
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "jsMethod": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "jsMethod",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "jsMethod",
+          "out": "breaks-23.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.58,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "jsMethod",
+        "rssMB": 316,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 806.84,
+          "check": 6.86,
+          "decompress": 20.23,
+          "load": 0.01,
+          "overwrite": 2.96,
+          "read": 0.55,
+          "total": 840.3
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "jsNew": {
+            "error": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set).",
+            "fatal": true,
+            "label": "jsNew",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). | Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | Error: Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "jsNew",
+          "out": "breaks-24.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.58,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "jsNew",
+        "rssMB": 318,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 777.5,
+          "check": 26.76,
+          "decompress": 18.98,
+          "load": 0,
+          "overwrite": 1.96,
+          "read": 0.61,
+          "total": 829.28
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "random": {
+            "ok": true,
+            "value": "[0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "random",
+          "out": "breaks-25.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 9.13,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "random",
+        "rssMB": 294,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 799.1,
+          "check": 7.57,
+          "decompress": 15.42,
+          "load": 0,
+          "overwrite": 1.92,
+          "read": 0.51,
+          "total": 827.37
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          },
+          "timeMoves": {
+            "ok": true,
+            "value": "True"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "timeMoves",
+          "out": "breaks-26.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 9.13,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "timeMoves",
+        "rssMB": 313,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 806.11,
+          "check": 5.77,
+          "decompress": 19.39,
+          "load": 0,
+          "overwrite": 1.87,
+          "read": 0.63,
+          "total": 836.4
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "newTask": {
+            "error": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set).",
+            "fatal": true,
+            "hang": false,
+            "label": "newTask",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). | Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | Error: Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "newTask",
+          "out": "breaks-27.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 9.13,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "newTask",
+        "rssMB": 321,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 783.3,
+          "check": 26.79,
+          "decompress": 19.61,
+          "load": 0,
+          "overwrite": 1.83,
+          "read": 0.63,
+          "total": 834.85
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileRead": {
+            "ok": true,
+            "value": "line2\n"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileRead",
+          "out": "breaks-28.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 9.13,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileRead",
+        "rssMB": 314,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 786.5,
+          "check": 5.59,
+          "decompress": 19.9,
+          "load": 0,
+          "overwrite": 1.84,
+          "read": 0.58,
+          "total": 817.81
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed first"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileWrite": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fileWrite",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileWrite",
+          "out": "breaks-29.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 9.13,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileWrite",
+        "rssMB": 306,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 788.54,
+          "check": 7.06,
+          "decompress": 19.32,
+          "load": 0,
+          "overwrite": 1.56,
+          "read": 0.55,
+          "total": 820.48
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed first"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileFresh": {
+            "ok": true,
+            "value": "line1\nline2\nline3\n"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileFresh",
+          "out": "breaks-30.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 9.13,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileFresh",
+        "rssMB": 316,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 805.13,
+          "check": 6.19,
+          "decompress": 19.36,
+          "load": 0,
+          "overwrite": 1.89,
+          "read": 0.55,
+          "total": 836.46
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed first"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileSeekRead": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fileSeekRead",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileSeekRead",
+          "out": "breaks-31.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.08,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileSeekRead",
+        "rssMB": 300,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 794.24,
+          "check": 7.04,
+          "decompress": 17.59,
+          "load": 0,
+          "overwrite": 2.06,
+          "read": 0.59,
+          "total": 824.99
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed first"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fdReuse": {
+            "ok": true,
+            "value": "(3, 3, 'OTHER FILE')"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fdReuse",
+          "out": "breaks-32.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.08,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fdReuse",
+        "rssMB": 314,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 805,
+          "check": 6.51,
+          "decompress": 19.9,
+          "load": 0,
+          "overwrite": 1.87,
+          "read": 0.58,
+          "total": 837.41
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed first"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileRead": {
+            "ok": true,
+            "value": "line2\n"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "fdsTaken": [
+          3,
+          4
+        ],
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileRead",
+          "out": "breaks-33.json",
+          "repairFds": true,
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.08,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileRead",
+        "rssMB": 314,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 795.5,
+          "check": 6.1,
+          "decompress": 19.76,
+          "load": 0,
+          "overwrite": 2.12,
+          "read": 0.56,
+          "total": 827.26
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed, dead fds reserved"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileWrite": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fileWrite",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "fdsTaken": [
+          3,
+          4
+        ],
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileWrite",
+          "out": "breaks-34.json",
+          "repairFds": true,
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.08,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileWrite",
+        "rssMB": 295,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 787.08,
+          "check": 10.51,
+          "decompress": 15.75,
+          "load": 0,
+          "overwrite": 3.01,
+          "read": 0.54,
+          "total": 820.44
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed, dead fds reserved"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileFresh": {
+            "ok": true,
+            "value": "line1\nline2\nline3\n"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "fdsTaken": [
+          3,
+          4
+        ],
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileFresh",
+          "out": "breaks-35.json",
+          "repairFds": true,
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.08,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileFresh",
+        "rssMB": 316,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 812.19,
+          "check": 5.97,
+          "decompress": 19.64,
+          "load": 0,
+          "overwrite": 2.06,
+          "read": 0.62,
+          "total": 844.17
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed, dead fds reserved"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fileSeekRead": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 1, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fileSeekRead",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "fdsTaken": [
+          3,
+          4
+        ],
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fileSeekRead",
+          "out": "breaks-36.json",
+          "repairFds": true,
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.8,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fileSeekRead",
+        "rssMB": 326,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 803.98,
+          "check": 6.93,
+          "decompress": 18.73,
+          "load": 0,
+          "overwrite": 1.57,
+          "read": 0.52,
+          "total": 835.73
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed, dead fds reserved"
+      },
+      {
+        "case": "pending",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fdReuse": {
+            "error": "    coroutine = eval(self.code, globals, locals) |   File \"<exec>\", line 6, in <module> | OSError: [Errno 8] Bad file descriptor",
+            "fatal": false,
+            "label": "fdReuse",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "fdsTaken": [
+          3,
+          4
+        ],
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncPending": true,
+          "breaks": true,
+          "core": "fork",
+          "fsReplay": true,
+          "image": "x-pending.zst",
+          "meta": "x-pending.meta.json",
+          "only": "fdReuse",
+          "out": "breaks-37.json",
+          "repairFds": true,
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.8,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "fdReuse",
+        "rssMB": 316,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 814.86,
+          "check": 9.15,
+          "decompress": 20.34,
+          "load": 0,
+          "overwrite": 3.35,
+          "read": 0.55,
+          "total": 851.5
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, repaired, FS replayed, dead fds reserved"
+      },
+      {
+        "case": "cancelled",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "async": {
+            "ok": true,
+            "value": "{\"sleep\": \"cancelled\", \"jsPromise\": \"cancelled\"}"
+          },
+          "fdReuse": {
+            "ok": true,
+            "value": "(5, 3, 'line1\\nline2\\nline3\\n')"
+          },
+          "fileFresh": {
+            "ok": true,
+            "value": "line1\nline2\nline3\n"
+          },
+          "fileRead": {
+            "ok": true,
+            "value": "line2\n"
+          },
+          "fileSeekRead": {
+            "ok": true,
+            "value": "line1\nline2\nline3\n"
+          },
+          "fileWrite": {
+            "ok": true,
+            "value": "flushed"
+          },
+          "jsGlobalPath": {
+            "ok": true,
+            "value": "int"
+          },
+          "jsMethod": {
+            "ok": true,
+            "value": "1"
+          },
+          "jsNew": {
+            "ok": true,
+            "value": "True"
+          },
+          "jsObject": {
+            "ok": true,
+            "value": "5"
+          },
+          "newTask": {
+            "ok": true,
+            "value": "fresh task ran"
+          },
+          "random": {
+            "ok": true,
+            "value": "[0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          },
+          "timeMoves": {
+            "ok": true,
+            "value": "True"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 2,
+          "immortals": 3,
+          "primitive": 1,
+          "slots": 11
+        },
+        "idle": "0",
+        "job": {
+          "asyncCancelled": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-cancelled.zst",
+          "out": "breaks-38.json",
+          "role": "make-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.8,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 335,
+        "sha256": "517ef817c325e4d0ac96ac374680487a6d61b4ce15f039d13efe1b8b5b4fabca",
+        "size": {
+          "gzip": 5999771,
+          "gzipMs": 352.13,
+          "pages": 480,
+          "raw": 31457280,
+          "zeroPages": 202,
+          "zstd": 6004950,
+          "zstdDecompressMs": 18.82,
+          "zstdMs": 35.67
+        },
+        "streams": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "t": {
+          "boot": 864.37,
+          "copy": 2.63,
+          "load": 0,
+          "setup": 70.42
+        },
+        "tableAdded": [],
+        "variant": "make (expected values)"
+      },
+      {
+        "case": "cancelled",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "async": {
+            "ok": true,
+            "value": "{\"sleep\": \"cancelled\", \"jsPromise\": \"cancelled\"}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncCancelled": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-cancelled.zst",
+          "meta": "x-cancelled.meta.json",
+          "only": "async",
+          "out": "breaks-39.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.73,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "async",
+        "rssMB": 314,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 800.33,
+          "check": 815.52,
+          "decompress": 19.5,
+          "load": 0,
+          "overwrite": 2.08,
+          "read": 0.94,
+          "total": 1641.62
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "cancelled",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "newTask": {
+            "ok": true,
+            "value": "fresh task ran"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 2,
+          "slots": 11
+        },
+        "immortals": {
+          "here": 0,
+          "image": 3
+        },
+        "job": {
+          "asyncCancelled": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-cancelled.zst",
+          "meta": "x-cancelled.meta.json",
+          "only": "newTask",
+          "out": "breaks-40.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.73,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "newTask",
+        "rssMB": 316,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 814.07,
+          "check": 61.24,
+          "decompress": 19.36,
+          "load": 0,
+          "overwrite": 1.95,
+          "read": 0.58,
+          "total": 900.02
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs repaired (dead markers)"
+      },
+      {
+        "case": "cancelled",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "async": {
+            "error": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set).",
+            "fatal": true,
+            "hang": false,
+            "label": "async",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). | Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | Error: Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "asyncCancelled": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-cancelled.zst",
+          "meta": "x-cancelled.meta.json",
+          "only": "async",
+          "out": "breaks-41.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.73,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "async",
+        "rssMB": 309,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 792.42,
+          "check": 25.5,
+          "decompress": 15.56,
+          "load": 0,
+          "overwrite": 1.65,
+          "read": 0.61,
+          "total": 838.67
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "cancelled",
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "newTask": {
+            "error": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set).",
+            "fatal": true,
+            "hang": false,
+            "label": "newTask",
+            "ok": false
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). | Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | Error: Pyodide internal error: Argument to hiwire_get is falsy (but error indicator is not set). |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "asyncCancelled": true,
+          "breaks": true,
+          "core": "fork",
+          "image": "x-cancelled.zst",
+          "meta": "x-cancelled.meta.json",
+          "only": "newTask",
+          "out": "breaks-42.json",
+          "repairHiwire": false,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.73,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "only": "newTask",
+        "rssMB": 332,
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 794.62,
+          "check": 28.09,
+          "decompress": 19.68,
+          "load": 0,
+          "overwrite": 1.52,
+          "read": 0.54,
+          "total": 847.26
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        },
+        "variant": "direct, JS refs NOT repaired"
+      },
+      {
+        "case": "builtin",
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "fdReuse": {
+            "ok": true,
+            "value": "(5, 3, 'line1\\nline2\\nline3\\n')"
+          },
+          "fileFresh": {
+            "ok": true,
+            "value": "line1\nline2\nline3\n"
+          },
+          "fileRead": {
+            "ok": true,
+            "value": "line2\n"
+          },
+          "fileSeekRead": {
+            "ok": true,
+            "value": "line1\nline2\nline3\n"
+          },
+          "fileWrite": {
+            "ok": true,
+            "value": "flushed"
+          },
+          "jsGlobalPath": {
+            "ok": true,
+            "value": "int"
+          },
+          "jsMethod": {
+            "ok": true,
+            "value": "1"
+          },
+          "jsNew": {
+            "ok": true,
+            "value": "True"
+          },
+          "jsObject": {
+            "ok": true,
+            "value": "5"
+          },
+          "newTask": {
+            "ok": true,
+            "value": "fresh task ran"
+          },
+          "random": {
+            "ok": true,
+            "value": "[0.010169169457068361, 0.8252065092537432, 0.2986398551995928]"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          },
+          "timeMoves": {
+            "ok": true,
+            "value": "True"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "breaks": true,
+          "core": "fork",
+          "image": "x-bi.bin",
+          "out": "breaks-43.json",
+          "role": "make-builtin",
+          "stage": "x"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 10.73,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": false,
+        "rssMB": 225,
+        "snapshotError": "Can't serialize object at index 9",
+        "t": {
+          "boot": 781.52,
+          "load": 0,
+          "setup": 4.5
+        },
+        "tableAdded": [],
+        "variant": "make-builtin with live JS refs"
+      }
+    ]
+  },
+  "source": {
+    "item": "breaks",
+    "raw": "$SNAP_SCRATCH/raw/breaks.json",
+    "script": "notebooks/python-snapshot/measure-snapshot.mjs"
+  }
+}
