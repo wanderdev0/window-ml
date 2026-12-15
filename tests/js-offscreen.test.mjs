@@ -78,9 +78,10 @@ test("a JS cell's ml call goes out stamped with its handle and run, and the answ
         const { answer, w, post } = await jsCell("r1", "mlw-j1");
         assert.equal(post.wire, true);
         assert.ok(!JSON.stringify(post).includes("mlw-j1"), "the handle never reaches the worker");
-        w.reply({ id: post.id, mlCall: { seq: 1, call: "config", args: [], client: "forged", run: "forged" } });
+        w.reply({ id: post.id, mlCall: { seq: 1, call: "config", args: [{ client: "mlw-other", run: "other" }], client: "forged", run: "forged" } });
         await tick();
-        assert.deepEqual([mlCalls().at(-1).client, mlCalls().at(-1).run], ["mlw-j1", "r1"]);
+        assert.deepEqual([mlCalls().at(-1).client, mlCalls().at(-1).run], ["mlw-j1", "r1"], "neither the call's fields nor its arguments stamp it");
+        assert.deepEqual(mlCalls().at(-1).args, [{ client: "mlw-other", run: "other" }], "the arguments go as they are, as arguments");
         assert.deepEqual(w.posts.at(-1), { id: post.id, mlAnswer: { seq: 1, answer: { seq: 1, value: 7 } } });
         w.reply({ id: post.id, mlCall: { seq: 2, call: "gated", args: [] } });
         await tick();
@@ -179,9 +180,15 @@ test("the handle's entry is gone after the kill (an interrupt that did not land)
 });
 
 test("the handle's entry is gone after the run ends (JS_END_RUN), and the cell in flight reads the kill", async () => {
-    const js = await jsCell("end-run", "mlw-end-run");
-    assert.equal(await send({ type: "JS_END_RUN", run: "end-run" }), undefined);
-    assert.equal((await js.answer).stop, "kill");
+    // Under mock timers no bound can end the cell, so only JS_END_RUN can answer it; a real-time race says if it did not.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    let js;
+    try {
+        js = await jsCell("end-run", "mlw-end-run");
+        assert.equal(await send({ type: "JS_END_RUN", run: "end-run" }), undefined);
+        const got = await Promise.race([js.answer, new Promise((r) => realSetTimeout(() => r("not answered"), 1_000))]);
+        assert.equal(got?.stop, "kill", "the run's end, not a bound, ended the cell");
+    } finally { mock.timers.reset(); }
     assert.equal(js.w.terminated, true);
     await assertGone("mlw-end-run");
 });

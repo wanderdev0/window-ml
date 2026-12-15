@@ -44,6 +44,16 @@ test("JS_RUN carries the run, the script and the handle of one open client: full
     assert.ok(c.deadline.at >= t0 + c.deadline.limitMs && c.deadline.at <= Date.now() + c.deadline.limitMs);
 });
 
+test("the ask deadline is clamped to the detached ceiling: a cap above it, none, or nonsense all read the ceiling", async () => {
+    const { PY_DETACHED_MAX_MS } = await import("../src/python/py-lease.ts");
+    for (const detachedMaxMs of [PY_DETACHED_MAX_MS + 60_000, Number.MAX_SAFE_INTEGER, undefined, -1, Number.NaN, "600000"]) {
+        let limitMs;
+        onSend = async (m) => { limitMs = wireClient(m.wire.client)?.deadline.limitMs; return ok(); };
+        await runJsCell({ run: "rc", script: "x", ...(detachedMaxMs === undefined ? {} : { detachedMaxMs }) });
+        assert.equal(limitMs, PY_DETACHED_MAX_MS, String(detachedMaxMs));
+    }
+});
+
 test("a cell opens exactly one client, from openWireClient, and never makes a handle of its own", async () => {
     const opened = [];
     const deps = { send: async (m) => ok(), ensure: async () => {}, forget() {}, open: (c) => { const w = openWireClient(c); opened.push(w.handle); return w; } };
