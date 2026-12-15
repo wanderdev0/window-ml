@@ -3,7 +3,7 @@
 // `type("@focus")` (and its precheck) reads the card (#ml-sb-card) instead of the field/canvas the run was
 // working on — the "isn't a text field or canvas" wasted-retries bug. Only a real browser has cross-iframe
 // focus + the real content-script shell, so this is an e2e; the agent is the deterministic fake-LLM.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

@@ -7,7 +7,7 @@
 // frame and asserts on its SHAPE: a change in height happens over time, not in a frame; the fold's animation is running while
 // it folds; the view is at the bottom throughout.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

@@ -18,7 +18,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import { launchClean } from "./fixtures/detect/clean-browser.mjs";
 import { startProbeSite, DETECT_RESOLVER_ARGS } from "./fixtures/detect/server.mjs";
 import { openProbe, runOn, summarize, toolResults, sleep, anonymize } from "./fixtures/detect/measure.mjs";

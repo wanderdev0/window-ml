@@ -5,7 +5,7 @@
 // Page.createIsolatedWorld, or the main-world fallback on a strict page) is one long pending evaluate, so it must hold
 // the attachment until it settles. Only a real browser shows a detach under a pending evaluate.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startHostileSite, HOSTILE_RESOLVER_ARGS } from "./fixtures/hostile/server.mjs";

@@ -7,7 +7,7 @@
 // It settles a guess in docs/dev/readonly-exec.md, "Threat questions answered" (item 5): `getComputedStyle` resolves
 // style, so it might start a background-image or font load on a domain nobody approved. It does not, in the Chromium this
 // runs; if a later Chromium does, this fails and the doc's answer is wrong.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { buildSync } from "esbuild";
 import http from "node:http";
 import path from "node:path";

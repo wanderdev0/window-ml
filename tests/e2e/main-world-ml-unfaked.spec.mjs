@@ -4,7 +4,7 @@
 // registered value reads the value, and a transform of it (here its reversal) reaches the model unmarked, past the
 // output scrub, which matches the value and not a value changed. The row pins the limit as stated, and pins that the
 // spec states it, naming the six message types.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";

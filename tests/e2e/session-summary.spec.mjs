@@ -4,7 +4,7 @@
 // chat-web.spec.mjs. What only a real extension has is the sidebar's own route to them: a sessions port opened through
 // services().connectSessions from the sidebar frame, an index row for the run the view shows, and the chat page's
 // SessionActions drawn in a frame that loads only sidebar.css.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

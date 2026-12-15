@@ -196,6 +196,44 @@ script in the CDP world ends when gate 2 lets go of the debugger.
 A run that is on a covered tab stays there (detaching it is the person's choice, [`TABLESS_RUN.md`](TABLESS_RUN.md));
 each page call it makes is refused.
 
+It does not hide that a covered session has background work. Its count (`SessionSummary.background`) and its rows in the
+task list, drawn blank (no summary, no title), reach the person's own surfaces, and a finished task is counted in the
+lock-screen line "N background tasks finished" ([`NOTIFICATIONS.md`](NOTIFICATIONS.md)); no text of the task does. A
+stated limit (the coordinator, 2026-12-15): covered work leaving no count off-screen would be a change to the row and the
+list together.
+
+## A run's tab id and its pages
+
+The cover is kept by tab id, but a run can hold a tab id the switch no longer lists: one from before a browser restart,
+a rebind the restart match missed, or a close the worker slept through (the red team's #2387). Two rules close it.
+
+1. A run's stored tab id belongs to the browser session that wrote it. A run's snapshot (`ml_bgrun_*`) is stamped with
+   a token kept in `chrome.storage.session` (`ml_browser_token`, made once per browser session, compared for equality
+   only; never in a log line, an export, a value a model reads, a hub message or anything a page can read). A session
+   row's tab id counts only while `ml_row_tabs` (`storage.session`, a session hash and a tab id per row) says this
+   browser session gave the row that tab. It holds no URL and follows the same rules. An id with another stamp or entry,
+   or with none (what the code before this wrote), is void: the run or the row has no tab, and every reader takes its
+   no-tab path. Neither key is backed up.
+2. Whether privacy mode covers a RUN is judged by the run, not by its tab alone (`runCovered`, `run-covered.ts`): its
+   tab is covered, or ANY page URL recorded for the run is one the switch holds, bound to a tab or pending. The recorded
+   URLs are where the run started or was last moved (`p.pageUrl`), its session row's page and current page, and what its
+   tab last showed. It is read at gate 6 (`ml.current.env`), at gate 1 (a page tool's call, and the send itself in
+   `delegateSend`: the call, its answer, a verify, the turn's finish), at the state inspector's page read and its
+   `site.levels`, and in the task list. The turn start's adopt is not judged by the run yet (see the limits below).
+
+The limits, stated:
+
+- **Over-cover.** A run on an UNCOVERED tab is covered when any page URL recorded for it equals a held URL, bound hashes
+  included: a run that started on a page another tab covers, or that left a page the person then covered, reads as
+  covered until a move replaces its recorded pages or the switch stops holding that URL (the cover turned off, or a
+  pending entry dropped at the next browser session). Fail-closed, accepted by the coordinator (2026-12-15).
+- **The adopt.** The turn start's `ADOPT_RUN_NOW` (the toolset registration: no tool content, no answer read) is judged
+  by the tab id alone, as before. Under a stale id a covered page, or a page on a reused id, still receives it. The next
+  change judges it by the run and tells the person why the turn did not start.
+- **A live move in a run's first turn.** The run has no stored snapshot yet, so the move does not replace its recorded
+  pages until the turn ends; under the over-cover its page tools then read the fixed text for the rest of that turn, and
+  the person is shown nothing. Fail-closed; repaired with the adopt.
+
 ## In flight when it turns on
 
 - A page call already sent: its answer is dropped and the model reads the fixed text. The check runs again when the
