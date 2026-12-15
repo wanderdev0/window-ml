@@ -119,12 +119,21 @@ function startPageRun(b, tools, { runId = "offer-run", surface = "off", driverSe
 }
 
 /** A page-built run that offers `tools` plus the navigate that hands it over; the model's calls are `calls` after the navigate. */
+/**
+ * How many model requests a script makes: the model answers at the first `null` (or once the script runs out), so a
+ * script ending in `null` makes as many requests as it has entries and one that does not makes one more.
+ */
+function requestsOf(script) {
+    const end = script.findIndex((c) => c == null);
+    return end === -1 ? script.length + 1 : end + 1;
+}
+
 async function handedRun(tools, after = [], { surface = "off", first = [], via = "navigate", sees = true } = {}) {
     // `via` names the tool whose page function moves the tab; navigate (the default) is added when the site has none.
     const nav = via !== "navigate" || tools.some((t) => t.name === "navigate") ? [] : [siteNavigate()];
     const b = browser({ url: BUILDER, via, sees, ocrModel: sees ? "" : "reader-vl", local: { ml_site_always: [BUILDER_ORIGIN] }, calls: [...first, { name: via, args: { url: UNAPPROVED, site_arg: "x" } }, ...after] });
     void startPageRun(b, [...tools, ...nav], { surface, driverSees: sees });
-    await untilCalls(b, first.length + 1 + after.length + 1);
+    await untilCalls(b, requestsOf([...first, "hand-over", ...after]));
     return b;
 }
 
@@ -484,7 +493,7 @@ async function nextTurn(snapshot, calls) {
     });
     await sleep(30);
     assert.equal(await b.bg.context.__mlUserRunActionForTest("old-run", "send", { text: "more please", surface: "hud" }), "turn", "positive control: the person's message started a turn");
-    await untilCalls(b, calls.length + 1);
+    await untilCalls(b, requestsOf(calls));
     return b;
 }
 
