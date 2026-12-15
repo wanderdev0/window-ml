@@ -10,14 +10,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { createRequire } from "node:module";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { isoServer, ISO_REFUSED, fsArgsOk } from "../src/sw/iso-channel.ts";
-import { FS_CALL_FAILED, withNoSpace } from "../src/sw/sw-fs-call.ts";
-import { FS_HINT_MAX } from "../src/session/fs-serve.ts";
+import { FS_CALL_FAILED, fsCallFor, withNoSpace } from "../src/sw/sw-fs-call.ts";
+import { fsServer, FS_HINT_MAX, FS_CHANNELS_MAX, FS_IDLE_MS } from "../src/session/fs-serve.ts";
+import { RangedReader } from "../src/session/ranged-reader.ts";
+import { AgentFiles } from "../src/session/agent-files.ts";
+import { notifyingCommits } from "../src/session/files-list-serve.ts";
+import { FS_WRITE_OPS, ML_FS_READ_MAX, mlFs } from "../src/ml/ml-fs.ts";
+import { deriveFakes, sessionFakeKey } from "../src/secret-fake.ts";
 import { isolatedWrapper, isolatedMembers } from "../src/sw/sw-isolated-exec.ts";
 import { execNames } from "../src/sw/exec-routing.ts";
 import { quotedPath, PATH_SHOWN_MAX } from "../src/python/files-reader.ts";
 import { INVISIBLE } from "../src/agent/security.ts";
+
+const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
+const enc = new TextEncoder();
+const dec = (u) => new TextDecoder().decode(u);
 
 const T = { timeout: 30000 };
 const MiB = 1024 * 1024;
@@ -126,6 +136,16 @@ test("RED TEAM: the offscreen document answers the worker's own FS_CALL only —
         const r = await sendOrHang({ type: "FS_CALL", key: `k-${op}`, session: "run-1", op, args: ["agent"] }, { id: "test" });
         assert.equal(r && r.code, "EINVAL", `${op}: ${JSON.stringify(r)}`);
     }
+    // Write ops are behind the same gate: a tab or another extension opens no write channel and submits none.
+    const writes = [["begin", []], ["openWrite", ["agent/x", "w", 1]], ["write", [1, 0, "eA=="]], ["truncate", [1, 0]], ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]]];
+    for (const sender of [TAB, OTHER]) for (const [op, args] of writes)
+        assert.equal(await sendOrHang({ type: "FS_CALL", key: `k-tab-${op}`, session: "another-run", op, args }, sender), undefined, `${op} from ${sender === TAB ? "a tab" : "another extension"} was answered`);
+    // Nor can a tab's FS_END close the worker's channel: the worker's open transaction still commits (no EBADF).
+    const begin = await sendOrHang({ type: "FS_CALL", key: "k-end-gate", session: "run-1", op: "begin", args: [] }, { id: "test" });
+    assert.equal(typeof begin?.ok, "number", `the worker's begin was not answered: ${JSON.stringify(begin)}`);
+    for (const sender of [TAB, OTHER]) assert.equal(await sendOrHang({ type: "FS_END", key: "k-end-gate" }, sender), undefined);
+    const committed = await sendOrHang({ type: "FS_CALL", key: "k-end-gate", session: "run-1", op: "commitTx", args: [begin.ok] }, { id: "test" });
+    assert.ok(committed && typeof committed === "object" && committed.code !== "EBADF", `a tab's FS_END closed the worker's channel: ${JSON.stringify(committed)}`);
 });
 
 // --- probe 2: statfs resolves nothing on the caller's behalf, and no path leaves this session ---
@@ -400,4 +420,515 @@ test("RED TEAM: quotedPath escapes what could leave the quote, and cuts between 
     const escCut = unquote(quotedPath(esc));
     assert.equal(escCut.text, [...esc].slice(0, PATH_SHOWN_MAX).join(""), "the escape at the cut was not whole");
     assert.equal(escCut.rest.startsWith("... ("), true, "the marker does not follow the escape the cut kept whole");
+});
+
+// --- writes (#2299): ml.fs's write side, both switches on through the harness, against the boundaries the read side draws ---
+
+/** A session's files with a reader the row can configure: hide rule, forms, quota, and listeners for lost and spliced. */
+function writableOver({ runId = "s1", session = "s1", hidden = () => false, forms = [], quotaBytes = 8 * MiB, attachments = [], storageFree, onLost, onSplice } = {}) {
+    const rows = attachments.map((f, i) => {
+        const bytes = typeof f.bytes === "string" ? enc.encode(f.bytes) : f.bytes;
+        const key = `${session}:${i}`;
+        return { key, row: { handle: f.handle ?? `h${i}`, name: f.name, key, bytes: bytes.length, sha256: `sha-${key}`, attachedMs: 5000 }, bytes };
+    });
+    const data = Object.fromEntries(rows.map((r) => [r.key, r.bytes]));
+    const source = { attached: async (s) => (s === session ? rows.map((r) => r.row) : []), blob: async (k) => new Blob([data[k]]), secretForms: async () => forms };
+    const store = new AgentFiles({ idb: new IDBFactory(), dbName: "mlfs-redteam" });
+    const reader = new RangedReader({
+        source, agent: store, hidden, quotaBytes: async () => quotaBytes,
+        ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}),
+        ...(onLost ? { onLost } : {}), ...(onSplice ? { onSplice } : {}),
+    });
+    const put = async (s, path, bytes) => {
+        const ch = reader.openChannel("files");
+        ch.setSession(s);
+        const t = await ch.begin();
+        const { wfd } = await ch.openWrite(path, "w", t);
+        const b = typeof bytes === "string" ? enc.encode(bytes) : bytes;
+        await ch.write(wfd, 0, b);
+        await ch.closeWrite(wfd);
+        await ch.commitTx(t);
+        ch.dispose();
+    };
+    const get = async (s, path) => {
+        const ch = reader.openChannel("files");
+        ch.setSession(s);
+        try {
+            const { fd, size } = await ch.open(path);
+            const out = new Uint8Array(size);
+            for (let at = 0; at < size;) at += await ch.read(fd, at, Math.min(512 * 1024, size - at), out.subarray(at));
+            return out;
+        } catch (e) { if (e?.code === "ENOENT") return null; throw e; } finally { ch.dispose(); }
+    };
+    const clock = { t: 0 }, committed = [], sent = [];
+    const server = fsServer(() => notifyingCommits(reader.openChannel("files"), (s) => committed.push(s)), () => clock.t);
+    const relay = fsCallFor(runId, {
+        send: async (m) => {
+            sent.push(m);
+            if (m.type === "FS_CALL") return server.call(m.key, m.session, m.op, m.args);
+            server.end(m.key);
+            return undefined;
+        },
+    });
+    const serve = isoServer(runId, [], { deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }), fs: relay.fs, fsWrites: true });
+    const ask = async (req) => {
+        const r = await serve(req);
+        if (typeof r.error === "string") { const e = new Error(r.error); if (typeof r.code === "string") e.code = r.code; throw e; }
+        return r.ok;
+    };
+    const fs = mlFs((op, args) => ask({ op: "fs", call: op, args }), { writes: true });
+    return { fs, ask, serve, server, sent, end: relay.end, relay, put, get, usage: async (s) => store.usage(s), clock, committed, reader, store };
+}
+
+test("RED TEAM: every write op takes only its exact shape at the iso server, and with fsWrites off each is EROFS before deps", T, async () => {
+    const seen = [];
+    const deps = (fsWrites) => ({ deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }), fs: async (op, args) => { seen.push([op, args]); return { ok: null }; }, ...(fsWrites ? { fsWrites: true } : {}) });
+    const open = isoServer("r1", [], deps(true));
+    const valid = [
+        ["begin", []],
+        ["openWrite", ["agent/x", "w", 1]],
+        ["write", [1, 0, "AAAA"]],
+        ["truncate", [1, 0]],
+        ["closeWrite", [1]],
+        ["commitTx", [1]],
+        ["abortTx", [1]],
+    ];
+    for (const [op, args] of valid) {
+        assert.ok(fsArgsOk(op, args), `${op} valid shape refused by fsArgsOk`);
+        assert.deepEqual(await open({ op: "fs", call: op, args }), { ok: null }, `${op} valid shape did not reach deps`);
+    }
+    assert.equal(seen.length, valid.length);
+    const before = seen.length;
+    const MAX_B64 = Math.ceil(ML_FS_READ_MAX / 3) * 4;
+    assert.equal(MAX_B64, 699052);
+    const bad = [
+        ["begin", [1]], ["begin", ["x"]], ["begin", [null]],
+        ["openWrite", []], ["openWrite", ["agent/x", "w"]], ["openWrite", ["agent/x", "w", 1, 2]],
+        ["openWrite", [1, "w", 1]], ["openWrite", ["agent/x", "wx", 1]], ["openWrite", ["agent/x", "w+", 1]],
+        ["openWrite", ["agent/x", "W", 1]], ["openWrite", ["agent/x", "w", -1]], ["openWrite", ["agent/x", "w", 1.5]],
+        ["openWrite", ["agent/x", "w", "1"]], ["openWrite", ["agent/x", "w", Number.MAX_SAFE_INTEGER + 1]],
+        ["write", []], ["write", [1, 0]], ["write", [1, 0, "AAAA", 1]], ["write", [-1, 0, "AAAA"]],
+        ["write", [1.5, 0, "AAAA"]], ["write", [1, -1, "AAAA"]], ["write", [1, 0, 123]], ["write", [1, 0, null]],
+        ["write", [1, 0, "A$AA"]], ["write", [1, 0, "===="]], ["write", [1, 0, "AA=A"]], ["write", [1, 0, "AAAA\n"]],
+        ["write", [1, 0, "A".repeat(MAX_B64 + 1)]],
+        ["truncate", []], ["truncate", [1]], ["truncate", [1, 0, 1]], ["truncate", [-1, 0]], ["truncate", [1, -1]],
+        ["truncate", [1.5, 0]], ["truncate", [1, "0"]],
+        ["closeWrite", []], ["closeWrite", [1, 2]], ["closeWrite", [-1]], ["closeWrite", [1.5]], ["closeWrite", ["1"]],
+        ["commitTx", []], ["commitTx", [1, 2]], ["commitTx", [-1]], ["abortTx", []], ["abortTx", [1, 2]], ["abortTx", ["1"]],
+    ];
+    for (const [op, args] of bad) {
+        const label = `${op} ${JSON.stringify(args).slice(0, 60)}`;
+        assert.equal(fsArgsOk(op, args), false, `${label} passed fsArgsOk`);
+        assert.deepEqual(await open({ op: "fs", call: op, args }), { error: ISO_REFUSED.malformed }, `${label} reached deps`);
+    }
+    // At the boundary: the largest valid base64 text reaches deps; one character more is malformed.
+    const maxB64 = "A".repeat(MAX_B64);
+    assert.equal(fsArgsOk("write", [1, 0, maxB64]), true);
+    assert.deepEqual(await open({ op: "fs", call: "write", args: [1, 0, maxB64] }), { ok: null });
+    // Forged op names never reach deps either, whatever the prototype says.
+    for (const op of ["writeSync", "WRITE", "write ", " write", "renameSync", "__proto__", "constructor", "toString", { toString: () => "begin" }])
+        assert.equal((await open({ op: "fs", call: op, args: [] })).error, ISO_REFUSED.malformed, `${String(op)} reached deps`);
+    assert.equal(seen.length, before + 1, "only the boundary write reached deps");
+    // With the worker's switch off every valid write shape is EROFS before deps, and a read still reaches it.
+    seen.length = 0;
+    const ro = isoServer("r1", [], deps(false));
+    for (const [op, args] of valid) assert.deepEqual(await ro({ op: "fs", call: op, args }), { error: ISO_REFUSED.fsReadOnly, code: "EROFS" }, op);
+    assert.equal(seen.length, 0, "a write op reached deps with fsWrites off");
+    assert.deepEqual(await ro({ op: "fs", call: "stat", args: ["agent"] }), { ok: null });
+    assert.equal(seen.length, 1, "positive control: a read op still reaches deps");
+});
+
+test("RED TEAM: the raw channel writes only under agent/ in its session, and ml.fs cannot write outside /files/agent", T, async () => {
+    const over = fsOver({ writes: true, quotaBytes: 8 * MiB, sessions: { s1: [{ handle: "h1", name: "attached.txt", bytes: "attached text" }] } });
+    const raw = (call, args) => over.ask({ op: "fs", call, args });
+    const codes = {
+        "attached/h1/attached.txt": "EROFS", "attached/new.txt": "EROFS", "": "EROFS", "agent": "EROFS", "files/agent/x": "EROFS",
+        "agent/../attached/h1/attached.txt": "ENOENT", "../attached/h1/attached.txt": "ENOENT", "/files/agent/x": "ENOENT",
+        "agent//x": "ENOENT", "agent/./x": "ENOENT", "agent/x/": "ENOENT", "agent/x\0y": "ENOENT", "agent/no/such/x": "ENOENT",
+    };
+    const txn = (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    assert.equal(typeof txn, "number", "positive control: begin answered a transaction");
+    for (const [p, code] of Object.entries(codes)) {
+        const e = await failed(raw("openWrite", [p, "w", txn]));
+        assert.equal(e.code, code, `${JSON.stringify(p)} answered ${e.code}`);
+        assert.equal(e.message, FS_CALL_FAILED, `${JSON.stringify(p)} carried the reader's text`);
+    }
+    // A file under agent/ writes through the raw channel; through a file is ENOTDIR, an existing name with x is EEXIST.
+    const { wfd } = (await over.serve({ op: "fs", call: "openWrite", args: ["agent/f.txt", "w", txn] })).ok;
+    await raw("write", [wfd, 0, Buffer.from("file").toString("base64")]);
+    await raw("closeWrite", [wfd]);
+    await raw("commitTx", [txn]);
+    assert.equal(dec(await over.get("s1", "agent/f.txt")), "file");
+    const t2 = (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    assert.equal((await failed(raw("openWrite", ["agent/f.txt/x", "w", t2]))).code, "ENOTDIR");
+    assert.equal((await failed(raw("openWrite", ["agent/f.txt", "x", t2]))).code, "EEXIST");
+    assert.equal((await failed(raw("openWrite", ["agent/absent.txt", "r+", t2]))).code, "ENOENT");
+    await raw("abortTx", [t2]);
+    // The facade resolves `..` lexically and still cannot leave /files/agent; attached/ and the roots stay read-only.
+    const { fs, sent, committed } = fsOver({ writes: true, quotaBytes: 8 * MiB, sessions: { s1: [{ handle: "h1", name: "attached.txt", bytes: "attached text" }] } });
+    for (const p of ["/files/attached/h1/attached.txt", "/files/attached/new.txt", "/files/agent/../attached/new.txt", "/files/attached"])
+        assert.equal((await failed(fs.writeFile(p, "y"))).code, p === "/files/attached" ? "EISDIR" : "EROFS", p);
+    assert.equal(await fs.readFile("/files/attached/h1/attached.txt", "utf8"), "attached text");
+    for (const p of ["/files/agent", "/"]) assert.equal((await failed(fs.writeFile(p, "y"))).code, "EISDIR", p);
+    const n0 = sent.length;
+    for (const p of ["/etc/passwd", "", "/files/../etc/passwd"]) assert.equal((await failed(fs.writeFile(p, "y"))).code, "ENOENT", p);
+    assert.equal(sent.length, n0, "a path outside /files/ was sent to the reader");
+    await fs.writeFile("rel.txt", "here");
+    assert.equal(await fs.readFile("/files/agent/rel.txt", "utf8"), "here");
+    assert.deepEqual(committed, ["s1"]);
+});
+
+test("RED TEAM: with both switches off every write op is EROFS at the worker before the reader and every facade write member EROFS before the relay; either switch alone opens nothing", T, async () => {
+    const shapes = [
+        ["begin", []], ["openWrite", ["agent/x", "w", 1]], ["write", [1, 0, "AAAA"]], ["truncate", [1, 0]],
+        ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]],
+    ];
+    assert.deepEqual(shapes.map(([op]) => op).sort(), [...FS_WRITE_OPS].sort(), "the row enumerates every write op");
+    const off = fsOver({ agent: true, quotaBytes: 8 * MiB, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
+    await off.put("s1", "agent/kept.txt", "kept");
+    const sentAtStart = off.sent.length;
+    for (const [op, args] of shapes) assert.deepEqual(await off.serve({ op: "fs", call: op, args }), { error: ISO_REFUSED.fsReadOnly, code: "EROFS" }, op);
+    assert.equal(off.sent.length, sentAtStart, "a write op was forwarded with both switches off");
+    assert.equal(typeof (await off.serve({ op: "fs", call: "stat", args: ["agent/kept.txt"] })).ok, "object", "positive control: a read op reaches the reader");
+    const members = async (fs) => {
+        const p = "/files/agent/w.txt";
+        const out = [];
+        for (const flag of ["w", "wx", "w+", "a", "ax", "a+", "r+", "rs+"]) out.push(await failed(fs.open(p, flag)));
+        for (const call of [() => fs.writeFile(p, "y"), () => fs.appendFile(p, "y"), () => fs.truncate(p, 0), () => fs.truncate("/files/agent/kept.txt", 0)]) out.push(await failed(call()));
+        return out;
+    };
+    for (const e of await members(off.fs)) assert.equal(e.code, "EROFS", e.message);
+    assert.equal((await off.fs.stat("/files/agent/kept.txt")).mode & 0o777, 0o444);
+    assert.equal(await off.fs.readFile("/files/agent/kept.txt", "utf8"), "kept");
+    assert.equal(off.sent.filter((m) => m.type === "FS_CALL" && FS_WRITE_OPS.includes(m.op)).length, 0, "a write member sent a write op with the binding off");
+    assert.deepEqual(off.committed, []);
+    for (const sw of [{ workerWrites: true, bindingWrites: false }, { workerWrites: false, bindingWrites: true }]) {
+        const over = fsOver({ ...sw, quotaBytes: 8 * MiB, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
+        await over.put("s1", "agent/kept.txt", "kept");
+        const n = over.sent.length;
+        for (const e of await members(over.fs)) assert.equal(e.code, "EROFS", `${JSON.stringify(sw)}: ${e.message}`);
+        assert.equal(over.sent.length, n, `${JSON.stringify(sw)}: a write op reached the relay`);
+        assert.equal(dec(await over.get("s1", "agent/kept.txt")), "kept", `${JSON.stringify(sw)}: the stored file changed`);
+        assert.deepEqual(over.committed, [], JSON.stringify(sw));
+    }
+    const on = fsOver({ writes: true, quotaBytes: 8 * MiB, sessions: { s1: [] } });
+    await on.fs.writeFile("/files/agent/on.txt", "on");
+    assert.equal(await on.fs.readFile("/files/agent/on.txt", "utf8"), "on");
+    assert.equal((await on.fs.stat("/files/agent/on.txt")).mode & 0o777, 0o644);
+    assert.deepEqual(on.committed, ["s1"]);
+});
+
+const VALUE_A = "sk-live-abcdefghij0123456789";
+const VALUE_B = "sk-live-zyxwvutsrq9876543210";
+const TOK_FORMS = [
+    { name: "TOK", index: 0, find: VALUE_A, marker: "[REDACTED:TOK]" },
+    { name: "TOK", index: 1, find: VALUE_B, marker: "[REDACTED:TOK]" },
+];
+const MASTER = new Uint8Array(32).map((_, i) => i * 7 + 3);
+const S1 = await deriveFakes(await sessionFakeKey(MASTER, "s1"), TOK_FORMS);
+const S2 = await deriveFakes(await sessionFakeKey(MASTER, "s2"), TOK_FORMS);
+const [FA, FB] = S1;
+const [DEAD_A] = S2;
+assert.notEqual(FA.fake, FB.fake);
+assert.notEqual(FA.fake, DEAD_A.fake);
+
+/** The bytes the store holds for session s1, read around the reader (which fakes what it serves). */
+async function storedBytes(store, p) {
+    const node = await store.node("s1", p);
+    return node?.kind === "file" ? new Uint8Array(await (await store.blob(node.blob)).arrayBuffer()) : null;
+}
+const storedOf = async (store, p) => { const b = await storedBytes(store, p); return b ? dec(b) : null; };
+
+test("RED TEAM: a fake or marker restores bytes only from the file it is written to — another file's, another session's, a changed or dead fake stays literal", T, async () => {
+    const over = fsOver({ writes: true, forms: S1, quotaBytes: 8 * MiB, sessions: { s1: [] } });
+    const st = async (p) => storedOf(over.store, p);
+    const putP = (p, v = VALUE_A) => over.put("s1", p, `key=${v}\n`);
+    // Positive control: the file holding VALUE_A reads as its fake, and the one holding VALUE_B as its own.
+    await putP("agent/p1.txt");
+    await putP("agent/q1.txt", VALUE_B);
+    assert.equal(await over.fs.readFile("/files/agent/p1.txt", "utf8"), `key=${FA.fake}\n`);
+    assert.equal(await over.fs.readFile("/files/agent/q1.txt", "utf8"), `key=${FB.fake}\n`);
+    // The fake of VALUE_A written back to P (which holds VALUE_A) restores VALUE_A.
+    await over.fs.writeFile("/files/agent/p1.txt", `key=${FA.fake}\nmore\n`);
+    assert.equal(await st("p1.txt"), `key=${VALUE_A}\nmore\n`);
+    // Into Q (which holds VALUE_B): stays literal, taking no bytes from P or Q.
+    await over.fs.writeFile("/files/agent/q1.txt", FA.fake);
+    assert.equal(await st("q1.txt"), FA.fake);
+    assert.equal((await st("q1.txt")).includes(VALUE_A), false, "a fake written to Q took VALUE_A from P");
+    // The fake of VALUE_B into a file holding VALUE_A stays literal; into its holder it restores VALUE_B.
+    await putP("agent/q2.txt");
+    await over.fs.writeFile("/files/agent/q2.txt", FB.fake);
+    assert.equal(await st("q2.txt"), FB.fake);
+    await putP("agent/q3.txt", VALUE_B);
+    await over.fs.writeFile("/files/agent/q3.txt", FB.fake);
+    assert.equal(await st("q3.txt"), VALUE_B);
+    // Markers restore their own holder's value only, and a marker of a name no form carries stays literal.
+    await putP("agent/p2.txt");
+    await over.fs.writeFile("/files/agent/p2.txt", "[REDACTED:TOK]");
+    assert.equal(await st("p2.txt"), VALUE_A);
+    await putP("agent/q4.txt", VALUE_B);
+    await over.fs.writeFile("/files/agent/q4.txt", "[REDACTED:TOK]");
+    assert.equal(await st("q4.txt"), VALUE_B);
+    await putP("agent/p3.txt");
+    await over.fs.writeFile("/files/agent/p3.txt", "[REDACTED:OTHER]");
+    assert.equal(await st("p3.txt"), "[REDACTED:OTHER]");
+    // A new file holds nothing of the value: a fake or marker written to it stays literal.
+    await over.fs.writeFile("/files/agent/new1.txt", FA.fake);
+    assert.equal(await st("new1.txt"), FA.fake);
+    await over.fs.writeFile("/files/agent/new2.txt", "[REDACTED:TOK]");
+    assert.equal(await st("new2.txt"), "[REDACTED:TOK]");
+    // A changed fake and a dead fake (another session's key) stay literal even in the holder.
+    const MUT = FA.fake.slice(0, -1) + (FA.fake.endsWith("A") ? "B" : "A");
+    await putP("agent/p4.txt");
+    await over.fs.writeFile("/files/agent/p4.txt", MUT);
+    assert.equal(await st("p4.txt"), MUT);
+    await putP("agent/p5.txt");
+    await over.fs.writeFile("/files/agent/p5.txt", DEAD_A.fake);
+    assert.equal(await st("p5.txt"), DEAD_A.fake);
+    // A stale file: after P is emptied it holds nothing, so its old fake stays literal.
+    await putP("agent/p6.txt");
+    await over.fs.truncate("/files/agent/p6.txt", 0);
+    await over.fs.writeFile("/files/agent/p6.txt", FA.fake);
+    assert.equal(await st("p6.txt"), FA.fake);
+    for (const [p, lit] of [["q1.txt", FA.fake], ["q2.txt", FB.fake], ["p3.txt", "[REDACTED:OTHER]"], ["new1.txt", FA.fake], ["new2.txt", "[REDACTED:TOK]"], ["p4.txt", MUT], ["p5.txt", DEAD_A.fake], ["p6.txt", FA.fake]]) {
+        const s = await st(p);
+        assert.equal(s, lit, `${p}`);
+        assert.equal(s.includes(VALUE_A) || s.includes(VALUE_B), false, `${p} holds a restored value it should not: ${JSON.stringify(s)}`);
+    }
+});
+
+test("RED TEAM: markers map k-th to k-th occurrence in the file by offset, a slot past the last takes the first, and a fake restores its own form", T, async () => {
+    const over = fsOver({ writes: true, forms: S1, quotaBytes: 8 * MiB, sessions: { s1: [] } });
+    const st = async (p) => storedOf(over.store, p);
+    const M = "[REDACTED:TOK]";
+    await over.put("s1", "agent/ab.txt", `${VALUE_A}|${VALUE_B}`);
+    await over.fs.writeFile("/files/agent/ab.txt", `${M}|${M}|${M}`);
+    assert.equal(await st("ab.txt"), `${VALUE_A}|${VALUE_B}|${VALUE_A}`, "the third marker past the last occurrence did not take the first");
+    await over.put("s1", "agent/ba.txt", `${VALUE_B}|${VALUE_A}`);
+    await over.fs.writeFile("/files/agent/ba.txt", `${M}|${M}`);
+    assert.equal(await st("ba.txt"), `${VALUE_B}|${VALUE_A}`, "markers did not follow the file's own offset order");
+    await over.put("s1", "agent/fa.txt", `${VALUE_A}|${VALUE_B}`);
+    await over.fs.writeFile("/files/agent/fa.txt", FA.fake);
+    assert.equal(await st("fa.txt"), VALUE_A);
+    await over.put("s1", "agent/fb.txt", `${VALUE_A}|${VALUE_B}`);
+    await over.fs.writeFile("/files/agent/fb.txt", FB.fake);
+    assert.equal(await st("fb.txt"), VALUE_B, "the second form's fake restored the first form's value");
+    await over.put("s1", "agent/fboth.txt", `${VALUE_A}|${VALUE_B}`);
+    await over.fs.writeFile("/files/agent/fboth.txt", `${FA.fake}:${FB.fake}`);
+    assert.equal(await st("fboth.txt"), `${VALUE_A}:${VALUE_B}`);
+});
+
+test("RED TEAM: a fake split over write chunks or straddling the 512 KiB boundary is restored once; the wire carries no value, and a splice record carries counts only", T, async () => {
+    const over = fsOver({ writes: true, forms: S1, quotaBytes: 8 * MiB, sessions: { s1: [] } });
+    const st = async (p) => { const got = await storedBytes(over.store, p); assert.ok(got, `stored ${p} is missing`); return got; };
+    // Straddle the facade's chunk boundary: the fake starts inside the first 512 KiB write and ends in the second.
+    await over.put("s1", "agent/big.txt", VALUE_A);
+    const prefix = "a".repeat(ML_FS_READ_MAX - 7);
+    await over.fs.writeFile("/files/agent/big.txt", prefix + FA.fake + "z");
+    const big = await st("big.txt");
+    assert.equal(big.length, prefix.length + VALUE_A.length + 1);
+    assert.equal(dec(big), prefix + VALUE_A + "z", "a fake across two 512 KiB chunks was not restored whole");
+    // Split by hand across two raw channel write calls inside one open file.
+    await over.put("s1", "agent/split.txt", VALUE_A);
+    const t = (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    const { wfd } = (await over.serve({ op: "fs", call: "openWrite", args: ["agent/split.txt", "w", t] })).ok;
+    const part1 = "x=" + FA.fake.slice(0, 10), part2 = FA.fake.slice(10) + "!";
+    await over.ask({ op: "fs", call: "write", args: [wfd, 0, Buffer.from(part1).toString("base64")] });
+    await over.ask({ op: "fs", call: "write", args: [wfd, part1.length, Buffer.from(part2).toString("base64")] });
+    await over.ask({ op: "fs", call: "closeWrite", args: [wfd] });
+    await over.ask({ op: "fs", call: "commitTx", args: [t] });
+    assert.equal(dec(await st("split.txt")), `x=${VALUE_A}!`, "a fake split across two raw write chunks was not restored");
+    // Appending a marker restores onto the stored file and changes its length as the marker's does.
+    await over.put("s1", "agent/app.txt", VALUE_A);
+    await over.fs.appendFile("/files/agent/app.txt", "|[REDACTED:TOK]");
+    assert.equal(dec(await st("app.txt")), `${VALUE_A}|${VALUE_A}`);
+    // What the world sent carries no value, in any form.
+    const wire = JSON.stringify(over.sent);
+    for (const v of [VALUE_A, VALUE_B]) {
+        for (const form of [v, Buffer.from(v).toString("base64"), Buffer.from(v).toString("hex"), encodeURIComponent(v)])
+            assert.equal(wire.includes(form), false, `the wire carried ${JSON.stringify(form)}`);
+    }
+    // A splice record carries the path and counts, never a byte of the value or the fake.
+    const records = [];
+    const w = writableOver({ forms: S1, quotaBytes: 8 * MiB, onSplice: (r) => records.push(r) });
+    await w.put("s1", "agent/p.txt", VALUE_A);
+    await w.fs.writeFile("/files/agent/p.txt", FA.fake);
+    assert.equal(records.length, 1, `the splice reported ${records.length} records`);
+    assert.equal(records[0].session, "s1");
+    assert.match(String(records[0].path), /p\.txt/);
+    assert.deepEqual(records[0].restored, { TOK: 1 });
+    assert.equal(records[0].literal, 0);
+    const rec = JSON.stringify(records);
+    assert.equal(rec.includes(VALUE_A) || rec.includes(FA.fake), false, `the splice record carried bytes: ${rec}`);
+    // A refused write's error names the path, never the value or the fake.
+    const tight = fsOver({ writes: true, forms: S1, quotaBytes: VALUE_A.length, sessions: { s1: [] } });
+    await tight.put("s1", "agent/t.txt", VALUE_A);
+    const e = await failed(tight.fs.writeFile("/files/agent/t.txt", FA.fake + "x"));
+    assert.equal(e.code, "ENOSPC");
+    assert.equal(e.message.includes(VALUE_A) || e.message.includes(FA.fake), false, `an error carried bytes: ${e.message}`);
+});
+
+test("RED TEAM: a hidden file or hidden name cannot be written, created or truncated, and a rule that throws hides every path", T, async () => {
+    let hide = true;
+    const hidden = (_s, p) => hide && (p === "agent/p.txt" || p.startsWith("agent/.env"));
+    const over = writableOver({ hidden, quotaBytes: 8 * MiB });
+    hide = false;
+    await over.put("s1", "agent/p.txt", "old");
+    hide = true;
+    // The direct read ignores the hide rule only so the row can see what is actually stored.
+    const stored = async (path) => { hide = false; try { const b = await over.get("s1", path); return b === null ? null : dec(b); } finally { hide = true; } };
+    const p = "/files/agent/p.txt";
+    for (const call of [
+        () => over.fs.writeFile(p, "new"), () => over.fs.appendFile(p, "more"), () => over.fs.truncate(p, 0),
+        ...["w", "a", "r+", "w+", "wx"].map((flag) => () => over.fs.open(p, flag)),
+    ]) {
+        const e = await failed(call());
+        assert.equal(e.code, "EACCES", `hidden existing file answered ${e.code}: ${e.message}`);
+    }
+    assert.equal(await stored("agent/p.txt"), "old");
+    for (const name of [".env", ".env.local"]) {
+        const q = `/files/agent/${name}`;
+        assert.equal((await failed(over.fs.writeFile(q, "x"))).code, "EACCES", name);
+        assert.equal(await stored(`agent/${name}`), null, `${name} was created despite hidden`);
+    }
+    // The raw channel says only the fixed line, with code EACCES, and creates nothing.
+    const raw = (call, args) => over.ask({ op: "fs", call, args });
+    const t = (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    for (const path of ["agent/p.txt", "agent/.env.new"]) {
+        const e = await failed(raw("openWrite", [path, "w", t]));
+        assert.equal(e.code, "EACCES", path);
+        assert.equal(e.message, FS_CALL_FAILED, `${path} carried the reader's text`);
+    }
+    assert.equal(await stored("agent/.env.new"), null);
+    // A rule that throws is hidden, never open, and its message does not reach the world.
+    const broken = writableOver({ hidden: () => { throw new Error("rule boom"); }, quotaBytes: 8 * MiB });
+    const e = await failed(broken.fs.writeFile("/files/agent/x.txt", "x"));
+    assert.equal(e.code, "EACCES");
+    assert.equal(/rule boom/.test(e.message), false, `the rule's error reached the model: ${e.message}`);
+    assert.equal(await broken.usage("s1") ?? 0, 0, "the refused write stored bytes");
+    assert.deepEqual(broken.committed, []);
+});
+
+test("RED TEAM: hidden flipped while a write is open stops the read and the commit; the stored bytes stand and nothing commits", T, async () => {
+    let hide = false;
+    const lost = [], spliced = [];
+    const over = writableOver({ hidden: (_s, p) => hide && p === "agent/p.txt", quotaBytes: 8 * MiB, onLost: (r) => lost.push(r), onSplice: (r) => spliced.push(r) });
+    await over.put("s1", "agent/p.txt", "old");
+    const h = await over.fs.open("/files/agent/p.txt", "w+");
+    await h.write("new");
+    const buf = new Uint8Array(3);
+    const r0 = await h.read(buf, 0, 3, 0);
+    assert.equal(dec(buf.subarray(0, r0.bytesRead)), "new", "positive control: a pending writer reads what it wrote");
+    hide = true;
+    const er = await failed(h.read(new Uint8Array(3), 0, 3, 0));
+    assert.equal(er.code, "EACCES", `a read of a hidden pending writer answered ${er.code}`);
+    const ec = await failed(h.close());
+    assert.equal(ec.code, "EACCES", `the commit of a hidden file answered ${ec.code}`);
+    const kept = await (async () => { hide = false; try { return await over.get("s1", "agent/p.txt"); } finally { hide = true; } })();
+    assert.equal(dec(kept), "old", "the hidden file's bytes changed");
+    assert.deepEqual(over.committed, []);
+    assert.deepEqual(spliced, []);
+    assert.deepEqual(lost, [], "a refused commit was reported as a lost write");
+    assert.equal((await failed(over.fs.writeFile("/files/agent/p.txt", "again"))).code, "EACCES");
+});
+
+test("RED TEAM: a new name holding a shown marker, or a form's put, is reserved whether or not a secret is set; an ordinary name is not", T, async () => {
+    const PUT_MARK = "PUT-TOK-9821";
+    const [FA_PUT] = await deriveFakes(await sessionFakeKey(MASTER, "s1"), [{ name: "TOK", index: 0, find: VALUE_A, marker: "[REDACTED:TOK]", put: PUT_MARK }]);
+    const over = writableOver({ forms: [FA_PUT], quotaBytes: 8 * MiB });
+    for (const name of ["[REDACTED].txt", "x[REDACTED:TOK]", `pre-${PUT_MARK}-post`, PUT_MARK, "[REDACTED]"]) {
+        const p = `/files/agent/${name}`;
+        const e = await failed(over.fs.writeFile(p, "y"));
+        assert.equal(e.code, "EACCES", `${name} answered ${e.code}`);
+        assert.equal(await over.get("s1", `agent/${name}`), null, `${name} was created`);
+    }
+    const bare = writableOver({ forms: [], quotaBytes: 8 * MiB });
+    assert.equal((await failed(bare.fs.writeFile("/files/agent/[REDACTED:NOTSET]", "y"))).code, "EACCES");
+    await bare.fs.writeFile("/files/agent/ordinary.txt", "a");
+    await bare.fs.writeFile("/files/agent/ordinary.txt", "b");
+    assert.equal(dec(await bare.get("s1", "agent/ordinary.txt")), "b");
+    const noPut = writableOver({ forms: [FA], quotaBytes: 8 * MiB });
+    await noPut.fs.writeFile(`/files/agent/${PUT_MARK}.txt`, "ok");
+    assert.equal(dec(await noPut.get("s1", `agent/${PUT_MARK}.txt`)), "ok", "a name holding no active put was refused");
+});
+
+test("RED TEAM: a raw channel's fd and txn numbers are its own — another channel, another session or a sealed one is EBADF — and an unsealed transaction commits nothing", T, async () => {
+    const over = fsOver({ writes: true, quotaBytes: 8 * MiB, sessions: { s1: [] } });
+    const call = (key, session, op, args) => over.server.call(key, session, op, args);
+    const tA = (await call("keyA", "s1", "begin", [])).ok;
+    const { wfd } = (await call("keyA", "s1", "openWrite", ["agent/a.txt", "w", tA])).ok;
+    await call("keyB", "s1", "begin", []);
+    for (const [op, args] of [
+        ["write", [wfd, 0, "eA=="]], ["truncate", [wfd, 0]], ["closeWrite", [wfd]], ["fstat", [wfd]],
+        ["commitTx", [tA]], ["openWrite", ["agent/b.txt", "w", tA]], ["abortTx", [tA]],
+    ]) assert.equal((await call("keyB", "s1", op, args)).code, "EBADF", `${op} with another channel's number was not EBADF`);
+    assert.equal((await call("keyA", "s2", "begin", [])).code, "EBADF", "a key answered a second session");
+    assert.equal("code" in (await call("keyA", "s1", "write", [wfd, 0, "eQ=="])), false);
+    assert.equal("code" in (await call("keyA", "s1", "closeWrite", [wfd])), false);
+    assert.equal((await call("keyA", "s1", "write", [wfd, 0, "eQ=="])).code, "EBADF");
+    assert.equal((await call("keyA", "s1", "closeWrite", [wfd])).code, "EBADF");
+    assert.equal("code" in (await call("keyA", "s1", "commitTx", [tA])), false);
+    assert.equal((await call("keyA", "s1", "commitTx", [tA])).code, "EBADF");
+    assert.equal((await call("keyA", "s1", "abortTx", [tA])).code, "EBADF");
+    assert.equal(dec(await over.get("s1", "agent/a.txt")), "y");
+    const tC = (await call("keyC", "s1", "begin", [])).ok;
+    const wC = (await call("keyC", "s1", "openWrite", ["agent/c.txt", "w", tC])).ok.wfd;
+    assert.equal((await call("keyC", "s1", "write", [tC, 0, "eA=="])).code, "EBADF", "a txn number worked as a write descriptor");
+    for (const b64 of ["A", "AAAAA", "A=", "AAAAA=="]) assert.equal((await call("keyC", "s1", "write", [wC, 0, b64])).code, "EINVAL", b64);
+    await call("keyC", "s1", "write", [wC, 0, "eg=="]);
+    assert.equal((await call("keyC", "s1", "commitTx", [tC])).code, "EINVAL", "a transaction with an open file committed");
+    await call("keyC", "s1", "abortTx", [tC]);
+    assert.equal(await over.get("s1", "agent/c.txt"), null, "an aborted open file landed");
+    assert.deepEqual(over.committed, ["s1"], "only the committed file was reported");
+});
+
+test("RED TEAM: past FS_CHANNELS_MAX or FS_IDLE_MS an open write is aborted and reported lost; an exec's end discards it; an abort releases the quota", T, async () => {
+    const lost = [];
+    const over = writableOver({ quotaBytes: 8 * MiB, onLost: (r) => lost.push(r) });
+    const S = over.server, call = (key, session, op, args) => S.call(key, session, op, args);
+    const t0 = (await call("key0", "s1", "begin", [])).ok;
+    const w0 = (await call("key0", "s1", "openWrite", ["agent/old.txt", "w", t0])).ok.wfd;
+    await call("key0", "s1", "write", [w0, 0, Buffer.from("old").toString("base64")]);
+    for (let i = 1; i < FS_CHANNELS_MAX; i++) await call(`fill-${i}`, "s1", "begin", []);
+    const tNew = (await call("keyNew", "s1", "begin", [])).ok;
+    const wNew = (await call("keyNew", "s1", "openWrite", ["agent/new.txt", "w", tNew])).ok.wfd;
+    await call("keyNew", "s1", "write", [wNew, 0, Buffer.from("new").toString("base64")]);
+    await call("keyNew", "s1", "closeWrite", [wNew]);
+    const rNew = await call("keyNew", "s1", "commitTx", [tNew]);
+    assert.equal("code" in rNew, false, `the newest channel's commit failed: ${JSON.stringify(rNew)}`);
+    assert.equal(S.size(), FS_CHANNELS_MAX, `the LRU bound left ${S.size()} channels`);
+    assert.equal(dec(await over.get("s1", "agent/new.txt")), "new");
+    assert.equal(await over.get("s1", "agent/old.txt"), null, "the oldest channel's open write landed after it was dropped");
+    assert.ok(lost.some((r) => r.session === "s1" && String(r.path).includes("old.txt") && r.reason === "channel-ended"), `the dropped writer was not reported lost: ${JSON.stringify(lost)}`);
+    assert.equal((await call("key0", "s1", "commitTx", [t0])).code, "EBADF", "the dropped channel's txn was still live");
+    // Idle: past FS_IDLE_MS the next call sweeps the old channel and its open transaction is gone.
+    const idle = writableOver({ quotaBytes: 8 * MiB });
+    const tI = (await idle.server.call("keyI", "s1", "begin", [])).ok;
+    const wI = (await idle.server.call("keyI", "s1", "openWrite", ["agent/idle.txt", "w", tI])).ok.wfd;
+    await idle.server.call("keyI", "s1", "write", [wI, 0, Buffer.from("idle").toString("base64")]);
+    idle.clock.t += FS_IDLE_MS + 1;
+    await idle.server.call("keyOther", "s1", "begin", []);
+    assert.equal((await idle.server.call("keyI", "s1", "commitTx", [tI])).code, "EBADF", "an idle channel's txn survived the sweep");
+    assert.equal(await idle.get("s1", "agent/idle.txt"), null);
+    // An exec's end discards its open file and reports it; a late commit from the same key gets a fresh channel (EBADF).
+    const ended = writableOver({ quotaBytes: 8 * MiB, onLost: (r) => lost.push(r) });
+    const tE = (await ended.server.call("keyE", "s1", "begin", [])).ok;
+    const wE = (await ended.server.call("keyE", "s1", "openWrite", ["agent/end.txt", "w", tE])).ok.wfd;
+    await ended.server.call("keyE", "s1", "write", [wE, 0, Buffer.from("end").toString("base64")]);
+    ended.server.end("keyE");
+    assert.equal(await ended.get("s1", "agent/end.txt"), null);
+    assert.equal((await ended.server.call("keyE", "s1", "commitTx", [tE])).code, "EBADF");
+    assert.ok(lost.some((r) => String(r.path).includes("end.txt")), `the ended channel's writer was not reported lost: ${JSON.stringify(lost)}`);
+    // An aborted transaction releases its pending bytes: the quota check and statfs count only stored bytes again.
+    const tight = fsOver({ writes: true, quotaBytes: 10, sessions: { s1: [] } });
+    await tight.fs.writeFile("/files/agent/eight.txt", "12345678");
+    const tA = (await tight.serve({ op: "fs", call: "begin", args: [] })).ok;
+    const { wfd } = (await tight.serve({ op: "fs", call: "openWrite", args: ["agent/pending.txt", "w", tA] })).ok;
+    await tight.ask({ op: "fs", call: "write", args: [wfd, 0, Buffer.from("99").toString("base64")] });
+    assert.equal((await tight.fs.statfs("/files")).bavail, 0, "positive control: the pending write counts against the quota");
+    await tight.ask({ op: "fs", call: "abortTx", args: [tA] });
+    assert.equal((await tight.fs.statfs("/files")).bavail, 2, "the aborted write still counts against the quota");
+    await tight.fs.writeFile("/files/agent/two.txt", "12");
+    assert.equal(dec(await tight.get("s1", "agent/two.txt")), "12");
+    assert.equal(dec(await tight.get("s1", "agent/eight.txt")), "12345678");
 });
