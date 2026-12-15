@@ -1,0 +1,602 @@
+// adopt-by-run.test.mjs — privacy mode judges the adopt (ADOPT_RUN_NOW) by the RUN at a turn start, a resume and a re-adopt,
+// and a move the person starts by its DESTINATION (docs/spec/PRIVACY_MODE.md, "A run's tab id and its pages"; src/sw/adopt-run.ts).
+//
+// A STALE tab id is one the privacy switch does not list (a missed rebind), so a judgement by tab id alone reads a run on a
+// covered page as free. Every row holds the id unlisted and the run's recorded page held by URL hash (`pending`), or covers a
+// tab by its id for the control. The rows: the turn start refused at the adopt (A), what a hub client or the chat page reads
+// from `session.resume` (B), an unstamped snapshot from before #2395 (C), a move the person starts off a covered page (D),
+// the first turn's live move (E), a navigate from no tab (F), and that no message field picks the judge (G).
+// Each row drives the built bundle in node:vm (tests/helpers.js `loadBackground`), the model played by script.
+import { test } from "node:test";
+import assert from "node:assert";
+import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+
+const T = { timeout: 30000 };
+const SALT = "0123456789abcdef0123456789abcdef0123";
+const VAULT = "https://vault.test/secret?token=T0K3N";
+const SITE = "https://site.example/page";
+const OTHER_DOC = "https://other.example/doc";
+const NEWS = "https://news.example/today";
+const HUD_URL = "chrome-extension://test/sidebar.html";
+const PAGE = { url: "chrome-extension://test/chat.html" };
+const SITE_LISTS = { ml_site_schema: 2, ml_site_always: ["https://vault.test", "https://site.example", "https://other.example", "https://news.example"], ml_site_agents: { "https://vault.test": "always" } };
+const PRIVACY_REFUSAL = "Privacy mode is on: the person has paused your access to this. Do not retry it or reach it another way. Continue without it, or finish and say what you could not do.";
+const PLACEMENT_TAB = "Privacy mode is on for this tab: no run can use it until it is turned off.";
+const PLACEMENT_ALL = "Privacy mode is on for all tabs: no run can use a tab until it is turned off.";
+const CONFIG = { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: true };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function until(done, cap = 4000) { for (let i = 0; i < cap && !(await done()); i++) await tick(); return done(); }
+const flush = async (n = 30) => { for (let i = 0; i < n; i++) await tick(); };
+const hashOf = (url) => createHash("sha256").update(`${SALT}\n${url}`).digest("hex");
+/** The switch as a restart leaves it: no tab listed, the page a pending hash. */
+const pendingOnly = (url) => ({ all: false, tabs: [], urls: {}, pending: [hashOf(url)] });
+/** The switch covering one tab by its id. */
+const tabsOnly = (...ids) => ({ all: false, tabs: ids, urls: {}, pending: [] });
+const toolResults = (body) => (body?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
+/** The extension's own HUD frame on a tab (what USER_RUN_ACTION and MOVE_RUN arrive as). */
+const hudOn = (tabId, url = SITE) => ({ tab: { id: tabId, url }, url: HUD_URL, frameId: 1 });
+const shellOn = (tabId, url = SITE) => ({ tab: { id: tabId, url }, url, origin: new URL(url).origin, frameId: 0 });
+const PAGE_JS = "document.body.remove()";
+const pageInfo = { name: "pageInfo", args: {} };
+const exec = { name: "exec", args: { js: PAGE_JS } };
+const nav = (url) => ({ name: "navigate", args: { url } });
+
+// --- the worker harness: a run on tab 7, the model played by script, the page by `onTabMessage` ---
+
+/**
+ * A worker with `tabs` (the array the worker sees: a row may edit it), the model played by `script` (a step is a tool call; its
+ * `before()` runs as the model is asked for it, so a row can change the switch after the adopt and before a page tool), and the
+ * page answering `ADOPT_RUN_NOW` through `onAdopt(tabId, msg)` (default: at once). A page tool answers `toolSecret`, once `hold` lets it.
+ */
+function world({ tabs, script = [], hold, toolSecret = "PAGE-SECRET", local = {}, session = { privacyModeSession: true }, indexedDB, onAdopt, onPage, onTabsGet, openCreated = false, auto = true, privacy = true } = {}) {
+    let bg;
+    const toTab = [];
+    bg = loadBackground({
+        siteGate: true,
+        ...(indexedDB ? { indexedDB } : {}),
+        openCreated,
+        ...(onTabsGet ? { onTabsGet } : {}),
+        config: { ...CONFIG, autoApproveReadonly: auto },
+        local: { ...SITE_LISTS, ...(privacy ? { privacyModeSalt: SALT } : {}), ...local },
+        session,
+        openTabs: tabs,
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            const step = script.shift();
+            await step?.before?.();
+            if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${Math.random()}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }] });
+        },
+        onTabMessage: async (tabId, msg) => {
+            toTab.push([tabId, msg]);
+            if (msg.type === "ADOPT_RUN_NOW") return onAdopt ? onAdopt(tabId, msg) : { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } }, shellOn(tabId, tabs.find((t) => t.id === tabId)?.url));
+            if (!tabs.some((t) => t.id === tabId)) throw new Error("Could not establish connection. Receiving end does not exist.");
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            const p = msg.payload ?? {};
+            if (p.finish || p.renderOnly || p.precheck || p.readonlyTry || p.geometry) return { result: "" };
+            const own = await onPage?.(tabId, msg);
+            if (own !== undefined) return own;
+            if (hold) await hold;
+            return { result: toolSecret };
+        },
+    });
+    for (const t of tabs) bg.commit(t.id, { documentId: `doc-${t.id}`, url: t.url });
+    const state = () => bg.context.__mlRunStateForTest();
+    const ended = (run) => !state().controllers.includes(run) && !state().starting.includes(run);
+    const modelCalls = () => bg.calls.filter((c) => c.url.includes("/chat/completions"));
+    /** Starts a run on tab 7 and settles its first turn. */
+    const settled = async (task = "probe", opts) => {
+        const r = await bg.context.__mlStartUserRunForTest(7, { task, surface: "hud", maxSteps: 5 }, opts);
+        assert.ok(await until(() => bg.tabMessages.some(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === r.hash) && ended(r.hash)), "the first turn settles");
+        return r.hash;
+    };
+    /** The person's follow-up from the HUD on tab 7, as `USER_RUN_ACTION` carries it; waits for the turn it starts, if any. */
+    const followUp = async (run, steps = [], from = hudOn(7, tabs.find((t) => t.id === 7)?.url)) => {
+        script.push(...steps);
+        const before = bg.calls.length;
+        const answer = await bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, from);
+        assert.ok(await until(() => ended(run)), "the follow-up turn ends");
+        await flush(10);
+        return { answer, body: bg.calls.slice(before).filter((c) => c.url.includes("/chat/completions")).at(-1)?.body ?? null };
+    };
+    /** Forgets what reached any tab so far: `sentTo`, `pageCallsTo` and `toTab` read from here. */
+    let mark = 0;
+    const reset = () => { mark = bg.tabMessages.length; toTab.length = 0; };
+    const since = () => bg.tabMessages.slice(mark);
+    /** What reached a tab since `reset`, by message type. */
+    const sentTo = (tabId, type) => since().filter(([t, m]) => t === tabId && m?.type === type);
+    /** Page tool calls that reached a tab (previews, finish markers and the render-only call excluded). */
+    const pageCallsTo = (tabId) => since().filter(([t, m]) => t === tabId && m?.type === "RUN_TOOL_IN_PAGE" && m.payload?.name && !m.payload.finish && !m.payload.precheck && !m.payload.readonlyTry && !m.payload.renderOnly && !m.payload.geometry);
+    return { bg, toTab, state, ended, settled, followUp, script, sentTo, pageCallsTo, modelCalls, reset, since };
+}
+const vaultTab = () => [{ id: 7, windowId: 3, active: true, url: VAULT, title: "Vault" }];
+
+// --- A: the turn start is refused at the adopt, by the run's recorded page, under a stale tab id ---
+
+test("A: a follow-up on a run with a stale tab id whose recorded page is held is refused at the adopt: the person reads the placement sentence, the model and the page get nothing", T, async () => {
+    const tabs = vaultTab();
+    const w = world({ tabs });
+    const run = await w.settled();
+    // The tab id was reused: tab 7 now shows another page, and the switch holds the
+    // page the run is recorded at, pending. Tab 7 is not listed and its live page is free, so a judgement by the id or by the
+    // tab's live page alone reads the adopt as free; only the run's recorded page covers it.
+    tabs[0].url = OTHER_DOC;
+    w.bg.commit(7, { documentId: "doc-7b", url: OTHER_DOC });
+    w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+    await flush();
+    w.reset();
+    const calls = w.modelCalls().length;
+    const { answer, body } = await w.followUp(run, [pageInfo]);
+    assert.equal(w.sentTo(7, "ADOPT_RUN_NOW").length, 0, `no ADOPT_RUN_NOW reached any tab: ${JSON.stringify(w.toTab.map(([t, m]) => [t, m?.type]))}`);
+    assert.deepEqual(answer, { data: null, refused: PLACEMENT_TAB }, "the surface's answer carries the person's sentence and nothing else");
+    const notes = w.since().filter(([, m]) => m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-note").map(([t, m]) => [t, m.event.text]);
+    assert.deepEqual(notes, [[7, `Your message was not sent: ${PLACEMENT_TAB}`]], "the run's step list says the turn was refused, with that same sentence");
+    assert.equal(w.modelCalls().length, calls, "the model was sent nothing");
+    assert.equal(body, null, "no request body at all");
+    assert.equal(w.script.length, 1, "the scripted model reply was never asked for");
+    assert.deepEqual(w.toTab.filter(([, m]) => m?.type !== "ML_DEBUG_TO_PAGE").map(([t, m]) => [t, m?.type]), [], "no page was sent anything: only the HUD's own note went to the tab");
+    assert.ok(!JSON.stringify(w.toTab).includes(PRIVACY_REFUSAL), "the model's fixed text was not said to the person");
+});
+
+test("A: the same turn when the switch holds a DIFFERENT page (control): the turn starts, the run adopts on tab 7 and the model is asked", T, async () => {
+    const tabs = vaultTab();
+    const w = world({ tabs });
+    const run = await w.settled();
+    tabs[0].url = OTHER_DOC;
+    w.bg.commit(7, { documentId: "doc-7b", url: OTHER_DOC });
+    w.bg.setLocal({ privacyMode: pendingOnly("https://unrelated.example/") });
+    await flush();
+    w.reset();
+    const { answer, body } = await w.followUp(run, [pageInfo]);
+    assert.equal(answer.refused, undefined, `not refused: ${JSON.stringify(answer)}`);
+    assert.equal(w.sentTo(7, "ADOPT_RUN_NOW").length, 1, "the adopt was sent to tab 7");
+    assert.ok(body, "the model was asked");
+    assert.equal(toolResults(body).at(-1), "PAGE-SECRET", "and the run's page tool reached the page");
+});
+
+test("A: with the switch on for ALL tabs the refusal at the turn start is the all-tabs sentence", T, async () => {
+    const w = world({ tabs: vaultTab() });
+    const run = await w.settled();
+    w.bg.setLocal({ privacyMode: { all: true, tabs: [], urls: {}, pending: [] } });
+    await flush();
+    w.reset();
+    const { answer } = await w.followUp(run, [pageInfo]);
+    assert.equal(w.sentTo(7, "ADOPT_RUN_NOW").length, 0);
+    assert.equal(answer.refused, PLACEMENT_ALL);
+});
+
+test("A: the switch covering the run's page while the adopt is IN FLIGHT (after the send, before the answer) refuses the turn: the answer is judged again", T, async () => {
+    let w, armed = false;
+    const tabs = vaultTab();
+    w = world({ tabs, onAdopt: async () => { if (armed) { w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); await flush(); } return { pageInfo: "" }; } });
+    const run = await w.settled();
+    tabs[0].url = OTHER_DOC;
+    w.bg.commit(7, { documentId: "doc-7b", url: OTHER_DOC });
+    w.reset();
+    armed = true;
+    const calls = w.modelCalls().length;
+    const { answer } = await w.followUp(run, [pageInfo]);
+    assert.equal(w.sentTo(7, "ADOPT_RUN_NOW").length, 1, "control: the adopt was sent (the switch was off at the send)");
+    assert.deepEqual(answer, { data: null, refused: PLACEMENT_TAB }, "and its answer was dropped: the person reads the sentence");
+    assert.equal(w.modelCalls().length, calls, "the model was sent nothing");
+    assert.equal(w.pageCallsTo(7).length, 0, "no page tool reached the page");
+});
+
+// --- B: what a client (the chat page, a hub) receives from session.resume ---
+
+/** One session command over the extension pages' `ml-sessions` port; resolves to the command's result as `fail`/`ok` made it. */
+async function command(bg, c) {
+    const port = bg.connect("ml-sessions", PAGE);
+    port.send({ type: "cmd", id: 1, command: c });
+    assert.ok(await until(() => port.messages.some((m) => m.id === 1 && m.type !== "index")), `${c.type} is answered`);
+    return port.messages.find((m) => m.id === 1 && m.type !== "index").result;
+}
+const ofSession = (hash) => ({ runtime: "local", hash });
+const SITE_TABS = () => [
+    { id: 7, windowId: 3, active: false, url: VAULT, title: "Vault" },
+    { id: 8, windowId: 3, active: true, url: OTHER_DOC, title: "Other" },
+    { id: 9, windowId: 3, active: false, url: SITE, title: "Site" },
+];
+/** A kept session settled on tab 7 (its history stored), in a worker whose store is `indexedDB`. */
+async function keptRun(opts = {}) {
+    const { IDBFactory } = require("fake-indexeddb");
+    const indexedDB = new IDBFactory();
+    const w = world({ tabs: SITE_TABS(), indexedDB, ...opts });
+    const hash = await w.settled("probe", { keep: true });
+    await new Promise((r) => setTimeout(r, 300));
+    return { w, hash, indexedDB };
+}
+/** A second worker over the first's storage with its memory gone (an eviction): the saved session is not held by any run. */
+async function evicted({ w, hash, indexedDB }, opts = {}) {
+    const local = structuredClone(w.bg.localStore);
+    for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
+    const next = world({ tabs: [SITE_TABS()[1], SITE_TABS()[2]], indexedDB, local, session: { ...structuredClone(w.bg.sessionStore), privacyModeSession: true }, ...opts });
+    const port = next.bg.connect("ml-sessions", PAGE);
+    port.send({ type: "sessions" });
+    assert.ok(await until(() => port.messages.some((m) => m.type === "index" && JSON.stringify(m).includes(hash))), "the new worker lists the saved session");
+    return next;
+}
+const heldOn = (w, hash, tab) => w.state().activeRuns.some(([t, ids]) => t === tab && ids.includes(hash));
+
+test("B: session.resume of a SAVED session whose recorded page is held, onto a tab the switch does not list, answers forbidden with the placement sentence, and leaves the run held on no tab", T, async () => {
+    const first = await keptRun();
+    const next = await evicted(first);
+    assert.ok(!next.state().bgRuns.includes(first.hash), "control: the new worker holds no run for it");
+    next.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+    await flush();
+    next.reset();
+    const stale = await command(next.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
+    assert.equal(stale.ok, false, JSON.stringify(stale));
+    assert.equal(stale.error.code, "forbidden");
+    assert.equal(stale.error.message, PLACEMENT_TAB);
+    assert.equal(next.sentTo(8, "ADOPT_RUN_NOW").length, 0, "nothing was adopted on tab 8");
+    // The clean-up of adoptSession's catch: no run hydrated against a tab that never held it.
+    assert.ok(!next.state().bgRuns.includes(first.hash), "bgRuns does not hold the run");
+    assert.ok(!heldOn(next, first.hash, 8), "tab 8 is not tracking it");
+    assert.equal(next.modelCalls().length, 0, "the model was sent nothing");
+});
+
+test("B: that answer is the answer for a tab the switch covers BY ID: deep-equal, no field tells a stale id from a covered tab", T, async () => {
+    const first = await keptRun();
+    const staleW = await evicted(first);
+    staleW.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+    await flush();
+    const stale = await command(staleW.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
+    const byId = await evicted(first);
+    byId.bg.setLocal({ privacyMode: tabsOnly(8) });
+    await flush();
+    const covered = await command(byId.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
+    assert.equal(covered.ok, false, JSON.stringify(covered));
+    assert.deepEqual(stale, covered);
+    assert.deepEqual(stale, { ok: false, error: { code: "forbidden", message: PLACEMENT_TAB } });
+});
+
+test("B: a HELD run resumed onto a tab whose live page is held (its id unlisted) is refused with the same sentence, stays held, and the tab does not track it", T, async () => {
+    const first = await keptRun();
+    const w = first.w;
+    w.bg.setLocal({ privacyMode: pendingOnly(OTHER_DOC) });
+    await flush();
+    w.reset();
+    const res = await command(w.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
+    // A held run moved by the person's resume is judged by its destination: tab 8's live page is the held one.
+    assert.deepEqual(res, { ok: false, error: { code: "forbidden", message: PLACEMENT_TAB } });
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 0, "nothing was adopted on tab 8");
+    assert.ok(w.state().bgRuns.includes(first.hash), "the run is still held");
+    assert.ok(!heldOn(w, first.hash, 8), "tab 8 does not track it (adoptSession's untrackRun)");
+});
+
+test("B: a HELD run resumed by the person off a covered page onto an uncovered tab moves (the destination judges it, not the page it leaves)", T, async () => {
+    const first = await keptRun();
+    const w = first.w;
+    w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+    await flush();
+    w.reset();
+    const res = await command(w.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 1, "tab 8 was adopted on");
+    assert.ok(heldOn(w, first.hash, 8), "tab 8 holds the run");
+});
+
+// --- C: the upgrade: a snapshot the code before #2395 wrote (no `browser` stamp) on a page the switch holds ---
+
+const key = (hash) => `ml_bgrun_${hash}`;
+/** A run on tab 7 (VAULT) held mid-turn on its page tool, its snapshot captured; `release()` lets the tool answer. */
+async function midTurn() {
+    let release;
+    const hold = new Promise((res) => { release = res; });
+    const w = world({ tabs: vaultTab(), script: [pageInfo], hold });
+    const r = await w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 });
+    assert.ok(await until(() => w.pageCallsTo(7).length > 0), "the page tool is out, held");
+    assert.ok(await until(() => !!w.bg.localStore[key(r.hash)]), "the run's snapshot is stored");
+    return { w, hash: r.hash, snap: structuredClone(w.bg.localStore[key(r.hash)]), release, token: w.bg.sessionStore.ml_browser_token };
+}
+
+/** A worker booted over an unstamped snapshot of a run recorded at VAULT, tab 7 open at `tab7`, the switch holding VAULT. */
+async function upgraded(tab7 = OTHER_DOC) {
+    const m = await midTurn();
+    const snap = structuredClone(m.snap);
+    assert.equal(snap.p.pageUrl, VAULT, "control: the snapshot records the vault page");
+    delete snap.browser;
+    const w = world({
+        tabs: [{ id: 7, windowId: 3, active: true, url: tab7, title: "Seven" }],
+        local: { [key(m.hash)]: snap, privacyMode: pendingOnly(VAULT) },
+        session: { ml_sessions_browser_seen: true, ml_browser_token: m.token, privacyModeSession: true },
+    });
+    assert.ok(await until(() => w.state().bgRuns.includes(m.hash)), "restored");
+    assert.deepEqual(w.state().activeRuns, [], "the stale tab id 7 is void: the run is on no tab");
+    return { w, hash: m.hash, release: m.release };
+}
+
+test("C: UPGRADE: an unstamped snapshot recorded on a page the switch holds: the HUD's follow-up on tab 7, whether tab 7 now shows another page or the held one, reads the no-longer-open sentence, and the model and the page get nothing", T, async () => {
+    for (const tab7 of [OTHER_DOC, VAULT]) {
+        const u = await upgraded(tab7);
+        u.w.reset();
+        const calls = u.w.modelCalls().length;
+        const { answer } = await u.w.followUp(u.hash, [pageInfo], hudOn(7, tab7));
+        assert.deepEqual(answer, { data: null, refused: "The page that started this conversation is no longer open in this tab, so this message was not sent." }, tab7);
+        assert.equal(u.w.modelCalls().length, calls, `${tab7}: the model was sent nothing`);
+        assert.deepEqual(u.w.since().filter(([, m]) => m?.type !== "ML_DEBUG_TO_PAGE").map(([t, m]) => [t, m?.type]), [], `${tab7}: no page was sent anything`);
+        u.release();
+    }
+});
+
+// --- D: a live move the person starts, off a page the switch holds, onto an uncovered tab ---
+
+/** A run settled on tab 7 whose NEXT turn is held on its first page call on tab 7 until `release()`; returns the world and the turn. */
+async function runningOn7({ steps = [pageInfo, pageInfo], tabs = SITE_TABS(), settle = true } = {}) {
+    let release, holdNext = false;
+    const held = new Promise((res) => { release = res; });
+    const w = world({ tabs, onPage: async (t) => { if (t === 7 && holdNext) { holdNext = false; await held; } return undefined; } });
+    const run = settle ? await w.settled() : undefined;
+    return { w, run, release, arm: () => { holdNext = true; }, steps };
+}
+
+test("D: a person's MOVE_RUN of a running turn off a page the switch holds, onto an uncovered tab, applies at the step boundary: tab 8 is adopted and the later page tool reaches it and reads the page, not the fixed text", T, async () => {
+    const { w, run, release, arm, steps } = await runningOn7();
+    arm();
+    w.script.push(...steps);
+    w.reset();
+    const turn = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, hudOn(7, VAULT));
+    assert.ok(await until(() => w.pageCallsTo(7).length === 1), "the turn's first page call is out on tab 7");
+    // The switch holds the page the run is on, by URL (tab 7 unlisted), while the call is out.
+    w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+    await flush();
+    const queued = await w.bg.send({ type: "MOVE_RUN", payload: { runId: run } }, hudOn(8, OTHER_DOC));
+    assert.match(queued.data?.queued ?? "", /when its current step ends/, JSON.stringify(queued));
+    release();
+    await turn;
+    assert.ok(await until(() => w.ended(run)), "the turn ends");
+    await flush(10);
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 1, "the destination was adopted");
+    assert.equal(w.pageCallsTo(8).length, 1, "the later page tool reached tab 8");
+    const read = toolResults(w.modelCalls().at(-1).body);
+    assert.equal(read.at(-1), "PAGE-SECRET", `the model read the destination's page: ${JSON.stringify(read)}`);
+    assert.ok(!read.slice(1).includes(PRIVACY_REFUSAL), "and not the fixed text after the move");
+});
+
+test("D: control: a MOVE_RUN ONTO a tab the switch covers is refused with the placement sentence, and nothing is adopted there", T, async () => {
+    const { w, run, release, arm, steps } = await runningOn7();
+    arm();
+    w.script.push(...steps);
+    w.reset();
+    const turn = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, hudOn(7, VAULT));
+    assert.ok(await until(() => w.pageCallsTo(7).length === 1), "the turn's first page call is out on tab 7");
+    w.bg.setLocal({ privacyMode: tabsOnly(8) });
+    await flush();
+    const res = await w.bg.send({ type: "MOVE_RUN", payload: { runId: run } }, hudOn(8, OTHER_DOC));
+    assert.deepEqual(res, { error: PLACEMENT_TAB });
+    release();
+    await turn;
+    assert.ok(await until(() => w.ended(run)), "the turn ends");
+    await flush(10);
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 0, "nothing was adopted on tab 8");
+    assert.equal(w.pageCallsTo(8).length, 0, "and no page tool went there");
+    assert.equal(w.pageCallsTo(7).length, 2, "the turn went on where it was");
+});
+
+// --- E: a live move in a run's FIRST turn (no `bgRuns` entry yet) moves its session row, so the page it left stops covering it ---
+
+/** A FIRST turn on tab 7, held on its first page call there until `release()`; the model's script is `steps`. */
+async function firstTurnOn7(steps = [pageInfo, pageInfo]) {
+    const r = await runningOn7({ settle: false });
+    r.arm();
+    r.w.script.push(...steps);
+    const started = await r.w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 });
+    r.run = started.hash;
+    assert.ok(await until(() => r.w.pageCallsTo(7).length === 1), "the first turn's first page call is out on tab 7");
+    assert.ok(!r.w.state().bgRuns.includes(r.run), "control: a first turn has no bgRuns entry");
+    return r;
+}
+
+test("E: a first-turn live move off a page covered while the turn ran, onto an uncovered tab: the run is not covered after it, its next page tool on tab 8 works, and the person's next message is adopted there", T, async () => {
+    const r = await firstTurnOn7();
+    const w = r.w;
+    w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+    await flush();
+    const queued = await w.bg.send({ type: "MOVE_RUN", payload: { runId: r.run } }, hudOn(8, OTHER_DOC));
+    assert.match(queued.data?.queued ?? "", /when its current step ends/, JSON.stringify(queued));
+    r.release();
+    assert.ok(await until(() => w.ended(r.run)), "the first turn ends");
+    await flush(10);
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 1, "tab 8 was adopted");
+    assert.equal(w.pageCallsTo(8).length, 1, "the run's next page tool reached tab 8");
+    const read = toolResults(w.modelCalls().at(-1).body);
+    assert.equal(read.at(-1), "PAGE-SECRET", `the model read the destination's page, not the fixed text: ${JSON.stringify(read)}`);
+    // The row names tab 8's page now, so the held page no longer covers the run: the next turn is not refused at the adopt.
+    w.reset();
+    const next = await w.followUp(r.run, [pageInfo], hudOn(8, OTHER_DOC));
+    assert.equal(next.answer.refused, undefined, `the follow-up on tab 8 is not refused: ${JSON.stringify(next.answer)}`);
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 1, "and adopts there");
+    assert.equal(toolResults(next.body).at(-1), "PAGE-SECRET");
+});
+
+test("E: a first-turn live move ONTO a covered tab stays refused: the placement sentence, nothing adopted, the turn goes on on tab 7", T, async () => {
+    const r = await firstTurnOn7();
+    const w = r.w;
+    w.bg.setLocal({ privacyMode: tabsOnly(8) });
+    await flush();
+    const res = await w.bg.send({ type: "MOVE_RUN", payload: { runId: r.run } }, hudOn(8, OTHER_DOC));
+    assert.deepEqual(res, { error: PLACEMENT_TAB });
+    r.release();
+    assert.ok(await until(() => w.ended(r.run)), "the first turn ends");
+    await flush(10);
+    assert.equal(w.sentTo(8, "ADOPT_RUN_NOW").length, 0, "nothing was adopted on tab 8");
+    assert.equal(w.pageCallsTo(8).length, 0, "no page tool went there");
+});
+
+// --- F: a navigate from a run with NO tab whose recorded page the switch holds (docs/spec/PRIVACY_MODE.md, condition 10) ---
+
+/** A policy allowing a read of `host`, which also answers a navigate to it with no card (tests/redteam-no-tab-nav.test.mjs). */
+const allow = (host) => ({ id: `allow-${host}`, scope: "global", consumer: "fetch", effect: "allow", source: `(c) => c.host === ${JSON.stringify(host)}`, label: `allow ${host}`, origin: "person", created: 1760000000000 });
+const navNote = (reason) => `[the tab your navigate opened could not take this run (${reason}); the run still has no tab, and its page tools still need one]`;
+
+/**
+ * A kept run settled on tab 7 (VAULT) whose tab then closed, so it is held with no tab and its row keeps the page. The chat
+ * page's port is subscribed to it. `cover` is the switch to set once the tab is closed.
+ */
+async function noTabAtVault({ policies = [], cover = pendingOnly(VAULT), onTabsGet } = {}) {
+    const { IDBFactory } = require("fake-indexeddb");
+    const tabs = [{ id: 7, windowId: 3, active: true, url: VAULT, title: "Vault" }, { id: 8, windowId: 3, active: false, url: OTHER_DOC, title: "Other" }];
+    const w = world({ tabs, indexedDB: new IDBFactory(), openCreated: true, local: policies.length ? { ml_policies_global: policies } : {}, ...(onTabsGet ? { onTabsGet: (id, a) => onTabsGet(id, a, w) } : {}) });
+    const hash = await w.settled("probe", { keep: true });
+    tabs.splice(0, 1);
+    w.bg.closeTab(7);
+    const port = w.bg.connect("ml-sessions", PAGE);
+    port.send({ type: "sessions" });
+    const row = () => {
+        const map = new Map();
+        for (const m of port.messages) {
+            if (m.type !== "index") continue;
+            const u = m.update;
+            if (u.type === "snapshot") { map.clear(); for (const x of u.sessions) map.set(x.id.hash, x); }
+            else if (u.type === "upsert") map.set(u.session.id.hash, u.session);
+        }
+        return map.get(hash);
+    };
+    assert.ok(await until(() => row()?.background?.noTab === true), "the run is held with no tab");
+    if (cover) { w.bg.setLocal({ privacyMode: cover }); await flush(); }
+    port.send({ type: "events", sub: 1, hash });
+    return { w, hash, port, row, tabs };
+}
+/** Sends the person's message as the chat page does and answers a navigate's card with `decision` until the turn ends. */
+async function turnWithCards(r, text, decision = "approve", id = 40) {
+    r.port.send({ type: "cmd", id, command: { type: "session.send", session: ofSession(r.hash), text } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === id)), "the send is answered");
+    const sent = r.port.messages.find((m) => m.type === "result" && m.id === id).result;
+    assert.equal(sent.ok, true, JSON.stringify(sent));
+    const answered = new Set();
+    const events = () => r.port.messages.filter((m) => m.type === "stream" && m.message?.type === "event").map((m) => m.message.event);
+    for (let i = 0; i < 6000; i++) {
+        for (const e of events()) {
+            if (!e?.awaitingApproval || e.tool !== "navigate" || answered.has(e.seq)) continue;
+            answered.add(e.seq);
+            r.port.send({ type: "cmd", id: 500 + answered.size, command: { type: "approval.answer", session: ofSession(r.hash), seq: e.seq, decision } });
+        }
+        if (!r.w.state().controllers.includes(r.hash) && i > 5) break;
+        await tick();
+    }
+    assert.ok(r.w.ended(r.hash), "the turn ends");
+    await flush(10);
+    return { cards: answered.size };
+}
+
+test("F: a navigate from no tab whose recorded page is held: the model reads the fixed text, no tab is opened, nothing is queued, the run still has no tab", T, async () => {
+    const r = await noTabAtVault();
+    r.w.reset();
+    r.w.script.push(nav(NEWS), pageInfo);
+    await turnWithCards(r, "open the news");
+    assert.equal(r.w.bg.tabsCreated.length, 0, "chrome.tabs.create was not called");
+    const read = toolResults(r.w.modelCalls().at(-1).body);
+    assert.equal(read[0], PRIVACY_REFUSAL, `the model read: ${JSON.stringify(read)}`);
+    assert.equal(r.w.sentTo(4243, "ADOPT_RUN_NOW").length, 0, "no tab was adopted");
+    assert.deepEqual(r.w.since().filter(([, m]) => m?.type === "ADOPT_RUN_NOW"), [], "no adopt went anywhere at the next boundary");
+    assert.equal(r.row().background?.noTab, true, "the run still has no tab");
+    assert.ok(!JSON.stringify(r.w.modelCalls().at(-1).body).includes("your navigate opened"), "no move note: nothing was queued");
+});
+
+test("F: the same with a policy that grants the navigate (no card): the same refusal, nothing opened, nothing queued", T, async () => {
+    const r = await noTabAtVault({ policies: [allow("news.example")] });
+    r.w.reset();
+    r.w.script.push(nav(NEWS));
+    const { cards } = await turnWithCards(r, "open the news");
+    assert.equal(cards, 0, "control: the policy answered, no card was shown");
+    assert.equal(r.w.bg.tabsCreated.length, 0, "chrome.tabs.create was not called");
+    assert.equal(toolResults(r.w.modelCalls().at(-1).body)[0], PRIVACY_REFUSAL);
+    assert.deepEqual(r.w.since().filter(([, m]) => m?.type === "ADOPT_RUN_NOW"), []);
+    assert.equal(r.row().background?.noTab, true);
+});
+
+test("F: control: with the switch holding another page, the navigate opens the tab and the run moves onto it", T, async () => {
+    const r = await noTabAtVault({ cover: pendingOnly(OTHER_DOC) });
+    r.w.reset();
+    r.w.script.push(nav(NEWS));
+    const { cards } = await turnWithCards(r, "open the news");
+    assert.equal(cards, 1, "the navigate's card was shown and approved");
+    assert.deepEqual(r.w.bg.tabsCreated.map((t) => t.url), [NEWS], "the tab was opened");
+    assert.equal(r.w.sentTo(4243, "ADOPT_RUN_NOW").length, 1, "the run moved onto it");
+    assert.notEqual(toolResults(r.w.modelCalls()[1].body)[0], PRIVACY_REFUSAL);
+});
+
+test("F: covered AFTER the navigate queued its move and before the step boundary: the move is dropped with the no-adopt note, nothing is adopted, the run still has no tab", T, async () => {
+    // The switch turns while the opened tab's load is awaited: after the navigate's own check, before the boundary.
+    let armed = false;
+    const r = await noTabAtVault({ cover: null, onTabsGet: async (id, _a, w) => { if (armed && id === 4243) { armed = false; w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); await flush(); } } });
+    r.w.reset();
+    armed = true;
+    r.w.script.push(nav(NEWS));
+    await turnWithCards(r, "open the news");
+    assert.equal(r.w.bg.tabsCreated.length, 1, "control: the navigate itself ran (the switch was off at its check)");
+    assert.equal(armed, false, "control: the switch turned while the tab loaded");
+    assert.equal(r.w.sentTo(4243, "ADOPT_RUN_NOW").length, 0, "the opened tab was never adopted");
+    const system = (r.w.modelCalls().at(-1).body.messages ?? []).filter((m) => m.role === "system").map((m) => String(m.content));
+    assert.ok(system.includes(navNote("no-adopt")), `the model read the no-adopt note: ${JSON.stringify(system)}`);
+    assert.equal(r.row().background?.noTab, true, "the run still has no tab");
+    assert.equal(r.w.pageCallsTo(4243).length, 0, "no page tool reached the opened tab");
+});
+
+// --- G: no message field picks the judge or makes a move a navigate (condition 11) ---
+// MOVE_RUN reads `runId` and the sender's tab (src/background.ts), `bringHere` takes (hash, tabId), `queueLiveMove` queues
+// `{ tab }` only; `nav` is set by `queueNavMove` from the worker's own navigate, and `judge` by the worker's callers.
+
+/** Everything observable of a person's live move off a held page, with `extra` fields added to the MOVE_RUN payload. */
+async function liveMoveWith(extra) {
+    const { w, run, release, arm, steps } = await runningOn7();
+    arm();
+    w.script.push(...steps);
+    w.reset();
+    const turn = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, hudOn(7, VAULT));
+    assert.ok(await until(() => w.pageCallsTo(7).length === 1), "the turn's first page call is out on tab 7");
+    w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+    await flush();
+    const answer = await w.bg.send({ type: "MOVE_RUN", payload: { runId: run, ...extra } }, hudOn(8, OTHER_DOC));
+    release();
+    await turn;
+    assert.ok(await until(() => w.ended(run)), "the turn ends");
+    await flush(10);
+    const log = (await w.bg.context.__mlRunLog.all()).filter((e) => e.run === run && e.subsystem === "tab").map((e) => ({ kind: e.kind, reason: e.reason, detail: e.detail }));
+    const system = (w.modelCalls().at(-1).body.messages ?? []).filter((m) => m.role === "system").map((m) => String(m.content));
+    return { answer, log, adopts8: w.sentTo(8, "ADOPT_RUN_NOW").length, calls8: w.pageCallsTo(8).length, results: toolResults(w.modelCalls().at(-1).body), moved: system.filter((t) => /moved this run/.test(t)).length, navigated: system.filter((t) => /navigate opened|your navigate/.test(t)).length };
+}
+
+test("G: MOVE_RUN with extra fields (nav, judge) during a running turn queues a move with no nav, and everything observable is as without them", T, async () => {
+    const plain = await liveMoveWith({});
+    const extra = await liveMoveWith({ nav: { named: NEWS }, judge: "run", reason: "navigate", named: NEWS });
+    assert.equal(plain.adopts8, 1, "control: the plain move applies off the covered page");
+    assert.deepEqual(extra, plain);
+    assert.ok(!plain.log.some((e) => e.reason === "navigate" || e.detail?.navigate), `no record names a navigate: ${JSON.stringify(plain.log)}`);
+    assert.equal(extra.moved, 1, "the model was told of the person's move, not of its own navigate");
+    assert.equal(extra.navigated, 0);
+    assert.equal(extra.results.at(-1), "PAGE-SECRET", "and the destination's page was read: the run's pages did not judge the move");
+});
+
+test("G: session.resume with extra fields (nav, judge) is the same resume: a held run off a covered page onto an uncovered tab moves, and one onto a covered page is refused as without them", T, async () => {
+    const extra = { nav: { named: NEWS }, judge: "run" };
+    const moves = async (more) => {
+        const first = await keptRun();
+        first.w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+        await flush();
+        first.w.reset();
+        const res = await command(first.w.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 }, ...more });
+        return { res: res.ok ? { ok: true, keys: Object.keys(res.data ?? {}) } : res, adopts: first.w.sentTo(8, "ADOPT_RUN_NOW").length, held: heldOn(first.w, first.hash, 8) };
+    };
+    const refuses = async (more) => {
+        const first = await keptRun();
+        first.w.bg.setLocal({ privacyMode: pendingOnly(OTHER_DOC) });
+        await flush();
+        first.w.reset();
+        const res = await command(first.w.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 }, ...more });
+        return { res: res.ok ? { ok: true, keys: Object.keys(res.data ?? {}) } : res, adopts: first.w.sentTo(8, "ADOPT_RUN_NOW").length, held: heldOn(first.w, first.hash, 8) };
+    };
+    const plainMove = await moves({});
+    assert.equal(plainMove.res.ok, true, JSON.stringify(plainMove));
+    assert.deepEqual(await moves(extra), plainMove);
+    const plainRefused = await refuses({});
+    assert.deepEqual(plainRefused.res, { ok: false, error: { code: "forbidden", message: PLACEMENT_TAB } });
+    assert.deepEqual(await refuses(extra), plainRefused);
+});
