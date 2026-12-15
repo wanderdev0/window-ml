@@ -34,6 +34,7 @@ Match it to what you touched, not to what you hope passes:
 | --- | --- |
 | a pure module (`src/*.ts` with no chrome/DOM) | `core` |
 | `src/sidebar/*` | `panel` — and `core`, since `model-stats`/`resource-model`/`timestamps` live there |
+| `src/sidebar/card/*` (the HUD card) | `card` (`node scripts/test.mjs card`) |
 | `background.ts`, `sw-*.ts`, `content.ts`, `injected.ts` | `ext` |
 | `python-runtime.ts` / `python-worker.ts` | `python` |
 | `offscreen.ts`, `py-reap.ts`, `sw-python.ts` (the sandbox's host side) | `python-host` (`node scripts/test.mjs python-host`) |

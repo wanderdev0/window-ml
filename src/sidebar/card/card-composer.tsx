@@ -160,6 +160,8 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
     /** Run `fn` with the key the box was loaded under, if the worker still answers that key now. */
     const underKey = (fn: (key: string) => void): Promise<boolean> =>
         ask().then((k) => { if (!k || k !== loaded.current || sent.current) return false; fn(k); return true; });
+    /** Empty what was kept under `k`: a removal, never text, so it needs no fresh answer. */
+    const drop = (k: string) => { saveDraft(k, ""); saveDraftImages(k, []); saveDraftFiles(k, []); };
     // Once the box has sent, a save still waiting on its answer must not write the sent text back as a draft.
     const sent = useRef(false);
     // The first answer: what was kept comes back. Text typed before it goes after the kept text; a refused send's text is
@@ -215,8 +217,10 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
         // pre-flight (the run already resolved one). Optimistically flip it to working so the card morphs now.
         if (target.mode === "append") {
             toHost({ __mlSidebarApp: "sessionSend", hash: target.hash, text: t, images: att.imgs, ...(files.length ? { files } : {}), ...(asIs ? { asIs } : {}), elementContext: el || undefined });
-            // No answer comes back for a follow-up, so the kept draft is simply emptied with the box.
-            if (ready) void underKey((k) => { saveDraft(k, ""); saveDraftImages(k, []); saveDraftFiles(k, []); }).then(() => { sent.current = true; });
+            // No answer comes back for a follow-up, so the kept draft is simply emptied with the box, under the key it was
+            // loaded under even when the tab is covered or has moved on since: the text has gone, so it must not come back.
+            sent.current = true;
+            if (loaded.current) drop(loaded.current);
             const s = sessionMap.get(target.hash);
             if (s) { s.status = "pending"; s.ended = false; s.lastTs = Date.now(); rev.value++; }
             close();
@@ -257,6 +261,9 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
             // Every start waits in line, held or not, so a refusal settles the send it answers.
             const outcome = awaitStart(t0);
             if (keep) void sendHeld(keep, text, imgs, () => outcome, files);
+            // Covered or navigated since the box loaded: nothing is held, and what was saved before is emptied, so the
+            // sent text does not reappear the next time the box opens on that page.
+            else if (loaded.current) drop(loaded.current);
             toHost(run);
         });
     };

@@ -133,6 +133,10 @@ const GENRES = {
     },
     // The resource panel's pure model: /api/info and /api/ps into bands, the events the lane draws, whose each model
     // was, and what a plot keeps of a run at the width it is drawn. The UI over it is `panel`'s.
+    card: {
+        about: "the HUD card in the page: its composer and draft, the fit to the page, bringing a session, search",
+        files: ["card-bring.test.mjs", "card-composer-draft.test.mjs", "card-fit.test.mjs", "card-search.test.mjs"],
+    },
     resource: {
         about: "the resource panel's pure model: bands, events, ownership, and thinning a run to the plot's width",
         files: ["resource-model.test.mjs", "resource-events.test.mjs", "resource-ownership.test.mjs", "resource-decimate.test.mjs"],
