@@ -57,8 +57,8 @@ export function compileViewTool(define: typeof defineTool, deps?: CompileViewDep
     return define({
         name: "compile_view",
         summary: "Compiles a view: a TSX template that shows values from one tool output, copied by the extension and marked as copied.",
-        description: "Compile a view: TSX showing values of one tool output, copied and marked by the extension. Compile before the answer that embeds it. " +
-            "Language: agent_api_docs({ tool: \"compile_view\" }).",
+        // The language is in its details (tool-details.ts), which withToolDetails points at or appends.
+        description: "Compile a view: TSX showing values of one tool output, copied and marked by the extension. Compile before the answer that embeds it.",
         parameters: {
             type: "object",
             properties: {

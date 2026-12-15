@@ -104,3 +104,15 @@ test("OFFERED: the refusals reach the model through the host, and a handle the r
     assert.deepEqual(r.results.slice(0, 4), [COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_BARE_HANDLE]);
     assert.match(String(r.results[4]), new RegExp(`^not compiled, \\d+ errors?\\n.*unknown handle ${forged}`, "s"));
 });
+
+// --- the docs: served only to a run that has the tool ---
+
+test("DOCS: agent_api_docs serves no Views section and no compile_view reference to a run without the tool, and both to one with it", HT, async () => {
+    const asks = [{ name: "agent_api_docs", args: {} }, { name: "agent_api_docs", args: { tool: "compile_view" } }];
+    const off = await run(false, { a: MARK }, asks), on = await run(true, { a: MARK }, asks);
+    assert.ok(!String(off.results[0]).includes("## Views") && !String(off.results[0]).includes("compile_view"), "the default view names nothing of it");
+    assert.match(String(off.results[1]), /^No tool reference for `compile_view`\./);
+    assert.ok(!String(off.results[1]).includes("A view is"));
+    assert.match(String(on.results[0]), /Views/, "the default view lists the Views section");
+    assert.match(String(on.results[1]), /^## Tool reference: `compile_view`/);
+});
