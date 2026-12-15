@@ -121,6 +121,16 @@ Python worker and starts no turn.
 | Files row, stale | the row's kind column reads `no longer usable with this version, will be removed` |
 | Delete confirmation | `Delete the saved Python state (55 MB)? The session's variables are gone the next time it runs Python. Your files are not affected.` |
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
+| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `privacy mode was on`, `a registered secret was in memory`, `too large`, `not enough memory`, `turned off in Settings` |
+| Summary line, not saved, a hub client | `Python state: not saved`, with the same reasons except the secret and privacy ones, which collapse to no reason |
+| Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs` |
+
+The person may see the fine reason; the model never does (Conditions 4). Where the line is drawn for a hub client, the
+`secret` and `privacy` reasons are left out of the answer, decided by the sender as `files.list` decides `detail`
+(`from.via === "this browser"`, `src/session/session-commands.ts`), never by a field of the command: they are shown only
+on this browser's own pages, the surface where the person manages their secrets and privacy mode. A skip leaves no
+file, so the line's reason for one comes from the session's namespace record (`noteNsDropped`, `src/sw/sw-sessions.ts`),
+not from a listing.
 
 ### Options considered
 
@@ -206,9 +216,13 @@ Each is a test or a row a builder writes.
 4. **Truth to the model.** After a session resumes, the model is told in one line whether its namespace was restored or
    lost, true or absent. "Restored" only after a restore passed the MAC, the guard and the repairs, never on the cheap
    check (below) alone. What is lost by design (open file objects, JS references, pending tasks) is stated once. The
-   facts the line carries: `restored` with the time the image was taken, or `lost` with one reason: `not-saved`
-   (no image was taken, and why: pending task, privacy, secret, memory, size, setting off), `refused` (MAC, build,
-   layout), `evicted`, `deleted` (by the person), `archived`. They plug into what exists: `nsLoss` and `dropNamespace`
+   facts the line carries: `restored` with the time the image was taken, or `lost` with one reason from a CLOSED,
+   coarse set: `not-saved` (no image was taken), `refused` (an image existed and failed a check), `removed` (evicted,
+   deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `privacy`, `secret`,
+   `memory`, `size`, `setting-off`, `mac`, `build`, `layout`, `evicted`, `deleted`, `archived`) go only to the
+   housekeeping log and the person's summary line, never to the model, a page or a tool result: `secret` would tell a
+   model that a registered value reached its memory unfaked, an oracle on what the scrub misses, and `privacy` that a
+   tab was covered. They plug into what exists: `nsLoss` and `dropNamespace`
    (`src/offscreen.ts`), `nsResetWords` (`src/python/ns-reset.ts`), `PY_HAS_RUN` for the resume divider. The wording is
    model-facing and goes to the coordinator with a bench check (`docs/spec/PROMPT_BUDGET.md`); this spec proposes no
    wording.
@@ -222,7 +236,7 @@ Each is a test or a row a builder writes.
    a release, or when the offscreen document closes (no event to take it at).
 6. **Only with an idle loop.** Taken only between cells, and only when the event loop holds no pending task, the spend
    queue (`spend-queue.ts`) holds nothing, and no webloop callback is scheduled: a pending task never wakes after a
-   restore, silently (README, section 5). Recommended: SKIP the image and record the reason (`not-saved: pending-task`),
+   restore, silently (README, section 5). Recommended: SKIP the image and record the reason (`pending-task`, Conditions 4),
    rather than cancel the tasks: cancelling changes the run's state without anyone asking.
 7. **The restore.** In the run's next worker, after the same boot as the maker (the same core, the same seed, the same
    loads one per call, the same lockdown), and before any cell, cell-gate drain or wheel install of the run is posted.
@@ -247,20 +261,20 @@ Each is a test or a row a builder writes.
     with it.
     - Privacy mode (`docs/spec/PRIVACY_MODE.md`) covers pages, not sandboxed Python ("sandboxed Python and `ml.sh` still
       run"). Recommended: no image when the run's tab is covered, or "All tabs" is on, at the moment of taking
-      (`not-saved: privacy`). Content read before the switch was set is not tracked: a stated limit.
+      (`privacy`). Content read before the switch was set is not tracked: a stated limit.
     - Registered secrets. Code reads every worker-served input faked (SECRET_HANDLES.md, "What the worker serves to code
       is faked", ruling 133; `/files` bytes by rulings 100 and 101). But the same section's "Known limits" name what
       still reaches code unfaked: a value split across two answers, a spelling no form matches, a value in a number,
       date or boolean column. So a registered value CAN be in Python memory, and the image is a NEW place it is stored,
       at rest, for as long as the session. Recommended rule: before the image is written, scan the uncompressed heap for
       every registered form with the matcher `/files` reads already use (`secret-fake.ts`); on a hit, no image
-      (`not-saved: secret`). A value held only as a number is not found: a stated limit. The scan's cost is unmeasured
+      (`secret`). A value held only as a number is not found: a stated limit. The scan's cost is unmeasured
       (slice 0).
     - Never in a backup or the archive folder, never sent to a hub or another device (Conditions 1, the table's backup
       and hub rows). It is a rebuildable cache, and large.
 12. **Memory.** Copying a 241 MiB heap doubles the worker's memory for a moment (README, "What I could not establish";
     `docs/spec/MEMORY_LIMITS.md`: the JS heap has no readable ceiling, one death measured at 2.6 GB). Rule: never raise a
-    limit; skip the image (`not-saved: memory`) when the heap is over the image cap (14). Recommended: stream the heap in
+    limit; skip the image (`memory`) when the heap is over the image cap (14). Recommended: stream the heap in
     chunks into the compressor while the worker is idle, so no whole copy is made; to confirm in slice 0.
 13. **Compression.** zstd is not assumed in Chrome. Taking an image happens with nobody waiting, so a slow compressor
     costs CPU, not latency; the restore's decompression is what the person waits for. Open point: gzip through
@@ -284,7 +298,8 @@ Each is a test or a row a builder writes.
     byte of `restricted.c`'s allow tables, a wrong layout, a truncation, an image copied from another session) is
     refused by the MAC before any write; the same images with the MAC key known are refused by the guard where the
     layout differs; no page-started type reaches `files.delete` or the image; a privacy-covered run takes none; an
-    image of an outside-marked worker restores with the mark set.
+    image of an outside-marked worker restores with the mark set; the model's line is identical whether the image was
+   skipped for a secret, for privacy or for a pending task.
 19. **Internals risk.** The route uses Pyodide internals that are not public API: `_api.serializeHiwireState`,
     `_module.__hiwire_set`, `LDSO`, `wasmTable`, `growMemory`, `FS.createStream` (README, "What a design would have to
     record and guarantee"). In the worker they must be captured before the lockdown strips them, as `_api.on_fatal`
@@ -310,7 +325,7 @@ record fails the cheap check is deleted. Each deletion is one housekeeping recor
 eviction or sweep the system made on its own is logged; `docs/dev/housekeeping.md`): subsystem `pyodide`, kind
 `snapshot-sweep`, reason `build-changed`, `key` the session hash, `bytes` freed. Nothing is deleted without a record.
 The other automatic deletions log the same way: kind `snapshot-evict` (reason `budget`), `snapshot-refused` (reason
-`mac`, `build` or `layout`, found at restore), `snapshot-skip` (reason the `not-saved` reason). A person's delete and a
+`mac`, `build` or `layout`, found at restore), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
 session's delete or archive are asked for, so they are not logged, as `session.delete` is not.
 
 **3. The flag.** A sweep can lag: a profile with many sessions, a worker that has not started since the update. So the
