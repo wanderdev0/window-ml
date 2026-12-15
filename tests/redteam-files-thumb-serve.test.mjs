@@ -930,7 +930,7 @@ test("RED TEAM (thumbnail): a flood past the queue answers busy at once, the rea
     const first = srv.thumbnail("s1", "attached/h1/plot.png");
     await until(() => sends.length === 1 && host.waiting === 0 && draws === 1, "the first draw to be in flight");
     const rest = Array.from({ length: total - 1 }, () => srv.thumbnail("s1", "attached/h1/plot.png"));
-    await until(() => draws === total && host.waiting === mod.THUMB_QUEUE_MAX && sends.length === 1, "the flood to fill the queue");
+    await until(() => draws === 1 + mod.THUMB_QUEUE_MAX && host.waiting === mod.THUMB_QUEUE_MAX && sends.length === 1, "the flood to fill the queue");
 
     // While the worker is blocked, the other reader clients are not: files.list answers within 500 ms...
     const listSrv = filesListServer({ open: () => fx.reader.openChannel("files", { formsOnce: true }), attachedCount: async () => 2 });
@@ -963,6 +963,7 @@ test("RED TEAM (thumbnail): a flood past the queue answers busy at once, the rea
     for (const r of busy) assert.deepEqual(r, { fail: "unavailable", message: SENTENCE.busy });
     for (const r of oks) assert.equal(r.ok.image, WEBP_OK);
     assert.equal(sends.length, 1 + mod.THUMB_QUEUE_MAX, "the over-queue requests never reached the worker");
+    assert.equal(fx.stats.opened, 1 + mod.THUMB_QUEUE_MAX, "the over-queue requests opened no channel");
     assert.equal(kills, 0, "no draw was killed");
     assert.equal(host.waiting, 0);
     assert.equal(host.busy, false);
