@@ -230,6 +230,18 @@ type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 const wireByClient = new Map<string, { sandbox: "py" | "js"; post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string> }>();   // state: plumbing — one in-flight cell each
 
 /**
+ * Unbind a Python cell's wire handle at its end, whichever end it is (a result, a kill, a timeout): the entry is the
+ * cell's own only while it is Python's and names this cell's run id, so a later bind of the same handle is left alone.
+ * @param id the cell's `PY_RUN` id
+ * @param wire the cell's wire stamp, absent for a cell with no wire
+ */
+function unbindPyWire(id: number, wire: WireStamp | undefined): void {
+    if (!wire) return;
+    const entry = wireByClient.get(wire.client);
+    if (entry?.sandbox === "py" && entry.runMsgId === id) wireByClient.delete(wire.client);
+}
+
+/**
  * Post a wire call's final answer to the cell that made it. An `ml.table` answer over a stored table or a `/files/` file
  * gets its bytes first (table-answer.ts), read in this document and transferred beside the JSON, never inside it.
  * @param client the client the call came on
@@ -305,6 +317,7 @@ function killAfter(id: number, ms: number, error: string | ((why: CellCancelWhy)
             text = String(error);   // a timeout's kill carries its own sentence
         }
         pending.delete(id);
+        unbindPyWire(id, entry.wire);
         // Past the cell's own code: the cancel was spending a task the cell left, which would not stop (a loop inside a
         // C function is beyond the spend's bound, python-runtime.ts). Not the cell's computation, so not "simplify".
         entry.resolve({ ok: false, stdout: "", error: entry.spending && reason === "timeout" ? SPEND_KILLED : text, ...(reason === "stopped" ? { stopped: "restarted" as const } : {}), ...(entry.markSet ? { markSet: true as const } : {}) });
@@ -389,6 +402,7 @@ function killWorker(principal: string, reason: string): void {
         clearTimeout(p.timer);
         p.resolve({ ok: false, stdout: "", error: MEMORY_DEATH.test(reason) ? memoryKilled(reason, !!p.spending) : `Python worker stopped (${reason}).` });
         pending.delete(id);
+        unbindPyWire(id, p.wire);
     }
 }
 
@@ -606,7 +620,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                 Object.assign(result, { stdout: result.stdout ? `${line}\n${result.stdout}` : line, nsReset: line, nsResetAt: loss.at });
             }
         }
-        if (entry) { pending.delete(id); clearTimeout(entry.timer); entry.resolve(result); armReap(entry.principal); }
+        if (entry) { pending.delete(id); unbindPyWire(id, entry.wire); clearTimeout(entry.timer); entry.resolve(result); armReap(entry.principal); }
         // The kernel death's namespace record is `killWorker`'s (`dropNamespace`, reason "kernel-death"): one writer.
         if (died && workers.get(principal)?.w === w) killWorker(principal, "kernel-death");
     };
@@ -1150,9 +1164,11 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
 
 // THE `ml` WIRE'S LATER ANSWER (ML_WIRE.md): a call that answered `ask` first is resolved here when the
 // person decides. Matched by the client handle this document stamped; the worker is told only `seq` +
-// the answer. Not in HANDLE_MAP — only the worker's `deliverLater` push reaches this listener.
-chrome.runtime.onMessage.addListener((msg: any, _sender, sendResponse) => {
+// the answer. Not in HANDLE_MAP, and answered only to the service worker's `deliverLater` push: a content script
+// or a tab-relayed sender (any sender with `tab`) never feeds an answer to a cell.
+chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (msg?.type !== "ML_ANSWER" || typeof msg.client !== "string") return undefined;
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
     if (!wireByClient.has(msg.client)) return undefined;
     void postWireAnswer(msg.client, msg.answer?.seq, msg.answer);
     sendResponse({ ok: true });
