@@ -27,7 +27,7 @@ test("agent run: a straggler pending step (late in-flight START after the result
     // A background-hosted run's in-flight tool fans a LATE pending START for the NEXT step AFTER the result —
     // the cross-page / cancel straggler. Its DONE never comes (the run already ended). It must NOT flip the
     // finished run back to "running" (the "task's done but the sidebar still says running" bug).
-    await w.dispatch(agentStep("bg1", 2, { seq: 2, pending: true, tool: "look", arguments: {} }));
+    await w.dispatch(agentStep("bg1", 2, { seq: 2, pending: true, tool: "look", arguments: {}, ts: Date.now() + 1000 }));   // after the result: kept out by `pending`, not by its stamp
     await w.tick();
     assert.ok(!w.shadow.querySelector(".pending-note"), "a straggler pending START does NOT re-open the finished run");
     assert.match(w.shadow.querySelector(".msg.asst").textContent, /All done/, "the final answer still shows");
@@ -127,7 +127,7 @@ test("a straggler step arriving AFTER a cancel does not re-show 'running' (backg
     await w.dispatch(agentStep(H, 6, { seq: 5, pending: true, tool: "locate", arguments: { description: "a button" } }));  // START (in-flight)
     await w.dispatch({ kind: "agent-result", id: H, ts: Date.now() + 100, save: false, session: { hash: H, turn: 6 }, summary: "Cancelled by the caller.", steps: 0, cancelled: true });
     // The straggler: the in-flight locate's DONE, same seq/step, arriving after the cancel.
-    await w.dispatch(agentStep(H, 6, { seq: 5, tool: "locate", arguments: { description: "a button" }, result: "(Grounding missed.) No candidates." }));
+    await w.dispatch(agentStep(H, 6, { seq: 5, tool: "locate", arguments: { description: "a button" }, result: "(Grounding missed.) No candidates.", ts: Date.now() + 1000 }));   // after the result: kept out by its step, not by its stamp
     w.shadow.querySelector(".row").click();
     await w.tick();
     assert.ok(!w.shadow.querySelector(".pending-note"), "no live 'running' footer after cancel + straggler");
