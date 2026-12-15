@@ -1583,18 +1583,20 @@ tip and header read as they did.
 
 | Call | Its source detail |
 | --- | --- |
-| `fetch_url`, `ml.fetch` | the URL the call named |
+| `fetch_url`, `ml.fetch` | the URL the call named, in the canonical spelling the call was judged under (the WHATWG `href`, #2368), so a non-ASCII host draws as punycode |
 | a server's tool (OpenAPI or MCP, `kind` in the servers list) | the server's name and the tool's name |
 | a site's own tool | the site's origin, marked as the site's, as the frame already marks it |
 | `exec`, `python_exec`, a value from the run's code | none: the step and its cell are the source |
 
-Not checked: whether a fetch records the URL after redirects; if it does, the detail is that URL, since it names the
-host the bytes came from.
+**Redirects.** The detail is the URL the call NAMED. If the pointer's record also holds a final URL on another host,
+the detail names both hosts. What the record holds after a redirect is an open point for PR 7.
 
 **Drawn as text.** The detail is built from arguments the model chose and, for a site's tool, names a page's own
 words, so it is text from outside: drawn in a node and through `cursorTipPlain`, never as markdown, and bidi-isolated
 like a VERBATIM span. A long URL is cut in its path or query, never in its host, so the host the person reads is the
-host that was fetched.
+host that was fetched. The detail is part of the step's arguments, so it takes the scrub and mask path those arguments
+already take on each surface (the screenshot mask in the frame, the export's scrub in the sources list) and adds no
+store.
 
 **Where it shows.**
 
@@ -1611,7 +1613,8 @@ host that was fetched.
 `ml.fetch`; a server's tool adds its detail when a view first binds one. The sources list lands with slice 8, the
 first slice in which one view's marks can name several calls.
 
-**Tests.** A fetch view's tip and header name the URL; a long URL keeps its host whole; a detail carrying markdown,
+**Tests.** A fetch view's tip and header name the URL; a non-ASCII host draws as its punycode `href`; a long URL keeps
+its host whole; a secret in the URL is scrubbed and masked in the detail as it is in the step's arguments; a detail carrying markdown,
 HTML or bidi controls draws as the same characters, inert; a tool with no declared detail shows step and tool only;
 from slice 8, a two-call view lists both calls and hovering a value highlights only its own.
 
