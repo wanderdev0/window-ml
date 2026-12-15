@@ -224,37 +224,59 @@ async function evicted({ w, hash, indexedDB }, opts = {}) {
 }
 const heldOn = (w, hash, tab) => w.state().activeRuns.some(([t, ids]) => t === tab && ids.includes(hash));
 
-test("B: session.resume of a SAVED session whose recorded page is held, onto a tab the switch does not list, answers forbidden with the placement sentence, and leaves the run held on no tab", T, async () => {
+test("B: session.resume of a SAVED session whose recorded page is held (the saved page stays held), onto an uncovered tab, COMPLETES: tab 8 is adopted, the recorded pages become tab 8's, and the next turn there starts and adopts", T, async () => {
     const first = await keptRun();
     const next = await evicted(first);
     assert.ok(!next.state().bgRuns.includes(first.hash), "control: the new worker holds no run for it");
     next.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
     await flush();
     next.reset();
-    const stale = await command(next.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
-    assert.equal(stale.ok, false, JSON.stringify(stale));
-    assert.equal(stale.error.code, "forbidden");
-    assert.equal(stale.error.message, PLACEMENT_TAB);
-    assert.equal(next.sentTo(8, "ADOPT_RUN_NOW").length, 0, "nothing was adopted on tab 8");
-    // The clean-up of adoptSession's catch: no run hydrated against a tab that never held it.
-    assert.ok(!next.state().bgRuns.includes(first.hash), "bgRuns does not hold the run");
-    assert.ok(!heldOn(next, first.hash, 8), "tab 8 is not tracking it");
-    assert.equal(next.modelCalls().length, 0, "the model was sent nothing");
+    const res = await command(next.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(next.sentTo(8, "ADOPT_RUN_NOW").length, 1, "tab 8 was adopted");
+    assert.ok(next.state().bgRuns.includes(first.hash), "the run is held");
+    assert.ok(heldOn(next, first.hash, 8), "on tab 8");
+    // The saved page is still held by the switch, yet no page recorded for the run is it any more: the run is not covered,
+    // so its next turn on tab 8 is not refused at the adopt and its page tool reaches the page.
+    next.reset();
+    const calls = next.modelCalls().length;
+    const turn = await next.followUp(first.hash, [pageInfo], hudOn(8, OTHER_DOC));
+    assert.equal(turn.answer.refused, undefined, `the follow-up is not refused: ${JSON.stringify(turn.answer)}`);
+    assert.equal(next.sentTo(8, "ADOPT_RUN_NOW").length, 1, "and adopts on tab 8");
+    assert.ok(next.modelCalls().length > calls, "the model was asked");
+    assert.equal(toolResults(turn.body).at(-1), "PAGE-SECRET", "and its page tool read the page, not the fixed text");
 });
 
-test("B: that answer is the answer for a tab the switch covers BY ID: deep-equal, no field tells a stale id from a covered tab", T, async () => {
+/** A saved session (a worker with no run for it) resumed onto tab 8 while the switch is `cover`; returns the answer and the worker. */
+async function resumedSavedOnto8(cover, more = {}) {
     const first = await keptRun();
-    const staleW = await evicted(first);
-    staleW.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
+    const next = await evicted(first);
+    next.bg.setLocal({ privacyMode: cover });
     await flush();
-    const stale = await command(staleW.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
-    const byId = await evicted(first);
-    byId.bg.setLocal({ privacyMode: tabsOnly(8) });
-    await flush();
-    const covered = await command(byId.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 } });
-    assert.equal(covered.ok, false, JSON.stringify(covered));
-    assert.deepEqual(stale, covered);
-    assert.deepEqual(stale, { ok: false, error: { code: "forbidden", message: PLACEMENT_TAB } });
+    next.reset();
+    const res = await command(next.bg, { type: "session.resume", session: ofSession(first.hash), target: { kind: "tab", tabId: 8 }, ...more });
+    return { res, next, hash: first.hash };
+}
+const refusedAnswer = { ok: false, error: { code: "forbidden", message: PLACEMENT_TAB } };
+
+test("B: session.resume of a SAVED session onto a tab whose LIVE page is held (its id unlisted), and onto a tab covered BY ID: forbidden with the placement sentence, the run unhydrated, the tab untracked, the model sent nothing", T, async () => {
+    for (const [label, cover] of [["live URL held, id unlisted", pendingOnly(OTHER_DOC)], ["covered by id", tabsOnly(8)]]) {
+        const { res, next, hash } = await resumedSavedOnto8(cover);
+        assert.deepEqual(res, refusedAnswer, label);
+        assert.equal(next.sentTo(8, "ADOPT_RUN_NOW").length, 0, `${label}: nothing was adopted on tab 8`);
+        // The clean-up of adoptSession's catch: no run hydrated against a tab that never held it.
+        assert.ok(!next.state().bgRuns.includes(hash), `${label}: bgRuns does not hold the run`);
+        assert.ok(!heldOn(next, hash, 8), `${label}: tab 8 is not tracking it`);
+        assert.equal(next.modelCalls().length, 0, `${label}: the model was sent nothing`);
+    }
+});
+
+test("B: the refusal for a destination covered by its LIVE URL (id unlisted) deep-equals the one for a destination covered by id: no field tells them apart", T, async () => {
+    const byUrl = await resumedSavedOnto8(pendingOnly(OTHER_DOC));
+    const byId = await resumedSavedOnto8(tabsOnly(8));
+    assert.equal(byUrl.res.ok, false, JSON.stringify(byUrl.res));
+    assert.deepEqual(byUrl.res, byId.res);
+    assert.deepEqual(byUrl.res, refusedAnswer);
 });
 
 test("B: a HELD run resumed onto a tab whose live page is held (its id unlisted) is refused with the same sentence, stays held, and the tab does not track it", T, async () => {
@@ -668,4 +690,15 @@ test("F: covered while the opened tab's adopt is IN FLIGHT (after the move's own
     assert.equal(r.w.pageCallsTo(4243).length, 0, "no page tool reached the opened tab");
     const log = (await r.w.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "tab");
     assert.ok(!log.some((e) => e.kind === "moved"), `no move was recorded: ${JSON.stringify(log.map((e) => e.kind))}`);
+});
+
+test("G: session.resume of a SAVED session with extra fields (nav, judge) is the same resume: it completes onto an uncovered tab and is refused onto a covered one, as without them", T, async () => {
+    const extra = { nav: { named: NEWS }, judge: "run" };
+    const shape = async (cover, more) => { const r = await resumedSavedOnto8(cover, more); return { res: r.res.ok ? { ok: true, keys: Object.keys(r.res.data ?? {}) } : r.res, adopts: r.next.sentTo(8, "ADOPT_RUN_NOW").length, held: heldOn(r.next, r.hash, 8) }; };
+    const plainMove = await shape(pendingOnly(VAULT), {});
+    assert.equal(plainMove.res.ok, true, JSON.stringify(plainMove));
+    assert.deepEqual(await shape(pendingOnly(VAULT), extra), plainMove);
+    const plainRefused = await shape(pendingOnly(OTHER_DOC), {});
+    assert.deepEqual(plainRefused.res, refusedAnswer);
+    assert.deepEqual(await shape(pendingOnly(OTHER_DOC), extra), plainRefused);
 });
