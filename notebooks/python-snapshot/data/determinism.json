@@ -1,0 +1,1193 @@
+{
+  "commit": "ba53dfe7ec929a9544bbf99408f0b2479bed6b17",
+  "extracted_at": "2026-12-15T09:47:42+00:00",
+  "rows": {
+    "cores": {
+      "fork": {
+        "buildId": "8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "wasmBytes": 9619465
+      },
+      "stock": {
+        "buildId": "2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05",
+        "wasmBytes": 9596462
+      }
+    },
+    "date": "2026-12-15T09:13:28.019Z",
+    "item": "determinism",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "node": "v26.12.1",
+      "platform": "darwin"
+    },
+    "rows": [
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-1.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 126353408,
+          "layoutHash": "c72dfe1040ce8193",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "9c179bc6e5cb4860",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 8.99,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1182,
+        "seed": 0,
+        "t": {
+          "boot": 776.92,
+          "load": 2391.85
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-2.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 126353408,
+          "layoutHash": "777c0b597210f360",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "06ae1368eba0e9f2",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 8.43,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1166,
+        "seed": 0,
+        "t": {
+          "boot": 793.91,
+          "load": 2454.43
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-3.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 125829120,
+          "layoutHash": "30ee0ab0d632bb16",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "639b621b76fdadc0",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 8.07,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1203,
+        "seed": 0,
+        "t": {
+          "boot": 817.94,
+          "load": 2422.56
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-4.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 125829120,
+          "layoutHash": "f8d02c53c414d1d8",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "b9c1deed3aa56abe",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 8.07,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1220,
+        "seed": 0,
+        "t": {
+          "boot": 807.34,
+          "load": 2325.16
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-5.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 125829120,
+          "layoutHash": "165a5588f5fb8154",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "12491f232dcdcab6",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.59,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1186,
+        "seed": 0,
+        "t": {
+          "boot": 790.21,
+          "load": 2353.16
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-6.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 125960192,
+          "layoutHash": "8412e5d80b9e2686",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "e16f8f6c332c73df",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.22,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1209,
+        "seed": false,
+        "t": {
+          "boot": 823.16,
+          "load": 2358.94
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-7.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 126353408,
+          "layoutHash": "39238e2f19437296",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "fa73dc2f55095c7e",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.22,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1218,
+        "seed": false,
+        "t": {
+          "boot": 816.02,
+          "load": 2615.14
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-8.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 126091264,
+          "layoutHash": "8d8b48fb424d4a1a",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "8ae8fd791a9a79b6",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 7.28,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1210,
+        "seed": false,
+        "t": {
+          "boot": 910.06,
+          "load": 2515.87
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-9.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 126091264,
+          "layoutHash": "97d64c892873f74f",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "34a490d5983aee03",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.86,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1214,
+        "seed": false,
+        "t": {
+          "boot": 853.87,
+          "load": 2371.09
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-10.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": false,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 126222336,
+          "layoutHash": "9a5beb3925170c73",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "7bf1a99f08839bcd",
+          "table": 106832
+        },
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.86,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1199,
+        "seed": false,
+        "t": {
+          "boot": 812.55,
+          "load": 2430.55
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-11.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.55,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1166,
+        "seed": 0,
+        "t": {
+          "boot": 810.42,
+          "load": 1905.21
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-12.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.55,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1167,
+        "seed": 0,
+        "t": {
+          "boot": 788.87,
+          "load": 1881.86
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-13.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.18,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1162,
+        "seed": 0,
+        "t": {
+          "boot": 811.85,
+          "load": 1910.6
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-14.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.01,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1215,
+        "seed": 0,
+        "t": {
+          "boot": 815.24,
+          "load": 1903.24
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-15.json",
+          "role": "layout",
+          "seed": 0,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 6.01,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1216,
+        "seed": 0,
+        "t": {
+          "boot": 820.96,
+          "load": 1889.84
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-16.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "806c1734070a273b",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "176629d3b92d88e4",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.77,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1216,
+        "seed": false,
+        "t": {
+          "boot": 807.03,
+          "load": 1923.16
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-17.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146014208,
+          "layoutHash": "9d9a88fdf3fb6941",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "dbb4c0a93c62844a",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.77,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1169,
+        "seed": false,
+        "t": {
+          "boot": 811.69,
+          "load": 1958.29
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-18.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146145280,
+          "layoutHash": "e8f1eb5a443c3c7f",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "e82eae3a2fb8a26b",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.79,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1167,
+        "seed": false,
+        "t": {
+          "boot": 805.4,
+          "load": 1964.82
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-19.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146014208,
+          "layoutHash": "89fb0ced0b57b297",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "4df5b45eea2452cd",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.79,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1165,
+        "seed": false,
+        "t": {
+          "boot": 919.94,
+          "load": 1950.32
+        }
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "determinism-20.json",
+          "role": "layout",
+          "seed": false,
+          "sequential": true,
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146276352,
+          "layoutHash": "cb67f6a33294a85f",
+          "libs": 197,
+          "mainDict": 15775288,
+          "orderHash": "58b33b7b527d66b8",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1164,
+        "seed": false,
+        "t": {
+          "boot": 814.62,
+          "load": 1868.48
+        }
+      }
+    ]
+  },
+  "source": {
+    "item": "determinism",
+    "raw": "$SNAP_SCRATCH/raw/determinism.json",
+    "script": "notebooks/python-snapshot/measure-snapshot.mjs"
+  }
+}
