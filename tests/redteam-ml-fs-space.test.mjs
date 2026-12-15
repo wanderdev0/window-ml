@@ -932,3 +932,65 @@ test("RED TEAM: past FS_CHANNELS_MAX or FS_IDLE_MS an open write is aborted and 
     assert.equal(dec(await tight.get("s1", "agent/two.txt")), "12");
     assert.equal(dec(await tight.get("s1", "agent/eight.txt")), "12345678");
 });
+
+test("RED TEAM: a failed raw commitTx never aborted holds its pending bytes and writer only until FS_END or the idle sweep, and abortTx releases it without a lost report", T, async () => {
+    // A sealed writer whose commit the hidden rule refuses (stored 4 + pending 6 = quota 10).
+    const failing = () => {
+        const lost = [];
+        let hide = false;
+        const over = writableOver({ quotaBytes: 10, hidden: (_s, p) => hide && p.includes("hidden.txt"), onLost: (r) => lost.push(r) });
+        const call = (key, op, args) => over.server.call(key, "s1", op, args);
+        const used = async (key = "probe") => (await call(key, "statfs", [""])).ok.used;
+        return {
+            over, lost, call, used, hide: (v) => { hide = v; },
+            async openFailed(tag) {
+                await over.put("s1", "agent/kept.txt", "1234");
+                const t = (await call(`key-${tag}`, "begin", [])).ok;
+                const w = (await call(`key-${tag}`, "openWrite", ["agent/hidden.txt", "w", t])).ok.wfd;
+                assert.deepEqual(await call(`key-${tag}`, "write", [w, 0, Buffer.from("123456").toString("base64")]), { ok: null });
+                assert.deepEqual(await call(`key-${tag}`, "closeWrite", [w]), { ok: null });
+                hide = true;
+                assert.equal((await call(`key-${tag}`, "commitTx", [t])).code, "EACCES", "the hidden commit did not fail");
+                hide = false;
+                return t;
+            },
+        };
+    };
+
+    // END: the pending bytes count until the channel ends; after it, only the stored 4 remain and the path is reported lost.
+    const ended = failing();
+    const tE = await ended.openFailed("end");
+    assert.equal(await ended.used("probe"), 10, "the failed commit's pending bytes are not counted");
+    const pT = (await ended.call("probe", "begin", [])).ok;
+    const pW = (await ended.call("probe", "openWrite", ["agent/probe.txt", "w", pT])).ok.wfd;
+    assert.equal((await ended.call("probe", "write", [pW, 0, Buffer.from("1").toString("base64")])).code, "ENOSPC", "the failed commit's writer was not held against the quota");
+    ended.over.server.end("probe");
+    assert.equal(ended.lost.filter((r) => String(r.path).includes("hidden.txt")).length, 0, `the failed commit was reported lost before its channel ended: ${JSON.stringify(ended.lost)}`);
+    ended.over.server.end("key-end");
+    assert.equal(await ended.used("after-end"), 4, "the failed commit's pending bytes survived its channel's end");
+    assert.ok(ended.lost.some((r) => r.session === "s1" && String(r.path).includes("hidden.txt") && r.reason === "channel-ended"), `the ended channel did not report its failed writer lost: ${JSON.stringify(ended.lost)}`);
+    assert.equal((await ended.call("key-end", "commitTx", [tE])).code, "EBADF", "the ended channel's txn was still live");
+    const aT = (await ended.call("after-end", "begin", [])).ok;
+    const aW = (await ended.call("after-end", "openWrite", ["agent/after.txt", "w", aT])).ok.wfd;
+    await ended.call("after-end", "write", [aW, 0, Buffer.from("123456").toString("base64")]);
+    await ended.call("after-end", "closeWrite", [aW]);
+    assert.deepEqual(await ended.call("after-end", "commitTx", [aT]), { ok: null }, "space stayed held after the channel's end");
+    assert.equal(await ended.used("after-end"), 10);
+
+    // IDLE: the next call past FS_IDLE_MS sweeps the channel, releases the pending bytes and reports the path lost.
+    const idle = failing();
+    await idle.openFailed("idle");
+    assert.equal(await idle.used("probe"), 10);
+    idle.over.clock.t += FS_IDLE_MS + 1;
+    assert.equal(await idle.used("after-idle"), 4, "the idle channel's failed commit still counts against the quota");
+    assert.ok(idle.lost.some((r) => r.session === "s1" && String(r.path).includes("hidden.txt") && r.reason === "channel-ended"), `the idle sweep did not report the failed writer lost: ${JSON.stringify(idle.lost)}`);
+
+    // ABORT: abortTx releases the pending bytes at once and reports nothing lost.
+    const aborted = failing();
+    const tA = await aborted.openFailed("abort");
+    assert.equal(await aborted.used("probe"), 10);
+    assert.deepEqual(await aborted.call("key-abort", "abortTx", [tA]), { ok: null });
+    assert.equal(await aborted.used("probe"), 4, "the aborted failed commit still counts against the quota");
+    assert.deepEqual(aborted.lost, [], `an aborted failed commit was reported lost: ${JSON.stringify(aborted.lost)}`);
+});
+
