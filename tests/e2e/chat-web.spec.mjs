@@ -3998,6 +3998,30 @@ test("a capped session's list dot goes once it has been open here and stays gone
     await page.close();
 });
 
+// --- a row's hover card opens at the pointer, not offset by the row's entrance animation ---
+
+test("desktop: a session row's hover card opens just below the pointer, inside the window, once the list has settled", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // The entrance animation (chat-row-in) has ended; a fill that held its last keyframe left every row a containing block
+    // for `position: fixed`, so the card was placed relative to the row and drawn rows below the pointer.
+    await page.waitForTimeout(1000);
+    const title = page.locator(".chat-list .chat-row .row-title .hc").nth(2);
+    const box = await title.boundingBox();
+    const at = { x: box.x + 20, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x - 3, at.y);
+    await page.mouse.move(at.x, at.y);
+    const card = page.locator(".hc-card");
+    await expect(card).toBeVisible();
+    const r = await card.boundingBox();
+    expect(r.y, "the card starts just below the pointer").toBeGreaterThanOrEqual(at.y);
+    expect(r.y, "and not rows further down").toBeLessThan(at.y + 60);
+    expect(r.x).toBeGreaterThanOrEqual(0);
+    expect(r.x + r.width).toBeLessThanOrEqual(DESKTOP.width);
+    expect(r.y + r.height).toBeLessThanOrEqual(DESKTOP.height);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- an idle page animates nothing forever ---
 
 test("a busy session's list dot pulses when it appears, then rests at full colour; nothing on the idle page animates forever", async () => {
