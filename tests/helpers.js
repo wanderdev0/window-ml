@@ -389,7 +389,9 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                 // `sessionFails.hold(keys)`: a promise (or undefined) the read waits for before it answers, a slow storage.session.
                 session: {
                     get: async (keys) => {
-                        await sessionFails.hold?.(keys);
+                        // Awaited only when a hold is set: an extra tick on every read reorders the release tests.
+                        const held = sessionFails.hold?.(keys);
+                        if (held) await held;
                         if (sessionFails.get?.(keys)) throw new Error("storage.session unavailable");
                         return Object.fromEntries((keys == null ? Object.keys(sessionStore) : Array.isArray(keys) ? keys : [keys]).filter((k) => k in sessionStore).map((k) => [k, structuredClone(sessionStore[k])]));
                     },
