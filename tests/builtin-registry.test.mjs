@@ -117,6 +117,19 @@ test("an undeclared name is the site's own tool: not a builtin, no card line, no
     assert.deepEqual(out.tools.map((t) => t.requiresApproval), [false, true]);
 });
 
+// --- a page's start drops the names a page-built run may not carry ---
+
+test("a page's START_RUN keeps every builtin name but the worker-only ones and compile_view, enumerated over the registry", async () => {
+    const { pageStartPayload } = await runHost();
+    const tools = [...OLD.builtins, "my_tool"].map((name) => ({ name, description: `the site's own ${name}`, requiresApproval: false }));
+    const kept = pageStartPayload({ tools }, SITE, {}).tools.map((t) => t.name);
+    const dropped = tools.map((t) => t.name).filter((n) => !kept.includes(n));
+    // The worker-only five ask the person to store or change something; compile_view compiles against the worker's values,
+    // which a page-built run never holds, so a site's own tool of that name would only ever refuse (sw-runs.ts).
+    assert.deepEqual(sorted(dropped), sorted(["propose_policy", "propose_manifest", "propose_files_rule", "python_install", "change_setting", "compile_view"]));
+    assert.ok(kept.includes("my_tool"), "an undeclared name is the site's own and stays");
+});
+
 // --- the start card's lines (SITE_ACCESS_SLICE3.md 1.1) ---
 
 test("every builtin's card line is the spec's wording, or none for a tool that reaches nothing outside the run", () => {
