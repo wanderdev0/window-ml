@@ -23,7 +23,7 @@ import { AnswerBody, ResultBlock } from "../transcript/answer-render";
 import { useImageAttach, ThumbStrip } from "../transcript/composer";
 import {
     cardSelectedHash, cardDetail, cardSteerHash, cardMaximizedHash, isCardCollapsed, setCardCollapsed, dismissCardRun,
-    composerOpen, composerElement, composerTarget, composerStarting,
+    composerOpen, composerElement, composerTarget, composerStarting, startSurfaced,
     orbHover, isPendingGate, pendingAskOf, runIsDone, runIsPending, cardRuns, selectedRun, ensureCardTitle,
 } from "./card-state";
 import { ApprovalBody } from "./card-approval";
@@ -335,6 +335,8 @@ export function CardApp() {
     // the decision so the outcome is visible instead of snapping back to the calm summary.
     useEffect(() => { if (pending) cardDetail.value = true; }, [pending]);
     useEffect(() => { if (startedAt > 0 && newRunUp) composerStarting.value = 0; }, [newRunUp]);   // run surfaced → drop the bridge
+    // A run created after a composer send has surfaced: that send was taken, so its held draft goes (drafts.ts sendHeld).
+    useEffect(() => { if (run?.createdTs) startSurfaced(run.createdTs); }, [run?.createdTs]);
     useEffect(() => { if (run) ensureCardTitle(run); }, [hash, r]);
     // No reset effect needed — show-work is keyed by hash, so a new run is collapsed by default (its hash
     // isn't the open one). "Show work" open → ask the shell to slide the card to the drag limit (room for the
