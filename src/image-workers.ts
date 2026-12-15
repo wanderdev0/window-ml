@@ -26,5 +26,7 @@ export function createImageWorkers(start: () => SlotWorker, opts: { thumbTimeout
         compact: (req: { url: string }): Promise<SlotReply> => compact.request(req),
         /** One thumbnail draw, under the host's cap and queue. */
         draw: (req: Parameters<typeof thumbHost.draw>[0]) => thumbHost.draw(req),
+        /** Terminate both workers and fail what each held, each with its own reply shape. */
+        stop: (why: string): void => { compact.stop(why); thumbWorker.stop(why); },
     };
 }
