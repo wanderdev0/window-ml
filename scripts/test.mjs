@@ -224,8 +224,8 @@ const GENRES = {
     // machinery (the cache's budget, the ladder's presentation both sinks share) and the release-download
     // scripts the CI gates fetch binaries with (fetch-hub's retry and fallback, fetch-host's pin).
     fetch: {
-        about: "the fetch surface: the page's cache and the ladder's presentation, and the release downloads fetch-hub and fetch-host retry and pin",
-        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
+        about: "the fetch surface: the page's cache and the ladder's presentation, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
+        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
     },
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.

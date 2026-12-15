@@ -232,7 +232,10 @@ origin field.
 
 A pointer's kind is one of `text`, `json`, `table`, `image`, `code` (`TokenKind`, `contract-render.ts`).
 
-- Slice 1 binds a `json` pointer: `data` is the parsed value.
+- Slice 1 binds a `json` pointer: `data` is the parsed value. A `fetch_url` JSON body is one: the worker keeps an
+  unpiped JSON body whole in the value store at any size, only if it parses, and types its pointer `json` by that keep
+  rather than by the model's copy, which opens with the tool's "Fetched" line (`POINTER_VALUES.md`, slice 9). A piped,
+  `ask` or `schema` fetch, one the fetch clipped, one the store refuses, and a page-hosted run's fetch stay `text`.
 - Slice 3, the iteration slice, binds a `table` pointer. A table is held on the pointer as the one `TableLike`
   (`contract-fetch.ts`): `columns`, `shape` (the source's row and column counts), `dtypes`, and `rows` as arrays of
   cells. A view binds it as `data = { columns, rows }` with each row an object keyed by column name, so a cell reads
@@ -1344,7 +1347,7 @@ run of two spaces).
 | Template source | the `compile_view` step's arguments, or the `exec` cell that called the function, in the run transcript | yes | yes | yes, as a step |
 | The view id | deterministic from the run hash and the step's sequence number, as pointer ids are; carried on the step | yes | yes | yes |
 | The compiled tree and shape | derived, recompiled from the source when needed | not kept; recomputed | recomputed | the outline is the step's result |
-| The handle's value | the existing pointer stores; no new copy | as pointers do today | as pointers do today | as embeds do today |
+| The handle's value | the existing pointer stores (a fetched JSON body is kept whole in the value store, as an over-preview text body is); no new copy | as pointers do today | as pointers do today | as embeds do today |
 | A saved template or helper | a file in `/files/lib/`, or `/shared/lib/`; no store of its own ([Scopes](#scopes-where-a-template-lives)) | yes | yes | as the session's files are |
 | A pin (slice 5) | a new small store, declared with `defineState`, keyed by the tool's identity; not tied to a session | yes | yes | no; it is not part of a session. The settings backup carries it |
 | The view stylesheet | a config key in `chrome.storage.sync` (`DEFAULT_CONFIG`), the person's only; the parsed sheet is derived from it | yes | yes | no; an export draws the tree in text, a JSON export carries no look |

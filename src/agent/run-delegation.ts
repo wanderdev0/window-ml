@@ -402,7 +402,7 @@ export function envelopeFrom(tool: MlTool, args: Record<string, unknown>, env: A
         remoteMs: env.remoteMs,
         // What a click/type/wait asks the worker to picture, in a run whose verifies the worker takes.
         ...(env.verifyRequest ? { verifyRequest: env.verifyRequest } : {}),
-        ...(env.textValue ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}) } : {}),
+        ...(env.textValue ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}) } : {}),
         ...(env.redactions?.length ? { redactions: env.redactions } : {}),
         ...(typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}),
     };
