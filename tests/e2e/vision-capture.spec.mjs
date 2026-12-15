@@ -11,7 +11,7 @@
 //
 // At device scale 1 only: under Playwright's EMULATED device scale the capture's size and the page's reported ratio
 // disagree, which the worker resolves in the capture's favour (worker-vision-host.ts `scaleFor`) and logs.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";

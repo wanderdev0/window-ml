@@ -5,7 +5,7 @@
 // The two covered rows are live: they guard minting the page element's point beneath our sidebar and dispatching the
 // trusted click to the element the act judge resolved.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchClean } from "./fixtures/detect/clean-browser.mjs";
 import { startProbeSite, DETECT_RESOLVER_ARGS } from "./fixtures/detect/server.mjs";
 import { openProbe, runOn, summarize, toolResults, waitFor } from "./fixtures/detect/measure.mjs";

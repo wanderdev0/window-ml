@@ -5,7 +5,7 @@
 // not lift that refusal. The URL constructor is every row's same-cell live-global control (Math.max in the FULL-mode
 // rows). The location row runs unmarked against the owner correction; the three other names remain passing negative rows.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

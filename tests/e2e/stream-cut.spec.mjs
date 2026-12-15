@@ -2,7 +2,7 @@
 // written into the stream, an HTTP 500): what each surface names, and that Retry asks the failed call again from the
 // last finished step. Measured first on probe/stream-cut (2026-12-05): a cut first turn's Retry was refused as a page that
 // is gone, because a turn that FAILED was never stored as resumable, only one that ended (sw-run-host.ts).
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

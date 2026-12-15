@@ -5,7 +5,7 @@
 //
 // Host-free: no `shell`, so no wmlhost binary is needed.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { runOnce } from "./run-once.mjs";
 import { runConfig } from "./bench/cells.mjs";
 

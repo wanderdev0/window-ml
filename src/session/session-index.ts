@@ -19,6 +19,7 @@ import { backgroundOf, type MlDebugEvent, type TaskBackground } from "../contrac
 import { HASH_RE, promptLine } from "../contract/contract-run";
 import { SESSION_CONTRACT_VERSION, type RuntimeId, type SessionId, type SessionKind, type SessionStatus, type SessionStreamMessage, type SessionSummary, type StreamPosition } from "./session-host";
 import { isResumePython } from "../python/ns-reset";
+import { stepReopens } from "./run-seal";
 
 /** Where one event came from. */
 export interface IngestSource {
@@ -101,6 +102,8 @@ interface Indexed {
     /** agent: the run finished its latest turn, and the step it finished at */
     ended: boolean;
     endedStep: number;
+    /** the sealing agent-result's `ts`, in memory only: absent on a restored session, which re-opens as it always did (run-seal.ts) */
+    endedTs?: number;
     endStatus: SessionStatus;
     /** agent: the seqs of steps blocked on an approval gate */
     /** The open gates: a step's own by its seq, a nested ask inside one as `${seq}#${askId}`. */
@@ -375,7 +378,7 @@ export class SessionIndex {
                     }
                 }
                 // The reducer's seal (debug-reducer.ts): a straggler from a finished turn does not reopen it.
-                if (!s.ended || (!ev.pending && (ev.step || 0) > s.endedStep)) { s.ended = false; s.interrupted = false; }
+                if (stepReopens(s, ev)) { s.ended = false; s.interrupted = false; }
                 break;
             }
             case "agent-result":
@@ -384,6 +387,7 @@ export class SessionIndex {
                 s.ended = true;
                 s.interrupted = false;
                 s.endedStep = Math.max(s.endedStep, ev.steps || 0, ...s.ring.map((e) => (e.event.kind === "agent-step" ? e.event.step || 0 : 0)));
+                s.endedTs = ev.ts;
                 s.endStatus = ev.error ? "error" : ev.cancelled ? "cancelled" : ev.hitCap ? "capped" : "done";
                 break;
             case "agent-say":

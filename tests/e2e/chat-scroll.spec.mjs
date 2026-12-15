@@ -1,7 +1,7 @@
 // THE CHAT PAGE'S LONG TRANSCRIPT: a reload draws the session once, settled at its end with nothing animating in, and
 // scrolling up draws earlier items by itself while the text under the reader stays put. The web build against the fake
 // host with `?long=<n>` (src/chat/long-session.ts); the cost of the same session is measured by chat-scroll-bench.mjs.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

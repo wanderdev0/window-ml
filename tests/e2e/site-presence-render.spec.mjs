@@ -15,7 +15,7 @@
 // flipped: it landed at 77c60344, so the rows now assert the defended outcome — the hop's target is never requested —
 // and no row changed with the flip.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startRenderSite, renderResolverArgs, renderSecureArgs } from "./fixtures/render/server.mjs";

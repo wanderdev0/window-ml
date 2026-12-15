@@ -3,7 +3,7 @@
 // localStorage (`wml-draft:<session hash>`), images in IndexedDB `ml-drafts`, and a send in flight as `wml-sending:<key>`,
 // which the next load puts back in the box (`sendHeld`/`loadDraft`). The chat page's renderer-crash row is in
 // chat-web.spec.mjs; this is the extension's own panel across a browser death. Real extension, fake model.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

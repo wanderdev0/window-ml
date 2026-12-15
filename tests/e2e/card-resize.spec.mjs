@@ -4,7 +4,7 @@
 // the other axis, and it needs a real browser for the same reason: which edge is free depends on the corner
 // the card is anchored to, and the anchored edge staying put is a fact about computed geometry, not about
 // state. jsdom reports every element as zero-sized, so none of it is observable there.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, inShell, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

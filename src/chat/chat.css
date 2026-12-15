@@ -2221,7 +2221,9 @@ html[data-calm] .tt-layer { --notice: var(--accent); --notice-fg: var(--accent-f
 /* A tool row NOT in a group says it too: nothing folded it, so it is the one line that names what the call was for. It fades in
    with the row rather than standing there at once. A row inside a closed group stays plain (the group's head is the line). */
 .chat.calm .astep-said { display: inline-block; max-width: 46ch; vertical-align: bottom; animation: chat-said-in .22s ease-out both; }
-.chat.calm .astreak:not(.expanded) .astep-said { display: none; }
+/* A group that is CLOSING keeps its titles: `expanded` comes off at the click (the reader's intent), but the rows are still on screen for
+   the whole close animation, and bare rows ("● exec") for 400 ms read as the titles being dropped. They go with the body. */
+.chat.calm .astreak:not(.expanded):not(.closing) .astep-said { display: none; }
 /* …but it does NOT fade in there. The group's rows mount in the same frame the group starts to open, so `chat-said-in` began every title at
    opacity 0 on the second frame, under a body that was already open: bare rows, each with its gap, and the titles arriving after. The body's
    own open animation is the group's arrival; a title is simply part of its row. */
