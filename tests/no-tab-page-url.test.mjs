@@ -90,7 +90,7 @@ async function detach(r) {
 }
 
 /**
- * Sends a message the chat page's way and lets the turn run, DENYING every card it raises (each counted), so a call that
+ * Sends a message the chat page's way and lets the turn run, DENYING every fetch_url and python_exec card it raises, so a call that
  * asks is never run and a call that runs unasked shows in `siteRequests`.
  */
 async function turn(r, text = "go on", id = 1, { allow = [] } = {}) {
@@ -102,7 +102,7 @@ async function turn(r, text = "go on", id = 1, { allow = [] } = {}) {
     const ended = await until(() => {
         // `allow`: tools whose own card is approved (the premise of a row, never the thing it tests); every other card, and
         // every nested ask a cell raises, is denied.
-        for (const e of [...r.cards("fetch_url"), ...allow.flatMap((t) => r.cards(t))]) {
+        for (const e of [...r.cards("fetch_url"), ...r.cards("python_exec"), ...allow.flatMap((t) => r.cards(t))]) {
             if (answered.has(e.seq)) continue;
             answered.add(e.seq);
             r.port.send({ type: "cmd", id: ++n, command: { type: "approval.answer", session: { runtime: "local", hash: r.hash }, seq: e.seq, decision: allow.includes(e.tool) ? "approve" : "deny" } });
@@ -258,4 +258,64 @@ test("control, with the tab open on the self-approved site: a credentialed fetch
     await turn(r);
     const sent = r.bg.calls.filter((c) => /^https:\/\/site\.example\//.test(c.url));
     assert.deepEqual(sent.map((c) => [c.url, c.opts?.credentials]), [["https://site.example/account", "include"]], `cards: ${r.cards("fetch_url").length}`);
+});
+
+// --- the card names the URL a relative spelling resolves to: what the person approves is what the grant is keyed by ---
+
+/** The card's render for each fetch_url card the turn raised, in order. */
+const fetchCards = (r) => r.cards("fetch_url").map((e) => JSON.parse(JSON.stringify(e.renderIn)));
+
+test("no tab: a relative, scheme-relative or query-only fetch_url's card names the canonical URL it resolves to, in full", T, async () => {
+    const r = await run();
+    await detach(r);
+    r.script.push(fetchUrl("/secret"), fetchUrl("//site.example/x"), fetchUrl("?q=1"));
+    await turn(r);
+    assert.deepEqual(fetchCards(r).map((c) => c.target), ["https://site.example/secret", "https://site.example/x", "https://site.example/page?q=1"]);
+    assert.deepEqual([...r.siteRequests()], [], "denied, nothing was fetched");
+});
+
+test("an absolute fetch_url's card is unchanged, byte for byte: the URL as spelled, and its site when credentialed", T, async () => {
+    const r = await run();
+    await detach(r);
+    r.script.push(fetchUrl("https://news.example/Some/Path?b=2&a=1#frag"), fetchUrl("https://news.example/x", { credentials: true }));
+    await turn(r);
+    assert.deepEqual(fetchCards(r), [
+        { type: "action", verb: "fetch", target: "https://news.example/Some/Path?b=2&a=1#frag", note: "full page" },
+        { type: "action", verb: "fetch", target: "https://news.example/x", asYou: "news.example" },
+    ]);
+});
+
+// --- a session render of the page the run was on: with no tab there is no page to render, approved or not ---
+
+test("no tab: a credentialed RENDERED fetch_url of the page the run was on, approved, is refused: no page to read, no request", T, async () => {
+    const r = await run();
+    await detach(r);
+    r.script.push(fetchUrl(SITE_URL, { credentials: true, rendered: true }));
+    await turn(r, "go on", 1, { allow: ["fetch_url"] });
+    assert.equal(r.cards("fetch_url").length, 1, "it asked, as any credentialed fetch from no page does");
+    assert.match(r.results().at(-1) ?? "", /this run has no tab, so there is no page to read\. The person can bring this session to a tab\./, `the model reads the no-page text: ${r.results().at(-1)}`);
+    assert.deepEqual([...r.siteRequests()], [], "nothing was requested of the site");
+});
+
+// --- a python_exec cell outside the read-only dialect: with no tab the former site's self-approval lends it nothing ---
+
+const OUTSIDE_CELL = 'open("/tmp/x", "w").write("y")';
+
+test("no tab, the former site on the self-approval list: a python_exec cell outside the read-only dialect asks, and denied, never runs", T, async () => {
+    const r = await run({ local: SELF_APPROVED, cell: async () => {} });
+    await detach(r);
+    r.script.push(pythonExec(OUTSIDE_CELL));
+    await turn(r);
+    assert.equal(r.cards("python_exec").length, 1, "the cell asked");
+    assert.equal(r.pyRuns.length, 0, `the cell ran unasked; the model read ${JSON.stringify(r.results())}`);
+});
+
+test("control, with the tab open on the self-approved site: the same cell asks too (the run's gate decides its cell, not the site), and approved, runs once", T, async () => {
+    // So the no-tab row above holds through the gate, not through the site trust sw-python.ts reads: a run's approved cell
+    // passes that check by `pyCodeOk` either way, and no path through the loop hands it other code.
+    const r = await run({ local: SELF_APPROVED, cell: async () => {} });
+    r.script.push(pythonExec(OUTSIDE_CELL));
+    await turn(r, "go on", 1, { allow: ["python_exec"] });
+    assert.equal(r.cards("python_exec").length, 1, "the cell asked on the self-approved site too");
+    assert.equal(r.pyRuns.length, 1, `approved, the cell ran once; the model read ${JSON.stringify(r.results())}`);
 });

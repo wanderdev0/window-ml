@@ -2064,6 +2064,28 @@ test("privacy off: a detached run's relative fetch_url resolves against its stor
     }
 });
 
+test("UPGRADE: a session saved with no tab and a stored page, resumed by a worker that restarted (as on an update), asks before it fetches that page's origin", T, async () => {
+    // What the old code left: the saved session (its payload's pageUrl) and the tab's grants, which lived in the worker's
+    // memory only (sw-consent.ts, lost on eviction), so an update never carries one into the new code.
+    const { IDBFactory } = require("fake-indexeddb");
+    const r = await run({ first: [], indexedDB: new IDBFactory(), keep: true });
+    assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+    await detach(r);
+    await r.bg.context.__mlEvictForTest();
+    r.port.send({ type: "cmd", id: 81, command: { type: "session.resume", session: session(r.hash), target: { kind: "detached" } } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 81)), "the resume is answered");
+    const calls = r.bg.calls.length;
+    r.script.push({ name: "fetch_url", args: { url: "https://site.example/other" } });
+    r.port.send({ type: "cmd", id: 82, command: { type: "session.send", session: session(r.hash), text: "go on" } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 82)), "the send is answered");
+    if (!r.port.messages.some((m) => m.type === "stream")) r.port.send({ type: "events", sub: 1, hash: r.hash });
+    assert.ok(await until(() => cards(r, "fetch_url").length > 0), "the fetch of the stored page's origin asks");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "nothing reached it before the card");
+    await answerCard(r, "fetch_url", "deny", 83);
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "denied, nothing was fetched");
+});
+
 test("privacy on for another tab only: a detached run's relative fetch_url resolves against its stored page as on main, and is fetched only once its card is approved", T, async () => {
     const r = await run({ first: [] });
     assert.ok(await until(() => r.turns() >= 1 && !r.live()));
