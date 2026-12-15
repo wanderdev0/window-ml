@@ -96,6 +96,10 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                     case "closeWrite": await ch.closeWrite(a[0]); return { ok: null };
                     case "commitTx": await ch.commitTx(a[0]); return { ok: null };
                     case "abortTx": await ch.abortTx(a[0]); return { ok: null };
+                    case "rename": await ch.rename(a[0], a[1], a[2]); return { ok: null };
+                    case "unlink": await ch.unlink(a[0], a[1]); return { ok: null };
+                    case "mkdir": await ch.mkdir(a[0], a[1]); return { ok: null };
+                    case "rmdir": await ch.rmdir(a[0], a[1]); return { ok: null };
                 }
             } catch (e) {
                 const code = (e as { code?: unknown })?.code;

@@ -475,7 +475,7 @@ test("ml.fs.promises is ml.fs, and ml.fs cannot be changed by the script", () =>
 // --- the worker forwards read ops alone, unless built with writes ---
 
 /** One well-formed request per write op, so the refusal below is the switch's and never the argument check's. */
-const WRITE_REQ = { begin: [], openWrite: ["agent/x", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1] };
+const WRITE_REQ = { begin: [], openWrite: ["agent/x", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1], rename: ["agent/x", "agent/y", 1], unlink: ["agent/x", 1], mkdir: ["agent/d", 1], rmdir: ["agent/d", 1] };
 
 test("a server and facade built as production builds them refuse every write op, enumerated from FS_WRITE_OPS: EROFS, never forwarded", T, async () => {
     const { ask, sent, fs } = files();
@@ -495,8 +495,10 @@ test("a script that calls the channel itself reaches the reader's ops alone: any
     const { ask, sent } = files();
     const before = sent.length;
     for (const req of [
-        { op: "fs", call: "rename", args: ["agent/a", "agent/b", 1] },
-        { op: "fs", call: "unlink", args: ["agent/a", 1] },
+        { op: "fs", call: "rename", args: ["agent/a", "agent/b"] },
+        { op: "fs", call: "unlink", args: [["agent/a"], 1] },
+        { op: "fs", call: "chmod", args: ["agent/a", 0o644] },
+        { op: "fs", call: "symlink", args: ["agent/a", "agent/b", 1] },
         { op: "fs", call: "openWrite", args: ["agent/x", "wx", 1] },
         { op: "fs", call: "write", args: [1, 0, "not base64!"] },
         { op: "fs", call: "setSession", args: ["s2"] },
@@ -519,11 +521,14 @@ test("the arguments each op takes, enumerated", () => {
     const chunkB64 = Buffer.alloc(ML_FS_READ_MAX).toString("base64");
     const ok = [["stat", ["x"]], ["open", [""]], ["opendir", ["", { limit: 1 }]], ["opendir", ["a", { limit: 1, cursor: "c" }]], ["read", [0, 0, 1]], ["read", [1, 2, ML_FS_READ_MAX]], ["fstat", [0]], ["close", [9]],
         ["begin", []], ["openWrite", ["agent/x", "w", 1]], ["openWrite", ["agent/x", "a", 1]], ["openWrite", ["agent/x", "r+", 1]], ["openWrite", ["agent/x", "x", 1]],
-        ["write", [1, 0, ""]], ["write", [1, 5, chunkB64]], ["truncate", [1, 0]], ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]]];
+        ["write", [1, 0, ""]], ["write", [1, 5, chunkB64]], ["truncate", [1, 0]], ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]],
+        ["rename", ["agent/a", "agent/b", 1]], ["unlink", ["agent/a", 1]], ["mkdir", ["agent/d", 1]], ["rmdir", ["agent/d", 1]]];
     const bad = [["stat", []], ["stat", [1]], ["open", ["a", "w"]], ["opendir", [""]], ["opendir", ["", null]], ["opendir", ["", { limit: -1 }]], ["opendir", ["", { limit: 1, cursor: 2 }]], ["read", [0, 0]], ["read", [0.5, 0, 1]], ["read", [0, 0, ML_FS_READ_MAX + 1]], ["fstat", ["0"]], ["close", []],
         ["begin", [1]], ["openWrite", ["agent/x", "w"]], ["openWrite", ["agent/x", "w+", 1]], ["openWrite", [1, "w", 1]], ["openWrite", ["agent/x", "w", -1]],
         ["write", [1, 0]], ["write", [1, 0, new Uint8Array(1)]], ["write", [1, 0, chunkB64 + "AAAA"]], ["write", [1, -1, ""]], ["write", [1, 0, "a b"]],
-        ["truncate", [1]], ["truncate", [1, -1]], ["closeWrite", ["1"]], ["commitTx", []], ["abortTx", [1.5]]];
+        ["truncate", [1]], ["truncate", [1, -1]], ["closeWrite", ["1"]], ["commitTx", []], ["abortTx", [1.5]],
+        ["rename", ["agent/a", "agent/b"]], ["rename", ["agent/a", 2, 1]], ["rename", [1, "agent/b", 1]], ["rename", ["agent/a", "agent/b", -1]], ["rename", ["agent/a", "agent/b", 1, 1]],
+        ["unlink", ["agent/a"]], ["unlink", [1, 1]], ["unlink", ["agent/a", 0.5]], ["mkdir", [["agent/d"], 1]], ["mkdir", ["agent/d", "1"]], ["rmdir", ["agent/d", 1, true]], ["rmdir", []]];
     for (const [op, a] of ok) assert.equal(fsArgsOk(op, a), true, `${op} ${JSON.stringify(a)}`);
     for (const [op, a] of bad) assert.equal(fsArgsOk(op, a), false, `${op} ${JSON.stringify(a)}`);
 });
@@ -561,12 +566,17 @@ test("the relay names the run's session and carries back a code alone, never the
 test("an exec's channel keeps its session, closes its descriptors at the end, and only ml.fs's ops are served", T, async () => {
     const opened = [];
     const never = async () => assert.fail("never called");
-    const fake = () => { const ch = { session: null, disposed: false, setSession(s) { ch.session = s; }, dispose() { ch.disposed = true; }, stat: async (p) => ({ p, s: ch.session }), rename: never, unlink: never, mkdir: never, rmdir: never }; opened.push(ch); return ch; };
+    const named = [];
+    const change = (op) => async (...a) => { named.push([op, ...a]); };
+    const fake = () => { const ch = { session: null, disposed: false, setSession(s) { ch.session = s; }, dispose() { ch.disposed = true; }, stat: async (p) => ({ p, s: ch.session }), rename: change("rename"), unlink: change("unlink"), mkdir: change("mkdir"), rmdir: change("rmdir"), chmod: never, symlink: never }; opened.push(ch); return ch; };
     const server = fsServer(fake);
     assert.deepEqual(await server.call("k1", "s1", "stat", ["a"]), { ok: { p: "a", s: "s1" } });
     assert.deepEqual(await server.call("k1", "s2", "stat", ["a"]), { code: "EBADF" }, "a key keeps the session it was opened with");
-    // The name changes are the reader's but not yet ml.fs's.
-    for (const [op, a] of [["rename", ["a", "b", 1]], ["unlink", ["a", 1]], ["mkdir", ["a", 1]], ["rmdir", ["a", 1]]]) assert.deepEqual(await server.call("k1", "s1", op, a), { code: "EINVAL" }, op);
+    // The name changes reach the reader as they were asked, in the transaction named.
+    for (const [op, a] of [["rename", ["a", "b", 1]], ["unlink", ["a", 1]], ["mkdir", ["a", 1]], ["rmdir", ["a", 1]]]) assert.deepEqual(await server.call("k1", "s1", op, a), { ok: null }, op);
+    assert.deepEqual(named, [["rename", "a", "b", 1], ["unlink", "a", 1], ["mkdir", "a", 1], ["rmdir", "a", 1]]);
+    // What the reader has and ml.fs does not ask stays unserved.
+    for (const [op, a] of [["chmod", ["a", 0o644]], ["symlink", ["a", "b"]]]) assert.deepEqual(await server.call("k1", "s1", op, a), { code: "EINVAL" }, op);
     assert.deepEqual(await server.call("k1", "s1", "setSession", ["s2"]), { code: "EINVAL" });
     for (const [k, s] of [["", "s1"], ["k", ""], [1, "s1"], ["k", null]]) assert.deepEqual(await server.call(k, s, "stat", ["a"]), { code: "EINVAL" });
     assert.equal(opened.length, 1);
