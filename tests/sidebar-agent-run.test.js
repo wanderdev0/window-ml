@@ -84,6 +84,20 @@ test("agent run: a REPLAYED start event does not wipe steps/answer already appli
     assert.ok(!w.shadow.querySelector(".pending-note"), "and the run stays DONE");
 });
 
+test("agent run: a finished answer's final-answer step stamped at exactly the result's ts stays sealed (no running footer)", async () => {
+    // A result reporting steps 0 and its own step 1 landing after it: equal stamps are the result's own last step, not a new turn.
+    const w = await loadSidebarWorld();
+    const T = Date.now() + 5000;
+    await w.dispatch(agentStart("eq1", "answer it"));
+    await w.dispatch({ ...agentResult("eq1", "The answer.", 0), ts: T });
+    await w.dispatch(agentStep("eq1", 1, { seq: 1, thought: "The answer.", ts: T }));
+    await w.tick();
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    assert.ok(!w.shadow.querySelector(".pending-note"), "an equal stamp does not re-open the finished run");
+    assert.match(w.shadow.querySelector(".msg.asst").textContent, /The answer/);
+});
+
 // A GENUINE resumed off-mode turn (no agent-say bridge) still unseals: its first NON-pending step re-opens
 // "running". Guards the fix above from over-blocking (only a bare pending START is inert on a sealed run).
 test("agent run: a real resumed turn (a non-pending step past the sealed turn) DOES re-show running", async () => {
@@ -95,7 +109,9 @@ test("agent run: a real resumed turn (a non-pending step past the sealed turn) D
     await w.tick();
     assert.ok(!w.shadow.querySelector(".pending-note"), "sealed after the result");
     // A follow-up turn resumes; off-mode has no agent-say, so its first real step is the signal it's working.
-    await w.dispatch(agentStep("bg2", 2, { thought: "let me continue" }));
+    // Stamped after the result, as a follow-up always is (the helpers stamp a result 100 ms ahead): a step stamped
+    // at or before the result that sealed the run is that run's own late step and does not re-open it (run-seal.ts).
+    await w.dispatch(agentStep("bg2", 2, { thought: "let me continue", ts: Date.now() + 1000 }));
     await w.tick();
     assert.ok(w.shadow.querySelector(".pending-note"), "a resumed turn's real step re-opens running");
 });
@@ -117,7 +133,7 @@ test("a straggler step arriving AFTER a cancel does not re-show 'running' (backg
     assert.ok(!w.shadow.querySelector(".pending-note"), "no live 'running' footer after cancel + straggler");
     assert.ok(w.shadow.querySelector(".msg.asst"), "the cancelled answer still renders");
     // A genuine NEW turn (a step PAST the sealed step) still unseals → 'running' returns.
-    await w.dispatch(agentStep(H, 7, { seq: 6, thought: "New turn." }));
+    await w.dispatch(agentStep(H, 7, { seq: 6, thought: "New turn.", ts: Date.now() + 1000 }));   // after the result's stamp, as a new turn is
     await w.tick();
     assert.ok(w.shadow.querySelector(".pending-note"), "a new-turn step past the sealed step re-shows running");
 });
