@@ -25,7 +25,7 @@ Yes on our core, without a core change, by a route Pyodide does not ship. Pyodid
   boots and then CRASHES on the first call into a C extension ("table index is out of bounds", a Pyodide fatal
   error): the shared libraries are not in the image and are not reloaded where the image expects them.
 - **The direct route**, prototyped in the driver, restores every stage measured with values identical to the
-  maker's, 5 of 5 times per stage: pure Python, a 40 MiB bytearray, sympy, numpy, pandas, the sandbox's whole start-up
+  maker's (5 of 5 restores for stages a, c, d and e; one each for a2, b and r): pure Python, a 40 MiB bytearray, sympy, numpy, pandas, the sandbox's whole start-up
   set (9 packages, 196 shared libraries), and the restricted-mode dialect, which still refuses outside cells after a
   restore. The restoring process boots the same core with the same hash seed, loads the same packages one per
   `loadPackage` call in one fixed order, checks that every shared library landed at the address the image records, then
@@ -59,6 +59,10 @@ The driver repairs to the built-in API: empty hiwire slot 6 (Pyodide's loaded-pa
 the memory to the image's size before the restore. The second is needed because `prepareSnapshot` in `pyodide.mjs`
 sets `INITIAL_MEMORY` to the image's size, but this build declares its memory inside the wasm module, so the setting
 is ignored and `API.restoreSnapshot`'s `HEAP8.set` overruns.
+
+In the pinned feasibility run the `direct` rows had the table repair but not the JS-reference repair (a driver bug,
+fixed before the other items ran: the maker's hiwire record was summarised before the restorer read it). Every
+other item's direct restores, the 20 timing restores among them, ran with both.
 
 What the direct route puts back (from the notebook's second table): one or two function-table slots added by the
 cells (each extension module's `PyInit_*` resolved through `dlsym`, named by library export), and five to eleven JS
