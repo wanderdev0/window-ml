@@ -1,0 +1,3468 @@
+{
+  "commit": "ba53dfe7ec929a9544bbf99408f0b2479bed6b17",
+  "extracted_at": "2026-12-15T09:47:42+00:00",
+  "rows": {
+    "cores": {
+      "fork": {
+        "buildId": "8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "wasmBytes": 9619465
+      },
+      "stock": {
+        "buildId": "2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05",
+        "wasmBytes": 9596462
+      }
+    },
+    "date": "2026-12-15T09:03:06.916Z",
+    "item": "feasibility",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "node": "v26.12.1",
+      "platform": "darwin"
+    },
+    "rows": [
+      {
+        "bytes": 31457408,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-a.bin",
+          "label": "builtin",
+          "out": "feasibility-1.json",
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "a"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.63,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin",
+        "rssMB": 286,
+        "stage": "a",
+        "step": "make",
+        "t": {
+          "boot": 782.15,
+          "load": 0.01,
+          "makeSnapshot": 3.06,
+          "setup": 2.59
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-a.bin",
+          "out": "feasibility-2.json",
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.63,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin",
+        "rssMB": 248,
+        "stage": "a",
+        "step": "restore",
+        "t": {
+          "boot": 137.72,
+          "read": 2.75
+        }
+      },
+      {
+        "bytes": 31457408,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-a.bin",
+          "label": "builtin+repairs",
+          "out": "feasibility-3.json",
+          "repairSlot6": true,
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "a"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 270,
+        "slot6": {},
+        "stage": "a",
+        "step": "make",
+        "t": {
+          "boot": 768.06,
+          "load": 0,
+          "makeSnapshot": 3.21,
+          "setup": 2.63
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-a.bin",
+          "out": "feasibility-4.json",
+          "repairGrow": true,
+          "replay": false,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 266,
+        "stage": "a",
+        "step": "restore",
+        "t": {
+          "boot": 64.85,
+          "read": 2.83
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-a.bin",
+          "out": "feasibility-5.json",
+          "repairGrow": true,
+          "replay": true,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 255,
+        "stage": "a",
+        "step": "restore+replay",
+        "t": {
+          "boot": 61.89,
+          "load": 0,
+          "read": 2.92
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 0,
+          "slots": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-a.zst",
+          "out": "feasibility-6.json",
+          "restricted": false,
+          "role": "make-direct",
+          "stage": "a"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 360,
+        "sha256": "1994cffa477c1301acc833b897c25dafab581b21709e33269926a0292b6f6faa",
+        "size": {
+          "gzip": 5990706,
+          "gzipMs": 360.47,
+          "pages": 480,
+          "raw": 31457280,
+          "zeroPages": 205,
+          "zstd": 5995676,
+          "zstdDecompressMs": 18.41,
+          "zstdMs": 37.26
+        },
+        "stage": "a",
+        "step": "make",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 784,
+          "copy": 2.86,
+          "load": 0,
+          "setup": 2.65
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-a.zst",
+          "meta": "d-a.meta.json",
+          "out": "feasibility-7.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "a"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 314,
+        "stage": "a",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 786.97,
+          "check": 5.4,
+          "decompress": 19.59,
+          "load": 0,
+          "overwrite": 1.68,
+          "read": 0.7,
+          "total": 817.13
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-a.zst",
+          "meta": "d-a.meta.json",
+          "out": "feasibility-8.json",
+          "repairHiwire": false,
+          "repairTable": false,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "a"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct, memory only",
+        "rssMB": 296,
+        "stage": "a",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 776.59,
+          "check": 6.81,
+          "decompress": 16.01,
+          "load": 0,
+          "overwrite": 1.66,
+          "read": 0.66,
+          "total": 804.53
+        }
+      },
+      {
+        "bytes": 70451328,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-a2.bin",
+          "label": "builtin",
+          "out": "feasibility-9.json",
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "a2"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.76,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin",
+        "rssMB": 343,
+        "stage": "a2",
+        "step": "make",
+        "t": {
+          "boot": 782.78,
+          "load": 0,
+          "makeSnapshot": 5.57,
+          "setup": 5.24
+        },
+        "tableAdded": []
+      },
+      {
+        "bootError": "offset is out of bounds",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-a2.bin",
+          "out": "feasibility-10.json",
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "a2"
+        },
+        "ok": false,
+        "route": "builtin",
+        "stage": "a2",
+        "step": "restore",
+        "t": {
+          "read": 6.7
+        }
+      },
+      {
+        "bytes": 70451328,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-a2.bin",
+          "label": "builtin+repairs",
+          "out": "feasibility-11.json",
+          "repairSlot6": true,
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "a2"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.76,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 342,
+        "slot6": {},
+        "stage": "a2",
+        "step": "make",
+        "t": {
+          "boot": 780.02,
+          "load": 0,
+          "makeSnapshot": 5.82,
+          "setup": 5.43
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-a2.bin",
+          "out": "feasibility-12.json",
+          "repairGrow": true,
+          "replay": false,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "a2"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.76,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 335,
+        "stage": "a2",
+        "step": "restore",
+        "t": {
+          "boot": 64.67,
+          "read": 6.58
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-a2.bin",
+          "out": "feasibility-13.json",
+          "repairGrow": true,
+          "replay": true,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "a2"
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.76,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 346,
+        "stage": "a2",
+        "step": "restore+replay",
+        "t": {
+          "boot": 69.16,
+          "load": 0,
+          "read": 6.41
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 0,
+          "slots": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-a2.zst",
+          "out": "feasibility-14.json",
+          "restricted": false,
+          "role": "make-direct",
+          "stage": "a2"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.76,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 481,
+        "sha256": "a522a6420a9bc12b99a9d490654196019f5615dc4dc24e51c88ba6c49b08f4a6",
+        "size": {
+          "gzip": 6151228,
+          "gzipMs": 409.97,
+          "pages": 1075,
+          "raw": 70451200,
+          "zeroPages": 160,
+          "zstd": 5999664,
+          "zstdDecompressMs": 25.61,
+          "zstdMs": 37.66
+        },
+        "stage": "a2",
+        "step": "make",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 770.76,
+          "copy": 5.46,
+          "load": 0,
+          "setup": 5.52
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-a2.zst",
+          "meta": "d-a2.meta.json",
+          "out": "feasibility-15.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "a2"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 1.76,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 416,
+        "stage": "a2",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 770.91,
+          "check": 5.79,
+          "decompress": 27.28,
+          "load": 0,
+          "overwrite": 4.44,
+          "read": 0.95,
+          "total": 812.13
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"blob\": [41943040, 130560, 255], \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-a2.zst",
+          "meta": "d-a2.meta.json",
+          "out": "feasibility-16.json",
+          "repairHiwire": false,
+          "repairTable": false,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "a2"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.02,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct, memory only",
+        "rssMB": 406,
+        "stage": "a2",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 775.34,
+          "check": 6.49,
+          "decompress": 26.08,
+          "load": 0,
+          "overwrite": 4.7,
+          "read": 0.65,
+          "total": 815.94
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "{} { mpmath: 'default channel', sympy: 'default channel' }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-b.bin",
+          "label": "builtin",
+          "out": "feasibility-17.json",
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "b"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [
+          "mpmath",
+          "sympy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.02,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": false,
+        "route": "builtin",
+        "rssMB": 269,
+        "snapshotError": "Unexpected hiwire entry at index 6",
+        "stage": "b",
+        "step": "make",
+        "t": {
+          "boot": 769.37,
+          "load": 145.87,
+          "setup": 1323.89
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "bytes": 65405120,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-b.bin",
+          "label": "builtin+repairs",
+          "out": "feasibility-18.json",
+          "repairSlot6": true,
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "b"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [
+          "mpmath",
+          "sympy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.02,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 366,
+        "slot6": {
+          "mpmath": "default channel",
+          "sympy": "default channel"
+        },
+        "stage": "b",
+        "step": "make",
+        "t": {
+          "boot": 781.92,
+          "load": 145.56,
+          "makeSnapshot": 5.62,
+          "setup": 1329.64
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "error": "  File \"/lib/python3.14/site-packages/sympy/core/relational.py\", line 630, in __new__ |   File \"/lib/python3.14/site-packages/sympy/core/relational.py\", line 1531, in is_eq | ModuleNotFoundError: No module named 'sympy.assumptions.wrapper'",
+            "fatal": false,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-b.bin",
+          "out": "feasibility-19.json",
+          "repairGrow": true,
+          "replay": false,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "b"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.26,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 338,
+        "stage": "b",
+        "step": "restore",
+        "t": {
+          "boot": 67.01,
+          "read": 6
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-b.bin",
+          "out": "feasibility-20.json",
+          "repairGrow": true,
+          "replay": true,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "b"
+        },
+        "loadOrder": [
+          "mpmath",
+          "sympy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.26,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 373,
+        "stage": "b",
+        "step": "restore+replay",
+        "t": {
+          "boot": 67.74,
+          "load": 125.23,
+          "read": 5.95
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-b.zst",
+          "out": "feasibility-21.json",
+          "restricted": false,
+          "role": "make-direct",
+          "stage": "b"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [
+          "mpmath",
+          "sympy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.26,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 527,
+        "sha256": "d83863451029f9852a2e76e733ae2878b6d6b2fe4cd64daf88219caa483697b1",
+        "size": {
+          "gzip": 19168281,
+          "gzipMs": 1036.83,
+          "pages": 998,
+          "raw": 65404928,
+          "zeroPages": 229,
+          "zstd": 18486754,
+          "zstdDecompressMs": 43.91,
+          "zstdMs": 112.29
+        },
+        "stage": "b",
+        "step": "make",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 778.18,
+          "copy": 5.14,
+          "load": 148.24,
+          "setup": 1332.15
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-b.zst",
+          "meta": "d-b.meta.json",
+          "out": "feasibility-22.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "b"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "mpmath",
+          "sympy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.32,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 428,
+        "stage": "b",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 778.24,
+          "check": 55.08,
+          "decompress": 49.07,
+          "load": 142.28,
+          "overwrite": 3.84,
+          "read": 1.72,
+          "total": 1033.17
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"diff\": \"3*X**2 + 6*X + 3\", \"gen\": 2, \"integrate\": \"X**4/4 + X**3 + 3*X**2/2 + X\", \"k\": 42, \"solve\": \"[-2, 2]\", \"subs\": \"27\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-b.zst",
+          "meta": "d-b.meta.json",
+          "out": "feasibility-23.json",
+          "repairHiwire": false,
+          "repairTable": false,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "b"
+        },
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "mpmath",
+          "sympy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.32,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct, memory only",
+        "rssMB": 427,
+        "stage": "b",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 771.52,
+          "check": 54.2,
+          "decompress": 46.92,
+          "load": 140.87,
+          "overwrite": 3.89,
+          "read": 1.68,
+          "total": 1021.91
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "{} { numpy: 'default channel' }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-c.bin",
+          "label": "builtin",
+          "out": "feasibility-24.json",
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.32,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": false,
+        "route": "builtin",
+        "rssMB": 299,
+        "snapshotError": "Unexpected hiwire entry at index 6",
+        "stage": "c",
+        "step": "make",
+        "t": {
+          "boot": 768.71,
+          "load": 125.83,
+          "setup": 213.77
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "bytes": 71499968,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-c.bin",
+          "label": "builtin+repairs",
+          "out": "feasibility-25.json",
+          "repairSlot6": true,
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.32,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 392,
+        "slot6": {
+          "numpy": "default channel"
+        },
+        "stage": "c",
+        "step": "make",
+        "t": {
+          "boot": 772.26,
+          "load": 130.42,
+          "makeSnapshot": 6.68,
+          "setup": 213.4
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-c.bin",
+          "out": "feasibility-26.json",
+          "repairGrow": true,
+          "replay": false,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "c"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.32,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 346,
+        "stage": "c",
+        "step": "restore",
+        "t": {
+          "boot": 67.25,
+          "read": 6.61
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-c.bin",
+          "out": "feasibility-27.json",
+          "repairGrow": true,
+          "replay": true,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "c"
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.32,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 369,
+        "stage": "c",
+        "step": "restore+replay",
+        "t": {
+          "boot": 67.46,
+          "load": 72.61,
+          "read": 6.13
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-c.zst",
+          "out": "feasibility-28.json",
+          "restricted": false,
+          "role": "make-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 533,
+        "sha256": "891440d44d1a07bd21b7a6d8e0ff75441e98c6a1a65f61693f50e73d0691fa19",
+        "size": {
+          "gzip": 13785772,
+          "gzipMs": 1285.59,
+          "pages": 1091,
+          "raw": 71499776,
+          "zeroPages": 350,
+          "zstd": 12130436,
+          "zstdDecompressMs": 43.64,
+          "zstdMs": 85.34
+        },
+        "stage": "c",
+        "step": "make",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 776,
+          "copy": 6.61,
+          "load": 124.38,
+          "setup": 215.26
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-c.zst",
+          "meta": "d-c.meta.json",
+          "out": "feasibility-29.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 445,
+        "stage": "c",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 775.37,
+          "check": 32.42,
+          "decompress": 44.93,
+          "load": 125.33,
+          "overwrite": 4.36,
+          "read": 1.64,
+          "total": 987.03
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-c.zst",
+          "meta": "d-c.meta.json",
+          "out": "feasibility-30.json",
+          "repairHiwire": false,
+          "repairTable": false,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.29,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct, memory only",
+        "rssMB": 465,
+        "stage": "c",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 783.23,
+          "check": 32.71,
+          "decompress": 43.37,
+          "load": 129.25,
+          "overwrite": 4.08,
+          "read": 1.19,
+          "total": 996.71
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "  numpy: 'default channel', |   six: 'default channel', |   'python-dateutil': 'default channel', |   pytz: 'default channel', |   pandas: 'default channel' | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-d.bin",
+          "label": "builtin",
+          "out": "feasibility-31.json",
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "d"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.27,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": false,
+        "route": "builtin",
+        "rssMB": 524,
+        "snapshotError": "Unexpected hiwire entry at index 6",
+        "stage": "d",
+        "step": "make",
+        "t": {
+          "boot": 767.8,
+          "load": 296.01,
+          "setup": 1133.87
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "bytes": 94240960,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-d.bin",
+          "label": "builtin+repairs",
+          "out": "feasibility-32.json",
+          "repairSlot6": true,
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "d"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.27,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 633,
+        "slot6": {
+          "numpy": "default channel",
+          "pandas": "default channel",
+          "python-dateutil": "default channel",
+          "pytz": "default channel",
+          "six": "default channel"
+        },
+        "stage": "d",
+        "step": "make",
+        "t": {
+          "boot": 767.69,
+          "load": 299.95,
+          "makeSnapshot": 10.32,
+          "setup": 1134.4
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-d.bin",
+          "out": "feasibility-33.json",
+          "repairGrow": true,
+          "replay": false,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "d"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.27,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 380,
+        "stage": "d",
+        "step": "restore",
+        "t": {
+          "boot": 66.6,
+          "read": 8.42
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-d.bin",
+          "out": "feasibility-34.json",
+          "repairGrow": true,
+          "replay": true,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "d"
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.27,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 449,
+        "stage": "d",
+        "step": "restore+replay",
+        "t": {
+          "boot": 70.5,
+          "load": 185.8,
+          "read": 8.24
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-d.zst",
+          "out": "feasibility-35.json",
+          "restricted": false,
+          "role": "make-direct",
+          "stage": "d"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.33,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 820,
+        "sha256": "e70b7a72af47dcc5d3f540723377c2a6c591932544e65aaa8893616a2942b0c0",
+        "size": {
+          "gzip": 22803288,
+          "gzipMs": 1384.65,
+          "pages": 1438,
+          "raw": 94240768,
+          "zeroPages": 377,
+          "zstd": 20832215,
+          "zstdDecompressMs": 59.91,
+          "zstdMs": 137.61
+        },
+        "stage": "d",
+        "step": "make",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 777.76,
+          "copy": 8.7,
+          "load": 297.95,
+          "setup": 1134.73
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-d.zst",
+          "meta": "d-d.meta.json",
+          "out": "feasibility-36.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "d"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.33,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 565,
+        "stage": "d",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 772.84,
+          "check": 28.86,
+          "decompress": 60.26,
+          "load": 290,
+          "overwrite": 5.57,
+          "read": 3.02,
+          "total": 1163.52
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-d.zst",
+          "meta": "d-d.meta.json",
+          "out": "feasibility-37.json",
+          "repairHiwire": false,
+          "repairTable": false,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "d"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.38,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct, memory only",
+        "rssMB": 561,
+        "stage": "d",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 773.63,
+          "check": 28.64,
+          "decompress": 59.16,
+          "load": 303.23,
+          "overwrite": 5.45,
+          "read": 1.94,
+          "total": 1175.12
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "  fonttools: 'default channel', |   kiwisolver: 'default channel', |   packaging: 'default channel', |   pyparsing: 'default channel', |   matplotlib: 'default channel' | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-e.bin",
+          "label": "builtin",
+          "out": "feasibility-38.json",
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.35,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": false,
+        "route": "builtin",
+        "rssMB": 1030,
+        "snapshotError": "Unexpected hiwire entry at index 6",
+        "stage": "e",
+        "step": "make",
+        "t": {
+          "boot": 771.48,
+          "load": 1893.75,
+          "setup": 3963.59
+        },
+        "tableAdded": [
+          {
+            "lib": "/lib/python3.14/site-packages/pyarrow/lib.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit_lib"
+          },
+          {
+            "lib": "/lib/python3.14/site-packages/scipy/_cyutility.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit__cyutility"
+          }
+        ]
+      },
+      {
+        "bytes": 252772544,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-e.bin",
+          "label": "builtin+repairs",
+          "out": "feasibility-39.json",
+          "repairSlot6": true,
+          "restricted": false,
+          "role": "make-builtin",
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.64,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 1292,
+        "slot6": {
+          "Pillow": "default channel",
+          "beautifulsoup4": "default channel",
+          "contourpy": "default channel",
+          "cycler": "default channel",
+          "fonttools": "default channel",
+          "html5lib": "default channel",
+          "kiwisolver": "default channel",
+          "matplotlib": "default channel",
+          "mpmath": "default channel",
+          "numpy": "default channel",
+          "packaging": "default channel",
+          "pandas": "default channel",
+          "pyarrow": "default channel",
+          "pyodide-unix-timezones": "default channel",
+          "pyparsing": "default channel",
+          "python-dateutil": "default channel",
+          "pytz": "default channel",
+          "scipy": "default channel",
+          "six": "default channel",
+          "soupsieve": "default channel",
+          "sympy": "default channel",
+          "typing-extensions": "default channel",
+          "webencodings": "default channel"
+        },
+        "stage": "e",
+        "step": "make",
+        "t": {
+          "boot": 782.36,
+          "load": 1875.97,
+          "makeSnapshot": 44.42,
+          "setup": 3947.19
+        },
+        "tableAdded": [
+          {
+            "lib": "/lib/python3.14/site-packages/pyarrow/lib.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit_lib"
+          },
+          {
+            "lib": "/lib/python3.14/site-packages/scipy/_cyutility.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit__cyutility"
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-e.bin",
+          "out": "feasibility-40.json",
+          "repairGrow": true,
+          "replay": false,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "e"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.83,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 699,
+        "stage": "e",
+        "step": "restore",
+        "t": {
+          "boot": 85.99,
+          "read": 24.48
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "error": "Pyodide already fatally failed and can no longer be used.",
+            "fatal": true,
+            "label": "after",
+            "ok": false
+          },
+          "stage": {
+            "error": "table index is out of bounds",
+            "fatal": true,
+            "label": "check",
+            "ok": false
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "Pyodide has suffered a fatal error. Please report this to the Pyodide maintainers. | The cause of the fatal error was: | RuntimeError: table index is out of bounds |   pyodide_fatal_error: true | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-e.bin",
+          "out": "feasibility-41.json",
+          "repairGrow": true,
+          "replay": true,
+          "restricted": false,
+          "role": "restore-builtin",
+          "stage": "e"
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.83,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 1200,
+        "stage": "e",
+        "step": "restore+replay",
+        "t": {
+          "boot": 84.13,
+          "load": 744.57,
+          "read": 23.41
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-e.zst",
+          "out": "feasibility-42.json",
+          "restricted": false,
+          "role": "make-direct",
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.86,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 1843,
+        "sha256": "31a62189a55f07ebf3986726a21724fff4fd0e512e6d6be503238c36dfd9c1bf",
+        "size": {
+          "gzip": 64395655,
+          "gzipMs": 3908.18,
+          "pages": 3857,
+          "raw": 252772352,
+          "zeroPages": 725,
+          "zstd": 58029278,
+          "zstdDecompressMs": 213.61,
+          "zstdMs": 402.99
+        },
+        "stage": "e",
+        "step": "make",
+        "streams": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "t": {
+          "boot": 777.4,
+          "copy": 23.07,
+          "load": 1861.8,
+          "setup": 3949.17
+        },
+        "tableAdded": [
+          {
+            "lib": "/lib/python3.14/site-packages/pyarrow/lib.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit_lib"
+          },
+          {
+            "lib": "/lib/python3.14/site-packages/scipy/_cyutility.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit__cyutility"
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-e.zst",
+          "meta": "d-e.meta.json",
+          "out": "feasibility-43.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.79,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 1839,
+        "stage": "e",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 795.7,
+          "check": 251.93,
+          "decompress": 188.03,
+          "load": 1865.23,
+          "overwrite": 15.28,
+          "read": 7.17,
+          "total": 3126.82
+        },
+        "tableRepaired": {
+          "named": 2,
+          "slots": 2,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-e.zst",
+          "meta": "d-e.meta.json",
+          "out": "feasibility-44.json",
+          "repairHiwire": false,
+          "repairTable": false,
+          "restricted": false,
+          "role": "restore-direct",
+          "stage": "e"
+        },
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.79,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct, memory only",
+        "rssMB": 1865,
+        "stage": "e",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 800.71,
+          "check": 247.52,
+          "decompress": 184.94,
+          "load": 1864.12,
+          "overwrite": 13.43,
+          "read": 5.95,
+          "total": 3119.84
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "restricted": {
+            "ok": true,
+            "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "dialectReady": "",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": "  Pillow: 'default channel', |   six: 'default channel', |   'python-dateutil': 'default channel', |   pytz: 'default channel', |   pandas: 'default channel' | }"
+        },
+        "job": {
+          "core": "fork",
+          "image": "bi-r.bin",
+          "label": "builtin",
+          "out": "feasibility-45.json",
+          "restricted": true,
+          "role": "make-builtin",
+          "stage": "r"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "60b518cac86c882b",
+          "libs": 65,
+          "mainDict": 15970232,
+          "orderHash": "96facbb9bd0bd26e",
+          "table": 27836
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": false,
+        "route": "builtin",
+        "rssMB": 519,
+        "snapshotError": "Unexpected hiwire entry at index 6",
+        "stage": "r",
+        "step": "make",
+        "t": {
+          "boot": 777.4,
+          "load": 332.53,
+          "setup": 1220.91
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "bytes": 94241216,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "restricted": {
+            "ok": true,
+            "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "dialectReady": "",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-r.bin",
+          "label": "builtin+repairs",
+          "out": "feasibility-46.json",
+          "repairSlot6": true,
+          "restricted": true,
+          "role": "make-builtin",
+          "stage": "r"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "60b518cac86c882b",
+          "libs": 65,
+          "mainDict": 15970232,
+          "orderHash": "96facbb9bd0bd26e",
+          "table": 27836
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 639,
+        "slot6": {
+          "Pillow": "default channel",
+          "numpy": "default channel",
+          "pandas": "default channel",
+          "python-dateutil": "default channel",
+          "pytz": "default channel",
+          "six": "default channel"
+        },
+        "stage": "r",
+        "step": "make",
+        "t": {
+          "boot": 777.12,
+          "load": 323.73,
+          "makeSnapshot": 7.82,
+          "setup": 1207.06
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "restricted": {
+            "ok": true,
+            "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-r.bin",
+          "out": "feasibility-47.json",
+          "repairGrow": true,
+          "replay": false,
+          "restricted": true,
+          "role": "restore-builtin",
+          "stage": "r"
+        },
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 397,
+        "stage": "r",
+        "step": "restore",
+        "t": {
+          "boot": 69.69,
+          "read": 8.21
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "restricted": {
+            "ok": true,
+            "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "b6-r.bin",
+          "out": "feasibility-48.json",
+          "repairGrow": true,
+          "replay": true,
+          "restricted": true,
+          "role": "restore-builtin",
+          "stage": "r"
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "builtin+repairs",
+        "rssMB": 457,
+        "stage": "r",
+        "step": "restore+replay",
+        "t": {
+          "boot": 72.32,
+          "load": 215.13,
+          "read": 8.5
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "restricted": {
+            "ok": true,
+            "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "dialectReady": "",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 2,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-r.zst",
+          "out": "feasibility-49.json",
+          "restricted": true,
+          "role": "make-direct",
+          "stage": "r"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "60b518cac86c882b",
+          "libs": 65,
+          "mainDict": 15970232,
+          "orderHash": "96facbb9bd0bd26e",
+          "table": 27836
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.75,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 808,
+        "sha256": "21f51b7edcc6d6348125567bd904245584591754d0da0bab8ee5b02f065befec",
+        "size": {
+          "gzip": 23479452,
+          "gzipMs": 1379.99,
+          "pages": 1438,
+          "raw": 94240768,
+          "zeroPages": 377,
+          "zstd": 21584664,
+          "zstdDecompressMs": 59.5,
+          "zstdMs": 139.31
+        },
+        "stage": "r",
+        "step": "make",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 795.69,
+          "copy": 7.29,
+          "load": 320.75,
+          "setup": 1207.27
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "restricted": {
+            "ok": true,
+            "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-r.zst",
+          "meta": "d-r.meta.json",
+          "out": "feasibility-50.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "restricted": true,
+          "role": "restore-direct",
+          "stage": "r"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "60b518cac86c882b",
+          "libs": 65,
+          "mainDict": 15970232,
+          "orderHash": "96facbb9bd0bd26e",
+          "table": 27836
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.69,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct",
+        "rssMB": 585,
+        "stage": "r",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 790.72,
+          "check": 8.08,
+          "decompress": 61.55,
+          "load": 349.27,
+          "overwrite": 5.41,
+          "read": 2.27,
+          "total": 1220.33
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "restricted": {
+            "ok": true,
+            "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "d-r.zst",
+          "meta": "d-r.meta.json",
+          "out": "feasibility-51.json",
+          "repairHiwire": false,
+          "repairTable": false,
+          "restricted": true,
+          "role": "restore-direct",
+          "stage": "r"
+        },
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "60b518cac86c882b",
+          "libs": 65,
+          "mainDict": 15970232,
+          "orderHash": "96facbb9bd0bd26e",
+          "table": 27836
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 2.69,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "route": "direct, memory only",
+        "rssMB": 584,
+        "stage": "r",
+        "step": "restore",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 780.32,
+          "check": 8.35,
+          "decompress": 60.98,
+          "load": 351.43,
+          "overwrite": 5.65,
+          "read": 1.96,
+          "total": 1211.65
+        }
+      }
+    ]
+  },
+  "source": {
+    "item": "feasibility",
+    "raw": "$SNAP_SCRATCH/raw/feasibility.json",
+    "script": "notebooks/python-snapshot/measure-snapshot.mjs"
+  }
+}
