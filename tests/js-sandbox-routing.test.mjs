@@ -50,6 +50,7 @@ const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogCh
  * @param o.cfg settings added to the defaults
  * @param o.local stored values the worker starts with (a secret registry, say)
  * @param o.gates `(gate) => boolean | null`: how the person answers a step's own gate; null leaves it
+ * @param o.asks `({ seq, id, kind }) => boolean | null`: how the person answers a nested ask; absent, none is answered
  * @param o.sandbox `(msg, bg) => answer`: the offscreen document's answer to a JS_RUN; absent, the cell returns
  *  {@link SANDBOX_VALUE}
  * @param o.wait false to return as soon as the run starts (a row that stops it itself)
@@ -57,11 +58,12 @@ const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogCh
  * @param o.indexedDB the store the worker starts with
  * @param o.resume a saved session's hash: instead of starting a run, resume it with no tab and send it a message
  * @returns the worker, the run's hash, `results()` (what the model read back for each tool call, in order), `cards`
- *  (every step gate shown), `jsRuns`, `jsEnds`, `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
+ *  (every step gate shown), `asks` (every nested ask seen), `jsRuns`, `jsEnds`, `bodies()` (every request to the model),
+ *  `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
  */
-async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, onNative, indexedDB, resume } = {}) {
+async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume } = {}) {
     const script = [...calls];
-    const cards = [], jsRuns = [], jsEnds = [];
+    const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", ...cfg },
         openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
@@ -70,6 +72,8 @@ async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, o
         ...(indexedDB ? { indexedDB } : {}),
         onFetch: async (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            // An Ollama behind the server with no model loaded, so ml.ps reads an answer (sw-llm.ts `findOllamaBase`).
+            if (call.url.endsWith("/api/ps")) return jsonResponse({ models: [] });
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const step = script.shift();
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
@@ -115,16 +119,25 @@ async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, o
     const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
     let cmdId = 5000;
     const command = (c) => port.send({ type: "cmd", id: ++cmdId, command: c });
-    const answer = (seq, decision) => command({ type: "approval.answer", session: { runtime: "local", hash }, seq, decision });
+    const answer = (seq, decision, ask) => command({ type: "approval.answer", session: { runtime: "local", hash }, seq, decision, ...(ask ? { ask } : {}) });
+    /** A nested ask seen for the first time (from the external list or the step's event): kept, and answered by `askGate`. */
+    const nested = (seq, id, kind) => {
+        if (asks.some((a) => a.seq === seq && a.id === id)) return;
+        asks.push({ seq, id, kind });
+        const d = askGate?.({ seq, id, kind });
+        if (d != null) answer(seq, d ? "approve" : "deny", id);
+    };
     const watch = setInterval(() => {
         for (const g of bg.context.__mlApprovals.list()) {
-            if (g.askId != null || cards.some((c) => c.key === g.key)) continue;
+            if (g.askId != null) { nested(g.seq, g.askId, g.tool); continue; }
+            if (cards.some((c) => c.key === g.key)) continue;
             cards.push(g);
             const d = gates?.(g);
             if (d != null) answer(g.seq ?? g.step, d ? "approve" : "deny");
         }
         for (const m of port.messages) {
             const ev = m.type === "stream" && m.message?.type === "event" ? m.message.event : null;
+            for (const a of ev?.asks ?? []) if (a?.state === "pending") nested(ev.seq, a.id, a.kind);
             if (ev?.awaitingApproval && !cards.some((c) => c.key === `ui:${ev.seq}`)) {
                 cards.push({ key: `ui:${ev.seq}`, seq: ev.seq, tool: ev.tool, arguments: ev.arguments });
                 const d = gates?.(ev);
@@ -134,7 +147,7 @@ async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, o
     }, 1);
     const bodies = () => bg.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => c.body);
     const r = {
-        bg, hash, script, port, live, cards, jsRuns, jsEnds, bodies,
+        bg, hash, script, port, live, cards, asks, jsRuns, jsEnds, bodies,
         results: () => (bodies().at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)),
         tabSends: () => bg.tabMessages.filter(([, m]) => m?.type !== "ML_DEBUG_TO_PAGE"),
         injected: () => (bg.scriptingCalls ?? []).filter(([k]) => k === "executeScript"),
@@ -156,7 +169,8 @@ const ALWAYS = () => true;
 const NEVER = () => false;
 
 // What the model reads, as move-run's src/sw/no-tab.ts builds it today: C2 stays; C3 and C4 are retired by P3.
-const C2_HEAD = "Error: this run has no tab, so a script here has no `document` or page.";
+// C2's head up to "page": P3 goes on after it (", and `exec` runs only scripts that use neither."), tier 1 ends it there.
+const C2_HEAD = "Error: this run has no tab, so a script here has no `document` or page";
 const C3_HEAD = "Error: with no tab, `exec` runs only a read-only script, and this one is not: ";
 const C4_HEAD = "Error: with no tab, `exec` runs only read-only scripts, and \"";
 const SETTING = SETTING_TEXT.autoApproveReadonly.name;
@@ -457,18 +471,51 @@ test("each ml member the wire does not serve a sandbox cell fails with the wire'
     assert.ok(seen.every(([, a]) => !/cannot call ml over the wire/.test(a?.error?.message ?? "")), "the client was open");
 });
 
-test("ml.fetch, the new wire member, is served to a sandbox cell", { ...T, todo: "open until P3 routes the cell; the wire member `fetch` is on main (#2356) (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
-    // The run's own approved fetch_url of the URL covers the cell's ml.fetch of it (sw-ml-fetch.ts, `cellFetchCovered`),
-    // so the member answers with no nested ask, which this harness never answers.
-    const seen = [];
-    const r = await run({ calls: [{ name: "fetch_url", args: { url: SITE_URL } }, exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([["fetch", [SITE_URL]]], seen) });
-    assert.ok(r.cards.some((c) => c.tool === "fetch_url"), "control: the run's fetch_url was asked, and approved");
-    assert.equal(r.jsRuns.length, 1, "control: the cell ran");
-    assert.notEqual(seen[0]?.[1]?.error?.code, "Absent", JSON.stringify(seen[0]?.[1]).slice(0, 200));
-    fetchAnswered(seen);
+test("ml.fetch, the new wire member, is served to a sandbox cell: an uncovered URL asks on the step; denied, it reads Denied and nothing is requested; approved, one request and a value", { ...T, todo: "open until P3 routes the cell; the wire member `fetch` is on main (#2356) (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
+    // With no page nothing is free, so the cell's fetch of SITE_URL raises a nested ask on the step that started it
+    // (sw-ml-fetch.ts). Each arm answers that ask at once; the timing says it was answered, not waited out to the cell's
+    // ask deadline (about 10 s), whose refusal is also not Absent.
+    const requested = (r) => r.bg.calls.filter((c) => c.url.startsWith("https://site.example/")).length;
+    for (const allow of [false, true]) {
+        const seen = [];
+        let tookMs = -1;
+        const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, asks: () => allow, sandbox: async (msg, bg) => {
+            const t0 = Date.now();
+            seen.push(["fetch", await call(bg, msg.wire.client, msg.run, "fetch", [SITE_URL])]);
+            tookMs = Date.now() - t0;
+            return ok();
+        } });
+        const arm = allow ? "approved" : "denied";
+        assert.equal(r.jsRuns.length, 1, `${arm}, control: the cell ran`);
+        assert.deepEqual(r.asks.map((a) => a.kind), ["fetch"], `${arm}: one nested ask, for the fetch`);
+        assert.ok(tookMs >= 0 && tookMs < 2000, `${arm}: answered by the person, not the deadline: ${tookMs} ms`);
+        if (allow) {
+            fetchAnswered(seen);
+            assert.equal(requested(r), 1, "approved: one request to the URL");
+        } else {
+            const [[, a]] = seen;
+            assert.equal(a?.error?.code, "Denied", JSON.stringify(a).slice(0, 200));
+            assert.match(a.error.message, /was declined/, "the person's no, not the deadline's");
+            assert.equal(requested(r), 0, "denied: nothing was requested");
+        }
+    }
 });
 
 // --- a cell waiting on the person: the nested ask ends by its deadline, before the cell's kill ---
+
+test("control for the rows that answer a nested ask: the harness answers one both ways, here an ml.sh call from a read-only exec", async () => {
+    for (const allow of [false, true]) {
+        const host = fakeNativeHost();
+        const r = await run({ calls: [exec('ml.sh.run(["python3", "x.py"])')], gates: ALWAYS, asks: () => allow, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] } });
+        assert.deepEqual(r.asks.map((a) => a.kind), ["sh"], "one nested ask, for the shell call");
+        const [out] = r.results();
+        if (allow) assert.ok(host.calls.some((c) => c.call === "start"), `approved: the process started: ${out.slice(0, 160)}`);
+        else {
+            assert.match(out, /the person declined/, out.slice(0, 160));
+            assert.ok(!host.calls.some((c) => c.call === "start"), "denied: nothing started");
+        }
+    }
+});
 
 test("a cell whose ml.sh call asks and is never answered ends by the ask's deadline, before the cell's kill: Denied, nobody declined, nothing started", { timeout: 90000, todo: OPEN }, async () => {
     const host = fakeNativeHost();
