@@ -452,7 +452,13 @@ thing. The parts:
 - **`fake-llm.mjs`** — a scriptable OpenAI-shaped backend (`startFakeLlm()` → `setScript([...])`)
   so the REAL pipeline (background loop → tool delegation → page) runs **deterministically with
   no Ollama**. A script step is `{ content }`, `{ tool, args }`, or `(reqBody) => step` (reactive
-  — the final answer can echo a value a real DOM tool read off the page). This is the CI gate.
+  — the final answer can echo a value a real DOM tool read off the page). This is the CI gate. Its
+  full request log — every chat request's body (messages, tools, model), arrival time, route and the
+  script step it took (`scriptIndex`, `side`), plus every other request's method, path and time — is
+  attached as `fake-calls.json` to the Playwright result of any test that failed or passed on retry
+  (`fake-log.mjs`, registered by `startFakeLlm`; a clean pass writes nothing). CI uploads `test-results/`
+  on every shard run (`if-no-files-found: ignore`), so a flaky pass's failed-attempt log is an artifact
+  too: `gh run download <run> -n e2e-results-<shard>`.
 - **The suite is `fullyParallel`** (3 workers in CI, half the cores locally). Each test gets its own browser and
   its own servers on port 0, so tests share nothing. A spec that DOES share state across its tests (one browser
   from a `beforeAll`) must pin itself with `test.describe.configure({ mode: "default" })`, or its tests land on
