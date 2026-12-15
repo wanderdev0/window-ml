@@ -400,7 +400,8 @@ test("the calm view hides a closed group's step titles, but not while it is CLOS
     assert.doesNotMatch(css, /\.astreak:not\(\.expanded\) \.astep-said\s*\{[^}]*display:\s*none/, "no rule hides them on `:not(.expanded)` alone");
     assert.match(css, /\.chat\.calm \.astreak \.astep-said\s*\{\s*animation:\s*none;\s*\}/, "a title in a group never fades in on open");
     const src = readFileSync(new URL("../src/sidebar/transcript/step-streak.tsx", import.meta.url), "utf8");
-    assert.match(src, /\$\{closing \? " closing" : ""\}/, "the group's root carries `closing` for the animation");
+    // Anchored to the ROOT's class template (`astreak${…}`): the body's `astreak-body${closing ? " closing" : ""}` must not satisfy it.
+    assert.match(src, /class=\{`astreak\$\{[^`]*\$\{closing \? " closing" : ""\}[^`]*`\}/, "the group's root carries `closing` for the animation");
 });
 
 // --- the thinking after a group's last call comes out, in front of the answer ---
