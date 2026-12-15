@@ -100,10 +100,10 @@ const site = () => [{ id: 7, windowId: 3, active: true, url: SITE, title: "Site"
  * A run on tab 7 held mid-turn (its page tool never answers until `release()`), with its stored snapshot captured.
  * @returns the worker, the run's hash, a deep copy of the snapshot, the token the worker wrote, and `release`
  */
-async function midTurn({ url = SITE, privacy = false, local } = {}) {
+async function midTurn({ url = SITE, privacy = false, local, extra = {} } = {}) {
     let release;
     const hold = new Promise((res) => { release = res; });
-    const w = world({ openTabs: [{ id: 7, windowId: 3, active: true, url, title: "Site" }], script: [{ name: "pageInfo", args: {} }], hold, privacy, local });
+    const w = world({ openTabs: [{ id: 7, windowId: 3, active: true, url, title: "Site" }], script: [{ name: "pageInfo", args: {} }], hold, privacy, local, ...extra });
     const r = await w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 });
     assert.ok(await until(() => w.bg.tabMessages.some(([t, m]) => t === 7 && m?.type === "RUN_TOOL_IN_PAGE" && !m.payload?.finish && !m.payload?.precheck && !m.payload?.renderOnly && !m.payload?.readonlyTry)), "the page tool is out, held");
     assert.ok(await until(() => !!w.bg.localStore[key(r.hash)]), "the run's snapshot is stored");
@@ -384,4 +384,137 @@ test("site.levels in the state dump: named for an open tab with privacy off, und
     const dump = await dumpOf(w.bg, run);
     assert.ok(dump, "control: the dump answers");
     assert.equal(entryOf(dump, "site.levels")?.value, undefined, "a closed tab names no site");
+});
+
+// --- every site that sets a row's tab id tells ml_row_tabs, so a restart in the same browser keeps it ---
+
+/** A session index whose `onPageTab` plays `noteRowTab`'s map, and what a worker restart in this browser does with a row. */
+async function rowTabsIndex() {
+    const { SessionIndex } = await import("../src/session/session-index.ts");
+    const { keepOwnTabs } = await import("../src/sw/row-tabs.ts");
+    const held = {};
+    const ix = new SessionIndex({ runtime: "local", spawn: "w1", onPageTab: (hash, tabId) => { if (tabId === undefined) delete held[hash]; else held[hash] = tabId; } });
+    /** The row as the next worker in the same browser (the same map) lists it. */
+    const restored = (hash) => keepOwnTabs([{ summary: structuredClone(ix.get(hash)) }], held)[0].summary;
+    return { ix, held, restored };
+}
+const ixStart = (hash) => ({ kind: "agent", id: hash, ts: 1, save: false, session: { hash, turn: 0 }, task: "look", model: "m", maxSteps: 5, config: null });
+
+test("a page-reported row fill (src.page) records its tab in ml_row_tabs: the row keeps the tab after a restart in the same browser", T, async () => {
+    const { ix, held, restored } = await rowTabsIndex();
+    const out = ix.ingest(ixStart("fill0001"), { tabId: 11, trusted: false, page: { url: "https://site/11", title: "Site" } });
+    assert.equal(out.accepted, true);
+    assert.equal(ix.get("fill0001").page.tabId, 11, "control: the row names tab 11");
+    assert.equal(held.fill0001, 11, "ml_row_tabs names tab 11 for the row");
+    assert.equal(restored("fill0001").page.tabId, 11, "after a restart in the same browser the row keeps its tab");
+});
+
+test("a session-resumed note that moves the row to a tab records that tab in ml_row_tabs: the row keeps it after a restart in the same browser", T, async () => {
+    const { ix, held, restored } = await rowTabsIndex();
+    ix.ingest(ixStart("resu0001"), { tabId: 11, trusted: true });
+    assert.equal(ix.get("resu0001").page, undefined, "control: the start gave the row no page");
+    assert.equal(held.resu0001, undefined, "control: nothing recorded yet");
+    const note = { kind: "session-resumed", id: "resu0001-r1", ts: 2, save: false, session: { hash: "resu0001", turn: 0 }, url: "https://new.example/", afterMs: 9, dropped: ["state"] };
+    assert.equal(ix.ingest(note, { tabId: 11, trusted: true }).accepted, true);
+    assert.equal(ix.get("resu0001").page.tabId, 11, "control: the row names tab 11");
+    assert.equal(held.resu0001, 11, "ml_row_tabs names tab 11 for the row");
+    assert.equal(restored("resu0001").page.tabId, 11, "after a restart in the same browser the row keeps its tab");
+});
+
+// --- the browser session token: the write made before it settles, what it accepts, what a failed read answers ---
+
+const SEEN = { ml_sessions_browser_seen: true };
+
+test("the first persist of a worker, made before the token has settled, is stamped with it once it does: the run keeps tab 7 after an eviction in the same browser", T, async () => {
+    let open;
+    const gate = new Promise((res) => { open = res; });
+    let pageRelease;
+    const pageHold = new Promise((res) => { pageRelease = res; });
+    const w = world({
+        openTabs: site(), script: [{ name: "pageInfo", args: {} }], hold: pageHold, session: { ...SEEN },
+        sessionFails: { hold: (keys) => (JSON.stringify(keys ?? null).includes("ml_browser_token") ? gate : undefined) },
+    });
+    const started = w.bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 });
+    await flush(60);
+    assert.equal(w.bg.sessionStore.ml_browser_token, undefined, "control: the token has not settled");
+    assert.equal(Object.keys(w.bg.localStore).filter((k) => k.startsWith("ml_bgrun_")).length, 0, "control: the write waits for the token (not the path with a known token)");
+    open();
+    // The run's first stored snapshot, caught the microtask it lands in: a later write (the token known by then) restamps it.
+    let snap;
+    for (let i = 0; i < 400 && !snap; i++) {
+        await Promise.resolve();
+        const k = Object.keys(w.bg.localStore).find((x) => x.startsWith("ml_bgrun_"));
+        if (k) snap = structuredClone(w.bg.localStore[k]);
+    }
+    assert.ok(snap, "the snapshot is written once the token settles");
+    const r = await started;
+    assert.equal(key(r.hash) in w.bg.localStore, true, "control: it is this run's");
+    const token = w.bg.sessionStore.ml_browser_token;
+    assert.match(token, /^[0-9a-f]{32}$/);
+    assert.equal(snap.tabId, 7, "control: the snapshot names tab 7");
+    assert.equal(snap.browser, token, "the first snapshot is stamped with the token that settled");
+    const next = reboot(r.hash, snap, { session: { ...SEEN, ml_browser_token: token } });
+    assert.ok(await until(() => next.state().bgRuns.includes(r.hash)), "restored");
+    assert.deepEqual(next.state().activeRuns, [[7, [r.hash]]], "kept on tab 7 in the same browser session");
+    pageRelease();
+});
+
+test("a 32-character value in storage.session that is not 32 hex digits is not the token: another is made and stored", T, async () => {
+    const bad = "z".repeat(32);
+    const w = world({ openTabs: site(), session: { ...SEEN, ml_browser_token: bad } });
+    assert.ok(await until(() => w.bg.sessionStore.ml_browser_token !== bad), `the stored value is replaced: ${w.bg.sessionStore.ml_browser_token}`);
+    assert.match(w.bg.sessionStore.ml_browser_token, /^[0-9a-f]{32}$/);
+});
+
+test("a failed token read answers a token that is stored nowhere: a snapshot stamped with it is void in the next worker, whose read fails too", T, async () => {
+    const failToken = { get: (keys) => JSON.stringify(keys ?? null).includes("ml_browser_token") };
+    const m = await midTurn({ extra: { session: { ...SEEN }, sessionFails: failToken } });
+    assert.match(m.snap.browser ?? "", /^[0-9a-f]{32}$/, "control: the snapshot carries a stamp");
+    assert.equal(m.snap.tabId, 7, "control: and names tab 7");
+    assert.ok(!("ml_browser_token" in m.w.bg.sessionStore), "control: the failed read stored no token");
+    const next = reboot(m.hash, m.snap, { session: { ...SEEN }, sessionFails: failToken });
+    await restored(next, m.hash, heldNoTab);
+    assert.deepEqual(next.state().activeRuns, [], "tab 7 is void: the stamp matches nothing");
+    m.release();
+});
+
+// --- every place a row's tab is dropped also drops its ml_row_tabs entry ---
+
+test("leftTab clears the row's ml_row_tabs entry, so a restart in the same browser lists it with no tab", T, async () => {
+    const { ix, held, restored: after } = await rowTabsIndex();
+    ix.ingest(ixStart("left0001"), { tabId: 11, trusted: true });
+    ix.onTab("left0001", 11, { url: "https://site/11" });
+    assert.equal(held.left0001, 11, "control: bound to tab 11");
+    assert.ok(ix.leftTab("left0001"), "control: the row named a tab");
+    assert.equal("left0001" in held, false, "the entry is gone");
+    assert.equal(after("left0001").page.tabId, undefined, "no tab after a restart");
+});
+
+test("a restored row whose tab closes loses its ml_row_tabs entry (pageGone, no owner)", T, async () => {
+    const { ix, held } = await rowTabsIndex();
+    ix.ingest(ixStart("gone0001"), { tabId: 11, trusted: true });
+    ix.onTab("gone0001", 11, { url: "https://site/11" });
+    // A restored row has no owner, only the tab its saved summary names.
+    const s = ix.sessions.get("gone0001");
+    s.owner = undefined;
+    assert.equal(held.gone0001, 11, "control: bound to tab 11");
+    assert.equal(ix.pageGone(11, { closed: true }).length, 1, "control: the row changed");
+    assert.equal("gone0001" in held, false, "the entry is gone");
+});
+
+test("an owned row whose tab closes loses its ml_row_tabs entry (pageGone, owner)", T, async () => {
+    const { ix, held } = await rowTabsIndex();
+    ix.ingest(ixStart("gone0002"), { tabId: 11, trusted: true });
+    ix.onTab("gone0002", 11, { url: "https://site/11" });
+    assert.equal(held.gone0002, 11, "control: bound to tab 11");
+    ix.pageGone(11, { closed: true });
+    assert.equal("gone0002" in held, false, "the entry is gone");
+});
+
+test("the agent start's pageUrl fills the row's page and records its tab in ml_row_tabs", T, async () => {
+    const { ix, held, restored: after } = await rowTabsIndex();
+    ix.ingest({ ...ixStart("pgur0001"), pageUrl: "https://site/11", pageTitle: "Site" }, { tabId: 11, trusted: true });
+    assert.equal(ix.get("pgur0001").page.tabId, 11, "control: the row names tab 11");
+    assert.equal(held.pgur0001, 11, "ml_row_tabs names tab 11");
+    assert.equal(after("pgur0001").page.tabId, 11, "kept after a restart in the same browser");
 });

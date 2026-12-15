@@ -386,8 +386,10 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     remove: async (keys) => { const ks = Array.isArray(keys) ? keys : [keys]; const changes = Object.fromEntries(ks.filter((k) => k in localStore).map((k) => [k, { oldValue: localStore[k] }])); for (const k of ks) delete localStore[k]; fireChanged(changes, "local"); },
                 },
                 // `sessionFails.get(keys)` / `.set(obj)`: true makes that read or write reject, as a storage error does.
+                // `sessionFails.hold(keys)`: a promise (or undefined) the read waits for before it answers, a slow storage.session.
                 session: {
                     get: async (keys) => {
+                        await sessionFails.hold?.(keys);
                         if (sessionFails.get?.(keys)) throw new Error("storage.session unavailable");
                         return Object.fromEntries((keys == null ? Object.keys(sessionStore) : Array.isArray(keys) ? keys : [keys]).filter((k) => k in sessionStore).map((k) => [k, structuredClone(sessionStore[k])]));
                     },

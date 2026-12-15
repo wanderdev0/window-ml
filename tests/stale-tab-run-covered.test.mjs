@@ -22,7 +22,8 @@ globalThis.chrome = {
 };
 
 const P = await import("../src/sw/sw-privacy.ts");
-const { runCovered } = await import("../src/sw/run-covered.ts");
+const { runCovered, bindRunRows } = await import("../src/sw/run-covered.ts");
+const { bgRuns, tabPageUrl } = await import("../src/sw/sw-runs.ts");
 
 const SALT = "0123456789abcdef0123456789abcdef0123";
 const X = "https://vault.test/secret?token=T0K3N";
@@ -81,4 +82,50 @@ test("named cases of the enumeration: off reads uncovered; a pending hash covers
     assert.equal(await at(STATES[5][1], 9, [Y]), false, "and not another URL");
     assert.equal(await at(STATES[6][1], 7, [Y, X]), true, "a hash bound to another tab covers the run that recorded the URL (the over-cover)");
     assert.equal(await at(STATES[7][1], 7, [Y], null), true, "a hash held with no salt fails closed");
+});
+
+// --- each source of a run's page URLs is read: the covered URL is held in that one source only ---
+
+const RUN = "run00001";
+/** The switch holds X by its hash, pending (so by URL alone), and lists no tab. */
+const holdX = () => { L = { [P.PRIVACY_KEY]: { all: false, tabs: [], urls: {}, pending: [hashOf(X)] }, [P.PRIVACY_SALT_KEY]: SALT }; P.__resetPrivacyCopy(); };
+const SOURCES = [
+    ["bgRuns p.pageUrl", () => bgRuns.set(RUN, { p: { pageUrl: X }, tabId: 7, messages: [] })],
+    ["the row's page.url", (rows) => { rows[RUN] = { page: { url: X } }; }],
+    ["the row's currentPage.url", (rows) => { rows[RUN] = { currentPage: { url: X } }; }],
+    ["tabPageUrl of the tab", () => tabPageUrl.set(7, X)],
+];
+function plant(set) {
+    const rows = {};
+    bgRuns.delete(RUN); tabPageUrl.delete(7);
+    set?.(rows);
+    bindRunRows({ index: { get: (h) => rows[h] } });
+}
+
+for (const [name, set] of SOURCES) {
+    test(`runCovered(runId, tab) is true when the covered URL is held only in ${name}`, async () => {
+        holdX();
+        plant(set);
+        assert.equal(await runCovered(RUN, 7), true);
+        plant(undefined);
+        assert.equal(await runCovered(RUN, 7), false, "control: with the source empty the same run is uncovered");
+    });
+}
+
+test("runCovered(runId, tab) is false when no source and no extra holds a covered URL, even with other URLs recorded", async () => {
+    holdX();
+    plant((rows) => { bgRuns.set(RUN, { p: { pageUrl: Y }, tabId: 7, messages: [] }); rows[RUN] = { page: { url: Y }, currentPage: { url: Y } }; tabPageUrl.set(7, Y); });
+    assert.equal(await runCovered(RUN, 7), false);
+    assert.equal(await runCovered(RUN, 7, [X]), true, "control: the same URL passed as extra is covered");
+});
+
+test("runCovered fails closed when anything it reads throws (the session index here), not open", async () => {
+    // `privacyState()` itself never rejects (a failed read answers the CLOSED switch), so the catch is reached by a read
+    // after it: the run's row. The switch holds a URL, tab 7 is not listed, and the row reader throws.
+    holdX();
+    bgRuns.delete(RUN); tabPageUrl.delete(7);
+    bindRunRows({ index: { get: () => { throw new Error("index unavailable"); } } });
+    assert.equal(await runCovered(RUN, 7), true);
+    plant(undefined);
+    assert.equal(await runCovered(RUN, 7), false, "control: with a reader that answers, nothing is covered");
 });
