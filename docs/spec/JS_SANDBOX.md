@@ -87,7 +87,13 @@ table.
   top-level `await` works.
 - **The step's record carries the script, its output and each `ml` call the cell made**, as a Python cell's does, in
   the sidebar and both exports, with the exact arguments and results beside any pretty view (AGENTS.md, "Showing a
-  run").
+  run"). The script and output are the `exec` step's own arguments and result. The calls are its `cell` facts
+  ([`CELL_FACTS.md`](CELL_FACTS.md)): `realm: "sandbox"`, with `wire` kept for this outside cell because its calls
+  come from its own client. That lands in P3 with the writer, the routing's call of the sender (ruled 2026-12-14),
+  with these rows:
+  - end to end, the sidebar log and both exports carry the realm, the wire counts and the raw view;
+  - an old record with `worker` or `page` reads the same;
+  - an unknown realm from a stored record is dropped, never coerced to `sandbox`.
 
 ## Its `ml`
 
@@ -107,6 +113,23 @@ one table.
 | `fs` | no, at first | the wire has no `fs` member (Python has its `/files` mount). Added to the wire, for both clients, as its own step |
 | `fetch` | yes, a NEW wire member, for Python and JS together | performed and judged by the service worker ("`ml.fetch` over the wire", below) |
 | `queryAll`, `a11y`, `answer`, `click`, `chat` | no | they need a page, or carry their own consent path |
+
+**What `table` reaches (ruled 2026-12-09).** An `ml.table` answer over a `/files/` path is read in the offscreen
+document as the run's principal, `run:<run>`: a JS cell reads `/files/` with exactly the reach a Python cell of the same
+run has, and no more. As built (P2) it reaches less: an answer that is BYTES (a stored table, any `/files/` file, which
+the Python sandbox reads into a DataFrame) is refused as `MlError` `Absent`, because this sandbox has no reader for
+Arrow or Parquet. The refusal is made in the offscreen document BEFORE the read (ruled 2026-12-10): the answer's kind
+(a stored table, a `/files/` path) is known from the wire's answer, so for a JS cell no store, no file and no secret
+form is read, and no byte is posted to the js-worker (`jsTableRefusal`, js-host.ts). The realm's own check of the
+answer's shape stays as a second guard. A JS reader for them is its own step (Open).
+
+**One wire map, one sandbox per handle (ruled 2026-12-09).** The offscreen document keeps both sandboxes' wire handles in
+one map (`wireByClient`), so the later `ML_ANSWER` serves both. Each entry names its sandbox; a handle already bound to
+one sandbox is never bound to the other (that cell runs with no wire), and each side relays a call only on an entry of
+its own. An answer therefore never crosses between the two workers even if two handles were ever equal; the service
+worker's handles being unique is a second guard, not the only one. The entry is deleted at every end a cell has.
+`ML_ANSWER` is answered only to the service worker: a sender with a tab, or from another extension, gets no answer and
+reaches no cell.
 
 ## `ml.fetch` over the wire
 
@@ -213,6 +236,11 @@ every deep native path tried (the row "the stack bound"). The cost: plain JS rec
   answered yet is something that can answer, and the cell waits for it.
 - The engine itself failing (a wasm abort, which the stack bound exists to prevent): "The script's sandbox failed and was
   restarted; nothing of the script was kept." The module is not used again; the worker loads it anew for the next cell.
+  A promise job chain interrupted by the time bound can end either as the time bound or as this end (the engine's
+  teardown assertion fails), and the next cell is clean either way (the red-team rows of part A).
+- The engine not loading at all (P2, ruled 2026-12-14): "The script's sandbox failed to start; nothing of the script
+  ran.", never the loader's error, which can name a URL or a path; that error goes to the worker's own console. The next
+  cell loads the engine anew.
 - A result that cannot be read as JSON (a cycle, a `BigInt`, a nesting past the stack, a forged `JSON.stringify`) ends
   with one fixed sentence, "The script's result could not be read as JSON." (ruled 2026-12-09), never an error's own
   message, which can quote the value. The result is written by the realm's own `JSON.stringify` and only PARSED in the
@@ -225,6 +253,14 @@ margin before the cell's kill, counted from the cell's start: the rule #2318 bui
 `sw-asks.ts`, the lease in `py-lease.ts`; #2318 was not merged when this was written). An ask that reaches its deadline
 is answered as declined, and the call throws `Denied` in the script. Row: a cell whose `ml.sh` call asks and is never
 answered ends by the ask's deadline, before the cell's kill, with the call thrown as `Denied` and nothing started.
+
+**A cell's wall time is bounded (ruled 2026-12-09).** The offscreen document counts a cell's ENGINE time from the
+worker's marks (`run` while QuickJS executes, `wait` while it waits on an `ml` answer) and ends the worker once that
+time reaches `JS_CELL_MS + JS_KILL_MS`, however the script splits it into bursts between calls. Waits are not counted,
+but each is bounded by its call's own end (an ask's deadline, a wire call's answer), and a cell makes at most
+`STEP_BUDGET` wire calls. So a cell's wall time is at most `JS_CELL_MS + JS_KILL_MS` of engine time plus `STEP_BUDGET`
+waits, each within its ask's deadline. The marks are posted by the worker's own code around the engine, never by
+anything the realm can call (red-team part B).
 
 A cell's pending jobs end with it: when the script's promise settles, or a bound stops it, the runtime is disposed, so
 a callback the script scheduled never runs after its result is sent.
@@ -297,6 +333,9 @@ only when the run is offered it) is replaced by the one under "The text".
   route.
 
 ## Open
+
+- **`ml.table` bytes in JS.** A stored table or a `/files/` file answers Arrow or Parquet bytes, which the JS sandbox
+  refuses (`Absent`). Reading them needs a reader in the realm, or the offscreen document answering rows for a JS cell.
 
 - **A deeper stack.** 32 KiB allows about 200 frames of plain recursion. Raising it needs the engine built with a larger
   C stack (emscripten's `STACK_SIZE`), which is a build of our own rather than the npm package: the Pyodide core's kind of
