@@ -125,8 +125,10 @@ test("a follow-up turn's done step past endedStep, stamped after the result, re-
     assert.equal(ix.get(g).status, "running");
 });
 
-test("UPGRADE: a session restored from a summary the old code saved (no endedTs, endedStep -1) re-opens on a later done step, whatever its stamp", () => {
-    // The summary carries no seal at all, and the seal's stamp is in memory only, so there is nothing to compare a ts with.
+test("UPGRADE: a session restored from a summary the old code saved (lastTs, no seal) stays done on a done step stamped before lastTs", () => {
+    // The summary carries no seal, but it does carry `lastTs`: the index's clock when it last took an event of this session,
+    // at or after the result. The restore takes it as the seal's stamp, so the live rule (re-open only when ts > endedTs) holds.
+    // Was, before this change: the same step re-opened it ("re-opens on a later done step, whatever its stamp").
     const ix = index();
     const saved = { id: { runtime: "local", hash: "aaaa0001" }, kind: "agent", status: "done", createdTs: 500, lastTs: 900, pendingApprovals: 0, saved: true, task: "find the price" };
     ix.restore([{ summary: saved, count: 12 }]);
@@ -134,7 +136,36 @@ test("UPGRADE: a session restored from a summary the old code saved (no endedTs,
     ix.ingest(step("aaaa0001", 1, { ts: 1, pending: true, result: undefined }), bg());
     assert.equal(ix.get("aaaa0001").status, "done", "a pending START stays out, as before");
     ix.ingest(step("aaaa0001", 1, { ts: 1 }), bg());
-    assert.equal(ix.get("aaaa0001").status, "running", "a done step past endedStep -1 re-opens, stamped older than anything");
+    assert.equal(ix.get("aaaa0001").status, "done", "a done step stamped before lastTs is the run's own past");
+});
+
+test("a restored session stays done on a done step stamped at exactly its saved lastTs", () => {
+    // The same tie the live seal breaks the same way: a step stamped at the seal's own stamp does not re-open.
+    const ix = index();
+    const saved = { id: { runtime: "local", hash: "aaaa0004" }, kind: "agent", status: "done", createdTs: 500, lastTs: 900, pendingApprovals: 0, saved: true, task: "find the price" };
+    ix.restore([{ summary: saved, count: 12 }]);
+    ix.ingest(step("aaaa0004", 3, { ts: 900 }), bg());
+    assert.equal(ix.get("aaaa0004").status, "done");
+});
+
+test("a restored session re-opens on a done step stamped after its saved lastTs (a page-hosted run that outlived the worker)", () => {
+    const ix = index();
+    const saved = { id: { runtime: "local", hash: "aaaa0005" }, kind: "agent", status: "done", createdTs: 500, lastTs: 900, pendingApprovals: 0, saved: true, task: "find the price" };
+    ix.restore([{ summary: saved, count: 12 }]);
+    ix.ingest(step("aaaa0005", 3, { ts: 901 }), bg());
+    assert.equal(ix.get("aaaa0005").status, "running");
+});
+
+test("UPGRADE: a saved row with no usable lastTs restores with no seal stamp, so a done step re-opens it whatever its stamp, as before", () => {
+    // Every summary written since the session contract (2026-09-17) carries lastTs; this is a malformed row, and it keeps today's behaviour.
+    for (const lastTs of [undefined, null, "900", NaN]) {
+        const ix = index();
+        const saved = { id: { runtime: "local", hash: "aaaa0006" }, kind: "agent", status: "done", createdTs: 500, lastTs, pendingApprovals: 0, saved: true, task: "find the price" };
+        ix.restore([{ summary: saved, count: 12 }]);
+        assert.equal(ix.get("aaaa0006").status, "done", `lastTs ${String(lastTs)}: restored done`);
+        ix.ingest(step("aaaa0006", 1, { ts: 1 }), bg());
+        assert.equal(ix.get("aaaa0006").status, "running", `lastTs ${String(lastTs)}: a done step re-opens it`);
+    }
 });
 
 test("the second copy of a start, a result or a seen marker is dropped, whichever copy comes first", () => {
