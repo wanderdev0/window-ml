@@ -4,6 +4,7 @@
 import { activeRuns, bgRuns, firstTurnLeftTabs, noTabReplay, releaseRunTab, isWorkerRun, makeWorkerRun, rekeyRunInbox, runControllers, runRebuilds, runInboxes, runReplayBuffer, startingControllers, tabHasBgRun, trackRun } from "./sw-runs";
 import type { RebuildConfig } from "../contract";
 import { adoptOnTab } from "./adopt-run";
+import { runCovered } from "./run-covered";
 import { delegateSend } from "./delegate-send";
 import { cancelPageTasks } from "./sw-tasks";
 import { pushReplay } from "../contract/contract-run";
@@ -389,8 +390,11 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     // The page a navigate's tab holds is judged before anything of the run reaches it, as a tab run's arrival is: a page
     // other than the one it named (a redirect, the page sending itself on) that a policy denies or asks about holds the
     // run, unadopted, until the person answers its card (sw-run-host.ts `passArrival`, `readoptHere`).
+    // Privacy mode: a move the person asked for is judged by where it goes, which may take a run off a covered page; a
+    // navigate's, the model's own, by the run (`runCovered`), checked here too for an arrival that holds the adopt.
+    if (nav && await runCovered(runId, from)) { clearArrival(runId); return drop("no-adopt"); }
     const held = nav ? turn.arrived(url, nav.named) : false;
-    const r = held ? {} : await adoptOnTab(to, runId, rebuild).catch((e) => ({ error: String((e as Error)?.message || e) }));
+    const r = held ? {} : await adoptOnTab(to, runId, rebuild, nav ? "run" : "destination").catch((e) => ({ error: String((e as Error)?.message || e) }));
     if ("error" in r && r.error) { if (nav) clearArrival(runId); return drop("no-adopt"); }
     const pageInfo = "pageInfo" in r ? r.pageInfo : undefined;
     // Filed under the destination before its replay arrives: a first turn's `trackRun` wipes an idle tab's ring.
@@ -409,6 +413,10 @@ export async function applyLiveMove(runId: string, turn: LiveTurn): Promise<{ no
     const snap = bgRuns.get(runId);
     if (snap) {
         placeOnTab(runId, snap, to, { origin, url, title: tab.title || undefined });
+    } else {
+        // A first turn has no snapshot yet: its session row follows now all the same, so the page it left stops being
+        // one recorded for it (`runCovered` reads the row) before its turn ends.
+        onPlaced?.(runId, to, coveredNow(to) ? {} : { url, title: tab.title || undefined });
     }
     // Brought back to a tab it left, that tab is its own again. A first turn has no `bgRuns` entry yet: its turn's end
     // takes them from `firstTurnLeftTabs` (`keptOnRebuild`).

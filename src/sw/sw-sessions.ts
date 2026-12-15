@@ -255,7 +255,7 @@ export type RunDeps = Pick<CommandDeps, "steer" | "cancelRun" | "resolveApproval
     /** a message or Continue for a run the worker built; null when the run is not the worker's (sw-run-start.ts) */
     userRunAction(hash: string, action: "send" | "continue", body: Record<string, unknown>, fromTabId?: number, origin?: import("../contract/contract-run").PromptOrigin): Promise<PageOutcome | null>;
     /** register a run's builtin toolset in a tab's page and hear its context (the ADOPT_RUN_NOW push) */
-    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig): Promise<{ pageInfo?: string; error?: string; unanswered?: true }>;
+    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig, judge?: import("./adopt-run").AdoptJudge): Promise<{ pageInfo?: string; error?: string; unanswered?: true }>;
 };
 
 let handler: ((command: Command, from?: CommandFrom) => Promise<CommandResult<CommandType>>) | null = null;
@@ -506,7 +506,9 @@ export function configureSessionCommands(run: RunDeps): void {
                 const rebuild = held.p.rebuild;
                 if (!rebuild) return "none";
                 trackRun(tabId, hash, rebuild);
-                const reply = await run.adoptOnTab(tabId, hash, rebuild);
+                // The person's resume onto another tab moves the run: judged by that tab, as a move is.
+                // Refused by privacy mode (`PlacementRefused`): unfiled as a page that did not take it, then said.
+                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { untrackRun(tabId, hash); throw e; });
                 if (reply.error) { untrackRun(tabId, hash); return "unanswered" in reply && reply.unanswered ? "no-answer" : "none"; }
                 const moved = await moveRun(hash, tabId);
                 if ("refused" in moved) { untrackRun(tabId, hash); return "none"; }
@@ -524,7 +526,7 @@ export function configureSessionCommands(run: RunDeps): void {
             makeWorkerRun(hash);
             const rebuild = bgRuns.get(hash)!.p.rebuild;
             trackRun(tabId, hash, rebuild);
-            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild) : { error: "no toolset to rebuild" };
+            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild).catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
             const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : "unanswered" in reply && reply.unanswered ? "no-answer" : "none";
             // On a tab again: a release deadline set when its tab closed is void.
             if (!reply.error) void cancelRelease(hash);
