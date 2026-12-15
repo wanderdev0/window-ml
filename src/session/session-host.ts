@@ -153,6 +153,9 @@ export interface RuntimeCapabilities {
     /** `files.list`: a session's `/files/` listed one directory a page, for the file browser. Absent means the client
      *  shows no browser. */
     listFiles?: boolean;
+    /** `files.thumbnail`: a small picture of one raster image under a session's `/files/`, drawn by this runtime
+     *  (FILE_THUMBNAILS.md). Absent means the client asks nothing and draws the kind icon. */
+    fileThumbnails?: boolean;
     /** the boxes this runtime uses */
     boxes?: BoxRef[];
     /** the long-term session archive, present while it is switched on (`sessionArchive`). Reachable through
@@ -705,6 +708,10 @@ export type Command =
      *  `cursor` is the opaque `next` of the page before; `limit` at most 500; `mount` defaults to `files`. From the
      *  person's own clients only. */
     | { type: "files.list"; session: SessionId; path: string; cursor?: string; limit?: number; mount?: string }
+    /** A small picture of one image file under a session's `/files/`, drawn by the runtime, never the file's bytes
+     *  (FILE_THUMBNAILS.md): `path` is a shown path of a FILE with no leading slash; `mount` defaults to `files`. No size
+     *  parameter: the runtime draws at most THUMB_SIDE px on a side. From the person's own clients only. */
+    | { type: "files.thumbnail"; session: SessionId; path: string; mount?: string }
     /** A small model call on the client's behalf, for work the UI does about a session: its title, a block
      *  summary, `explain` notes. The runtime always uses its UTILITY model profile and caps `maxTokens`; the client
      *  cannot choose a model, so this cannot become a way to run arbitrary generations on someone's main model. */
@@ -751,6 +758,20 @@ export interface FilesListing {
     /** the root (`path: ""`) only: how many files the session holds. A client never presents `attached` alone as the
      *  total; `agent` is absent where this runtime does not count the files a run made. */
     count?: { attached: number; agent?: number };
+}
+
+/** The answer to `files.thumbnail`: a WebP the runtime drew, at most 48 KiB of image bytes and 160 px on its longest
+ *  side, and what it was drawn from. No name, no stored path and no detail field: nothing in it depends on the sender. */
+export interface FileThumbnail {
+    /** `data:image/webp;base64,…` */
+    image: ImageDataUrl;
+    width: number;
+    height: number;
+    /** the file as it was read: its pixel size from its header, and the format its magic bytes name */
+    source: { width: number; height: number; format: "png" | "jpeg" | "gif" | "webp" | "bmp" };
+    /** the file's stat at the read, so a client keys its cache by what the picture was drawn from */
+    size: number;
+    mtimeMs: number;
 }
 
 export type CommandType = Command["type"];
@@ -812,6 +833,8 @@ export const COMMAND_SCOPE: { readonly [T in CommandType]: Scope } = {
     // A `show` releases a held file to the model, so changing the list is answering for the person: `approve`, not `drive`.
     "policy.files": "approve",
     "files.list": "view",
+    // A 160 px picture of a file the session holds says less than `session.backfill` (view) already shows.
+    "files.thumbnail": "view",
     "side.call": "drive",
 };
 
@@ -1041,6 +1064,7 @@ export interface CommandResultData {
      *  `confirm` was not sent. */
     "policy.files": { id: string } | { removed: true } | { removed: false; confirm: { exposes: string[] } };
     "files.list": FilesListing;
+    "files.thumbnail": FileThumbnail;
     /** `structured` is the parsed JSON when a `schema` was sent */
     "side.call": { content: string; structured?: unknown; usage?: TokenUsage | null };
 }
