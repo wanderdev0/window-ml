@@ -1931,6 +1931,23 @@ const namesSite = (r, from) => r.bodies().slice(from).map((b) => readText(b)).fi
 /** The requests the worker made to the covered page's origin. */
 const siteRequests = (r) => r.bg.calls.filter((c) => /^https?:\/\/site\.example\//.test(c.url)).map((c) => c.url);
 /** A relative fetch_url, which only a page could resolve. */
+/**
+ * Sends a message whose turn's fetch_url asks (a run with no tab is on no page, so the page it was on is not free):
+ * nothing reaches site.example before the card, which is then approved the chat page's way, and the turn ends.
+ * @param calls the request count before the send, for the "nothing before the card" check
+ */
+async function sendAsked(r, text, id, calls) {
+    r.port.send({ type: "cmd", id, command: { type: "session.send", session: { runtime: "local", hash: r.hash }, text } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === id)), "the send is answered");
+    const answer = r.port.messages.find((m) => m.type === "result" && m.id === id).result;
+    if (!answer.ok) return answer;
+    if (!r.port.messages.some((m) => m.type === "stream")) r.port.send({ type: "events", sub: 1, hash: r.hash });
+    assert.ok(await until(() => cards(r, "fetch_url").length > 0), "the fetch asks");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "nothing reached the stored page's site before the card was answered");
+    await answerCard(r, "fetch_url", "approve", id + 1000);
+    assert.ok(await until(() => !r.live()), "the turn it started ends");
+    return answer;
+}
 const relFetch = { name: "fetch_url", args: { url: "/secret" } };
 
 test("privacy: detached from a covered tab, the detach note names no page; uncovered, it names it", T, async () => {
@@ -2026,7 +2043,7 @@ test("privacy: detached from a covered tab, a person's allow policy for the cove
     assert.deepEqual(namesSite(r, from), []);
 });
 
-test("privacy off: a detached run's relative fetch_url resolves against its stored page as on main, the first call after a cold worker too", T, async () => {
+test("privacy off: a detached run's relative fetch_url resolves against its stored page as on main, and is fetched only once its card is approved, the first call after a cold worker too", T, async () => {
     for (const evict of [false, true]) {
         // A session resumed after an eviction is a saved one.
         const { IDBFactory } = require("fake-indexeddb");
@@ -2041,13 +2058,13 @@ test("privacy off: a detached run's relative fetch_url resolves against its stor
         }
         const calls = r.bg.calls.length;
         r.script.push(relFetch);
-        const sent = await send(r, "go on", 72);
+        const sent = await sendAsked(r, "go on", 72, calls);
         assert.equal(sent.ok, true, JSON.stringify({ evict, sent, resumed: r.port.messages.find((m) => m.type === "result" && m.id === 71)?.result }));
         assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), ["https://site.example/secret"], `evict=${evict}: the relative URL resolved against the stored page and was fetched`);
     }
 });
 
-test("privacy on for another tab only: a detached run's relative fetch_url resolves against its stored page as on main", T, async () => {
+test("privacy on for another tab only: a detached run's relative fetch_url resolves against its stored page as on main, and is fetched only once its card is approved", T, async () => {
     const r = await run({ first: [] });
     assert.ok(await until(() => r.turns() >= 1 && !r.live()));
     // Tab 8 covered, not tab 7: the stored page is not covered, and must not read as none.
@@ -2056,6 +2073,6 @@ test("privacy on for another tab only: a detached run's relative fetch_url resol
     await detach(r);
     const calls = r.bg.calls.length;
     r.script.push(relFetch);
-    assert.equal((await send(r, "go on")).ok, true);
+    assert.equal((await sendAsked(r, "go on", 1, calls)).ok, true);
     assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), ["https://site.example/secret"]);
 });

@@ -173,7 +173,8 @@ test("no tab: a relative fetch_url resolves against the former page as on main, 
     await turn(r);
     const [card] = r.cards("fetch_url");
     assert.ok(card, "the relative fetch asked");
-    assert.match(JSON.stringify(card), /site\.example\/secret/, "its card names where it resolved");
+    // Where it resolves is pinned by tests/no-tab-run.test.mjs's two "resolves against its stored page" rows, which approve.
+    assert.equal(card.tool, "fetch_url");
     assert.deepEqual([...r.siteRequests()], [], "denied, nothing was fetched");
 });
 
