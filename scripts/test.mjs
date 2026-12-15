@@ -216,7 +216,7 @@ const GENRES = {
         files: ["policy-ask-worker.test.mjs", "policy-lift.test.mjs", "policy-proposals.test.mjs", "policy-effective-view.test.mjs", "policies-session-view-handler.test.mjs"],
     },
     electricity: { about: "the price of a box's electricity: flat, two-rate and dynamic (hourly spot) prices, a stretch's energy split by hour, the guard, and old records read by new code", files: ["electricity-price.test.mjs", "electricity-dynamic.test.mjs", "electricity-guard.test.mjs", "electricity-upgrade.test.mjs", "energy-stretch.test.mjs"] },
-    nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
+    nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "handover-offer.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
     bench: {
         about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",
         files: ["bench-descriptor.test.mjs", "bench-metrics.test.mjs", "bench-serve.test.mjs",

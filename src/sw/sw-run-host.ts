@@ -33,7 +33,7 @@ import { grantableOrigin, originOf } from "../site-access";
 import type { StartRunPayload, ResumeRunPayload } from "../contract/contract-messages";
 import { type MlConfig, modelFilterAllows, defaultExecWorld } from "../contract/contract-config";
 import { workerPageContext } from "../agent/site-instructions";
-import { ourToolTexts } from "./builtin-texts";
+import { asOurBuiltins, builtinTexts, ourToolTexts, toolsRemovedLine } from "./builtin-texts";
 import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run";
 import { externalSheetIds, clipOut, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
@@ -50,7 +50,7 @@ import { approveLibrary, checkLibraryProposal, isLibraryDraft, precheckLibrary, 
 import { isExtensionSender, senderSelfApproves } from "./sw-site-access";
 import { relayDebugEvent } from "./sw-debug";
 import { streamAgentTurn, fetchLLM, getConfig, modelCapabilities, residentModels, fetchOllamaInfo } from "./sw-llm";
-import { ensureLocalTools, noteLocalStep, runLocalTool, runsInWorker, workerFacing } from "./sw-local-tools";
+import { ensureLocalTools, noteLocalStep, runLocalTool, runsInWorker, workerTexts } from "./sw-local-tools";
 import { lookPreviewArgs, workerLook } from "./worker-look";
 import { workerLocate } from "./worker-locate";
 import { runVision, workerWroteVision, type RunVision } from "./run-vision";
@@ -923,11 +923,43 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // exec's `world` is offered only to a run the worker drives as this turn starts (withExecWorld): a page-built run's
         // exec runs in its page's world and nowhere else. The start event below carries the same list, so the export holds
         // what the model was sent.
-        const offerWorld = byWorker();
-        // A run the worker built and drives reads its worker tools' texts from the tools that run (workerFacing).
-        const shown = p.builtBy === "worker" && offerWorld ? workerFacing(runId, p) : p.tools;
-        const modelTools = offerWorld ? withExecLease(withExecWorld(shown)) : shown;
-        const toolDefs = modelTools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+        /** What the model is offered while the worker does, or does not, drive the run. The worker's: each builtin-named tool
+         *  under our text or withheld (`asOurBuiltins`), its worker tools' texts from the tools that run (workerTexts), and
+         *  for a run it did not mint, every other builtin's text from the factories, never the stored one, which a page
+         *  wrote. Computed at the turn's start and again when the worker takes the run during it (`reoffer`). */
+        const offerFor = (worker: boolean): { worker: boolean; withheld: string[]; tools: StartRunPayload["tools"] } => {
+            if (!worker) return { worker, withheld: [], tools: p.tools };
+            const mine = workerTexts(runId, p);
+            const facts = { crossOrigin: !!p.crossOrigin, toolTokens: !!p.toolTokens, docs: p.tools.some((t) => t?.name === "agent_api_docs"),
+                exec: p.tools.some((t) => t?.name === "exec"), driverSees: !!p.rebuild?.driverSees };
+            const theirs = p.startedBy === "person" && p.builtBy === "worker" ? undefined : builtinTexts(tabUrlNow(), facts);
+            const stored = new Map(p.tools.map((t) => [t.name, t]));
+            // A run the person started was assembled by the worker: its stored texts are ours already.
+            const o = asOurBuiltins(p.tools, (name) => mine.get(name) ?? (theirs ? theirs.get(name) : stored.get(name)));
+            return { worker, withheld: o.withheld, tools: withExecLease(withExecWorld(o.tools)) };
+        };
+        const defsOf = (tools: StartRunPayload["tools"]) => tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+        let offer = offerFor(byWorker());
+        const offerWorld = offer.worker;
+        let modelTools = offer.tools;
+        let toolDefs = defsOf(modelTools);
+        /** The tools as the start event and an `agent-config` carry them: what the model is sent, for the surfaces and exports. */
+        const configTools = () => modelTools.map(t => ({ name: t.name, requiresApproval: t.requiresApproval, vision: t.capabilities.includes("vision"), description: t.description, parameters: t.parameters, summary: t.summary, ...(t.remote ? { remote: t.remote } : {}) }));
+        /** Re-read the offer once the worker has taken the run during this turn (nav-handover.ts): from the next request on
+         *  the model is sent the worker's list, and the surfaces are told once, only when it changed.
+         *  @returns the names no longer offered, in the order the model was offered them */
+        const reoffer = (): string[] => {
+            if (offer.worker || !byWorker()) return [];
+            const before = modelTools.map((t) => t.name);
+            const was = JSON.stringify(toolDefs);
+            offer = offerFor(true);
+            modelTools = offer.tools;
+            toolDefs = defsOf(modelTools);
+            if (JSON.stringify(toolDefs) === was) return [];
+            fanEvent({ kind: "agent-config", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, config: { system: startEvent.config.system, tools: configTools() } });
+            const now = new Set(modelTools.map((t) => t.name));
+            return before.filter((n) => !now.has(n));
+        };
         // A bench variant's turn note also carries the pointer to the Secrets section (`atmark`); the same text as `modelTask` in what ships.
         const turnTask = inputNote ? `${framedTask}${withSecretsAtTurn(inputNote, modelTools)}` : framedTask;
         const approvedSheets = new Set<string>();   // external sheets approved this run (isSheetApproved)
@@ -1280,7 +1312,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             resumed: resurrected || undefined,   // the sidebar can mark it "resumed after interruption"
             config: {
                 system: p.systemPrompt, customSystem: false,
-                tools: modelTools.map(t => ({ name: t.name, requiresApproval: t.requiresApproval, vision: t.capabilities.includes("vision"), description: t.description, parameters: t.parameters, summary: t.summary, ...(t.remote ? { remote: t.remote } : {}) })),
+                tools: configTools(),
                 maxSteps: p.maxSteps, think: p.think, env: true, vision: null, systemAppend: null, unattended: p.unattended, silent: p.silent,
                 stream: p.stream,
             },
@@ -1482,7 +1514,12 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // A scrub inside the tool cut first (`inner`, SECRET_HANDLES.md "Cuts made inside a tool"): this one steps
                     // over its markers, and its cuts are carried into this text beside this scrub's own.
                     // A bench variant's count line names the Secrets section (secrets-docs-arm.ts); unchanged in what ships.
-                    return { text: r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(r.counts), modelTools), modelTools, name), redactions: carryCuts(inner, result, r.text, r.cuts) };
+                    // A hand-over decided during this call changes what the model is offered from its next request: the names it
+                    // lost are said once, here, in the result of the call it happened in (`reoffer`).
+                    await handOverSettled(tabId);
+                    const removed = toolsRemovedLine(reoffer());
+                    const text = r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(r.counts), modelTools), modelTools, name);
+                    return { text: removed ? `${text}\n\n${removed}` : text, redactions: carryCuts(inner, result, r.text, r.cuts) };
                 },
                 scrubText: (text, live) => live ? forLive(text) : forPerson(text),
                 scrubStored: forStored,
