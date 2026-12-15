@@ -390,6 +390,19 @@ test("the calm view hides the folded streak's failure count and the dev view kee
     assert.match(src, /\{failed \? <span class="astreak-bad">\{failed\} failed<\/span> : null\}/, "the element is still rendered, so the dev view has it");
 });
 
+// --- a group's step titles stay through its collapse ---
+
+test("the calm view hides a closed group's step titles, but not while it is CLOSING, and they still do not fade in", () => {
+    const css = readFileSync(new URL("../src/chat/chat.css", import.meta.url), "utf8");
+    // `expanded` is the reader's intent and comes off at the click; `closing` is on for the whole close animation. Hiding on
+    // `:not(.expanded)` alone dropped the titles at the click and animated the rows closed bare.
+    assert.match(css, /\.chat\.calm \.astreak:not\(\.expanded\):not\(\.closing\) \.astep-said\s*\{\s*display:\s*none;\s*\}/, "hidden only once neither expanded nor closing");
+    assert.doesNotMatch(css, /\.astreak:not\(\.expanded\) \.astep-said\s*\{[^}]*display:\s*none/, "no rule hides them on `:not(.expanded)` alone");
+    assert.match(css, /\.chat\.calm \.astreak \.astep-said\s*\{\s*animation:\s*none;\s*\}/, "a title in a group never fades in on open");
+    const src = readFileSync(new URL("../src/sidebar/transcript/step-streak.tsx", import.meta.url), "utf8");
+    assert.match(src, /\$\{closing \? " closing" : ""\}/, "the group's root carries `closing` for the animation");
+});
+
 // --- the thinking after a group's last call comes out, in front of the answer ---
 
 const think = (step, tokens, text = "x".repeat(tokens * 4)) => ({ step, localStep: step, tools: [], reasoning: text, reasoningTokens: tokens });
