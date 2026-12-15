@@ -2,7 +2,7 @@
 // the turn, with the caret where it grows, and the step replaces it once the call lands. The fragments are read in the
 // service worker and travel as `agent-stream` events to the panel, so only a real browser runs the whole path. Two
 // wires fragment a call: OpenAI-shaped SSE always, and Ollama native only from a patched server's `tool_call_deltas`.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

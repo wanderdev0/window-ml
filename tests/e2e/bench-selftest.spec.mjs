@@ -8,7 +8,7 @@
 // Deterministic: the fake-LLM is scripted to re-emit, to cite, and to put a re-emission in a seeded turn,
 // so every expected reading is known before the run starts.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";

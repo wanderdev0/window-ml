@@ -4,7 +4,7 @@
 // sub-frame requests off the first URL's site before they leave (sw-redirects.ts, prepareRenderGuard). One server answers every hostname; it
 // records each request, so "never requested" is asserted on the server, not inferred from the result.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";

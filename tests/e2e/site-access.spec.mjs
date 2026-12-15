@@ -18,7 +18,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, approveOrigin, inShell, waitInShell, watchRunEvents, warUrl, openSidePanel, openRunInSidebar, cardInPage, highlightTag, highlightBox } from "./harness.mjs";
 import { HANDLE_MAP } from "../../src/page-relay.ts";
 import { startFakeLlm } from "./fake-llm.mjs";

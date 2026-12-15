@@ -6,7 +6,7 @@
 // (notebooks/ui/chat-restyle.ipynb; src/sidebar/sidebar.css under `busy-fade`).
 //
 // Against the web build and the fake host's demo world, as chat-web.spec.mjs is.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

@@ -1,7 +1,7 @@
 // chat-mermaid-ext.spec.mjs — a ```mermaid fence in a reply is drawn in the EXTENSION too: there the frame is a manifest
 // `sandbox` page under its own strict CSP (no inline script, no eval), which the web build cannot test. Both surfaces a
 // reply reaches: the chat page tab, and the sidebar overlay inside an ordinary page.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar, pageSessionKeyOf } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

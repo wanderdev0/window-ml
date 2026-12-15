@@ -206,7 +206,7 @@ the job's own work, and the arithmetic is written beside the caps in tests.yml. 
 
 ## When an e2e shard fails: read what the page showed
 
-A failing shard uploads `test-results/` as `e2e-results-<shard>`: each failed test's `error-context.md` (the page's
+A failing shard — and a shard that only had a flaky pass — uploads `test-results/` as `e2e-results-<shard>`: each failed or retried test's `fake-calls.json` (the fake-LLM request log: every chat request's body, arrival time and script step), its `error-context.md` (the page's
 accessibility snapshot at the moment it failed), its trace and screenshots.
 
 ```bash
