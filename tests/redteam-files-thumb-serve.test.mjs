@@ -7,9 +7,9 @@
 // tool result, or an export a model reads) and one correctness row for the bytes handed to the drawing (the whole
 // file, head included, for a file past the head read).
 //
-// The server modules land with slice 1 of FILE_THUMBNAILS.md, so every row is `{ todo }` on the branch until they do,
-// and each fails first on its own assertion (the spec's fixed sentence, the spy count, the answer's shape), never on a
-// comparison with nothing. The fixed sentences below are the spec's own text ("Failures, and their text").
+// Written failing-first against main, where the server modules had not landed: each row failed on its own assertion
+// (the spec's fixed sentence, the spy count, the answer's shape), never on a comparison with nothing. Against slice 1
+// every row below passes and is plain. The fixed sentences below are the spec's own text ("Failures, and their text").
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -19,7 +19,6 @@ import { RangedReader } from "../src/session/ranged-reader.ts";
 import { filesListServer } from "../src/session/files-list-serve.ts";
 
 const T = { timeout: 10000 };
-const TODO = "slice 1 of FILE_THUMBNAILS.md: the thumbnail server, drawing and relay modules are not on the branch yet";
 
 /** The spec's fixed sentences (FILE_THUMBNAILS.md, "Failures, and their text"). Binding to the text, not to a code
  *  alone, keeps a row from passing on today's generic answer or on any other refusal. */
@@ -212,7 +211,7 @@ const sortedKeys = (o) => Object.keys(o).sort();
 
 // --- rows 3 to 6: the server refuses by shape, hide rule, session and name before reading what it must not ---
 
-test("RED TEAM (thumbnail server): a path that is not a file path under /files/ is invalid and opens no channel; a well-formed path opens one", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): a path that is not a file path under /files/ is invalid and opens no channel; a well-formed path opens one", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const fx = fixture({ attached: { s1: [{ handle: "h1", name: "plot.png", content: png(2, 2) }] } });
     const { thumbnail } = serve(mod, fx);
@@ -237,7 +236,7 @@ test("RED TEAM (thumbnail server): a path that is not a file path under /files/ 
     assert.equal(fx.stats.disposed, 1);
 });
 
-test("RED TEAM (thumbnail server): a hidden file, a file under a hidden folder and one whose hide rule threw are forbidden, and open, read and blob are never called", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): a hidden file, a file under a hidden folder and one whose hide rule threw are forbidden, and open, read and blob are never called", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const visible = { handle: "h2", name: "visible.png", content: png(2, 2) };
     // (a) the file itself is hidden (b) a folder on the path is hidden (c) the hide rule throws: hidden, not visible.
@@ -263,7 +262,7 @@ test("RED TEAM (thumbnail server): a hidden file, a file under a hidden folder a
     }
 });
 
-test("RED TEAM (thumbnail server): a session does not read another session's file, and an unknown session reads nothing", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): a session does not read another session's file, and an unknown session reads nothing", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const fx = fixture({
         attached: {
@@ -291,7 +290,7 @@ test("RED TEAM (thumbnail server): a session does not read another session's fil
     assert.ok(fx.stats.read > 0 && fx.stats.blob === 1);
 });
 
-test("RED TEAM (thumbnail server): a directory, a shared shown name and a masked name resolving to no stored file are refused with the spec's sentences, before any byte", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): a directory, a shared shown name and a masked name resolving to no stored file are refused with the spec's sentences, before any byte", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const fx = fixture({
         attached: {
@@ -338,7 +337,7 @@ const STORED = "hunter2-stored-7a1b";
 const HASH = "c0ffee7e57";
 const READER = "reader-internal-5d2a";
 
-test("RED TEAM (thumbnail server): every refusal carries neither the path, the stored name, the session hash nor the reader's message", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): every refusal carries neither the path, the stored name, the session hash nor the reader's message", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const BIG = mod.THUMB_SOURCE_MAX + 2 ** 20;
     const fx = fixture({
@@ -462,7 +461,7 @@ test("RED TEAM (thumbnail server): every refusal carries neither the path, the s
     }
 });
 
-test("RED TEAM (thumbnail relay): the worker rebuilds the offscreen answer field by field and replaces any other text with the spec's sentences", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail relay): the worker rebuilds the offscreen answer field by field and replaces any other text with the spec's sentences", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const { thumbnailSessionFile } = await import("../src/sw/sw-files-thumb.ts");
     const msg = { type: "FILES_THUMB", session: HASH, path: `agent/${PATH}` };
@@ -523,7 +522,7 @@ test("RED TEAM (thumbnail relay): the worker rebuilds the offscreen answer field
 
 // --- row 9: the hub and this browser get the same answer; the handler passes only the session hash and the path ---
 
-test("RED TEAM (thumbnail): a hub device with view gets the same picture as this browser, and the server is given only the session hash and the path", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): a hub device with view gets the same picture as this browser, and the server is given only the session hash and the path", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const session = { runtime: "local", hash: HASH };
     const plot = png(4, 3);
@@ -579,7 +578,7 @@ test("RED TEAM (thumbnail): a hub device with view gets the same picture as this
 
 // --- row 10: an SVG is refused as bytes, before any drawing runs ---
 
-test("RED TEAM (thumbnail): an SVG named .svg or .png, or behind an XML prolog, is unsupported and no worker request is made", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): an SVG named .svg or .png, or behind an XML prolog, is unsupported and no worker request is made", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const { createThumbHost } = await import("../src/session/thumb-host.ts");
     const svg = bytes('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
@@ -618,7 +617,7 @@ test("RED TEAM (thumbnail): an SVG named .svg or .png, or behind an XML prolog, 
 
 // --- row 12: every format's header bomb is refused on its head, with no byte past the head read and no draw ---
 
-test("RED TEAM (thumbnail server): a header claiming more than the pixel bound is refused before a draw, with only the head read, in every format", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): a header claiming more than the pixel bound is refused before a draw, with only the head read, in every format", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const P = mod.THUMB_PIXELS_MAX;
     const total = mod.THUMB_HEAD_BYTES + 4096;
@@ -658,7 +657,7 @@ test("RED TEAM (thumbnail server): a header claiming more than the pixel bound i
 
 // --- row 13: the decoded side and the byte cap are checked again in the worker and again at the server ---
 
-test("RED TEAM (thumbnail draw): a picture decoded past the side is closed and refused, and quality steps down until the bytes fit; no fit at any quality refuses", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail draw): a picture decoded past the side is closed and refused, and quality steps down until the bytes fit; no fit at any quality refuses", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const { drawThumb } = await import("../src/session/thumb-draw.ts");
     // (a) the decoded size is checked again: a 400 px bitmap for a 160 px request is refused, closed, and no canvas made.
@@ -716,7 +715,7 @@ test("RED TEAM (thumbnail draw): a picture decoded past the side is closed and r
     assert.equal(closedWrong, 1);
 });
 
-test("RED TEAM (thumbnail server): a drawing's width, side, image type or byte count outside the bounds is refused again at the server", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): a drawing's width, side, image type or byte count outside the bounds is refused again at the server", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const { drawThumb } = await import("../src/session/thumb-draw.ts");
     const fx = fixture({ attached: { s1: [{ handle: "h1", name: "plot.png", content: png(2, 2) }] } });
@@ -763,7 +762,7 @@ test("RED TEAM (thumbnail server): a drawing's width, side, image type or byte c
 
 // --- row 14: a draw that outlives its timeout kills the worker and the next request starts a fresh one ---
 
-test("RED TEAM (thumbnail host): a timed-out draw kills the worker once, answers timeout and leaves the host free for the next request", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail host): a timed-out draw kills the worker once, answers timeout and leaves the host free for the next request", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const { createThumbHost } = await import("../src/session/thumb-host.ts");
     const sent = [];
@@ -825,7 +824,7 @@ test("RED TEAM (thumbnail host): a timed-out draw kills the worker once, answers
 
 // --- row 15: a file past the byte bound is refused on its stat, before the blob is opened ---
 
-test("RED TEAM (thumbnail server): a file over the 20 MiB bound is refused on its stat with the spec's sentence, and its blob is never asked", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): a file over the 20 MiB bound is refused on its stat with the spec's sentence, and its blob is never asked", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     assert.equal(mod.THUMB_SOURCE_MAX, 20 * 1024 * 1024, "the byte bound is the spec's 20 MiB");
     const BIG = mod.THUMB_SOURCE_MAX + 2 ** 20;
@@ -854,7 +853,7 @@ test("RED TEAM (thumbnail server): a file over the 20 MiB bound is refused on it
 
 // --- row 16: an animated GIF is one decode and one frame, and the answer is the capped picture ---
 
-test("RED TEAM (thumbnail): an animated GIF of 10,000 frames is decoded once and answered as one capped picture", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): an animated GIF of 10,000 frames is decoded once and answered as one capped picture", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const { createThumbHost } = await import("../src/session/thumb-host.ts");
     const { drawThumb } = await import("../src/session/thumb-draw.ts");
@@ -902,7 +901,7 @@ test("RED TEAM (thumbnail): an animated GIF of 10,000 frames is decoded once and
 
 // --- row 22: a flood past the queue answers busy at once, leaves files.list and the Python mount answerable, and disposes every channel ---
 
-test("RED TEAM (thumbnail): a flood past the queue answers busy at once, the reader stays answerable to files.list and the mount, and no channel leaks", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): a flood past the queue answers busy at once, the reader stays answerable to files.list and the mount, and no channel leaks", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const { createThumbHost } = await import("../src/session/thumb-host.ts");
     const plot = png(8, 8);
@@ -984,7 +983,7 @@ test("RED TEAM (thumbnail): a flood past the queue answers busy at once, the rea
 
 // --- row 23: the pixel bound is inclusive, read from the constant, on a generated header rather than a 40 MP body ---
 
-test("RED TEAM (thumbnail server): a header claiming exactly the pixel bound is drawn and one megapixel over is refused, from the constant", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): a header claiming exactly the pixel bound is drawn and one megapixel over is refused, from the constant", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const P = mod.THUMB_PIXELS_MAX;
     // A whole factor pair of the bound: the largest divisor at or under its square root.
@@ -1027,7 +1026,7 @@ test("RED TEAM (thumbnail server): a header claiming exactly the pixel bound is 
 
 // --- row 24: the bytes handed to the drawing are the whole file, header and body, past the head read ---
 
-test("RED TEAM (thumbnail server): the bytes handed to the drawing are the file's own bytes for a file larger than the head: head intact, body intact, length equals size", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail server): the bytes handed to the drawing are the file's own bytes for a file larger than the head: head intact, body intact, length equals size", { ...T }, async () => {
     const mod = await import("../src/session/files-thumb-serve.ts");
     const total = mod.THUMB_HEAD_BYTES + 4096;
     const file = new Uint8Array(total);
@@ -1052,7 +1051,7 @@ test("RED TEAM (thumbnail server): the bytes handed to the drawing are the file'
 
 // --- Shane's privacy ruling: a thumbnail's bytes never enter a run's context, a tool result, or an export a model reads ---
 
-test("RED TEAM (thumbnail): a thumbnail's bytes never enter a run's context, a tool result, or an export a model reads", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): a thumbnail's bytes never enter a run's context, a tool result, or an export a model reads", { ...T }, async () => {
     const { FS_READ_OPS, FS_WRITE_OPS } = await import("../src/ml/ml-fs.ts");
     const { builtinTools } = await import("../src/tools/tool-registry.ts");
     const HASH_P = "beef0001";
