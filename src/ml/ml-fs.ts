@@ -15,6 +15,8 @@
 // `mkdir`, `rm`, `rename` and the rest of the name changes are EROFS until they land.
 
 import { quotedPath, statFsOf, type FsSpace } from "../python/files-reader";
+import { codeError, B64, Encoding, unsupported, ML_FS_READFILE_MAX, abortError, ML_FS_READ_MAX, nodeError, noCallback, encodingOf, decode, toB64, asNodeError, NodeError, DESC } from "./ml-fs-node";
+export { ML_FS_READFILE_MAX, ML_FS_READ_MAX } from "./ml-fs-node";
 
 /** The reader's read ops, which the worker forwards (iso-channel.ts) and the offscreen document serves (fs-serve.ts). */
 export const FS_READ_OPS = ["stat", "opendir", "open", "read", "fstat", "close", "statfs"] as const;
@@ -34,12 +36,6 @@ export type FsOp = FsReadOp | FsWriteOp;
 /** One channel call: resolves with the reader's answer, rejects with an `Error` whose `code` is the reader's. */
 export type FsTransport = (op: FsOp, args: unknown[]) => Promise<unknown>;
 
-/** The most bytes `readFile` returns whole: past it, read by range (`open` and `handle.read`). */
-export const ML_FS_READFILE_MAX = 8 * 1024 * 1024;
-
-/** The most bytes one `handle.read` moves: the reader's chunk (files-reader.ts `FILES_CHUNK`). */
-export const ML_FS_READ_MAX = 512 * 1024;
-
 /** The most entries a recursive `readdir` lists before it refuses: a bound on one call's work, far past any real tree. */
 export const ML_FS_READDIR_MAX = 100_000;
 
@@ -55,17 +51,6 @@ export const ML_FS_CWD = "/files/agent";
 
 /** One directory page, as the reader pages them (ranged-reader.ts `DIR_PAGE_MAX`). */
 const PAGE = 500;
-
-/** The text of each error code, as Node words it. */
-const DESC: Record<string, string> = {
-    ENOENT: "no such file or directory", ENOTDIR: "not a directory", EISDIR: "illegal operation on a directory",
-    EBADF: "bad file descriptor", EACCES: "permission denied", EROFS: "read-only file system", EEXIST: "file already exists",
-    ENOSPC: "no space left on device", ENOTEMPTY: "directory not empty", EINVAL: "invalid argument", EIO: "i/o error", EAGAIN: "resource temporarily unavailable", ENOSYS: "function not implemented",
-};
-
-/** The encodings a read decodes to; anything else is refused by name. */
-const ENCODINGS = ["utf8", "utf-8", "latin1", "base64", "hex"] as const;
-type Encoding = typeof ENCODINGS[number];
 
 /** Node's `fs.constants`, the access modes and the read-only open flag. */
 const CONSTANTS = Object.freeze({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0 });
@@ -108,45 +93,6 @@ const FILE_WRITES: Record<string, string> = { writeFile: "open", appendFile: "op
 /** The name changes, each EROFS under Node's syscall name until they land. */
 const NAME_WRITES: Record<string, string> = { mkdir: "mkdir", rmdir: "rmdir", rm: "rm", unlink: "unlink", rename: "rename", copyFile: "copyfile", cp: "cp" };
 
-/** An `Error` shaped as Node's: `code`, `syscall` and, when the call named them, `path` and `dest`. */
-type NodeError = Error & { code: string; syscall?: string; path?: string; dest?: string };
-
-/**
- * A Node-shaped error. The message is Node's form, built here from the code: never a text the channel sent.
- * @param code the error code
- * @param syscall the call, as Node names it
- * @param path the path as the caller wrote it, if any
- * @param dest a two-path call's second path (`link`, `symlink`), as Node's `dest`
- */
-function nodeError(code: string, syscall: string, path?: string, dest?: string): NodeError {
-    const e = new Error(`${code}: ${DESC[code] ?? DESC.EIO}, ${syscall}${path === undefined ? "" : ` ${quotedPath(path)}`}${dest === undefined ? "" : ` -> ${quotedPath(dest)}`}`) as NodeError;
-    e.code = code;
-    e.syscall = syscall;
-    if (path !== undefined) e.path = path;
-    if (dest !== undefined) e.dest = dest;
-    return e;
-}
-
-/** An error with a code of its own (ERR_*), as Node's argument checks throw. */
-function codeError(code: string, message: string, Kind: ErrorConstructor = Error): NodeError {
-    const e = new Kind(message) as NodeError;
-    e.code = code;
-    return e;
-}
-
-/** The refusal of a member or form `ml.fs` does not have. */
-const unsupported = (what: string, instead: string) => codeError("ERR_ML_FS_UNSUPPORTED", `ml.fs: ${what} is not supported: ${instead}.`);
-
-/**
- * A channel failure as the caller's error: a reader code becomes Node's error for this call; anything without one (the
- * worker's own sentence: a budget, a malformed request) is passed on as it is.
- */
-function asNodeError(e: unknown, syscall: string, path?: string): Error {
-    const code = (e as { code?: unknown })?.code;
-    if (typeof code === "string" && code in DESC) return nodeError(code, syscall, path);
-    return e instanceof Error ? e : new Error(String(e));
-}
-
 /** A path as the caller gave it, checked as Node checks it. */
 function pathArg(p: unknown): string {
     if (p instanceof Uint8Array) p = new TextDecoder().decode(p);
@@ -185,29 +131,6 @@ export function resolveFsPath(p: string, roots: readonly string[] = ML_FS_ROOTS)
     return { root: top, rel: rest.join("/"), dirOnly };
 }
 
-/** The encoding an options argument names, or null for bytes; refuses one this API does not decode. */
-function encodingOf(options: unknown): Encoding | null {
-    const enc = typeof options === "string" ? options : options && typeof options === "object" ? (options as { encoding?: unknown }).encoding : undefined;
-    if (enc === undefined || enc === null || enc === "buffer") return null;
-    const e = String(enc).toLowerCase();
-    if ((ENCODINGS as readonly string[]).includes(e)) return e as Encoding;
-    throw unsupported(`the encoding ${JSON.stringify(enc)}`, `supported: ${ENCODINGS.join(", ")}, or none for bytes`);
-}
-
-/** Bytes decoded as Node's `Buffer.toString` does: invalid UTF-8 becomes U+FFFD, and a BOM is kept. */
-function decode(b: Uint8Array, enc: Encoding): string {
-    if (enc === "utf8" || enc === "utf-8") return new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
-    let s = "";
-    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-    if (enc === "latin1") return s;
-    if (enc === "base64") return toB64(b);
-    let h = "";
-    for (const x of b) h += x.toString(16).padStart(2, "0");
-    return h;
-}
-
-/** The base64 alphabet. Coded here rather than with `atob`/`btoa`: the world's globals are not this module's to rely on. */
-const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const B64_INDEX = new Map([...B64].map((c, i) => [c, i]));
 
 /** A base64 payload as bytes. */
@@ -220,16 +143,6 @@ function fromB64(s: string): Uint8Array {
         if (n >= 8) { n -= 8; out[at++] = (bits >> n) & 0xff; }
     }
     return out;
-}
-
-/** Bytes as base64, as Node's `Buffer.toString("base64")` writes them. */
-function toB64(b: Uint8Array): string {
-    let s = "";
-    for (let i = 0; i < b.length; i += 3) {
-        const x = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
-        s += B64[(x >> 18) & 63] + B64[(x >> 12) & 63] + (i + 1 < b.length ? B64[(x >> 6) & 63] : "=") + (i + 2 < b.length ? B64[x & 63] : "=");
-    }
-    return s;
 }
 
 /** A string as the bytes Node's `Buffer.from(s, encoding)` gives. */
@@ -297,20 +210,12 @@ export class Dirent {
 /** A path joined as Node's `path.join` joins a listed name onto the directory the caller named. */
 const joinPath = (dir: string, name: string) => (dir.endsWith("/") ? dir + name : `${dir}/${name}`);
 
-/** A member's last argument is a callback: the callback form, refused at the call. */
-function noCallback(name: string, args: unknown[]): void {
-    if (typeof args[args.length - 1] === "function") throw unsupported(`the callback form of ${name}`, "use the promise form, await ml.fs." + name + "(…)");
-}
-
 /** Bytes for a write: a string in `enc`, or a view's own bytes (never copied until the channel encodes them). */
 function bytesOf(data: unknown, enc: Encoding): Uint8Array {
     if (typeof data === "string") return encode(data, enc);
     if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     throw codeError("ERR_INVALID_ARG_TYPE", `The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received ${data === null ? "null" : typeof data}`, TypeError);
 }
-
-/** An abort as Node's: `AbortError`, `ABORT_ERR`. */
-const abortError = () => Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" });
 
 /** What a `FileHandle` asks of the `ml.fs` it belongs to: its channel, its stat, and where a write handle's abort is kept. */
 export interface FsCore {
