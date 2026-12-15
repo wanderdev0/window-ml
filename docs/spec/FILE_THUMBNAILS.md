@@ -190,7 +190,8 @@ does.
   already issued (the reason `file.put` reuses `drive`, `session-host.ts:775-777`).
 - **No model tool, no `ml.fs` member, no page-started message** reaches it, as for `files.list` (FILE_ATTACHMENTS.md
   item 4). The model gains nothing: `ml.fs` and Python's mount already read the same bytes under the same hidden rule.
-- **Privacy mode: OPEN, for Shane** (see "Open"). Nothing here decides it.
+- **Privacy mode does not cover thumbnails, and there is no gate** (decided by Shane, 2026-12-14; the reason is the
+  last item of "Open").
 
 ### Red-team properties: the brief for the red-team session
 
@@ -366,8 +367,8 @@ The mounts slice (FILE_ATTACHMENTS.md item 8) extends `mount` when it lists `ml.
   restriction, so every device is effectively `"all"` (`session-relay.ts`, `grantees`). `files.thumbnail` does what
   `files.list` and `session.backfill` do (scope and session existence, `session-commands.ts:299-303`); when a
   certificate can name sessions, it narrows with them. Not an open question for this command.
-- **(open, for Shane) Does privacy mode cover thumbnails?** Recommendation: no. Its gates guard a run's reach into a tab
-  and the browser session ([`PRIVACY_MODE.md`](PRIVACY_MODE.md), "The switch"), and a thumbnail is the person viewing
-  their own session's files with no run and no tab involved; `files.list`, which already shows the same files' names and
-  sizes, is not covered either.
+- **(decided, Shane, 2026-12-14) Privacy mode does not cover thumbnails; there is no gate.** Its gates guard a run's
+  reach into a tab and the browser session ([`PRIVACY_MODE.md`](PRIVACY_MODE.md), "The switch"), and a thumbnail is
+  the person viewing their own session's files with no run and no tab involved; `files.list`, which already shows the
+  same files' names and sizes, is not covered either.
 - **The screenshot finding** (in "The hub"): taken up by the result-guard PR (slice 0, #2341), merged.
