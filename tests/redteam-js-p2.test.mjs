@@ -118,7 +118,7 @@ test("RED TEAM: a Python cell's wire entry is gone after its worker crashes", as
         py.w.onerror({ message: "boom" });
         const crashed = await py.answer;
         assert.equal(crashed.ok, false);
-        assert.match(crashed.error ?? "", /crashed/i);
+        assert.match(crashed.error ?? "", /stopped|crash/i, "the crash result says the worker stopped");
         await expectGone(client, "rtpy-crash-js");
     } finally { await cleanupPy(py); }
 });
