@@ -234,7 +234,8 @@ or `cleanup` option anymore; the reply `content` is stored verbatim.
 
 ## The current page and local files
 
-- **The page you are ON is free in every fetch mode; a local file is never read** (`isCurrentPage`, dom.ts).
+- **The page you are ON is free in every fetch mode; a local file is never read** (`isCurrentPage`, dom.ts). A run with no tab
+  is on no page: the page it was on frees nothing (TABLESS_RUN.md, "A run with no tab is on no page").
   - Every `fetch_url` mode aimed at the current page (fragment ignored, query not) auto-approves, AS-YOU
     INCLUDED, on both loop paths: the page already holds it and can `fetch(location.href, {credentials:
     "include"})` itself. The credentials rule is about the REST of the origin. At the choke point, an as-you GET
