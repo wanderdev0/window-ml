@@ -100,6 +100,11 @@ test("a piped JSON fetch, and a short text body, are kept as before (not at all)
     const piped = await compileFrom({ pipe: "head -3" });
     assert.match(answer(piped), /holds text, not JSON/, answer(piped));
     assert.deepEqual(await rowsOf(piped), [], "a piped body under the preview is not kept");
+    // A pipe that passes the WHOLE body through: its output still parses, so only the pipe check keeps it from being kept
+    // as JSON; a JSON pointer is the unpiped body's alone.
+    const whole = await compileFrom({ pipe: "head -100" });
+    assert.match(answer(whole), /holds text, not JSON/, answer(whole));
+    assert.deepEqual(await rowsOf(whole), [], "a piped body that parses whole is not kept either");
     const notes = await runOn("userScripts", [(id) => `return await ml.view.compile(${JSON.stringify(TEMPLATE)}, "@tool:${id}")`], {
         fetches: [{ url: NOTES, token: "notes" }], bodies: { [NOTES]: "short notes" }, types: { [NOTES]: "text/plain" },
     });
