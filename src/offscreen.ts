@@ -55,6 +55,8 @@ import { RangedReader } from "./session/ranged-reader";
 import { AgentFiles } from "./session/agent-files";
 import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
+import { filesThumbServer } from "./session/files-thumb-serve";
+import { createThumbHost } from "./session/thumb-host";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
@@ -118,11 +120,26 @@ const filesList = filesListServer({
     attachedCount: async (session) => (await filesSource.attached(session)).length,
     agentCount: async (session) => (await agentFiles.stats(session)).files,
 });
+// files.thumbnail (files-thumb-serve.ts): one file a request, a fresh channel each time, the session the worker's word;
+// drawn in the image worker one at a time under a wall-clock cap (thumb-host.ts).
+const thumbHost = createThumbHost({
+    send: (req, transfer) => new Promise((resolve) => {
+        const id = ++imageSeq;
+        imagePending.set(id, resolve);
+        ensureImageWorker().postMessage({ id, ...req }, transfer);
+    }),
+    kill: () => stopImageWorker("a thumbnail took too long"),
+});
+const filesThumb = filesThumbServer({
+    open: () => filesReader.openChannel("files", { formsOnce: true }),
+    draw: (req) => thumbHost.draw(req),
+});
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
     if (msg?.type === "FS_CALL") { void fsChannels.call(msg.key, msg.session, msg.op, msg.args).then(sendResponse); return true; }
     if (msg?.type === "FS_END") fsChannels.end(msg.key);
     if (msg?.type === "FILES_LIST") { void filesList.list(msg.session, msg.path, { cursor: msg.cursor, limit: msg.limit, detail: msg.detail === true }).then(sendResponse); return true; }
+    if (msg?.type === "FILES_THUMB") { void filesThumb.thumbnail(msg.session, msg.path).then(sendResponse); return true; }
     return undefined;
 });
 
@@ -846,7 +863,7 @@ function ensureArchiveWorker(): Worker {
 // Started on the first IMAGE_COMPACT and stopped once idle: libwebp's memory is worth nothing between batches.
 let imageWorker: Worker | null = null;   // state: plumbing
 let imageSeq = 0;   // state: plumbing
-const imagePending = new Map<number, (r: { url: string | null; error?: string }) => void>();   // state: plumbing
+const imagePending = new Map<number, (r: { url?: string | null; thumb?: unknown; error?: string }) => void>();   // state: plumbing
 let imageIdle: ReturnType<typeof setTimeout> | null = null;   // state: plumbing
 /** How long the image worker is kept after its last answer. */
 const IMAGE_IDLE_MS = 60_000;
@@ -868,6 +885,15 @@ function ensureImageWorker(): Worker {
     };
     imageWorker = w;
     return w;
+}
+
+/** Terminate the image worker now and fail what it held: a compaction keeps its PNG, a thumbnail is not drawn. */
+function stopImageWorker(why: string): void {
+    if (imageIdle) { clearTimeout(imageIdle); imageIdle = null; }
+    try { imageWorker?.terminate(); } catch { /* already gone */ }
+    imageWorker = null;
+    for (const done of imagePending.values()) done({ url: null, error: why });
+    imagePending.clear();
 }
 
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {

@@ -1,4 +1,4 @@
-// image-worker.ts — re-encodes a saved session's PNG screenshots as lossless WebP, in a DEDICATED WORKER the offscreen
+// image-worker.ts — re-encodes a saved session's PNG screenshots as lossless WebP, and draws the files panel's thumbnails (thumb-draw.ts), in a DEDICATED WORKER the offscreen
 // document starts (offscreen.ts), so a one-second encode of a large screenshot holds up neither the service worker nor
 // the page. libwebp is the WASM build from @jsquash/webp: Chromium's own `convertToBlob("image/webp")` encodes
 // lossless at a fast effort that came out LARGER than the PNG on half of the measured images.
@@ -12,6 +12,8 @@ import encode, { init } from "@jsquash/webp/encode.js";
 import { simd } from "wasm-feature-detect";
 import { isOpaque, PNG_DATA_URL, samePixels, WEBP_LOSSLESS } from "./image-compact";
 import { bytesToB64 } from "../contract/bytes-b64";
+import { drawThumb, workerDrawRealm } from "./thumb-draw";
+import type { ThumbDrawRequest } from "./files-thumb-serve";
 
 let ready: Promise<unknown> | null = null;   // state: plumbing
 
@@ -55,7 +57,18 @@ async function toWebp(url: string): Promise<string | null> {
 
 // One at a time: an encode holds a few hundred MB for a large screenshot, and nothing waits on the answer.
 let queue: Promise<void> = Promise.resolve();   // state: plumbing
-self.onmessage = (e: MessageEvent<{ id: number; url: string }>) => {
+// Thumbnails (thumb-draw.ts) keep their own line, so a grid waits behind at most the compaction encode running now, never
+// behind a whole batch; the offscreen document's host (thumb-host.ts) sends them one at a time.
+let thumbs: Promise<void> = Promise.resolve();   // state: plumbing
+self.onmessage = (e: MessageEvent<{ id: number; url: string } | { id: number; thumb: ThumbDrawRequest }>) => {
+    if ("thumb" in e.data) {
+        const { id, thumb } = e.data;
+        thumbs = thumbs.then(async () => {
+            try { (self as unknown as Worker).postMessage({ id, thumb: await drawThumb(thumb, workerDrawRealm()) }); }
+            catch { (self as unknown as Worker).postMessage({ id, error: "not drawn" }); }
+        });
+        return;
+    }
     const { id, url } = e.data;
     queue = queue.then(async () => {
         try { (self as unknown as Worker).postMessage({ id, url: await toWebp(url) }); }
