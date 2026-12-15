@@ -938,3 +938,24 @@ test("hydrate: a sh row that ended is as it was, and a row naming no executor th
     runInboxes.delete(runId);
     await endTasks(runId);
 });
+
+// --- the person's task list names what a detached call runs (the summary), cut of a registered value ---
+
+test("a really detached ml.sh call lists with its argv as the summary, cut of a registered value, and the stored row never holds the raw argv", T, async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { taskFeed } = await import("../src/sw/sw-task-feed.ts");
+    const VALUE = "REALSECRET-sh-4242";
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
+    const host = slowHost();
+    liveRun("run-sh-summary");
+    try {
+        const r = await shRun(ctxFor("run-sh-summary"), [["ls", "-l", VALUE], { expectMs: 20 }]);
+        assert.equal(r.code, "Detached", JSON.stringify(r));
+        const listed = async () => (await taskFeed()).rows.find((x) => x.id === r.task);
+        await until(() => sessionStore["ml_tasks:run-sh-summary"]?.[0]?.summary);
+        const row = await listed();
+        assert.equal(row.summary, "ls -l [REDACTED:PLUG_PASSWORD]");
+        assert.equal(row.kind, "sh");
+        assert.ok(!JSON.stringify(sessionStore["ml_tasks:run-sh-summary"]).includes(VALUE), "the stored row holds the registered value");
+    } finally { host.finish(); _setRegistryForTest([]); await endTasks("run-sh-summary"); }
+});

@@ -1529,7 +1529,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const expectMs = execExpectMs((args as { expect_ms?: unknown }).expect_ms);
                             const canDebug = route.how === "cdp" || (!!(await getConfig()).cdp && await hasDebuggerPermission());
                             const docNow = execDoc;
-                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, how: route.how, canDebug, onStream,
+                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, how: route.how, canDebug, onStream,
                                 late: (r) => ({ status: r.result.startsWith("Error:") ? "failed" : "done", text: r.result, result: null }),
                                 run: async (ctl) => {
                             let shWaited = 0;

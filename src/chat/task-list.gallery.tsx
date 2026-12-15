@@ -9,7 +9,7 @@ import { installServices, services } from "../sidebar/services";
 import type { SessionKey, SessionSummary } from "../session/session-host";
 import { TasksPage } from "./task-list";
 import { demoTaskRows, fixtureTaskService, manyTaskRows } from "./task-fixture";
-import type { TaskRow } from "./task-rows";
+import type { TaskRow } from "../contract/contract-debug";
 
 const NOW = 1_795_100_000_000;
 const KEYS = { waiting: "laptop:3f9a0c21", chat: "laptop:7b21d4e8", gone: "laptop:0ddba115" };
