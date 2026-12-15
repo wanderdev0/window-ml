@@ -80,7 +80,7 @@ import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
-import { heldValues, viewCallFor } from "./sw-view-compile";
+import { heldValues, viewCallFor, type HeldValues } from "./sw-view-compile";
 import { fsCallFor, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
@@ -235,6 +235,16 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
         const fn = derefByRun.get(runId);
         return fn && ((ref: string, pipe?: string | string[]) => derefWhole(runId, fn, ref, pipeStages(pipe ?? null)));
     };
+}
+
+/**
+ * The values a run holds, for a view compile (sw-view-compile.ts): its own pointers by exact id, the stored values under
+ * its claim, and its session's registered-secret forms.
+ * @param {string} runId The run.
+ * @returns {HeldValues} What `compileView` reads through.
+ */
+function runHeldValues(runId: string): HeldValues {
+    return heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId));
 }
 
 // LIVE tool-output streaming on the BACKGROUND path: the in-flight delegated tool's onStream, keyed by runId.
@@ -1546,8 +1556,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const fsCall = execNames(js).fs ? fsCallFor(runId) : undefined;
                             // ml.view, for a script that names it: compiles against THIS run's own handles, minted at this step
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
-                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq },
-                                heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId))) : undefined;
+                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId)) : undefined;
                             const view = viewCall ? async (template: string, handle: string): Promise<IsoAnswer> => {
                                 try { return { ok: await viewCall(template, handle) }; }
                                 catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
