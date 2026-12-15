@@ -57,6 +57,7 @@ import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { filesThumbServer } from "./session/files-thumb-serve";
 import { createThumbHost } from "./session/thumb-host";
+import { createWorkerSlot, type SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
@@ -122,13 +123,11 @@ const filesList = filesListServer({
 });
 // files.thumbnail (files-thumb-serve.ts): one file a request, a fresh channel each time, the session the worker's word;
 // drawn in the image worker one at a time under a wall-clock cap (thumb-host.ts).
+// Its own image worker, never the compaction's: a thumbnail's timeout kill fails only thumbnails (worker-slot.ts).
+const thumbWorker = createWorkerSlot(() => new Worker(chrome.runtime.getURL("image-worker.js")) as unknown as SlotWorker, 60_000, (why) => ({ error: why }));
 const thumbHost = createThumbHost({
-    send: (req, transfer) => new Promise((resolve) => {
-        const id = ++imageSeq;
-        imagePending.set(id, resolve);
-        ensureImageWorker().postMessage({ id, ...req }, transfer);
-    }),
-    kill: () => stopImageWorker("a thumbnail took too long"),
+    send: (req, transfer) => thumbWorker.request({ ...req }, transfer),
+    kill: () => thumbWorker.stop("a thumbnail took too long"),
 });
 const filesThumb = filesThumbServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
@@ -860,49 +859,15 @@ function ensureArchiveWorker(): Worker {
 }
 
 // ---- The image worker (image-worker.ts): saved screenshots re-encoded as lossless WebP ----
-// Started on the first IMAGE_COMPACT and stopped once idle: libwebp's memory is worth nothing between batches.
-let imageWorker: Worker | null = null;   // state: plumbing
-let imageSeq = 0;   // state: plumbing
-const imagePending = new Map<number, (r: { url?: string | null; thumb?: unknown; error?: string }) => void>();   // state: plumbing
-let imageIdle: ReturnType<typeof setTimeout> | null = null;   // state: plumbing
-/** How long the image worker is kept after its last answer. */
-const IMAGE_IDLE_MS = 60_000;
-
-function ensureImageWorker(): Worker {
-    if (imageIdle) { clearTimeout(imageIdle); imageIdle = null; }
-    if (imageWorker) return imageWorker;
-    const w = new Worker(chrome.runtime.getURL("image-worker.js"));
-    w.onmessage = (e: MessageEvent) => {
-        const { id, ...reply } = e.data ?? {};
-        imagePending.get(id)?.(reply);
-        imagePending.delete(id);
-        if (!imagePending.size && imageWorker === w) imageIdle = setTimeout(() => { if (imagePending.size) return; w.terminate(); imageWorker = null; imageIdle = null; }, IMAGE_IDLE_MS);
-    };
-    w.onerror = (e) => {
-        for (const done of imagePending.values()) done({ url: null, error: `image worker stopped: ${e.message || "error"}` });
-        imagePending.clear();
-        imageWorker = null;
-    };
-    imageWorker = w;
-    return w;
-}
-
-/** Terminate the image worker now and fail what it held: a compaction keeps its PNG, a thumbnail is not drawn. */
-function stopImageWorker(why: string): void {
-    if (imageIdle) { clearTimeout(imageIdle); imageIdle = null; }
-    try { imageWorker?.terminate(); } catch { /* already gone */ }
-    imageWorker = null;
-    for (const done of imagePending.values()) done({ url: null, error: why });
-    imagePending.clear();
-}
+// Started on the first IMAGE_COMPACT and stopped once idle: libwebp's memory is worth nothing between batches. A worker
+// that crashes answers each pending compaction `{ url: null, error }`, and the compaction keeps its PNG.
+const compactWorker = createWorkerSlot(() => new Worker(chrome.runtime.getURL("image-worker.js")) as unknown as SlotWorker, 60_000, (why) => ({ url: null, error: why }));
 
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // Only the service worker asks (sw-image-compact.ts), and only ever about a PNG data URL: the worker FETCHES the
     // URL to decode it, so anything else would make it a fetcher.
     if (msg?.type === "IMAGE_COMPACT" && !sender.tab && typeof msg.url === "string" && PNG_DATA_URL.test(msg.url)) {
-        const id = ++imageSeq;
-        imagePending.set(id, sendResponse);
-        ensureImageWorker().postMessage({ id, url: msg.url });
+        void compactWorker.request({ url: msg.url }).then(sendResponse);
         return true;
     }
     return undefined;
