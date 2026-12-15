@@ -104,6 +104,10 @@ test("thumbnail server: a JPEG turned a quarter is drawn into the turned box, an
     assert.equal(asked.width, 120);
     assert.equal(asked.height, 160);
     assert.deepEqual(r.ok.source, { width: 3000, height: 4000, format: "jpeg" });
+    // orientation 5 (transposed) turns a quarter too: its box is the turned one
+    const transposed = filesThumbServer({ open: fileChannel(jpeg(4000, 3000, orient(5))), draw: async (req) => { asked = req; return { image: "data:image/webp;base64,AAAA", width: req.width, height: req.height }; } });
+    await transposed.thumbnail("h", "agent/photo.jpg");
+    assert.deepEqual([asked.width, asked.height], [120, 160]);
     // orientation 3 (a half turn) keeps the box
     const flat = filesThumbServer({ open: fileChannel(jpeg(4000, 3000, orient(3))), draw: async (req) => { asked = req; return { image: "data:image/webp;base64,AAAA", width: req.width, height: req.height }; } });
     await flat.thumbnail("h", "agent/photo.jpg");
