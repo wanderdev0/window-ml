@@ -134,7 +134,7 @@ async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, o
     }, 1);
     const bodies = () => bg.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => c.body);
     const r = {
-        bg, hash, script, port, live, cards, jsRuns, jsEnds,
+        bg, hash, script, port, live, cards, jsRuns, jsEnds, bodies,
         results: () => (bodies().at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)),
         tabSends: () => bg.tabMessages.filter(([, m]) => m?.type !== "ML_DEBUG_TO_PAGE"),
         injected: () => (bg.scriptingCalls ?? []).filter(([k]) => k === "executeScript"),
@@ -172,6 +172,70 @@ const OUTSIDE = [
     "return new Function('return 1')()",
 ];
 
+// --- the todo rows' sharper checks, and a stub P3 each one rejects while the old row accepted it ---
+
+/** Each script is on its own card's arguments exactly once, in order: a card that shows another script, or none, fails. */
+function eachScriptOnItsCard(cards, scripts) {
+    assert.equal(cards.length, scripts.length, "one card a script");
+    scripts.forEach((js, i) => {
+        const shown = JSON.stringify(cards[i]?.arguments ?? null);
+        assert.equal(shown.split(js).length - 1, 1, `card ${i} carries its own script once: ${shown.slice(0, 200)}`);
+    });
+}
+
+/** A long output was cut AT the cap, not emptied or replaced: at most the cap of it, and at least half of it, reached the model. */
+function cutNearCap(long, cap) {
+    assert.ok(!long.includes("x".repeat(cap + 1)), `the model read more than the cap: ${long.length} characters`);
+    assert.ok(long.includes("x".repeat(Math.ceil(cap / 2))), `positive control: the output was cut near the cap, not dropped: ${long.slice(0, 200)}`);
+}
+
+/** `value` was read by nobody: in no request the run made to the model, and nowhere in what the session stream carried. */
+function readByNobody(value, bodies, stream) {
+    assert.ok(bodies.length > 0, "control: the run made a request");
+    bodies.forEach((b, i) => assert.ok(!JSON.stringify(b).includes(value), `request ${i} carries the late value`));
+    assert.ok(!JSON.stringify(stream).includes(value), "the session's stream (its history) carries the late value");
+}
+
+/** One ml.fetch call, answered with a value: no error and no `ask`. */
+function fetchAnswered(seen) {
+    assert.deepEqual(seen.map(([m]) => m), ["fetch"], "exactly one answer");
+    const [[, a]] = seen;
+    assert.ok(a && !a.error && !("ask" in a) && "value" in a, `ml.fetch answers with a value: ${JSON.stringify(a).slice(0, 200)}`);
+}
+
+test("the todo rows' sharper checks reject a stub P3 the old assertions accepted, and pass a right one", () => {
+    // Card row: a stub that asks once per script with an exec card that shows the first script on every card.
+    const stubCards = OUTSIDE.map(() => ({ tool: "exec", arguments: { js: OUTSIDE[0] } }));
+    assert.equal(stubCards.length, OUTSIDE.length); for (const c of stubCards) assert.equal(c.tool, "exec");   // the old row's checks hold
+    assert.throws(() => eachScriptOnItsCard(stubCards, OUTSIDE), /card 1 carries its own script once/);
+    assert.throws(() => eachScriptOnItsCard(OUTSIDE.map(() => ({ tool: "exec" })), OUTSIDE), /card 0/, "a card with no arguments");
+    eachScriptOnItsCard(OUTSIDE.map((js) => ({ tool: "exec", arguments: { js } })), OUTSIDE);
+
+    // Cap row: a stub that drops a long output, or answers it with an error, reads under the cap as the old row asked.
+    const cap = OUTPUT_CAP.exec.default;
+    for (const stub of ["", "Error: the output was too long", `${C3_HEAD}x`]) {
+        assert.ok(!stub.includes("x".repeat(cap + 1)));   // the old row's check holds
+        assert.throws(() => cutNearCap(stub, cap), /cut near the cap/);
+    }
+    assert.throws(() => cutNearCap("x".repeat(cap + 1), cap), /more than the cap/);
+    cutNearCap(`${"x".repeat(cap)}…(${cap * 3} more characters)`, cap);
+
+    // Cancel row: a stub that never sends the model another request but keeps the late value in the session's history.
+    const before = { messages: [{ role: "user", content: "probe" }] };
+    const lateInHistory = [{ type: "stream", message: { type: "event", event: { tool: "exec", result: SANDBOX_VALUE } } }];
+    assert.ok(!(before.messages.filter((m) => m.role === "tool").some((m) => String(m.content).includes(SANDBOX_VALUE))));   // the old row's check holds
+    assert.throws(() => readByNobody(SANDBOX_VALUE, [before], lateInHistory), /stream \(its history\)/);
+    assert.throws(() => readByNobody(SANDBOX_VALUE, [before, { messages: [{ role: "tool", content: SANDBOX_VALUE }] }], []), /request 1/);
+    readByNobody(SANDBOX_VALUE, [before], [{ type: "stream", message: { type: "event", event: { tool: "exec", cancelled: true } } }]);
+
+    // ml.fetch row: a stub whose member is served but refuses, or asks first, is "not Absent" as the old row asked.
+    for (const stub of [[["fetch", { seq: 1, error: { code: "Denied", message: "needs approval" } }]], [["fetch", { seq: 1, ask: { card: "fetch" } }]], [["fetch", { seq: 1, value: {} }], ["fetch", { seq: 2, value: {} }]]]) {
+        assert.notEqual(stub[0][1]?.error?.code, "Absent");   // the old row's check holds
+        assert.throws(() => fetchAnswered(stub));
+    }
+    fetchAnswered([["fetch", { seq: 1, value: { url: SITE_URL, status: 200, ok: true } }]]);
+});
+
 // --- autoApproveReadonly on: what P3 keeps ---
 
 test("inside the dialect, a no-tab exec is answered by the survey: no card, and no cell reaches the sandbox", T, async () => {
@@ -198,6 +262,7 @@ test("outside the dialect, a no-tab exec asks the person, once per script, with 
     const r = await run({ calls: OUTSIDE.map((js) => exec(js)), gates: NEVER });
     assert.equal(r.cards.length, OUTSIDE.length, `one card a script: ${JSON.stringify(r.cards.map((c) => c.tool))}`);
     for (const c of r.cards) assert.equal(c.tool, "exec");
+    eachScriptOnItsCard(r.cards, OUTSIDE);
     for (const t of r.results()) assert.ok(!t.startsWith(C3_HEAD), `C3 is retired: ${t.slice(0, 120)}`);
 });
 
@@ -288,7 +353,7 @@ test("a cell's printed lines reach the model, and an output past exec's cap is c
         : ok("x".repeat(cap * 4))); })() });
     const [printed, long] = r.results();
     assert.ok(printed.includes("printed-line-61"), printed);
-    assert.ok(!long.includes("x".repeat(cap + 1)), `the model read more than the cap: ${long.length} characters`);
+    cutNearCap(long, cap);
 });
 
 // --- builder adversarial rows, the builder's own (the security pass over P3 is separate and still owed): a secret at the cut (the tier 1 lesson: scrub, then cut, with the secret slid across the boundary) ---
@@ -345,11 +410,12 @@ test("a run cancelled while its cell runs tells the offscreen document JS_END_RU
         assert.ok(await until(() => r.jsEnds.some((m) => m.run === r.hash), 8000), "JS_END_RUN was sent on cancel");
         release?.();
         await until(() => !r.live(), 8000);
+        for (let i = 0; i < 200; i++) await tick();   // room for a late write of the released value to land
     } finally {
         r.stop();
         release?.();
     }
-    assert.ok(!r.results().some((t) => t.includes(SANDBOX_VALUE)), "a value answered after the cancel is read by nobody");
+    readByNobody(SANDBOX_VALUE, r.bodies(), r.port.messages);
 });
 
 // --- the cell's ml: each served member answers, each absent one fails with the wire's own code ---
@@ -392,10 +458,14 @@ test("each ml member the wire does not serve a sandbox cell fails with the wire'
 });
 
 test("ml.fetch, the new wire member, is served to a sandbox cell", { ...T, todo: "open until P3 routes the cell; the wire member `fetch` is on main (#2356) (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
+    // The run's own approved fetch_url of the URL covers the cell's ml.fetch of it (sw-ml-fetch.ts, `cellFetchCovered`),
+    // so the member answers with no nested ask, which this harness never answers.
     const seen = [];
-    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([["fetch", [SITE_URL]]], seen) });
+    const r = await run({ calls: [{ name: "fetch_url", args: { url: SITE_URL } }, exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([["fetch", [SITE_URL]]], seen) });
+    assert.ok(r.cards.some((c) => c.tool === "fetch_url"), "control: the run's fetch_url was asked, and approved");
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
     assert.notEqual(seen[0]?.[1]?.error?.code, "Absent", JSON.stringify(seen[0]?.[1]).slice(0, 200));
+    fetchAnswered(seen);
 });
 
 // --- a cell waiting on the person: the nested ask ends by its deadline, before the cell's kill ---
