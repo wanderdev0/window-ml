@@ -106,8 +106,13 @@ A finished record and its log are pruned by when they ENDED, never by submit ord
 in submission order, so a long suite submitted before twenty short batch jobs was deleted in the pass that marked it
 done, and nine `wait`s found "no ticket". A `wait` on a record that IS pruned reads the ticket's footprint and names its
 ending in the error instead — the end time and duration, and the exit code when the footprint has one (`exit` was added
-to the line on 2026-12-07; a footprint from before says it records none). The log goes only with its record, so a
-record inside either bound keeps its log.
+to the line on 2026-12-07; a footprint from before says it records none). The log is not deleted: the prune moves it to
+`pruned/<ticket>.log` and appends one line to `pruned.jsonl` (ticket, `endedAt`, `prunedBy`, `why`), and a `wait` on a
+pruned ticket names that archived log when the record is in the index. The archive is bounded to the newest `ARCHIVE_KEEP`
+(200) logs and index lines, so it cannot become a second queue. Each queue read also names, once per folder, a finished
+ticket whose footprint says it ended within the hour and that is in neither the records nor the archive: a copy older
+than #2294 pruned it (its prune keeps 20 by submission order and knows no hour) and that clone must merge main. A record
+inside either bound keeps its log where it is.
 
 The price is measured (rule of 2026-11-18): a run costs `base + slope × workers`, from `priceFor`. The sample is the
 last 40 footprints of the same shape when there are 3 or more, else of the same CLASS (`classOf`: `suite` or

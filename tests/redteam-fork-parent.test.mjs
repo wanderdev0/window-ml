@@ -20,7 +20,6 @@ const ORIGIN = "https://site.example";
 /** The key a page's own session hash is filed under in the index (the origin's namespace). */
 const K = (hash) => pageKey(ORIGIN, hash);
 const T = { timeout: 20_000 };
-const flush = async (n = 8) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
 const approvedOn = (tabId) => ({ tab: { id: tabId, url: SITE, title: `Site ${tabId}` }, url: SITE, origin: "https://site.example", frameId: 0, documentId: `doc-${tabId}` });
 const ev = (hash, kind, over = {}) => ({ kind, id: hash, ts: 1, save: false, session: { hash, turn: 0 }, ...over });
 const agentStart = (hash, session = {}, over = {}) => ev(hash, "agent", { task: "look it up", model: "m", maxSteps: 5, config: null, ...over, session: { hash, turn: 0, ...session } });
@@ -62,10 +61,28 @@ function world({ hold = false } = {}) {
     const everRow = (key) => port.messages.filter((m) => m.type === "index").flatMap((m) => (m.update.type === "snapshot" ? m.update.sessions : m.update.type === "upsert" ? [m.update.session] : [])).filter((s) => s.id.hash === key);
     /** A run the WORKER hosts on `tab` (the person started it), held at its first model call until release(). */
     const workerRun = (tab) => bg.context.__mlStartUserRunForTest(tab, { task: "look it up", surface: "hud" });
-    /** A page message, then the flush the worker's async key mapping needs before the index shows it. */
-    const send = async (msg, sender) => { const r = await bg.send(msg, sender); await flush(); return r; };
+    /** Poll until `ready()` holds, up to `ms`, then throw: the worker maps a page's session hash to its origin key
+     *  with an async digest, so the index update lands after an unknown number of turns and a fixed tick count raced
+     *  it on a starved runner. */
+    const waitFor = async (ready, what, ms = 5000) => {
+        const end = Date.now() + ms;
+        while (!ready() && Date.now() < end) await new Promise((r) => setTimeout(r, 1));
+        if (!ready()) throw new Error(`timed out waiting for ${what}`);
+    };
+    let fenceSeq = 0;
+    /** A page message, then wait on visible state: a fresh session on the SAME tab, sent after it, must show its row
+     *  in the index. The per-tab mapping order (src/sw/page-session-map.ts `inTabOrder`) folds the first message
+     *  before the fence's digest chain runs, so once the fence's row is listed the message before it has landed. */
+    const send = async (msg, sender) => {
+        const r = await bg.send(msg, sender);
+        if (sender?.tab?.id == null) return r;
+        const fh = `fence${String(++fenceSeq).padStart(4, "0")}`;
+        await bg.send({ type: "ML_SESSION_EVENT", event: agentStart(fh) }, sender);
+        await waitFor(() => rows().get(K(fh)), `fence ${fh} row on tab ${sender.tab.id}`);
+        return r;
+    };
     const startRun = (tab, runId, over) => Promise.race([bg.send({ type: "START_RUN", payload: startPayload(runId, over) }, approvedOn(tab)), new Promise((r) => setTimeout(() => r({ timeout: true }), 3000))]);
-    return { bg, port, send, rows, everRow, startRun, workerRun, release: () => release() };
+    return { bg, port, send, waitFor, rows, everRow, startRun, workerRun, release: () => release() };
 }
 const parentOnTab7 = async (w, hash = "parent01") => { await w.send({ type: "ML_SESSION_EVENT", event: agentStart(hash) }, approvedOn(7)); };
 
@@ -152,7 +169,7 @@ test("a forkOf naming a hash the index does not hold, a malformed hash, or the s
 test("positive control: a navigation of the tab sets currentPage on its running background session, and the start page clears it", T, async () => {
     const w = world({ hold: true });
     const { hash: run00001 } = await w.workerRun(7);
-    await flush();
+    await w.waitFor(() => w.rows().get(run00001)?.status === "running", "run row");
     assert.equal(w.rows().get(run00001)?.status, "running");
     w.bg.commit(7, { documentId: "doc-7b", url: "https://moved.example/a" });
     assert.deepEqual(w.rows().get(run00001).currentPage, { url: "https://moved.example/a" });
@@ -165,13 +182,13 @@ test("positive control: a navigation of the tab sets currentPage on its running 
     w.bg.commit(7, { documentId: "doc-7d", url: startUrl });
     assert.equal(w.rows().get(run00001).currentPage, undefined, "back on the start page");
     w.release();
-    await flush();
+    await w.waitFor(() => w.rows().get(run00001)?.status !== "running", "run to finish");
 });
 
 test("a page cannot set currentPage: not by an event field, a session-resumed note, or a forged summary on any event kind", T, async () => {
     const w = world({ hold: true });
     const { hash: run00001 } = await w.workerRun(7);
-    await flush();
+    await w.waitFor(() => w.rows().get(run00001)?.status === "running", "run row");
     await parentOnTab7(w, "page0001");
     const lie = { url: "https://phish.example/" };
     const forged = { currentPage: lie, summary: { currentPage: lie }, page: { url: "https://phish.example/" } };
@@ -202,5 +219,5 @@ test("a page cannot set currentPage: not by an event field, a session-resumed no
     assert.deepEqual(w.rows().get(run00001).currentPage, { url: "https://moved.example/" });
     assert.equal(w.rows().get(K("page0001")).currentPage, undefined, "a page-hosted session is not moved by a navigation");
     w.release();
-    await flush();
+    await w.waitFor(() => w.rows().get(run00001)?.status !== "running", "run to finish");
 });

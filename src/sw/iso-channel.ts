@@ -1,5 +1,6 @@
 // iso-channel.ts — what the worker answers an isolated exec that asks for more while it runs: a re-pipe of a pointer the
-// approved source named, or a stored table's columns sent with the call. Pure apart from the deps it is handed.
+// approved source named, or a stored table's columns sent with the call; and the calls of `ml.sh`, `ml.fs` and
+// `ml.view` the worker bound to it. Pure apart from the deps it is handed.
 
 // An isolated exec (sw-isolated-exec.ts) is sent its named reads with the call (named-reads.ts). A value's `.pipe()` and
 // a stored table's `col`/`records` (a view's included) need the worker mid-script, so the world asks over a channel
@@ -22,6 +23,10 @@ export const ISO_ASK_MAX = 256;
  *  any pipe a script writes, since the read-only and main-world paths have none. The most columns one read may name. */
 export const ISO_MAX_STAGES = 256, ISO_MAX_STAGE_CHARS = 16384;
 const MAX_NAMES = 4096;
+
+/** The longest template an `ml.view.compile` request may carry: well past the compile's own cap (`VIEW_MAX_CHARS`, which
+ *  the compile still reports), so a longer one is refused here without being parsed. The longest handle string. */
+export const ISO_VIEW_TEMPLATE_MAX = 64 * 1024, ISO_VIEW_HANDLE_MAX = 256;
 
 /** How many `ml.fs` reads one isolated exec may send, counted apart from the pointer reads: 4 GiB of 512 KiB chunks. */
 export const ISO_FS_ASK_MAX = 8192;
@@ -52,6 +57,9 @@ export interface IsoDeps {
     /** Whether `fs` takes the write ops. Absent or false, each is answered EROFS here and never sent: the worker's own
      *  construction decides, never anything the request says (FILE_ATTACHMENTS.md, "Writes"). */
     fsWrites?: boolean;
+    /** `ml.view.compile`, bound by the worker to the run and the step the exec runs in (sw-view-compile.ts); absent for a
+     *  script that does not name `ml.view`. The template and the handle string are checked here first. */
+    view?: (template: string, handle: string) => Promise<IsoAnswer>;
 }
 
 /** The sentence a refused request throws in the world. */
@@ -67,6 +75,10 @@ export const ISO_REFUSED = {
     noFs: "ml.fs is not available in this exec: the approved script did not name it.",
     fsBudget: `This exec read the session's files more than ${ISO_FS_ASK_MAX} times through ml.fs, so the rest are refused. Read larger ranges, or fewer files in one exec.`,
     fsReadOnly: "ml.fs: the session's files are read-only in this exec.",
+    noView: "ml.view is not available in this exec: the approved script did not name it.",
+    // A value from code is bound by the embed (PROVENANCE_TEMPLATES.md, slice 1's PR 6), where it draws COMPUTED.
+    viewHandle: "ml.view.compile takes a handle: an @tool:<id> string, or a result object with a token field.",
+    viewSize: `That template is longer than an isolated exec sends the worker (${ISO_VIEW_TEMPLATE_MAX.toLocaleString("en-US")} characters).`,
 } as const;
 
 /** The reader's chunk: the most one `read` or `write` request may carry (files-reader.ts `FILES_CHUNK`). */
@@ -171,6 +183,14 @@ export function isoServer(runId: string, reads: readonly PreRead[], deps: IsoDep
             // Each call by NAME, with its own arity: `put` takes exactly its handle and path.
             if ((c !== "run" && c !== "read" && c !== "put") || !Array.isArray(a) || a.length > 2 || (c === "put" && a.length !== 2)) return { error: ISO_REFUSED.malformed };
             try { return await deps.sh(c, a); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
+        }
+        if (q.op === "view") {
+            const c = (q as { call?: unknown }).call, a = (q as { args?: unknown }).args;
+            if (!deps.view) return { error: ISO_REFUSED.noView };
+            if (c !== "compile" || !Array.isArray(a) || a.length !== 2 || typeof a[0] !== "string") return { error: ISO_REFUSED.malformed };
+            if (a[0].length > ISO_VIEW_TEMPLATE_MAX) return { error: ISO_REFUSED.viewSize };
+            if (typeof a[1] !== "string" || a[1].length > ISO_VIEW_HANDLE_MAX) return { error: ISO_REFUSED.viewHandle };
+            try { return await deps.view(a[0], a[1]); } catch (e) { return { error: (e as Error)?.message || String(e) }; }
         }
         return { error: ISO_REFUSED.malformed };
     };

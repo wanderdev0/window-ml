@@ -517,6 +517,8 @@ test("python_exec tells a worker-hosted run its attached files are under /files/
     assert.doesNotMatch(worker.description, /filesystem/, "the worker's sandbox has a filesystem");
     assert.doesNotMatch(worker.description, /\/files is read-only/, "agent/ is written since the reader's write side (#2121)");
     assert.match(page.description, /No network or filesystem here/, "a page-hosted run's worker mounts no /files");
+    assert.match(worker.description, /`r = ml\.fetch\(url\)`[^.]*; a URL the person has not approved asks them once\. No other network here\./, "a worker-hosted run is told of ml.fetch and that no other network exists");
+    assert.doesNotMatch(page.description, /ml\.fetch/, "a page-hosted run has no ml.fetch member");
     assert.doesNotMatch(page.description, /\/files/);
     const said = async (tool) => { const r = await tool.run({ code: "open('data.csv')" }); return typeof r === "string" ? r : JSON.stringify(r); };
     const wHint = await said(worker), pHint = await said(page);

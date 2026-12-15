@@ -2,7 +2,7 @@
 //
 // docs/spec/PROVENANCE_TEMPLATES.md, "The shape of the function" and "What the model gets back". Neither form carries a
 // value of the bound output: the record is ids, the shape the template requires and the outline it draws; an error
-// names a place in the template and a cause. Nothing a run can call returns these yet (slice 1, PR 2).
+// names a place in the template and a cause. A run's code gets them from `ml.view.compile` in an isolated exec (slice 1, PR 4).
 
 /** A view that compiled: the record the step that compiled it carries, and what the answer prints. */
 export interface ViewCompiled {

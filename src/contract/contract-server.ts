@@ -140,8 +140,13 @@ export interface LoadedModel {
      *  consumer. Needs a patched Ollama; absent means the server cannot split this figure, never that the
      *  parts are zero. */
     memory?: unknown;
-    /** The same shape for whatever did NOT fit on a GPU. Present only on a spill. */
+    /** The same shape for what the model holds in host memory: the spill only on an old server, everything on
+     *  the host on a new one (the one that also sends `hostMemory`). */
     memoryHost?: unknown;
+    /** Those host bytes by how the kernel can reclaim them (`mapped`, `pinned`, `allocated`, optional live
+     *  `resident`), raw and parsed once by `hostMemoryFrom`. Its presence marks a server where `memoryHost` means
+     *  everything on the host. Needs a patched Ollama. */
+    hostMemory?: unknown;
     /** The size of the files it loaded from — beside the split, never inside it: it is not resident memory. */
     weightsOnDisk?: number;
     /** WHICH LAYERS went where, raw from the server and parsed once by `placementFrom`. Opt-in on the server

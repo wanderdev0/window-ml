@@ -268,6 +268,42 @@ so `state.md` needs nothing.
 Tests: `tests/task-row.test.mjs`, `tests/session-index.test.mjs`, `tests/task-mark.test.mjs`,
 `tests/event-admission.test.mjs`.
 
+## The person's task list (ruling b; CHAT_PAGE.md, "Background tasks")
+
+The chat page's `#/tasks` page and the session summary's tasks tab read this browser's worker through two messages,
+both for EXTENSION PAGES only: the router checks `isExtensionSender` before it reads the payload, neither is in
+`HANDLE_MAP` or `PAGE_STARTED_TYPES`, and no tool, `ml.*` member, `window-ml:` address or hub command reaches them.
+The page side is `src/sidebar/task-feed-client.ts`, plugged in by `chat-ext.tsx` (`HostReadings.tasks`) and
+`services-ext.ts`; the worker side is `src/sw/sw-task-feed.ts`.
+
+- `TASK_LIST` answers `{ rows: TaskRow[], at }` (`TaskRow` in `contract-debug.ts`): every run with a task table,
+  in memory or only in session storage (`taskRunIds` reads every `ml_tasks:*` key back first), sorted by session, then
+  newest start first. A row says what runs, never what it said: no text, result, tail, value or image.
+- Where each field comes from. `summary`: the executor's `what` at detach (`ml.sh` its argv joined; `python_exec` the
+  cell's first non-blank line; an `exec` its script's, or "exec" when it has none, passed by the run host), through `summaryText`
+  (`sw-tasks.ts`): whitespace collapsed, `forModel` (registered values; a command line can hold one), `forPage` (the
+  server URL, the key, the model filter), cut at 120 with "…", kept on the stored row so the raw line is never stored.
+  `step`: the call's step seq. `title`: the session index's title as the task detaches (`setTaskTitleReader`, bound by
+  `bindTaskFeed`), scrubbed the same way; the row's header uses the live index title and falls back to the kept one
+  once the session is gone. `stopCost`: by tool, except an `exec`, whose Stop ends the script through the debugger
+  (`kills-process`) and in the userScripts world only stops the run waiting (`stops-waiting`).
+- A run on a tab privacy mode covers (`tabCovered`, or with no tab its row's page by `urlCovered`) lists with an empty
+  summary and a null title.
+- `TASK_CANCEL { session, run, id }` is the person's Stop (`stopTaskByPerson`). The session key splits on its last
+  `:`; a runtime that is not this browser, a run that is not the session's or an id the run does not hold stops nothing.
+  The executor's own cancel runs, and the task is CLAIMED as a page change's cancel claims it, so the executor's later
+  end is dropped. It ends `cancelled`, or `orphaned` when the cancel is not confirmed (`PERSON_STOPPED`,
+  `PERSON_STOPPED_UNCONFIRMED`): the model reads "[task t3 cancelled after 12 s: the person stopped it from the task
+  list]", or "[task t3 orphaned after 12 s: the person stopped it from the task list, and its cancel was not
+  confirmed]", and an await waiting on it "task t3 cancelled after 12 s: the person stopped it from the task list". It
+  starts NO turn: a turn running now reads it at its next step, an await waiting on it is
+  answered with it, and otherwise the next turn's `openTasks` queues it. `personStopped` holds that even when the
+  task's own end won the race. A second Stop gets the first one's answer.
+- The stored row gains three optional fields (`summary`, `step`, `title`) and `stopCost`; `v` stays 1. A row stored before
+  them lists with an empty summary, a null step and title, and a field this build does not know is ignored.
+
+Tests: `tests/task-feed.test.mjs`.
+
 ## A run whose tab closed: the release (docs/spec/ASYNC_CALLS.md, points 1 to 7)
 
 `sw-release.ts` owns the deadline. `tabs.onRemoved` (`background.ts`) calls `onTabClosed`: each `bgRuns` run on that tab

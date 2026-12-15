@@ -49,7 +49,7 @@ test("the model may change a setting only with a row in DevTools Settings, and n
     const everywhere = Object.fromEntries(KEYS.map((k) => [k, { tab: "advanced" }]));
     for (const k of [...ofClass("secret"), ...ofClass("gate")]) assert.equal(modelWritable(k, everywhere), false, k);
     assert.equal(modelWritable("notASetting", { notASetting: { tab: "advanced" } }), false);
-    assert.equal(KEYS.filter((k) => modelWritable(k)).length, 53);
+    assert.equal(KEYS.filter((k) => modelWritable(k)).length, 58);
 });
 
 test("the secrets and the gate keys are exactly the ruled ones", async () => {
@@ -102,6 +102,8 @@ test("an ordinary setting's domain refuses what the panel's control would not ho
     assert.equal(domainAllows(d("pythonIdleMinutes"), -1), false);
     assert.equal(domainAllows(d("electricityPerKwh"), Number.NaN), false);
     assert.equal(domainAllows(d("electricityPerKwh"), "0.3"), false);
+    assert.equal(domainAllows(d("electricityVat"), 1), false, "VAT is a fraction under 1: exactly 1 is refused");
+    for (const v of [0, 0.37, 0.999]) assert.equal(domainAllows(d("electricityVat"), v), true, String(v));
     assert.equal(domainAllows(d("theme"), "neon"), false);
     assert.equal(domainAllows(d("autoTitles"), "true"), false);
     assert.equal(domainAllows(d("electricityCurrency"), "USD"), true);

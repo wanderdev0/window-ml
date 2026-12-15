@@ -102,7 +102,7 @@ const GENRES = {
     // shows it, a finished task starting the run's next turn, and a session's task counts on its index row.
     task: {
         about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease",
-        files: ["exec-lease.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
+        files: ["exec-lease.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-feed.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
     },
     // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
@@ -212,6 +212,7 @@ const GENRES = {
         about: "the policy store's consumers and views: asks over a policy, the lifter, proposals, and a session's effective rows",
         files: ["policy-ask-worker.test.mjs", "policy-lift.test.mjs", "policy-proposals.test.mjs", "policy-effective-view.test.mjs", "policies-session-view-handler.test.mjs"],
     },
+    electricity: { about: "the price of a box's electricity: flat, two-rate and dynamic (hourly spot) prices, a stretch's energy split by hour, the guard, and old records read by new code", files: ["electricity-price.test.mjs", "electricity-dynamic.test.mjs", "electricity-guard.test.mjs", "electricity-upgrade.test.mjs", "energy-stretch.test.mjs"] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
     bench: {
         about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",
@@ -227,8 +228,8 @@ const GENRES = {
     // machinery (the cache's budget, the ladder's presentation both sinks share) and the release-download
     // scripts the CI gates fetch binaries with (fetch-hub's retry and fallback, fetch-host's pin).
     fetch: {
-        about: "the fetch surface: the page's cache and the ladder's presentation, and the release downloads fetch-hub and fetch-host retry and pin",
-        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
+        about: "the fetch surface: the page's cache and the ladder's presentation, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
+        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
     },
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.

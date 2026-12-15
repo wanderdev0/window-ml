@@ -462,6 +462,8 @@ export interface PageToolEnvelope {
     textValue?: string;
     /** The stored whole's length in characters (ToolResult.textChars). Same trust as `textValue`. */
     textChars?: number;
+    /** The stored whole was kept as JSON (ToolResult.textKind). Same trust as `textValue`. */
+    textKind?: "json";
     /** Where a scrub inside the tool cut (ToolResult.redactions). Same trust as `textValue`. */
     redactions?: import("../secret-registry").RedactionCut[];
     /** Mint and name this step's pointer (ToolResult.cite). Same trust as `textValue`. */

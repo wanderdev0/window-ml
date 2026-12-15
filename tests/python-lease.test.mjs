@@ -1164,3 +1164,126 @@ test("benchStopGraceMs: the default when nothing overrides it, longer only, anyt
     assert.equal(benchStopGraceMs(1000, Number.NaN), 1000);
     assert.equal(benchStopGraceMs(1000, Number.POSITIVE_INFINITY), 1000, "an unbounded wait is not a value a test can set");
 });
+
+// --- the person's task list names what a detached cell runs (the summary), cut of a registered value ---
+
+test("a really detached python_exec call of a worker run lists with its first code line as the summary, cut of a registered value", T, async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { taskFeed } = await import("../src/sw/sw-task-feed.ts");
+    const { buildWorkerTools, grantRunPython } = await import("../src/sw/worker-tools.ts");
+    const VALUE = "REALSECRET-py-9191";
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
+    const runId = "run-py-summary";
+    runControllers.set(runId, new AbortController());
+    runInboxes.set(runId, { tabId: 7, queue: [] });
+    openTasks(runId, () => {});
+    let release;
+    pyRunHold = new Promise((r) => { release = r; });
+    try {
+        const code = `\n  token = "${VALUE}"\nprint(token)`;
+        const tool = buildWorkerTools(runId, 7, () => "https://x.example/", ["python_exec"]).find((t) => t.name === "python_exec");
+        assert.ok(tool, "python_exec is built for the run");
+        grantRunPython(runId, { sheets: [], code });
+        const b = sent.length;
+        const called = tool.run({ code, expect_ms: 30 });
+        await until(() => sent.slice(b).some((m) => m.type === "PY_RUN"));
+        const cell = sent.slice(b).find((m) => m.type === "PY_RUN").cell;
+        pythonStarted({ type: "PY_STARTED", cell }, OFFSCREEN);
+        assert.match(String(await called), /detached/i, "the call detached");
+        await until(() => session[keyOf(runId)]?.[0]?.summary);
+        const row = (await taskFeed()).rows.find((x) => x.owner.run === runId);
+        assert.equal(row.summary, `token = "[REDACTED:PLUG_PASSWORD]"`);
+        assert.equal(row.kind, "python");
+        assert.ok(!JSON.stringify(session[keyOf(runId)]).includes(VALUE), "the stored row holds the registered value");
+    } finally { release?.({ ok: true, stdout: "" }); pyRunHold = null; _setRegistryForTest([]); await done({ runId }); }
+});
+
+// --- the person's Stop racing the task's own end, and the session's end ---
+
+test("a Stop that arrives while the task's own end is being written leaves it done, cancels nothing, and answers confirmed", T, async () => {
+    const { stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const c = await detached();
+    let open; const gate = new Promise((r) => { open = r; });
+    let hits = 0;
+    const real = chrome.storage.local.get;
+    _coldRegistryForTest();   // the end's scrub reads the registry first: held here, so the end is "being written"
+    chrome.storage.local.get = async (k) => { hits++; await gate; return real(k); };
+    try {
+        c.resolve({ out: "x" });
+        await until(() => hits > 0);
+        const b = sent.length;
+        const answer = await stopTaskByPerson(c.runId, c.r.id);
+        open();
+        await until(() => stored(c.runId)[0].status !== "running");
+        assert.deepEqual(answer, { confirmed: true });
+        assert.equal(stored(c.runId)[0].status, "done", "the person's Stop overwrote the task's own end");
+        assert.equal(sent.slice(b).filter((m) => m.type === "PY_CANCEL").length, 0, "a cancel was sent for a task that was ending");
+        assert.equal(stored(c.runId)[0].text, "out: x");
+    } finally { open(); chrome.storage.local.get = real; _setRegistryForTest([]); await done(c); }
+});
+
+test("a session's end that lands while the person's Stop is waiting on its cancel stands: Stop writes nothing over it", T, async () => {
+    const { stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
+    const c = await detached();
+    let open; const gate = new Promise((r) => { open = r; });
+    let held = 0;
+    const real = chrome.runtime.sendMessage;
+    chrome.runtime.sendMessage = async (m) => { if (m.type === "PY_CANCEL" && !held++) await gate; return real(m); };
+    try {
+        const stopping = stopTaskByPerson(c.runId, c.r.id);
+        await until(() => held > 0);
+        await endTasks(c.runId);   // the session releases: its own cancel is answered at once
+        open();
+        const answer = await stopping;
+        assert.deepEqual(answer, { confirmed: true });
+        const person = (await runLog.forRun(c.runId)).filter((e) => e.reason === "person");
+        assert.deepEqual(person, [], "Stop wrote its own end over the session's");
+    } finally { open(); chrome.runtime.sendMessage = real; await done(c); }
+});
+
+// --- the task list's title while the registry is unread ---
+
+test("with the registry not yet read, a live session's title in the task list is null, never the raw title; read, it is shown", T, async () => {
+    const { taskFeed, bindTaskFeed } = await import("../src/sw/sw-task-feed.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const c = await detached();
+    const title = "Plan for REALSECRET-cold-31";
+    bindTaskFeed({ index: { list: () => [{ id: { runtime: "local", hash: c.runId }, title }] } }, () => "local", (id) => id === "local");
+    try {
+        _setRegistryForTest([{ name: "PLUG_PASSWORD", value: "REALSECRET-cold-31" }]);
+        const read = (await taskFeed()).rows.find((x) => x.id === c.r.id);
+        assert.equal(read.owner.title, "Plan for [REDACTED:PLUG_PASSWORD]", "control: with the registry read, the title is shown scrubbed");
+        _coldRegistryForTest();
+        const cold = (await taskFeed()).rows.find((x) => x.id === c.r.id);
+        assert.ok(cold, "control: the row is listed");
+        assert.equal(cold.owner.title, null, `the raw title reached the list: ${cold.owner.title}`);
+    } finally { _setRegistryForTest([]); bindTaskFeed(undefined, () => "local", (id) => id === "local"); await done(c); }
+});
+
+test("a gone run's stored title, and a live session's withheld title beside an older stored one: scrubbed when the registry is read, null when it is not", T, async () => {
+    const { taskFeed, bindTaskFeed } = await import("../src/sw/sw-task-feed.ts");
+    const { _coldRegistryForTest, _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const VALUE = "REALSECRET-kept-58";
+    _setRegistryForTest([{ name: "PLUG_PASSWORD", value: VALUE }]);
+    const runId = "run-py-kept-title";
+    let list = [{ id: { runtime: "local", hash: runId }, title: `Older ${VALUE} here` }];
+    bindTaskFeed({ index: { list: () => list } }, () => "local", (id) => id === "local");
+    const c = await detached({ runId });
+    try {
+        // The task keeps the title it was detached under; the session is then renamed, or gone.
+        await until(() => stored(c.runId)[0].title);
+        const row = async () => (await taskFeed()).rows.find((x) => x.id === c.r.id);
+        list = [];
+        const gone = await row();
+        assert.equal(gone.owner.gone, true, "control: no index entry holds the run");
+        assert.ok(typeof gone.owner.title === "string" && gone.owner.title.startsWith("Older"), `control: the kept title is shown: ${gone.owner.title}`);
+        assert.ok(!gone.owner.title.includes(VALUE), `the kept title reached the list raw: ${gone.owner.title}`);
+        list = [{ id: { runtime: "local", hash: c.runId }, title: `Newer ${VALUE}` }];
+        assert.equal((await row()).owner.title, `Newer [REDACTED:PLUG_PASSWORD]`, "control: a live title wins over the kept one, scrubbed");
+        _coldRegistryForTest();
+        assert.equal((await row()).owner.title, null, "a withheld live title fell back to the kept one");
+        list = [];
+        assert.equal((await row()).owner.title, null, "a gone run's kept title is shown before the registry is read");
+    } finally { _setRegistryForTest([]); bindTaskFeed(undefined, () => "local", (id) => id === "local"); await done(c); }
+});
