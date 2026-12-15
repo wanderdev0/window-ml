@@ -140,6 +140,70 @@ test("an ML_ANSWER for a handle no cell holds (forged) is posted to no worker", 
     await js.answer;
 });
 
+// --- a Python cell's end unbinds only its own entry: the handle's sandbox AND the cell's id ---
+
+test("a Python cell killed after a later Python cell rebound its handle leaves the later cell's wire answering", async () => {
+    // Two runs, so two workers; B's bind replaces A's entry, and A's start timeout kills A alone, 60 s before B's.
+    sendReply = (m) => m.type === "ML_CALL" ? { seq: m.seq, value: "for-b" } : undefined;
+    mock.timers.enable({ apis: ["setTimeout"] });
+    let b;
+    try {
+        const a = await pyCell("own-a", "mlw-own-1");
+        mock.timers.tick(60_000);
+        b = await pyCell("own-b", "mlw-own-1");
+        assert.notEqual(a.w, b.w);
+        mock.timers.tick(60_001);
+        const killed = await Promise.race([a.answer, new Promise((r) => realSetTimeout(() => r("not answered"), 500))]);
+        assert.equal(killed?.ok, false, "A's start timeout killed A");
+        assert.equal(b.w.terminated, false, "B's worker is untouched");
+        b.w.reply({ id: b.post.id, mlCall: { seq: 2, call: "config", args: [] } });
+        await tick(); await tick();
+        assert.ok(mlCalls().some((m) => m.client === "mlw-own-1" && m.seq === 2), "B's call went out on the handle");
+        assert.deepEqual(b.w.posts.at(-1), { id: b.post.id, mlAnswer: { seq: 2, answer: { seq: 2, value: "for-b" } } }, "B's call is answered");
+    } finally {
+        mock.timers.reset();
+        sendReply = () => undefined;
+        if (b) { b.w.reply({ id: b.post.id, ok: true, stdout: "" }); await b.answer; }
+    }
+});
+
+test("a Python cell ending with the same id as the JS cell holding its handle leaves the JS cell's wire answering", async () => {
+    // The two sandboxes count cell ids apart (offscreen.ts `nextId`, js-host.ts `seq`): finish throwaway cells on
+    // whichever side is behind until the next ids meet, so the JS cell's id and the Python cell's id are one N.
+    const pyNext = async () => {
+        const p = await pyCell("own-pad-py", `mlw-own-pad-${workers.length}-${Date.now()}`);
+        p.w.reply({ id: p.post.id, ok: true, stdout: "" });
+        await p.answer;
+        return p.post.id + 1;
+    };
+    const jsNext = async () => {
+        const j = await jsCell("own-pad-js");
+        j.w.reply(done(j.post.id));
+        await j.answer;
+        return j.post.id + 1;
+    };
+    let nextPy = await pyNext();
+    let nextJs = await jsNext();
+    while (nextPy !== nextJs) {
+        if (nextPy < nextJs) nextPy = await pyNext(); else nextJs = await jsNext();
+    }
+    const js = await jsCell("own-js", "mlw-own-2");
+    let py;
+    try {
+        assert.equal(js.post.wire, true);
+        py = await pyCell("own-py", "mlw-own-2");
+        assert.equal(py.post.id, js.post.id, "the Python cell's id is the JS cell's");
+        py.w.reply({ id: py.post.id, ok: true, stdout: "" });
+        assert.equal((await py.answer).ok, true);
+        assert.deepEqual(await send({ type: "ML_ANSWER", client: "mlw-own-2", answer: { seq: 5, value: "still-js" } }), { ok: true });
+        assert.deepEqual(js.w.posts.at(-1), { id: js.post.id, mlAnswer: { seq: 5, answer: { seq: 5, value: "still-js" } } }, "the JS cell is answered");
+    } finally {
+        if (py && !(await Promise.race([py.answer.then(() => true), new Promise((r) => realSetTimeout(() => r(false), 50))]))) { py.w.reply({ id: py.post.id, ok: true, stdout: "" }); await py.answer; }
+        js.w.reply(done(js.post.id));
+        await js.answer;
+    }
+});
+
 // --- the handle's entry is gone at every end ---
 
 /** After the cell ended, a late answer for its handle reaches no worker, and the handle can be bound afresh. */
