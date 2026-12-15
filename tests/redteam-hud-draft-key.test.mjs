@@ -117,12 +117,18 @@ test("tabs.get throwing or rejecting is answered null, not an error and not a ha
 
 test("a covered tab is answered null, one tab and all tabs; an uncovered tab beside it is answered", async () => {
     const tabs = [{ id: TAB, url: PAGE }, { id: 8, url: PAGE }];
-    const one = worker(tabs, { privacy: onTab([TAB]) });
+    const read = [];
+    const onTabsGet = (id) => { read.push(id); };
+    const one = worker(tabs, { privacy: onTab([TAB]), onTabsGet });
     assert.deepEqual(await ask(one, hudOn(TAB)), { data: null }, "the covered tab was answered");
+    assert.equal(read.filter((id) => id === TAB).length, 0, "the covered tab's URL was read (tabs.get) before the cover was checked");
     assert.match((await ask(one, hudOn(8))).data, /^[0-9a-f]{64}$/, "positive control: the uncovered tab beside it");
-    const all = worker(tabs, { privacy: onTab([], true) });
+    assert.ok(read.includes(8), "positive control: the uncovered tab is read through tabs.get");
+    read.length = 0;
+    const all = worker(tabs, { privacy: onTab([], true), onTabsGet });
     assert.deepEqual(await ask(all, hudOn(TAB)), { data: null });
     assert.deepEqual(await ask(all, hudOn(8)), { data: null });
+    assert.deepEqual(read, [], "a tab's URL was read while every tab is covered");
 });
 
 test("the cover is read when asked: a tab covered after an answer is answered null the next time", async () => {

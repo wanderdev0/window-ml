@@ -95,6 +95,7 @@ test("covered after typing saves nothing: no new draft value and no ml-drafts re
     await open();
     await type("before the cover");
     assert.equal(draftOf(NEW(K)), "before the cover", "positive control: saved while uncovered");
+    assert.deepEqual([...store.keys()], [`wml-draft:${NEW(K)}`], "typing wrote a key beside the draft's (the fixture starts with an empty store)");
     const keys = hudKeys(), raw = store.get(`wml-draft:${NEW(K)}`);
     answer = null;
     await type("typed while covered");
@@ -167,7 +168,7 @@ test("a new task sent after the tab was covered, or navigated, empties what the 
         answer = later;
         await send();
         assert.equal(posts.find((p) => p.__mlSidebarApp === "startRun")?.task, "sent once", `the run did not go (answer ${later})`);
-        assert.ok(!draftOf(NEW(K)), `the sent text stayed under the old key (answer ${later})`);
+        assert.equal(store.has(`wml-draft:${NEW(K)}`), false, `the old key's draft is still in the store, emptied or not (answer ${later})`);
         assert.ok(![...store.keys()].some((k) => k.startsWith("wml-sending:")), "a send was held under a key that no longer holds");
         assert.ok(![...store.values()].some((v) => v.includes("sent once")), "the sent text is still somewhere in the store");
         S.startSurfaced(Date.now() + 1000);
@@ -188,7 +189,7 @@ test("a follow-up sent after the tab was covered empties the run's kept draft", 
     answer = null;
     await send();
     assert.equal(posts.find((p) => p.__mlSidebarApp === "sessionSend")?.text, "follow up", "the follow-up did not go");
-    assert.ok(!draftOf(RUN), "the sent follow-up stayed under the run's key");
+    assert.equal(store.has(`wml-draft:${RUN}`), false, "the run's draft is still in the store, emptied or not");
     assert.ok(![...store.values()].some((v) => v.includes("follow up")), "the sent text is still in the store");
 });
 
