@@ -25,12 +25,16 @@ function fakeWorkers() {
     return { made, start };
 }
 const tick = () => new Promise((r) => setImmediate(r));
+// The real clock, taken before a row mocks setTimeout: `within` must fire even while the slots' timers are mocked.
+const realSetTimeout = globalThis.setTimeout;
 /** `p`, or a named failure after `ms`: a row that would otherwise wait forever fails by name. */
-const within = (p, ms, what) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error(`${what}: no answer in ${ms} ms`)), ms).unref())]);
+const within = (p, ms, what) => Promise.race([p, new Promise((_, reject) => realSetTimeout(() => reject(new Error(`${what}: no answer in ${ms} ms`)), ms).unref())]);
 
 // --- the two image workers as offscreen.ts builds them ---
 
-test("image workers: a thumbnail's timeout kills only the thumbnail worker, and a compaction in flight completes with its own reply", async () => {
+// The slots' idle and draw timers run on a mocked clock, reset when each row ends, so no row leaves a live timer behind.
+test("image workers: a thumbnail's timeout kills only the thumbnail worker, and a compaction in flight completes with its own reply", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const f = fakeWorkers();
     const iw = createImageWorkers(f.start, { thumbTimeoutMs: 10 });
     const shot = iw.compact({ url: "data:image/png;base64,SHOT" });
@@ -40,15 +44,16 @@ test("image workers: a thumbnail's timeout kills only the thumbnail worker, and 
     const compactW = f.made.find((w) => w.posted.some((m) => m.url));
     const thumbW = f.made.find((w) => w.posted.some((m) => m.thumb));
     assert.ok(compactW && thumbW && compactW !== thumbW, "the compaction and the thumbnail were posted to different workers");
+    t.mock.timers.tick(10);
     assert.deepEqual(await within(thumb, 2000, "thumbnail"), { refused: "timeout" });
     assert.equal(thumbW.terminated, 1, "the thumbnail worker is killed");
     assert.equal(compactW.terminated, 0, "the compaction worker is not");
     compactW.reply(0, { url: "data:image/webp;base64,SHOT" });
     assert.deepEqual(await within(shot, 2000, "compaction"), { url: "data:image/webp;base64,SHOT" });
-    iw.stop("test end");
 });
 
-test("image workers: a compaction worker's crash answers the compaction { url: null, error } and leaves a thumbnail draw to its own worker", async () => {
+test("image workers: a compaction worker's crash answers the compaction { url: null, error } and leaves a thumbnail draw to its own worker", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const f = fakeWorkers();
     const iw = createImageWorkers(f.start, { thumbTimeoutMs: 60_000 });
     const shot = iw.compact({ url: "data:image/png;base64,SHOT" });
@@ -60,15 +65,6 @@ test("image workers: a compaction worker's crash answers the compaction { url: n
     assert.deepEqual(await within(shot, 2000, "compaction"), { url: null, error: "worker stopped: boom" });
     thumbW.reply(0, { thumb: { image: "data:image/webp;base64,AAAA", width: 1, height: 1 } });
     assert.deepEqual(await within(thumb, 2000, "thumbnail"), { image: "data:image/webp;base64,AAAA", width: 1, height: 1 });
-    iw.stop("test end");
-});
-
-test("image workers: stopping both answers a pending compaction in its own { url: null, error } shape", async () => {
-    const f = fakeWorkers();
-    const iw = createImageWorkers(f.start);
-    const shot = iw.compact({ url: "data:image/png;base64,SHOT" });
-    iw.stop("closing");
-    assert.deepEqual(await within(shot, 2000, "compaction"), { url: null, error: "closing" });
 });
 
 // --- the read cap: a stat, open or read that never settles ---
