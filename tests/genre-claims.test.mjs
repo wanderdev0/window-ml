@@ -98,10 +98,11 @@ test("duplicateObjectKeys names a repeated top-level key, and ignores nested key
     "b": { about: "colon: comma, { brace }", fetch: "nested", files: [] },
     fetch: { about: "a { not a block }", files: ["fetch-target.test.mjs"] },
     fetch: { about: "dup", files: [] },
+    "b": { about: "dup quoted", files: [] },
 };
 `;
-    assert.deepEqual(duplicateObjectKeys(src, "GENRES"), ["fetch"], "only the repeated top-level key");
-    assert.deepEqual(duplicateObjectKeys(src.replace('    fetch: { about: "dup", files: [] },\n', ""), "GENRES"), [], "a unique table is clean");
+    assert.deepEqual(duplicateObjectKeys(src, "GENRES"), ["b", "fetch"], "the repeated identifier key and the repeated quoted key");
+    assert.deepEqual(duplicateObjectKeys(src.replace('    fetch: { about: "dup", files: [] },\n', "").replace('    "b": { about: "dup quoted", files: [] },\n', ""), "GENRES"), [], "a unique table is clean");
 });
 
 test("scripts/test.mjs refuses a duplicate genre key in its source before running anything", () => {
