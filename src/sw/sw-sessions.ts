@@ -45,6 +45,7 @@ import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
+import { tabNow } from "./top-frame";
 import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
@@ -526,10 +527,19 @@ export function configureSessionCommands(run: RunDeps): void {
             makeWorkerRun(hash);
             const rebuild = bgRuns.get(hash)!.p.rebuild;
             trackRun(tabId, hash, rebuild);
-            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild).catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
+            // The person's resume onto a tab is a move they start: judged by that tab and its live URL, as a move is
+            // (PRIVACY_MODE.md, "A run's tab id and its pages"), not by the saved page.
+            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
             const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : "unanswered" in reply && reply.unanswered ? "no-answer" : "none";
             // On a tab again: a release deadline set when its tab closed is void.
             if (!reply.error) void cancelRelease(hash);
+            // Its recorded page is the tab it is on now, as a move's (`placeOnTab`): the saved page is no longer one
+            // recorded for it, so a cover on that page does not follow it here.
+            if (!reply.error) {
+                const live = await tabNow(tabId);
+                const snap = bgRuns.get(hash);
+                if (snap && live?.url && /^https?:/i.test(live.url)) snap.p = { ...snap.p, pageOrigin: new URL(live.url).origin, pageUrl: live.url, pageTitle: live.title || undefined };
+            }
             // A page that did not take it must not leave a run hydrated against a tab that is not holding it: the
             // next thing to read `bgRuns` would believe that tab owns this session.
             if (outcome !== "adopted") { bgRuns.delete(hash); untrackRun(tabId, hash); }

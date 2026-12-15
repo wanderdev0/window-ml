@@ -224,10 +224,11 @@ a rebind the restart match missed, or a close the worker slept through (the red 
    model is sent nothing.
 3. A move the person starts is judged by where it goes: its adopt reads the destination tab and that tab's live URL
    alone, so a run moved off a covered page onto an uncovered tab runs there (a move with `MOVE_RUN` from the
-   extension's own surface, or a resume of a held run onto another tab), and a move onto a covered tab is refused, as
-   before. The judge is chosen by the worker's own caller, never by a message field. A move the MODEL starts (a navigate
-   from no tab) is judged by the run, before a tab is opened and again at the move. A move in a run's first turn updates
-   its session row at once, so the page it left stops being recorded for it.
+   extension's own surface, or a resume onto a tab of a held run or a saved session, whose recorded page becomes that
+   tab's), and a move onto a covered tab is refused, as before. The judge is chosen by the worker's own caller, never by
+   a message field. A move the MODEL starts (a navigate from no tab) is judged by the run, before a tab is opened and
+   again at the move. A move in a run's first turn updates its session row at once, so the page it left stops being
+   recorded for it.
 
 The limits, stated:
 
@@ -241,9 +242,6 @@ The limits, stated:
 - **A navigate from no tab.** A run with no tab whose recorded page the switch holds cannot open a tab by its own
   navigate (the model reads the fixed text) until the person moves it, the cover is turned off, or the held URL is
   dropped. The over-cover's consequence; fail-closed.
-- **A saved session resumed onto a tab.** A resume of a session the worker no longer holds is judged by the run, whose
-  recorded page is the saved one: refused while the switch holds that page, whatever the tab it is resumed onto. The
-  over-cover's consequence; fail-closed.
 
 ## In flight when it turns on
 
