@@ -22,6 +22,9 @@ export const THUMB_SIDE = 160;
 export const THUMB_MAX_BYTES = 48 * 1024;
 /** The wall-clock cap on one decode and encode; past it the worker is terminated. */
 export const THUMB_TIMEOUT_MS = 5_000;
+/** The wall-clock cap on reading one file (its stat, open and reads, together); past it the request is answered
+ *  unavailable, its admission freed and its channel disposed, so a read that never settles cannot hold a slot. */
+export const THUMB_READ_TIMEOUT_MS = 10_000;
 /** The most draws waiting behind the one in flight; past it a request is answered busy. */
 export const THUMB_QUEUE_MAX = 16;
 /** How much of a file is read to name its format and size: a JPEG's frame header can sit behind large EXIF blocks. */
@@ -114,7 +117,12 @@ export type ThumbDrawn = { image: string; width: number; height: number } | { re
 export interface FilesThumbDeps {
     open: () => FilesChannel;
     draw: (req: ThumbDrawRequest) => Promise<ThumbDrawn>;
+    /** The read cap, in ms; `THUMB_READ_TIMEOUT_MS` when absent (a test shortens it). */
+    readTimeoutMs?: number;
 }
+
+/** Thrown by a channel wait that ran past the read cap. */
+class ReadTimeout extends Error {}
 
 /** The reader's refusal of a stat or an open as the command's: never its message, which carries the path. */
 function readerRefusal(code: unknown, at: "stat" | "open"): FilesThumbAnswer {
@@ -129,11 +137,11 @@ function readerRefusal(code: unknown, at: "stat" | "open"): FilesThumbAnswer {
 }
 
 /** Read `length` bytes from `position` into `dest` in `FILES_CHUNK` pieces; the count read (short at the end of file). */
-async function readInto(ch: FilesChannel, fd: number, dest: Uint8Array, position: number, length: number): Promise<number> {
+async function readInto(ch: FilesChannel, fd: number, dest: Uint8Array, position: number, length: number, within: <T>(p: Promise<T>) => Promise<T>): Promise<number> {
     let got = 0;
     while (got < length) {
         const want = Math.min(FILES_CHUNK, length - got);
-        const n = await ch.read(fd, position + got, want, dest.subarray(got, got + want));
+        const n = await within(ch.read(fd, position + got, want, dest.subarray(got, got + want)));
         if (n <= 0) break;
         got += n;
     }
@@ -168,21 +176,28 @@ export function filesThumbServer(deps: FilesThumbDeps) {
     async function one(session: string, path: string): Promise<FilesThumbAnswer> {
         const ch = deps.open();
         let fd: number | null = null;
+        // One deadline for every channel wait (stat, open, reads, close); the drawing has its own cap in thumb-host.
+        const deadline = Date.now() + (deps.readTimeoutMs ?? THUMB_READ_TIMEOUT_MS);
+        let timedOut = false;
+        const within = <T>(p: Promise<T>): Promise<T> => new Promise<T>((resolve, reject) => {
+            const t = setTimeout(() => { timedOut = true; reject(new ReadTimeout()); }, Math.max(0, deadline - Date.now()));
+            p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+        });
         try {
             ch.setSession(session);
             // The stat decides before a byte is read: a directory, a hidden entry, a file past the byte bound.
             let st: FileStat;
-            try { st = await ch.stat(path); } catch (e) { return readerRefusal((e as { code?: unknown })?.code, "stat"); }
+            try { st = await within(ch.stat(path)); } catch (e) { if (e instanceof ReadTimeout) throw e; return readerRefusal((e as { code?: unknown })?.code, "stat"); }
             if (st.kind !== "file") return { fail: "invalid", message: THUMB_SENTENCE.notAFile };
             if (st.hidden) return { fail: "forbidden", message: THUMB_SENTENCE.hidden };
             if (st.size > THUMB_SOURCE_MAX) return { fail: "invalid", message: tooLargeBytes(st.size) };
             let size: number;
-            try { ({ fd, size } = await ch.open(path)); } catch (e) { return readerRefusal((e as { code?: unknown })?.code, "open"); }
+            try { ({ fd, size } = await within(ch.open(path))); } catch (e) { if (e instanceof ReadTimeout) throw e; return readerRefusal((e as { code?: unknown })?.code, "open"); }
             if (size > THUMB_SOURCE_MAX) return { fail: "invalid", message: tooLargeBytes(size) };
             // The header: the format by magic bytes and the size it claims, holding at most THUMB_HEAD_BYTES.
             const headLen = Math.min(size, THUMB_HEAD_BYTES);
             const head = new Uint8Array(headLen);
-            const gotHead = await readInto(ch, fd, head, 0, headLen);
+            const gotHead = await readInto(ch, fd, head, 0, headLen, within);
             const first = head.subarray(0, gotHead);
             const header: ImageHeader | null = imageHeader(first);
             if (!header) {
@@ -194,7 +209,7 @@ export function filesThumbServer(deps: FilesThumbDeps) {
             // The rest, into one buffer that is transferred to the worker.
             const all = new Uint8Array(size);
             all.set(first);
-            const rest = gotHead < size ? await readInto(ch, fd, all.subarray(gotHead), gotHead, size - gotHead) : 0;
+            const rest = gotHead < size ? await readInto(ch, fd, all.subarray(gotHead), gotHead, size - gotHead, within) : 0;
             // Transferred whole when the read filled it; a file that shrank under the read is cut to what was read.
             const bytes = gotHead + rest === size ? all.buffer : all.buffer.slice(0, gotHead + rest);
             // A JPEG whose EXIF turns it a quarter turn is decoded upright, so the box is fitted to the turned size.
@@ -220,7 +235,8 @@ export function filesThumbServer(deps: FilesThumbDeps) {
         } catch {
             return { fail: "unavailable", message: THUMB_SENTENCE.unavailable };
         } finally {
-            if (fd !== null) { try { await ch.close(fd); } catch { /* the channel is going anyway */ } }
+            // After a timeout the channel is not waited on again: disposing of it is the only clean-up.
+            if (fd !== null && !timedOut) { try { await within(ch.close(fd)); } catch { /* the channel is going anyway */ } }
             ch.dispose();
         }
     }

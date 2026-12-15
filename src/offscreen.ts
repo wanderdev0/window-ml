@@ -56,8 +56,8 @@ import { AgentFiles } from "./session/agent-files";
 import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
 import { filesThumbServer } from "./session/files-thumb-serve";
-import { createThumbHost } from "./session/thumb-host";
-import { createWorkerSlot, type SlotWorker } from "./worker-slot";
+import { createImageWorkers } from "./image-workers";
+import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
@@ -123,15 +123,11 @@ const filesList = filesListServer({
 });
 // files.thumbnail (files-thumb-serve.ts): one file a request, a fresh channel each time, the session the worker's word;
 // drawn in the image worker one at a time under a wall-clock cap (thumb-host.ts).
-// Its own image worker, never the compaction's: a thumbnail's timeout kill fails only thumbnails (worker-slot.ts).
-const thumbWorker = createWorkerSlot(() => new Worker(chrome.runtime.getURL("image-worker.js")) as unknown as SlotWorker, 60_000, (why) => ({ error: why }));
-const thumbHost = createThumbHost({
-    send: (req, transfer) => thumbWorker.request({ ...req }, transfer),
-    kill: () => thumbWorker.stop("a thumbnail took too long"),
-});
+// Its own image worker, never the compaction's: a thumbnail's timeout kill fails only thumbnails (image-workers.ts).
+const imageWorkers = createImageWorkers(() => new Worker(chrome.runtime.getURL("image-worker.js")) as unknown as SlotWorker);
 const filesThumb = filesThumbServer({
     open: () => filesReader.openChannel("files", { formsOnce: true }),
-    draw: (req) => thumbHost.draw(req),
+    draw: (req) => imageWorkers.draw(req),
 });
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
@@ -859,15 +855,14 @@ function ensureArchiveWorker(): Worker {
 }
 
 // ---- The image worker (image-worker.ts): saved screenshots re-encoded as lossless WebP ----
-// Started on the first IMAGE_COMPACT and stopped once idle: libwebp's memory is worth nothing between batches. A worker
-// that crashes answers each pending compaction `{ url: null, error }`, and the compaction keeps its PNG.
-const compactWorker = createWorkerSlot(() => new Worker(chrome.runtime.getURL("image-worker.js")) as unknown as SlotWorker, 60_000, (why) => ({ url: null, error: why }));
+// The compaction slot is `imageWorkers.compact` (image-workers.ts): started on the first IMAGE_COMPACT, stopped once idle,
+// and a crash answers each pending compaction `{ url: null, error }`, so the compaction keeps its PNG.
 
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // Only the service worker asks (sw-image-compact.ts), and only ever about a PNG data URL: the worker FETCHES the
     // URL to decode it, so anything else would make it a fetcher.
     if (msg?.type === "IMAGE_COMPACT" && !sender.tab && typeof msg.url === "string" && PNG_DATA_URL.test(msg.url)) {
-        void compactWorker.request({ url: msg.url }).then(sendResponse);
+        void imageWorkers.compact({ url: msg.url }).then(sendResponse);
         return true;
     }
     return undefined;
