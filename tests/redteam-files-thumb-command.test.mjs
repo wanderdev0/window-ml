@@ -2,16 +2,16 @@
 // hostile or confused CLIENT must NOT get from the command (the matrix's rows 3 to 7, 11 and 15).
 //
 // Written failing-first against main (fe6bc582), where the command does not exist: the dispatcher answers every shape
-// with `unsupported` "files.thumbnail is not available on this browser yet" (session-commands.ts:1029), so each row is
-// `{ todo }` and fails on ITS OWN assertion — the spec's fixed refusal sentence for that input — and not on an import of
-// a module slice 1 has not written. The sentences are the spec's own text ("Failures, and their text"); a row that
-// compared only the code would pass on any `unsupported`, and one that compared nothing would pass on today's answer.
+// with `unsupported` "files.thumbnail is not available on this browser yet" (session-commands.ts:1029), and each row
+// fails on ITS OWN assertion — the spec's fixed refusal sentence for that input — and not on an import of a module
+// slice 1 has not written. Against slice 1 every row below passes and is plain. The sentences are the spec's own text
+// ("Failures, and their text"); a row that compared only the code would pass on any `unsupported`, and one that
+// compared nothing would pass on today's answer.
 //
 // `world()` plays the offscreen server, as files-list-command.test.mjs plays the reader: the command's server dep is a
 // name this pass does not know, so every unknown dep is one stub that records what was asked and answers from `server`.
-// When slice 1 lands, its builder wires the real serve module into `world()`; the assertions stay as written. The
-// reader-side halves — a channel opened, a byte read, the magic-byte and stat refusals at the READER — are the branch
-// rows of this pass, beside slice 1's own tests (FILE_THUMBNAILS.md, "Slices", slice 1).
+// The reader-side halves — a channel opened, a byte read, the magic-byte and stat refusals at the READER — are the
+// branch rows of this pass, beside slice 1's own tests (FILE_THUMBNAILS.md, "Slices", slice 1).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -19,7 +19,6 @@ import { SessionIndex } from "../src/session/session-index.ts";
 import { createCommandHandler } from "../src/session/session-commands.ts";
 
 const T = { timeout: 5000 };
-const TODO = "slice 1 of FILE_THUMBNAILS.md: `files.thumbnail` has no handler on main (session-commands.ts:1029 answers it as an unknown type)";
 
 /** The spec's fixed sentences (FILE_THUMBNAILS.md, "Failures, and their text"). Binding to the text, not to a code alone,
  *  is what keeps a row from passing on today's generic `unsupported` or on any other one. */
@@ -63,7 +62,7 @@ function world(server = () => ({ fail: "not-found", message: SENTENCE.noSuchFile
 
 // --- rows 3 to 6: the input is refused before any server is asked ---
 
-test("RED TEAM (thumbnail): a path that is not a file path under /files/ is invalid with the spec's sentence, and reaches no server", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): a path that is not a file path under /files/ is invalid with the spec's sentence, and reaches no server", { ...T }, async () => {
     const { run, asked } = world();
     const bad = [
         "..", "attached/../agent/x.png", "agent/./x.png", "/agent/x.png", "~/agent/x.png", "agent\\x.png",
@@ -79,7 +78,7 @@ test("RED TEAM (thumbnail): a path that is not a file path under /files/ is inva
     assert.notDeepEqual([good.error?.code, good.error?.message], ["invalid", SENTENCE.path], "a well-formed path was refused on its shape");
 });
 
-test("RED TEAM (thumbnail): a hidden file, or one under a hidden folder, is forbidden with the spec's sentence, never the reader's message", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): a hidden file, or one under a hidden folder, is forbidden with the spec's sentence, never the reader's message", { ...T }, async () => {
     const HIDDEN = "agent/.secrets/SECRET-name-7a1b.png";
     const { run } = world(forPath({ [HIDDEN]: { fail: "forbidden", message: SENTENCE.hidden } }, { ok: ANSWER }));
     const r = await run(thumb(HIDDEN));
@@ -88,7 +87,7 @@ test("RED TEAM (thumbnail): a hidden file, or one under a hidden folder, is forb
     assert.equal((await run(thumb("agent/visible.png"))).ok, true);
 });
 
-test("RED TEAM (thumbnail): a session this device does not hold is not-found with this browser's sentence, and nothing is read", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): a session this device does not hold is not-found with this browser's sentence, and nothing is read", { ...T }, async () => {
     const { run, asked } = world();
     for (const session of [{ runtime: "elsewhere", hash: HASH }, { runtime: "local", hash: "deadbeef" }]) {
         const r = await run({ type: "files.thumbnail", session, path: "agent/x.png" });
@@ -100,7 +99,7 @@ test("RED TEAM (thumbnail): a session this device does not hold is not-found wit
     assert.notDeepEqual([mine.error?.code, mine.error?.message], ["not-found", "no such session on this browser"]);
 });
 
-test("RED TEAM (thumbnail): a directory, a shared shown name, and a masked name that resolves to no stored file are refused with the spec's sentences", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): a directory, a shared shown name, and a masked name that resolves to no stored file are refused with the spec's sentences", { ...T }, async () => {
     const DIR = "agent/plots";
     const SHARED = "attached/h1/SECRET-shared-3c9d.png";
     // A marker is a character class and matches no stored file: an ask with one must not answer as if it had found it.
@@ -120,7 +119,7 @@ test("RED TEAM (thumbnail): a directory, a shared shown name, and a masked name 
 
 // --- row 7: no refusal's text carries what it was given ---
 
-test("RED TEAM (thumbnail): no refusal carries the path, a stored name, the session hash or a reader's message", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): no refusal carries the path, a stored name, the session hash or a reader's message", { ...T }, async () => {
     const PATH = "agent/SECRET-path-9f3c.png";
     const STORED = "hunter2-stored-7a1b.png";
     const READER = "reader-internal-5d2a";
@@ -145,7 +144,7 @@ test("RED TEAM (thumbnail): no refusal carries the path, a stored name, the sess
 
 // --- rows 11 and 15: decided on the file's first bytes and its stat ---
 
-test("RED TEAM (thumbnail): HTML or JavaScript named .png or .jpg is unsupported with the spec's sentence, by magic bytes", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): HTML or JavaScript named .png or .jpg is unsupported with the spec's sentence, by magic bytes", { ...T }, async () => {
     const HTML = "agent/SECRET-page-4a7e.png";
     const SCRIPT = "agent/SECRET-script-6b2f.jpg";
     const { run } = world(forPath({ [HTML]: { fail: "unsupported", message: SENTENCE.noRaster }, [SCRIPT]: { fail: "unsupported", message: SENTENCE.noRaster } }, { ok: ANSWER }));
@@ -158,7 +157,7 @@ test("RED TEAM (thumbnail): HTML or JavaScript named .png or .jpg is unsupported
     assert.equal((await run(thumb("agent/plot.png"))).ok, true);
 });
 
-test("RED TEAM (thumbnail): a file over the 20 MiB bound is refused on its stat, with the spec's sentence, before a byte is read", { ...T, todo: TODO }, async () => {
+test("RED TEAM (thumbnail): a file over the 20 MiB bound is refused on its stat, with the spec's sentence, before a byte is read", { ...T }, async () => {
     const BIG = "agent/SECRET-big-21mb.png";
     const { run, asked } = world(forPath({ [BIG]: { fail: "invalid", message: "too large to preview: 21.0 MB; previews are read up to 20 MB" } }, { ok: ANSWER }));
     const r = await run(thumb(BIG));
