@@ -6,7 +6,7 @@
 //
 // What is pinned here: the tooltip is always FULLY ON SCREEN, never CLIPPED by the scrolling panel it was
 // triggered from, and never sitting UNDER the pointer.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, onChannel, waitForMl, inShell, waitInShell, approveOrigin } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

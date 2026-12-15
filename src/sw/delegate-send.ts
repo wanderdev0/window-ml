@@ -5,6 +5,7 @@ import { type TabState, watchWhileWaiting, PageUnreachable, PING_TIMEOUT_MS } fr
 import { noteRunMechanic, navBarrier } from "./sw-runs";
 import { READOPT_TIMEOUT_MS } from "./nav-barrier";
 import { isNoTab } from "./no-tab";
+import { refuseIfRunCovered } from "./run-covered";
 import { refuseIfCovered } from "./sw-privacy";
 
 // EVERY RUN_TOOL_IN_PAGE send goes through this: it waits out any in-flight navigation on the tab before
@@ -75,6 +76,12 @@ const sendDetail = (tabId: number, msg: unknown): Record<string, string | number
     return { tab: tabId, ...(typeof name === "string" && name ? { tool: name } : {}) };
 };
 
+/** The run a delegated message is for (`payload.runId`), when it names one. */
+const runOf = (msg: unknown): string | undefined => {
+    const id = (msg as { payload?: { runId?: unknown } } | null)?.payload?.runId;
+    return typeof id === "string" && id ? id : undefined;
+};
+
 /** Send a message into a run's tab and wait for the page's answer, the way every delegated tool call is sent: held
  *  while the tab navigates, and watched while it waits, so a discarded tab is rebuilt and a frozen one is bounded
  *  (see above). Also how the worker pushes a run's toolset into a tab (sw-run-start.ts `adoptOnTab`). `beforeSend`, if
@@ -110,11 +117,15 @@ export const delegateSend = async (tabId: number, msg: unknown, documentId?: str
     // Awaited, then sent in the same turn: nothing else of this worker runs between the check and the send.
     // Privacy mode (PRIVACY_MODE.md, gate 1) is decided at each send, after every wait, and again when the answer arrives:
     // an answer from a tab covered while the call was out is dropped, and the caller reads the fixed text instead.
+    // A page tool's send (a call, its answer, a verify, the turn's finish) is judged by the run's recorded pages too
+    // (`refuseIfRunCovered`), so a stale tab id reaches no covered page and no unrelated tab. Any other send (the adopt,
+    // ADOPT_RUN_NOW) is judged by the tab alone: a limit, PRIVACY_MODE.md "A run's tab id and its pages".
+    const guard = (): Promise<void> => (msg as { type?: unknown } | null)?.type === "RUN_TOOL_IN_PAGE" ? refuseIfRunCovered("delegate", runOf(msg), tabId) : refuseIfCovered("delegate", tabId);
     const send = async () => {
-        await refuseIfCovered("delegate", tabId);
+        await guard();
         await beforeSend?.();
         const answer = await (documentId ? chrome.tabs.sendMessage(tabId, msg, { documentId }) : chrome.tabs.sendMessage(tabId, msg));
-        await refuseIfCovered("delegate", tabId);
+        await guard();
         return answer;
     };
     try { return unadopted(await watchWhileWaiting(send(), () => tabState(tabId)), ready); }

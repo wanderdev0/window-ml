@@ -408,6 +408,10 @@ async function rowsOnTabs() {
     return idb;
 }
 
+/** storage.session as the worker that wrote those rows left it in this browser session: the mark, and the tab each row
+ *  was given here (row-tabs.ts), which a restore requires before it keeps a row's tab id. */
+const SEEN_WITH_ROWS = { ml_sessions_browser_seen: true, ml_row_tabs: { tabs0041: 41, tabs0042: 42 } };
+
 /** The rows a worker lists once both stored ones are back. */
 async function listedRows(bg) {
     const page = openPage(bg);
@@ -418,7 +422,7 @@ async function listedRows(bg) {
 test("a worker back from an EVICTION drops a stored row's tab that closed meanwhile, and keeps one still open", T, async () => {
     // The mark a worker leaves in storage.session outlives an eviction, so the ids are this browser's and are
     // checked against its open tabs: 41 closed while no worker was there, 42 is still open.
-    const bg = loadBackground({ config, indexedDB: await rowsOnTabs(), session: { ml_sessions_browser_seen: true }, openTabs: [{ id: 42, url: "https://example.com/42", title: "42" }] });
+    const bg = loadBackground({ config, indexedDB: await rowsOnTabs(), session: SEEN_WITH_ROWS, openTabs: [{ id: 42, url: "https://example.com/42", title: "42" }] });
     const rows = await listedRows(bg);
     assert.equal(rows.get("tabs0041").page.tabId, undefined, "a closed tab is not offered");
     assert.equal(rows.get("tabs0041").page.url, "https://example.com/41", "the page it worked on still is");
@@ -450,7 +454,7 @@ test("a dropped tab id is written back: the next start in the same browser does 
 
 test("a restored row's tab closing is written to the store, not only sent", T, async () => {
     const idb = await rowsOnTabs();
-    const bg = loadBackground({ config, indexedDB: idb, session: { ml_sessions_browser_seen: true }, openTabs: [{ id: 41, url: "https://example.com/41" }, { id: 42, url: "https://example.com/42" }] });
+    const bg = loadBackground({ config, indexedDB: idb, session: SEEN_WITH_ROWS, openTabs: [{ id: 41, url: "https://example.com/41" }, { id: 42, url: "https://example.com/42" }] });
     assert.equal((await listedRows(bg)).get("tabs0042").page.tabId, 42, "positive control: an open tab's id is kept");
     bg.closeTab(42);
     for (let i = 0; i < 30 && (await storedRow(idb, "tabs0042"))?.summary?.page?.tabId != null; i++) await new Promise((r) => setTimeout(r, 20));

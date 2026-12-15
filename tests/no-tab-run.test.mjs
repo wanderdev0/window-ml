@@ -1309,15 +1309,39 @@ test("a saved session moved to tab 8: its stored row names tab 8 and that page, 
     assert.deepEqual(nr.rows().get(r.hash)?.page, { url: OTHER_URL, title: "Other", tabId: 8 });
 });
 
-test("upgrade: a stored row the old code wrote for a session it moved (still naming tab 7) is read as stored, and a resume onto tab 7 runs there", T, async () => {
+test("upgrade: a stored row the old code wrote for a session it moved (still naming tab 7, no ml_row_tabs entry) has its tab id voided, shows its page, and a resume onto tab 7 runs there", T, async () => {
     const { r, indexedDB } = await savedMovedTo8();
-    // The fixture: what the old code left, the move never reaching the row.
+    // The fixture: what the old code left, the move never reaching the row, and no ml_row_tabs at all (the old code wrote none).
     const row = await storedRow(indexedDB, r.hash);
     row.summary.page = { url: SITE_URL, title: "Site", tabId: 7 };
     await putStoredRow(indexedDB, row);
+    const stored = structuredClone(r.bg.sessionStore);
+    delete stored.ml_row_tabs;
+    const nr = await boot({ indexedDB, from: r.bg, hash: r.hash, session: stored, extraTabs: [{ id: 7, windowId: 3, active: false, url: SITE_URL, title: "Seven" }] });
+    // What the chat page shows: the page, and no tab, since no entry says this browser session gave the row tab 7 (row-tabs.ts).
+    // Flipped from "tab 7, as stored": an extension update clears storage.session, and main then drops the id too.
+    assert.deepEqual(nr.rows().get(r.hash)?.page, { url: SITE_URL, title: "Site" });
+    const resumed = await nr.command({ type: "session.resume", session: session(r.hash), target: { kind: "tab", tabId: 7 } });
+    assert.equal(resumed.ok, true, JSON.stringify(resumed));
+    const since = nr.bg.tabMessages.length;
+    assert.equal((await send(nr, "go on", 9)).ok, true);
+    const results = (tab) => nr.bg.tabMessages.slice(since).filter(([t, m]) => t === tab && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result").length;
+    assert.equal(results(7), 1, "its turn's result went to tab 7's surfaces");
+    assert.equal(results(8), 0);
+    assert.equal(nr.rows().get(r.hash)?.page?.tabId, 7);
+});
+
+
+test("a stored row naming tab 7 while this browser session gave it tab 8 (an unequal ml_row_tabs entry) has its tab id voided, shows its page, and a resume onto tab 7 runs there", T, async () => {
+    const { r, indexedDB } = await savedMovedTo8();
+    // The fixture: the row on disk names tab 7, the map the worker left names tab 8 (the move's binding).
+    const row = await storedRow(indexedDB, r.hash);
+    row.summary.page = { url: SITE_URL, title: "Site", tabId: 7 };
+    await putStoredRow(indexedDB, row);
+    assert.equal(r.bg.sessionStore.ml_row_tabs?.[r.hash], 8, "the map names the tab this browser session gave the row");
     const nr = await nextWorker(r, indexedDB);
-    // What the chat page shows: the session on tab 7, as stored. No migration rewrites it; the next move or turn does.
-    assert.deepEqual(nr.rows().get(r.hash)?.page, { url: SITE_URL, title: "Site", tabId: 7 });
+    // What the chat page shows: the page, and no tab: the entry names another id (row-tabs.ts).
+    assert.deepEqual(nr.rows().get(r.hash)?.page, { url: SITE_URL, title: "Site" });
     const resumed = await nr.command({ type: "session.resume", session: session(r.hash), target: { kind: "tab", tabId: 7 } });
     assert.equal(resumed.ok, true, JSON.stringify(resumed));
     const since = nr.bg.tabMessages.length;

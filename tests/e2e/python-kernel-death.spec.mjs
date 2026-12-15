@@ -3,7 +3,7 @@
 // because where a parse overflows the stack depends on the engine's stack: Node overflows near 2,000 attributes, a
 // Chromium worker compiles 3,000 and dies at 10,000 (measured 2026-11-18, docs/dev/python-sandbox.md). Self-skips
 // without the bundled Pyodide.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";

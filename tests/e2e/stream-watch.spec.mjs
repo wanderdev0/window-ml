@@ -9,7 +9,7 @@
 // decides who emits the stream: an overlay/devtools run and an off-mode run with a gated tool are hosted in the
 // BACKGROUND, and a run with nothing to gate stays in the PAGE, where `stream` is documented as ignored
 // (contract-agent.ts). The last of those is asserted as the gap it is, so that closing it fails this file.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

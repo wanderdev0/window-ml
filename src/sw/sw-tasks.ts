@@ -135,6 +135,9 @@ export interface StoredTask {
     /** The session's title when the task was detached, scrubbed as the summary is: a gone session's header in the list. */
     title?: string;
     stopCost?: TaskStopCost;
+    /** The person pressed Stop on it from the task list. Kept so a fresh worker still leaves it out of the count a
+     *  notification reads (`TaskBackground.stopped`); absent on a row stored before it, read as not stopped. */
+    personStopped?: true;
 }
 
 interface Task extends Omit<TaskSpec, "exec" | "what"> {
@@ -442,24 +445,27 @@ function rowOf(t: Task): StoredTask {
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.image ? { image: t.image } : {}),
         ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.title ? { title: t.title } : {}),
-        ...(t.stopCost ? { stopCost: t.stopCost } : {}),
+        ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
     };
 }
 
 /** What a surface shows of a run's background tasks: the ones still running, and the ended ones no turn has read yet. */
-export interface TaskCounts { running: number; waiting: number }
+export interface TaskCounts { running: number; waiting: number; /** of `waiting`, the person stopped from the task list */ stopped: number }
 
 const countListeners: ((runId: string, c: TaskCounts) => void)[] = [];   // state: plumbing — who hears a run's counts change; the counts themselves are the table's
 
 /**
  * The run's background tasks as the table holds them now: `running` are still running, `waiting` have ended and no turn
- * has read the result (`delivered` is false). Computed from the same rows {@link persist} writes, never kept anywhere.
+ * has read the result (`delivered` is false), and `stopped` are the waiting ones the person stopped (`personStopped`). Computed from the same rows {@link persist} writes, never kept anywhere.
  * @param runId the run
  */
 export function taskCounts(runId: string): TaskCounts {
-    let running = 0, waiting = 0;
-    for (const t of tasks.get(runId)?.values() ?? []) { if (t.status === "running") running++; else if (!t.delivered) waiting++; }
-    return { running, waiting };
+    let running = 0, waiting = 0, stopped = 0;
+    for (const t of tasks.get(runId)?.values() ?? []) {
+        if (t.status === "running") running++;
+        else if (!t.delivered) { waiting++; if (t.personStopped) stopped++; }
+    }
+    return { running, waiting, stopped };
 }
 
 /**
@@ -556,7 +562,8 @@ async function readBack(runId: string): Promise<void> {
             ...(typeof r.summary === "string" && r.summary ? { summary: r.summary.slice(0, SUMMARY_MAX) } : {}),
             ...(Number.isInteger(r.step) ? { step: r.step } : {}),
             ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
-            ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}) };
+            ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}),
+            ...(r.personStopped === true ? { personStopped: true } : {}) };
         if (r.status !== "running") {
             // Ended: as it was. Its executor has nothing left to do.
             mine.set(r.id, { ...base, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended: never settles */ }) } });

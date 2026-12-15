@@ -7,7 +7,7 @@
 // full-page lands where you left rather than on the sessions list.
 //
 // A real browser, because every one of these is about layout, drag, or persistence across a remount.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar, inShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

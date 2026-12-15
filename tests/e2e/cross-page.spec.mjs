@@ -4,7 +4,7 @@
 //     E2E_BACKEND=http://localhost:3000/api/chat/completions  E2E_MODEL=qwen3:32b  npm run test:e2e
 // (then the scripted turns are ignored and the real model drives — slower, non-deterministic).
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { createServer } from "node:http";
 import { launchExtension, configureExtension, waitForMl, watchRunEvents, onChannel, inShell, clickInShell, approveOrigin, revokeOrigin, openSidePanel, cardInPage } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";

@@ -8,7 +8,7 @@
 // imports, one that edits what an asked cell made) ask for that reason, never for their own. The ownership refusal on a
 // full-path-made value is held by tests/fixtures/dialect-vectors/ownership.json. Each asked cell reruns on the full path. Self-SKIPS
 // without the fork core in dist/pyodide (python-dialect-inside.spec.mjs has the CI guard that a skip is not a pass).
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

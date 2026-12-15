@@ -2,7 +2,7 @@
 // index through the `ml-sessions` port (docs/spec/CHAT_PAGE.md slice 3). The web spec beside this one drives the same
 // app against a fake host; this one proves the wiring that only a real browser has — the port, the worker's index,
 // and a command that reaches another tab's page.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";

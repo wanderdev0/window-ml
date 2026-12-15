@@ -16,6 +16,7 @@ import { pageBuilder } from "./page-route";
 import { withUserWatches } from "./sw-shared-watches";
 import { isNoTab } from "./no-tab";
 import { tabNow } from "./top-frame";
+import { runCovered } from "./run-covered";
 
 /** A declared member, whether or not it holds anything for this run, so the pane can show an empty one as empty. */
 export type RunStateMember = StateMember;
@@ -104,13 +105,19 @@ export async function handleRunStateDump(payload: unknown, sender: chrome.runtim
 async function snapshot(run: string): Promise<{ members: StateMember[]; entries: StateEntry[]; pageError?: string }> {
     if (!run) return { members: readableMembers("worker"), entries: [] };
     const key = stateKeyFor(run);
-    const entries = await readState(key, "human", "worker");
-    const members = membersFor("worker", entries);
     const binding = sessionServer.index.binding(run);
     const pageHosts = binding?.hostedBy === "page";
     const tabId = key.tabId ?? (pageHosts ? binding?.tabId : undefined);
+    // A run privacy mode covers (PRIVACY_MODE.md, gate 6), judged by its recorded pages too, is read as a run with no tab:
+    // its members get no tab to read (`site.levels` names no site), and its page is not asked. A stale tab id would
+    // otherwise name a covered page, or an unrelated tab now holding the id.
+    const covered = tabId != null && !isNoTab(tabId) && await runCovered(run, tabId);
+    const entries = await readState(covered ? { runId: run } : key, "human", "worker");
+    const members = membersFor("worker", entries);
     // A run with no tab has no page to ask: its page section is absent, not "the run's tab is closed".
     if (tabId == null || isNoTab(tabId)) return { members, entries };
+    // A covered run's page section is absent; a closed tab is still said to be closed, which names no page.
+    if (covered) return (await tabNow(tabId)) ? { members, entries } : { members, entries, pageError: "the run's tab is closed" };
     const page = await askPage(tabId, run, pageHosts);
     if ("error" in page) return { members, entries, pageError: page.error };
     const merged = withPageState({ members, entries }, page.raw, pageHosts);

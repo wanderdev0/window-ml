@@ -12,7 +12,7 @@
 // The Arrow fixtures are written with `apache-arrow` (a dev dependency for exactly this, as `hyparquet-writer`
 // is for Parquet). Columns are explicit Arrow types, so the dtypes a reader should report are known: Int64 →
 // int64, Float64 → float64, Utf8 → str, Bool → bool.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";

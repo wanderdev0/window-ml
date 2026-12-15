@@ -216,6 +216,49 @@ namespace is recreated, which is how a loss is noticed (`benchLost`).
 
 The questions for persisting per run are in the spec's "Python state persists per run".
 
+## A run's tab id: where it comes back, and who reads it
+
+A run's tab id outlives the worker in two stores, and comes back from each only for the browser session that gave it
+(PRIVACY_MODE.md, "A run's tab id and its pages"): a run's snapshot (`ml_bgrun_<runId>`, stamped with the
+`storage.session` token `ml_browser_token`; `hydratePersistedRuns` voids an id with another stamp, none, or in a new
+browser session, and drops its `leftTabs`), and a session row's `page.tabId` (IndexedDB, kept on restore only when
+`ml_row_tabs` in `storage.session` names that id for that row, and the tab is open; an unarchived row's entry is
+cleared). Past that, a positive id a reader finds is the run's own tab in this browser session. Every reader, as of
+#2387, with how it judges privacy mode: **run** is `runCovered` (the tab, or any page URL recorded for the run), **id**
+is the tab alone, **URL** is the stored URL of a run with no tab, **none** reads no page content or acts on no page,
+**unchecked** acts on the tab with no privacy check.
+
+| Reader | What it does with the tab | Privacy |
+| --- | --- | --- |
+| `currentEnv` (`sw-current-env.ts`), gate 6 | the tab's URL and its approval, to the model | run |
+| `sendTool` gate 1 (`sw-run-host.ts`) and `delegateSend`'s send (`delegate-send.ts`) | a page tool's call, answer, verify, the turn's finish | run |
+| `delegateSend` for any other message (`ADOPT_RUN_NOW`, `adoptOnTab`) | registers the run's toolset in the page | id (a stated limit) |
+| `snapshot` / `askPage` (`sw-run-state.ts`) | asks the page for its state; a covered run reads as one with no tab | run |
+| `site.levels` (`sw-site-access.ts`) | the tab's origin and its levels; none for a closed tab | run, through `snapshot` |
+| the task list's `covered` (`sw-task-feed.ts`) | hides a run's task summaries | run |
+| `tabUrlNow` (`page-url-shown.ts`), `workerReadonlyMl` (`sw-run-host.ts`) | the URL tools resolve against and the read-only survey reads | id; URL with no tab |
+| `toPage`, `tab.screenshot` (`sw-sessions.ts`, `session-commands.ts`) | asks or captures the page for a session command | id |
+| `userRunAction` (`sw-run-start.ts`), `sw-tasks.ts` turn start | adopt and host a turn on the tab | id (`placementRefusal`) |
+| `moveRun`, `applyLiveMove` (`move-run.ts`) | the page a run leaves, in its note | id; URL with no tab |
+| `resumeDetached` (`sw-sessions.ts`) | the note of the page a run resumed with no tab was on | URL |
+| `execRoute` (`sw-run-host.ts`) | the tab's URL, for where an approved exec runs | unchecked |
+| `run.page` state (`sw-runs.ts`) | the tab and its URL, to the inspector | unchecked |
+| `page.highlight` (`session-commands.ts` → `sw-sessions.ts`) | a message to the page | unchecked |
+| `tellStop` (`sw-run-host.ts`) | `CANCEL_TOOL_IN_PAGE` | unchecked |
+| `noteRunLine`, `noteRefusedTurn` (`sw-run-start.ts`), `announceTasks` (`sw-task-rows.ts`) | a note to the tab's card | unchecked |
+| `SHELL_LISTENING` replay, `CONTENT_READY` re-adopt (`background.ts`) | the run's history to, and its tools into, the tab that asks | unchecked; id at the inject |
+| `handOverOnRevoke` (`nav-handover.ts`) | the tab's top-frame URL, at startup | unchecked |
+| owner checks: `DETACH_RUN`, cancel, `PAGE_TURN` (`background.ts`, `sw-page-turn.ts`), the start's owner check (`sw-run-host.ts`), `moveRun`'s live checks | compares the id with the sender's tab; acts on no page | none |
+| `runLacksTab` (`sw-release.ts`), `hasTab` (`sw-task-rows.ts`), `runHasNoTab`, `stateKeyFor` (`sw-runs.ts`) | whether the tab exists, or which tab a state read is for | none |
+| `canPeek` (`native/snapshot.ts`), `chat/grants.ts`, `chat/host-services.ts` | UI flags from a row's `page.tabId` | none |
+
+The "unchecked" rows are a probe list for the red team, not a finding: with the two stores above, their id is the run's
+own tab. No check enforces this table. A grep ratchet was weighed and not built: it would see `bgRuns.get(…).tabId` and
+its kin, but not an alias (`const snap = bgRuns.get(id)`, about forty of them) nor a tab id passed as a parameter (the
+turn's `tabId` in `sw-run-host.ts`), so it would read as coverage it does not give. Only the compiler (property access
+on the run snapshot's, the inbox's and `SessionSummary.page`'s types) could make it complete. A new reader of a run's
+tab id gets a row here.
+
 ## Copies that can disagree
 
 - **Run history, three:** `bgRuns`, `ml_bgrun_<id>`, the session store's `history`. The step and seq bases reach `bgRuns`
