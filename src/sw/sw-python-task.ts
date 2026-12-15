@@ -8,7 +8,7 @@
 // task. A cancel is the cell's interrupt first and its sandbox's kill only when the interrupt does not land, and says
 // which; a Stop of the run cancels an attached cell the same way.
 
-import { detachTask, SIGN_IN_HINT, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
+import { detachTask, firstLine, SIGN_IN_HINT, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
 import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
@@ -171,6 +171,8 @@ export interface LeasedCell<R> {
     cell: string;
     /** The tool call's step seq, for the run log, when the run gave one. */
     seq?: number;
+    /** The cell's code: its first non-blank line is what the person's task list says it runs. */
+    code?: string;
     /** The model's own estimate (`expect_ms`), or null: it replaces the lease. */
     expectMs: number | null;
     /** The cap the cell's PY_RUN carried (the person's `detachedTaskMaxMin`, in ms), for the detached text. Absent: the ceiling. */
@@ -215,7 +217,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
                         (e) => done({ status: "failed", text: `python_exec failed: ${(e as Error)?.message || String(e)}`, result: null }));
                 };
             });
-            const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
+            const task = detachTask(o.runId, { tool: "python_exec", startedMs, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), ref: { kind: "py", cell: o.cell, capMs: clampDetachedMs(capMs) }, exec: {
                 pageBound: false,   // runs in the offscreen document
                 cancel: async () => { const answer = await cancelPyCell(o.cell); if (answer.how !== "ended") cancelled = answer; return { confirmed: true, text: pyCancelText(answer) }; },
                 tail: pyTail(o.cell),

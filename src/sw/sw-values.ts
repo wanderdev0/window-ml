@@ -18,7 +18,7 @@ import { defineJob } from "../job-registry";
 
 defineState({
     id: "run.values", scope: "session", realm: "worker", audience: "model", lostOn: [],
-    describe: "Large values the run holds in the value store (whole fetched tables and fetched text bodies past their preview): size, format, where each came from, and whether another session holds it too.",
+    describe: "Large values the run holds in the value store (whole fetched tables, fetched text bodies past their preview, and fetched JSON bodies): size, format, where each came from, and whether another session holds it too.",
     read: async ({ runId }) => {
         if (!runId) return undefined;
         const rows = ((await values()?.rows().catch(() => [])) ?? []).filter((r) => r.sessions.includes(runId));
@@ -71,10 +71,14 @@ export async function storeFetchedBody(body: FetchedBody, source: string): Promi
 /**
  * Store the whole of a text capture the model is shown only a preview of (fetch_url past its 4,000 characters), and return
  * its key (docs/spec/POINTER_VALUES.md, slice 9). The same store, budget and refusal as a fetched table's body.
+ * A text kept as JSON (`json`) is stored only when it parses as JSON, so a pointer typed JSON by it names a value that
+ * is one; any other answers undefined, as a refusal does.
  * @param text the whole text the preview was cut from
  * @param source where it came from (the URL), for the housekeeping log and an eviction's message
+ * @param o `json`: keep it only if it parses as JSON
  */
-export function storeText(text: string, source: string): Promise<string | undefined> {
+export function storeText(text: string, source: string, o?: { json?: boolean }): Promise<string | undefined> {
+    if (o?.json) try { JSON.parse(text); } catch { return Promise.resolve(undefined); }
     return storeFetchedBody({ bytes: text, format: "text" }, source);
 }
 

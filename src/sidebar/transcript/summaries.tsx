@@ -9,6 +9,7 @@ import { stepKey } from "../ui-kit";
 import { truncate } from "../format";
 import { IconWarn } from "../icons";
 import { localHostOf } from "../../local-address";
+import { fetchKey } from "../../fetch-canon";
 import { NOTES_SCHEMA, notesMessages, parseNotes, type LineNote } from "../code/annotate";
 
 // Utility-model auto-summaries (card title, code/action approval summaries) are gated on BOTH the host being able
@@ -246,7 +247,8 @@ export function intentFor(st: AgentStep): Intent | null {
     // "the element …" — a fetch's URL is leaving-the-page-worthy, so style it the same as navigate's.
     if (ri && ri.type === "action") return { verb: ri.verb, kind: ri.kind, target: ri.target, selector: ri.selector, input: ri.input, note: ri.note, submit, crossOrigin: ri.crossOrigin, offMachine: ri.offMachine, asYou: ri.asYou, link: st.tool === "navigate" || st.tool === "fetch_url", local: localTargetOf(st) };
     // A fetch whose render is not an action (a page-built run supplies its own): the sentence from the call's URL.
-    if (st.tool === "fetch_url" && typeof st.arguments?.url === "string") return { verb: "fetch", target: st.arguments.url, link: true, local: localTargetOf(st) };
+    // Named as it will be approved and fetched: an absolute URL in its canonical form (fetch-canon.ts).
+    if (st.tool === "fetch_url" && typeof st.arguments?.url === "string") return { verb: "fetch", target: fetchKey(st.arguments.url), link: true, local: localTargetOf(st) };
     if (ri && ri.type === "elements" && ri.items[0])   // an older/other target render still gives a target + selector
         return { verb: st.tool === "click" ? "Click" : st.tool === "type" ? "Type" : `Run ${st.tool}`, target: ri.items[0].text || ri.items[0].path, selector: ri.items[0].path, submit };
     const sel = typeof st.arguments?.selector === "string" ? (st.arguments.selector as string) : undefined;

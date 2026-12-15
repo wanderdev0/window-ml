@@ -31,7 +31,7 @@ browsers that share the person's hub account.
   out of A and sends it into B, under scopes it already holds. No change to the hub, to certificates, to signing labels
   or to the test vectors, so no `@hub-compat`.
 - **A move needs `approve` AND `drive` on both runtimes (Q2, ruled 2026-12-09).** No new scope name.
-- **Between turns only.** Slice 1 moves a run that is paused or finished: `MOVE_RUN.md`'s shape (a). A running turn is
+- **Between turns only.** Slice 1 moves a run that is stopped or finished: `MOVE_RUN.md`'s shape (a). A running turn is
   refused (see "What is refused").
 - **It arrives with no tab.** On B the run is a run with no tab (`TABLESS_RUN.md`); the person brings it to a tab of B
   with the same-runtime move, if they want it on a page at all.
@@ -275,7 +275,7 @@ session key's `pg_` form after #2310.
   the case where it verified a receipt and did not finish, its worker evicted mid-way, say); without one, "Drop it" is the only action, and its confirmation says "If <A> already gave
   this run up, this copy is the only one. Finish the move from <A> instead." (A's "Moved to <B>" record offers
   "Finish the move" to a device that holds the scopes.)
-- After step 5: an ordinary paused session with no tab, its transcript with a seam "Moved from <A> at <time>", and the
+- After step 5: an ordinary stopped session with no tab, its transcript with a seam "Moved from <A> at <time>", and the
   Python line `gone`. "Bring it to a tab" is the same-runtime move.
 
 Runtime labels come from certificates' durable fields, as notifications use them (`NOTIFICATIONS.md`). Text from a

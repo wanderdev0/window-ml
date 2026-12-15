@@ -25,14 +25,22 @@ before(async () => {
  * Run `cell` with a fresh facade over a fake transport.
  * @param answers Python source of a function `answer(req) -> dict`, given the decoded request; `seq` is filled in
  * @param cell the cell's body (awaits allowed), whose `out` dict is returned
+ * @param opts `sync`: the codec carries a `run_sync` that drives the call to its end in place, as JSPI's does for an
+ *   answer that never suspends (this transport's never does)
  * @returns `{ out, sent }`: what the cell put in `out`, and every request the transport received, as JSON text
  */
-async function facadeRun(answers, cell) {
+async function facadeRun(answers, cell, { sync = false } = {}) {
     const src = `
 import json as _j, base64 as _b, types as _t
 # The harness's own references, taken before the cell runs (a cell may patch the modules): the codec's and the transport's.
 _loads, _dumps = _j.loads, _j.dumps
-_codec = _t.SimpleNamespace(loads=_loads, dumps=_dumps, b64encode=_b.b64encode, b64decode=_b.b64decode)
+def _run_sync(c):
+    try:
+        c.send(None)
+    except StopIteration as s:
+        return s.value
+    raise RuntimeError("the fake transport suspended")
+_codec = _t.SimpleNamespace(loads=_loads, dumps=_dumps, b64encode=_b.b64encode, b64decode=_b.b64decode${sync ? ", run_sync=_run_sync" : ""})
 _sent = []
 ${answers}
 async def _send(raw):
@@ -166,6 +174,44 @@ test("ml.table where the sandbox cannot wait in place is an Absent MlError, and 
         `try:\n    ml.table("#t")\nexcept MlError as e:\n    out["code"] = e.code\nexcept TypeError as e:\n    out["type"] = str(e)\ntry:\n    ml.table(3)\nexcept TypeError as e:\n    out["type"] = str(e)`);
     assert.equal(out.code, "Absent");
     assert.match(out.type, /ml\.table takes a source string/, "a non-string source is a TypeError before anything else");
+    assert.equal(sent.length, 0);
+});
+
+// --- ml.fetch: synchronous as ml.table is, a plain fetch only (docs/spec/ML_TABLE.md, "The member") ---
+
+test("ml.fetch is a member of the facade class, taken without await, named `fetch`", { skip }, async () => {
+    const { out } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `out["on_class"] = "fetch" in type(ml).__dict__\nout["name"] = ml.fetch.__name__`);
+    assert.deepEqual(out, { on_class: true, name: "fetch" });
+});
+
+test("ml.fetch sends the URL, with format only when it is not the default, and answers the wire's dict in place", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": {"url": req["args"][0], "status": 200, "text": "hi"}}`,
+        `r = ml.fetch("https://data.example/a")\nout["text"] = r["text"]\nout["type"] = type(r).__name__\nml.fetch("https://data.example/b", format="html")`, { sync: true });
+    assert.deepEqual(out, { text: "hi", type: "dict" });
+    assert.deepEqual(sent.map((r) => [r.call, r.args]), [["fetch", ["https://data.example/a"]], ["fetch", ["https://data.example/b", { format: "html" }]]]);
+});
+
+test("ml.fetch refuses a non-string URL, a bad format, a mode that needs its own approval and an unknown keyword before anything crosses", { skip }, async () => {
+    const cases = ['ml.fetch(3)', 'ml.fetch("https://a.example", format="pdf")', 'ml.fetch("https://a.example", format=E())',
+        'ml.fetch("https://a.example", credentials=True)', 'ml.fetch("https://a.example", rendered=True)', 'ml.fetch("https://a.example", fresh=True)',
+        'ml.fetch("https://a.example", method="POST")'];
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `class E:\n    def __eq__(self, o):\n        out["eq_ran"] = True\n        return True\nout["errs"] = []\n${cases.map((c) => `try:\n    ${c}\nexcept TypeError as e:\n    out["errs"].append(str(e))`).join("\n")}`, { sync: true });
+    assert.equal(out.errs.length, cases.length, JSON.stringify(out));
+    assert.match(out.errs[0], /takes a URL string, got int/);
+    assert.match(out.errs[1], /format is "markdown" or "html"/);
+    assert.match(out.errs[2], /format is "markdown" or "html"/);
+    for (const [i, k] of [[3, "credentials"], [4, "rendered"], [5, "fresh"]]) assert.match(out.errs[i], new RegExp(`ml\\.fetch\\(${k}=…\\) is not available to code`));
+    assert.match(out.errs[6], /takes no keyword 'method'/);
+    assert.equal(out.eq_ran, undefined, "a format object's __eq__ never runs");
+    assert.equal(sent.length, 0, "nothing crossed");
+});
+
+test("ml.fetch where the sandbox cannot wait in place is an Absent MlError, and nothing crosses", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `try:\n    ml.fetch("https://a.example")\nexcept MlError as e:\n    out["code"] = e.code`);
+    assert.equal(out.code, "Absent");
     assert.equal(sent.length, 0);
 });
 

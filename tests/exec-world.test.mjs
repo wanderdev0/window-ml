@@ -22,9 +22,9 @@ const ROOT = new URL("..", import.meta.url).pathname;
 
 // --- the route: every input ---
 
-const SCRIPTS = { plain: "document.title = 'x'; return 1", pointer: "return @tool:exec.length", current: "return ml.current.messages.length", settings: "return ml.settings().theme.value", sh: "return (await ml.sh.run([\"ls\"])).code", fs: "return await ml.fs.readFile(\"/files/x\", \"utf8\")" };
+const SCRIPTS = { plain: "document.title = 'x'; return 1", pointer: "return @tool:exec.length", current: "return ml.current.messages.length", settings: "return ml.settings().theme.value", sh: "return (await ml.sh.run([\"ls\"])).code", fs: "return await ml.fs.readFile(\"/files/x\", \"utf8\")", view: "return await ml.view.compile(\"({ data }) => <Text>{data.a}</Text>\", \"@tool:a1b2c3d\")" };
 /** Each policy that forces isolation, and none: [approved page, script]. */
-const FORCED = { pointer: [true, SCRIPTS.pointer], current: [true, SCRIPTS.current], sh: [true, SCRIPTS.sh], "unapproved-page": [false, SCRIPTS.plain], none: [true, SCRIPTS.plain] };
+const FORCED = { pointer: [true, SCRIPTS.pointer], current: [true, SCRIPTS.current], sh: [true, SCRIPTS.sh], view: [true, SCRIPTS.view], "unapproved-page": [false, SCRIPTS.plain], none: [true, SCRIPTS.plain] };
 const AVAIL = { userScripts: { userScripts: true, cdp: false }, cdp: { userScripts: false, cdp: true }, none: { userScripts: false, cdp: false } };
 
 /**
@@ -57,7 +57,7 @@ test("the route for every world asked, default world, isolation and policy", () 
         if (r.where === "refused") assert.match(r.result, /^Error: /);
         n++;
     }
-    assert.equal(n, 3 * 2 * 3 * 5);
+    assert.equal(n, 3 * 2 * 3 * 6);
 });
 
 test("the default world, given nothing: a plain exec on an approved page runs in the page's world, as before this parameter", () => {
@@ -70,7 +70,7 @@ test("each refusal of a world says why and what to do instead, and never suggest
     const none = AVAIL.none;
     const iso = routeExec(SCRIPTS.plain, true, none, { world: "isolated" }).result;
     assert.match(iso, /world "isolated" was asked for and no isolated world is available.*Settings → Advanced.*or omit world\.$/);
-    for (const [forced, why] of [["pointer", "it reads pointer values"], ["current", "it reads ml.current"], ["sh", "it runs programs through ml.sh"], ["unapproved-page", "this site is not approved for window.ml"]]) {
+    for (const [forced, why] of [["pointer", "it reads pointer values"], ["current", "it reads ml.current"], ["sh", "it runs programs through ml.sh"], ["view", "it compiles views through ml.view"], ["unapproved-page", "this site is not approved for window.ml"]]) {
         const [approved, js] = FORCED[forced];
         const page = routeExec(js, approved, AVAIL.userScripts, { world: "page" }).result;
         assert.equal(page, `Error: world "page" is refused here: ${why}, so this exec runs only in an isolated world. Omit world.`);
@@ -91,6 +91,32 @@ test("the page is sent the call without its world", () => {
     assert.deepEqual(withoutWorld({ js: "1", world: "page" }), { js: "1" });
     const args = { js: "1" };
     assert.equal(withoutWorld(args), args);
+});
+
+// --- ml.view: the routing regex's misses end unbound or refused, never bound in the main world ---
+
+test("ml.view with no isolated world is refused with its own sentence, and world \"page\" never takes it", () => {
+    const r = routeExec(SCRIPTS.view, true, AVAIL.none);
+    assert.deepEqual([r.where, r.reason], ["refused", "view"]);
+    assert.match(r.result, /^Error: this exec compiles views through ml\.view, which only an isolated world is given, and none is available\. Turn on/);
+    assert.equal(routeExec(SCRIPTS.view, true, AVAIL.userScripts, { world: "page" }).where, "refused");
+    assert.deepEqual(routeExec(SCRIPTS.view, false, AVAIL.none).reason, "unapproved-page", "an unapproved page is refused first, as for ml.sh");
+});
+
+test("a script that reaches ml.view by a form the lexical read misses is routed as plain, where ml.view is not bound", () => {
+    // The main world's ml (injected.ts) has no `view`, and the isolated wrapper binds it only when the worker read it off
+    // the script: so each miss below runs where `ml.view` is undefined (a TypeError), never with a compile bound.
+    const misses = [
+        `return await ml["view"].compile("({ data }) => <Text>{data.a}</Text>", "@tool:a1b2c3d")`,
+        `const k = "vi" + "ew"; return await ml[k].compile("x", "@tool:a1b2c3d")`,
+        `const { view: v } = ml; return await v.compile("x", "@tool:a1b2c3d")`,
+    ];
+    for (const js of misses) {
+        assert.deepEqual(routeExec(js, true, AVAIL.userScripts), { where: "main", reason: "plain" }, js);
+        assert.equal(routeExec(js, true, AVAIL.userScripts, { defaultWorld: "isolated" }).reason, "default", `${js}: isolated only by the default, which binds no view`);
+    }
+    // An alias still names `ml.view` literally, so it is read and isolated, where the member is bound.
+    assert.deepEqual(routeExec(`const v = ml.view; return await v.compile("x", "@tool:a1b2c3d")`, true, AVAIL.userScripts), { where: "isolated", how: "userScripts", reason: "view" });
 });
 
 // --- the build constant and the stored setting ---
@@ -367,7 +393,7 @@ test("on the default build, a world-less read-only survey still auto-answers on 
 
 /** Every reason, placed: `page` keeps the survey's page leg, `script` is read off the script and loses it, `call` is
  *  never read off the script (the page's approval, the call's `world`, the default world). An unplaced one fails. */
-const LEG = { plain: "page", sh: "script", fs: "script", current: "script", settings: "script", pointer: "script", "unapproved-page": "call", requested: "call", default: "call" };
+const LEG = { plain: "page", sh: "script", fs: "script", view: "script", current: "script", settings: "script", pointer: "script", "unapproved-page": "call", requested: "call", default: "call" };
 
 test("every route reason is placed for the survey's page leg, and only a plain script keeps it", () => {
     assert.deepEqual([...EXEC_REASONS].sort(), Object.keys(LEG).sort(), `a reason is not placed: ${EXEC_REASONS.filter((r) => !(r in LEG))}`);

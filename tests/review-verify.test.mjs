@@ -154,6 +154,7 @@ const ENVELOPE = {
     verifyRequest: "plumbing",  // checkVerifyRequest
     textValue: "plumbing",      // read only off an envelope the worker made itself (sw-run-host.ts workerEnvelopes); a page's is ignored
     textChars: "plumbing",      // beside textValue, the same gate; it only sizes the cut line the loop writes
+    textKind: "plumbing",       // beside textValue, the same gate; the loop reads it only with the stored whole it describes, to type the pointer
     redactions: "plumbing",     // where a scrub inside the tool cut; the textValue gate (workerEnvelopes), so a page's is dropped
     cite: "plumbing",           // mint and name the step's pointer (a running task's tail); the textValue gate (workerEnvelopes), and the loop honours it only for a worker builtin
 };

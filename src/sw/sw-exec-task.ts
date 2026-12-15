@@ -14,7 +14,7 @@
 // terminate; no pause → our script was idle at an await. Unarmed, nothing is ever sent: a terminate that is not answered
 // lands on the next script on the thread, whoever's it is. Every verdict also refuses the script's further `ml.*` calls.
 
-import { detachTask, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
+import { detachTask, firstLine, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
 import { runControllers, runInboxes } from "./sw-runs";
@@ -331,6 +331,8 @@ const freshTag = (): string => Array.from(crypto.getRandomValues(new Uint8Array(
 export interface LeasedExec<R> {
     runId: string;
     tabId: number;
+    /** The script: its first non-blank line is what the person's task list says it runs ("exec" when it has none). */
+    code?: string;
     /** The tool call's step seq, for the run log. */
     seq?: number;
     /** The model's own estimate (`expect_ms`), or null: it replaces the lease. */
@@ -418,7 +420,8 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
                 tailAbsent: EXEC_TAIL_ABSENT,
                 settled,
             };
-            const id = detachTask(o.runId, { tool: "exec", startedMs: t0, leaseMs, expectMs: o.expectMs, exec });
+            // Through the debugger the cancel ends the script; in the userScripts world it only stops the run waiting (rule 3).
+            const id = detachTask(o.runId, { tool: "exec", startedMs: t0, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) || "exec" } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), stopCost: o.how === "cdp" ? "kills-process" : "stops-waiting", exec });
             capTimer = setTimeout(() => void cancelOnce("cap"), Math.max(0, EXEC_DETACHED_MAX_MS - (Date.now() - t0)));
             const armedNow = arm ? await Promise.race([arm.armed, sleep(EXEC_ARM_MS, false)]) : false;
             recordRunLog(o.runId, { subsystem: "exec", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}), how: o.how, armed: armedNow } });

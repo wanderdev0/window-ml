@@ -86,6 +86,10 @@ export interface ToolResult {
     /** The length in characters of the whole `textValue` names, so the loop can tell the model how much its cut copy
      *  leaves out (the cut line). Set beside `textValue`, and trusted on the same terms. */
     textChars?: number;
+    /** `"json"`: the whole `textValue` names was kept as JSON (the keep parsed it), so the step's pointer is a JSON value
+     *  whatever its model-facing copy opens with (fetch_url's "Fetched" line). Set beside `textValue`, trusted on the
+     *  same terms, and read only with it. */
+    textKind?: "json";
     /** Where a scrub INSIDE the tool cut a registered value out of `content` (a detached cell's tail, a task's tail or
      *  outcome): offsets in `content`, which the loop's own scrub carries into the step's `redactions`. Trusted on the same
      *  terms as `textValue` (SECRET_HANDLES.md, "Cuts made inside a tool"). */

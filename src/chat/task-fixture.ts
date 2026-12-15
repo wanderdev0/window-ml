@@ -2,7 +2,7 @@
 // (the async lane's step 5): every status, every stop cost, both marks, a gone session with a task that survives it, a
 // summary at the 120-character cap. Stop is a stub that records each call (docs/spec/CHAT_PAGE.md, "Background tasks").
 
-import type { TaskFeed, TaskRow } from "./task-rows";
+import type { TaskFeed, TaskRow } from "../contract/contract-debug";
 
 /** The longest summary the worker sends: 119 characters and the "…" it cuts with. */
 export const SUMMARY_AT_CAP = `${"python3 -m pytest tests/ -x --maxfail=3 --durations=20 -k 'not slow and not network' --junitxml=out/report.xml --cov".padEnd(119, "x")}…`;

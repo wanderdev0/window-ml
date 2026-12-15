@@ -26,6 +26,7 @@ import type { NeutralMessage } from "../contract/contract-chat";
 import { cleanTitle, titleMessages } from "../session/session-title";
 import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
+import { bindTaskFeed } from "./sw-task-feed";
 import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -831,6 +832,7 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
 });
 
 bindTaskRows(sessionServer);
+bindTaskFeed(sessionServer, localRuntimeId, isLocalRuntime);
 // A row withheld before the registry's first read, or sent before a value was registered, is sent again scrubbed.
 onRegistryChanged(() => sessionServer.reshow());
 

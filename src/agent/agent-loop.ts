@@ -55,6 +55,8 @@ export interface ToolRunResult { result: string; elements?: unknown[]; renderIn?
     textValue?: string;
     /** the stored whole's length in characters (ToolResult.textChars) */
     textChars?: number;
+    /** the stored whole was kept as JSON (ToolResult.textKind); read only beside `textValue` */
+    textKind?: "json";
     /** Where a scrub inside the tool cut, offsets in `result` (ToolResult.redactions); the host sets it on the same terms
      *  as `textValue`. */
     redactions?: RedactionCut[];
@@ -1325,7 +1327,10 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // for a tool the worker ran itself.
                 const value = (r?.type === "table" ? r.value : df?.value) ?? (!tbl && typeof tr?.textValue === "string" ? tr.textValue : undefined);
                 if (value) opts.claimValue?.(value);
-                const looksJson = /^\s*[[{]/.test(result);
+                // A JSON pointer by the model's copy's shape, or by the tool's word that the whole it kept was kept as JSON
+                // (fetch_url, whose copy opens with its "Fetched" line). The word counts only beside the stored whole it
+                // describes, which the host passes only for a tool the worker ran itself, and whose keep parsed it.
+                const looksJson = /^\s*[[{]/.test(result) || (!!value && value === tr?.textValue && tr?.textKind === "json");
                 const kind: TokenKind = tbl ? "table"
                     // A python_exec that drew a figure is an IMAGE pointer too: typed text, a listing called it "text 40
                     // chars" and nothing told the model there was a picture to `look` at.

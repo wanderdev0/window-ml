@@ -117,6 +117,15 @@ const KEEP_DONE = 20;
 /** A finished record and its log are kept at least this long whatever the count, so the pass that ends a job cannot
  *  prune it before its waiter reads it (2026-12-07: nine `wait`s found "no ticket" that way). */
 const PRUNE_AGE_MS = 60 * 60_000;
+/** Pruned records' logs are MOVED here, not deleted, so a ticket pruned just before its waiter arrives can still be
+ *  read, and `wait`'s "no ticket" can name `pruned/<ticket>.log` for an archived ticket. Bounded by count: the archive
+ *  must not become the next disk finding. */
+const ARCHIVE_DIR = "pruned";
+/** How many archive entries and logs the queue keeps (oldest go first; ticket names lead with the timestamp). */
+export const ARCHIVE_KEEP = 200;
+/** How many of the newest footprints the lost-record check reads: wider than KEEP_DONE, since a burst of short runs can
+ *  end more than 20 between two reads. */
+const LOST_FOOTPRINTS = 200;
 /** Footprints of the last this-many runs of a kind (or of a shape) decide the price. */
 const FOOTPRINTS_USED = 40;
 /** A run shorter than this is not measured: it never filled its workers. */
@@ -431,18 +440,58 @@ function writeState(dir, state) {
     fs.renameSync(tmp, file);
 }
 
+/** Every parsable line of the queue's prune archive, oldest first: one per pruned record. */
+function readPruned(dir) {
+    let lines = [];
+    try { lines = fs.readFileSync(path.join(dir, "pruned.jsonl"), "utf8").split("\n").filter(Boolean); } catch { /* none yet */ }
+    return lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+}
+
+/** Keep only the newest ARCHIVE_KEEP archive entries and logs: the archive is the last hour of prunes, not a second
+ *  queue. Ticket names lead with the timestamp, so name order is age order for the logs. */
+function boundArchive(dir) {
+    const index = path.join(dir, "pruned.jsonl");
+    try {
+        const lines = fs.readFileSync(index, "utf8").split("\n").filter(Boolean);
+        if (lines.length > ARCHIVE_KEEP) fs.writeFileSync(index, `${lines.slice(-ARCHIVE_KEEP).join("\n")}\n`);
+    } catch { /* none yet */ }
+    try {
+        const adir = path.join(dir, ARCHIVE_DIR);
+        const logs = fs.readdirSync(adir).filter((n) => n.endsWith(".log")).sort();
+        for (const n of logs.slice(0, Math.max(0, logs.length - ARCHIVE_KEEP))) fs.rmSync(path.join(adir, n), { force: true });
+    } catch { /* none yet */ }
+}
+
 // Queue folders already warned about, so one process names a stale writer once rather than on every read.
 const staleWarned = new Set();
 
 /** Name the stale writer behind a mark {@link staleStart} found, once per queue folder: its owner reaps this queue
  *  and, under a locale other than the one it wrote under, reads live jobs as gone — freeing slots a live suite holds
- *  while starving the tickets it abandons. Reaping is NOT skipped; the line only names the copy that must pull. */
+ *  while starving the tickets it abandons. Reaping is NOT skipped; the line only names the copy that must merge main. */
 function warnStale(state, dir, warn = console.error) {
     if (staleWarned.has(dir)) return;
     const mark = staleWriter(state);
     if (!mark) return;
     staleWarned.add(dir);
-    warn(`test-slot: ${mark.ticket}'s start time "${mark.started}" was written by a copy from before 2026-11-22, which compares start times as text: under a locale other than the one it wrote under it reaps live jobs and frees their slots. Pull those clones (grep -c sameStart scripts/test-slot.mjs is 0 on a copy that must).`);
+    warn(`test-slot: ${mark.ticket}'s start time "${mark.started}" was written by a copy from before 2026-11-22, which compares start times as text: under a locale other than the one it wrote under it reaps live jobs and frees their slots. A copy older than #2294 also keeps only the newest ${KEEP_DONE} finished records, by submission order, so it deletes records and logs this copy keeps. Merge main in that clone (an old copy prints 0 for grep -c sameStart scripts/test-slot.mjs, and 0 for grep -c PRUNE_AGE_MS scripts/test-slot.mjs).`);
+}
+
+/** Queue folders whose lost-record line has been said, so one process names a loss once rather than on every read. */
+const lostWarned = new Set();
+
+/** Name a finished ticket the queue no longer holds, ONCE per folder: its footprint says it ended inside the hour and
+ *  neither the records nor the archive account for it, so a copy that is not this one removed it. Only a copy older
+ *  than #2294 prunes by submission order with no hour (2026-12-07: nine `wait`s found "no ticket"; 2026-12-08: a
+ *  record eight minutes old was gone with its log). The exit code is untouched; the queue is reaped as ever. */
+function warnLost(state, dir, warn = console.error) {
+    if (lostWarned.has(dir)) return;
+    const kept = new Set(state.jobs.map((j) => j.ticket));
+    const archived = new Set(readPruned(dir).map((p) => p?.ticket));
+    const now = Date.now();
+    const lost = readFootprints(dir).slice(-LOST_FOOTPRINTS).find((f) => f?.ticket && f.at && !kept.has(f.ticket) && !archived.has(f.ticket) && now - Date.parse(f.at) < PRUNE_AGE_MS);
+    if (!lost) return;
+    lostWarned.add(dir);
+    warn(`test-slot: the record of ticket ${lost.ticket}, which ended ${age(lost.at)} ago, is gone from the queue. A clone whose test-slot.mjs is older than #2294 deleted it: that copy keeps only the newest ${KEEP_DONE} finished records, by submission order, so a record that ended minutes ago can be deleted. Merge main in that clone. An old copy prints 0 for: grep -c PRUNE_AGE_MS scripts/test-slot.mjs`);
 }
 
 /** Run `fn(state)` with the queue locked, reaping dead holders and starting the head job on the way out. A queue
@@ -452,6 +501,7 @@ function withQueue(dir, fn, deps = {}) {
     return withFileLock(path.join(dir, "queue.lock"), () => {
         const state = readState(dir);
         warnStale(state, dir, deps.warn);
+        warnLost(state, dir, deps.warn);
         const out = fn(state);
         const reaped = reap(state, deps.probe, deps, dir);
         const started = startNext(state, dir, deps);
@@ -528,9 +578,18 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
     const beyond = [...done].sort((a, b) => ended(a) - ended(b)).slice(0, Math.max(0, done.length - KEEP_DONE));
     for (const j of beyond) {
         if (nowMs - ended(j) < PRUNE_AGE_MS) continue;
-        try { if (j.log) fs.rmSync(j.log, { force: true }); } catch { /* gone */ }
+        // The record goes; its LOG is moved to the archive and indexed, not deleted. A ticket pruned a moment before
+        // its waiter arrives still has its ending to read, and a record that vanishes with no archive line is what
+        // warnLost names as a foreign prune rather than this copy's own.
+        try {
+            const adir = path.join(dir, ARCHIVE_DIR);
+            fs.mkdirSync(adir, { recursive: true });
+            if (j.log && fs.existsSync(j.log)) fs.renameSync(j.log, path.join(adir, `${j.ticket}.log`));
+            fs.appendFileSync(path.join(dir, "pruned.jsonl"), `${JSON.stringify({ ticket: j.ticket, endedAt: j.endedAt ?? null, prunedBy: reaper(now), why: "end-order" })}\n`);
+        } catch { /* the prune goes on */ }
         state.jobs.splice(state.jobs.indexOf(j), 1);
     }
+    boundArchive(dir);
     return reaped;
 }
 
@@ -794,9 +853,12 @@ export async function waitFor(ticket, { dir = slotDir(), log = (s) => console.er
         if (!q.job) {
             // A pruned ticket's FOOTPRINT still says when it ended (both exports strip the record, not the footprints):
             // name the ending instead of a bare "no ticket", so a waiter can tell a finished-and-pruned job from a typo.
+            // A record this copy pruned is in the archive, and the error names where its log went.
+            const archived = readPruned(dir).some((p) => p?.ticket === ticket);
+            const where = archived ? `; its log is archived at ${ARCHIVE_DIR}/${ticket}.log` : "";
             const seen = (deps.readFootprints ?? readFootprints)(dir).findLast((f) => f.ticket === ticket && f.at);
-            if (seen) throw new Error(`test-slot: no ticket ${ticket}: it finished ${age(seen.at)} ago after ${mins(seen.durationMs ?? 0)}${Number.isInteger(seen.exit) ? ` with exit ${seen.exit}` : " (its footprint records no exit)"}, and the queue pruned its record (finished records are kept an hour, and the newest ${KEEP_DONE} finished)`);
-            throw new Error(`test-slot: no ticket ${ticket} (finished jobs are kept for the last ${KEEP_DONE})`);
+            if (seen) throw new Error(`test-slot: no ticket ${ticket}: it finished ${age(seen.at)} ago after ${mins(seen.durationMs ?? 0)}${Number.isInteger(seen.exit) ? ` with exit ${seen.exit}` : " (its footprint records no exit)"}, and the queue pruned its record (finished records are kept an hour, and the newest ${KEEP_DONE} finished)${where}`);
+            throw new Error(`test-slot: no ticket ${ticket} (finished jobs are kept for the last ${KEEP_DONE})${where}`);
         }
         if (!["queued", "running"].includes(q.job.state)) {
             if (tail && q.job.log) { try { log(fs.readFileSync(q.job.log, "utf8").split("\n").slice(-tail).join("\n")); } catch { /* no log */ } }

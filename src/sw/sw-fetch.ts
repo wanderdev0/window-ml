@@ -337,8 +337,11 @@ async function parquetResult(requested: string, r: { res: Response; bytes: Array
  *  callback rather than a store call because the caller may still withhold the result (a redirect off the approved
  *  origin), and a body nobody was given must not be stored.
  *
- *  `judge`, when given, decides every redirect hop of every rung before its target is requested (sw-redirects.ts). */
-export async function fetchUrlContent(url: string, credentials = false, format: FetchFormat = "markdown", keep?: KeepBody, judge?: HopJudge): Promise<FetchResult> {
+ *  `judge`, when given, decides every redirect hop of every rung before its target is requested (sw-redirects.ts).
+ *
+ *  `onlyAsked` skips rungs 2 and 3: no URL but the one asked (and its judged hops) is requested, so the Markdown is rung 1's
+ *  or the conversion of that body. A cell's `ml.fetch` sets it: a twin is another URL, which its rule does not cover. */
+export async function fetchUrlContent(url: string, credentials = false, format: FetchFormat = "markdown", keep?: KeepBody, judge?: HopJudge, onlyAsked = false): Promise<FetchResult> {
     // A URL whose extension already names a data/code file never negotiates: there is no prose twin, and
     // sending a Markdown-first Accept to an API that honours it could change what comes back.
     const dataShape = ["json", "csv", "parquet", "arrow", "code"].includes(typeFromExtension(url)?.type || "");
@@ -388,9 +391,11 @@ export async function fetchUrlContent(url: string, credentials = false, format: 
     const landed = first.res.url || url;
 
     // ---- rung 2: the twin the page DECLARES ----
-    const declaredHref = markdownAlternateHref(first.text);
-    const declared = resolveMarkdownAlternate(declaredHref, landed);
-    if (!declared) {
+    const declaredHref = onlyAsked ? null : markdownAlternateHref(first.text);
+    const declared = onlyAsked ? null : resolveMarkdownAlternate(declaredHref, landed);
+    if (onlyAsked) {
+        record({ strategy: "declared", url: "", outcome: "skipped", note: "only the URL asked is requested" });
+    } else if (!declared) {
         record({ strategy: "declared", url: declaredHref || "", outcome: "skipped",
                  note: declaredHref ? "declared, but cross-origin — a page-supplied URL doesn't ride this page's grant" : "the page declares none" });
     } else {
@@ -410,9 +415,11 @@ export async function fetchUrlContent(url: string, credentials = false, format: 
     }
 
     // ---- rung 3: the derived sibling (the guess) ----
-    const sibling = markdownSiblingUrl(landed);
+    const sibling = onlyAsked ? null : markdownSiblingUrl(landed);
     let origin = ""; try { origin = new URL(landed).origin; } catch { /* keep "" */ }
-    if (!sibling) {
+    if (onlyAsked) {
+        record({ strategy: "sibling", url: "", outcome: "skipped", note: "only the URL asked is requested" });
+    } else if (!sibling) {
         record({ strategy: "sibling", url: "", outcome: "skipped", note: "nothing to derive from this URL" });
     } else if (origin && noSiblingOrigins.has(origin)) {
         record({ strategy: "sibling", url: sibling, outcome: "skipped", note: "skipped — this origin has no .md siblings (seen earlier)" });

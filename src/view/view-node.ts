@@ -16,6 +16,10 @@ export const VIEW_MAX_ERRORS = 10;
 /** How many key names an error's key list names before it says how many more there are. PROVISIONAL (the spec's "Caps"). */
 export const VIEW_MAX_KEYS = 20;
 
+/** How many UTF-16 code units of one key name an error's key list shows before it cuts the name and counts the rest: a key
+ *  can be a hostile page's text (a prompt), and the count cap alone would pass it whole. PROVISIONAL (the spec's "Caps"). */
+export const VIEW_MAX_KEY_CHARS = 64;
+
 /** What a component's children may be: text and slots, other components, `Li` only, or nothing. */
 export type ChildRule = "cells" | "blocks" | "items" | "none";
 
