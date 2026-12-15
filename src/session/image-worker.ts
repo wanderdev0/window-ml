@@ -57,8 +57,9 @@ async function toWebp(url: string): Promise<string | null> {
 
 // One at a time: an encode holds a few hundred MB for a large screenshot, and nothing waits on the answer.
 let queue: Promise<void> = Promise.resolve();   // state: plumbing
-// Thumbnails (thumb-draw.ts) keep their own line, so a grid waits behind at most the compaction encode running now, never
-// behind a whole batch; the offscreen document's host (thumb-host.ts) sends them one at a time.
+// Thumbnails (thumb-draw.ts) keep their own line. The offscreen document runs this script twice (worker-slot.ts), one
+// worker for compaction and one for thumbnails, so a thumbnail never waits on an encode, and the thumbnail worker never
+// loads libwebp (`load` runs on the first compaction only); thumb-host.ts sends thumbnails one at a time.
 let thumbs: Promise<void> = Promise.resolve();   // state: plumbing
 self.onmessage = (e: MessageEvent<{ id: number; url: string } | { id: number; thumb: ThumbDrawRequest }>) => {
     if ("thumb" in e.data) {
