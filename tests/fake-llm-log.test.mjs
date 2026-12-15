@@ -9,8 +9,31 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { startFakeLlm } from "./e2e/fake-llm.mjs";
 import { buildFakeLog, shouldAttachFakeLog } from "./e2e/fake-log.mjs";
+import { MARKED, markIndex, scan } from "../scripts/js-scan.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const E2E_DIR = path.join(ROOT, "tests", "e2e");
+const FIXTURE_MODULE = path.join(E2E_DIR, "fake-log-fixture.mjs");
+
+/** Relative paths of every .mjs file under `dir`, recursively, sorted; node_modules skipped. */
+function mjsFilesUnder(dir) {
+    const out = [];
+    const walk = (d) => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            if (e.name === "node_modules") continue;
+            const p = path.join(d, e.name);
+            if (e.isDirectory()) walk(p);
+            else if (e.isFile() && e.name.endsWith(".mjs")) out.push(path.relative(dir, p));
+        }
+    };
+    walk(dir);
+    return out.sort();
+}
+
+/** Relative paths of every file under `dir` that playwright.config's testMatch /.*\.spec\.mjs$/ keeps. */
+function specFilesUnder(dir) {
+    return mjsFilesUnder(dir).filter((rel) => /.*\.spec\.mjs$/.test(rel));
+}
 
 /** POST one chat request to the fake. */
 async function chat(fake, content, tools = true) {
@@ -70,14 +93,37 @@ test("shouldAttachFakeLog writes nothing for a clean pass or expected failure, a
 });
 
 // --- every e2e spec gets the hook: import it from the fixture module, never straight from @playwright/test ---
-test("every e2e spec imports test from fake-log-fixture.mjs and none imports @playwright/test directly", () => {
-    const dir = path.join(ROOT, "tests", "e2e");
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".spec.mjs")).sort();
-    assert.ok(files.length > 0, "there are e2e spec files to check");
-    for (const f of files) {
-        const src = fs.readFileSync(path.join(dir, f), "utf8");
-        assert.match(src, /from "\.\/fake-log-fixture\.mjs";/, `${f} imports the Playwright test fixture, so its spec file gets the fake-log hook`);
-        assert.doesNotMatch(src, /from "@playwright\/test";/, `${f} imports test straight from @playwright/test, which would skip the hook`);
+test("every file playwright.config's testMatch keeps under tests/e2e imports test from fake-log-fixture.mjs and none imports @playwright/test directly", () => {
+    const files = specFilesUnder(E2E_DIR);
+    assert.ok(files.includes("cross-page.spec.mjs"), "there are e2e spec files to check");
+    for (const rel of files) {
+        const file = path.join(E2E_DIR, rel);
+        const src = fs.readFileSync(file, "utf8");
+        const specifiers = [...src.matchAll(/from\s*["']([^"']+)["']/g)].map((m) => m[1]);
+        const importsFixture = specifiers.some((s) => s.startsWith(".") && path.resolve(path.dirname(file), s) === FIXTURE_MODULE);
+        assert.ok(importsFixture, `${rel} imports the Playwright test fixture, so its spec file gets the fake-log hook`);
+        assert.doesNotMatch(src, /from\s*["']@playwright\/test["']/, `${rel} imports from @playwright/test, which skips the hooked test`);
+    }
+});
+
+// --- no other e2e module can hand a spec Playwright's unhooked test ---
+test("no tests/e2e .mjs other than fake-log-fixture.mjs imports or re-exports test from @playwright/test", () => {
+    const files = mjsFilesUnder(E2E_DIR);
+    assert.ok(files.includes("harness.mjs"), "there are tests/e2e .mjs files to check");
+    for (const rel of files) {
+        const file = path.join(E2E_DIR, rel);
+        if (path.resolve(file) === FIXTURE_MODULE) continue;
+        const { code, strings } = scan(fs.readFileSync(file, "utf8"));
+        for (const m of code.matchAll(new RegExp(`\\b(?:import|export)\\b([^;]*?)\\bfrom\\s*${MARKED}`, "g"))) {
+            if (strings[markIndex(m[2])]?.value !== "@playwright/test") continue;
+            const clause = m[1].trim();
+            if (/\btest\b/.test(clause) || clause.includes("*")) {
+                assert.fail(`${rel} imports or re-exports test from @playwright/test (${clause}); import the hooked test from fake-log-fixture.mjs instead`);
+            }
+        }
+        for (const m of code.matchAll(new RegExp(`\\bimport\\s*\\(\\s*${MARKED}\\s*\\)`, "g"))) {
+            assert.notEqual(strings[markIndex(m[1])]?.value, "@playwright/test", `${rel} dynamically imports @playwright/test; import the hooked test from fake-log-fixture.mjs instead`);
+        }
     }
 });
 
