@@ -128,6 +128,8 @@ one map (`wireByClient`), so the later `ML_ANSWER` serves both. Each entry names
 one sandbox is never bound to the other (that cell runs with no wire), and each side relays a call only on an entry of
 its own. An answer therefore never crosses between the two workers even if two handles were ever equal; the service
 worker's handles being unique is a second guard, not the only one. The entry is deleted at every end a cell has.
+`ML_ANSWER` is answered only to the service worker: a sender with a tab, or from another extension, gets no answer and
+reaches no cell.
 
 ## `ml.fetch` over the wire
 
