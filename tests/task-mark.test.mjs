@@ -35,6 +35,24 @@ test("backgroundOf: null and undefined are none, a falsy noTab is dropped, a bad
     assert.notEqual(out, input);
 });
 
+test("backgroundOf: stopped is clamped to waiting, dropped when 0 or bad, and never makes a marker on its own", () => {
+    // Every pairing of a small waiting and stopped, so the clamp is enumerated rather than sampled.
+    for (const waiting of [0, 1, 2]) {
+        for (const stopped of [undefined, 0, 1, 2, 3, -1, NaN, 1.7]) {
+            const got = backgroundOf({ running: 1, waiting, ...(stopped !== undefined ? { stopped } : {}) });
+            const want = Math.min(typeof stopped === "number" && stopped > 0 ? Math.floor(stopped) : 0, waiting);
+            assert.equal(got.stopped, want ? want : undefined, `waiting ${waiting}, stopped ${stopped}: ${JSON.stringify(got)}`);
+            assert.ok((got.stopped ?? 0) <= got.waiting, "stopped never exceeds waiting");
+        }
+    }
+    assert.equal(backgroundOf({ running: 0, waiting: 0, stopped: 2 }), undefined, "stopped alone is no marker");
+});
+
+test("UPGRADE: a marker with no stopped field (an older runtime) reads as none stopped, and the card's mark ignores it", () => {
+    assert.deepEqual(backgroundOf({ running: 0, waiting: 2 }), { running: 0, waiting: 2 });
+    assert.equal(taskMarkText({ running: 0, waiting: 2, stopped: 2 }), taskMarkText({ running: 0, waiting: 2 }), "the mark counts waiting as it is");
+});
+
 // --- the mark's wording ---
 
 test("no tasks, or both counts 0, is no mark", () => {

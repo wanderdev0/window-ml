@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
+const { taskAlert, taskCounts } = await import("../src/chat/reminders.ts");
 
 const SITE_URL = "https://site.example/page";
 const T = { timeout: 30000 };
@@ -48,7 +49,12 @@ async function settled(config = {}) {
     };
     assert.ok(await until(() => row()), "the row is listed");
     const bgOf = () => row()?.background;
-    return { bg, hash, openTabs, idle, row, bgOf, detach: () => bg.context.__mlDetachTaskForTest(hash, "ml.sh") };
+    /** Every background value the index sent for the run, in order: each is a report a surface compares with the last. */
+    const history = () => port.messages.filter((m) => m.type === "index" && m.update.type === "upsert" && m.update.session.id.hash === hash).map((m) => m.update.session.background);
+    const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
+    const stop = (id) => bg.send({ type: "TASK_CANCEL", payload: { session: `local:${hash}`, run: hash, id } }, EXT).then((x) => x.data ?? x);
+    const feed = async () => (await bg.send({ type: "TASK_LIST" }, EXT)).data;
+    return { bg, hash, openTabs, idle, row, bgOf, history, stop, feed, detach: (extra) => bg.context.__mlDetachTaskForTest(hash, "ml.sh", undefined, extra) };
 }
 
 // --- the row carries the run's background tasks (rule 4b, "A session with no tab shows it") ---
@@ -154,6 +160,114 @@ test("a releaseAt reader puts the deadline on the row, with or without tasks", T
     k.setReleaseAtReader(null);
     await k.refreshTaskRow(r.hash);
     assert.ok(await until(() => r.bgOf()?.releaseAt === undefined));
+});
+
+// --- what a notification reads off the row: the person's own Stop, and privacy mode (NOTIFICATIONS.md) ---
+
+/** What the surfaces would announce for this row going from `before` to `now` while not looked at (reminders.ts). */
+const announce = (before, now) => taskAlert(taskCounts([["local:x", { background: before }]]), taskCounts([["local:x", { background: now }]]), false);
+
+test("a task the person stops from the task list is waiting and stopped on the row, and announces nothing", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const t = r.detach();
+    assert.ok(await until(() => r.bgOf()?.running === 1));
+    const before = r.bgOf();
+    assert.deepEqual(await r.stop(t.id), { confirmed: true });
+    assert.ok(await until(() => r.bgOf()?.waiting === 1), JSON.stringify(r.bgOf()));
+    assert.deepEqual(r.bgOf(), { running: 0, waiting: 1, stopped: 1 });
+    assert.equal(announce(before, r.bgOf()), null, "the person's own Stop was announced");
+});
+
+test("a Stop the executor does not confirm (orphaned) is stopped too, and announces nothing", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const t = r.detach({ unconfirmed: true });
+    assert.ok(await until(() => r.bgOf()?.running === 1));
+    const before = r.bgOf();
+    assert.deepEqual(await r.stop(t.id), { confirmed: false });
+    assert.ok(await until(() => r.bgOf()?.waiting === 1));
+    assert.deepEqual(r.bgOf(), { running: 0, waiting: 1, stopped: 1 });
+    assert.equal(announce(before, r.bgOf()), null);
+});
+
+test("Stop all of several running tasks while hidden announces nothing, at every row the surface could see on the way", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const ts = [r.detach(), r.detach(), r.detach()];
+    assert.ok(await until(() => r.bgOf()?.running === 3));
+    await Promise.all(ts.map((t) => r.stop(t.id)));
+    assert.ok(await until(() => r.bgOf()?.waiting === 3), JSON.stringify(r.bgOf()));
+    assert.deepEqual(r.bgOf(), { running: 0, waiting: 3, stopped: 3 });
+    assert.equal(announce({ running: 3, waiting: 0 }, r.bgOf()), null);
+    // Every row the index sent on the way, each compared with the one before it, as a surface would.
+    const h = r.history();
+    assert.ok(h.length >= 2, JSON.stringify(h));
+    for (let i = 1; i < h.length; i++) assert.equal(announce(h[i - 1], h[i]), null, `step ${i}: ${JSON.stringify(h[i - 1])} -> ${JSON.stringify(h[i])}`);
+});
+
+test("a person's Stop beside a task that finishes on its own announces the finished one only", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const a = r.detach(), b = r.detach();
+    assert.ok(await until(() => r.bgOf()?.running === 2));
+    const before = r.bgOf();
+    await r.stop(a.id);
+    b.finish({ text: "built" });
+    assert.ok(await until(() => r.bgOf()?.waiting === 2), JSON.stringify(r.bgOf()));
+    assert.deepEqual(r.bgOf(), { running: 0, waiting: 2, stopped: 1 });
+    assert.deepEqual(announce(before, r.bgOf()), { id: "task-done", title: "1 background task finished", body: "Open window.ml to see it." });
+});
+
+test("a person's Stop survives an eviction: the rebuilt row is still stopped, so the restart announces nothing", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const t = r.detach();
+    assert.ok(await until(() => r.bgOf()?.running === 1));
+    await r.stop(t.id);
+    assert.ok(await until(() => r.bgOf()?.stopped === 1));
+    const before = r.bgOf();
+    await r.bg.context.__mlEvictForTest();
+    assert.ok(await until(() => r.bgOf()?.waiting === 1 && r.bgOf()?.stopped === 1), `the rebuilt row lost the Stop: ${JSON.stringify(r.bgOf())}`);
+    assert.equal(announce(before, r.bgOf()), null);
+    assert.equal(r.bg.sessionStore[`ml_tasks:${r.hash}`].find((x) => x.id === t.id)?.personStopped, true, "the stored row keeps it");
+});
+
+test("UPGRADE: a stored row from before personStopped hydrates as not stopped, waiting as before", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const t = r.detach();
+    assert.ok(await until(() => r.bgOf()?.running === 1));
+    await r.stop(t.id);
+    assert.ok(await until(() => r.bgOf()?.stopped === 1));
+    // The same row as a build before this one wrote it: no personStopped field.
+    const rows = r.bg.sessionStore[`ml_tasks:${r.hash}`].map(({ personStopped, ...rest }) => rest);
+    r.bg.sessionStore[`ml_tasks:${r.hash}`] = rows;
+    await r.bg.context.__mlEvictForTest();
+    assert.ok(await until(() => r.bgOf()?.waiting === 1 && r.bgOf()?.stopped === undefined), JSON.stringify(r.bgOf()));
+});
+
+test("the card's mark and the model are unchanged by a Stop: agent-tasks carries running and waiting only", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const notices = () => r.bg.tabMessages.filter(([tab, m]) => tab === 7 && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-tasks" && m.event.id === r.hash).map(([, m]) => m.event);
+    const t = r.detach();
+    assert.ok(await until(() => r.bgOf()?.running === 1));
+    await r.stop(t.id);
+    assert.ok(await until(() => notices().at(-1)?.background?.waiting === 1), JSON.stringify(notices()));
+    assert.deepEqual(notices().at(-1).background, { running: 0, waiting: 1 }, "the card's notice gained a field");
+});
+
+test("PRIVACY (a stated limit): a covered run's finished task reaches its row's count, and the task list lists it blank", T, async () => {
+    const r = await settled({ taskNotifyOnly: true });
+    const t = r.detach({ what: "git status" });
+    assert.ok(await until(() => r.bgOf()?.running === 1));
+    r.bg.setLocal({ privacyMode: { all: false, tabs: [7], urls: {}, pending: [] } });
+    for (let i = 0; i < 40; i++) await tick();
+    const before = r.bgOf();
+    t.finish({ text: "built" });
+    assert.ok(await until(() => r.bgOf()?.waiting === 1), JSON.stringify(r.bgOf()));
+    assert.deepEqual(r.bgOf(), { running: 0, waiting: 1 }, "the covered run's count reaches the summary");
+    const listed = (await r.feed()).rows.find((x) => x.id === t.id);
+    assert.equal(listed.status, "done", "the list draws the row the count stands for");
+    assert.equal(listed.summary, "", "no text of a covered run reaches the list");
+    assert.equal(listed.owner.title, null);
+    // So a lock screen says a number the list agrees with, and nothing the list withholds.
+    assert.deepEqual(announce(before, r.bgOf()), { id: "task-done", title: "1 background task finished", body: "Open window.ml to see it." });
+    assert.ok(!JSON.stringify(r.row()).includes("git status"), "the summary row holds the covered task's command");
 });
 
 // --- the run's own tab is told (the HUD card's mark) ---

@@ -1,5 +1,5 @@
 // reminders.ts — WHAT THE OS SHOULD SAY WHEN NOBODY IS LOOKING AT THIS APP: the certificate deadlines worth a
-// notification, and the one line an arriving approval earns. Pure, so both surfaces share the rule and the wording
+// notification, and the one line an arriving approval or a finished background task earns. Pure, so both surfaces share the rule and the wording
 // (the phone schedules them through `expo-notifications`, the hosted client through `src/chat/notify.ts`).
 //
 // WHY A SCHEDULE RATHER THAN A PUSH. An expiry is a date this device already holds, so nothing has to travel and no
@@ -10,7 +10,7 @@
 //
 // NOTHING ABOUT A SESSION REACHES A LOCK SCREEN. The certificate lines are about this device's own access, which is
 // the one subject that is already the reader's; an approval says only that one is waiting, never which session, task
-// or page (docs/spec/NATIVE_SHELL.md).
+// or page (docs/spec/NATIVE_SHELL.md), and a finished task says only how many are waiting to be read.
 import { CERT_URGENT_MS, CERT_WARN_MS } from "./attention";
 
 const DAY_MS = 86_400_000;
@@ -18,7 +18,7 @@ const DAY_MS = 86_400_000;
 /** WHAT ALLOWING THEM GETS YOU, for the one row on each surface that asks. Here rather than on either surface,
  *  because it is a promise about what this app will and will not put on a lock screen, and two copies of a promise
  *  drift on the first wording change. */
-export const NOTIFY_WHAT = "Before this device's access to the account runs out, and when an approval is waiting. Never what a session is doing.";
+export const NOTIFY_WHAT = "Before this device's access to the account runs out, when an approval is waiting, and when a background task finishes. Never what a session is doing.";
 
 /**
  * THE WAY BACK FROM A REFUSAL, which is not the same sentence everywhere and is the reason this is a function.
@@ -129,7 +129,8 @@ export function nextReminderMs(plan: readonly Reminder[], shown: readonly string
 /** What a reminder is remembered by once shown: the id AND its time, so a renewal's new dates are not taken as done. */
 export const reminderShownKey = (r: Reminder): string => `${r.id}@${r.atMs}`;
 
-/** The one line an arriving approval earns. No session, task or page: see this module's header. */
+/** The one line an arriving approval, or a finished background task, earns. No session, task or page: see this
+ *  module's header. */
 export interface ApprovalAlert {
     id: string;
     title: string;
@@ -137,32 +138,60 @@ export interface ApprovalAlert {
 }
 
 /**
- * Whether an approval that just arrived should reach the OS, and what it says.
+ * The TOTAL to announce when some per-session count has just RISEN, or null when nothing should be said.
  *
  * Only on a RISE, and only while this surface is not being looked at. Two failures that shapes around: an app opening
- * with three approvals already waiting would announce all three as news, and someone reading the list they are in
- * would be notified about what is on their screen. The caller takes `now` as the new baseline either way — an
- * approval seen rather than announced is not announced later.
+ * with three already waiting would announce all three as news, and someone reading the list they are in would be
+ * notified about what is on their screen. The caller takes `now` as the new baseline either way — a count seen rather
+ * than announced is not announced later.
  *
- * ONE alert for all of them, carrying the TOTAL waiting rather than the rise: a notification per session would say
- * how many sessions are busy, which is the thing this is not allowed to say.
+ * ONE alert for all of them, carrying the TOTAL rather than the rise: a notification per session would say how many
+ * sessions are busy, which is the thing this is not allowed to say.
  */
-export function approvalAlert(
-    prev: ReadonlyMap<string, number>,
-    now: ReadonlyMap<string, number>,
-    visible: boolean,
-): ApprovalAlert | null {
+function risenTotal(prev: ReadonlyMap<string, number>, now: ReadonlyMap<string, number>, visible: boolean): number | null {
     let rose = false;
     let total = 0;
     for (const [key, n] of now) {
         if (n > (prev.get(key) ?? 0)) rose = true;
         total += Math.max(0, n);
     }
-    if (!rose || visible || total < 1) return null;
+    return !rose || visible || total < 1 ? null : total;
+}
+
+/** Whether an approval that just arrived should reach the OS, and what it says (the rise rule: `risenTotal`). */
+export function approvalAlert(
+    prev: ReadonlyMap<string, number>,
+    now: ReadonlyMap<string, number>,
+    visible: boolean,
+): ApprovalAlert | null {
+    const total = risenTotal(prev, now, visible);
+    if (total === null) return null;
     return {
         id: "approval",
         title: total === 1 ? "An approval is waiting" : `${total} approvals are waiting`,
         body: "Open window.ml to answer it.",
+    };
+}
+
+/**
+ * Whether a background task that just finished should reach the OS, and what it says: the same rise rule as an
+ * approval (`risenTotal`), over each session's `background.waiting`, the ended tasks whose result no turn has read.
+ *
+ * The count, and nothing else: no session, tool, status, command or summary (docs/spec/NOTIFICATIONS.md). A result
+ * read by a turn lowers the count, which is not news; the next one to finish is. A task the person stopped is not
+ * counted at all (`taskCounts`).
+ */
+export function taskAlert(
+    prev: ReadonlyMap<string, number>,
+    now: ReadonlyMap<string, number>,
+    visible: boolean,
+): ApprovalAlert | null {
+    const total = risenTotal(prev, now, visible);
+    if (total === null) return null;
+    return {
+        id: "task-done",
+        title: total === 1 ? "1 background task finished" : `${total} background tasks finished`,
+        body: total === 1 ? "Open window.ml to see it." : "Open window.ml to see them.",
     };
 }
 
@@ -171,5 +200,19 @@ export function approvalAlert(
 export function approvalCounts(sessions: Iterable<readonly [string, { pendingApprovals: number }]>): Map<string, number> {
     const out = new Map<string, number>();
     for (const [key, s] of sessions) if (s.pendingApprovals > 0) out.set(key, s.pendingApprovals);
+    return out;
+}
+
+/** The finished-and-unread task counts an index amounts to, as `taskAlert` compares them: each session's
+ *  `background.waiting` less the ones the person stopped (`stopped`, absent read as 0: what they stopped is not news),
+ *  sessions with none left out. Every runtime's, like the approvals: the line names none. */
+export function taskCounts(sessions: Iterable<readonly [string, { background?: { waiting: number; stopped?: number } }]>): Map<string, number> {
+    const out = new Map<string, number>();
+    const count = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+    for (const [key, s] of sessions) {
+        // A row whose `stopped` exceeds its `waiting` (malformed) counts 0 here, never a negative that would cancel another's.
+        const n = count(s.background?.waiting) - count(s.background?.stopped);
+        if (n > 0) out.set(key, n);
+    }
     return out;
 }

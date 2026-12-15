@@ -4,7 +4,7 @@
 // section is the hosted client's own timer, over a stubbed Notification and storage (docs/spec/NOTIFICATIONS.md).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { approvalAlert, approvalCounts, certReminders, dueReminders, nextReminderMs, notifyDeniedNote, reminderPlanId, reminderShownKey } from "../src/chat/reminders.ts";
+import { approvalAlert, approvalCounts, certReminders, taskAlert, taskCounts, dueReminders, nextReminderMs, notifyDeniedNote, reminderPlanId, reminderShownKey } from "../src/chat/reminders.ts";
 import { CERT_URGENT_MS, CERT_WARN_MS } from "../src/chat/attention.ts";
 
 const DAY = 86_400_000;
@@ -216,6 +216,106 @@ test("the counts an index amounts to leave out the sessions with none", () => {
     assert.deepEqual([...got], [["b", 2], ["c", 1]]);
     // A client's own index goes in as it is, with no array built for it.
     assert.deepEqual([...approvalCounts(new Map([["r:1", { pendingApprovals: 3 }]]))], [["r:1", 3]]);
+});
+
+// --- a background task finishing while you are elsewhere ---
+
+test("a task that finishes while the app is not being looked at is announced, by count", () => {
+    const a = taskAlert(counts(), counts(["s1", 1]), false);
+    assert.equal(a.title, "1 background task finished");
+    assert.equal(a.body, "Open window.ml to see it.");
+    assert.equal(a.id, "task-done");
+    assert.notEqual(a.id, approvalAlert(counts(), counts(["s1", 1]), false).id, "its own id, so the phone does not replace an approval with it");
+});
+
+test("a finished task is NOT announced while the app is on screen, nor later", () => {
+    assert.equal(taskAlert(counts(), counts(["s1", 1]), true), null);
+    // The caller took that look as the baseline: the same count on a later look is not a rise.
+    assert.equal(taskAlert(counts(["s1", 1]), counts(["s1", 1]), false), null);
+});
+
+test("results already waiting when the app opens are not announced as news", () => {
+    const first = counts(["s1", 2], ["s2", 1]);
+    assert.equal(taskAlert(first, first, false), null);
+});
+
+test("one alert for every session, carrying the total waiting rather than the rise", () => {
+    assert.equal(taskAlert(counts(["s1", 2]), counts(["s1", 2], ["s2", 1]), false).title, "3 background tasks finished");
+    assert.equal(taskAlert(counts(["s1", 1]), counts(["s1", 2]), false).title, "2 background tasks finished");
+});
+
+test("a result being read by a turn is not news", () => {
+    assert.equal(taskAlert(counts(["s1", 2]), counts(["s1", 1]), false), null);
+    assert.equal(taskAlert(counts(["s1", 1]), counts(), false), null);
+    // One read while another finishes elsewhere IS a rise, and says the total.
+    assert.equal(taskAlert(counts(["s1", 1]), counts(["s2", 1]), false).title, "1 background task finished");
+});
+
+test("a finished-task alert says how many and nothing about a session, a tool or a page", () => {
+    // Every branch of the line: one, several, and a count large enough to be a sum over sessions.
+    for (const now of [counts(["laptop:3f9a0c21", 1]), counts(["laptop:3f9a0c21", 2]), counts(["laptop:3f9a0c21", 7], ["hub:0ddba115", 5])]) {
+        const a = taskAlert(counts(), now, false);
+        const text = `${a.title} ${a.body}`;
+        assert.doesNotMatch(text, /laptop|hub|3f9a|0ddb|session|\btab\b|\bpage\b|python|exec|fetch|\bsh\b|shell|command|failed|cancel|orphan|run\b/i);
+        assert.match(a.title, /^\d+ background tasks? finished$/);
+    }
+});
+
+test("every case of the finished-task line, enumerated: the full text, and no session, tool, URL or per-session count", () => {
+    const A = "laptop:3f9a0c21", B = "hub:0ddba115";
+    const summary = (pairs) => pairs.map(([k, w]) => [k, w === undefined ? { pendingApprovals: 0 } : { pendingApprovals: 0, background: { running: 1, waiting: w } }]);
+    const ONE = { id: "task-done", title: "1 background task finished", body: "Open window.ml to see it." };
+    const cases = [
+        // [name, before (null = first look), now, visible, expected]
+        ["baseline: the first look is never news", null, summary([[A, 3]]), false, null],
+        ["rise while hidden", summary([[A, 0]]), summary([[A, 1]]), false, ONE],
+        ["rise while visible is seen", summary([[A, 0]]), summary([[A, 1]]), true, null],
+        ["fall: a turn read a result", summary([[A, 2]]), summary([[A, 1]]), false, null],
+        ["rise after a fall says the new total", summary([[A, 1]]), summary([[A, 2]]), false, { id: "task-done", title: "2 background tasks finished", body: "Open window.ml to see them." }],
+        ["a summary with no background field counts nothing", summary([[A, undefined]]), summary([[A, undefined], [B, undefined]]), false, null],
+        ["two sessions rising in one report: one notification, the total", summary([[A, 0], [B, 0]]), summary([[A, 2], [B, 3]]), false, { id: "task-done", title: "5 background tasks finished", body: "Open window.ml to see them." }],
+    ];
+    for (const [name, before, now, visible, want] of cases) {
+        // The surfaces' own order: the first look only sets the baseline (notify.ts, useNotifications / useNotices).
+        const got = before === null ? null : taskAlert(taskCounts(before), taskCounts(now), visible);
+        assert.deepEqual(got, want, name);
+        if (!got) continue;
+        const text = `${got.title} ${got.body}`;
+        assert.doesNotMatch(text, /laptop|hub|3f9a0c21|0ddba115|session|python|exec|fetch|\bsh\b|shell|https?:|\/\//i, name);
+        if (name.startsWith("two sessions")) assert.doesNotMatch(text, /\b[23]\b/, `${name}: no per-session count`);
+    }
+});
+
+test("the task counts an index amounts to are each session's background.waiting, sessions with none left out", () => {
+    const got = taskCounts([
+        ["a", { background: { running: 2, waiting: 0 } }],
+        ["b", { background: { running: 0, waiting: 3 } }],
+        ["c", { background: { running: 1, waiting: 1, noTab: true } }],
+        ["d", {}],
+    ]);
+    assert.deepEqual([...got], [["b", 3], ["c", 1]]);
+    // Running tasks are not finished ones: a session with only running work counts nothing.
+    assert.equal(taskAlert(counts(), taskCounts([["a", { background: { running: 4, waiting: 0 } }]]), false), null);
+});
+
+test("a task the person stopped is not counted: waiting less stopped, clamped so one session's excess takes nothing from another's", () => {
+    assert.deepEqual([...taskCounts([["a", { background: { running: 0, waiting: 3, stopped: 1 } }]])], [["a", 2]]);
+    assert.equal(taskCounts([["a", { background: { running: 0, waiting: 2, stopped: 2 } }]]).size, 0, "all stopped: nothing to announce");
+    // A malformed row (stopped above waiting) counts 0 for its session, never a negative that would hide another's finish.
+    const got = taskCounts([["a", { background: { running: 0, waiting: 1, stopped: 5 } }], ["b", { background: { running: 0, waiting: 1 } }]]);
+    assert.deepEqual([...got], [["b", 1]]);
+    assert.equal(taskAlert(counts(), got, false).title, "1 background task finished");
+    // A person's Stop moves waiting and stopped together: no rise, no line.
+    const before = taskCounts([["a", { background: { running: 1, waiting: 0 } }]]);
+    const after = taskCounts([["a", { background: { running: 0, waiting: 1, stopped: 1 } }]]);
+    assert.equal(taskAlert(before, after, false), null);
+});
+
+test("UPGRADE: a summary from a runtime that predates background reporting announces nothing", () => {
+    // A hub or an older runtime sends sessions with no `background` field at all, or a malformed count.
+    const old = [["hub:1", { pendingApprovals: 0 }], ["hub:2", { pendingApprovals: 1 }], ["hub:3", { background: { waiting: Number.NaN } }]];
+    assert.equal(taskCounts(old).size, 0);
+    assert.equal(taskAlert(counts(), taskCounts(old), false), null);
 });
 
 // --- the hosted client's timer, which is all a web page gets ---

@@ -14,7 +14,7 @@
 // past date out, and opening the app is the moment the inbox says it on screen anyway.
 import { effect, signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
-import { approvalAlert, approvalCounts, certReminders, dueReminders, nextReminderMs, reminderPlanId, reminderShownKey, type ApprovalAlert, type CertDeadline, type Reminder } from "./reminders";
+import { approvalAlert, approvalCounts, certReminders, taskAlert, taskCounts, dueReminders, nextReminderMs, reminderPlanId, reminderShownKey, type ApprovalAlert, type CertDeadline, type Reminder } from "./reminders";
 
 /** What this page may do about notifications: ask, show, or nothing at all. */
 export type NotifyState = "unsupported" | "default" | "granted" | "denied";
@@ -116,12 +116,12 @@ export function runReminders(plan: readonly Reminder[], now: () => number = Date
 
 /**
  * Keep this device's notifications current: the certificate's schedule while the page is alive, and an approval that
- * arrives while someone is somewhere else.
+ * arrives, or a background task that finishes, while someone is somewhere else.
  *
  * Both are silent until notifications have been allowed, which is a press on the Settings row and never asked for
  * here: a permission prompt nobody opened is how a browser learns to refuse this app for good.
  */
-export function useNotifications(cert: CertDeadline | null, index: { value: Iterable<readonly [string, { pendingApprovals: number }]> }): void {
+export function useNotifications(cert: CertDeadline | null, index: { value: Iterable<readonly [string, { pendingApprovals: number; background?: { waiting: number; stopped?: number } }]> }): void {
     const allowed = notifyAllowed.value;
     // Keyed on the PLAN rather than on the certificate, so a re-read of the keyring that changed nothing does not
     // tear down and rebuild the timer, and a renewal does.
@@ -135,9 +135,10 @@ export function useNotifications(cert: CertDeadline | null, index: { value: Iter
     // from it, and this one draws the whole client: every event's timestamp would redraw the page.
     useEffect(() => {
         if (!allowed) return;
-        let prev: Map<string, number> | null = null;
+        let prev: { approvals: Map<string, number>; tasks: Map<string, number> } | null = null;
         return effect(() => {
-            const now = approvalCounts(index.value);
+            const entries = [...index.value];
+            const now = { approvals: approvalCounts(entries), tasks: taskCounts(entries) };
             const before = prev;
             prev = now;
             // THE FIRST LOOK IS THE BASELINE, never news: an app opened with three approvals already waiting would
@@ -145,8 +146,10 @@ export function useNotifications(cert: CertDeadline | null, index: { value: Iter
             if (!before) return;
             let visible = true;
             try { visible = document.visibilityState === "visible"; } catch { /* no document: treat as watched */ }
-            const alert = approvalAlert(before, now, visible);
+            const alert = approvalAlert(before.approvals, now.approvals, visible);
             if (alert) void showApprovalAlert(alert);
+            const done = taskAlert(before.tasks, now.tasks, visible);
+            if (done) void showNotice(done);
         });
     }, [allowed, index]);
 }

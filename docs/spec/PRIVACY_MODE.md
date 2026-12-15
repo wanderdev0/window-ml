@@ -196,6 +196,12 @@ script in the CDP world ends when gate 2 lets go of the debugger.
 A run that is on a covered tab stays there (detaching it is the person's choice, [`TABLESS_RUN.md`](TABLESS_RUN.md));
 each page call it makes is refused.
 
+It does not hide that a covered session has background work. Its count (`SessionSummary.background`) and its rows in the
+task list, drawn blank (no summary, no title), reach the person's own surfaces, and a finished task is counted in the
+lock-screen line "N background tasks finished" ([`NOTIFICATIONS.md`](NOTIFICATIONS.md)); no text of the task does. A
+stated limit (the coordinator, 2026-12-15): covered work leaving no count off-screen would be a change to the row and the
+list together.
+
 ## In flight when it turns on
 
 - A page call already sent: its answer is dropped and the model reads the fixed text. The check runs again when the
