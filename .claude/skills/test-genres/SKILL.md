@@ -58,6 +58,9 @@ genre or make it fast.
 
 - **A genre naming a file that no longer exists is a hard error**, not a warning — a stale entry means
   those tests stop running and nothing says so.
+- **A genre key listed twice in the `GENRES` table is refused at load**, before anything runs: an object
+  literal keeps only the last key, so the earlier entry's files would silently run in no named genre
+  (`fetch` was listed twice once, dropping `fetch-target.test.mjs`). Merge the entries into one.
 - **`redteam` membership is a glob, not a list**: every `tests/redteam-*.test.mjs` no other genre names is
   claimed there (plus the two the glob cannot see, `redteam.test.js` and `lapsed-ask-redteam.test.mjs`). A row
   another genre names keeps that home, and `--check-genres` refuses a `redteam-*python*` row that neither
