@@ -26,12 +26,18 @@ function fakeWorkers() {
 const COMPACT_FAILED = (why) => ({ url: null, error: why });
 const THUMB_FAILED = (why) => ({ error: why });
 const tick = () => new Promise((r) => setImmediate(r));
+/** Await `p`, but fail by NAME after `ms`: a request a broken stop or crash never settles must not hang the file. */
+const within = (p, name, ms = 2000) => {
+    let t;
+    return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`${name}: still pending after ${ms} ms`)), ms); })]).finally(() => clearTimeout(t));
+};
 
 // --- one slot: ids, stop, crash, idle ---
 
 test("worker slot: each request gets its own reply, matched by id, whatever order the worker answers in", async () => {
     const f = fakeWorkers();
-    const slot = createWorkerSlot(f.start, 60_000, COMPACT_FAILED);
+    // a short idle: the stray replies below each arm their own idle timer (the slot keeps only the last), and a 60 s one would hold the process open
+    const slot = createWorkerSlot(f.start, 20, COMPACT_FAILED);
     const a = slot.request({ url: "a" }), b = slot.request({ url: "b" });
     const w = f.made[0];
     assert.equal(f.made.length, 1, "one worker for both");
@@ -66,7 +72,7 @@ test("worker slot: stop fails every pending request with the stated reply, a lat
     const a = slot.request({ url: "a" });
     const old = f.made[0];
     slot.stop("stopped for the test");
-    assert.deepEqual(await a, { url: null, error: "stopped for the test" });
+    assert.deepEqual(await within(a, "stop must fail the pending request"), { url: null, error: "stopped for the test" });
     assert.equal(old.terminated, 1);
     const b = slot.request({ url: "b" });
     assert.equal(f.made.length, 2, "a fresh worker");
@@ -81,7 +87,7 @@ test("worker slot: a crash fails every pending request with the stated reply and
     const slot = createWorkerSlot(f.start, 60_000, COMPACT_FAILED);
     const a = slot.request({ url: "a" });
     f.made[0].crash("out of memory");
-    assert.deepEqual(await a, { url: null, error: "worker stopped: out of memory" });
+    assert.deepEqual(await within(a, "a crash must fail the pending request"), { url: null, error: "worker stopped: out of memory" });
     assert.equal(slot.running, false);
     const b = slot.request({ url: "b" });
     f.made[1].reply(0, { url: "B" });
@@ -103,6 +109,58 @@ test("worker slot: an idle worker is terminated after its last answer, and a req
     await new Promise((r) => setTimeout(r, 20));
     assert.equal(f.made[0].terminated, 1);
     assert.equal(slot.running, false);
+});
+
+// --- guards a reply, an idle timer and a stale crash must keep ---
+
+test("worker slot: a reply whose id is not a number is ignored, and the request stays pending", async () => {
+    const f = fakeWorkers();
+    const slot = createWorkerSlot(f.start, 60_000, COMPACT_FAILED);
+    const a = slot.request({ url: "a" });
+    const w = f.made[0];
+    const id = w.posted[0].id;
+    w.onmessage({ data: { id: String(id), url: "STRING-ID" } });
+    assert.equal(slot.pending, 1, "a string id matches nothing, though it reads as the pending number");
+    w.reply(0, { url: "A" });
+    assert.deepEqual(await within(a, "the numeric reply must settle the request"), { url: "A" }, "the request got its own reply, not the string-id one");
+    assert.equal(slot.pending, 0);
+    slot.stop("test end");
+});
+
+test("worker slot: a request arriving while the idle timer is pending keeps the worker", async () => {
+    const f = fakeWorkers();
+    const slot = createWorkerSlot(f.start, 15, COMPACT_FAILED);
+    const a = slot.request({ url: "a" });
+    f.made[0].reply(0, { url: "A" });
+    await within(a, "first reply");
+    // the idle timer is now armed; a stray reply for an id nobody holds arms a SECOND timer and the slot remembers only that one,
+    // so the first can still fire after the next request cleared the second: it must not terminate a worker holding a request
+    f.made[0].onmessage({ data: { id: 999, url: "stray" } });
+    const b = slot.request({ url: "b" });
+    assert.equal(f.made.length, 1, "the same worker serves it");
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(f.made[0].terminated, 0, "the idle timer never terminates a worker holding a request");
+    assert.equal(slot.running, true);
+    f.made[0].reply(1, { url: "B" });
+    assert.deepEqual(await within(b, "the second reply"), { url: "B" });
+    slot.stop("test end");
+});
+
+test("worker slot: a stopped worker's late crash does not fail the new worker's requests", async () => {
+    const f = fakeWorkers();
+    const slot = createWorkerSlot(f.start, 60_000, COMPACT_FAILED);
+    const a = slot.request({ url: "a" });
+    const old = f.made[0];
+    slot.stop("stopped");
+    await within(a, "stop must fail the pending request");
+    const b = slot.request({ url: "b" });
+    assert.equal(f.made.length, 2);
+    old.crash("late");
+    assert.equal(slot.pending, 1, "the new request is untouched");
+    assert.equal(slot.running, true, "and the new worker still runs");
+    f.made[1].reply(0, { url: "B" });
+    assert.deepEqual(await within(b, "the new worker's reply"), { url: "B" });
+    slot.stop("test end");
 });
 
 // --- the thumbnail slice's row for compaction: two slots, a thumbnail timeout in one ---
@@ -136,7 +194,7 @@ test("worker slot: a compaction worker crash fails only compactions, with their 
     const shot = compact.request({ url: "data:image/png;base64,SHOT" });
     const t = thumbs.request({ thumb: { width: 1, height: 1 } });
     compactW.made[0].crash("boom");
-    assert.deepEqual(await shot, { url: null, error: "worker stopped: boom" });
+    assert.deepEqual(await within(shot, "a crash must fail the compaction request"), { url: null, error: "worker stopped: boom" });
     assert.equal(thumbs.pending, 1);
     thumbW.made[0].reply(0, { thumb: { image: "T", width: 1, height: 1 } });
     assert.deepEqual(await t, { thumb: { image: "T", width: 1, height: 1 } });
