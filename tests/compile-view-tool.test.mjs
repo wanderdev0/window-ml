@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import "./stub-css.mjs";   // export.ts imports a bundled .css: stubbed before its import below
 
-const { compileViewTool, compileViewArgs, COMPILE_VIEW_NO_TEMPLATE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_WORKER_ONLY } = await import("../src/tools/compile-view-tool.ts");
+const { compileViewTool, compileViewArgs, COMPILE_VIEW_NO_TEMPLATE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_PAGE_RUN, COMPILE_VIEW_NOT_RUN } = await import("../src/tools/compile-view-tool.ts");
 const { compileView, compileAnswerText } = await import("../src/sw/sw-view-compile.ts");
 const { defineTool } = await import("../src/ml/ml-tool-factories.ts");
 const { builtinTool } = await import("../src/tools/tool-registry.ts");
@@ -70,11 +70,38 @@ test("a refused call compiles nothing: the tool answers the sentence and never c
 });
 
 test("the refusal sentences are model-facing: each is one line, names compile_view or tokens, and carries no double space", () => {
-    for (const s of [COMPILE_VIEW_NO_TEMPLATE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_WORKER_ONLY]) {
+    for (const s of [COMPILE_VIEW_NO_TEMPLATE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_PAGE_RUN, COMPILE_VIEW_NOT_RUN]) {
         assert.ok(s.startsWith("Error: "), s);
         assert.ok(!s.includes("\n") && !s.includes("  "), s);
         assert.match(s, /compile_view|tokens/, s);
     }
+});
+
+test("NO ORACLE: a shape refusal is the same whether the handle exists, and nothing is looked up for it", async () => {
+    const shapes = [(h) => ({ template: T, tokens: [] }), (h) => ({ template: T, tokens: [h, h] }), (h) => ({ template: T, tokens: [`${h} | head`] }),
+        (h) => ({ tokens: [h] }), (h) => ({ template: T, tokens: [`@view:${h.slice(6)}`] })];
+    const forged = `@tool:${toolToken("nobody", 4)}`;
+    for (const shape of shapes) {
+        const looked = [];
+        const spy = (held) => ({ ...held, pointer: (id) => { looked.push(id); return held.pointer(id); } });
+        const answer = async (h, held) => compileViewTool(defineTool, { compile: (t, hh) => compileView(t, hh, MINT, spy(held)) }).run(shape(h));
+        const held = await answer(HANDLE, heldOver({ a: "x" })), none = await answer(forged, heldOver({ a: "x" }));
+        assert.match(held, /^Error: /);
+        assert.equal(held, none, `${JSON.stringify(shape(HANDLE))}: a held and a forged handle get the same refusal`);
+        assert.deepEqual(looked, [], "a shape refusal looks nothing up");
+    }
+});
+
+test("NO ORACLE: a forged handle, another run's and another session's all answer the compile's one unknown-handle text", async () => {
+    const held = heldOver({ a: "x" });
+    const tool = compileViewTool(defineTool, { compile: (t, h) => compileView(t, h, MINT, held) });
+    const forms = [];
+    for (const h of [`@tool:${toolToken("nobody", 4)}`, `@tool:${toolToken("runOther", 1)}`, `@tool:${toolToken("sessionOther:run", 1)}`, `@tool:${toolToken(RUN, 9)}`]) {
+        const got = await tool.run({ template: T, tokens: [h] });
+        assert.match(got, new RegExp(`unknown handle ${h}`), h);
+        forms.push(got.split(h).join("<h>"));
+    }
+    assert.equal(new Set(forms).size, 1, `one text, but for the handle it names: ${forms.join(" | ")}`);
 });
 
 // --- the same answer as ml.view.compile ---
@@ -113,7 +140,7 @@ test("the descriptor: never gated, its run refuses without the host's compile (a
     assert.equal(d.name, "compile_view");
     assert.ok(!d.requiresApproval, "not gated: it reads only what the run holds and answers no value");
     assert.deepEqual(d.parameters.required, ["template", "tokens"]);
-    assert.equal(await d.run({ template: T, tokens: [HANDLE] }), COMPILE_VIEW_WORKER_ONLY);
+    assert.equal(await d.run({ template: T, tokens: [HANDLE] }), COMPILE_VIEW_NOT_RUN);
     assert.equal(await d.run({ template: T, tokens: [] }), COMPILE_VIEW_ONE_HANDLE, "the shape is checked first, wherever it runs");
     const entry = builtinTool("compile_view");
     assert.ok(entry, "declared in the tool registry");

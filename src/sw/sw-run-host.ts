@@ -81,7 +81,7 @@ import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
 import { compileView, heldValues, viewCallFor, type HeldValues } from "./sw-view-compile";
-import { compileViewTool, COMPILE_VIEW_WORKER_ONLY } from "../tools/compile-view-tool";
+import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
 import { fsCallFor, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
@@ -1511,7 +1511,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // compile_view is answered here, for a run the worker built only, minted at this call's step (the one
                     // compile ml.view's exec path reaches, sw-view-compile.ts); a page-built run never reaches the worker's values.
                     if (name === "compile_view") {
-                        if (!byWorker() || !call) return { result: COMPILE_VIEW_WORKER_ONLY };
+                        if (!byWorker()) return { result: COMPILE_VIEW_PAGE_RUN };
+                        if (!call) return { result: COMPILE_VIEW_NOT_RUN };
                         const mint = { runHash: runId, seq: seqBase + call.seq, n: 0 };
                         const held = runHeldValues(runId);
                         try { return { result: await compileViewTool(defineTool, { compile: (t, h) => compileView(t, h, mint, held) }).run(args) as string }; }

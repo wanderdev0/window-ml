@@ -23,9 +23,12 @@ export const COMPILE_VIEW_NO_TEMPLATE = "Error: compile_view needs template, the
 /** The refusal for a `tokens` that is not a list of exactly one entry. */
 export const COMPILE_VIEW_ONE_HANDLE = "Error: compile_view takes exactly one handle in tokens, e.g. tokens: [\"@tool:<id>\"].";
 /** The refusal for an entry that is not one bare handle: a non-string, a piped handle, a view id. */
-export const COMPILE_VIEW_BARE_HANDLE = "Error: the entry in tokens is one bare @tool:<id> handle as a step's result names it, with no pipe; a @view: id is not a handle.";
-/** The refusal of the descriptor's own `run`, which no call of a run the worker built reaches. */
-export const COMPILE_VIEW_WORKER_ONLY = "Error: compile_view runs only in a run the extension started for you.";
+export const COMPILE_VIEW_BARE_HANDLE = "Error: tokens[0] must be one bare @tool:<id> handle as a step's result names it, with no pipe; a @view: id is not a handle.";
+/** The refusal for a call of a run a page started: the worker's values are never a page-built run's to compile against. */
+export const COMPILE_VIEW_PAGE_RUN = "Error: compile_view is not available in a run a page started.";
+/** The answer where the call cannot be placed: no step to mint its view at, or the descriptor's own `run`, which no call
+ *  of a run the worker built reaches. Neither is a page's run, so neither says so. */
+export const COMPILE_VIEW_NOT_RUN = "Error: compile_view could not be run for this call.";
 
 const HANDLE = /^@tool:(\S+)$/;
 
@@ -67,7 +70,7 @@ export function compileViewTool(define: typeof defineTool, deps?: CompileViewDep
         run: async (args: Record<string, unknown>) => {
             const a = compileViewArgs(args);
             if ("error" in a) return a.error;
-            if (!deps) return COMPILE_VIEW_WORKER_ONLY;
+            if (!deps) return COMPILE_VIEW_NOT_RUN;
             return compileAnswerText(await deps.compile(a.template, a.handle));
         },
     });
