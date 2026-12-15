@@ -11,7 +11,8 @@ import type { StartRunPayload } from "../contract/contract-messages";
 import { isBuiltinTool } from "../tools/tool-registry";
 import { withToolDetails } from "../tools/tool-details";
 import { CITABLE_TOOLS, citeParam, withCallTitle } from "../tools/tool-params";
-import { buildDereferenceTool } from "../tools/tools";
+import { buildDereferenceTool, withComposeNote } from "../tools/tools";
+import { buildNativeLookTool } from "../ml/ml-vision";
 import { workerMl } from "./worker-ml";
 
 /** The name of the docs tool, whose presence shortens every tool's details. */
@@ -27,17 +28,21 @@ interface ToolText { description: string; parameters?: JsonSchema }
  *   the run has `agent_api_docs` (which shortens the details every tool's description carries)
  * @returns name → text
  */
-export function builtinTexts(url: string, facts: { crossOrigin?: boolean; docs?: boolean; toolTokens?: boolean }): Map<string, ToolText> {
+export function builtinTexts(url: string, facts: { crossOrigin?: boolean; docs?: boolean; toolTokens?: boolean; exec?: boolean; driverSees?: boolean }): Map<string, ToolText> {
     const ml = workerMl(url) as unknown as Record<string, (...a: unknown[]) => MlTool> & { domTools: MlTool[]; defineTool: (t?: Partial<MlTool>) => MlTool };
     const tools: MlTool[] = [...ml.domTools];
     const build = (name: string, ...args: unknown[]): void => { try { tools.push(ml[name].call(ml, ...args)); } catch { /* not buildable here: its text stays the page's, shown as the site's */ } };
-    build("lookTool"); build("locateTool"); build("clickTool"); build("typeTool"); build("navigateTool", { crossOrigin: !!facts.crossOrigin });
+    // A driver that sees reads `look` as its own eyes (worker-look.ts), as the run the worker assembles for it does.
+    if (facts.driverSees) { try { tools.push(buildNativeLookTool(ml as unknown as Parameters<typeof buildNativeLookTool>[0])); } catch { /* as below */ } }
+    else build("lookTool");
+    build("locateTool"); build("clickTool"); build("typeTool"); build("navigateTool", { crossOrigin: !!facts.crossOrigin });
     build("fetchTool"); build("pythonTool"); build("chatMetaTool");
     try { tools.push(buildDereferenceTool(ml.defineTool)); } catch { /* as above */ }
     // Only its presence matters to `withToolDetails`: a stand-in, not a tool (check-tools would read a literal name as a factory).
     const named = facts.docs ? [...tools, Object.fromEntries([["name", DOCS_TOOL], ["description", ""]]) as unknown as MlTool] : tools;
     const out = new Map<string, ToolText>();
-    for (const t of withToolDetails(named)) {
+    // The compose hint rides on `interactives` when the run has exec, after the details, as `assembleRun` orders them.
+    for (const t of withComposeNote(withToolDetails(named), !!facts.exec)) {
         if (!t?.name || !t.description || !isBuiltinTool(t.name) || out.has(t.name)) continue;
         const params = facts.toolTokens && CITABLE_TOOLS.has(t.name)
             ? { ...t.parameters, properties: { ...(t.parameters as { properties?: Record<string, unknown> }).properties, token: citeParam("the pricing table") } } as JsonSchema
@@ -115,4 +120,36 @@ export function ourToolTexts(p: Pick<StartRunPayload, "tools" | "crossOrigin" | 
     const texts = builtinTexts(url, { crossOrigin: !!p.crossOrigin, toolTokens: !!p.toolTokens, docs: p.tools.some((t) => t?.name === "agent_api_docs") });
     const tools = withOurTexts(p.tools, texts);
     return { tools, siteTools: siteToolTexts(tools, texts) };
+}
+
+/**
+ * The tools a run the worker drives offers the model: each tool named like a builtin under the extension's own text, or
+ * withheld when the extension has none for it here. After a hand-over the worker, not the site, answers a builtin's
+ * name, so a site's text for it would describe a call the worker runs differently or refuses (`read_pages` is a chat
+ * tool: no agent run has one of ours). A site's own tool, and a remote tool, keep their descriptors.
+ * @param tools the run's descriptors, as stored
+ * @param ours the extension's text for a builtin name, or nothing when it has none for this run
+ * @returns the tools to offer, and the builtin names withheld, in list order
+ */
+export function asOurBuiltins(tools: StartRunPayload["tools"], ours: (name: string) => ToolText | undefined): { tools: StartRunPayload["tools"]; withheld: string[] } {
+    const withheld: string[] = [];
+    const kept = tools.filter((t) => {
+        if (!t || t.remote || !isBuiltinTool(t.name) || ours(t.name)) return true;
+        withheld.push(t.name);
+        return false;
+    }).map((t) => {
+        const o = t && !t.remote && isBuiltinTool(t.name) ? ours(t.name) : undefined;
+        return o ? { ...t, description: o.description, parameters: o.parameters as JsonSchema } : t;
+    });
+    return { tools: kept, withheld };
+}
+
+/**
+ * The line a tool's result gains when the tools offered lost names during its call (a hand-over to the worker), so the
+ * model is not left calling what it can no longer use. Names only, as the model already saw them; never a description.
+ * @param removed the names no longer offered, in the order the model was offered them
+ * @returns the line, or "" when nothing was removed
+ */
+export function toolsRemovedLine(removed: readonly string[]): string {
+    return removed.length ? `The tools offered have changed: ${removed.join(", ")} are no longer offered.` : "";
 }
