@@ -50,14 +50,28 @@ async function world() {
     const membership = { hubUrl: hub.url, hubName: HUB, accountRoot: root.publicKey, chain: runtime.chain, channelKey, pairedAtMs: Date.now() };
     const statuses = [];
     const s = side();
+    // A test can hold the runtime offline across the rotation so the CODE_UNAVAILABLE answer is pinned
+    // unconditionally, not raced against the 1 s reconnect backoff.
+    let holdReconnect = false;
+    let releaseReconnect = null;
     const rt = new HubRuntime({
         membership, side: s, devices, signer: runtime.identity,
-        connect: () => HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME }),
+        connect: async () => {
+            if (holdReconnect) await new Promise((resolve) => { releaseReconnect = resolve; });
+            return HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME });
+        },
         onStatus: (st) => statuses.push(st),
     });
     const running = rt.run();
     await poll("the runtime to come online", () => statuses.some((st) => st.state === "online"));
     const connect = (who) => HubClient.connect({ ...common, ...who, role: Role.ROLE_CLIENT });
+    const gateReconnect = () => { holdReconnect = true; };
+    const openReconnect = () => {
+        holdReconnect = false;
+        const release = releaseReconnect;
+        releaseReconnect = null;
+        release?.();
+    };
     const to = { principal: runtime.principal, agreementKey: runtime.agreement.publicKey };
     /** Bounded: the next matching result, hub error, or a failure naming the ask and what never arrived. */
     const ask = async (client, scope, command) => {
@@ -97,7 +111,7 @@ async function world() {
         }
     };
     const close = async () => { rt.stop(); await running; hub.stop(); };
-    return { id: hex(runtime.principal), principal: runtime.principal, devices, s, statuses, connect, ask, waitPresence, admin, tablet, close };
+    return { id: hex(runtime.principal), principal: runtime.principal, devices, s, statuses, connect, ask, waitPresence, gateReconnect, openReconnect, admin, tablet, close };
 }
 
 test("RED TEAM (hub narrowing): a device narrowed to no scopes gets a stated hub error while the runtime rotates, then the allowlist refusal after it reconnects, and the handler never sees it", { ...LIVE }, async () => {
@@ -116,7 +130,9 @@ test("RED TEAM (hub narrowing): a device narrowed to no scopes gets a stated hub
         assert.equal(seen(), 1, "a view-sealed files.list reaches the handler");
         assert.deepEqual(w.devices.list().find((d) => d.label === "tablet").scopes.sort(), [SCOPE.drive, SCOPE.view]);
 
-        // Narrowed to []: view gone, so the runtime closes its connection to rotate its stream keys.
+        // Narrowed to []: view gone, so the runtime closes its connection to rotate its stream keys. Hold its
+        // reconnect gated so the offline answer below cannot race the 1 s backoff.
+        w.gateReconnect();
         const narrowed = await w.ask(admin, SCOPE.admin, { type: "device.scopes", runtime: w.id, principal: hex(w.tablet.principal), scopes: [] });
         assert.equal(narrowed.result?.ok, true, JSON.stringify(narrowed));
         assert.deepEqual(narrowed.result.data.scopes, []);
@@ -131,6 +147,7 @@ test("RED TEAM (hub narrowing): a device narrowed to no scopes gets a stated hub
         assert.equal(seen(), 1, "the offline hub error never reached the handler");
 
         // Once the runtime reconnects, the allowlist refuses the command before the handler, in its own words.
+        w.openReconnect();
         await w.waitPresence(tablet, w.principal, true);
         const after = await w.ask(tablet, SCOPE.view, cmd);
         assert.deepEqual([after.result?.ok, after.result?.error?.code], [false, "forbidden"], JSON.stringify(after));
