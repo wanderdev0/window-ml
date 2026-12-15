@@ -21,8 +21,9 @@ import { SheetHead } from "./settings-page";
 import {
     filterTasks, groupTasks, LIFETIME_WORDS, NOT_CONFIRMED, OTHER_RUNTIMES, otherRuntimeTasks,
     stillRunning, STOP_COST_WORDS, stopAllPlan, stopAllReport, stopAllWords, TASK_STATUSES, taskDot,
-    taskElapsedMs, taskOwnerText, taskStatusText, taskToolName, type StopAllPlan, type TaskFeed, type TaskRow, type TaskStatusName,
+    taskElapsedMs, taskOwnerText, taskStatusText, taskToolName, type StopAllPlan, type TaskStatusName,
 } from "./task-rows";
+import { type TaskFeed, type TaskRow } from "../contract/contract-debug";
 
 /** How often the list asks the feed again while it is on screen. The async lane's to change; a push feed replaces it. */
 export const TASK_POLL_MS = 2000;

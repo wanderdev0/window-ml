@@ -470,10 +470,11 @@ reports background work the page says "Tasks on other runtimes are not listed he
 answers `{ confirmed: boolean }`, and `services().tasksRuntime` names the runtime; all three are optional, absent on a
 surface that cannot reach a task table, and NOTHING polls there. While the page or the tab is visible it asks every 2 s,
 and stops while the document is hidden; the interval is the async lane's to change, and a push feed replaces it when
-there is one (its `subscriptions` list, step 7, will sit beside `rows` and is not drawn here). Until the worker's feed
-lands (step 5), the web build's demo and the gallery answer from one typed fixture feed (`src/chat/task-fixture.ts`,
-`window.__chatTasks` on the demo), whose Stop is a stub that records each call; the extension's own chat page and the
-phone have no `tasks` member yet.
+there is one (its `subscriptions` list, step 7, will sit beside `rows` and is not drawn here). The extension's own chat
+page and the panel read this browser's worker (`TASK_LIST` and `TASK_CANCEL`, extension pages only,
+`src/sw/sw-task-feed.ts`; `docs/dev/async-calls.md`, "The person's task list"). The web build's demo and the gallery
+answer from one typed fixture feed (`src/chat/task-fixture.ts`, `window.__chatTasks` on the demo), whose Stop is a stub
+that records each call. The phone has no `tasks` member: a Stop from another device is a hub command not built yet.
 
 **What it must not do.** Draw `summary`, `owner.title`, `end.code` or what is typed in the filter as anything but text:
 a row whose summary holds HTML, a Markdown link, a `window-ml:` link or a bidirectional override draws it as typed

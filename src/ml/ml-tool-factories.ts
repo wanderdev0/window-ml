@@ -196,7 +196,7 @@ export const navigateTool = function(this: MlApi, opts: { crossOrigin?: boolean 
 /** Keep the WHOLE of a text the model is shown a preview of, and return its value-store key (undefined when it was not
  *  kept). Only the worker's `ml` has it (worker-tools.ts): a page has no value store, so a page-hosted fetch keeps only
  *  its preview, as before (docs/spec/POINTER_VALUES.md, slice 9). */
-export type KeepText = (text: string, source: string) => Promise<string | undefined>;
+export type KeepText = (text: string, source: string, o?: { json?: boolean }) => Promise<string | undefined>;
 
 /** Past this many characters a fetch_url body is shown as a preview, with a note saying how much there was. */
 export const FETCH_PREVIEW_CHARS = 4000;
@@ -399,9 +399,13 @@ export const fetchTool = function(this: MlApi): MlTool {
             // The whole of a body past its preview goes to the value store, so the pointer this step mints reads all of
             // it (a piped dereference, the `ml` wire). The model's copy is the same preview either way. A body the fetch
             // itself clipped at its read cap is never kept: stored, that prefix would later read as the whole.
+            // An unpiped JSON body is kept at ANY size, and kept as JSON (the keep parses it first): its pointer is then
+            // a JSON value a view can bind (PROVENANCE_TEMPLATES.md), where the model's copy, which opens with the
+            // "Fetched" line, would type it as text. One the store refuses stays a text pointer over the model's copy.
             const keep = (ml as MlApi & { _keepText?: KeepText })._keepText;
-            const textValue = keep && !r.truncated && body.length > FETCH_PREVIEW_CHARS ? await keep(body, r.url).catch(() => undefined) : undefined;
-            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: body.length } : {}) };
+            const json = r.json !== undefined && !pipeStr;
+            const textValue = keep && !r.truncated && (json || body.length > FETCH_PREVIEW_CHARS) ? await keep(body, r.url, json ? { json } : undefined).catch(() => undefined) : undefined;
+            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: body.length, ...(json ? { textKind: "json" as const } : {}) } : {}) };
         },
     });
 };

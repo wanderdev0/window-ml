@@ -25,7 +25,7 @@ import { browserInfo, cropDataUrl } from "./util";   // the fork's settings sche
 import { workerRaster } from "./raster";
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot, cdpShadowResolve } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
-import { placementRefusal, placementText, PrivacyRefused, sessionCovered } from "./sw/sw-privacy";
+import { placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
 import { PlacementRefused } from "./privacy-placement";
 import { buildWorkerTools, workerSpend, runChat } from "./sw/worker-tools";
 import { captureRunTab, workerShot, workerVisionChat, dropAllVisionMemory } from "./sw/worker-vision";   // the worker's vision pieces, test-only until a tool uses them
@@ -62,7 +62,8 @@ import { bringableSessions, bringHere } from "./sw/bring-here";
 import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
-import { cancelPageTasks, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, type TaskOutcome } from "./sw/sw-tasks";
+import { personCancel, taskFeed } from "./sw/sw-task-feed";
+import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
@@ -214,11 +215,14 @@ setNoTabReader(runHasNoTab);
 // TEST-ONLY (SW realm only): detach a task of a run by hand, as an executor does, and get its id and a function that ends
 // it with an outcome. A test of what a FINISHED task does (starts a turn, parks, shows on the session's row) needs one without driving ml.sh or Python.
 // `output`, when given, is what its `task tail` reads as the program's output so far (a cited snapshot); absent, it has no tail.
-(globalThis as unknown as { __mlDetachTaskForTest?: unknown }).__mlDetachTaskForTest = (runId: string, tool = "ml.sh", output?: string): { id: string; finish: (o: Partial<TaskOutcome>) => void; read: () => Promise<unknown> } => {
+// `more`: what the task list reads (`what`, `step`, `stopCost`), `unconfirmed` for a cancel the executor does not confirm,
+// and `cancels`, a list each cancel pushes to.
+(globalThis as unknown as { __mlDetachTaskForTest?: unknown }).__mlDetachTaskForTest = (runId: string, tool = "ml.sh", output?: string, more: { what?: string; step?: number; stopCost?: TaskStopCost; unconfirmed?: boolean; cancels?: number[] } = {}): { id: string; finish: (o: Partial<TaskOutcome>) => void; read: () => Promise<unknown> } => {
     let end!: (o: TaskOutcome) => void;
     const settled = new Promise<TaskOutcome>((res) => { end = res; });
     const id = detachTask(runId, { tool, startedMs: Date.now(), leaseMs: 15_000, expectMs: null,
-        exec: { cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: () => (output === undefined ? null : { text: output }), tailAbsent: "no tail", settled } });
+        ...(more.what !== undefined ? { what: more.what } : {}), ...(more.step !== undefined ? { step: more.step } : {}), ...(more.stopCost ? { stopCost: more.stopCost } : {}),
+        exec: { cancel: async () => { more.cancels?.push(Date.now()); return { confirmed: !more.unconfirmed, text: "cancelled" }; }, tail: () => (output === undefined ? null : { text: output }), tailAbsent: "no tail", settled } });
     return { id, finish: (o) => end({ status: "done", text: "finished", result: null, ...o }), read: () => taskAction(runId, { op: "await", id }) };
 };
 // TEST-ONLY (SW realm only): the popup's "Stop all agent runs" (CANCEL_ALL_RUNS), plus every in-flight page-made model
@@ -644,6 +648,22 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         void Promise.resolve(chrome.tabs.get(tabId)).then((t) => sendResponse({ data: bringableSessions(tabId, t?.url || "") }), () => sendResponse({ data: [] }));
         return true;
     }
+    // Where the HUD composer on this tab keeps its draft (drafts.ts, `hud:new:<key>`): the SHA-256 hex of the tab's origin
+    // and path, so neither reaches the store in the clear; query and fragment dropped. Null while privacy mode covers the
+    // tab, so a covered page leaves no draft at all. The same sender rule as MOVE_RUN: the extension's own frame, the tab
+    // it sits in, nothing read from the message. Never in HANDLE_MAP, so no page's message is relayed here.
+    if (message.type === "HUD_DRAFT_KEY") {
+        const tabId = sender.tab?.id;
+        if (!isExtensionSender(sender) || tabId == null) { sendResponse({ data: null }); return; }
+        void (async () => {
+            if (await tabCovered(tabId)) return null;
+            const u = new URL((await chrome.tabs.get(tabId))?.url || "");
+            if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+            const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(u.origin + u.pathname));
+            return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+        })().then((data) => sendResponse({ data }), () => sendResponse({ data: null }));
+        return true;
+    }
     // A document answered open that has heard no page script (content.ts): it loaded between its origin turning visible and
     // the registration covering it (SITE_PRESENCE.md step 2). Put the scripts in when the SENDER's origin is visible now;
     // nothing in the message is read, and a hidden origin gets nothing, as at CONTENT_READY.
@@ -979,6 +999,15 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
     if (message.type === "SECRET_REGISTRY") {
         if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return; }
         secretRegistryOp((message.payload || {}) as { op?: unknown; name?: unknown; value?: unknown }).then(sendResponse, (e) => sendResponse({ error: (e as Error)?.message || String(e) }));
+        return true;
+    }
+    // The person's background-task list (CHAT_PAGE.md, "Background tasks"): every task this worker holds, and the person's
+    // Stop on one. EXTENSION PAGES ONLY, judged by the sender the browser reports and refused before the payload is read:
+    // neither is page-started, relayed by the content script or reachable from a link, the model or a hub command.
+    if (message.type === "TASK_LIST" || message.type === "TASK_CANCEL") {
+        if (!isExtensionSender(sender)) { sendResponse({ error: "refused" }); return; }
+        if (message.type === "TASK_LIST") taskFeed().then((data) => sendResponse({ data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
+        else personCancel(message.payload).then((data) => sendResponse({ data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
         return true;
     }
     // A composer's draft, scanned for the registered values its send would take out (ruling 39, SECRET_HANDLES.md, "What

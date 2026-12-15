@@ -537,3 +537,33 @@ export interface MlDebugMessage { __mlDebug: MlDebugEvent; }
 /** The sidebar app saying it has mounted and will now receive events live. Until it does, the core BUFFERS
  *  rather than dropping, so a run started before the panel opened is not half-missing from the transcript. */
 export interface MlSidebarReady { __mlSidebar: "ready"; }
+
+/** One background task as the task list draws it. Built by the worker from the task table; never from a page.
+ *  The worker's feed is sw-task-feed.ts (TASK_LIST); the UI's rules over it are src/chat/task-rows.ts. */
+export interface TaskRow {
+    /** the task id the model uses ("t3") */
+    id: string;
+    /** What runs it. The UI maps it to the tool's name: sh → ml.sh, python → python_exec, exec → exec, fetch → fetch. */
+    kind: "sh" | "python" | "exec" | "fetch";
+    lifetime: "overran" | "background" | "survives";
+    /** One line saying what it runs, scrubbed for a page (ruling 134), whitespace collapsed, at most 120 characters with
+     *  "…". Model-written: drawn as text, never as markup or a link. Shown in the app's lists, never in a notification. */
+    summary: string;
+    /** `orphaned`: the cancel was not confirmed, or the worker lost the call. A process the host keeps (5b) is `running`
+     *  with lifetime `survives`, never `orphaned`. */
+    status: "running" | "done" | "failed" | "cancelled" | "orphaned";
+    startedMs: number;
+    /** `session` is the runtime:hash key (split on the LAST ':'). A live session's header reads its title from the session
+     *  list; when `gone`, the header uses `title`, the last known title, drawn as text, null if none was known. */
+    owner: { session: string; run: string; step: number | null; gone: boolean; title: string | null };
+    /** set once ended */
+    end?: { ms: number; code: number | null };
+    /** its result has not reached the model yet */
+    waiting: boolean;
+    /** What Stop really does; the UI owns the words. */
+    stopCost: "kills-process" | "may-reset-python" | "aborts-request" | "stops-waiting";
+}
+
+/** What the feed answers: every task the runtime holds, sorted by session then newest start first, and the runtime's clock
+ *  when it answered (epoch ms). */
+export interface TaskFeed { rows: TaskRow[]; at: number }

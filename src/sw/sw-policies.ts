@@ -431,7 +431,7 @@ export function removeFromSession(hash: string, id: string, confirmed: boolean):
 /**
  * Judge one call against the global policies and the run's. The strictest answer wins across both scopes: `deny`, then
  * `ask`, then `allow`; a broken `allow` is no opinion, a broken `deny` or `ask` is an `ask` (ruling 108: a refusal that
- * cannot run cannot be trusted to stay silent), and a clean `deny` still wins; every break is recorded. An `ask` puts the call to the person where an
+ * cannot run cannot be trusted to stay silent) unless the call's former facts decide it, and a clean `deny` still wins; every break is recorded. An `ask` puts the call to the person where an
  * `allow` or the built-in default would have run it. With no person's answer, the built-in default allows a call whose
  * effects are inside what its placement bounds (`free`, effects.ts) and otherwise the tiers above decide (`undefined`).
  *
@@ -459,8 +459,15 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
         const r = evalPolicy(p.source, facts, p.effect);
         if (r.broken) {
             brokenWhy.set(p.id, r.broken); broken.push({ policy: { ...p }, reason: r.broken });
-            // Keep going: a deny that evaluates cleanly further on still wins.
-            if (p.effect !== "allow") brokenAsk ??= { policy: { ...p }, reason: r.broken };
+            if (p.effect !== "allow") {
+                // A `deny` or an `ask` that throws on the current facts but decides the former ones (a source written
+                // against the trailing-dot host) decides as it did before; only one neither decides is a broken ask.
+                const d = formerDecision(p, facts);
+                if (d === "deny") return { decision: "deny", by: { ...p }, broken };
+                if (d === "ask") { if (!ask) ask = p; continue; }
+                // Keep going: a deny that evaluates cleanly further on still wins.
+                brokenAsk ??= { policy: { ...p }, reason: r.broken };
+            }
             continue;
         }
         brokenWhy.delete(p.id);
@@ -484,15 +491,16 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
     // A call to a program that reveals other processes asks unless the person listed it: no allow policy and no free tier
     // answers it, since a policy can be the model's proposal and the list is a gate key (PROGRAM_MANIFEST.md, ruling 31).
     if (revealsUnlisted(facts)) return { decision: undefined, broken };
-    // A fetch of a host spelled with a trailing dot asks: no allow policy and no free tier covers it (fetch-canon.ts).
-    if (consumer === "fetch" && typeof facts.url === "string" && hostHasTrailingDot(facts.url)) return { decision: undefined, broken };
+    // A fetch of, or a click or a type on, a host spelled with a trailing dot asks: no allow policy and no free tier
+    // covers it (fetch-canon.ts).
+    if ((consumer === "fetch" || consumer === "act") && typeof facts.url === "string" && hostHasTrailingDot(facts.url)) return { decision: undefined, broken };
     if (allow) return { decision: "allow", by: { ...allow }, broken };
     if (free(facts.effects, boundFor(placement))) return { decision: "allow", by: "builtin", broken };
     const gone = lapsedCover(runId, consumer, facts);
     return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
 }
 
-/** What a `deny` or an `ask` policy decides over a fetch's former facts (`fetchFacts`), when it did not match the current ones. */
+/** What a `deny` or an `ask` policy decides over a call's former facts (`fetchFacts`, `actFacts`), when it did not match the current ones. */
 function formerDecision(p: StoredPolicy & { effect: PolicyEffect }, facts: Record<string, unknown>): PolicyEffect | undefined {
     const former = (facts as { [FORMER_FACTS]?: Record<string, unknown>[] })[FORMER_FACTS];
     return former?.some((f) => evalPolicy(p.source, f, p.effect).decision === p.effect) ? p.effect : undefined;
@@ -744,9 +752,14 @@ export interface ActElement {
 /** The facts of a click or a type on a page: the page's `url` and `host`, the `action`, and the element as the worker
  *  resolved it (docs/spec/POLICIES.md, "Acting on a page is a consumer"). Its effects are `unknown`: nothing frees it. */
 export function actFacts(url: string, action: "click" | "type", element: ActElement): Record<string, unknown> & { effects: EffectsData } {
-    let host = "";
-    try { host = new URL(url).hostname.toLowerCase(); } catch { /* no host */ }
-    return { kind: "act", url, host, action, element: { tag: element.tag, href: element.href, name: element.name }, effects: "unknown" };
+    // The host with one trailing dot removed (fetch-canon.ts), as a fetch's facts give it.
+    const facts: Record<string, unknown> & { effects: EffectsData } = { kind: "act", url, host: policyHost(url), action, element: { tag: element.tag, href: element.href, name: element.name }, effects: "unknown" };
+    // The host the code before it gave a policy, with its trailing dot: a `deny` or an `ask` written against it still
+    // matches (judgeCall); an `allow` never reads it.
+    let former = "";
+    try { former = new URL(url).hostname.toLowerCase(); } catch { /* no host */ }
+    if (former !== facts.host) Object.defineProperty(facts, FORMER_FACTS, { value: [{ ...facts, host: former }] });
+    return facts;
 }
 
 /** One click or type this run resolved (made or refused), as the worker resolved it: what an `act` proposal's breadth is measured over. */

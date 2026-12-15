@@ -73,6 +73,15 @@ Decided by Shane, 2026-12-03:
   nests inside a view. The design is proposed ([Views and artifacts](#views-and-artifacts)).
 - One default stylesheet serves artifacts and views ([The view stylesheet](#the-view-stylesheet)).
 
+Decided by Shane, 2026-12-15:
+
+- Where a value came from is readable without a click. A tool whose call carries a more telling detail than its step
+  and its name, such as a fetch's URL or an MCP tool's server, shows that detail in the VERBATIM tip and in the frame's
+  header; the click to the step stays for everything else
+  ([What the tip and the frame say about the source](#what-the-tip-and-the-frame-say-about-the-source)).
+- A view whose marked values come from more than one call lists those calls in its frame, each with its detail, and
+  hovering a value picks out its entry. A view of one call shows its one source in the header (same subsection).
+
 Still open: the embed's surface form, where origin attaches when every tool is a function call, the Python slice's
 undesigned parts ([Python results as a view's data](#python-results-as-a-views-data)), a friendlier
 tip for a recognised expression, shared templates other sessions depend on, and the size cap on a value the worker
@@ -165,7 +174,7 @@ Slice 1 has two classes. Every node the interpreter draws carries one.
 
 | Class | What it is | How it is drawn |
 | --- | --- | --- |
-| VERBATIM | a leaf of the bound output, reached by a member chain | as text, in a span with the VERBATIM mark (slice 1: faint and always visible, stronger with the provenance toggle on) and a tip giving its path, step and tool |
+| VERBATIM | a leaf of the bound output, reached by a member chain | as text, in a span with the VERBATIM mark (slice 1: faint and always visible, stronger with the provenance toggle on) and a tip giving its path, the call's source detail where the tool has one ([What the tip and the frame say about the source](#what-the-tip-and-the-frame-say-about-the-source)), the step and the tool |
 | LITERAL | everything the model wrote: component names, JSX text, string attributes, column heads | as text, never marked |
 
 A third class comes with computation, COMPUTED: the result of an expression WE evaluated over bound values. With it
@@ -232,7 +241,10 @@ origin field.
 
 A pointer's kind is one of `text`, `json`, `table`, `image`, `code` (`TokenKind`, `contract-render.ts`).
 
-- Slice 1 binds a `json` pointer: `data` is the parsed value.
+- Slice 1 binds a `json` pointer: `data` is the parsed value. A `fetch_url` JSON body is one: the worker keeps an
+  unpiped JSON body whole in the value store at any size, only if it parses, and types its pointer `json` by that keep
+  rather than by the model's copy, which opens with the tool's "Fetched" line (`POINTER_VALUES.md`, slice 9). A piped,
+  `ask` or `schema` fetch, one the fetch clipped, one the store refuses, and a page-hosted run's fetch stay `text`.
 - Slice 3, the iteration slice, binds a `table` pointer. A table is held on the pointer as the one `TableLike`
   (`contract-fetch.ts`): `columns`, `shape` (the source's row and column counts), `dtypes`, and `rows` as arrays of
   cells. A view binds it as `data = { columns, rows }` with each row an object keyed by column name, so a cell reads
@@ -1232,10 +1244,11 @@ Here is the west region's report.
 ![West sales](@tool:3c9e41a | view:b81f07d)
 ```
 
-What the person sees: a frame headed by the pointer's chip (`@tool:3c9e41a · fetch_url · step 4`), holding the
-heading, a three-column table of 50 rows, and the date. `west`, every cell, and `2026-12-01` carry the VERBATIM
-mark; "West sales, region", the column heads and "As of" do not. Hovering `19.5` shows
-"`data.items[0].price` of step 4 · fetch_url". Clicking it goes to step 4, as a citation does today.
+What the person sees: a frame headed by the pointer's chip (`@tool:3c9e41a · fetch_url · step 4`) and the URL the
+step fetched, holding the heading, a three-column table of 50 rows, and the date. `west`, every cell, and
+`2026-12-01` carry the VERBATIM mark; "West sales, region", the column heads and "As of" do not. Hovering `19.5` shows
+"`data.items[0].price` from `example.com/api/sales.json` · step 4 · fetch_url". Clicking it goes to step 4, as a
+citation does today.
 
 A later run of the same fetch on another day yields `@tool:7d2a0e5`. The model writes
 `![West sales](@tool:7d2a0e5 | view:b81f07d)` without compiling again. If that report renamed `price` to `cost`, the
@@ -1344,7 +1357,7 @@ run of two spaces).
 | Template source | the `compile_view` step's arguments, or the `exec` cell that called the function, in the run transcript | yes | yes | yes, as a step |
 | The view id | deterministic from the run hash and the step's sequence number, as pointer ids are; carried on the step | yes | yes | yes |
 | The compiled tree and shape | derived, recompiled from the source when needed | not kept; recomputed | recomputed | the outline is the step's result |
-| The handle's value | the existing pointer stores; no new copy | as pointers do today | as pointers do today | as embeds do today |
+| The handle's value | the existing pointer stores (a fetched JSON body is kept whole in the value store, as an over-preview text body is); no new copy | as pointers do today | as pointers do today | as embeds do today |
 | A saved template or helper | a file in `/files/lib/`, or `/shared/lib/`; no store of its own ([Scopes](#scopes-where-a-template-lives)) | yes | yes | as the session's files are |
 | A pin (slice 5) | a new small store, declared with `defineState`, keyed by the tool's identity; not tied to a session | yes | yes | no; it is not part of a session. The settings backup carries it |
 | The view stylesheet | a config key in `chrome.storage.sync` (`DEFAULT_CONFIG`), the person's only; the parsed sheet is derived from it | yes | yes | no; an export draws the tree in text, a JSON export carries no look |
@@ -1556,6 +1569,54 @@ line of that text; a later cell that rewrites the code is a different step and c
 `lib/` module the cell imported is PROPOSED to go to the module's text by the hash the run log recorded at load
 ([Scopes](#scopes-where-a-template-lives)), with the line highlighted, and to the importing cell's `import` line when
 that text is not held.
+
+### What the tip and the frame say about the source
+
+Decided by Shane, 2026-12-15: a tool whose call carries a more telling detail than "step N · tool" shows it in the tip
+and the frame's header, so the person reads where a value came from without the click; a view of several calls lists
+them in its frame. Everything else in this subsection is PROPOSED.
+
+**The source detail.** Each builtin tool may name one detail of its call, read from the pointer's origin record
+(`TokenValue.in`, the call's arguments, written at mint), declared beside the tool's entry in the tool registry
+(`defineBuiltinTool`) as a function from the arguments to a short string. An undeclared tool shows no detail, and the
+tip and header read as they did.
+
+| Call | Its source detail |
+| --- | --- |
+| `fetch_url`, `ml.fetch` | the URL the call named, in the canonical spelling the call was judged under (the WHATWG `href`, #2368), so a non-ASCII host draws as punycode |
+| a server's tool (OpenAPI or MCP, `kind` in the servers list) | the server's name and the tool's name |
+| a site's own tool | the site's origin, marked as the site's, as the frame already marks it |
+| `exec`, `python_exec`, a value from the run's code | none: the step and its cell are the source |
+
+**Redirects.** The detail is the URL the call NAMED. If the pointer's record also holds a final URL on another host,
+the detail names both hosts. What the record holds after a redirect is an open point for PR 7.
+
+**Drawn as text.** The detail is built from arguments the model chose and, for a site's tool, names a page's own
+words, so it is text from outside: drawn in a node and through `cursorTipPlain`, never as markdown, and bidi-isolated
+like a VERBATIM span. A long URL is cut in its path or query, never in its host, so the host the person reads is the
+host that was fetched. The detail is part of the step's arguments, so it takes the scrub and mask path those arguments
+already take on each surface (the screenshot mask in the frame, the export's scrub in the sources list) and adds no
+store.
+
+**Where it shows.**
+
+- The VERBATIM tip: "`<path>` from `<detail>` · step N · tool"; without a detail, "`<path>` of step N · tool".
+- The frame's header: the pointer's chip, then the detail.
+- The sources list: when the marked values of one view come from more than one call (nodes the worker verified, from
+  slice 8; more than one handle per view, later), the header becomes a list with one entry per call (its detail, step
+  and tool) in step order. Hovering a marked value highlights its entry, and hovering an entry highlights its values.
+  A view of an ARRANGED value lists the calls its verified nodes came from under the line "arranged by the run's
+  code". A view of one call needs no list: the header is the one entry.
+- The Markdown export's sources list gives the detail beside each step.
+
+**When.** The detail in the tip and the header lands with the drawn view (slice 1, PR 7), for `fetch_url` and
+`ml.fetch`; a server's tool adds its detail when a view first binds one. The sources list lands with slice 8, the
+first slice in which one view's marks can name several calls.
+
+**Tests.** A fetch view's tip and header name the URL; a non-ASCII host draws as its punycode `href`; a long URL keeps
+its host whole; a secret in the URL is scrubbed and masked in the detail as it is in the step's arguments; a detail carrying markdown,
+HTML or bidi controls draws as the same characters, inert; a tool with no declared detail shows step and tool only;
+from slice 8, a two-call view lists both calls and hovering a value highlights only its own.
 
 ### The expression subset
 

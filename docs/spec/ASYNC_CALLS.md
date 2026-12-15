@@ -8,8 +8,8 @@ a page change (#1751, bf6c7f3e); rule 4b slices A to D: a task outlives its turn
 table and the cap setting (#1854, 43f88825), a finished task starts a turn (#1929, a9bca8b2), the lifetimes in the
 prompt (#1942, 642b4691), and slice E, the HUD task mark (#2082); the chat page's no-tab state and task mark; the
 release of a run whose tab closed (points 1 to 7, the last #2232); and pieces 1 and 3 of the sign-in flow, a running task's
-tail gets a pointer and the worked example in `agent_api_docs` (2026-12-02); mode 1 on a worker-built run's isolated `exec` (#2263, "Mode 1 on `exec`"). How each works: [`docs/dev/async-calls.md`](../dev/async-calls.md). Not built: mode 1
-on a fetch, modes 2 and 3, the task list and its cancel, and piece 2 of the sign-in flow
+tail gets a pointer and the worked example in `agent_api_docs` (2026-12-02); mode 1 on a worker-built run's isolated `exec` (#2263, "Mode 1 on `exec`"). The task list's worker side: the feed and the person's Stop (ruling b, 2026-12-14). How each works: [`docs/dev/async-calls.md`](../dev/async-calls.md). Not built: mode 1
+on a fetch, modes 2 and 3, the parked-result notification (ruling d), and piece 2 of the sign-in flow
 ("A detached call that asks the person to sign in"). PROPOSED 2026-12-14, not built: Stop, hold and archive for a
 session, and event-receiving sessions as an opt-in ("Stop, hold and archive"). This is the one place the design
 lives. The memories, the open-topics map and the specs that touch a piece of it point here, and a build of any mode
@@ -682,7 +682,12 @@ The build starts after this section and #2082 merge.
 - **(a) A delegated DOM tool takes no lease.** Its natural scale is seconds, and `delegateSend`'s cap for a frozen tab
   already ends one that does not answer.
 - **(b) The person can cancel a task from the UI.** One task, or all of a session's, each through its executor's own
-  cancel; a cancel the executor does not confirm leaves the task `orphaned`. Built with the task list (step 5).
+  cancel; a cancel the executor does not confirm leaves the task `orphaned`. Built with the task list (step 5). BUILT
+  2026-12-14 (`TASK_CANCEL`, extension pages only; `docs/dev/async-calls.md`, "The person's task list"). The person's Stop
+  starts no turn; the model reads it as a fact, worded like a page change's cancel: the inbox item "[task t3 cancelled
+  after 12 s: the person stopped it from the task list]", or "[task t3 orphaned after 12 s: the person stopped it from
+  the task list, and its cancel was not confirmed]"; an await waiting on it reads "task t3 cancelled after 12 s: the
+  person stopped it from the task list".
 - **(c) `ml.current.tasks` in Python is deferred** (the open question below).
 - **(d) A parked task result is a notification event.** It carries only durable fields: the session id, the task's tool
   (`ml.sh` or `python_exec`), its status (a `TaskStatus`: done, failed, cancelled, orphaned) and the time. Never its
