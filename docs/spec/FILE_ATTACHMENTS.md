@@ -1369,17 +1369,19 @@ unmeasured).
   before bytes are what it fetched, "A cell's edits as diffs" below), and the host's `store` writes every byte to a
   temp file beside it and renames it into place (H5; the host's PROTOCOL.md). So it costs the file's size on disk
   and in the worker, and it is bounded by H1's 64 MiB whole-file ceiling: a larger file answers `EFBIG` before a byte
-  moves, with the sentence naming `ml.sh` (above). The shelf (`/files/`) takes a write in chunks of at most 512 KiB and
-  composes the new version from ranges over stored chunks without copying bytes ("Writes"); it keeps a before copy
-  only of a file under the diff's cap (1 MiB), and a larger file gets its size and hash before and after, no copy. A
-  program run through `ml.sh` writes the file itself: nothing of ours copies it and nothing undoes it (its snapshot is
-  the host's question, "A cell's edits as diffs" below). So nothing built today makes a second copy of a file over
-  64 MiB.
+  moves. The shelf (`/files/`) takes a write in chunks of at most 512 KiB and composes the new version from ranges
+  over stored chunks without copying bytes ("Writes"); it keeps a before copy only of a file under the diff's cap
+  (1 MiB), and a larger file gets its size and hash before and after, no copy. A program run through `ml.sh` writes
+  the file itself: nothing of ours copies it and nothing undoes it (its snapshot is the host's question, "A cell's
+  edits as diffs" below). So nothing built today makes a second copy of a file over 64 MiB.
 - What the rule constrains when the ceiling is raised or an undo is built. Each is to be measured by the host lane
   before this spec commits to it.
   - Our own writes (Python's mount, `ml.fs`) pass through the host protocol, so a ranged write in place is possible,
     with an undo record that holds only the overwritten ranges. An append's undo is a truncate. The undo record has a
-    byte bound, and an edit past it asks.
+    byte bound, and an edit past it asks. A write that replaces the file whole (a `w` open, a library writer) needs no
+    copy either: the old file is kept aside under another name until the decision and removed or renamed back after
+    it, so the disk holds both versions for that time and no byte is copied. A change of length in the middle of a
+    file shifts every byte after it, whatever the undo: only an overwrite and an append are cheap in place.
   - A program under `ml.sh` writes straight to the kernel. A copy-on-write clone costs no data only where the file
     system gives one on the same volume (an APFS clone, a reflink on Linux; unverified). Elsewhere a clone is a full
     copy and falls under the rule: the run asks first, or keeps no before copy and its card says so.
@@ -1387,6 +1389,9 @@ unmeasured).
     raised only together with a ranged write in place or a measured copy-on-write commit.
   - The 256 MB cap on an open and its before copy ("Bounded sizes" above) stays a ceiling on what the worker may ASK
     for. It is not permission to copy that much.
+  - A reader counts too. A member or tool that edits by reading the whole file, changing it in memory and writing it
+    back costs the file's size with no undo involved, so an edit member built for a large file takes a range, and one
+    that cannot refuses over the cap and says so.
 - What the model is told follows the limits rule (`docs/spec/MEMORY_LIMITS.md`): every figure a model reads is true or
   absent. No model-facing sentence is written here; its wording comes with the build.
 
