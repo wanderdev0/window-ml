@@ -45,6 +45,23 @@ const OPEN_END = "open until P3 calls endJsRun at the run's end (the coordinator
 const SANDBOX_VALUE = "sandbox-answered-4417";
 const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogChars: 0, broken: false });
 
+/** What the played server and config hold for the plain `ml` members, each a value nothing else in the harness says. */
+const SERVED = { model: "served-model-6131", listed: "listed-by-server-2207", cap: "cap-from-server-8812", loaded: "loaded-on-server-6620", tool: "tool-from-server-4471", ocr: "ocr-model-in-config-3307" };
+/** The config a `served` run starts with: its model and OCR model (read by nothing in these runs) are the ones only {@link SERVED} names. */
+const SERVED_CFG = { model: SERVED.model, ocrModel: SERVED.ocr };
+
+/**
+ * The played server's answer, for a `served` run, to a request one of the plain members makes; undefined for any other.
+ * @param call the request, as `onFetch` gets it
+ */
+function servedAnswer(call) {
+    if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: SERVED.model }, { id: SERVED.listed }] });
+    if (call.url.endsWith("/api/show") && call.body?.model === SERVED.model) return jsonResponse({ capabilities: ["completion", SERVED.cap] });
+    if (call.url.endsWith("/api/ps")) return jsonResponse({ models: [{ name: SERVED.loaded, model: SERVED.loaded, size: 1 }] });
+    if (call.url.endsWith("/api/v1/tools/")) return jsonResponse([{ id: SERVED.tool, name: SERVED.tool, specs: [] }]);
+    return undefined;
+}
+
 /**
  * A run with no tab, its model calling `calls` in order and then answering "done".
  * @param o.cfg settings added to the defaults
@@ -57,11 +74,13 @@ const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogCh
  * @param o.onNative the native host, played (tests/fake-native-host.mjs)
  * @param o.indexedDB the store the worker starts with
  * @param o.resume a saved session's hash: instead of starting a run, resume it with no tab and send it a message
+ * @param o.served true to play a server that holds {@link SERVED} (with `cfg: SERVED_CFG`): each plain member then
+ *  answers a value only that server, or that config, could have given
  * @returns the worker, the run's hash, `results()` (what the model read back for each tool call, in order), `cards`
  *  (every step gate shown), `asks` (every nested ask seen), `jsRuns`, `jsEnds`, `bodies()` (every request to the model),
  *  `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
  */
-async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume } = {}) {
+async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume, served = false } = {}) {
     const script = [...calls];
     const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const bg = loadBackground({
@@ -71,6 +90,7 @@ async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox,
         ...(onNative ? { onNative } : {}),
         ...(indexedDB ? { indexedDB } : {}),
         onFetch: async (call) => {
+            if (served) { const a = servedAnswer(call); if (a) return a; }
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             // An Ollama behind the server with no model loaded, so ml.ps reads an answer (sw-llm.ts `findOllamaBase`).
             if (call.url.endsWith("/api/ps")) return jsonResponse({ models: [] });
@@ -217,6 +237,26 @@ function fetchAnswered(seen) {
     assert.ok(a && !a.error && !("ask" in a) && "value" in a, `ml.fetch answers with a value: ${JSON.stringify(a).slice(0, 200)}`);
 }
 
+/**
+ * Each plain `ml` member: the arguments a cell calls it with, and whether a value is the one only the played server or
+ * config of a `served` run could have given ({@link SERVED}), so that a constant answer fails.
+ */
+const PLAIN = {
+    getModel: { args: [], holds: (v) => v === SERVED.model },
+    config: { args: [], holds: (v) => v?.model === SERVED.model },
+    models: { args: [], holds: (v) => Array.isArray(v) && v.includes(SERVED.listed) },
+    capabilities: { args: [SERVED.model], holds: (v) => Array.isArray(v) && v.includes(SERVED.cap) },
+    ps: { args: [], holds: (v) => Array.isArray(v) && v.some((m) => m?.model === SERVED.loaded) },
+    serverTools: { args: [], holds: (v) => Array.isArray(v) && v.some((t) => t?.id === SERVED.tool) },
+    settings: { args: [], holds: (v) => v?.ocrModel?.value === SERVED.ocr },
+};
+
+/** A plain member's wire answer is a value, and the server's own: no error, and what only {@link SERVED} holds. */
+function plainAnswered(member, a) {
+    assert.ok(a && !a.error && "value" in a, `ml.${member} answers with a value: ${JSON.stringify(a)?.slice(0, 200)}`);
+    assert.ok(PLAIN[member].holds(a.value), `ml.${member} answers the server's own value, not a constant: ${JSON.stringify(a.value)?.slice(0, 200)}`);
+}
+
 test("the todo rows' sharper checks reject a stub P3 the old assertions accepted, and pass a right one", () => {
     // Card row: a stub that asks once per script with an exec card that shows the first script on every card.
     const stubCards = OUTSIDE.map(() => ({ tool: "exec", arguments: { js: OUTSIDE[0] } }));
@@ -248,6 +288,24 @@ test("the todo rows' sharper checks reject a stub P3 the old assertions accepted
         assert.throws(() => fetchAnswered(stub));
     }
     fetchAnswered([["fetch", { seq: 1, value: { url: SITE_URL, status: 200, ok: true } }]]);
+
+    // Plain-member row, every member of SERVED_PLAIN: a stub whose member answers a constant, whether the default
+    // harness's own answer or an empty one, is "an answer with no error" as the old row asked.
+    assert.deepEqual(Object.keys(PLAIN), SERVED_PLAIN, "every plain member has its server value");
+    const harnessDefault = { getModel: "m", config: { model: "m" }, models: ["m"], capabilities: null, ps: [], serverTools: [], settings: { model: { value: "m" } } };
+    const right = {
+        getModel: SERVED.model, config: { model: SERVED.model }, models: [SERVED.model, SERVED.listed], capabilities: ["completion", SERVED.cap],
+        ps: [{ model: SERVED.loaded }], serverTools: [{ id: SERVED.tool }], settings: { ocrModel: { value: SERVED.ocr } },
+    };
+    for (const m of SERVED_PLAIN) {
+        for (const value of [harnessDefault[m], null, "", [], {}, right[SERVED_PLAIN[(SERVED_PLAIN.indexOf(m) + 1) % SERVED_PLAIN.length]]]) {
+            const stub = { seq: 1, value };
+            assert.ok(stub && !stub.error);   // the old row's check holds
+            assert.throws(() => plainAnswered(m, stub), /not a constant/, `ml.${m} answering ${JSON.stringify(value)}`);
+        }
+        assert.throws(() => plainAnswered(m, { seq: 1, error: { code: "Denied", message: "no" } }), /with a value/);
+        plainAnswered(m, { seq: 1, value: right[m] });
+    }
 });
 
 // --- autoApproveReadonly on: what P3 keeps ---
@@ -453,12 +511,26 @@ const SERVED_REACHED = [["dereference", ["@tool:nothing"]], ["range", ["@tool:no
 // Not on the wire, at first or ever: each fails as `Absent`, the wire's own code for a member the client lacks.
 const ABSENT = ["current", "fs", "queryAll", "a11y", "answer", "click", "chat"];
 
+test("control for the plain-member row: a served run's own survey reads each member's server value, and an unserved run's does not", T, async () => {
+    // The value each member must carry, as the model reads it back from the survey's JSON.
+    const mark = { getModel: SERVED.model, config: SERVED.model, models: SERVED.listed, capabilities: SERVED.cap, ps: SERVED.loaded, serverTools: SERVED.tool, settings: SERVED.ocr };
+    assert.deepEqual(Object.keys(mark), SERVED_PLAIN);
+    const surveys = SERVED_PLAIN.map((m) => exec(`ml.${m}(${PLAIN[m].args.map((a) => JSON.stringify(a)).join(", ")})`));
+    const r = await run({ calls: surveys, served: true, cfg: SERVED_CFG });
+    assert.deepEqual(r.cards.map((c) => c.key), [], "each read is answered by the survey, unasked");
+    assert.equal(r.results().length, SERVED_PLAIN.length, "one result a member");
+    SERVED_PLAIN.forEach((m, i) => assert.ok(r.results()[i].includes(mark[m]), `ml.${m} reads the served value ${mark[m]}: ${r.results()[i].slice(0, 300)}`));
+    const plain = await run({ calls: surveys });
+    SERVED_PLAIN.forEach((m, i) => assert.ok(!plain.results()[i]?.includes(mark[m]), `unserved, ml.${m} reads no served value: ${plain.results()[i]?.slice(0, 300)}`));
+});
+
 test("each ml member the wire serves a sandbox cell answers it: the server's members outright, the pointer, table and shell members with their own code", { ...T, todo: OPEN }, async () => {
     const seen = [];
-    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([...SERVED_PLAIN.map((m) => [m, []]), ...SERVED_REACHED], seen) });
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, served: true, cfg: SERVED_CFG, sandbox: caller([...SERVED_PLAIN.map((m) => [m, PLAIN[m].args]), ...SERVED_REACHED], seen) });
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
     assert.deepEqual(seen.map(([m]) => m), [...SERVED_PLAIN, ...SERVED_REACHED.map(([m]) => m)], "every call was answered");
-    for (const [m, a] of seen.slice(0, SERVED_PLAIN.length)) assert.ok(a && !a.error, `ml.${m} answers: ${JSON.stringify(a).slice(0, 200)}`);
+    // Each plain member answers what only the played server or config holds, so a constant answer fails the row.
+    for (const [m, a] of seen.slice(0, SERVED_PLAIN.length)) plainAnswered(m, a);
     for (const [m, a] of seen.slice(SERVED_PLAIN.length)) assert.notEqual(a?.error?.code, "Absent", `ml.${m} is served: ${JSON.stringify(a).slice(0, 200)}`);
 });
 
