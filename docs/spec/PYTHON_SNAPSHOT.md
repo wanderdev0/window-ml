@@ -369,7 +369,13 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
 2. Whether `files.delete` is general (also `agent/`) or reserved-folder-only in its first slice.
 3. Where the MAC key lives: `chrome.storage.local` is the fakes' key's class, but `storage.local` is readable by the
    extension's content scripts by default; whether to restrict its access level, or keep the key in
-   `chrome.storage.session` (lost at a browser restart, which deletes every image by failing the MAC).
+   `chrome.storage.session` (lost at a browser restart, which deletes every image by failing the MAC). What main does
+   today: nothing in `src/` calls `chrome.storage.local.setAccessLevel`, so `storage.local` keeps Chrome's default
+   (trusted and untrusted contexts), and `FAKE_KEY_STORAGE` (`src/sw/sw-fake-key.ts`) is readable by the extension's
+   own content scripts. That is an existing condition this feature inherits and must not rely on. `setAccessLevel`
+   sets a whole storage area, not one key. Recommended: restrict `chrome.storage.local` to trusted contexts, which
+   covers both keys, after checking that no content script reads `storage.local` today; if one does, keep this key
+   where no content script reads it and say which.
 4. Whether the live-turn reap (`REAP_LIVE_MS`) takes an image too (recommended yes), and whether a release keeps an
    image already taken (recommended yes: a release frees memory, which the image does not hold).
 5. Pending tasks: skip (recommended) or cancel.
