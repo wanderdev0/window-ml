@@ -8,7 +8,7 @@ import { getConfig } from "./sw-llm";
 import { defaultExecWorld, type ExecWorld } from "../contract/contract-config";
 import { activeRuns, bgRuns, tabPageUrl } from "./sw-runs";
 import type { CurrentEnv, CurrentSnapshot, ExecWhere } from "../agent/current-context";
-import { tabCovered } from "./sw-privacy";
+import { runCovered } from "./run-covered";
 import { isNoTab } from "./no-tab";
 import { tabNow } from "./top-frame";
 
@@ -27,13 +27,16 @@ const whereOf = (r: ExecRoute): ExecWhere => (r.where === "main" ? "page" : r.wh
  * @param tabId the run's tab (passed in: the worker records a run in `bgRuns` only when a turn ends)
  * @param readonlyAutoApprove the run's `autoApproveReadonly`
  * @param pageBuilt a run a page drives: its exec runs in the page's world, so the default world is not used (nor told)
+ * @param runId the run, whose recorded pages privacy mode is judged by too (`runCovered`)
  */
-export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pageBuilt = false): Promise<CurrentEnv> {
+export async function currentEnv(tabId: number, readonlyAutoApprove: boolean, pageBuilt = false, runId?: string): Promise<CurrentEnv> {
     // A run with NO tab (TABLESS_RUN.md): no page, and no approved exec runs anywhere; its read-only survey is the worker's.
     if (isNoTab(tabId)) return noTabEnv(readonlyAutoApprove, !!(await getConfig()).cdp);
     // A tab the browser no longer has is not approved on the strength of the URL the worker last saw it at: fail closed.
-    // A tab privacy mode covers reads as no page (gate 6): its URL is not the model's to read, nor approved on it.
-    const tab = await tabCovered(tabId) ? null : await tabNow(tabId);
+    // A run privacy mode covers reads as no page (gate 6): its URL is not the model's to read, nor approved on it. Judged
+    // by the run's recorded pages too and the tab's live URL, so a stale id (a missed rebind, a reused id) reads as none.
+    let tab = await runCovered(runId, tabId) ? null : await tabNow(tabId);
+    if (tab && tab.url && await runCovered(runId, tabId, [tab.url])) tab = null;
     const url = tab ? (tab.url || tabPageUrl.get(tabId) || "") : "";
     const config = await getConfig();
     const [approved, isolation] = await Promise.all([pageApproved(url), isolationAvailable(!!config.cdp)]);
@@ -79,8 +82,8 @@ async function noTabEnv(readonlyAutoApprove: boolean, cdp: boolean): Promise<Cur
  * @param readonlyAutoApprove the run's `autoApproveReadonly`
  * @param pageBuilt a run a page drives now (see currentEnv)
  */
-export async function withEnv(current: CurrentSnapshot, tabId: number, readonlyAutoApprove: boolean, pageBuilt = false): Promise<CurrentSnapshot> {
-    return { ...current, env: await currentEnv(tabId, readonlyAutoApprove, pageBuilt) };
+export async function withEnv(current: CurrentSnapshot, tabId: number, readonlyAutoApprove: boolean, pageBuilt = false, runId?: string): Promise<CurrentSnapshot> {
+    return { ...current, env: await currentEnv(tabId, readonlyAutoApprove, pageBuilt, runId) };
 }
 
 defineState({
@@ -91,6 +94,6 @@ defineState({
     // takes it at its start, so this differs only if it was changed during the run).
     read: async ({ runId, tabId }) => {
         const tab = tabId ?? (runId ? [...activeRuns].find(([, ids]) => ids.has(runId))?.[0] : undefined) ?? (runId ? bgRuns.get(runId)?.tabId : undefined);
-        return tab === undefined ? undefined : currentEnv(tab, !!(await getConfig()).autoApproveReadonly);
+        return tab === undefined ? undefined : currentEnv(tab, !!(await getConfig()).autoApproveReadonly, false, runId);
     },
 });

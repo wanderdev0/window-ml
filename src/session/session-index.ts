@@ -59,6 +59,9 @@ export interface SessionIndexOptions {
     totalBytes?: number;
     /** how many UNSAVED sessions are kept whole. Saved ones are bounded by the store, which decides whether they exist */
     maxSessions?: number;
+    /** Told each time a row's page comes to name a tab, or stops naming one (`undefined`): the worker records which tab
+     *  ids its rows got in THIS browser session, so a restore keeps only those (sw-sessions.ts `ml_row_tabs`). */
+    onPageTab?: (hash: string, tabId: number | undefined) => void;
 }
 
 const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say"]);
@@ -145,6 +148,7 @@ export class SessionIndex {
     private readonly spawn: string;
     private readonly now: () => number;
     private readonly perSessionEvents: number;
+    private readonly onPageTab: ((hash: string, tabId: number | undefined) => void) | undefined;
     private readonly perSessionBytes: number;
     private readonly totalBytesCap: number;
     private readonly maxSessions: number;
@@ -159,6 +163,7 @@ export class SessionIndex {
         this.spawn = opts.spawn;
         this.now = opts.now ?? Date.now;
         this.perSessionEvents = opts.perSessionEvents ?? 500;
+        this.onPageTab = opts.onPageTab;
         this.perSessionBytes = opts.perSessionBytes ?? 16 * 1024 * 1024;
         this.totalBytesCap = opts.totalBytes ?? 64 * 1024 * 1024;
         this.maxSessions = opts.maxSessions ?? 300;
@@ -239,13 +244,13 @@ export class SessionIndex {
             s = this.create(ev, hash, src, this.gens.get(hash) ?? 0);
             this.noteFork(s, ev, src);
         }
-        if (src.page && !s.summary.page) s.summary.page = { ...src.page, ...(s.owner != null ? { tabId: s.owner } : {}) };
+        if (src.page && !s.summary.page) { s.summary.page = { ...src.page, ...(s.owner != null ? { tabId: s.owner } : {}) }; this.pageTab(s); }
 
         if (this.isDuplicate(s, ev)) return { accepted: false, reason: "duplicate" };
         // A resume MOVES the session's page, which the fill above never does once a row has one: `pageGone` left it
         // the closed tab's url with no `tabId`, and `resumableHere` kept offering the resume. The worker's word only;
         // a page's copy of a note is its own claim about a url. The old title belonged to the old page.
-        if (ev.kind === "session-resumed" && src.trusted && src.tabId != null && ev.url) { s.summary.page = { url: ev.url, tabId: src.tabId }; delete s.summary.currentPage; }
+        if (ev.kind === "session-resumed" && src.trusted && src.tabId != null && ev.url) { s.summary.page = { url: ev.url, tabId: src.tabId }; delete s.summary.currentPage; this.pageTab(s); }
         this.fold(s, ev);
         this.coalesce(s, ev);
 
@@ -357,7 +362,7 @@ export class SessionIndex {
                 s.lastResultKey = null;
                 if (ev.task && !s.summary.task) s.summary.task = promptLine(ev.task, ev.display).slice(0, TASK_CAP);
                 if (ev.model !== undefined) s.summary.model = ev.model;
-                if (!s.summary.page && ev.pageUrl) s.summary.page = { url: ev.pageUrl, ...(ev.pageTitle ? { title: ev.pageTitle } : {}), ...(s.owner != null ? { tabId: s.owner } : {}) };
+                if (!s.summary.page && ev.pageUrl) { s.summary.page = { url: ev.pageUrl, ...(ev.pageTitle ? { title: ev.pageTitle } : {}), ...(s.owner != null ? { tabId: s.owner } : {}) }; this.pageTab(s); }
                 if (ev.resumed) { s.ended = false; s.interrupted = false; }
                 break;
             case "agent-step": {
@@ -710,6 +715,11 @@ export class SessionIndex {
         return true;
     }
 
+    /** Tell `onPageTab` the tab a row's page names now. */
+    private pageTab(s: Indexed): void {
+        this.onPageTab?.(s.id.hash, s.summary.page?.tabId);
+    }
+
     /** The person detached a run from its tab, the tab left open (TABLESS_RUN.md, "As built, part 5"): the row stops naming
      *  that tab, as a closed tab's row of a run the worker carries on with no tab does, and nothing is interrupted.
      *  Returns the changed row, or null when the session is not held or named no tab. */
@@ -718,6 +728,7 @@ export class SessionIndex {
         if (!s || (s.owner == null && s.summary.page?.tabId == null)) return null;
         s.owner = undefined;
         if (s.summary.page) delete s.summary.page.tabId;
+        this.pageTab(s);
         s.summaryJson = "";
         return this.refreshSummary(s) ?? s.summary;
     }
@@ -732,6 +743,7 @@ export class SessionIndex {
         s.leftOwner = s.owner != null && s.owner !== tabId ? s.owner : undefined;
         s.owner = tabId;
         s.summary.page = { url: page.url ?? "", ...(page.url && page.title ? { title: page.title } : {}), tabId };
+        this.pageTab(s);
         delete s.summary.currentPage;
         s.summaryJson = "";
         return this.refreshSummary(s) ?? s.summary;
@@ -746,6 +758,7 @@ export class SessionIndex {
             // A RESTORED row has no owner, only the `page.tabId` its saved summary names: the tab closing ends that too.
             if (s.owner == null && opts.closed && s.summary.page?.tabId === tabId) {
                 delete s.summary.page.tabId;
+                this.pageTab(s);
                 s.summaryJson = "";
                 changed.push(s.summary);
                 continue;
@@ -754,6 +767,7 @@ export class SessionIndex {
             if (opts.closed) {
                 s.owner = undefined;
                 if (s.summary.page) delete s.summary.page.tabId;
+                this.pageTab(s);
             }
             // A BACKGROUND-hosted run was taken to report its own end, and that holds only while something is still
             // driving it. Its tab CLOSING takes the document every page tool is delegated into, so it cannot take

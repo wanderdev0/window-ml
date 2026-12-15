@@ -4,7 +4,7 @@ import type { SessionServer } from "../session/session-server";
 import type { TaskFeed, TaskRow } from "../contract/contract-debug";
 import { stopTaskByPerson, summaryText, setTaskTitleReader, taskRowsOf, taskRunIds, type StoredTask, type TaskStopCost } from "./sw-tasks";
 import { bgRuns } from "./sw-runs";
-import { tabCovered, urlCovered } from "./sw-privacy";
+import { runCovered } from "./run-covered";
 import { forRowText } from "./sw-scrub";
 
 let server: SessionServer | undefined;   // state: plumbing — the session server whose index names each run's session, bound once at worker start
@@ -38,17 +38,13 @@ export function stopCostOf(row: Pick<StoredTask, "tool" | "stopCost">): TaskStop
 }
 
 /**
- * Whether privacy mode covers the run's tab, or the page its session row names: such a run's rows carry no summary and no
- * title. Fails closed through the privacy module's own reads. The URL is checked whatever the tab id says, since a run can
- * hold a stale id that privacy mode no longer lists (a browser restart turns its entries into pending hashes; a close
- * missed while the worker slept), and a live tab at a held URL is hidden with it.
+ * Whether privacy mode covers the run (`runCovered`: its tab, or any page it is recorded at, its session row's included):
+ * such a run's rows carry no summary and no title.
  * @param hash the run
  * @param page the session row's page, when the index has one
  */
 async function covered(hash: string, page: { url?: string; tabId?: number } | undefined): Promise<boolean> {
-    const tabId = bgRuns.get(hash)?.tabId ?? page?.tabId;
-    if (await tabCovered(tabId)) return true;
-    return !!page?.url && await urlCovered(page.url);
+    return runCovered(hash, bgRuns.get(hash)?.tabId ?? page?.tabId, [page?.url]);
 }
 
 /**
