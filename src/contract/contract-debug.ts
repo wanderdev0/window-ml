@@ -499,13 +499,18 @@ export interface DebugAgentTaskSay extends DebugBase {
  *  had a task. `releaseAt` is set only while a release deadline is set. Present when `backgroundOf` says so, else absent. */
 export type TaskBackground = {
     running: number; waiting: number; noTab?: true;
+    /** Of `waiting`, how many ended by the person's own Stop from the task list (`personStopped`): never more than
+     *  `waiting`, absent when 0. Not news to the person, so a notification counts `waiting - stopped`; the card's mark
+     *  and the model read `waiting` as it is. A runtime that predates it sends none, read as 0. */
+    stopped?: number;
     /** When the run's release deadline falls (epoch ms); absent while none is set. */
     releaseAt?: number;
 };
 
 /**
  * THE one presence rule for `TaskBackground`: what a row, a setter or a card holds is this function's answer. Undefined when
- * nothing is true (both counts 0, no `noTab`, no `releaseAt`); otherwise a normalised copy with only the true fields.
+ * nothing is true (both counts 0, no `noTab`, no `releaseAt`); otherwise a normalised copy with only the true fields,
+ * `stopped` clamped to `waiting`.
  * @param b a candidate marker, or null or undefined for none
  * @returns the marker to carry, or undefined for no field
  */
@@ -515,7 +520,8 @@ export function backgroundOf(b: TaskBackground | null | undefined): TaskBackgrou
     const running = count(b.running), waiting = count(b.waiting);
     const releaseAt = typeof b.releaseAt === "number" && Number.isFinite(b.releaseAt) ? b.releaseAt : undefined;
     if (running + waiting === 0 && !b.noTab && releaseAt === undefined) return undefined;
-    return { running, waiting, ...(b.noTab ? { noTab: true as const } : {}), ...(releaseAt !== undefined ? { releaseAt } : {}) };
+    const stopped = Math.min(count(b.stopped), waiting);
+    return { running, waiting, ...(stopped ? { stopped } : {}), ...(b.noTab ? { noTab: true as const } : {}), ...(releaseAt !== undefined ? { releaseAt } : {}) };
 }
 
 /** A run's background-task counts changed (`null`: it has none now), for the card's mark. Worker-only: a page that could
