@@ -440,10 +440,10 @@ const navNote = (reason) => `[the tab your navigate opened could not take this r
  * A kept run settled on tab 7 (VAULT) whose tab then closed, so it is held with no tab and its row keeps the page. The chat
  * page's port is subscribed to it. `cover` is the switch to set once the tab is closed.
  */
-async function noTabAtVault({ policies = [], cover = pendingOnly(VAULT), onTabsGet } = {}) {
+async function noTabAtVault({ policies = [], cover = pendingOnly(VAULT), onTabsGet, onAdopt } = {}) {
     const { IDBFactory } = require("fake-indexeddb");
     const tabs = [{ id: 7, windowId: 3, active: true, url: VAULT, title: "Vault" }, { id: 8, windowId: 3, active: false, url: OTHER_DOC, title: "Other" }];
-    const w = world({ tabs, indexedDB: new IDBFactory(), openCreated: true, local: policies.length ? { ml_policies_global: policies } : {}, ...(onTabsGet ? { onTabsGet: (id, a) => onTabsGet(id, a, w) } : {}) });
+    const w = world({ tabs, indexedDB: new IDBFactory(), openCreated: true, ...(onAdopt ? { onAdopt: (t, m) => onAdopt(t, m, w) } : {}), local: policies.length ? { ml_policies_global: policies } : {}, ...(onTabsGet ? { onTabsGet: (id, a) => onTabsGet(id, a, w) } : {}) });
     const hash = await w.settled("probe", { keep: true });
     tabs.splice(0, 1);
     w.bg.closeTab(7);
@@ -599,4 +599,73 @@ test("G: session.resume with extra fields (nav, judge) is the same resume: a hel
     const plainRefused = await refuses({});
     assert.deepEqual(plainRefused.res, { ok: false, error: { code: "forbidden", message: PLACEMENT_TAB } });
     assert.deepEqual(await refuses(extra), plainRefused);
+});
+
+// --- the adopt's retry after the content scripts were restored (adoptOnTab's second catch) ---
+
+test("A: the first adopt send finds no receiver, the content scripts are restored, and the RETRY is refused by privacy mode: the person reads the placement sentence, not a silent no-answer", T, async () => {
+    let w, armed = false;
+    const tabs = vaultTab();
+    // The first send fails as Chrome fails a tab whose content script is gone; the switch turns while it fails.
+    w = world({ tabs, onAdopt: async () => { if (!armed) return { pageInfo: "" }; armed = false; w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); await flush(); throw new Error("Could not establish connection. Receiving end does not exist."); } });
+    // The re-injected page's half comes up at once (the harness's probe of `window.ml` otherwise answers nothing).
+    const inject = w.bg.context.chrome.scripting.executeScript;
+    w.bg.context.chrome.scripting.executeScript = async (injection) => (injection.world === "MAIN" && injection.func ? [{ frameId: 0, result: true }] : inject(injection));
+    const run = await w.settled();
+    tabs[0].url = OTHER_DOC;
+    w.bg.commit(7, { documentId: "doc-7b", url: OTHER_DOC });
+    w.reset();
+    armed = true;
+    const calls = w.modelCalls().length;
+    const { answer } = await w.followUp(run, [pageInfo]);
+    assert.equal(armed, false, "control: the first send was made and failed with no receiver");
+    assert.equal(w.sentTo(7, "ADOPT_RUN_NOW").length, 1, "control: only that first send went out; the retry never did");
+    assert.deepEqual(answer, { data: null, refused: PLACEMENT_TAB }, "the person reads the placement sentence");
+    assert.equal(w.modelCalls().length, calls, "the model was sent nothing");
+});
+
+test("F: covered after the navigate queued its move, the tab LANDED on a page a policy denies (the arrival holds the adopt): the move is still dropped with the no-adopt note, nothing is placed, the run still has no tab", T, async () => {
+    // The arrival judge holds the run unadopted on the landed page, so no adopt is sent for `adoptOnTab` to judge: the move's own
+    // check of the run (`runCovered`, applyLiveMove) is the only thing that stops the run being placed on the opened tab.
+    const deny = { id: "p-deny-other", scope: "global", consumer: "fetch", effect: "deny", source: "(c) => c.host === \"other.example\"", label: "Not other.example", origin: "person", created: 1760000000000 };
+    let armed = false;
+    const r = await noTabAtVault({ cover: null, policies: [allow("news.example"), deny], onTabsGet: async (id, answer, w) => {
+        if (id !== 4243) return;
+        answer.url = OTHER_DOC; answer.title = "other.example";
+        if (armed) { armed = false; w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); await flush(); }
+    } });
+    r.w.reset();
+    armed = true;
+    r.w.script.push(nav(NEWS));
+    await turnWithCards(r, "open the news");
+    assert.equal(r.w.bg.tabsCreated.length, 1, "control: the navigate ran (the switch was off at its check)");
+    assert.equal(armed, false, "control: the switch turned while the tab loaded");
+    assert.equal(r.w.sentTo(4243, "ADOPT_RUN_NOW").length, 0, "the opened tab was never adopted");
+    const system = (r.w.modelCalls().at(-1).body.messages ?? []).filter((m) => m.role === "system").map((m) => String(m.content));
+    assert.ok(system.includes(navNote("no-adopt")), `the model read the no-adopt note: ${JSON.stringify(system)}`);
+    assert.equal(r.row().background?.noTab, true, "the run still has no tab");
+    assert.equal(r.w.pageCallsTo(4243).length, 0, "no page tool reached the opened tab");
+    const log = (await r.w.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "tab");
+    assert.ok(!log.some((e) => e.kind === "moved"), `no move was recorded: ${JSON.stringify(log.map((e) => e.kind))}`);
+    assert.ok(log.some((e) => e.kind === "move-dropped" && e.reason === "no-adopt"), "the drop is logged");
+});
+
+test("F: covered while the opened tab's adopt is IN FLIGHT (after the move's own check, before the answer): the answer is judged by the run, the move is dropped with the no-adopt note, the run still has no tab", T, async () => {
+    // The switch turns after the move's pre-check passed and the adopt was sent, so only the adopt's judgement of the run on the
+    // answer (`nav ? "run" : "destination"`) stops the run being placed: the opened tab itself is uncovered.
+    let armed = false;
+    const r = await noTabAtVault({ cover: null, onAdopt: async (t, _m, w) => { if (t === 4243 && armed) { armed = false; w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); await flush(); } return { pageInfo: "" }; } });
+    r.w.reset();
+    armed = true;
+    r.w.script.push(nav(NEWS));
+    await turnWithCards(r, "open the news");
+    assert.equal(r.w.bg.tabsCreated.length, 1, "control: the navigate ran");
+    assert.equal(r.w.sentTo(4243, "ADOPT_RUN_NOW").length, 1, "control: the adopt was sent (the switch was off at the send)");
+    assert.equal(armed, false, "control: the switch turned while the adopt was out");
+    const system = (r.w.modelCalls().at(-1).body.messages ?? []).filter((m) => m.role === "system").map((m) => String(m.content));
+    assert.ok(system.includes(navNote("no-adopt")), `the model read the no-adopt note: ${JSON.stringify(system)}`);
+    assert.equal(r.row().background?.noTab, true, "the run still has no tab");
+    assert.equal(r.w.pageCallsTo(4243).length, 0, "no page tool reached the opened tab");
+    const log = (await r.w.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "tab");
+    assert.ok(!log.some((e) => e.kind === "moved"), `no move was recorded: ${JSON.stringify(log.map((e) => e.kind))}`);
 });
