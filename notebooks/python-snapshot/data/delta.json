@@ -1,0 +1,420 @@
+{
+  "commit": "ba53dfe7ec929a9544bbf99408f0b2479bed6b17",
+  "extracted_at": "2026-12-15T09:47:42+00:00",
+  "rows": {
+    "cores": {
+      "fork": {
+        "buildId": "8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "wasmBytes": 9619465
+      },
+      "stock": {
+        "buildId": "2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05",
+        "wasmBytes": 9596462
+      }
+    },
+    "date": "2026-12-15T09:12:26.317Z",
+    "item": "delta",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "node": "v26.12.1",
+      "platform": "darwin"
+    },
+    "rows": [
+      {
+        "deltas": [
+          {
+            "blocks": 172,
+            "blocksTotal": 17456,
+            "changedBytes": 7077888,
+            "changedZstd": 2338016,
+            "copyMs": 6.06,
+            "fullZstd": 12303424,
+            "heapAfter": 71499776,
+            "heapBefore": 71499776,
+            "pages": 108,
+            "pagesTotal": 1091,
+            "step": "small: assign a variable",
+            "zstdMs": 17.16
+          },
+          {
+            "blocks": 2796,
+            "blocksTotal": 17456,
+            "changedBytes": 19529728,
+            "changedZstd": 2912472,
+            "copyMs": 8.28,
+            "fullZstd": 12304623,
+            "heapAfter": 71499776,
+            "heapBefore": 71499776,
+            "pages": 298,
+            "pagesTotal": 1091,
+            "step": "medium: build a 10 MB array",
+            "zstdMs": 20.64
+          },
+          {
+            "blocks": 6504,
+            "blocksTotal": 20960,
+            "changedBytes": 35454976,
+            "changedZstd": 8242654,
+            "copyMs": 7.83,
+            "fullZstd": 14186920,
+            "heapAfter": 85852160,
+            "heapBefore": 71499776,
+            "pages": 541,
+            "pagesTotal": 1310,
+            "step": "import a new package (pillow)",
+            "zstdMs": 57.2
+          },
+          {
+            "blocks": 158,
+            "blocksTotal": 20960,
+            "changedBytes": 6750208,
+            "changedZstd": 2293634,
+            "copyMs": 9.07,
+            "fullZstd": 14185788,
+            "heapAfter": 85852160,
+            "heapBefore": 85852160,
+            "pages": 103,
+            "pagesTotal": 1310,
+            "step": "small again: assign a variable",
+            "zstdMs": 13.63
+          },
+          {
+            "blocks": 2561,
+            "blocksTotal": 20960,
+            "changedBytes": 21364736,
+            "changedZstd": 7018538,
+            "copyMs": 5.95,
+            "fullZstd": 14160621,
+            "heapAfter": 85852160,
+            "heapBefore": 85852160,
+            "pages": 326,
+            "pagesTotal": 1310,
+            "step": "free the 10 MB array",
+            "zstdMs": 43.31
+          }
+        ],
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "label": "rep 0",
+          "out": "delta-1.json",
+          "role": "delta",
+          "stage": "c",
+          "steps": [
+            {
+              "code": "small_var = 12345",
+              "label": "small: assign a variable"
+            },
+            {
+              "code": "arr10 = np.ones(10 * 1024 * 1024 // 8)",
+              "label": "medium: build a 10 MB array"
+            },
+            {
+              "code": "from PIL import Image\nim = Image.new('L', (10, 10))",
+              "label": "import a new package (pillow)",
+              "load": [
+                "pillow"
+              ]
+            },
+            {
+              "code": "small_var2 = 'x'",
+              "label": "small again: assign a variable"
+            },
+            {
+              "code": "del arr10\nimport gc; gc.collect()",
+              "label": "free the 10 MB array"
+            }
+          ]
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 9.25,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 901,
+        "t": {
+          "boot": 808.63,
+          "load": 132.41
+        }
+      },
+      {
+        "deltas": [
+          {
+            "blocks": 173,
+            "blocksTotal": 17456,
+            "changedBytes": 7077888,
+            "changedZstd": 2337942,
+            "copyMs": 5.53,
+            "fullZstd": 12303453,
+            "heapAfter": 71499776,
+            "heapBefore": 71499776,
+            "pages": 108,
+            "pagesTotal": 1091,
+            "step": "small: assign a variable",
+            "zstdMs": 15.21
+          },
+          {
+            "blocks": 2796,
+            "blocksTotal": 17456,
+            "changedBytes": 19529728,
+            "changedZstd": 2926127,
+            "copyMs": 4.62,
+            "fullZstd": 12304650,
+            "heapAfter": 71499776,
+            "heapBefore": 71499776,
+            "pages": 298,
+            "pagesTotal": 1091,
+            "step": "medium: build a 10 MB array",
+            "zstdMs": 20.39
+          },
+          {
+            "blocks": 6502,
+            "blocksTotal": 20960,
+            "changedBytes": 35454976,
+            "changedZstd": 8288796,
+            "copyMs": 6.55,
+            "fullZstd": 14231985,
+            "heapAfter": 85852160,
+            "heapBefore": 71499776,
+            "pages": 541,
+            "pagesTotal": 1310,
+            "step": "import a new package (pillow)",
+            "zstdMs": 62.29
+          },
+          {
+            "blocks": 155,
+            "blocksTotal": 20960,
+            "changedBytes": 6684672,
+            "changedZstd": 2236755,
+            "copyMs": 6.24,
+            "fullZstd": 14230650,
+            "heapAfter": 85852160,
+            "heapBefore": 85852160,
+            "pages": 102,
+            "pagesTotal": 1310,
+            "step": "small again: assign a variable",
+            "zstdMs": 14.22
+          },
+          {
+            "blocks": 2575,
+            "blocksTotal": 20960,
+            "changedBytes": 21299200,
+            "changedZstd": 7012601,
+            "copyMs": 5.66,
+            "fullZstd": 14206554,
+            "heapAfter": 85852160,
+            "heapBefore": 85852160,
+            "pages": 325,
+            "pagesTotal": 1310,
+            "step": "free the 10 MB array",
+            "zstdMs": 45.13
+          }
+        ],
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "label": "rep 1",
+          "out": "delta-2.json",
+          "role": "delta",
+          "stage": "c",
+          "steps": [
+            {
+              "code": "small_var = 12345",
+              "label": "small: assign a variable"
+            },
+            {
+              "code": "arr10 = np.ones(10 * 1024 * 1024 // 8)",
+              "label": "medium: build a 10 MB array"
+            },
+            {
+              "code": "from PIL import Image\nim = Image.new('L', (10, 10))",
+              "label": "import a new package (pillow)",
+              "load": [
+                "pillow"
+              ]
+            },
+            {
+              "code": "small_var2 = 'x'",
+              "label": "small again: assign a variable"
+            },
+            {
+              "code": "del arr10\nimport gc; gc.collect()",
+              "label": "free the 10 MB array"
+            }
+          ]
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 9.25,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 900,
+        "t": {
+          "boot": 804.05,
+          "load": 129.31
+        }
+      },
+      {
+        "deltas": [
+          {
+            "blocks": 173,
+            "blocksTotal": 17456,
+            "changedBytes": 7143424,
+            "changedZstd": 2359243,
+            "copyMs": 4.4,
+            "fullZstd": 12303358,
+            "heapAfter": 71499776,
+            "heapBefore": 71499776,
+            "pages": 109,
+            "pagesTotal": 1091,
+            "step": "small: assign a variable",
+            "zstdMs": 14.68
+          },
+          {
+            "blocks": 2796,
+            "blocksTotal": 17456,
+            "changedBytes": 19464192,
+            "changedZstd": 2889613,
+            "copyMs": 4.06,
+            "fullZstd": 12304551,
+            "heapAfter": 71499776,
+            "heapBefore": 71499776,
+            "pages": 297,
+            "pagesTotal": 1091,
+            "step": "medium: build a 10 MB array",
+            "zstdMs": 20.16
+          },
+          {
+            "blocks": 6504,
+            "blocksTotal": 20960,
+            "changedBytes": 35454976,
+            "changedZstd": 8242813,
+            "copyMs": 5.6,
+            "fullZstd": 14186863,
+            "heapAfter": 85852160,
+            "heapBefore": 71499776,
+            "pages": 541,
+            "pagesTotal": 1310,
+            "step": "import a new package (pillow)",
+            "zstdMs": 56.84
+          },
+          {
+            "blocks": 158,
+            "blocksTotal": 20960,
+            "changedBytes": 6750208,
+            "changedZstd": 2293757,
+            "copyMs": 5.16,
+            "fullZstd": 14185727,
+            "heapAfter": 85852160,
+            "heapBefore": 85852160,
+            "pages": 103,
+            "pagesTotal": 1310,
+            "step": "small again: assign a variable",
+            "zstdMs": 13.61
+          },
+          {
+            "blocks": 2561,
+            "blocksTotal": 20960,
+            "changedBytes": 21364736,
+            "changedZstd": 7018542,
+            "copyMs": 5.37,
+            "fullZstd": 14160564,
+            "heapAfter": 85852160,
+            "heapBefore": 85852160,
+            "pages": 326,
+            "pagesTotal": 1310,
+            "step": "free the 10 MB array",
+            "zstdMs": 43.38
+          }
+        ],
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "label": "rep 2",
+          "out": "delta-3.json",
+          "role": "delta",
+          "stage": "c",
+          "steps": [
+            {
+              "code": "small_var = 12345",
+              "label": "small: assign a variable"
+            },
+            {
+              "code": "arr10 = np.ones(10 * 1024 * 1024 // 8)",
+              "label": "medium: build a 10 MB array"
+            },
+            {
+              "code": "from PIL import Image\nim = Image.new('L', (10, 10))",
+              "label": "import a new package (pillow)",
+              "load": [
+                "pillow"
+              ]
+            },
+            {
+              "code": "small_var2 = 'x'",
+              "label": "small again: assign a variable"
+            },
+            {
+              "code": "del arr10\nimport gc; gc.collect()",
+              "label": "free the 10 MB array"
+            }
+          ]
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 8.99,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 925,
+        "t": {
+          "boot": 812.23,
+          "load": 131.69
+        }
+      }
+    ]
+  },
+  "source": {
+    "item": "delta",
+    "raw": "$SNAP_SCRATCH/raw/delta.json",
+    "script": "notebooks/python-snapshot/measure-snapshot.mjs"
+  }
+}
