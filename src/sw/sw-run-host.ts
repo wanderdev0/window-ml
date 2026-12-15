@@ -1009,8 +1009,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         const navDest = (url: string): URL | undefined => {
             try { return onPageUrl(url); } catch { return undefined; }
         };
-        /** Whether `url` is on the origin of the page the run's tab is on now. */
+        /** Whether `url` is on the origin of the page the run's tab is on now. A run with no tab is on no page
+         *  (TABLESS_RUN.md): the page it was on is shown, never free. */
         const fetchOnPageOrigin = (url: string): boolean => {
+            if (isNoTab(tabId)) return false;
             const here = pageUrlShown(tabId, p.pageUrl) || undefined;
             try { return !!here && new URL(url, here).origin === new URL(here).origin; } catch { return false; }
         };
@@ -2489,6 +2491,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // the FETCH_URL handler still judges an as-you read against the sender's real frame URL, so a
                 // stale entry here can at worst ask for nothing or be refused there, never grant a read.
                 fetchIsCurrentPage: (url: string): boolean => {
+                    // A run with no tab is on no page: the page it was on is judged as any other.
+                    if (isNoTab(tabId)) return false;
                     const here = pageUrlShown(tabId, p.pageUrl) || undefined;
                     return !!here && isCurrentPage(url, here);
                 },
