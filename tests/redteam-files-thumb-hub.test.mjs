@@ -17,6 +17,10 @@ const { DeviceRegistry } = await import("../src/hub/runtime/hub-devices.ts");
 const { COMMAND_SCOPE, SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
 
 const TODO = "slice 1 of FILE_THUMBNAILS.md: the type is not in COMMAND_SCOPE on main, so hub-runtime.ts answers it as unknown before the scope check";
+/** How long one ask may wait for its result before failing by name: a row must never hang on client.next(). */
+const ASK_TIMEOUT_MS = 5000;
+/** Two byte strings (a nonce, an answer) equal. */
+const sameBytes = (a, b) => !!a && !!b && a.length === b.length && Array.from(a).every((x, i) => x === b[i]);
 
 /** A stand-in for the worker's session server: a list, a sink it feeds, and a command handler that records. */
 function side() {
@@ -60,15 +64,26 @@ async function world() {
     const connect = (who) => HubClient.connect({ ...common, ...who, role: Role.ROLE_CLIENT });
     const to = { principal: runtime.principal, agreementKey: runtime.agreement.publicKey };
     const ask = async (client, scope, command) => {
+        const label = `${command.type} sealed under \`${scope}\`: ${JSON.stringify(command)}`;
         const nonce = await client.command(to, scope, new TextEncoder().encode(JSON.stringify(command)));
+        const deadline = Date.now() + ASK_TIMEOUT_MS;
         for (;;) {
-            const e = await client.next();
-            if (e.kind === "closed") assert.fail(e.reason);
-            if (e.kind === "result" && e.opened.answers.every((b, i) => b === nonce[i])) return JSON.parse(new TextDecoder().decode(e.opened.body));
+            const left = deadline - Date.now();
+            if (left <= 0) assert.fail(`no answer to ${label} within ${ASK_TIMEOUT_MS} ms`);
+            let timer;
+            const e = await Promise.race([
+                client.next(),
+                new Promise((resolve) => { timer = setTimeout(() => resolve(null), left); }),
+            ]);
+            clearTimeout(timer);
+            if (e === null) assert.fail(`no answer to ${label} within ${ASK_TIMEOUT_MS} ms`);
+            if (e.kind === "closed") assert.fail(`connection closed while waiting for ${label}: ${e.reason}`);
+            if (e.kind === "error" && e.nonce && sameBytes(e.nonce, nonce)) assert.fail(`hub answered ${label} with error ${e.code}: ${e.message}`);
+            if (e.kind === "result" && sameBytes(e.opened.answers, nonce)) return JSON.parse(new TextDecoder().decode(e.opened.body));
         }
     };
     const close = async () => { rt.stop(); await running; hub.stop(); };
-    return { id: hex(runtime.principal), devices, s, connect, ask, admin, tablet, close };
+    return { id: hex(runtime.principal), devices, s, statuses, connect, ask, admin, tablet, close };
 }
 
 // --- the declared scope, and the gate that reads it before the handler ---
@@ -100,9 +115,14 @@ test("RED TEAM (thumbnail hub): sealed under drive it is forbidden before the ha
         assert.equal(drive.error?.message, "files.thumbnail needs `view`");
         assert.equal(seen(), before, "the handler never saw the drive-sealed command");
 
-        // Narrowed to nothing under view: refused at the allowlist, not the certificate, and before the handler.
+        // Narrowed to nothing under view: the runtime drops its connection to rotate its keys (view gone means it must
+        // stop reading), so wait for it to come back before asking — the allowlist refusal is answered by the runtime.
         const narrowed = await w.ask(admin, SCOPE.admin, { type: "device.scopes", runtime: w.id, principal: hex(w.tablet.principal), scopes: [] });
         assert.equal(narrowed.ok, true, JSON.stringify(narrowed));
+        await poll("the runtime to rotate its keys and come back online", () => {
+            const off = w.statuses.findIndex((st) => st.state === "offline");
+            return off >= 0 && w.statuses.slice(off).some((st) => st.state === "online");
+        }, 8000);
         const after = await w.ask(tablet, SCOPE.view, cmd);
         assert.deepEqual([after.ok, after.error?.code], [false, "forbidden"]);
         assert.equal(after.error?.message, "this device is no longer allowed `view` on this account");
