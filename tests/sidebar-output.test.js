@@ -991,8 +991,8 @@ test("python bench: opens from the header, runs a script, and renders the sandbo
     // script to see was arriving collapsed behind two clicks on every run.
     const out = w.shadow.querySelector(".bench-outbody");
     assert.ok(out, "result renders in the output pane");
-    assert.deepEqual([...w.shadow.querySelectorAll(".bench-tab")].map((b) => b.textContent), ["stdout", "value"],
-        "one tab per section the result actually has");
+    assert.deepEqual([...w.shadow.querySelectorAll(".bench-tab")].map((b) => b.textContent), ["stdout", "value", "variables"],
+        "one tab per section the result actually has, then the kept variables");
     // You LAND ON THE VALUE — stdout comes first, but what you ran the script for is the answer, not the
     // printing on the way to it. An auto-pick never sticks; only a tab you clicked does.
     assert.equal(w.shadow.querySelector(".bench-tab.on").textContent, "value");
@@ -1006,6 +1006,82 @@ test("python bench: opens from the header, runs a script, and renders the sandbo
     // The info note is a tooltip now, not always-shown prose.
     assert.equal(w.shadow.querySelector(".bench-note"), null, "no always-shown note");
     assert.ok(w.shadow.querySelector(".bench-info .tt-pop"), "the note is a hover tooltip");
+});
+
+// --- the python bench: the kept variables are a TAB of the output pane, not a section of the environment dropdown ---
+
+const KEPT = { id: "ns1", vars: [{ name: "i", type: "int" }, { name: "time", type: "module" }] };
+/** A bench world whose runs report `kept` as the namespace's variables, with one run already done. */
+async function benchWithKept(kept) {
+    const w = await loadSidebarWorld({ pythonExec: (p) => p.benchReset ? { ok: true }
+        : p.env ? { env: { python: "3.13.1", pyodide: "0.28", packages: [{ name: "numpy", version: "2.1" }] } }
+            : { ok: true, value: 1, stdout: "hi\n", ...(kept ? { bench: kept } : {}) } });
+    w.shadow.querySelector('[aria-label="Python bench"]').click();
+    await w.tick();
+    const ta = w.shadow.querySelector(".bench-code textarea");
+    ta.value = "print('hi')\nreturn 1";
+    ta.dispatchEvent(new w.window.Event("input"));
+    await w.tick();
+    w.shadow.querySelector(".bench-play").click();
+    await w.tick();
+    return w;
+}
+const tabByLabel = (w, label) => [...w.shadow.querySelectorAll(".bench-tab")].find((b) => b.textContent === label);
+
+test("python bench: the environment dropdown no longer holds the variables", async () => {
+    const w = await benchWithKept(KEPT);
+    w.shadow.querySelector(".bench-env-btn").click();
+    await w.flush();
+    const panel = w.shadow.querySelector(".bench-env");
+    assert.ok(panel, "the dropdown opens");
+    assert.match(panel.querySelector(".bench-env-head").textContent, /Python\s+3\.13\.1/, "…and keeps the version line");
+    assert.ok(panel.querySelector(".bench-env-q"), "…and the package filter");
+    assert.match(panel.textContent, /numpy/, "…and the packages");
+    assert.equal(panel.querySelector(".bench-env-vars"), null, "no variables section in the dropdown");
+    assert.doesNotMatch(panel.textContent, /kept between runs/);
+    assert.equal(panel.querySelector(".bench-env-reset"), null, "no Reset in the dropdown");
+});
+
+test("python bench: a `variables` tab sits beside stdout and value, lists the kept variables and offers Reset", async () => {
+    const w = await benchWithKept(KEPT);
+    assert.deepEqual([...w.shadow.querySelectorAll(".bench-tab")].map((b) => b.textContent), ["stdout", "value", "variables"]);
+    assert.equal(w.shadow.querySelector(".bench-tab.on").textContent, "value", "an auto-pick is still the value, never the variables");
+    tabByLabel(w, "variables").click();
+    await w.flush();
+    assert.equal(w.shadow.querySelector(".bench-tab.on").textContent, "variables");
+    const body = w.shadow.querySelector(".bench-outbody");
+    assert.match(body.textContent, /kept between runs/);
+    assert.deepEqual([...body.querySelectorAll(".bench-env-list li")].map((li) => li.textContent), ["iint", "timemodule"], "name, then type");
+    const reset = body.querySelector(".bench-env-reset");
+    assert.ok(reset && !reset.disabled, "Reset is offered while something is kept");
+    // The variables tab survives the next run (a click pins, as for any tab).
+    w.shadow.querySelector(".bench-play").click();
+    await w.tick();
+    assert.equal(w.shadow.querySelector(".bench-tab.on").textContent, "variables", "a pinned variables tab stays across runs");
+});
+
+test("python bench: Reset in the variables tab acts at once (no confirm) and leaves the empty wording", async () => {
+    const w = await benchWithKept(KEPT);
+    tabByLabel(w, "variables").click();
+    await w.flush();
+    w.shadow.querySelector(".bench-env-reset").click();
+    await w.flush();
+    const resets = w.pyCalls.filter((c) => c.benchReset);
+    assert.equal(resets.length, 1, "one benchReset, sent on the first click");
+    assert.equal(w.shadow.querySelector(".bench-env-list"), null, "the list is gone");
+    assert.match(w.shadow.querySelector(".bench-outbody").textContent, /None yet\. Anything a script defines at its top level is kept for the next run\./);
+    assert.ok(w.shadow.querySelector(".bench-env-reset").disabled, "nothing left to reset");
+});
+
+test("python bench: with nothing kept the variables tab is still there, empty, with Reset disabled", async () => {
+    const w = await benchWithKept(null);
+    tabByLabel(w, "variables").click();
+    await w.flush();
+    const body = w.shadow.querySelector(".bench-outbody");
+    assert.match(body.textContent, /kept between runs/);
+    assert.match(body.textContent, /None yet\. Anything a script defines at its top level is kept for the next run\./);
+    assert.equal(body.querySelectorAll(".bench-env-list li").length, 0);
+    assert.ok(body.querySelector(".bench-env-reset").disabled);
 });
 
 test("python bench: a returned DataFrame renders as a real table (PyDfTable), not a text repr", async () => {
