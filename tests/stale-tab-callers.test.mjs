@@ -98,6 +98,7 @@ function world({ openTabs, script = [], toolSecret = "PAGE-SECRET", isolated = f
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const step = script.shift();
+            await step?.before?.();
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${Math.random()}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } }] } }] });
         },
@@ -143,9 +144,10 @@ test("gate 1 (sw-run-host.ts:805): a `look` of a run on a tab the switch does no
     assert.ok(free && free !== PRIVACY_REFUSAL, `control: uncovered, \`look\` answers its own text: ${free}`);
     const shots = w.bg.captures.length;
     assert.equal(shots, 1, "control: uncovered, the run's tab was captured");
-    w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
-    await flush();
-    const held = toolResults(await w.followUp(run, [{ name: "look", args: {} }])).at(-1);
+    // The page is held only AFTER the turn has started: the adopt (judged by the run, adopt-by-run.test.mjs) has passed, so the
+    // `look` is stopped by gate 1 alone. Held before the turn, the turn is refused at the adopt and gate 1 is never reached.
+    const cover = { name: "look", args: {}, before: async () => { w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); await flush(); } };
+    const held = toolResults(await w.followUp(run, [cover])).at(-1);
     assert.equal(held, PRIVACY_REFUSAL, `the model read: ${held}`);
     assert.equal(w.bg.captures.length, shots, "and the covered run's tab was not captured again");
 });
