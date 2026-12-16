@@ -27,9 +27,9 @@ export type FsReadOp = typeof FS_READ_OPS[number];
 
 /**
  * The reader's write ops, as Python's mount uses them (files-reader.ts `FilesChannel`): a transaction, a file written in
- * it, a name changed in it (rename, unlink, mkdir, rmdir), its commit. The worker forwards them only to a server built with writes on (iso-channel.ts `fsWrites`).
+ * it, a name changed in it (rename, unlink, mkdir, rmdir), a file copied in it, its commit. The worker forwards them only to a server built with writes on (iso-channel.ts `fsWrites`).
  */
-export const FS_WRITE_OPS = ["begin", "openWrite", "write", "truncate", "closeWrite", "commitTx", "abortTx", "rename", "unlink", "mkdir", "rmdir"] as const;
+export const FS_WRITE_OPS = ["begin", "openWrite", "write", "truncate", "closeWrite", "commitTx", "abortTx", "rename", "unlink", "mkdir", "rmdir", "copyFile"] as const;
 /** One of the reader's write ops. */
 export type FsWriteOp = typeof FS_WRITE_OPS[number];
 /** Any op an `ml.fs` channel request may carry. */

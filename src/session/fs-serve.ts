@@ -97,6 +97,7 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                     case "commitTx": await ch.commitTx(a[0]); return { ok: null };
                     case "abortTx": await ch.abortTx(a[0]); return { ok: null };
                     case "rename": await ch.rename(a[0], a[1], a[2]); return { ok: null };
+                    case "copyFile": if (!ch.copyFile) throw { code: "EROFS", syscall: "copyfile", message: "read-only file system" }; await ch.copyFile(a[0], a[1], a[2], a[3]); return { ok: null };
                     case "unlink": await ch.unlink(a[0], a[1]); return { ok: null };
                     case "mkdir": await ch.mkdir(a[0], a[1]); return { ok: null };
                     case "rmdir": await ch.rmdir(a[0], a[1]); return { ok: null };

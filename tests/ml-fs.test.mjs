@@ -446,6 +446,20 @@ test("an encoding outside the list is refused by name, with the list", T, async 
     assert.match(e.message, /supported: utf8, utf-8, latin1, base64, hex/);
 });
 
+test("the binding as its one production caller builds it, mlFs(ask) with no options, is EROFS on every write member, the eight name members included, and sends no write op", T, async () => {
+    // sw-isolated-exec.ts passes no options: this default is what ships.
+    const { mlFs } = await import("../src/ml/ml-fs.ts");
+    const asked = [];
+    const fs = mlFs(async (op, args) => { asked.push(op); const e = new Error("ENOENT"); e.code = "ENOENT"; throw e; });
+    const P = "/files/agent/x";
+    for (const [name, syscall] of [["writeFile", "open"], ["appendFile", "open"], ["truncate", "open"], ...Object.entries(ML_FS_NAME_WRITES)]) {
+        const e = await fails(fs[name](P, `${P}2`));
+        assert.deepEqual([e.code, e.syscall], ["EROFS", syscall], name);
+    }
+    for (const flag of ["w", "a", "r+", "wx"]) assert.equal((await fails(fs.open(P, flag))).code, "EROFS", flag);
+    assert.deepEqual(asked.filter((op) => FS_WRITE_OPS.includes(op)), [], "no write op was sent");
+});
+
 test("while writes are off, every write member, a write flag, and a readFile with a write flag reject EROFS without reaching the reader", T, async () => {
     const { fs, sent } = files();
     const before = sent.length;
@@ -477,7 +491,7 @@ test("ml.fs.promises is ml.fs, and ml.fs cannot be changed by the script", () =>
 // --- the worker forwards read ops alone, unless built with writes ---
 
 /** One well-formed request per write op, so the refusal below is the switch's and never the argument check's. */
-const WRITE_REQ = { begin: [], openWrite: ["agent/x", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1], rename: ["agent/x", "agent/y", 1], unlink: ["agent/x", 1], mkdir: ["agent/d", 1], rmdir: ["agent/d", 1] };
+const WRITE_REQ = { begin: [], openWrite: ["agent/x", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1], rename: ["agent/x", "agent/y", 1], unlink: ["agent/x", 1], mkdir: ["agent/d", 1], rmdir: ["agent/d", 1], copyFile: ["attached/h1/x", "agent/y", "w", 1] };
 
 test("a server and facade built as production builds them refuse every write op, enumerated from FS_WRITE_OPS: EROFS, never forwarded", T, async () => {
     const { ask, sent, fs } = files();

@@ -228,6 +228,9 @@ interface Writer {
     was: number;
     quota: number;
     sealed: boolean;
+    /** A copy's destination (`copyFile`): `data` is the source's stored bytes, written as they are and never spliced,
+     *  and the source is asked the hide rule again at the commit. Never given a descriptor, so no code reads it. */
+    copyOf?: { path: string; given: string };
 }
 
 /** One open transaction: its session and its changes in order, a writer standing for its file's put. */
@@ -453,6 +456,7 @@ export class RangedReader {
             for (const i of items) {
                 if ("sealed" in i) {
                     const path = rel(i.path);
+                    if (i.copyOf) { ops.push({ op: "put", path, data: i.data }); continue; }
                     const done = await splice(path, i.data);
                     if (done) records.push(done.record);
                     ops.push(done ? { op: "put", path, data: done.data, ifVersion: done.ifVersion } : { op: "put", path, data: i.data });
@@ -535,6 +539,37 @@ export class RangedReader {
         /** Each queued change's stored paths and how its call wrote them, for the commit's errors. */
         const givenOf = new WeakMap<AgentOp, Array<[string, string]>>(); // state: plumbing — gone with the op
         const named = (op: AgentOp, ...ends: Array<{ path: string; given: string }>): AgentOp => { givenOf.set(op, ends.map((e) => [e.path, e.given])); return op; };
+        /**
+         * A file opened for writing in `txn` with `flags`, its pending part counted toward the quota from now: checked
+         * as every write is, and a new file's folder must exist or be made by this transaction.
+         */
+        const writer = async (s: string, path: unknown, flags: WriteFlags, txn: unknown, syscall: string): Promise<Writer> => {
+            const st = stateOf(s, txn, syscall);
+            const { path: p, given, node: n } = await writable(s, path, syscall);
+            if (!["w", "a", "r+", "x"].includes(flags)) throw fsError("EINVAL", syscall, given);
+            if (n?.kind === "dir") throw fsError("EISDIR", syscall, given);
+            if (n && flags === "x") throw fsError("EEXIST", syscall, given);
+            if (!n) {
+                if (flags === "r+") throw fsError("ENOENT", syscall, given);
+                // A folder this transaction made counts: its commit applies the mkdir before the file.
+                const parent = p.slice(0, p.lastIndexOf("/"));
+                const made = pendingDir(st.items, rel(parent));
+                const up = made === undefined ? await resolve(s, parent, syscall).catch(() => null) : typeof made === "string" ? await resolve(s, `agent/${made}`, syscall).catch(() => null) : made ? { kind: "dir" } : null;
+                if (!up) throw fsError("ENOENT", syscall, given);
+                if (up.kind !== "dir") throw fsError("ENOTDIR", syscall, given);
+            }
+            const data = n && flags !== "w" ? await n.blob!() : new Blob([]);
+            const quota = await (reader.deps.quotaBytes ?? (async () => Infinity))(s);
+            reader.stored.set(s, await agent!.usage(s));
+            live(syscall);
+            if (session !== s || txs.get(txn as Txn) !== st) throw fsError("EBADF", syscall, undefined, "no session");
+            const w: Writer = { session: s, txn: txn as Txn, path: p, given, data, was: n?.size ?? 0, quota, sealed: false };
+            st.items.push(w);
+            let set = reader.writers.get(s);
+            if (!set) reader.writers.set(s, set = new Set());
+            set.add(w);
+            return w;
+        };
 
         return {
             get home() { return session === null || disposed ? undefined : FILES_HOME; },
@@ -653,33 +688,32 @@ export class RangedReader {
             }),
             begin: () => call("begin", (s) => { const t = reader.nextId++; txns.set(t, s); return t; }),
             openWrite: (path, flags: WriteFlags, txn) => call("open", async (s) => {
-                const st = stateOf(s, txn, "open");
-                const { path: p, given, node: n } = await writable(s, path, "open");
-                if (!["w", "a", "r+", "x"].includes(flags)) throw fsError("EINVAL", "open", given);
-                if (n?.kind === "dir") throw fsError("EISDIR", "open", given);
-                if (n && flags === "x") throw fsError("EEXIST", "open", given);
-                if (!n) {
-                    if (flags === "r+") throw fsError("ENOENT", "open", given);
-                    // A folder this transaction made counts: its commit applies the mkdir before the file.
-                    const parent = p.slice(0, p.lastIndexOf("/"));
-                    const made = pendingDir(st.items, rel(parent));
-                    const up = made === undefined ? await resolve(s, parent, "open").catch(() => null) : typeof made === "string" ? await resolve(s, `agent/${made}`, "open").catch(() => null) : made ? { kind: "dir" } : null;
-                    if (!up) throw fsError("ENOENT", "open", given);
-                    if (up.kind !== "dir") throw fsError("ENOTDIR", "open", given);
-                }
-                const data = n && flags !== "w" ? await n.blob!() : new Blob([]);
-                const quota = await (reader.deps.quotaBytes ?? (async () => Infinity))(s);
-                reader.stored.set(s, await agent!.usage(s));
-                live("open");
-                if (session !== s || txs.get(txn) !== st) throw fsError("EBADF", "open", undefined, "no session");
-                const w: Writer = { session: s, txn, path: p, given, data, was: n?.size ?? 0, quota, sealed: false };
+                const w = await writer(s, path, flags, txn, "open");
                 const wfd = reader.nextId++;
                 wfds.set(wfd, w);
-                st.items.push(w);
-                let set = reader.writers.get(s);
-                if (!set) reader.writers.set(s, set = new Set());
-                set.add(w);
-                return { wfd, size: data.size };
+                return { wfd, size: w.data.size };
+            }),
+            copyFile: (from, to, flags: "w" | "x", txn) => call("copyfile", async (s) => {
+                // The source as a read finds it, in agent/ or attached/; a folder is EISDIR, hidden is EACCES.
+                const given = canonical(from, "copyfile");
+                const { path: src, node: sn } = await lookup(s, given, "copyfile");
+                if (!sn) throw fsError("ENOENT", "copyfile", given);
+                if (sn.kind === "dir") throw fsError("EISDIR", "copyfile", given);
+                if (await isHidden(s, src)) throw hiddenRefusal("copyfile", given);
+                if (flags !== "w" && flags !== "x") throw fsError("EINVAL", "copyfile", given);
+                const w = await writer(s, to, flags, txn, "copyfile");
+                // The source's own bytes, as stored: they stay in this document and land as they are (the spec's copy
+                // rule, FILE_ATTACHMENTS.md "Writes"), so code that reads the copy sees the fake, as it does the source.
+                const data = await sn.blob!();
+                if (!reader.fits(w, data.size)) {
+                    forget(w);
+                    const st = txs.get(w.txn);
+                    if (st) st.items.splice(st.items.indexOf(w), 1);
+                    throw fsError("ENOSPC", "copyfile", w.given, noSpace(w));
+                }
+                w.data = data;
+                w.copyOf = { path: src, given };
+                w.sealed = true;
             }),
             write: (wfd, position, bytes) => call("write", (s) => {
                 const w = writerOf(s, wfd, "write");
@@ -722,11 +756,12 @@ export class RangedReader {
                 for (const w of writers) if (!reader.fits(w, w.data.size)) throw fsError("ENOSPC", "commit", w.given, noSpace(w));
                 // What an error of this commit names for a stored path: the path as its call wrote it.
                 const written = new Map<string, string>();
-                for (const i of st.items) for (const [k, v] of "sealed" in i ? [[i.path, i.given]] : givenOf.get(i) ?? []) if (!written.has(k)) written.set(k, v);
+                for (const i of st.items) for (const [k, v] of "sealed" in i ? [[i.path, i.given], ...(i.copyOf ? [[i.copyOf.path, i.copyOf.given]] : [])] : givenOf.get(i) ?? []) if (!written.has(k)) written.set(k, v);
                 const shownPath = (stored: string): string => written.get(stored) ?? "agent/…";
                 // The hide rule again: a path hidden since its file was opened is not written, as it is no longer read.
                 for (const i of st.items) {
-                    const paths = "sealed" in i ? [i.path] : i.op === "rename" ? [`agent/${i.from}`, `agent/${i.to}`] : [`agent/${i.path}`];
+                    // A copy's source too: hidden since the call, its bytes do not land under another name.
+                    const paths = "sealed" in i ? [i.path, ...(i.copyOf ? [i.copyOf.path] : [])] : i.op === "rename" ? [`agent/${i.from}`, `agent/${i.to}`] : [`agent/${i.path}`];
                     for (const p of paths) if (await isHidden(s, p)) throw hiddenRefusal("commit", shownPath(p));
                 }
                 live("commit");

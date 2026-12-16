@@ -9,6 +9,7 @@ import nodeFs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fsOver } from "./ml-fs-harness.mjs";
+import { deriveFakes, sessionFakeKey } from "../src/secret-fake.ts";
 
 const T = { timeout: 10000 };
 
@@ -172,6 +173,74 @@ test("a cp that fails part-way lands nothing: one transaction", T, async () => {
     await fs.writeFile("/files/agent/dst/z", "file");
     assert.equal((await fails(fs.cp("/files/agent/src", "/files/agent/dst", { recursive: true }))).code, "ERR_FS_CP_DIR_TO_NON_DIR");
     assert.deepEqual((await fs.readdir("/files/agent/dst")).sort(), ["z"]);
+});
+
+test("a cp that fails after its first file gives that file's room back: statfs is as before, and a write that fits only then lands", T, async () => {
+    let quota = 1_000_000;
+    const { fs, usage } = writable({ quotaBytes: async () => quota });
+    await fs.mkdir("/files/agent/src/z", { recursive: true });
+    await fs.writeFile("/files/agent/src/a", "a".repeat(100));
+    await fs.writeFile("/files/agent/src/z/b", "b");
+    await fs.mkdir("/files/agent/dst");
+    await fs.writeFile("/files/agent/dst/z", "file");
+    // Room for a's 100 bytes once, never twice: the failed cp's copy of a must not still count.
+    quota = (await usage("s1")) + 100;
+    const before = await fs.statfs("/files/agent");
+    assert.equal((await fails(fs.cp("/files/agent/src", "/files/agent/dst", { recursive: true }))).code, "ERR_FS_CP_DIR_TO_NON_DIR");
+    assert.deepEqual(await fs.statfs("/files/agent"), before, "the space the cp queued is released by its abort");
+    await fs.writeFile("/files/agent/new", "n".repeat(100));
+    assert.equal((await fs.stat("/files/agent/new")).size, 100);
+});
+
+// --- a copy is the store's: the source's own bytes, never passed through code ---
+
+const VALUE = "sk-live-abcdefghij0123456789";
+const [FAKED] = await deriveFakes(await sessionFakeKey(new Uint8Array(32).map((_, i) => i * 7 + 3), "s1"), [{ name: "TOK", index: 0, find: VALUE, marker: "[REDACTED:TOK]" }]);
+
+/** The text the store holds at `p` under agent/, read around the reader (which masks what it serves). */
+async function stored(store, p) {
+    const node = await store.node("s1", p);
+    return node?.kind === "file" ? new TextDecoder().decode(new Uint8Array(await (await store.blob(node.blob)).arrayBuffer())) : null;
+}
+
+test("copyFile and cp to a new name store the source's own bytes, the value included, and code reading the copy sees the fake", T, async () => {
+    const held = `key=${VALUE}\n`;
+    const { fs, put, store } = fsOver({ writes: true, forms: [FAKED], sessions: { s1: [{ handle: "h1", name: "env.txt", bytes: held }] } });
+    await put("s1", "agent/cfg.txt", held);
+    await fs.mkdir("/files/agent/d");
+    await put("s1", "agent/d/in.txt", held);
+    await fs.copyFile("/files/agent/cfg.txt", "/files/agent/copy.txt");
+    await fs.cp("/files/agent/cfg.txt", "/files/agent/cp.txt");
+    await fs.cp("/files/agent/d", "/files/agent/d2", { recursive: true });
+    await fs.copyFile("/files/attached/h1/env.txt", "/files/agent/att.txt");
+    await fs.cp("/files/attached/h1/env.txt", "/files/agent/att-cp.txt");
+    for (const p of ["copy.txt", "cp.txt", "d2/in.txt", "att.txt", "att-cp.txt"]) {
+        assert.equal(await stored(store, p), held, `${p}: the store holds the source's bytes`);
+        assert.equal(await fs.readFile(`/files/agent/${p}`, "utf8"), `key=${FAKED.fake}\n`, `${p}: code reads the fake`);
+    }
+    // The source's bytes as they are, never a write's restore: a fake code wrote as text stays text when copied onto a
+    // file that holds the value.
+    await fs.writeFile("/files/agent/literal.txt", `key=${FAKED.fake}\n`);
+    assert.equal(await stored(store, "literal.txt"), `key=${FAKED.fake}\n`);
+    await fs.copyFile("/files/agent/literal.txt", "/files/agent/cfg.txt");
+    await fs.cp("/files/agent/literal.txt", "/files/agent/copy.txt", { force: true });
+    for (const p of ["cfg.txt", "copy.txt"]) assert.equal(await stored(store, p), `key=${FAKED.fake}\n`, `${p}: the copy is the source's bytes`);
+});
+
+test("a copy from a hidden source is EACCES at the call, and one hidden between the call and the commit is EACCES at the commit; neither lands", T, async () => {
+    let hide = false;
+    const { fs, put, reader, store } = fsOver({ writes: true, hidden: (_s, p) => hide && p === "agent/src.txt" });
+    await put("s1", "agent/src.txt", "x");
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    const t = await ch.begin();
+    await ch.copyFile("agent/src.txt", "agent/late.txt", "w", t);
+    hide = true;
+    await assert.rejects(ch.commitTx(t), { code: "EACCES" });
+    ch.dispose();
+    assert.equal((await fails(fs.copyFile("/files/agent/src.txt", "/files/agent/now.txt"))).code, "EACCES");
+    assert.equal((await fails(fs.cp("/files/agent/src.txt", "/files/agent/now.txt"))).code, "EACCES");
+    for (const p of ["late.txt", "now.txt"]) assert.equal(await store.node("s1", p), null, p);
 });
 
 test("an rm -r that fails at its last step lands nothing: rm of /files/agent is EROFS and keeps every file", T, async () => {

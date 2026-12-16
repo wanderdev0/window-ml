@@ -558,7 +558,7 @@ test("both production write switches are off: the exec sw-isolated-exec.ts build
     const onFsCall = (m) => { fsMsgs.push(JSON.parse(JSON.stringify(m))); return m.type === "FS_CALL" ? server.call(m.key, m.session, m.op, m.args) : (server.end(m.key), undefined); };
     const onWorldMessage = (m) => { if (m.type === "ISO_EXEC_ASK" && m.req?.op === "fs") asked.push(m.req.call); };
     // Each write op well-formed (iso-channel.ts fsArgsOk), so only the switch can refuse it.
-    const wellFormed = { begin: [], openWrite: ["agent/a.txt", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1], rename: ["agent/a.txt", "agent/b.txt", 1], unlink: ["agent/a.txt", 1], mkdir: ["agent/d", 1], rmdir: ["agent/d", 1] };
+    const wellFormed = { begin: [], openWrite: ["agent/a.txt", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1], rename: ["agent/a.txt", "agent/b.txt", 1], unlink: ["agent/a.txt", 1], mkdir: ["agent/d", 1], rmdir: ["agent/d", 1], copyFile: ["attached/h1/a.txt", "agent/b.txt", "w", 1] };
     assert.deepEqual(Object.keys(wellFormed).sort(), [...FS_WRITE_OPS].sort(), "every write op has a request here");
     const js = `const out = {}, P = "/files/agent/a.txt";
         const members = { writeFile: () => ml.fs.writeFile(P, "x"), appendFile: () => ml.fs.appendFile(P, "x"), open: () => ml.fs.open(P, "w"),

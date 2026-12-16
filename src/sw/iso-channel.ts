@@ -114,6 +114,7 @@ export function fsArgsOk(op: IsoFsOp, a: unknown[]): boolean {
         case "truncate": return a.length === 2 && whole(a[0]) && whole(a[1]);
         case "closeWrite": case "commitTx": case "abortTx": return a.length === 1 && whole(a[0]);
         case "rename": return a.length === 3 && typeof a[0] === "string" && typeof a[1] === "string" && whole(a[2]);
+        case "copyFile": return a.length === 4 && typeof a[0] === "string" && typeof a[1] === "string" && (a[2] === "w" || a[2] === "x") && whole(a[3]);
         case "unlink": case "mkdir": case "rmdir": return a.length === 2 && typeof a[0] === "string" && whole(a[1]);
     }
 }

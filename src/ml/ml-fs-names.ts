@@ -1,7 +1,7 @@
 // ml-fs-names.ts — `ml.fs`'s name changes (mkdir, rmdir, rm, unlink, rename, copyFile, cp, mkdtemp): each call one transaction on the reader, which lands whole or not at all, as the Python mount's are.
 
 import type { FsTransport, FsOp, ReaderStat } from "./ml-fs";
-import { nodeError, codeError, unsupported, ML_FS_READ_MAX, DESC, type NodeError } from "./ml-fs-node";
+import { nodeError, codeError, unsupported, DESC, type NodeError } from "./ml-fs-node";
 
 /** What the name changes ask of their `ml.fs`: the channel, and the binding's own path and listing helpers. */
 export interface NameCore {
@@ -100,21 +100,12 @@ export function nameMembers(x: NameCore): Record<string, (...a: any[]) => Promis
     };
 
     /**
-     * Queue a copy of the file at `from` to `to` with the reader's write flag: read chunk by chunk and written as read,
-     * so the copy holds what code reads there (FILE_ATTACHMENTS.md, "Writes"). An error names the source, as Node's.
+     * Queue a copy of the file at `from` to `to` with the reader's write flag. The reader copies the source's stored
+     * bytes itself and they never pass through here, so a copy of a file holding a secret's value holds the value, and
+     * reads of it show the fake as the source's do (FILE_ATTACHMENTS.md, "Writes"). An error names the source, as Node's.
      */
     const copyOne = async (txn: number, from: string, to: string, flag: "w" | "x", syscall: string, given: string): Promise<void> => {
-        const o = await ask<{ fd: number; size: number }>("open", [from], syscall, given);
-        try {
-            const w = await ask<{ wfd: number }>("openWrite", [to, flag, txn], syscall, given);
-            for (let pos = 0; ;) {
-                const r = await ask<{ n: number; b64: string }>("read", [o.fd, pos, ML_FS_READ_MAX], syscall, given);
-                if (!r.n) break;
-                await ask("write", [w.wfd, pos, r.b64], syscall, given);
-                pos += r.n;
-            }
-            await ask("closeWrite", [w.wfd], syscall, given);
-        } finally { await call("close", [o.fd]).catch(() => undefined); }
+        await ask("copyFile", [from, to, flag, txn], syscall, given);
     };
 
     /** Node's `cp` error: a code of its own and a message naming the paths. */
