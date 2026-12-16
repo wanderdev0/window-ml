@@ -402,6 +402,12 @@ same thing with the tab left open.
   the tab's `@tool:` page values (`page:<tabId>`), the page and its document, untouched. What goes with the run: its
   `@tool:` run values, its Python namespace, its tasks that are not page-bound, its run-scoped origin grants (as on a
   move), and its transcript. The tab is not closed or navigated.
+- **A run with no tab is on no page** (ruled 2026-12-15): the page it was on is shown (its notes, `ml.current`) and
+  still resolves a relative URL, but frees nothing. A fetch of that page or its origin, credentialed or not, asks as a
+  fetch of any other site does (`fetchIsCurrentPage`, `fetchOnPageOrigin`); the worker's fetch choke point gives it no
+  sender frame and no self-approval; a `python_exec` cell gets no trust from its site; and `ml.table("current")` of a
+  Sheet it was on asks as any other Sheet does. The person's own allow policies and this run's approvals cover what
+  they cover. Rows: `tests/no-tab-page-url.test.mjs`.
 - **The release** is a closed tab's (`sw-release.ts`), a deliberate detach included: a detach between turns sets the
   deadline (`armRelease`), one during a turn gets it at the turn's end (`rearmAfterTurn`, which already arms a run
   left with no tab), and the next turn or a move onto a tab cancels it (`cancelRelease`). The tab's card says so, with

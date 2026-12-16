@@ -643,7 +643,7 @@ names persist).
 Keep-state and reset are ours alone at the `PYTHON_EXEC` choke point: a page's `persist` is dropped and its
 `benchReset` refused. The output pane's `variables` tab (after `stdout` and `value`; `BenchVars`, handed to `PyBenchOut` as `vars`) lists the
 current mode's variables with the one Reset (no confirm), which clears both modes. It is always there once the pane is, empty
-wording and a disabled Reset included, and a run never selects it: only a click does. The environment dropdown holds the
+wording and a disabled Reset included. With no run yet it is the tab shown, since it is the only one; after that a run never moves the selection to it, only a click does. The environment dropdown holds the
 versions and packages only.
 
 **A variable's value on the tab** (`bench-vars.ts`, `benchVars(py, ns, true)` in the worker). Each row is name, a one-line value, type. Showing
