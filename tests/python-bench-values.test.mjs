@@ -260,3 +260,45 @@ test("a run's own cell (not the bench) reports names and types and no value", { 
     assert.equal(v.secret_like?.type, "str", "positive control: listed");
     assert.ok(!("repr" in v.secret_like), JSON.stringify(v.secret_like));
 });
+
+// --- the time bound's sys.monitoring tool ---
+
+// The listing takes a free sys.monitoring tool id for its own run (3, else 4; 4 is also the cancel's spend, lockdown.ts), switches
+// its events off and frees it on every path, and only while the bench's listing itself runs. What a listing does when the ids
+// are taken or a person's tool holds one is tests/python-bench-vars-monitoring.test.mjs (the readonly worker clears a cell's tools).
+const PEEK = "import sys\nprint('TOOLS', sys.monitoring.get_tool(3), sys.monitoring.get_tool(4))";
+
+test("no sys.monitoring tool is registered inside a cell, before or after a listing", { skip, timeout: 180000 }, async () => {
+    const first = await bench("x = [1]\n" + PEEK);
+    assert.match(first.stdout, /TOOLS None None/, first.stdout);
+    assert.equal(byName(first).x.repr, "[1]", "positive control: the listing ran after that cell");
+    assert.match((await bench(PEEK)).stdout, /TOOLS None None/, "the listing freed its id");
+    const run = await cell("y = [2]\n" + PEEK, { wire: true, run: "mon-run" });
+    assert.match(run.stdout, /TOOLS None None/, "a run's cell: none live either");
+    assert.ok(!("repr" in byName(run).y), "and a run's listing draws nothing, so takes no tool");
+});
+
+test("two listings in a row both get a tool id: the first one's is free again", { skip, timeout: 180000 }, async () => {
+    const a = await bench("p = [1]");
+    const b = await bench("q = [2]");
+    assert.equal(byName(a).p.repr, "[1]");
+    assert.equal(byName(b).q.repr, "[2]");
+    assert.equal(byName(b).p.repr, "[1]");
+});
+
+test("a listing cut short by an interrupt leaves no tool registered", { skip, timeout: 180000 }, async () => {
+    // A KeyboardInterrupt raised inside a value's __repr__: what the bench's Stop delivers mid-listing.
+    const r = await bench("import types as _t\n_g = _t.ModuleType('libmod').__dict__\nexec(\"class Stop:\\n    def __repr__(self): raise KeyboardInterrupt\", _g)\nstop = _g['Stop']()");
+    assert.equal(r.ok, false, "the interrupt ended the run's answer");
+    assert.match((await bench("del stop\n" + PEEK)).stdout, /TOOLS None None/);
+});
+
+// --- a huge str ---
+
+test("a 10^8-character str is drawn within the per-variable bound: sliced before repr, not the placeholder", { skip, timeout: 180000 }, async () => {
+    const r = await bench("huge = 'é' * 10**8\ntiny = 1");
+    const v = byName(r);
+    assert.notEqual(v.huge.repr, PY_VAR_REPR_FAILED, "it did not run out its time");
+    assert.ok(v.huge.repr.length <= PY_VAR_REPR_MAX && v.huge.repr.endsWith("…"), v.huge.repr);
+    assert.equal(v.tiny.repr, "1");
+});
