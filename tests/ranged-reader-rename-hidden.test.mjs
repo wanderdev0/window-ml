@@ -18,7 +18,7 @@ const dec = (u) => new TextDecoder().decode(u);
 async function setup(files, entries = []) {
     const agent = new AgentFiles({ idb: new IDBFactory(), dbName: "t" });
     const dirs = new Set(Object.keys(files).flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))));
-    await agent.commit("s1", [...[...dirs].map((path) => ({ op: "mkdir", path })), ...Object.entries(files).map(([path, text]) => ({ op: "put", path, data: new Blob([text]) }))]);
+    await agent.commit("s1", [...[...dirs].map((path) => ({ op: "mkdir", path })), ...Object.entries(files).map(([path, text]) => ({ op: "put", path, data: new Blob([text]) }))], { hidden: () => false });
     const source = { attached: async () => [], blob: async () => { throw new Error("none"); }, secretForms: async () => [] };
     const hidden = (s, p) => resolveHidden(p === "" ? "/files" : `/files/${p}`, entries).hidden;
     const reader = new RangedReader({ source, agent, hidden, now: () => 123 });

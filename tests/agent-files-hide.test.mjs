@@ -78,7 +78,7 @@ for (const [kind, K] of Object.entries(KINDS)) {
         for (const p of [F, D, K.file("lv/"), K.file("to/")]) assert.ok(K.pred.hidden(p), `${kind} hides ${p}`);
         assert.equal(K.pred.hidden("ok.txt"), false);
         const rows = [
-            ["put, landing on a new path", {}, [put(F)]],
+            ["put, landing on a new path", { dirs: parentsOf(F) }, [put(F)]],
             ["put, landing over a hidden file", { files: { [F]: "SECRET" } }, [put(F, "new")]],
             ["copy, leaving: the stored source is hidden", { files: { [F]: "SECRET" } }, [{ ...put("plain.txt", "SECRET"), copyOf: F }]],
             ["copy, landing on a hidden path", { dirs: parentsOf(F), files: { "ok.txt": "ok" } }, [{ ...put(F, "ok"), copyOf: "ok.txt" }]],

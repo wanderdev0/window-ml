@@ -49,7 +49,7 @@ export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false,
     }
     const source = { attached: async (s) => rows[s] ?? [], blob: async (k) => new Blob([data[k]]), secretForms: async () => forms };
     const store = agent ? new AgentFiles({ idb: new IDBFactory(), dbName: "mlfs" }) : undefined;
-    const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}), ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}), ...(hidden ? { hidden: async (s, p) => hidden(s, p) } : {}) });
+    const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}), ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}), ...(hidden ? { hidden: async (s, p) => hidden(s, p), hiddenAt: async (s) => (p) => hidden(s, p) } : {}) });
     const put = async (session, path, bytes) => {
         const ch = reader.openChannel("files");
         ch.setSession(session);

@@ -40,6 +40,11 @@ export interface FilesSource {
  *  path: a list that cannot be read never lets a read past it. */
 export type HideRule = (session: string, path: string) => boolean | Promise<boolean>;
 
+/** The hide rule as one session's list stands now, for the store's commit: a SYNCHRONOUS predicate over volume paths
+ *  (`agent/d/x.txt`), since the store asks it inside an IndexedDB transaction (agent-files.ts `HidePredicate`). Taken
+ *  at the commit's recheck; one that rejects hides every node. */
+export type HideSnapshot = (session: string) => Promise<(path: string) => boolean>;
+
 /** Which rule hides a path, and whether removing it is the way out: asked only for a hidden entry of a listing with
  *  `detail` (files-hide-rule.ts). */
 export type HideWhy = (session: string, path: string) => Promise<{ by?: string; unhide: "remove" | "show" }>;
@@ -173,6 +178,9 @@ interface ReadFd {
 export interface RangedReaderDeps {
     source: FilesSource;
     hidden?: HideRule;
+    /** the hide rule as a snapshot, for the store's own check at a commit (production always gives one); absent, the
+     *  store gets the answers the commit's recheck had, then `hidden`'s synchronous answer, and anything else is hidden */
+    hiddenAt?: HideSnapshot;
     /** the deciding rule of a hidden entry, for a listing with `detail`; absent, such an entry carries neither field */
     hiddenWhy?: HideWhy;
     now?: () => number;
@@ -415,7 +423,12 @@ export class RangedReader {
             return { path: at, node };
         };
         /** The rule's answer for one path, hidden when the rule throws or rejects. */
-        const isHidden = async (s: string, p: string): Promise<boolean> => { try { return await reader.hidden(s, p); } catch { return true; } };
+        const isHidden = async (s: string, p: string, memo?: Map<string, boolean>): Promise<boolean> => {
+            let h: boolean;
+            try { h = await reader.hidden(s, p); } catch { h = true; }
+            memo?.set(p, h);
+            return h;
+        };
         /** The secrets' forms now, asked at each call that shows or matches a name (once a session on a `formsOnce`
          *  channel); malformed is a failed call, and is not kept. */
         const formsNow = async (s: string): Promise<readonly FakedForm[]> => {
@@ -456,7 +469,9 @@ export class RangedReader {
             for (const i of items) {
                 if ("sealed" in i) {
                     const path = rel(i.path);
-                    if (i.copyOf) { ops.push({ op: "put", path, data: i.data }); continue; }
+                    // A copy from agent/ names its stored source, which the store asks its hide predicate of too; one
+                    // from attached/ is the reader's alone, as nothing of attached/ is in the store.
+                    if (i.copyOf) { ops.push({ op: "put", path, data: i.data, ...(i.copyOf.path.startsWith("agent/") ? { copyOf: rel(i.copyOf.path) } : {}) }); continue; }
                     const done = await splice(path, i.data);
                     if (done) records.push(done.record);
                     ops.push(done ? { op: "put", path, data: done.data, ifVersion: done.ifVersion } : { op: "put", path, data: i.data });
@@ -480,11 +495,11 @@ export class RangedReader {
          * moves the whole subtree, so each stored descendant is asked at the path it leaves and the one it lands on.
          * A hide entry that matched a file's path must not stop matching because its folder was renamed.
          */
-        const movesHidden = async (s: string, from: string, to: string): Promise<boolean> => {
+        const movesHidden = async (s: string, from: string, to: string, memo?: Map<string, boolean>): Promise<boolean> => {
             for (let dirs = [from]; dirs.length;) {
                 const next: string[] = [];
                 for (const d of dirs) for (const c of await agent!.children(s, d)) {
-                    if (await isHidden(s, `agent/${c.path}`) || await isHidden(s, `agent/${to}${c.path.slice(from.length)}`)) return true;
+                    if (await isHidden(s, `agent/${c.path}`, memo) || await isHidden(s, `agent/${to}${c.path.slice(from.length)}`, memo)) return true;
                     if (c.kind === "dir") next.push(c.path);
                 }
                 dirs = next;
@@ -492,6 +507,19 @@ export class RangedReader {
             return false;
         };
         const movedHiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} holds a hidden file`);
+        /**
+         * The store's EACCES as the reader's own refusal: a path a call wrote is named as written and hidden; a node under
+         * a folder a rename moves is named by that rename's source, as holding a hidden file.
+         * @param items the transaction's changes
+         * @param stored the refused path, relative to `agent/`
+         * @param shownPath the commit's map from a stored path to the path as written
+         */
+        const storeRefusal = (items: readonly (Writer | AgentOp)[], stored: string, shownPath: (p: string) => string): FsError => {
+            const shown = shownPath(`agent/${stored}`);
+            if (shown !== "agent/…") return hiddenRefusal("commit", shown);
+            const r = items.find((i): i is Extract<AgentOp, { op: "rename" }> => !("sealed" in i) && i.op === "rename" && (stored.startsWith(`${i.from}/`) || stored.startsWith(`${i.to}/`)));
+            return r ? movedHiddenRefusal("commit", shownPath(`agent/${r.from}`)) : hiddenRefusal("commit", shown);
+        };
         const wfds = new Map<number, Writer>(); // state: plumbing — the channel's write descriptors, discarded at its end
         const txs = new Map<Txn, TxnState>(); // state: plumbing — what each open transaction will commit
         const agent = reader.deps.agent;
@@ -776,14 +804,29 @@ export class RangedReader {
                 const written = new Map<string, string>();
                 for (const i of st.items) for (const [k, v] of "sealed" in i ? [[i.path, i.given], ...(i.copyOf ? [[i.copyOf.path, i.copyOf.given]] : [])] : givenOf.get(i) ?? []) if (!written.has(k)) written.set(k, v);
                 const shownPath = (stored: string): string => written.get(stored) ?? "agent/…";
+                // What the recheck below asked the rule, for the store's check when the reader has no snapshot.
+                const answers = new Map<string, boolean>();
                 // The hide rule again: a path hidden since its file was opened is not written, as it is no longer read.
                 for (const i of st.items) {
                     // A copy's source too: hidden since the call, its bytes do not land under another name.
                     const paths = "sealed" in i ? [i.path, ...(i.copyOf ? [i.copyOf.path] : [])] : i.op === "rename" ? [`agent/${i.from}`, `agent/${i.to}`] : [`agent/${i.path}`];
-                    for (const p of paths) if (await isHidden(s, p)) throw hiddenRefusal("commit", shownPath(p));
+                    for (const p of paths) if (await isHidden(s, p, answers)) throw hiddenRefusal("commit", shownPath(p));
                     // A folder's rename moves its subtree: a file under it hidden since the rename was queued stops it too.
-                    if (!("sealed" in i) && i.op === "rename" && i.from !== i.to && (await agent!.node(s, i.from))?.kind === "dir" && await movesHidden(s, i.from, i.to)) throw movedHiddenRefusal("commit", shownPath(`agent/${i.from}`));
+                    if (!("sealed" in i) && i.op === "rename" && i.from !== i.to && (await agent!.node(s, i.from))?.kind === "dir" && await movesHidden(s, i.from, i.to, answers)) throw movedHiddenRefusal("commit", shownPath(`agent/${i.from}`));
                 }
+                // The store's own check (agent-files.ts `HidePredicate`): the rule as the list stands at this recheck, asked
+                // of every node the commit touches inside the store's transaction; a snapshot that cannot be had hides
+                // every node. With no snapshot (a reader built without `hiddenAt`: only in tests), the store gets what
+                // the recheck was told, then the rule's synchronous answer, and anything else is hidden.
+                const seen = await (reader.deps.hiddenAt ?? (async () => (p: string) => {
+                    const had = answers.get(p);
+                    if (had !== undefined) return had;
+                    const r = reader.hidden(s, p);
+                    if (r === false) return false;
+                    if (r instanceof Promise) r.catch(() => {});
+                    return true;
+                }))(s).catch(() => () => true);
+                const storeHidden = (p: string): boolean => seen(`agent/${p}`);
                 live("commit");
                 if (txs.get(id) !== st) throw fsError("EBADF", "commit", undefined, `bad transaction ${String(txn)}`);
                 txs.delete(id);
@@ -798,13 +841,14 @@ export class RangedReader {
                 const commitOnce = async (): Promise<void> => {
                     const planned = await spliced(s, st.items, shownPath);
                     records = planned.records;
-                    await agent!.commit(s, planned.ops, quota !== undefined && Number.isFinite(quota) ? { maxBytes: quota } : {});
+                    await agent!.commit(s, planned.ops, { hidden: storeHidden, ...(quota !== undefined && Number.isFinite(quota) ? { maxBytes: quota } : {}) });
                 };
                 const changed = (e: unknown) => e instanceof AgentFilesError && e.code === "EAGAIN";
                 try { await commitOnce().catch((e) => { if (changed(e)) return commitOnce(); throw e; }); }
                 catch (e) {
                     for (const w of writers) forget(w);
                     if (changed(e)) for (const r of records) report({ ...r, restored: {}, literal: 0, refused: "changed" });
+                    if (e instanceof AgentFilesError && e.code === "EACCES") throw storeRefusal(st.items, e.path, shownPath);
                     if (e instanceof AgentFilesError && e.code === "ENOSPC") throw fsError("ENOSPC", "commit", shownPath(`agent/${e.path}`), noSpace({ given: shownPath(`agent/${e.path}`), quota: quota! }));
                     // The browser ran out first: the store's transaction aborted, so nothing of it landed. Named by the
                     // last file the commit puts, as the quota's ENOSPC is.

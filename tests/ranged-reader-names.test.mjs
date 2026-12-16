@@ -163,7 +163,7 @@ test("a folder under a secret name resolves by its shown name for the path below
 test("the exact match wins: a file literally named as a shown name opens, not the one that shows as it", T, async () => {
     const { ch, agent, forms } = setup();
     // Seeded in the store: a create under this literal name is refused (rule 8), so this is a file from before.
-    await agent.commit("s1", [{ op: "put", path: K, data: new Blob(["literal"]) }, { op: "put", path: S1, data: new Blob(["masked-one"]) }]);
+    await agent.commit("s1", [{ op: "put", path: K, data: new Blob(["literal"]) }, { op: "put", path: S1, data: new Blob(["masked-one"]) }], { hidden: () => false });
     forms.push(f(S1));
     assert.deepEqual(await names(ch, "agent"), [K, K]);
     assert.equal(await slurp(ch, `agent/${K}`), "literal");
@@ -334,7 +334,7 @@ for (const marker of ["[server]", "[price service]", "[API key]", "[model filter
 test("UPGRADE: a file named with [server] while no server was set, under the old per-configuration list, still lists, reads, writes, renames away and unlinks", T, async () => {
     const { ch, agent } = setup();
     // What the old code let a cell make: with no server configured `[server]` was free, so the store holds it.
-    await agent.commit("s1", [{ op: "put", path: "note[server].txt", data: new Blob(["old"]) }]);
+    await agent.commit("s1", [{ op: "put", path: "note[server].txt", data: new Blob(["old"]) }], { hidden: () => false });
     assert.deepEqual(await names(ch, "agent"), ["note[server].txt"]);
     assert.equal(await slurp(ch, "agent/note[server].txt"), "old");
     // A write names a file that is there, so it is not a create and is not reserved: it replaces the bytes.
@@ -347,7 +347,7 @@ test("UPGRADE: a file named with [server] while no server was set, under the old
     // Renamed back it would be a new name holding the marker: refused.
     t = await ch.begin();
     await refused(ch.rename("agent/note.txt", "agent/note[server].txt", t), "EACCES");
-    await agent.commit("s1", [{ op: "put", path: "gone[server].txt", data: new Blob(["x"]) }]);
+    await agent.commit("s1", [{ op: "put", path: "gone[server].txt", data: new Blob(["x"]) }], { hidden: () => false });
     t = await ch.begin();
     await ch.unlink("agent/gone[server].txt", t);
     await ch.commitTx(t);
@@ -356,7 +356,7 @@ test("UPGRADE: a file named with [server] while no server was set, under the old
 
 test("a file that already exists under that literal name opens for write", T, async () => {
     const { ch, agent } = setup();
-    await agent.commit("s1", [{ op: "put", path: "old[REDACTED:X]", data: new Blob(["1"]) }]);
+    await agent.commit("s1", [{ op: "put", path: "old[REDACTED:X]", data: new Blob(["1"]) }], { hidden: () => false });
     await put(ch, "agent/old[REDACTED:X]", "second");
     assert.equal(await slurp(ch, "agent/old[REDACTED:X]"), "second");
 });

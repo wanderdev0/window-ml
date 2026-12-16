@@ -33,13 +33,26 @@ export interface AgentNode {
 
 /** One change of a commit, applied in order, each against what the ones before it left. A put with `ifVersion` lands
  *  only when the path holds that version when the put is applied (null: holds nothing), else the commit is EAGAIN: the
- *  splice of a fake read the file before the transaction (SECRET_HANDLES.md, rulings 100 and 101). */
+ *  splice of a fake read the file before the transaction (SECRET_HANDLES.md, rulings 100 and 101). A put with `copyOf`
+ *  is a copy: `copyOf` is the stored file whose bytes `data` are, a path under `agent/` the store holds, asked of the
+ *  hide predicate as the put's own path is. */
 export type AgentOp =
-    | { op: "put"; path: string; data: Blob; ifVersion?: string | null }
+    | { op: "put"; path: string; data: Blob; ifVersion?: string | null; copyOf?: string }
     | { op: "mkdir"; path: string }
     | { op: "rmdir"; path: string }
     | { op: "unlink"; path: string }
     | { op: "rename"; from: string; to: string };
+
+/**
+ * Whether a path under `agent/` (relative to it, `d/x.txt`) is hidden: the reader's hide rule bound to one session's list
+ * as the commit starts (FILE_ATTACHMENTS.md, "A hidden file"). Synchronous, since an IndexedDB transaction ends at the
+ * first await that leaves it no request; anything but `false`, a throw included, counts as hidden. The store keeps no
+ * list, pattern or value: only this predicate's answers, and it logs none of them.
+ */
+export type HidePredicate = (path: string) => boolean;
+
+/** A predicate that hides nothing, for a caller that may write what the hide rule covers. The only one is a test seed. */
+export const HIDE_NOTHING_FOR_TEST_SEED: HidePredicate = () => false;
 
 /** A file whose pending part was discarded before it could commit: its writer went (FILE_ATTACHMENTS.md, "A worker evicted mid-file"). */
 export interface LostWrite {
@@ -56,7 +69,7 @@ export const LOST_KEPT = 50;
 
 /** A commit refused by what is stored: the errno and the path (relative to `agent/`) it names. */
 export class AgentFilesError extends Error {
-    constructor(readonly code: "ENOENT" | "EEXIST" | "ENOTDIR" | "EISDIR" | "ENOTEMPTY" | "EINVAL" | "ENOSPC" | "EAGAIN", readonly path: string) {
+    constructor(readonly code: "ENOENT" | "EEXIST" | "ENOTDIR" | "EISDIR" | "ENOTEMPTY" | "EINVAL" | "ENOSPC" | "EAGAIN" | "EACCES", readonly path: string) {
         super(`${code}: ${path}`);
     }
 }
@@ -160,12 +173,24 @@ export class AgentFiles {
      * stored files are as they were). A folder must exist before something is put in it; `agent/` itself always does.
      * The LAST commit of a path wins: a put replaces whatever the path holds now, whoever wrote it. With `maxBytes`, the
      * session's files after the commit are measured inside the same transaction, so a commit landing between this
-     * one's check and its write cannot take the session past it.
-     * @throws {AgentFilesError} the first change what is stored refuses; ENOSPC, naming the last file put, past `maxBytes`;
- *  EAGAIN, naming the path, when a put's `ifVersion` is not what the path holds
+     * one's check and its write cannot take the session past it. `hidden` is REQUIRED: every node a change touches, as
+     * the changes before it left the tree, is asked of it inside the transaction (a put's path and a copy's source, a
+     * made or removed file or folder, a rename's source and destination and every node under either), and a hidden one
+     * refuses the commit; a commit with none is refused before anything is read.
+     * @throws {AgentFilesError} the first change what is stored refuses; EACCES, naming the path, for a hidden node;
+ *  ENOSPC, naming the last file put, past `maxBytes`; EAGAIN, naming the path, when a put's `ifVersion` is not what the
+ *  path holds; EINVAL, naming it, for a `copyOf` that is not a path under `agent/`
+     * @throws {TypeError} when `opts.hidden` is not a function
      */
-    async commit(session: string, ops: readonly AgentOp[], opts: { maxBytes?: number } = {}): Promise<void> {
+    async commit(session: string, ops: readonly AgentOp[], opts: { hidden: HidePredicate; maxBytes?: number }): Promise<void> {
+        const pred = (opts as { hidden?: unknown } | undefined)?.hidden;
+        if (typeof pred !== "function") throw new TypeError("AgentFiles.commit: no hide predicate");
         if (!ops.length) return;
+        const guard = (p: string): void => {
+            let hidden: unknown;
+            try { hidden = (pred as HidePredicate)(p); } catch { hidden = true; }
+            if (hidden !== false) throw new AgentFilesError("EACCES", p);
+        };
         const db = await this.open();
         const tx = db.transaction([NODES, BLOBS], "readwrite");
         const nodes = tx.objectStore(NODES), blobs = tx.objectStore(BLOBS);
@@ -182,6 +207,15 @@ export class AgentFiles {
         const work = (async () => {
             for (const o of ops) {
                 if (o.op === "put") {
+                    guard(o.path);
+                    if (o.copyOf !== undefined) {
+                        const c: unknown = o.copyOf;
+                        if (typeof c !== "string" || c === "" || c.startsWith("/") || c.split("/").some((g) => g === "" || g === "." || g === "..")) throw new AgentFilesError("EINVAL", String(c));
+                        guard(c);
+                        const src = await get(c);
+                        if (!src) throw new AgentFilesError("ENOENT", c);
+                        if (src.kind === "dir") throw new AgentFilesError("EISDIR", c);
+                    }
                     await dirOk(parentOf(o.path));
                     const old = await get(o.path);
                     if (old?.kind === "dir") throw new AgentFilesError("EISDIR", o.path);
@@ -191,16 +225,20 @@ export class AgentFiles {
                     blobs.put(o.data, key);
                     nodes.put({ session, path: o.path, parent: parentOf(o.path), kind: "file", size: o.data.size, mtimeMs: at, birthtimeMs: old?.birthtimeMs ?? at, version: mint("w"), blob: key } satisfies AgentNode);
                 } else if (o.op === "mkdir") {
+                    guard(o.path);
                     await dirOk(parentOf(o.path));
                     if (await get(o.path)) throw new AgentFilesError("EEXIST", o.path);
                     nodes.put({ session, path: o.path, parent: parentOf(o.path), kind: "dir", size: 0, mtimeMs: at, birthtimeMs: at } satisfies AgentNode);
                 } else if (o.op === "rmdir") {
+                    // A folder is removed only empty: a recursive remove reaches the store one node at a time.
+                    guard(o.path);
                     const d = await get(o.path);
                     if (!d) throw new AgentFilesError("ENOENT", o.path);
                     if (d.kind !== "dir") throw new AgentFilesError("ENOTDIR", o.path);
                     if (await hasKids(o.path)) throw new AgentFilesError("ENOTEMPTY", o.path);
                     nodes.delete([session, o.path]);
                 } else if (o.op === "unlink") {
+                    guard(o.path);
                     const f = await get(o.path);
                     if (!f) throw new AgentFilesError("ENOENT", o.path);
                     if (f.kind === "dir") throw new AgentFilesError("EISDIR", o.path);
@@ -208,6 +246,8 @@ export class AgentFiles {
                     nodes.delete([session, o.path]);
                 } else {
                     const { from, to } = o;
+                    guard(from);
+                    guard(to);
                     const src = await get(from);
                     if (!src) throw new AgentFilesError("ENOENT", from);
                     if (from === to) continue;
@@ -223,6 +263,8 @@ export class AgentFiles {
                     }
                     // A folder moves with everything under it.
                     const moved = src.kind === "dir" ? (await done(nodes.index("session").getAll(session)) as AgentNode[]).filter((n) => n.path.startsWith(from + "/")) : [];
+                    // The rule is by path: a node under the folder is asked where it leaves and where it lands.
+                    for (const n of moved) { guard(n.path); guard(to + n.path.slice(from.length)); }
                     for (const n of [src, ...moved]) {
                         nodes.delete([session, n.path]);
                         const path = to + n.path.slice(from.length);

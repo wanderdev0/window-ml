@@ -86,7 +86,7 @@ const filesHide = makeHideRule(async (session) => ((await chrome.runtime.sendMes
 chrome.runtime.onMessage.addListener((msg: { type?: unknown } | undefined) => { if (msg?.type === "FILES_HIDE_CHANGED") filesHide.forget(); return false; });
 const agentFiles = new AgentFiles();   // state: plumbing — a handle to the ml-agent-files database, declared as session.files
 const filesSource = createFilesSource({ store, send: (m) => chrome.runtime.sendMessage(m) });   // state: plumbing — the shelf the one reader reads
-const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesHide.why,   // state: plumbing — the one reader, a channel per worker
+const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesHide.why, hiddenAt: filesHide.at,   // state: plumbing — the one reader, a channel per worker
     source: filesSource,
     agent: agentFiles,
     quotaBytes: async (session) => {
