@@ -67,6 +67,8 @@ async function cell(code, extra = {}, answer = null) {
 }
 /** The bench's own cell: kept namespace, no wire. */
 const bench = (code) => cell(code, { persist: true });
+/** Forget every kept variable, so a row that counts a __repr__'s calls is not fed by an earlier row's objects. */
+const reset = () => cell("", { benchReset: true });
 const byName = (r) => Object.fromEntries((r.bench?.vars ?? []).map((v) => [v.name, v]));
 
 // --- the value ---
@@ -174,6 +176,7 @@ test("a person's class is drawn by its own __repr__", { skip, timeout: 180000 },
 const COUNTED = "calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\n";
 
 test("a person's __repr__ fires at most once per drawn element: a list of 100 fires only for those that fit the cap", { skip, timeout: 180000 }, async () => {
+    await reset();
     const r = await bench(COUNTED + "xs = [Mine() for _ in range(100)]\ncalls.clear()");
     const v = byName(r);
     const drawn = (v.xs.repr.match(/MINE/g) ?? []).length;
@@ -183,6 +186,7 @@ test("a person's __repr__ fires at most once per drawn element: a list of 100 fi
 });
 
 test("a top-level object's __repr__ fires once per listing", { skip, timeout: 180000 }, async () => {
+    await reset();
     await bench(COUNTED + "one = Mine()\ncalls.clear()");
     const fired = Number((await bench("print(len(calls))")).stdout.trim());
     assert.equal(fired, 1, "the first cell's listing drew `one` once (this cell's own listing comes after its print)");
@@ -196,6 +200,7 @@ test("a list that contains itself is drawn finite", { skip, timeout: 180000 }, a
 });
 
 test("a container of ten million items is drawn within the bound, element by element and never whole", { skip, timeout: 180000 }, async () => {
+    await reset();
     const r = await bench(COUNTED + "big = [Mine()] * 10**7\nbigset = set(range(10**6))\nbigstr = 'é' * 10**8\nbigbytes = b'z' * 10**8\ncalls.clear()");
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);

@@ -41,7 +41,6 @@ def _ml_make(_send, _codec):
 
     class MlSecret:
         """A secret handle: names a grant, carries no value. Passed back as it came; it has nothing to read."""
-        __module__ = "wml_ml"   # the bench's variables tab asks this class for its repr (bench-vars.ts), which names the grant
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
         def __setattr__(self, k, v): raise AttributeError("a secret handle is read-only")
@@ -49,7 +48,6 @@ def _ml_make(_send, _codec):
 
     class MlPointer:
         """A value too large to cross: it stays where it is. Read part of it with \`await ml.dereference(p, pipe=…)\`."""
-        __module__ = "wml_ml"   # as MlSecret's
         __slots__ = ("token", "label", "size")
         def __init__(self, token, label, size): self.token, self.label, self.size = token, label, size
         def __str__(self): return self.token
