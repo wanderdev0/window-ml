@@ -166,20 +166,24 @@ test("a forkOf naming a hash the index does not hold, a malformed hash, or the s
 
 // --- currentPage: the browser's report only ---
 
+/** A navigation report waits on the privacy switch before it reaches the index (sessionPageMoved, PRIVACY_MODE.md
+ *  "Session rows"): let it land before the row is read, for a "does not move" assertion as much as a "moves" one. */
+const settled = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0)); };
+
 test("positive control: a navigation of the tab sets currentPage on its running background session, and the start page clears it", T, async () => {
     const w = world({ hold: true });
     const { hash: run00001 } = await w.workerRun(7);
     await w.waitFor(() => w.rows().get(run00001)?.status === "running", "run row");
     assert.equal(w.rows().get(run00001)?.status, "running");
-    w.bg.commit(7, { documentId: "doc-7b", url: "https://moved.example/a" });
+    w.bg.commit(7, { documentId: "doc-7b", url: "https://moved.example/a" }); await settled();
     assert.deepEqual(w.rows().get(run00001).currentPage, { url: "https://moved.example/a" });
-    w.bg.sameDocumentNav(7, { kind: "history", url: "https://moved.example/b" });
+    w.bg.sameDocumentNav(7, { kind: "history", url: "https://moved.example/b" }); await settled();
     assert.deepEqual(w.rows().get(run00001).currentPage, { url: "https://moved.example/b" });
-    w.bg.commit(8, { documentId: "doc-8b", url: "https://elsewhere.example/" });
+    w.bg.commit(8, { documentId: "doc-8b", url: "https://elsewhere.example/" }); await settled();
     assert.deepEqual(w.rows().get(run00001).currentPage, { url: "https://moved.example/b" }, "another tab's navigation does not move it");
     const startUrl = w.rows().get(run00001).page?.url;
     assert.ok(startUrl, "the run has a start page");
-    w.bg.commit(7, { documentId: "doc-7d", url: startUrl });
+    w.bg.commit(7, { documentId: "doc-7d", url: startUrl }); await settled();
     assert.equal(w.rows().get(run00001).currentPage, undefined, "back on the start page");
     w.release();
     await w.waitFor(() => w.rows().get(run00001)?.status !== "running", "run to finish");
@@ -215,7 +219,7 @@ test("a page cannot set currentPage: not by an event field, a session-resumed no
         }
     }
     // The control that the field still works for the browser's own report.
-    w.bg.commit(7, { documentId: "doc-7c", url: "https://moved.example/" });
+    w.bg.commit(7, { documentId: "doc-7c", url: "https://moved.example/" }); await settled();
     assert.deepEqual(w.rows().get(run00001).currentPage, { url: "https://moved.example/" });
     assert.equal(w.rows().get(K("page0001")).currentPage, undefined, "a page-hosted session is not moved by a navigation");
     w.release();
