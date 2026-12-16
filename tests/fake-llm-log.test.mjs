@@ -144,7 +144,7 @@ test("drainTestWindow polls until an active run ends, even with no call or reply
     assert.equal(polls, 4, "drain kept polling while the extension reported an active run");
 });
 
-test("drainTestWindow fails on its deadline when a run stays active, naming active runs and in-flight replies", async () => {
+test("drainTestWindow fails on its deadline when a run stays active, naming active runs and in-flight replies", { timeout: 2000 }, async () => {
     const fake = { origin: "http://stuck", snapshot: () => ({ calls: [], requests: [] }), inFlight: () => 0 };
     const ext = { runState: async () => ({ active: 1, pendingApprovals: 0 }) };
     await assert.rejects(
@@ -153,7 +153,7 @@ test("drainTestWindow fails on its deadline when a run stays active, naming acti
     );
 });
 
-test("drainTestWindow bounds a runState that never answers by its deadline and names the extension", async () => {
+test("drainTestWindow bounds a runState that never answers by its deadline and names the extension", { timeout: 2000 }, async () => {
     const fake = { origin: "http://hung", snapshot: () => ({ calls: [], requests: [] }), inFlight: () => 0 };
     const ext = { label: "hung-ext", runState: () => new Promise(() => {}) };
     await assert.rejects(
