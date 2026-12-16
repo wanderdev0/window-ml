@@ -180,3 +180,53 @@ test("a run's own cell (not the bench) reports names and types and no value", { 
     assert.equal(v.secret_like?.type, "str", "positive control: listed");
     assert.ok(!("repr" in v.secret_like), JSON.stringify(v.secret_like));
 });
+
+// --- the person's class reached only through another object ---
+
+// A library container's own __repr__ calls repr() on its elements directly, so reprlib's per-level guard never sees them. The
+// listing must not fire a person's __repr__ whatever holds the instance, so one row per container, each defining a class
+// whose __repr__ appends to a list, holding an instance in the container, and listing the variables.
+const MINE = "class Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\n    def __str__(self):\n        calls.append(2)\n        return 'MINE'\ncalls = []\nm = Mine()\n";
+const HELD = {
+    "collections.OrderedDict": "import collections\nheld = collections.OrderedDict(a=m)",
+    "collections.deque": "import collections\nheld = collections.deque([m])",
+    "collections.defaultdict": "import collections\nheld = collections.defaultdict(list)\nheld['k'].append(m)",
+    "collections.Counter": "import collections\nheld = collections.Counter({m: 1})",
+    "collections.ChainMap": "import collections\nheld = collections.ChainMap({'a': m})",
+    "a dataclass from a library module": "import types as _t, dataclasses as _d\n_g = _t.ModuleType('libmod').__dict__\nexec('import dataclasses\\n@dataclasses.dataclass\\nclass LD:\\n    x: object', _g)\nheld = _g['LD'](m)",
+    "a numpy object array": "import numpy as np\nheld = np.array([m], dtype=object)",
+    "a pandas object column": "import pandas as pd\nheld = pd.DataFrame({'c': [m]})",
+    "functools.partial": "import functools\nheld = functools.partial(print, m)",
+    "a bound method of the object": "held = m.__repr__",
+    "a class defined inside a function, held only in a list": "def mk():\n    class Hidden:\n        def __repr__(self):\n            calls.append(3)\n            return 'HIDDEN'\n    return Hidden()\nheld = [[mk()]]",
+    "a class defined inside a function, held only by a library container": "import collections\ndef mk():\n    class Hidden:\n        def __repr__(self):\n            calls.append(3)\n            return 'HIDDEN'\n    return Hidden()\nheld = collections.OrderedDict(h=mk())",
+};
+for (const [name, held] of Object.entries(HELD)) {
+    test(`a person's __repr__ held in ${name} does not fire when the tab lists the values`, { skip, timeout: 180000 }, async () => {
+        const r = await bench(MINE + held);
+        assert.equal(r.ok, true, JSON.stringify(r));
+        const v = byName(r);
+        assert.equal(typeof v.held.repr === "string" && v.held.repr.length > 0, true, `positive control: it is listed with a value: ${JSON.stringify(v.held)}`);
+        assert.ok(!/MINE|HIDDEN/.test(v.held.repr), `the value came from the person's __repr__: ${v.held.repr}`);
+        const after = await bench("print(calls)");
+        assert.match(after.stdout, /\[\]/, `the listing fired the person's __repr__ or __str__: ${after.stdout}`);
+    });
+}
+
+test("the person's classes are put back after a listing: their own __repr__ works for them again", { skip, timeout: 180000 }, async () => {
+    await bench(MINE + "import collections\nheld = collections.deque([m])");
+    const r = await bench("print(repr(m), str(m), type(m).__dict__['__repr__'].__name__, calls)");
+    assert.match(r.stdout, /MINE MINE __repr__ \[1, 2\]/, r.stdout);
+});
+
+// --- a __repr__ that catches the timeout ---
+
+test("a __repr__ that catches the timeout exception in a loop is still ended", { skip, timeout: 180000 }, async () => {
+    const t0 = Date.now();
+    const r = await bench("import types as _t\n_g = _t.ModuleType('stubborn').__dict__\nexec(\"class Stubborn:\\n    def __repr__(self):\\n        try:\\n            while True: pass\\n        except BaseException: pass\\n        while True:\\n            try:\\n                while True: pass\\n            except BaseException: pass\", _g)\nst = _g['Stubborn']()\nafter = 1");
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const v = byName(r);
+    assert.deepEqual({ type: v.st.type, repr: v.st.repr }, { type: "Stubborn", repr: PY_VAR_REPR_FAILED });
+    assert.equal(v.after.repr, "1");
+    assert.ok(Date.now() - t0 < 20000, `ended in ${Date.now() - t0} ms`);
+});
