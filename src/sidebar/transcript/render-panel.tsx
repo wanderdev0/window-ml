@@ -1967,6 +1967,11 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  reader is actually looking at. The two are separate descriptors that cannot see each other; only the
  *  step holds both, so it is the step that passes this across.
  *
+ *  `pause` is where the step's code paused while its approval waits (`AskSite`), drawn on python_exec's code.
+ *
+ *  @gallery paused on a call {"d":{"type":"python-in","mode":"script","code":"import asyncio\nfor i in range(3):\n    r = await ml.sh.run([\"ls\", \"-la\"])\n    print(r)"},"pause":{"line":3,"col":14,"endLine":3,"endCol":38}}
+ *  @gallery paused on a call mid-line {"d":{"type":"python-in","mode":"script","code":"def f(v):\n    return 1\ny = 1 + f(await ml.sh.run([\"ls\"]))"},"pause":{"line":3,"col":16,"endLine":3,"endCol":34}}
+ *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
 export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: AskSite }) {
     switch (d.type) {
