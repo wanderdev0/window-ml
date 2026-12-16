@@ -10,6 +10,7 @@
 //   worker checked them (sw-python.ts), and the member answers from those. Any other source raises at the call.
 
 import type { AskSite } from "../contract";
+import type { SiteOfCall } from "../ask-site";
 import { WireError, type WireClient, type WireMember } from "./ml-wire-serve";
 import { derefByRun, isWorkerRun, runOffersTool, sessionTokens } from "./sw-runs";
 import { valueHolders } from "./sw-values";
@@ -37,7 +38,7 @@ export function tableMemberFor(client: WireClient): WireMember | undefined {
                 deref: derefByRun.get(run),
                 file: (ref) => sessionTokens(run).files.resolve(ref),
                 holds: async (key) => (await valueHolders(key))?.includes(run) ?? false,
-                sheet: (id, url) => sheetAsk(client, run, id, url, site),
+                sheet: (id, url) => sheetAsk(client, run, id, url, site && { ...site, call: "ml.table" }),
                 offersFilesRule: runOffersTool(run, "propose_files_rule"),
             });
             ctx.pyCall?.read?.push({ src: String(src), answer });
@@ -69,7 +70,7 @@ export function tableMemberFor(client: WireClient): WireMember | undefined {
  * @param site where in the cell's code the call was made, for the ask (display only)
  * @throws `Asks`, or `Denied` when the person declines or nobody can be asked
  */
-export async function sheetAsk(client: WireClient, run: string, id: string, url: string, site?: AskSite): Promise<void> {
+export async function sheetAsk(client: WireClient, run: string, id: string, url: string, site?: SiteOfCall): Promise<void> {
     if (client.realm !== "full") throw new WireError("Asks", `it reads the Google Sheet ${id} with the person's login, which needs their approval`);
     if (!client.step) throw new WireError("Denied", `ml.table reads the Google Sheet ${id} with the person's login, and this cell has no step to ask on`);
     const o = await raiseAsk(run, client.step.seq, { kind: "sheet", facts: { sheet: url, id }, ...(client.deadline ? { deadline: client.deadline } : {}), ...(site ? { site } : {}) });

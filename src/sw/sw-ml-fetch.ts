@@ -38,7 +38,7 @@ export interface FetchCallCtx {
     /** When the code is killed, so an ask ends before it. */
     deadline?: { at: number; limitMs: number };
     /** Where in the cell's code the call was made, for the ask it raises (`AskSite`): display only. */
-    site?: import("../contract").AskSite;
+    site?: import("../ask-site").SiteOfCall;
     /** Charge the answer's size to the code's one budget. */
     charge(chars: number): void;
 }
@@ -55,7 +55,7 @@ export function fetchMemberFor(client: WireClient, charge: (chars: number) => vo
     const run = client.run;
     if (!run || !isWorkerRun(run)) return undefined;
     const ctx = (): FetchCallCtx => ({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), charge });
-    return { run: (url: unknown, opts?: unknown) => fetchCall(ctx(), [url, opts]), at: (site, url: unknown, opts?: unknown) => fetchCall({ ...ctx(), site }, [url, opts]) };
+    return { run: (url: unknown, opts?: unknown) => fetchCall(ctx(), [url, opts]), at: (site, url: unknown, opts?: unknown) => fetchCall({ ...ctx(), site: { ...site, call: "ml.fetch" } }, [url, opts]) };
 }
 
 /**

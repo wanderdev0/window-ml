@@ -58,7 +58,7 @@ export interface ShCallContext {
     deadline?: { at: number; limitMs: number };
     /** Where in the cell's code this call was made, for the ask it raises (`AskSite`): display only, set per call by
      *  `shMember` from the checked request. */
-    site?: import("../contract").AskSite;
+    site?: import("../ask-site").SiteOfCall;
 }
 
 /** What a call answers the script: its value, or the error it throws, with the `ml` wire's code. */

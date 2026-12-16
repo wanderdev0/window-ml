@@ -197,7 +197,9 @@ const { raiseAsk } = await import("../src/sw/sw-asks.ts");
 const FACTS = { argv: ["git", "status"], cwd: { path: "/w", inRoot: true }, effects: "unknown", sandboxed: true, placement: "host-sandbox" };
 
 /** Raise one ask for `call` with the span of `needle` in `code`, the worker holding `held` (default: `code`) for the step. */
-async function askWith({ code, needle, call, held = code, span }) {
+async function askWith(o) {
+    const { code, needle, call, span } = o;
+    const held = "held" in o ? o.held : code;   // `held: undefined` is the worker holding nothing
     const runId = `wire-verify-${++n}`;
     const ctl = new AbortController();
     const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000, ...(held !== undefined ? { code: () => held } : {}) });
