@@ -626,3 +626,19 @@ The texts added with the switch on: step 2 (`STEP2_CODE`), `exec`'s last sentenc
 the compose hint `interactives` carried) and the `scroll` and `click` rewordings (`CODE_SURVEY_REWORDS`). They are
 included in the figures above.
 
+**Slice 1b: the result hints.** These are not in a request's fixed cost: each is appended to a tool result when that
+result is produced, and is paid once, on the turn that reads it. With every tool offered (the switch off), each reads
+as before: zero change. With the survey tools missing and `exec` offered (measured on the helper's output,
+`survey-hints.ts`):
+
+| Hint | Off (chars) | On (chars) | Change |
+| --- | ---: | ---: | ---: |
+| `resee` ("the result") | 41 | 54 | +13 |
+| `resee` (after a scroll) | 68 | 68 | 0 |
+| `readNext` | 36 | 43 | +7 |
+| `where` | 44 | 58 | +14 |
+| `afterNav` | 43 | 52 | +9 |
+| `legend` | 48 | 49 | +1 |
+
+At most +14 characters (~4 tokens) per result that carries one.
+
