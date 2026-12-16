@@ -354,7 +354,8 @@ test("members ml.fs does not have throw ERR_ML_FS_UNSUPPORTED at the call; the f
     const f = ML_P("attached/h1/notes.txt");
     refusedAtTheCall(() => mine.createWriteStream(ML_P("agent/out.txt")), "createWriteStream");
     refusedAtTheCall(() => mine.watch(ML_P("agent")), "watch");
-    refusedAtTheCall(() => mine.mkdtemp(ML_P("agent/t-")), "mkdtemp");
+    // mkdtemp is a member over mkdir (ml-fs-names.test.mjs): while writes are off, EROFS.
+    await assert.rejects(mine.mkdtemp(ML_P("agent/t-")), { code: "EROFS", syscall: "mkdtemp" });
     // A file system with no modes and no links (FILE_ATTACHMENTS.md, "Narrower than Node"): an errno with the path.
     await assert.rejects(mine.chmod(f, 0o600), { code: "EROFS", syscall: "chmod", path: f });
     await assert.rejects(mine.chown(f, 1, 1), { code: "EROFS", syscall: "chown", path: f });
