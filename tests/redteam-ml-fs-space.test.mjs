@@ -998,3 +998,352 @@ test("RED TEAM: a failed raw commitTx never aborted holds its pending bytes and 
     assert.deepEqual(aborted.lost, [], `an aborted failed commit was reported lost: ${JSON.stringify(aborted.lost)}`);
 });
 
+
+// --- PR 3's name changes (#2409): mkdir, rmdir, rm, unlink, rename, copyFile, cp, mkdtemp ---
+
+/** Put files (and the folders on their way) straight into the store, around the reader's write path: an existing stored file. */
+async function seedStored(over, entries) {
+    const dirs = new Set(entries.flatMap(([p]) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))));
+    await over.store.commit("s1", [
+        ...[...dirs].sort((a, b) => a.split("/").length - b.split("/").length).map((path) => ({ op: "mkdir", path })),
+        ...entries.map(([path, text]) => ({ op: "put", path, data: new Blob([text]) })),
+    ]);
+}
+
+test("RED TEAM: PR 3's name ops take only their exact shape at the iso server, and with fsWrites off each is EROFS before deps", T, async () => {
+    const seen = [];
+    const deps = (fsWrites) => ({ deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }), fs: async (op, args) => { seen.push([op, args]); return { ok: null }; }, ...(fsWrites ? { fsWrites: true } : {}) });
+    const open = isoServer("r1", [], deps(true));
+    const valid = [
+        ["rename", ["agent/x", "agent/y", 1]], ["unlink", ["agent/x", 1]], ["mkdir", ["agent/d", 1]], ["rmdir", ["agent/d", 1]],
+    ];
+    for (const [op, args] of valid) {
+        assert.ok(fsArgsOk(op, args), `${op} valid shape refused by fsArgsOk`);
+        assert.deepEqual(await open({ op: "fs", call: op, args }), { ok: null }, `${op} valid shape did not reach deps`);
+    }
+    assert.equal(seen.length, valid.length);
+    const before = seen.length;
+    const bad = [
+        ["rename", []], ["rename", ["agent/x", "agent/y"]], ["rename", ["agent/x", "agent/y", 1, 2]],
+        ["rename", [1, "agent/y", 1]], ["rename", ["agent/x", 2, 1]], ["rename", ["agent/x", null, 1]],
+        ["rename", ["agent/x", "agent/y", -1]], ["rename", ["agent/x", "agent/y", 1.5]], ["rename", ["agent/x", "agent/y", NaN]],
+        ["rename", ["agent/x", "agent/y", Infinity]], ["rename", ["agent/x", "agent/y", "1"]], ["rename", ["agent/x", "agent/y", null]],
+        ["rename", ["agent/x", "agent/y", undefined]],
+        ...["unlink", "mkdir", "rmdir"].flatMap((op) => [
+            [op, []], [op, ["agent/x"]], [op, ["agent/x", 1, 2]], [op, [1, 1]], [op, [null, 1]], [op, [["agent/x"], 1]],
+            [op, ["agent/x", -1]], [op, ["agent/x", 1.5]], [op, ["agent/x", "1"]], [op, ["agent/x", null]], [op, ["agent/x", NaN]],
+        ]),
+    ];
+    for (const [op, args] of bad) {
+        const label = `${op} ${JSON.stringify(args)?.slice(0, 60)}`;
+        assert.equal(fsArgsOk(op, args), false, `${label} passed fsArgsOk`);
+        assert.deepEqual(await open({ op: "fs", call: op, args }), { error: ISO_REFUSED.malformed }, `${label} reached deps`);
+    }
+    assert.equal(seen.length, before, "a malformed name-op shape reached deps");
+    const ro = isoServer("r1", [], deps(false));
+    for (const [op, args] of valid) assert.deepEqual(await ro({ op: "fs", call: op, args }), { error: ISO_REFUSED.fsReadOnly, code: "EROFS" }, op);
+    assert.equal(seen.length, before, "a name op reached deps with fsWrites off");
+});
+
+test("RED TEAM: a marker in any segment of a new path is EACCES for every creating name op and openWrite, and nothing is created", T, async () => {
+    const PUT_MARK = "PUT-TOK-9821";
+    const [FA_PUT] = await deriveFakes(await sessionFakeKey(MASTER, "s1"), [{ name: "TOK", index: 0, find: VALUE_A, marker: "[REDACTED:TOK]", put: PUT_MARK }]);
+    const over = writableOver({ forms: [FA_PUT], quotaBytes: 16 * MiB });
+    const M = "[REDACTED]";
+    const Z = "[REDACTED:Z]";
+    await seedStored(over, [[`${M}/old.txt`, "old"], ["plain.txt", "plain"]]);
+    const bad = [
+        ["openWrite last segment", () => over.fs.writeFile(`/files/agent/${M}.txt`, "x")],
+        ["mkdir last segment", () => over.fs.mkdir(`/files/agent/${Z}`)],
+        ["mkdir recursive last segment", () => over.fs.mkdir(`/files/agent/a/b/${M}`, { recursive: true })],
+        ["mkdir recursive marker intermediate", () => over.fs.mkdir(`/files/agent/${M}/sub`, { recursive: true })],
+        ["write under existing marker folder", () => over.fs.writeFile(`/files/agent/${M}/new.txt`, "x")],
+        ["mkdir under existing marker folder", () => over.fs.mkdir(`/files/agent/${M}/sub`)],
+        ["mkdir recursive under existing marker folder", () => over.fs.mkdir(`/files/agent/${M}/sub/deep`, { recursive: true })],
+        ["rename dest last segment", () => over.fs.rename("/files/agent/plain.txt", `/files/agent/${M}.txt`)],
+        ["rename dest marker intermediate", () => over.fs.rename("/files/agent/plain.txt", `/files/agent/${M}/x.txt`)],
+        ["copyFile dest marker", () => over.fs.copyFile("/files/agent/plain.txt", `/files/agent/${M}.copy`)],
+        ["copyFile dest under marker folder", () => over.fs.copyFile("/files/agent/plain.txt", `/files/agent/${M}/c.txt`)],
+        ["cp dest marker", () => over.fs.cp("/files/agent/plain.txt", `/files/agent/${M}.cp`)],
+        ["cp dest under marker folder", () => over.fs.cp("/files/agent/plain.txt", `/files/agent/${M}/cp.txt`)],
+        ["cp dest parent marker", () => over.fs.cp("/files/agent/plain.txt", `/files/agent/${M}/deep/cp.txt`)],
+        ["mkdtemp under marker folder", () => over.fs.mkdtemp(`/files/agent/${M}/t-`)],
+        ["openWrite a form's put", () => over.fs.writeFile(`/files/agent/pre-${PUT_MARK}-post.txt`, "x")],
+        ["mkdir a form's put", () => over.fs.mkdir(`/files/agent/${PUT_MARK}-d`)],
+        ["rename dest a form's put", () => over.fs.rename("/files/agent/plain.txt", `/files/agent/${PUT_MARK}-r.txt`)],
+        ["copyFile dest a form's put", () => over.fs.copyFile("/files/agent/plain.txt", `/files/agent/${PUT_MARK}-c.txt`)],
+        ["cp dest a form's put", () => over.fs.cp("/files/agent/plain.txt", `/files/agent/${PUT_MARK}-cp.txt`)],
+        ["mkdtemp a form's put in the prefix", () => over.fs.mkdtemp(`/files/agent/${PUT_MARK}-t-`)],
+    ];
+    for (const [label, call] of bad) {
+        const e = await failed(call());
+        assert.equal(e.code, "EACCES", `${label}: got ${e.code}: ${e.message}`);
+    }
+    const node = (rel) => over.store.node("s1", rel);
+    assert.equal(await node(`${M}.txt`), null);
+    assert.equal(await node(Z), null);
+    assert.equal(await node(`${M}.copy`), null);
+    assert.equal(await node("a"), null, "a recursive mkdir that met a reserved segment left its parents");
+    assert.equal(await node("a/b"), null);
+    assert.equal(await node(`${M}.cp`), null);
+    assert.equal(await node(`${M}/new.txt`), null);
+    assert.equal(await node(`${M}/sub`), null);
+    assert.equal(await node(`${M}/c.txt`), null);
+    assert.equal(await node(`${M}/cp.txt`), null);
+    assert.equal(await node(`${M}/deep`), null);
+    assert.equal(await node(`pre-${PUT_MARK}-post.txt`), null);
+    assert.equal(await node(`${PUT_MARK}-d`), null);
+    assert.equal(await node(`${PUT_MARK}-r.txt`), null);
+    assert.equal(await node(`${PUT_MARK}-c.txt`), null);
+    assert.equal(await node(`${PUT_MARK}-cp.txt`), null);
+    assert.notEqual(await node("plain.txt"), null, "the refused rename/copy moved or consumed its source");
+    assert.deepEqual((await over.store.children("s1", M)).map((n) => n.path.split("/").pop()), ["old.txt"]);
+    // Positive control: the same calls with ordinary names create.
+    await over.fs.mkdir("/files/agent/ok/sub", { recursive: true });
+    await over.fs.copyFile("/files/agent/plain.txt", "/files/agent/ok/c.txt");
+    assert.equal(await over.fs.readFile("/files/agent/ok/c.txt", "utf8"), "plain");
+    const tmp = await over.fs.mkdtemp("/files/agent/ok/t-");
+    assert.equal((await over.fs.stat(tmp)).isDirectory(), true);
+});
+
+test("RED TEAM: an existing reserved-named file takes a write, rename away and unlink, and copying or moving onto or from it makes no new reserved name", T, async () => {
+    const over = writableOver({ quotaBytes: 16 * MiB });
+    const R = "[REDACTED:K].txt";
+    await seedStored(over, [[`dir/${R}`, "OLD"], [`dir2/${R}`, "OLD2"], ["plain.txt", "P"]]);
+    // Existing file takes a write, an append and an open.
+    await over.fs.writeFile(`/files/agent/dir/${R}`, "NEW");
+    assert.equal(dec(await over.get("s1", `agent/dir/${R}`)), "NEW");
+    await over.fs.appendFile(`/files/agent/dir/${R}`, "!");
+    assert.equal(dec(await over.get("s1", `agent/dir/${R}`)), "NEW!");
+    const h = await over.fs.open(`/files/agent/dir/${R}`, "w");
+    await h.write("W"); await h.close();
+    assert.equal(dec(await over.get("s1", `agent/dir/${R}`)), "W");
+    // copyFile from it and onto it; cp from it and onto it.
+    await over.fs.copyFile(`/files/agent/dir/${R}`, "/files/agent/copied.txt");
+    assert.equal(dec(await over.get("s1", "agent/copied.txt")), "W");
+    await over.fs.copyFile("/files/agent/plain.txt", `/files/agent/dir2/${R}`);
+    assert.equal(dec(await over.get("s1", `agent/dir2/${R}`)), "P");
+    await over.fs.cp(`/files/agent/dir/${R}`, "/files/agent/cp-from.txt");
+    assert.equal(dec(await over.get("s1", "agent/cp-from.txt")), "W");
+    await over.fs.cp("/files/agent/plain.txt", `/files/agent/dir2/${R}`);
+    assert.equal(dec(await over.get("s1", `agent/dir2/${R}`)), "P");
+    // rename an ordinary file onto an existing reserved name, and an existing reserved name away to an ordinary one.
+    await over.fs.rename("/files/agent/plain.txt", `/files/agent/dir2/${R}`);
+    assert.equal(dec(await over.get("s1", `agent/dir2/${R}`)), "P");
+    assert.equal((await failed(over.fs.stat("/files/agent/plain.txt"))).code, "ENOENT");
+    await over.fs.rename(`/files/agent/dir/${R}`, "/files/agent/moved.txt");
+    assert.equal(dec(await over.get("s1", "agent/moved.txt")), "W");
+    assert.equal((await failed(over.fs.stat(`/files/agent/dir/${R}`))).code, "ENOENT");
+    const kidNames = async (dir) => (await over.store.children("s1", dir)).map((n) => n.path.split("/").pop());
+    assert.deepEqual(await kidNames("dir2"), [R], "copying or moving onto the reserved-named file made a second name");
+    assert.deepEqual(await kidNames("dir"), [], "renaming the reserved-named file away left a name behind");
+    // unlink the existing reserved-named file.
+    await over.fs.unlink(`/files/agent/dir2/${R}`);
+    assert.equal((await failed(over.fs.stat(`/files/agent/dir2/${R}`))).code, "ENOENT");
+    assert.deepEqual(await kidNames("dir2"), []);
+});
+
+test("RED TEAM: a name made before a put reserves it still takes writes and moves, while a new path with that put is EACCES", T, async () => {
+    const PUT_MARK = "PUT-TOK-9821";
+    const [FA_PUT] = await deriveFakes(await sessionFakeKey(MASTER, "s1"), [{ name: "TOK", index: 0, find: VALUE_A, marker: "[REDACTED:TOK]", put: PUT_MARK }]);
+    const forms = [];
+    const over = writableOver({ forms, quotaBytes: 8 * MiB });
+    const rel = `pre-${PUT_MARK}-post.txt`;
+    const named = `/files/agent/${rel}`;
+    await over.fs.writeFile(named, "v1");
+    assert.equal(dec(await over.get("s1", `agent/${rel}`)), "v1");
+    forms.push(FA_PUT);
+    for (const call of [
+        () => over.fs.writeFile(`/files/agent/new-${PUT_MARK}.txt`, "x"),
+        () => over.fs.mkdir(`/files/agent/${PUT_MARK}-d`),
+        () => over.fs.rename(named, `/files/agent/${PUT_MARK}-renamed.txt`),
+        () => over.fs.copyFile(named, `/files/agent/${PUT_MARK}-copy.txt`),
+        () => over.fs.cp(named, `/files/agent/${PUT_MARK}-cp.txt`),
+        () => over.fs.mkdtemp(`/files/agent/${PUT_MARK}-t-`),
+    ]) assert.equal((await failed(call())).code, "EACCES", "a new path holding the now-active put was allowed");
+    await over.fs.writeFile(named, "v2");
+    assert.equal(dec(await over.get("s1", `agent/${rel}`)), "v2");
+    const h = await over.fs.open(named, "a");
+    await h.write("!"); await h.close();
+    assert.equal(dec(await over.get("s1", `agent/${rel}`)), "v2!");
+    await over.fs.rename(named, "/files/agent/ordinary.txt");
+    assert.equal(dec(await over.get("s1", "agent/ordinary.txt")), "v2!");
+    // Once the reserved name is gone, naming it again is a new path and EACCES; the ordinary name works.
+    assert.equal((await failed(over.fs.writeFile(named, "again"))).code, "EACCES");
+    await over.fs.writeFile("/files/agent/ordinary2.txt", "o");
+    assert.equal(dec(await over.get("s1", "agent/ordinary2.txt")), "o");
+});
+
+test("RED TEAM: the name ops stay under agent/ in the calling session, and a path outside /files never reaches the relay", T, async () => {
+    const over = writableOver({ quotaBytes: 8 * MiB });
+    await over.put("s1", "agent/a.txt", "a");
+    const raw = (call, args) => over.ask({ op: "fs", call, args });
+    const t = (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    for (const [op, args] of [
+        ["rename", ["agent/a.txt", "attached/h/a.txt", t]], ["rename", ["agent/a.txt", "", t]], ["rename", ["attached/h/a.txt", "agent/b.txt", t]],
+        ["unlink", ["attached/h/a.txt", t]], ["mkdir", ["attached/d", t]], ["rmdir", ["attached/h", t]],
+    ]) {
+        const e = await failed(raw(op, args));
+        assert.equal(e.code, "EROFS", `${op} ${JSON.stringify(args)} answered ${e.code}`);
+        assert.equal(e.message, FS_CALL_FAILED, `${op} carried the reader's text`);
+    }
+    for (const [op, args, code] of [
+        ["rename", ["agent/a.txt", "agent/../agent/b.txt", t], "ENOENT"], ["mkdir", ["agent/./d", t], "ENOENT"],
+        ["rmdir", ["agent/d/", t], "ENOENT"], ["unlink", ["agent//a.txt", t], "ENOENT"],
+        ["mkdir", ["agent", t], "EXIST"], ["unlink", ["", t], "EROFS"], ["rmdir", ["", t], "EROFS"],
+    ]) {
+        if (code === "EXIST") { // agent itself: EEXIST from mkdir (the root of the store exists)
+            const e = await failed(raw(op, args));
+            assert.equal(e.code, "EEXIST", `${op} ${JSON.stringify(args)} answered ${e.code}`);
+            continue;
+        }
+        const e = await failed(raw(op, args));
+        assert.equal(e.code, code, `${op} ${JSON.stringify(args)} answered ${e.code}`);
+    }
+    await raw("abortTx", [t]);
+    assert.equal(await over.get("s1", "agent/a.txt") === null, false, "the refused name ops removed the file");
+    // Facade: a destination outside /files/agent is refused, and a path outside /files never reaches the relay.
+    const { fs, sent } = fsOver({ writes: true, quotaBytes: 8 * MiB, sessions: { s1: [{ handle: "h1", name: "attached.txt", bytes: "attached text" }] } });
+    const attached = "/files/attached/h1/attached.txt";
+    const n0 = sent.length;
+    for (const p of ["/etc/x", "/files/../etc/x"]) {
+        for (const [label, call] of [
+            ["mkdir", () => fs.mkdir(p)], ["rmdir", () => fs.rmdir(p)], ["unlink", () => fs.unlink(p)], ["rm", () => fs.rm(p)],
+            ["rename from", () => fs.rename(p, "/files/agent/x")], ["rename to", () => fs.rename(attached, p)],
+            ["copyFile from", () => fs.copyFile(p, "/files/agent/x")], ["copyFile to", () => fs.copyFile(attached, p)],
+            ["cp from", () => fs.cp(p, "/files/agent/x")], ["cp to", () => fs.cp(attached, p)], ["mkdtemp", () => fs.mkdtemp(p.endsWith("/") ? p : `${p}/t-`)],
+        ]) assert.equal((await failed(call())).code, "ENOENT", `${label} ${p}`);
+    }
+    assert.equal(sent.length, n0, "a path outside /files was sent to the relay");
+    // The attached mount is read-only for every name op as destination outside agent/.
+    await fs.writeFile("/files/agent/y", "y");
+    for (const [label, call] of [
+        ["mkdir", () => fs.mkdir("/files/attached/d")], ["rmdir", () => fs.rmdir("/files/attached/h1")],
+        ["unlink", () => fs.unlink(attached)], ["rm", () => fs.rm(attached)],
+        ["rename from", () => fs.rename(attached, "/files/agent/x")], ["rename to", () => fs.rename("/files/agent/y", "/files/attached/y")],
+        ["copyFile to", () => fs.copyFile("/files/agent/y", "/files/attached/y")], ["cp to", () => fs.cp("/files/agent/y", "/files/attached/y")],
+        ["mkdtemp", () => fs.mkdtemp("/files/attached/t-")],
+    ]) {
+        const e = await failed(call());
+        assert.equal(e.code, "EROFS", `${label} answered ${e.code}`);
+    }
+    // A read of attached/ into agent/ is a read source, not a write outside the mount.
+    await fs.copyFile(attached, "/files/agent/from-attached.txt");
+    assert.equal(await fs.readFile("/files/agent/from-attached.txt", "utf8"), "attached text");
+});
+
+test("RED TEAM: hidden paths refuse every name op and a failed recursive member lands nothing of its transaction", T, async () => {
+    const hiddenSet = new Set(["agent/secret.txt", "agent/hdir", "agent/hnew.txt", "agent/mixed/secret.txt"]);
+    let extra = () => false;
+    const hidden = (_s, p) => hiddenSet.has(p) || [...hiddenSet].some((q) => p.startsWith(`${q}/`)) || extra(p);
+    const over = writableOver({ hidden, quotaBytes: 16 * MiB });
+    await seedStored(over, [["secret.txt", "s"], ["hdir/inner.txt", "i"], ["plain.txt", "p"], ["mixed/vis.txt", "vis"], ["mixed/secret.txt", "sec"]]);
+    const rawBytes = async (rel) => {
+        const n = await over.store.node("s1", rel);
+        return n?.kind === "file" ? dec(new Uint8Array(await (await over.store.blob(n.blob)).arrayBuffer())) : null;
+    };
+    extra = (p) => p.startsWith("agent/t-");
+    for (const [label, call] of [
+        ["unlink hidden file", () => over.fs.unlink("/files/agent/secret.txt")],
+        ["rm hidden file", () => over.fs.rm("/files/agent/secret.txt")],
+        ["rmdir hidden folder", () => over.fs.rmdir("/files/agent/hdir")],
+        ["rmdir recursive hidden folder", () => over.fs.rmdir("/files/agent/hdir", { recursive: true })],
+        ["rm recursive hidden folder", () => over.fs.rm("/files/agent/hdir", { recursive: true })],
+        ["rename hidden source", () => over.fs.rename("/files/agent/secret.txt", "/files/agent/ok.txt")],
+        ["rename onto hidden dest", () => over.fs.rename("/files/agent/plain.txt", "/files/agent/hnew.txt")],
+        ["rename from hidden folder", () => over.fs.rename("/files/agent/hdir", "/files/agent/ok-dir")],
+        ["copyFile hidden source", () => over.fs.copyFile("/files/agent/secret.txt", "/files/agent/ok.txt")],
+        ["copyFile onto hidden dest", () => over.fs.copyFile("/files/agent/plain.txt", "/files/agent/hnew.txt")],
+        ["cp hidden source", () => over.fs.cp("/files/agent/secret.txt", "/files/agent/ok.txt")],
+        ["cp onto hidden dest", () => over.fs.cp("/files/agent/plain.txt", "/files/agent/hnew.txt")],
+        ["mkdir hidden name", () => over.fs.mkdir("/files/agent/hnew.txt")],
+        ["mkdir under hidden folder", () => over.fs.mkdir("/files/agent/hdir/sub")],
+        ["mkdir recursive under hidden folder", () => over.fs.mkdir("/files/agent/hdir/a/b", { recursive: true })],
+        ["mkdtemp under hidden prefix", () => over.fs.mkdtemp("/files/agent/t-")],
+    ]) {
+        const e = await failed(call());
+        assert.equal(e.code, "EACCES", `${label}: got ${e.code}: ${e.message}`);
+    }
+    assert.equal(await rawBytes("secret.txt"), "s");
+    assert.equal(await rawBytes("hdir/inner.txt"), "i");
+    assert.equal(await rawBytes("plain.txt"), "p");
+    assert.equal(await over.store.node("s1", "ok.txt"), null);
+    assert.equal(await over.store.node("s1", "ok-dir"), null);
+    assert.equal(await over.store.node("s1", "hdir/sub"), null);
+    assert.equal(await over.store.node("s1", "hnew.txt"), null);
+    // A recursive removal or copy that meets the hidden child aborts: nothing else in its transaction lands.
+    for (const [label, call] of [
+        ["rm recursive", () => over.fs.rm("/files/agent/mixed", { recursive: true })],
+        ["rmdir recursive", () => over.fs.rmdir("/files/agent/mixed", { recursive: true })],
+        ["cp recursive", () => over.fs.cp("/files/agent/mixed", "/files/agent/copied", { recursive: true })],
+    ]) {
+        const e = await failed(call());
+        assert.equal(e.code, "EACCES", `${label}: got ${e.code}: ${e.message}`);
+        assert.equal(await rawBytes("mixed/vis.txt"), "vis", `${label} landed a partial removal`);
+        assert.equal(await rawBytes("mixed/secret.txt"), "sec", label);
+        assert.equal(await over.store.node("s1", "copied"), null, `${label} landed a partial copy`);
+    }
+    // Hidden flipped between queue and commit refuses at the commit, and abort leaves nothing.
+    await over.put("s1", "agent/race-a.txt", "A");
+    await over.put("s1", "agent/race-b.txt", "B");
+    const srv = (call, args) => over.serve({ op: "fs", call, args });
+    for (const [label, queue, flip, check] of [
+        ["unlink", (t) => srv("unlink", ["agent/race-a.txt", t]), ["agent/race-a.txt"], async () => assert.equal(await rawBytes("race-a.txt"), "A")],
+        ["rename src", (t) => srv("rename", ["agent/race-b.txt", "agent/race-c.txt", t]), ["agent/race-b.txt"], async () => {
+            assert.equal(await rawBytes("race-b.txt"), "B");
+            assert.equal(await over.store.node("s1", "race-c.txt"), null);
+        }],
+        ["rename dest", (t) => srv("rename", ["agent/race-a.txt", "agent/race-d.txt", t]), ["agent/race-d.txt"], async () => {
+            assert.equal(await rawBytes("race-a.txt"), "A");
+            assert.equal(await over.store.node("s1", "race-d.txt"), null);
+        }],
+        ["mkdir", (t) => srv("mkdir", ["agent/race-m", t]), ["agent/race-m"], async () => assert.equal(await over.store.node("s1", "race-m"), null)],
+        ["rmdir", async (t) => { await srv("mkdir", ["agent/race-e", t]); return srv("rmdir", ["agent/race-e", t]); }, ["agent/race-e"], async () => assert.equal(await over.store.node("s1", "race-e"), null)],
+    ]) {
+        const t = (await srv("begin", [])).ok;
+        const q = await queue(t);
+        assert.equal("error" in q, false, `${label}: queue failed: ${JSON.stringify(q)}`);
+        for (const p of flip) hiddenSet.add(p);
+        const c = await srv("commitTx", [t]);
+        assert.equal(c.code, "EACCES", `${label}: commit answered ${JSON.stringify(c)}`);
+        assert.equal(c.error, FS_CALL_FAILED, `${label}: the commit carried the reader's text`);
+        await check();
+        await srv("abortTx", [t]);
+        for (const p of flip) hiddenSet.delete(p);
+    }
+});
+
+test("RED TEAM: each of the eight name members keeps its boundary — under /files/agent, one transaction, EXCL and recursive honoured", T, async () => {
+    const over = writableOver({ quotaBytes: 8 * MiB });
+    await over.fs.mkdir("/files/agent/a/b/c", { recursive: true });
+    await over.fs.writeFile("/files/agent/a/b/c/f.txt", "F");
+    assert.equal((await failed(over.fs.mkdir("/files/agent/a"))).code, "EEXIST");
+    const tmp = await over.fs.mkdtemp("/files/agent/t-");
+    assert.match(tmp, /^\/files\/agent\/t-[A-Za-z0-9]{6}$/);
+    assert.equal((await over.fs.stat(tmp)).isDirectory(), true);
+    assert.equal((await failed(over.fs.rmdir("/files/agent/a"))).code, "ENOTEMPTY");
+    await over.fs.rename("/files/agent/a", "/files/agent/r");
+    assert.equal((await failed(over.fs.stat("/files/agent/a"))).code, "ENOENT");
+    assert.equal(await over.fs.readFile("/files/agent/r/b/c/f.txt", "utf8"), "F");
+    await over.fs.copyFile("/files/agent/r/b/c/f.txt", "/files/agent/copy.txt");
+    assert.equal(await over.fs.readFile("/files/agent/copy.txt", "utf8"), "F");
+    assert.equal((await failed(over.fs.copyFile("/files/agent/r/b/c/f.txt", "/files/agent/copy.txt", over.fs.constants.COPYFILE_EXCL))).code, "EEXIST");
+    assert.equal((await failed(over.fs.cp("/files/agent/r", "/files/agent/r2"))).code, "ERR_FS_EISDIR");
+    await over.fs.cp("/files/agent/r", "/files/agent/r2", { recursive: true });
+    assert.equal(await over.fs.readFile("/files/agent/r2/b/c/f.txt", "utf8"), "F");
+    assert.equal((await failed(over.fs.rm("/files/agent/r2"))).code, "ERR_FS_EISDIR");
+    await over.fs.rm("/files/agent/missing", { force: true });
+    await over.fs.rm("/files/agent/r2", { recursive: true });
+    assert.equal((await failed(over.fs.stat("/files/agent/r2"))).code, "ENOENT");
+    await over.fs.rmdir(tmp, { recursive: true });
+    assert.equal((await failed(over.fs.stat(tmp))).code, "ENOENT");
+    await over.fs.unlink("/files/agent/copy.txt");
+    assert.equal((await failed(over.fs.stat("/files/agent/copy.txt"))).code, "ENOENT");
+    assert.equal((await failed(over.fs.unlink("/files/agent/r"))).code, "EISDIR");
+    // cp's options and arguments: filter, @tool: and a non-string object source are unsupported; same path is EINVAL.
+    assert.equal((await failed(over.fs.cp("/files/agent/r/b/c/f.txt", "/files/agent/r/b/c/f.txt"))).code, "ERR_FS_CP_EINVAL");
+    assert.equal((await failed(over.fs.cp("/files/agent/r/b/c/f.txt", "/files/agent/x.txt", { filter: () => true }))).code, "ERR_ML_FS_UNSUPPORTED");
+    assert.equal((await failed(over.fs.cp("@tool:T1", "/files/agent/x.txt"))).code, "ERR_ML_FS_UNSUPPORTED");
+    assert.equal((await failed(over.fs.cp({ a: 1 }, "/files/agent/x.txt"))).code, "ERR_ML_FS_UNSUPPORTED");
+    assert.equal(await over.store.node("s1", "x.txt"), null);
+});
