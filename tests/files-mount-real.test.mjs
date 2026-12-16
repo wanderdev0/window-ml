@@ -314,6 +314,70 @@ test("real reader: two files whose names mask to one shown name are both listed,
     assert.deepEqual(out.split("\n"), ["2 False", "EACCES", "EACCES"]);
 });
 
+// --- a rename moves a folder with what is under it: a hidden file there refuses it (e3's escape, FILE_ATTACHMENTS.md) ---
+
+const hideOn = (...sources) => sources.map((source, i) => ({ id: `h${i}`, effect: "hide", source, layer: "session" }));
+/** Make folder `dir` with a hidden-to-be `key.txt` and a visible `open.md`, then hide what `entries` say. */
+async function seedHidden(dir, entries) {
+    await ok(`import os\nos.makedirs('/files/agent/${dir}')\nopen('/files/agent/${dir}/key.txt', 'w').write('SECRET')\nopen('/files/agent/${dir}/open.md', 'w').write('v')`);
+    await ctl("hide", entries);
+}
+/** Run `move` in a cell and then read `readBack`: each line is the result, or the exception's class name. */
+const tryCell = (move, readBack) => ok([
+    "import os, shutil",
+    `try: ${move}; print('moved')`,
+    "except Exception as e: print(type(e).__name__)",
+    `try: print(open('${readBack}').read())`,
+    "except Exception as e: print(type(e).__name__)",
+].join("\n"));
+
+test("e3's escape, os.rename: a folder holding a file the browser's Hide holds is not renamed, and the file is read nowhere", T, async () => {
+    try {
+        await seedHidden("ra", hideOn("/files/agent/ra/key.txt"));
+        assert.equal(await tryCell("os.rename('/files/agent/ra', '/files/agent/ra2')", "/files/agent/ra2/key.txt"), "PermissionError\nFileNotFoundError");
+        assert.equal(text(await ctl("committed", "s1", "agent/ra/key.txt")), "SECRET");
+        assert.equal(await ctl("committed", "s1", "agent/ra2/key.txt"), undefined);
+    } finally { await ctl("hide", null); }
+});
+
+test("e3's escape, os.replace: a folder holding a hidden folder is not renamed", T, async () => {
+    try {
+        await ok("import os\nos.makedirs('/files/agent/rb/keys')\nopen('/files/agent/rb/keys/k', 'w').write('SECRET')");
+        await ctl("hide", hideOn("/files/agent/rb/keys"));
+        assert.equal(await tryCell("os.replace('/files/agent/rb', '/files/agent/rb2')", "/files/agent/rb2/keys/k"), "PermissionError\nFileNotFoundError");
+        assert.equal(text(await ctl("committed", "s1", "agent/rb/keys/k")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
+test("e3's escape, shutil.move inside agent/: the rename is refused, its copy fallback stops at the hidden file, and it is read nowhere", T, async () => {
+    try {
+        await seedHidden("rc", hideOn("/files/agent/rc/*.txt"));
+        const out = await tryCell("shutil.move('/files/agent/rc', '/files/agent/rc2')", "/files/agent/rc2/key.txt");
+        assert.notEqual(out.split("\n")[0], "moved", out);
+        assert.notEqual(out.split("\n")[1], "SECRET", out);
+        assert.equal(text(await ctl("committed", "s1", "agent/rc/key.txt")), "SECRET");
+        assert.equal(await ctl("committed", "s1", "agent/rc2/key.txt"), undefined);
+    } finally { await ctl("hide", null); }
+});
+
+test("the reverse, os.rename: a folder whose file would land on a hidden path is not renamed", T, async () => {
+    try {
+        await seedHidden("rd", hideOn("/files/agent/rd2/key.txt"));
+        assert.equal((await tryCell("os.rename('/files/agent/rd', '/files/agent/rd2')", "/files/agent/rd/key.txt")).split("\n")[0], "PermissionError");
+        assert.equal(await ctl("committed", "s1", "agent/rd2/key.txt"), undefined);
+    } finally { await ctl("hide", null); }
+});
+
+test("already held, shutil.move out of the mount: the copy across stops at the hidden file, which never reaches /tmp", T, async () => {
+    try {
+        await seedHidden("re", hideOn("/files/agent/re/key.txt"));
+        const out = await tryCell("shutil.move('/files/agent/re', '/tmp/re')", "/tmp/re/key.txt");
+        assert.notEqual(out.split("\n")[0], "moved", out);
+        assert.equal(out.split("\n")[1], "FileNotFoundError", out);
+        assert.equal(text(await ctl("committed", "s1", "agent/re/key.txt")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
 // --- a file open when the channel ends is discarded and noted (last: it ends the channel) ---
 
 test("real reader: a file still open when the channel ends is discarded, never half-stored, and noted once; an existing file it truncated on open is as it was", T, async () => {
