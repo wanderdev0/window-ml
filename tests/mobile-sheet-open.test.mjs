@@ -120,3 +120,20 @@ test("subscribers hear only when whether any sheet is on screen changes, and hea
         S.sheetListeners.delete(l);
     }
 });
+
+// --- the Sheet is wired to the phases ---
+
+test("the Sheet passes all three phase handlers from sheetEvents(id) to its BottomSheetModal, and forgets its id on unmount", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("mobile/src/ui.tsx", "utf8");
+    // A source check is the only guard a unit run has here: without `onAnimate` on the element the sheet counts as open
+    // only once its animation settles, every row above still passes, and Back during the slide-in closes the session.
+    assert.match(src, /const (\w+) = useMemo\(\(\) => sheetEvents\(id\), \[id\]\)/, "the Sheet builds its handlers with sheetEvents(id)");
+    const events = src.match(/const (\w+) = useMemo\(\(\) => sheetEvents\(id\)/)[1];
+    // The JSX element, never the `forwardRef<BottomSheetModal, …>` type argument (a comma follows the name there).
+    const elements = [...src.matchAll(/<BottomSheetModal\s[^>]*>/g)];
+    assert.equal(elements.length, 1, "ui.tsx renders one <BottomSheetModal>, the Sheet's");
+    const open = elements[0];
+    for (const h of ["onAnimate", "onChange", "onDismiss"]) assert.match(open[0], new RegExp(`\\b${h}=\\{${events}\\.${h}\\}`), `<BottomSheetModal> takes ${h} from sheetEvents(id)`);
+    assert.match(src, /useEffect\(\(\) => \(\) => dropSheet\(id\), \[id\]\)/, "the Sheet drops its phase on unmount");
+});
