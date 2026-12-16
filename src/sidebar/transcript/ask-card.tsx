@@ -32,13 +32,29 @@ const ASK_DONE: Record<StepAsk["state"], string> = {
 };
 
 /**
- * Where a step's code paused: the site of the first of its asks that still waits for the person. Once answered, an ask
- * points at nothing. DISPLAY ONLY (`AskSite`): the code block draws it, and nothing decides on it.
- * @param asks the step's asks
+ * Whether an ask is waiting for the person HERE, which is what the card draws buttons for: still `pending`, and not just
+ * answered from this surface (`decidedSteps`, before the worker's event lands). The one reading, shared by the card and the
+ * code's pause marks.
+ * @param a the ask
+ * @param hash the run, absent where the run cannot be answered from here
+ * @param seq the step's seq
+ * @returns true when it waits
+ */
+export function askWaiting(a: StepAsk, hash: string | undefined, seq: number | undefined): boolean {
+    return a.state === "pending" && !(hash && seq != null && decidedSteps.has(askKey(hash, seq, a.id)));
+}
+
+/**
+ * Where a step's code paused: the site of the first of its asks that is waiting ({@link askWaiting}) on a run the runtime
+ * still holds. An ask left `pending` on a run that ended or was stopped points at nothing: the card beside the code says
+ * so, and the code does not claim the opposite. DISPLAY ONLY (`AskSite`): the code block draws it, and nothing decides on it.
+ * @param st the step
+ * @param hash the run
+ * @param live whether the runtime still holds the run's gates (`stillLive`, the card's own `live`)
  * @returns the site, or undefined
  */
-export function pausedSite(asks: readonly StepAsk[] | undefined): AskSite | undefined {
-    return asks?.find((a) => a.state === "pending" && a.site)?.site;
+export function pausedSite(st: AgentStep, hash: string | undefined, live: boolean): AskSite | undefined {
+    return live ? st.asks?.find((a) => a.site && askWaiting(a, hash, st.seq))?.site : undefined;
 }
 
 /**
@@ -101,7 +117,7 @@ const LEAVE_MS = 520;
 export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live: boolean }) {
     const asks = st.asks ?? [];
     const seq = st.seq;
-    const isWaiting = (a: StepAsk): boolean => a.state === "pending" && !(hash && seq != null && decidedSteps.has(askKey(hash, seq, a.id)));
+    const isWaiting = (a: StepAsk): boolean => askWaiting(a, hash, seq);
     const waitingNow = asks.filter(isWaiting);
     // The cards that WERE waiting a render ago and are not now, kept on screen for the length of their exit. Only a
     // call's ask, and only in the calm view: elsewhere a card answered is a card gone, as it always was.

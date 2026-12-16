@@ -633,7 +633,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                             ctx={hash && st.seq != null ? { hash, seq: st.seq, result: st.result } : undefined}
                             failed={stepFailed}
                             /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSite`): drawn on python_exec's code. */
-                            pause={pausedSite(st.asks)}
+                            pause={pausedSite(st, hash ?? undefined, live)}
                             raw={<RawArgs args={args || {}} schema={paramSchema} />} rawText={rawArgsText(args || {})} />
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
