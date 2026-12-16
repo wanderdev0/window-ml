@@ -1,7 +1,7 @@
 // sw-agent-files.ts — the service worker's side of the files a session's runs keep under `/files/agent/`: deleting them
 // with their session, and declaring them to the state inspector. The offscreen document writes them (agent-files.ts).
 
-import { AgentFiles, HIDE_NOTHING_FOR_TEST_SEED, type AgentOp } from "../session/agent-files";
+import { AgentFiles, type AgentOp } from "../session/agent-files";
 import { recordHousekeeping } from "./sw-housekeeping";
 import { defineState } from "../state-registry";
 
@@ -63,6 +63,8 @@ export async function seedAgentFilesForTest(session: string, files: Record<strin
         ops.push({ op: "put", path: rel, data: new Blob([text]) });
     }
     const mkdirs: AgentOp[] = [...dirs].sort((a, b) => a.split("/").length - b.split("/").length).map((path) => ({ op: "mkdir", path }));
-    // A test seed places a hidden `.env` on purpose: the one commit the hide rule does not bind.
-    await agentFiles().commit(session, [...mkdirs, ...ops], { hidden: HIDE_NOTHING_FOR_TEST_SEED });
+    // A test seed places a hidden `.env` on purpose: the one commit the hide rule does not bind, and the one place a
+    // predicate that hides nothing is written (tests/agent-files-hide.test.mjs checks every other caller).
+    const hideNothingForTestSeed = (): boolean => false;
+    await agentFiles().commit(session, [...mkdirs, ...ops], { hidden: hideNothingForTestSeed });
 }

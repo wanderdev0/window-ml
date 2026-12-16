@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const T = { timeout: 5000 };
@@ -34,7 +35,7 @@ function setup(over = {}) {
             return source.forms;
         },
     };
-    const reader = new RangedReader({ source, now: () => 123, onLost: () => {}, agent });
+    const reader = new RangedReader({ source, now: () => 123, onLost: () => {}, agent, hiddenAt: snapshotOf(() => false) });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
     return { agent, reader, ch, source, forms, stats };
@@ -381,8 +382,9 @@ test("opendir with detail: a hidden entry carries hiddenBy and unhide from hidde
     const bytes = enc("abc");
     const { source, agent } = setup({ attached: [row("h1", ".env", "k1", bytes), row("h2", "ok.txt", "k2", bytes)], data: { k1: bytes, k2: bytes } });
     const asked = [];
-    const reader = new RangedReader({ source, agent, now: () => 1,
-        hidden: (_s, p) => p.endsWith(".env"),
+    const hidden = (_s, p) => p.endsWith(".env");
+    const reader = new RangedReader({ source, agent, now: () => 1, hiddenAt: snapshotOf(hidden),
+        hidden,
         hiddenWhy: async (_s, p) => { asked.push(p); return { by: "default:dotenv", unhide: "show" }; } });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
@@ -406,7 +408,7 @@ test("opendir with detail: a hiddenWhy that rejects, or is absent, leaves both f
     const bytes = enc("abc");
     const { source, agent } = setup({ attached: [row("h1", ".env", "k1", bytes)], data: { k1: bytes } });
     for (const hiddenWhy of [async () => { throw new Error("worker gone"); }, undefined]) {
-        const ch = new RangedReader({ source, agent, now: () => 1, hidden: () => true, ...(hiddenWhy ? { hiddenWhy } : {}) }).openChannel("files");
+        const ch = new RangedReader({ source, agent, now: () => 1, hidden: () => true, hiddenAt: snapshotOf(() => true), ...(hiddenWhy ? { hiddenWhy } : {}) }).openChannel("files");
         ch.setSession("s1");
         const [e] = (await ch.opendir("attached/h1", { limit: 10, detail: true })).entries;
         assert.equal(e.hidden, true);

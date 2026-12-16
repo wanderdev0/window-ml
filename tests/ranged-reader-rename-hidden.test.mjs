@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
 import { resolveHidden } from "../src/files-hide.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const T = { timeout: 5000 };
@@ -21,7 +22,7 @@ async function setup(files, entries = []) {
     await agent.commit("s1", [...[...dirs].map((path) => ({ op: "mkdir", path })), ...Object.entries(files).map(([path, text]) => ({ op: "put", path, data: new Blob([text]) }))], { hidden: () => false });
     const source = { attached: async () => [], blob: async () => { throw new Error("none"); }, secretForms: async () => [] };
     const hidden = (s, p) => resolveHidden(p === "" ? "/files" : `/files/${p}`, entries).hidden;
-    const reader = new RangedReader({ source, agent, hidden, now: () => 123 });
+    const reader = new RangedReader({ source, agent, hidden, hiddenAt: snapshotOf(hidden), now: () => 123 });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
     return { agent, ch, entries };

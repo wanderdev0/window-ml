@@ -34,7 +34,8 @@ const reader = new RangedReader({
     agent: store,
     quotaBytes: async () => workerData?.quotaBytes ?? 1 << 30,
     onLost: (rec) => lost.push(rec),
-    hidden: async (s, p) => (hideEntries ? resolveHidden(p === "" ? "/files" : `/files/${p}`, hideEntries).hidden : false),
+    hidden: (s, p) => (hideEntries ? resolveHidden(p === "" ? "/files" : `/files/${p}`, hideEntries).hidden : false),
+    hiddenAt: async () => (p) => (hideEntries ? resolveHidden(p === "" ? "/files" : `/files/${p}`, hideEntries).hidden : false),
 });
 let channel = null;
 let handle = null;

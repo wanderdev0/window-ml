@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 import { deriveFakes, sessionFakeKey } from "../src/secret-fake.ts";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
@@ -23,7 +24,7 @@ function setup(wrap = (a) => a, forms = FORMS) {
     const agent = new AgentFiles({ idb: new IDBFactory(), dbName: "t" });
     const records = [];
     const source = { attached: async () => [], blob: async () => { throw new Error("none"); }, secretForms: async () => forms };
-    const reader = new RangedReader({ source, now: () => 1, agent: wrap(agent), onSplice: (r) => records.push(r) });
+    const reader = new RangedReader({ source, now: () => 1, agent: wrap(agent), hiddenAt: snapshotOf(() => false), onSplice: (r) => records.push(r) });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
     return { agent, records, ch };

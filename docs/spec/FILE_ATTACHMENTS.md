@@ -2833,9 +2833,18 @@ now carries. The read members are built (#2083); the write members are next (rul
   a folder with everything under it and the rule is by path, a rename is refused with `EACCES` when its source or
   anything under it is hidden, or when it would land a file on a hidden path, at the call and again at the commit; the
   hide does not follow the file and no entry is re-keyed (`movesHidden`, `src/session/ranged-reader.ts`; 2026-12-16).
-  The commit's recheck judges the stored tree, not the transaction's own staged changes, so a caller that batches a
-  rename with other changes in one transaction is not covered until the store's own check lands; until then no caller
-  batches one (Python and `ml.fs` commit each change in a transaction of its own).
+  The reader's commit recheck judges the stored tree, not the transaction's own staged changes; the store holds the
+  rule too. `AgentFiles.commit` requires a hide predicate, `(path) => boolean`, which the reader binds to the
+  session's list at that recheck (`hiddenAt`, which a reader given a store must have), and a commit with none is
+  refused. Inside the store's own transaction the commit asks it of every node it touches, as the commit's earlier
+  changes left the tree: a put's path and a copy's stored source; a created or removed file or folder (a folder is
+  removed only empty, so a recursive remove reaches the store one node at a time); and a rename's source and
+  destination, with every node under either. A predicate that throws counts as hidden. A hidden node refuses the whole
+  commit with `EACCES`, naming the path as the caller wrote it (for a node under a moved folder, the rename's source,
+  as holding a hidden file), and nothing lands. The reader's checks stay, at the call and at the commit. The store
+  sees only the predicate's answers, never the list, a pattern or a secret. A copy from `attached/` is checked by the
+  reader alone, since nothing in `attached/` is in the store. With this check a caller may batch a rename with other
+  changes (`src/session/agent-files.ts`; 2026-12-16).
 
 ### Dumping a `@tool:` value into `agent/` (ruling 36)
 

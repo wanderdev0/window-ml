@@ -183,3 +183,30 @@ test("agent-files.ts stores and logs no hide list, pattern or value: it imports 
     const src = readFileSync(new URL("../src/session/agent-files.ts", import.meta.url), "utf8");
     assert.doesNotMatch(src, /files-hide|resolveHidden|HideEntry|console\.|recordHousekeeping|noteRunMechanic|recordRunLog/);
 });
+
+// --- who may pass which predicate: the snapshot's, or the test seed's own hide-nothing ---
+
+test("every AgentFiles.commit in src/ passes the reader's snapshot predicate, but for the test seed's hide-nothing kept inside it", () => {
+    const { readdirSync } = createRequire(import.meta.url)("node:fs");
+    const root = new URL("../src/", import.meta.url);
+    const calls = [];
+    for (const rel of readdirSync(root, { recursive: true })) {
+        if (!/\.tsx?$/.test(rel)) continue;
+        const text = readFileSync(new URL(rel, root), "utf8");
+        // Every `.commit(` that is not an IndexedDB transaction's, the hub client's or the vision host's (other APIs).
+        for (const m of text.matchAll(/^.*\.commit\(.*$/gm)) if (!/\btx\.commit\(\)|client\.commit\(|host\.commit\(\)/.test(m[0])) calls.push([rel, m[0].trim()]);
+        if (rel !== "sw/sw-agent-files.ts") assert.doesNotMatch(text, /hideNothingForTestSeed|HIDE_NOTHING/, `${rel} names the seed's hide-nothing`);
+    }
+    assert.deepEqual(calls.map(([f, l]) => [f, (/\{ hidden: (\w+)/.exec(l) ?? [])[1]]).sort(), [
+        ["session/ranged-reader.ts", "storeHidden"],
+        ["sw/sw-agent-files.ts", "hideNothingForTestSeed"],
+    ]);
+    // The seed's predicate is declared inside the seed function, so no other caller can reach it.
+    const sw = readFileSync(new URL("sw/sw-agent-files.ts", root), "utf8");
+    const seedFn = sw.slice(sw.indexOf("export async function seedAgentFilesForTest"));
+    assert.match(seedFn, /const hideNothingForTestSeed = /);
+    assert.equal(sw.indexOf("hideNothingForTestSeed"), sw.indexOf("const hideNothingForTestSeed = ") + "const ".length);
+    // The reader's is the snapshot's: `storeHidden` reads `seen`, which is `hiddenAt`'s answer.
+    const rr = readFileSync(new URL("session/ranged-reader.ts", root), "utf8");
+    assert.match(rr, /const storeHidden = \(p: string\): boolean => seen\(`agent\/\$\{p\}`\);/);
+});

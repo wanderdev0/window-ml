@@ -51,9 +51,6 @@ export type AgentOp =
  */
 export type HidePredicate = (path: string) => boolean;
 
-/** A predicate that hides nothing, for a caller that may write what the hide rule covers. The only one is a test seed. */
-export const HIDE_NOTHING_FOR_TEST_SEED: HidePredicate = () => false;
-
 /** A file whose pending part was discarded before it could commit: its writer went (FILE_ATTACHMENTS.md, "A worker evicted mid-file"). */
 export interface LostWrite {
     session: string;
