@@ -5,30 +5,27 @@ import type { SessionServer } from "../session/session-server";
 import { bgRuns, tabPageUrl } from "./sw-runs";
 import { coveredBy, PrivacyRefused, privacyRefusal, privacyState, urlCovered, type PrivacyGate } from "./sw-privacy";
 
-/** A session row's pages, as the index holds them. */
-type RowPages = { page?: { url?: string }; currentPage?: { url?: string } } | null | undefined;
-
-let rowOf: (hash: string) => RowPages = () => undefined;   // state: plumbing — the session index's row reader, bound once at worker start
+let rowUrls: (hash: string) => string[] = () => [];   // state: plumbing — the session index's recorded-pages reader, bound once at worker start
 
 /**
  * Bind the session index the run's row is read from (sw-sessions.ts, at worker start).
  * @param s the session server
  */
 export function bindRunRows(s: SessionServer): void {
-    rowOf = (hash) => s.index.get(hash);
+    rowUrls = (hash) => s.index.recordedUrls(hash);
 }
 
 /**
  * Every page URL a run is recorded at: where it started or last moved (`bgRuns` `p.pageUrl`), its session row's page and
- * current page, and what its tab showed last (`tabPageUrl`). Empty strings dropped.
+ * current page (with what privacy mode took out of the row, `SessionIndex.recordedUrls`), and what its tab showed last
+ * (`tabPageUrl`). Empty strings dropped.
  * @param runId the run, when the caller knows it
  * @param tabId the tab the caller is about to act on
  * @param extra URLs the caller read itself (the live tab's)
  * @returns the URLs, each once
  */
 export function runPageUrls(runId: string | null | undefined, tabId: number | null | undefined, extra: readonly (string | undefined)[] = []): string[] {
-    const row = runId ? rowOf(runId) : undefined;
-    const all = [runId ? bgRuns.get(runId)?.p.pageUrl : undefined, row?.page?.url, row?.currentPage?.url, tabId != null ? tabPageUrl.get(tabId) : undefined, ...extra];
+    const all = [runId ? bgRuns.get(runId)?.p.pageUrl : undefined, ...(runId ? rowUrls(runId) : []), tabId != null ? tabPageUrl.get(tabId) : undefined, ...extra];
     return [...new Set(all.filter((u): u is string => typeof u === "string" && u !== ""))];
 }
 
