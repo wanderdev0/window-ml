@@ -43,7 +43,14 @@ export const EXEC_SHORT = (cap: number, ceiling: number): string =>
     "roots and same-origin iframes; `ml.a11y(el)` gives a control's role, name and the selector for click/type; " +
     "`ml.fetch(url)` reads another URL inline, and re-reading an approved one from a read-only survey is free; " +
     "`state` (`ml.state`) persists across calls: stash results and helpers there and reuse them. " +
-    "Prefer a dedicated tool when one fits; exec is for what none does (a custom filter, a computation).";
+    EXEC_PREFER_TOOL;
+
+/** The last sentence of {@link EXEC_SHORT}: a dedicated tool first. A run that surveys in code swaps it (`withCodeSurvey`). */
+export const EXEC_PREFER_TOOL = "Prefer a dedicated tool when one fits; exec is for what none does (a custom filter, a computation).";
+
+/** What replaces {@link EXEC_PREFER_TOOL} when the run is not offered the page-survey tools (`functionSurface`). */
+export const EXEC_SURVEY_NOTE = "Survey the page here: `ml.queryAll(sel).map(el => ml.a11y(el))` gives each control's role, " +
+    "name, state and selector; exec is also for a custom filter or a computation.";
 
 /** exec's `world` parameter, as the model reads it (exec-routing.ts decides what each value does). */
 export const EXEC_WORLD_PARAM = `"page": page JS globals. "isolated": hidden from page scripts.`;

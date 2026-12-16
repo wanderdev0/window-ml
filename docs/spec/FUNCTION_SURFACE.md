@@ -23,7 +23,7 @@ the filter reads only that. A tool with no `fn` is always offered.
 
 | Tool | Kind | Dropped when | Function form | Stated loss |
 | --- | --- | --- | --- | --- |
-| `findByText` | survey | `autoApproveReadonly` on, `exec` offered | read-only `exec` (`ml.queryAll`, `innerText`) | closed-shadow reach; the ready summary; no Python form |
+| `findByText` | survey | `autoApproveReadonly` on, `exec` offered | read-only `exec` (`ml.queryAll`, `innerText`) | closed-shadow reach (see below); the ready summary; no Python form |
 | `interactives` | survey | same | read-only `exec` (`ml.queryAll`, `ml.a11y`) | same; the compose hint moves to `exec`'s description |
 | `describeElement` | survey | same | read-only `exec` | same |
 | `ancestors` | survey | same | read-only `exec` (`el.closest`, `parentElement`) | same |
@@ -43,22 +43,64 @@ All seven, and the page leg of a read-only `exec`, go through `sendTool` → `PA
   survey inside the dialect runs without asking, as the tool does.
 - **Privacy.** On a covered tab a survey tool is refused outright. The `exec` read-only try throws `PrivacyRefused`,
   falls through to the approval gate (an ask) and, if approved, is refused by the same gate. Stricter.
-- **Reach.** Equal origin rule for a worker-built run. Code cannot pierce a closed shadow root the tool can with
-  `pierceClosedShadow`: a narrower reach, stated as a loss.
+- **Reach.** Equal origin rule for a worker-built run. The tools reach a CLOSED shadow root the page captured when
+  `pierceClosedShadow` is on. `ml.queryAll` reads roots through the same seam (`traversableRoot`, `dom.ts`), so code
+  may lose nothing here; hand-chained `.shadowRoot` does lose it. Not yet verified in every world an exec can run in
+  (an isolated-world exec sets its own flag), so it stays a stated loss until bench task 6 measures it.
 - **Secrets.** Not touched by the seven. For `dereference` (slice 1b): code reads a pointer faked before any pipe; the
   tool returns the text and the tool-result scrub marks it. Neither shows the value. Ruled (coordinator, 2026-12-16):
   a difference in form that passes rule 1. No change to either path.
 
-### What the model reads (to be filled)
+### What the model reads
 
-- Step 2 of the system prompt's general method, switch-on wording, chosen in `assembleRun` from the same filter.
-- The compose hint on `exec`'s description, switch-on only. Switch-off text is byte-identical to main.
-- Result strings that name a dropped tool follow `ctx.hasTool`.
-- Net tokens: definition tokens saved minus text added.
+With the switch off every text is byte-identical to main (`tests/function-surface.test.mjs`). With it on,
+`assembleRun` sets one fact, `codeSurvey`, from the same filter, and that fact alone chooses:
+- **Step 2 of the general method** (`STEP2_CODE`, replacing `STEP2_TOOLS`, `prompts.ts`):
+  "2. LOCATE — survey in exec: `ml.queryAll('sel:contains(\"text\")')` anchors on visible text; for a control with NO
+  visible text (icon buttons, row actions), `ml.a11y(el)` gives its accessible name. A read-only survey runs without
+  asking."
+- **`exec`'s last sentence** (`EXEC_SURVEY_NOTE` for `EXEC_PREFER_TOOL`, `tool-details.ts`), which also carries the
+  compose hint `interactives` carried: "Survey the page here: `ml.queryAll(sel).map(el => ml.a11y(el))` gives each
+  control's role, name, state and selector; exec is also for a custom filter or a computation."
+- **Two other descriptions** (`CODE_SURVEY_REWORDS`, `tools.ts`): scroll's "re-run look/countMatches/findByText to see"
+  reads "survey again in exec to see"; click's "Orient with scroll/look/findByText FIRST" reads "Orient with scroll and
+  an exec survey FIRST".
 
-### Python (to be filled)
+Every name is in `agent_api_docs` (`ml.queryAll`, its `:contains("text")`, `ml.a11y`). Net, on a worker-built run with
+tool tokens and `autoApproveReadonly` on (chars/4): definitions 28,008 → 23,013 chars, system prompt 7,629 → 7,470,
+about 1,290 tokens saved per request.
 
-What an unapproved `python_exec` cell is offered, and why the seven have no Python form yet.
+**The guard.** Over every assembled composition in both switch states, no system prompt or tool definition names a
+tool of the droppable set (read from the registry's `fn` data) that the run is not offered. Names are matched as bare
+words; an explicit list of exact allowed strings, each with a reason, holds the exceptions (step 3's "UP through its
+ancestors"), and an entry that no longer occurs fails the row.
+
+**Known defect of the switched-on state until slice 1b.** About 20 runtime strings (tool results, page notes) still name
+a dropped tool, such as "Re-run look/findByText to see the result." A ratchet row lists every string literal in `src/`
+naming one, each "not-yet" or with a standing reason; a new unlisted one fails. Slice 1b switches them, with
+`dereference`'s, by one helper taking the surface and the hint kind. The bench runs after 1b.
+
+**Pre-existing gap, not this lane's.** With the switch off, today's texts already name `look`, `locate` and `task` in
+runs that are not offered them (no vision model; no detachable call). Listed for the prompt review of the lanes that own
+vision and async; this lane does not rewrite them. The exact strings, on a worker-built run with no vision model
+(the English words "where to look", "look for one first" and "the task" are not tool references and are left out):
+- System prompt, the tool-tokens clause: "on exec / python_exec / look / locate / fetch_url".
+- System prompt, the shadow clause: "click it visually with `locate`/`@pt` if you have that tool".
+- `click`: "an `@pt:…` point token returned by locate", its `selector` parameter's "point token from locate", "instead
+  of a separate look()", "Orient with scroll/look/findByText FIRST" (reworded with the switch on, `look` kept).
+- `type`: "an `@pt:…` point token from locate", "instead of a separate look()".
+- `wait`: "instead of a separate look()".
+- `navigate`: "saves a `wait`+`look`/`fetch` turn", "an inline look".
+- `scroll`: "re-run look/countMatches/findByText" (reworded with the switch on).
+- `task`: no tool reference found; every hit is the English word.
+
+### Python
+
+The switch changes nothing about `python_exec`. A cell that runs without approval (inside the Python dialect) is
+offered one `ml` member, `ml.table`, by the harness's own type object (`allow_kind(type(_ml), ["table"])`,
+`src/python/python-runtime.ts`); every other member is async, an `await` leaves the dialect, and the cell asks. So the
+seven have no Python form, and a Python-leaning model surveys in `exec` or is asked. Reading a JS survey's result from
+Python is covered under "Python and the `ml` surface", point 3.
 
 ## Bench: the switch as an estimate (DECIDED, Shane, 2026-12-16)
 
@@ -128,6 +170,49 @@ Chosen by Shane at run time. Classes: small local, mid local, strong (cloud).
 Slice 1 (the seven), then slice 1b (`derefHint`), then the fixtures, the checkers, the examples arm's text and the
 bench variant flag as their own PR. No real-model run before Shane's yes in this lane's session; a box run needs a
 slot from the coordinator.
+
+## Python and the `ml` surface (facts read 2026-12-16; no build)
+
+**Ruling (coordinator, infra).** Every function form this lane adds is ONE implementation in the worker behind the `ml`
+wire, reached from JavaScript and from Python by the generic proxies that exist. None is page-world JavaScript only, and
+none is written twice. For now values pass between the languages; one language does not call the other (Shane).
+
+**1. What Python reaches today.** Python's `ml` has no list of its own: any attribute is a wire call
+(`src/python/ml-facade.ts`), answered from the server's list (`membersFor`, `src/sw/sw-ml-wire.ts`).
+- That list is `ML_READONLY_METHODS` (`src/readonly-exec/policy.ts`) less the two that read the page (`queryAll`,
+  `a11y`: the worker has no page), plus `table`, `fetch` and, for a full-realm client a running step opened, `sh.*`.
+- JavaScript only, in the page's main world: `state`, `answer`, `queryAll`, `a11y`, `screenshot`, `pipe`, `jsonPath`,
+  `embed`, `chat`, `agent`. `pipe` and `jsonPath` are free in the JS dialect but are not on the wire.
+- Isolated world only: `ml.current`, `ml.sh`, `ml.fs`, `ml.view` (`src/sw/exec-routing.ts`). Python reaches files
+  through its `/files` mount instead of `fs`, by design; `state` and `current` from Python are not built
+  (`docs/spec/ML_WIRE.md`, status table).
+
+**2. What keeps a member from Python for free.**
+- Live objects: the wire never carries a proxy, so a member whose value is a DOM element has no Python form; the
+  survey tools' answers are DOM reads.
+- The codec carries JSON, bytes, secrets as `MlSecret`, pointers as `MlPointer` and errors; an answer over 1 MiB comes
+  back as a pointer.
+- A read-only cell cannot `await`, and every member but `table` and `fetch` is async. Only those two take the JSPI
+  synchronous route, and the dialect admits only `table`. Every member synchronous is `ML_WIRE.md` "Step 1", not built.
+- Docs: `agent_api_docs` documents the JavaScript forms; `python_exec`'s description names only `ml.table` and
+  `ml.fetch`. A Python-signature reference is ruled (`docs/spec/ML_PYTHON.md`) but not built.
+
+**3. How a value made in one language reaches the other.**
+- **JS → Python, a pointer.** A read-only `exec` survey is citable; its `@tool:` id holds the console output, or the
+  returned value as JSON, clipped to 12,000 characters (`UI_OUT_CAP`); a clipped value no longer parses. A Python cell
+  reads it with `await ml.dereference(id)`: only the id passes through the model, but the `await` makes the cell ask.
+  `ml.table("@tool:<exec id>")` is free in the dialect but refuses an exec pointer ("not a table").
+- **Python → JS, a pointer.** A DataFrame result is stored as a table (Arrow over 200 rows); a read-only `exec` reads it
+  free with `ml.table("@tool:…")` or `ml.dereference`.
+- **Files.** Python writes `/files/agent`; `exec` cannot write there, and reading through `ml.fs` asks.
+- **`state`, a handover.** `state` lives on the page heap and Python cannot read it; no explicit handover between `exec`
+  and `python_exec` exists.
+- **Cost.** By pointer: two calls, the id (a few tokens) through the model, an ask on the Python side. By re-emission:
+  the whole value through the model twice (read, then written into the cell).
+- **The smallest gap** for "survey in JS, analyse in Python" in two free cells with no re-emission: `ml.dereference`
+  admitted in the Python dialect as a synchronous call, which is `ML_WIRE.md` Step 1 for that one member. A second gap
+  only for survey results past 12,000 characters: `exec` keeps no stored whole of its value. This route is the intended
+  answer to the stated loss "no Python form for the survey tools".
 
 ## Relation to async calls
 

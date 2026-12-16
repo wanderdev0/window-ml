@@ -1,0 +1,231 @@
+// function-surface.test.mjs — the function surface switch (docs/spec/FUNCTION_SURFACE.md): which builtins leave a
+// worker-built run's offer, what the model reads with the switch on, that nothing changes with it off, and the guard
+// that no model-facing text of a run names a droppable tool the run is not offered.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+
+const { DEFAULT_CONFIG, SETTING_PLACES } = await import("../src/contract/contract-config.ts");
+const { builtinTools, dropsFromOffer, isBuiltinTool } = await import("../src/tools/tool-registry.ts");
+const { assembleRun, composeSystemPrompt, modelFacing } = await import("../src/agent/run-assembly.ts");
+const { AGENT_SYSTEM, STEP2_TOOLS, STEP2_CODE } = await import("../src/agent/prompts.ts");
+const { EXEC_PREFER_TOOL, EXEC_SURVEY_NOTE } = await import("../src/tools/tool-details.ts");
+const { CODE_SURVEY_REWORDS, withCodeSurvey } = await import("../src/tools/tools.ts");
+const { workerMl } = await import("../src/sw/worker-ml.ts");
+
+/** The tools slice 1 drops (Shane, option A). Written out, so a change to the registry's data changes this row too. */
+const SEVEN = ["findByText", "interactives", "describeElement", "ancestors", "countMatches", "sampleText", "pageInfo"].sort();
+/** The names the guard checks: every builtin with a function form, read from the registry. */
+const DROPPABLE = builtinTools().filter((d) => d.fn).map((d) => d.name).sort();
+
+/** The real builtin tools a worker-built run is assembled from. */
+function realTools() {
+    const ml = workerMl("https://example.com/");
+    const tools = [...ml.domTools, ml.clickTool(), ml.typeTool(), ml.pythonTool(), ml.chatMetaTool(), ml.fetchTool(), ml.navigateTool({ crossOrigin: true })];
+    return { ml, tools };
+}
+
+/** A run assembled the way the worker assembles one, over the given facts. */
+async function assemble({ functionSurface, autoRO, toolTokens = true, unattended = false, answer = false, shell = false, tools }) {
+    const { ml, tools: all } = realTools();
+    const m = { ...ml, config: async () => ({ autoApproveReadonly: autoRO }), _modelVision: async () => null, _resolveVisionModel: async () => null };
+    return assembleRun(m, "t", { tools: tools ? all.filter((t) => tools.includes(t.name)) : all, toolTokens, unattended, answer, shell, functionSurface, navigate: true });
+}
+
+// --- the switch: default, place, upgrade ---
+
+test("functionSurface defaults OFF, and lives in DevTools Settings (Advanced → JavaScript)", () => {
+    assert.equal(DEFAULT_CONFIG.functionSurface, false);
+    assert.deepEqual(SETTING_PLACES.functionSurface, { tab: "advanced", section: "javascript" });
+    const panel = readFileSync(new URL("../src/sidebar/settings/settings.tsx", import.meta.url), "utf8");
+    assert.match(panel, /data-setting="functionSurface"/);
+});
+
+test("upgrade: settings stored before the switch existed read it as off, and the run is offered every survey tool", async () => {
+    const old = JSON.parse(readFileSync(new URL("./fixtures/backup/settings-every-key-v1.json", import.meta.url), "utf8")).sync;
+    assert.equal("functionSurface" in old, false, "the fixture predates the key");
+    // chrome.storage.sync.get(DEFAULT_CONFIG) (getConfig) fills a missing key from the defaults.
+    const cfg = { ...DEFAULT_CONFIG, ...old };
+    assert.equal(cfg.functionSurface === true, false);
+    const asm = await assemble({ functionSurface: cfg.functionSurface === true, autoRO: true });
+    for (const n of SEVEN) assert.ok(asm.byName[n], `${n} offered`);
+});
+
+// --- which builtins leave the offer (enumerated) ---
+
+test("every builtin × switch × autoApproveReadonly × exec offered: only the seven drop, only with all three", () => {
+    assert.deepEqual(DROPPABLE, SEVEN, "the registry's function forms are the seven");
+    let rows = 0;
+    for (const d of builtinTools()) for (const functionSurface of [false, true]) for (const autoApproveReadonly of [false, true]) for (const exec of [false, true]) {
+        const names = exec ? ["exec", d.name] : [d.name];
+        const want = functionSurface && autoApproveReadonly && exec && SEVEN.includes(d.name);
+        assert.equal(dropsFromOffer(d.name, { functionSurface, names, autoApproveReadonly }), want, JSON.stringify({ name: d.name, functionSurface, autoApproveReadonly, exec }));
+        rows++;
+    }
+    assert.equal(rows, builtinTools().length * 8);
+});
+
+test("the default (switch off) drops nothing, whatever else holds", () => {
+    const names = builtinTools().map((d) => d.name);
+    for (const autoApproveReadonly of [false, true]) for (const n of names) {
+        assert.equal(dropsFromOffer(n, { functionSurface: DEFAULT_CONFIG.functionSurface, names, autoApproveReadonly }), false, n);
+    }
+});
+
+test("a tool with no declaration (a site's own) never drops, whatever its name", () => {
+    for (const n of ["myTool", "findByText2", "FindByText", "find_by_text", "", "exec "]) {
+        assert.equal(isBuiltinTool(n), false, n);
+        assert.equal(dropsFromOffer(n, { functionSurface: true, names: ["exec", n], autoApproveReadonly: true }), false, n);
+    }
+});
+
+test("an assembled run: the seven leave only with the switch on and read-only exec auto-approved; the rest are untouched", async () => {
+    const base = (await assemble({ functionSurface: false, autoRO: true })).toolset.map((t) => t.name);
+    for (const functionSurface of [false, true]) for (const autoRO of [false, true]) {
+        const got = (await assemble({ functionSurface, autoRO })).toolset.map((t) => t.name);
+        const want = functionSurface && autoRO ? base.filter((n) => !SEVEN.includes(n)) : base;
+        assert.deepEqual(got, want, JSON.stringify({ functionSurface, autoRO }));
+    }
+    // An unattended run with read-only exec off has no exec: nothing to survey with, so nothing drops.
+    const noExec = await assemble({ functionSurface: true, autoRO: false, unattended: true });
+    assert.equal(noExec.byName.exec, undefined);
+    for (const n of SEVEN) assert.ok(noExec.byName[n], n);
+});
+
+// --- switch off: byte-identical to main ---
+
+test("switch off: step 2 and exec's last sentence are main's words, and the stock prompt holds step 2 once", () => {
+    assert.equal(STEP2_TOOLS, [
+        "2. LOCATE — anchor on a known bit of visible text (findByText). For a control",
+        "   with NO visible text (icon buttons, toolbar/row actions like edit/like/menu),",
+        "   use `interactives` — it lists the controls by accessible name, like a screen",
+        "   reader, so you pick from the list instead of guessing selectors in exec.",
+    ].join("\n"));
+    assert.equal(EXEC_PREFER_TOOL, "Prefer a dedicated tool when one fits; exec is for what none does (a custom filter, a computation).");
+    assert.equal(AGENT_SYSTEM.split(STEP2_TOOLS).length, 2);
+    assert.equal(composeSystemPrompt({ names: ["exec"] }), composeSystemPrompt({ names: ["exec"], codeSurvey: false }));
+});
+
+test("switch off: modelFacing's texts are the same with codeSurvey false as without it", () => {
+    const { tools } = realTools();
+    for (const f of [{}, { toolTokens: true }, { unattended: true, autoRO: true }]) {
+        assert.deepEqual(modelFacing(tools, { ...f, codeSurvey: false }), modelFacing(tools, f), JSON.stringify(f));
+    }
+});
+
+// --- switch on: what the model reads ---
+
+test("switch on: step 2 says exec, exec carries the survey note in place of 'prefer a dedicated tool', and each rewording occurs once", async () => {
+    const asm = await assemble({ functionSurface: true, autoRO: true });
+    assert.ok(asm.systemPrompt.includes(STEP2_CODE));
+    assert.ok(!asm.systemPrompt.includes(STEP2_TOOLS));
+    const exec = asm.byName.exec.description;
+    assert.ok(exec.includes(EXEC_SURVEY_NOTE) && !exec.includes(EXEC_PREFER_TOOL));
+    const { tools } = realTools();
+    for (const [name, swaps] of Object.entries(CODE_SURVEY_REWORDS)) {
+        const built = tools.find((t) => t.name === name);
+        assert.ok(built, `${name} is a built tool`);
+        for (const [from, to] of swaps) {
+            assert.equal(built.description.split(from).length, 2, `${name}: "${from}" occurs once`);
+            assert.ok(asm.byName[name].description.includes(to), `${name} reads "${to}"`);
+        }
+    }
+    assert.deepEqual(withCodeSurvey([{ name: "x", description: "d" }]), [{ name: "x", description: "d" }]);
+});
+
+// --- the guard: no model-facing text names a droppable tool the run lacks ---
+
+/** Exact strings allowed to hold a droppable name in a run's text, each with why it is not a tool reference.
+ *  An entry that no longer occurs in any composition fails the row. */
+const ALLOWED = [
+    { text: "UP through its ancestors", why: "step 3: the DOM concept, not the tool" },
+];
+
+test("no model-facing string of an assembled run names a droppable builtin the run is not offered, in either switch state", async () => {
+    const used = new Set();
+    let runs = 0;
+    for (const functionSurface of [false, true]) for (const autoRO of [false, true]) for (const toolTokens of [false, true])
+        for (const unattended of [false, true]) for (const answer of [false, true]) for (const shell of [false, true]) {
+            const asm = await assemble({ functionSurface, autoRO, toolTokens, unattended, answer, shell });
+            const offered = new Set(asm.toolset.map((t) => t.name));
+            const texts = [["system prompt", asm.systemPrompt], ...asm.toolDefs.map((d) => [d.function.name, JSON.stringify(d.function)])];
+            for (const name of DROPPABLE) if (!offered.has(name)) for (const [where, raw] of texts) {
+                let text = raw;
+                for (const a of ALLOWED) if (text.includes(a.text)) { used.add(a.text); text = text.split(a.text).join(""); }
+                assert.ok(!new RegExp(`\\b${name}\\b`).test(text), `${where} names ${name}, not offered: ${JSON.stringify({ functionSurface, autoRO, toolTokens, unattended, answer, shell })}`);
+            }
+            runs++;
+        }
+    assert.equal(runs, 64);
+    for (const a of ALLOWED) assert.ok(used.has(a.text), `allowed string no longer occurs: "${a.text}"`);
+});
+
+// --- the ratchet: result text in src/ that names a droppable tool (switched in slice 1b) ---
+
+/** Every string literal in src/ naming a droppable tool, by file and the literal's start. `not-yet`: result text the
+ *  switch does not reword yet (slice 1b, a known defect of the switched-on state); otherwise a standing reason. */
+const LITERALS = [
+    ["src/agent/prompts.ts", "2. LOCATE — anchor on a known bit of visible text (findByText)", "step 2 for a run offered the tools; swapped with the switch on"],
+    ["src/agent/prompts.ts", "   use `interactives` — it lists the controls", "step 2 for a run offered the tools; swapped with the switch on"],
+    ["src/agent/prompts.ts", "   and UP through its ancestors", "the DOM concept, not the tool (ALLOWED)"],
+    ["src/agent/prompts.ts", "\\nYou can act on this element directly with its selector", "not-yet"],
+    ["src/content.ts", "Error: the page didn't respond while running", "not-yet"],
+    ["src/dom/dom.ts", "\\n${indent}  › ${shadowKids.length} element", "not-yet"],
+    ["src/dom/dom.ts", "\\n${indent}  › ${kids.length} element", "not-yet"],
+    ["src/dom/legend.ts", "\\n\\nDOM in view (use these selectors with click/type/findByText)", "not-yet"],
+    ["src/setting-text.ts", "Default OFF. An experiment.", "the setting's tip, read by the person, not the model"],
+    ["src/sw/worker-verify.ts", " Re-run look/findByText to see the result.", "not-yet"],
+    ["src/tools/builtin-tools.ts", "say so if it's illegible, and use sampleText/findByText", "look's prompt to the vision model, not the driver"],
+    ["src/tools/builtin-tools.ts", "badges, prices, delivery text) I could search for with findByText", "look's prompt to the vision model, not the driver"],
+    ["src/tools/builtin-tools.ts", "\\n\\n(verify was requested, but no vision model is available", "not-yet"],
+    ["src/tools/builtin-tools.ts", "\\n\\n(verify was requested, but no vision model is available", "not-yet"],
+    ["src/tools/builtin-tools.ts", "pass it VERBATIM to click that coordinate. Orient with scroll/look/findByText", "click's description; reworded with the switch on (CODE_SURVEY_REWORDS)"],
+    ["src/tools/builtin-tools.ts", "${base} Re-run look/findByText to see the result.", "not-yet"],
+    ["src/tools/builtin-tools.ts", "${base} Re-run look/findByText to see the result.", "not-yet"],
+    ["src/tools/tool-details.ts", "`ml.a11y(el)` → `{ role, name, state, selector }`, the same accessible-name cascade `interactives`", "agent_api_docs: names the tool as the cascade's source"],
+    ["src/tools/tools.ts", "⚠ \"${selector}\" matched ${count} elements", "not-yet"],
+    ["src/tools/tools.ts", "re-run look/countMatches/findByText to see", "CODE_SURVEY_REWORDS: the words it rewords"],
+    ["src/tools/tools.ts", "Orient with scroll/look/findByText FIRST", "CODE_SURVEY_REWORDS: the words it rewords"],
+    ["src/tools/tools.ts", "\\n\\n⚠ ${elLine(el)} is a SEALED shadow host", "not-yet"],
+    ["src/tools/tools.ts", "counterpart to describeElement (which goes DOWN)", "ancestors' own description"],
+    ["src/tools/tools.ts", "CSS selector; the first match's ancestors are listed.", "ancestors' own description"],
+    ["src/tools/tools.ts", "re-run look/countMatches/findByText to see what appeared.", "scroll's description; reworded with the switch on (CODE_SURVEY_REWORDS)"],
+    ["src/tools/tools.ts", "Re-run look/countMatches/findByText to see any newly loaded content.", "not-yet"],
+    ["src/tools/tools.ts", "\"${selector}\" appeared after ${Date.now() - start}ms.", "not-yet"],
+    ["src/tools/tools.ts", "Waited ${dur}ms.${verify ? \"\" : \" Re-run look/findByText", "not-yet"],
+];
+
+/** Every string literal in src/ whose text (template substitutions removed) names a droppable tool. */
+function literalsNaming(names) {
+    const re = new RegExp(`\\b(${names.join("|")})\\b`);
+    const LIT = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
+    const files = execFileSync("git", ["ls-files", "src"], { encoding: "utf8", cwd: new URL("..", import.meta.url) }).trim().split("\n")
+        .filter((f) => /\.tsx?$/.test(f) && !f.endsWith(".gen.ts"));
+    const out = [];
+    for (const f of files) {
+        const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+        if (!re.test(src)) continue;
+        for (const line of src.split("\n")) {
+            const s = line.trim();
+            if (s.startsWith("//") || s.startsWith("*") || s.startsWith("/*")) continue;
+            for (const m of line.matchAll(LIT)) {
+                const body = m[0].slice(1, -1);
+                if (names.includes(body)) continue;   // a bare name: a tool's own `name`, a key, a lookup
+                if (re.test(body.replace(/\$\{[^}]*\}/g, ""))) out.push([f, body]);
+            }
+        }
+    }
+    return out;
+}
+
+test("ratchet: every string literal in src/ naming a droppable tool is listed, with a reason or as not yet switched", () => {
+    const found = literalsNaming(DROPPABLE);
+    const left = [...LITERALS];
+    for (const [f, body] of found) {
+        const i = left.findIndex(([lf, start]) => lf === f && body.startsWith(start));
+        assert.ok(i >= 0, `unlisted: ${f}: ${body.slice(0, 100)}`);
+        left.splice(i, 1);
+    }
+    assert.deepEqual(left, [], "listed literals that no longer occur");
+});
