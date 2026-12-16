@@ -8,7 +8,7 @@
 // injected scripts have to be classic scripts) so there is no module graph to import into.
 
 import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, completionStatus, moveCompletionSelection, selectedCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentMore, indentWithTab } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { globalCompletion, localCompletionSource, python } from "@codemirror/lang-python";
 import { HighlightStyle, bracketMatching, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language";
@@ -227,13 +227,27 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         },
     });
     const recallKeys = recall ? [recallKey("ArrowUp"), recallKey("ArrowDown")] : [];
-    // Tab takes the highlighted row, the first when the arrows were not used.
-    const tabKeys = options.suggest ? [{ key: "Tab", run: (view: EditorView) => {
-        if (completionStatus(view.state) !== "active") return false;
+    // Tab takes the highlighted row, the first when the arrows were not used. Straight after a keystroke the list is "pending"
+    // (CodeMirror waits `activateOnTypingDelay` before it asks again) while its old rows are still drawn, so a Tab then is
+    // held until the answer is in: taken if the list opens, an indent if it has nothing to offer. Not an indent at once.
+    const takeRow = (view: EditorView) => {
         if (!selectedCompletion(view.state)) moveCompletionSelection(true)(view);
         return acceptCompletion(view);
+    };
+    const tabKeys = options.suggest ? [{ key: "Tab", run: (view: EditorView) => {
+        const status = completionStatus(view.state);
+        if (status === "active") return takeRow(view);
+        if (status !== "pending") return false;
+        let waited = 0;
+        const timer = setInterval(() => {
+            if (!view.dom.isConnected || ++waited > 40) { clearInterval(timer); return; }
+            const now = completionStatus(view.state);
+            if (now === "pending") return;
+            clearInterval(timer);
+            if (now !== "active" || !takeRow(view)) indentMore(view);
+        }, 25);
+        return true;
     } }] : [];
-    // JavaScript for highlighting only: its global-scope completion stays off (the console's names come from `suggest`).
     const language = options.language === "plain" ? [] : options.language === "javascript" ? javascript() : python();
     return [
         numbering.of(gutterFor(!!options.lineNumbers)),

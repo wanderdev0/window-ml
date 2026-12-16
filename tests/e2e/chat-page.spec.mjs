@@ -785,7 +785,9 @@ test("the run state panel shows the LIVE turn: what it was asked, the gate it wa
         // Shift+Enter is a new line, not a run; the same completion as the watch input, in the editor, taken with Tab.
         await consoleInput.fill("");
         await consoleInput.pressSequentially("ml.current.mes");
-        await expect(page_cmTooltip(chat)).toContainText("messages");
+        // The list opens with no row chosen (`selectOnOpen: false`), so wait for the row itself, not a selected one; Tab takes it
+        // even while the list is re-asking after the last key (cm-editor.ts), which an earlier run lost as an indent.
+        await expect(page_cmTooltip(chat).getByRole("option", { name: /messages/ })).toBeVisible();
         await consoleInput.press("Tab");
         await expect(consoleInput).toContainText("ml.current.messages");
         await consoleInput.press("Shift+Enter");
