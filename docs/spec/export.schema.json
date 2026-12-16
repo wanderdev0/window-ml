@@ -1214,7 +1214,7 @@
           "description": "Nested asks: calls made from inside this step while it ran that needed the person, each with the facts it was judged on, how it was answered and when (docs/spec/ML_WIRE.md, \"Per-call asking\").",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/StepAsk"
+            "$ref": "#/$defs/ExportedAsk"
           }
         },
         "shCalls": {
@@ -2864,9 +2864,9 @@
       ],
       "additionalProperties": true
     },
-    "StepAsk": {
+    "ExportedAsk": {
       "type": "object",
-      "description": "One nested ask as a step event carries it (docs/spec/ML_WIRE.md, \"Per-call asking\"). Plain data: every surface draws it, both exports record it, and its `facts` are the policy's `c` for the call.",
+      "description": "One nested ask as an export records it: a StepAsk without its `site`, which only the sidebar's step card draws.",
       "properties": {
         "id": {
           "type": "string"

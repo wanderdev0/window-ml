@@ -186,6 +186,13 @@ that declines, since the reader would be looking at code that is not what ran wi
 declines on an unterminated string, an unbalanced bracket (which otherwise JOINED the following line onto
 it) and a triple-quoted string (whose statement it truncated) — all three found by writing the tests.
 
+**Where a python_exec cell paused is drawn on its code (`pause` on `CodeBlock`).** While an ask of the step waits and carries a
+`site` (ml-facade.ts, `_site`), the In block's code shows an amber arrow in that line's gutter, tints the rows the span covers
+and boxes the exact expression (`boxLineHtml` cuts the highlighted HTML at the columns, closing the box at each tag). The
+span is in the code as the model wrote it; the block shows it reflowed, and columns do not survive a reflow, so
+`siteInFormatted` (line-map.ts) carries it by the count of non-space characters before each end. A span that starts outside
+the code draws nothing, and one that ends past it stops at the code's end. Display only; sidebar only. Once answered the marks go.
+
 **Line numbers survive any reformat (`src/line-map.ts`).** Every pretty-printer we show code through moves
 them, and a stack trace's whole content is a line number — so the rendered view and the error silently stop
 agreeing. `py-format` builds its own map as it goes; **js-beautify hands back none**, so for `exec`'s JS the

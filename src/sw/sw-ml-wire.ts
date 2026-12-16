@@ -70,9 +70,9 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null): Rec
     if (fetch) out.fetch = fetch;
     const sh = shContextFor(client);
     if (sh) {
-        out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a) };
-        out["sh.read"] = { run: (...a: unknown[]) => shMember(shRead, sh, a) };
-        out["sh.put"] = { run: (...a: unknown[]) => shMember(shPut, sh, a) };
+        out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a), at: (site, ...a) => shMember(shRun, { ...sh, site }, a) };
+        out["sh.read"] = { run: (...a: unknown[]) => shMember(shRead, sh, a), at: (site, ...a) => shMember(shRead, { ...sh, site }, a) };
+        out["sh.put"] = { run: (...a: unknown[]) => shMember(shPut, sh, a), at: (site, ...a) => shMember(shPut, { ...sh, site }, a) };
     }
     return out;
 }

@@ -37,6 +37,8 @@ export interface FetchCallCtx {
     step?: { seq: number };
     /** When the code is killed, so an ask ends before it. */
     deadline?: { at: number; limitMs: number };
+    /** Where in the cell's code the call was made, for the ask it raises (`AskSite`): display only. */
+    site?: import("../contract").AskSite;
     /** Charge the answer's size to the code's one budget. */
     charge(chars: number): void;
 }
@@ -52,7 +54,8 @@ export type FetchAnswer = Pick<FetchResult, "url" | "status" | "ok" | "type" | "
 export function fetchMemberFor(client: WireClient, charge: (chars: number) => void): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run)) return undefined;
-    return { run: (url: unknown, opts?: unknown) => fetchCall({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), charge }, [url, opts]) };
+    const ctx = (): FetchCallCtx => ({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), charge });
+    return { run: (url: unknown, opts?: unknown) => fetchCall(ctx(), [url, opts]), at: (site, url: unknown, opts?: unknown) => fetchCall({ ...ctx(), site }, [url, opts]) };
 }
 
 /**
@@ -138,7 +141,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     let askedNow = false;
     if (!cellFetchCovered(ctx.runId, url, spelled)) {
         if (!ctx.step) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) needs the person's approval, and this code has no step to ask on`);
-        const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}) });
+        const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}) });
         if (!o.allowed) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) was ${o.state === "denied" ? "declined" : `not approved (${o.note ?? o.state})`}`);
         grantRunFetch(ctx.runId, url, false);
         askedNow = true;

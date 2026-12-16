@@ -108,10 +108,11 @@ function makeWireSend(id: number, bind: (buffer: ArrayBuffer, name: string) => v
         try { seq = Number(JSON.parse(requestJson)?.seq); } catch { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request was not readable" } })); return; }
         if (!Number.isFinite(seq)) { resolve(JSON.stringify({ seq: -1, error: { code: "Failed", message: "the request carried no seq" } })); return; }
         pendingWire.set(seq, { resolve, bind });
-        // The request is `{ seq, call, args }` only: which client and run it is for is stamped outside.
+        // The request is `{ seq, call, args }` and the call's `site` (display only, where in the cell it was made): which
+        // client and run it is for is stamped outside.
         try {
-            const { call, args } = JSON.parse(requestJson) as { call: string; args: unknown[] };
-            post({ id, mlCall: { seq, call, args: args ?? [] } });
+            const { call, args, site } = JSON.parse(requestJson) as { call: string; args: unknown[]; site?: unknown };
+            post({ id, mlCall: { seq, call, args: args ?? [], ...(site !== undefined ? { site } : {}) } });
         } catch (e) {
             pendingWire.delete(seq);
             resolve(JSON.stringify({ seq, error: { code: "Failed", message: String((e as Error)?.message || e) } }));

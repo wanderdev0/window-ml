@@ -3496,6 +3496,20 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* The cursor-following tip. `.rc-tip` for the shared look; it only differs in following the pointer. */
 .cursor-tip { max-width: min(320px, 92vw); white-space: normal; }
 .cline.cline-fail .lno { color: var(--err); font-weight: 600; }
+/* WHERE A CELL PAUSED, while its approval waits, as a debugger shows it: the awaiting-approval amber (`--warn`, as
+   `.card-tab-dot`'s), no colour of its own. A row the paused expression covers is tinted. */
+.cline.cline-paused { background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.cline.cline-paused .lno { color: var(--warn); opacity: 1; font-weight: 600; }
+/* The arrow in the gutter of the line a paused cell is on (an img with its own label). */
+.cline-pause-arrow { position: absolute; left: 2px; font-size: .7em; line-height: inherit; }
+/* The exact expression a paused cell is on, boxed: drawn as adjacent pieces (the highlighter's tags split it), so only the
+   first and last piece carry a side edge. */
+.site-box { background: color-mix(in srgb, var(--warn) 30%, transparent); box-shadow: inset 0 1px var(--warn), inset 0 -1px var(--warn); }
+/* The first piece of the box on the row the expression starts: its left edge. */
+.site-box-first { box-shadow: inset 0 1px var(--warn), inset 0 -1px var(--warn), inset 1px 0 var(--warn); border-radius: 3px 0 0 3px; }
+/* The last piece of the box on the row the expression ends: its right edge. */
+.site-box-last { box-shadow: inset 0 1px var(--warn), inset 0 -1px var(--warn), inset -1px 0 var(--warn); border-radius: 0 3px 3px 0; }
+.site-box-first.site-box-last { box-shadow: inset 0 0 0 1px var(--warn); border-radius: 3px; }
 /* The SAME flash a cited step gets — it is the same gesture, "show me the thing this is about" — and it follows
    `--cite`, so the confirmation of a click is the colour of the mark that was clicked. */
 @keyframes clinePulse { 0% { background: color-mix(in srgb, var(--cite) 40%, transparent); } 100% { background: transparent; } }

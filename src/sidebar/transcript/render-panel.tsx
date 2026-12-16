@@ -10,11 +10,12 @@ import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/ho
 import { signal } from "@preact/signals";
 import type { RenderDescriptor, LocateSubstep, CodeRevision } from "../../contract/contract-render";
 import type { TableSource } from "../../contract/contract-fetch";
+import type { AskSite } from "../../contract/contract-debug";
 import { codeDiff, diffStat } from "../../diff";
 import { downloadBlob } from "../export/download";   // a table too large for the clipboard is saved as a file
 import { elementReference } from "../../dom/dom";
 import { pyFormat, lineChanged } from "../../python/py-format";
-import { lineMapBetween } from "../../line-map";
+import { lineMapBetween, siteInFormatted } from "../../line-map";
 import { services, type StoredTableRead } from "../services";
 import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
@@ -767,7 +768,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
     );
 }
 
-function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean }) {
+function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: AskSite }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     const fmt = useMemo(() => pyFormat(d.code), [d.code]);
     // WHERE IT BROKE, marked on the code rather than only in the traceback — the traceback tells you a
@@ -777,6 +778,9 @@ function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderD
     const failNote = failLine != null && lineChanged(d.code, fmt, failLine)
         ? `This line failed. It is shown reflowed for reading — in the code as written it was one longer line.`
         : "This line failed.";
+    // WHERE THE CELL PAUSED, while its approval waits: the span the runtime reported, in the code as the model wrote it,
+    // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
+    const paused = useMemo(() => pause ? siteInFormatted(d.code, fmt.text, pause) : null, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
     return (
@@ -817,7 +821,7 @@ function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderD
                         ref={block} tabIndex={0} onKeyDown={find.onKey}>
                         {find.bar ? <div class="code-find">{find.bar}</div> : null}
                         {ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
-                        <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} />
+                        <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused ?? undefined} />
                     </div>);
                 return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} failed={failed}>{blk}</CodeDiff> : blk;
             })()}
@@ -1964,7 +1968,7 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  step holds both, so it is the step that passes this across.
  *
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
-export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean }) {
+export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: AskSite }) {
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -2025,7 +2029,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             }
             return <Code text={pretty(d)} lang="json" />;
         case "locate": return <LocateRender d={d} />;
-        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} />;
+        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} />;
         case "python-out": return <PythonOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "exec-out": return <ExecOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "look": return <LookRender d={d} />;

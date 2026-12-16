@@ -20,6 +20,7 @@ import type {
 } from "../../export-schema";
 import { EXPORT_SCHEMA_VERSION, schemaUrl } from "../../export-schema";
 import type { StepAsk } from "../../contract";
+import type { ExportedAsk } from "../../export-schema";
 
 /** What an export writes for the facts of an ask still waiting for the person. */
 export const ASK_FACTS_WAITING = { withheld: "the ask is waiting for the person; its facts are exported once it is answered" };
@@ -31,8 +32,9 @@ export const ASK_FACTS_WAITING = { withheld: "the ask is waiting for the person;
  * @param asks the step's asks
  * @returns the asks, each waiting one without its facts
  */
-export function exportedAsks(asks: readonly StepAsk[]): StepAsk[] {
-    return asks.map((a) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
+export function exportedAsks(asks: readonly StepAsk[]): ExportedAsk[] {
+    // `site` is for the step card alone (AskSite): in neither export, whatever the ask's state.
+    return asks.map(({ site: _site, ...a }) => (a.state === "pending" ? { ...a, facts: { ...ASK_FACTS_WAITING } } : a));
 }
 import { eventsFrom } from "../resource/model-stats";
 import type { ResourceEvent } from "../../resource/resource-timeline";

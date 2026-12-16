@@ -62,16 +62,17 @@ test("a call in the middle of a line: the box is the call, not the line", async 
     assert.deepEqual(marks(w).rows, 1);
 });
 
-test("a call over two lines: every covered row is tinted and boxed, the arrow is on the first only", async () => {
+test("a call written over two lines: the box covers both, whichever rows the panel draws them on, and the arrow is on the first covered row", async () => {
     const code = "r = await ml.sh.run(\n    ['echo', 'hi'])\nz = 2";
     const w = await show("as3", code, [ask({ site: spanOf(code, "ml.sh.run(\n    ['echo', 'hi'])") })]);
     const m = marks(w);
-    assert.equal(m.rows, 2);
+    assert.ok(m.rows >= 1);
     assert.equal(m.arrows, 1);
     assert.equal(boxText(w).replace(/\s/g, ""), "ml.sh.run(['echo','hi'])");
-    const rows = [...w.shadow.querySelectorAll(".r-py-in .cline")];
-    assert.ok(rows[0].querySelector(".cline-pause-arrow"), "the arrow is on the line the call starts");
-    assert.equal(rows[1].querySelector(".cline-pause-arrow"), null);
+    const paused = [...w.shadow.querySelectorAll(".r-py-in .cline-paused")];
+    assert.ok(paused[0].querySelector(".cline-pause-arrow"), "the arrow is on the line the call starts");
+    for (const r of paused.slice(1)) assert.equal(r.querySelector(".cline-pause-arrow"), null);
+    assert.equal(w.shadow.querySelector(".r-py-in .cline:not(.cline-paused) .site-box"), null, "no box outside the tinted rows");
 });
 
 test("code the panel reflows for reading keeps the box on the same tokens", async () => {
@@ -79,6 +80,7 @@ test("code the panel reflows for reading keeps the box on the same tokens", asyn
     const code = `r = await ${long}`;
     const w = await show("as4", code, [ask({ site: spanOf(code, long) })]);
     assert.ok(w.shadow.querySelectorAll(".r-py-in .cline").length > 1, "positive control: the call was broken over several rows");
+    assert.ok(marks(w).rows > 1, "and every row it covers is tinted");
     assert.equal(boxText(w).replace(/\s/g, ""), long.replace(/\s/g, ""));
     assert.equal(marks(w).arrows, 1);
 });

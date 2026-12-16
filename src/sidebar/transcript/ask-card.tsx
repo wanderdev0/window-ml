@@ -7,7 +7,7 @@
 
 import type { AgentStep } from "../store";
 import { rev, focusMode } from "../store";
-import { ARRIVAL_ASK, ARRIVAL_DENIED, type StepAsk } from "../../contract";
+import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
 import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { services } from "../services";
@@ -30,6 +30,16 @@ const ASK_DONE: Record<StepAsk["state"], string> = {
     pending: "waiting", allowed: "allowed", denied: "denied", cancelled: "cancelled", timeout: "nobody answered in time",
     unattended: "refused: nobody to ask", ended: "the turn ended first", limit: "refused: asked too often",
 };
+
+/**
+ * Where a step's code paused: the site of the first of its asks that still waits for the person. Once answered, an ask
+ * points at nothing. DISPLAY ONLY (`AskSite`): the code block draws it, and nothing decides on it.
+ * @param asks the step's asks
+ * @returns the site, or undefined
+ */
+export function pausedSite(asks: readonly StepAsk[] | undefined): AskSite | undefined {
+    return asks?.find((a) => a.state === "pending" && a.site)?.site;
+}
 
 /**
  * The lines a card shows for an ask's facts: a shell call's own (argv, program, cwd, sandbox, paths, effects), or for a

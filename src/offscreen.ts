@@ -67,6 +67,7 @@ import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
 import { makeHideRule } from "./session/files-hide-rule";
 import type { HideEntry } from "./files-hide";
+import { askSiteOf } from "./ask-site";
 
 // The value store, reached here rather than in the worker: stored bytes are TRANSFERRED to the worker (no copy), and the
 // one copy is the worker's, into Pyodide's memory. A returned frame's IPC comes back the same way and is written here,
@@ -584,13 +585,14 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
             // Another principal's id has no wire here: the sender is answered as a cell with none, and the victim's stamp is never used.
             const entry = own(e.data.id, "ml-call");
             const wire = entry?.wire;
-            const { seq, call, args } = e.data.mlCall as { seq: number; call: string; args: unknown[] };
+            const { seq, call, args, site } = e.data.mlCall as { seq: number; call: string; args: unknown[]; site?: unknown };
+            const placed = askSiteOf(site);   // display only: a bad one is dropped here, and the worker checks it again
             if (!wire || wireByClient.get(wire.client)?.sandbox !== "py") {
                 w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Refused", message: "this cell has no ml wire" } } } });
                 return;
             }
             wireByClient.get(wire.client)?.calls.set(seq, String(call));
-            chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args: args ?? [] })
+            chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args: args ?? [], ...(placed ? { site: placed } : {}) })
                 .then((answer: { seq?: number; ask?: unknown } | undefined) => {
                     // An `ask` first answer is NOT final: the cell suspends, and the later `ML_ANSWER` push
                     // (matched by client) is what resolves it. Hold here; do not post `mlAnswer` yet.

@@ -100,6 +100,13 @@ is denied; cancelling the run denies its pending asks with that reason. A nested
 chat page and the phone render, or the phone could not answer it. Rejected: a synthetic sub-step with its own `seq`,
 because `seq` is the model's call index and nothing may put a call the model never made into it.
 
+**Where the cell paused (`site`, display only).** A Python cell's request may carry `site`, the span of the call in the cell's
+own text (`AskSite`: 1-based lines, 0-based UTF-16 columns, the end exclusive), which the facade reads off the cell's frame
+(`co_positions()` of the CALL instruction). The worker checks it (`askSiteOf`, a bad one is ignored, never refused), the
+member that raises the ask (`sh.*`, `fetch`, `table`'s Sheet) puts it on the ask's `site`, and the sidebar's step card draws
+it on the cell's code while the ask waits: an arrow in the gutter, the rows tinted, the expression boxed. Nothing decides on
+it, no model reads it, and neither export carries it. The chat page and the phone do not draw it. JavaScript cells send none.
+
 ## One budget a cell
 
 Every call a client's code makes draws on ONE step budget, the dialect's `STEP_BUDGET` (built 2026-10-23), held by the

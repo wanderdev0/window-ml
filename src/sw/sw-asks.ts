@@ -24,6 +24,7 @@ import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
+import { askSiteOf } from "../ask-site";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -151,6 +152,9 @@ export const canAsk = (runId: string): boolean => runs.has(runId);
 /** What a consumer asks: the kind of call and its facts. A call a policy store judges names its consumer, and then its
  *  facts must carry `effects` (sw-consent.ts, PendingApprovalDescriptor). */
 export type AskRequest = { kind: string; placement?: Placement; why?: import("../contract").AskWhy;
+    /** Where in the cell's code the call was made: display only, set by the runtime that runs the cell (`AskSite`). Checked
+     *  here once more, so a bad one is dropped wherever it came from. */
+    site?: import("../contract").AskSite;
     /** When the code making the call will be killed (epoch ms), and that code's whole limit: the wait ends
      *  {@link ASK_DEADLINE_MARGIN_MS} before it, so the call is refused before the kill. Absent: no kill to beat. */
     deadline?: { at: number; limitMs: number } } & (
@@ -191,7 +195,8 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
     const list = asksByStep.get(stepKey) ?? [];
     asksByStep.set(stepKey, list);
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(run.routing === "external" ? { external: true as const } : {}) };
+    const site = askSiteOf(ask.site);
+    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(run.routing === "external" ? { external: true as const } : {}) };
     const settle = (e: StepAsk, state: AskOutcome["state"], note?: string, instant = false): AskOutcome => {
         e.state = state;
         // An instant refusal answers at the raise time, as `ended()` does: there was no wait to measure, and a
