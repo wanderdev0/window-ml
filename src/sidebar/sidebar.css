@@ -4208,6 +4208,9 @@ pre.code.dlines > code.hljs { display: block; }
 .bench-env-list { list-style: none; margin: 6px 0 0; padding: 0; }
 .bench-env-list li { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 0.88em; }
 .bench-env-pv { color: var(--fg-faint); font-variant-numeric: tabular-nums; margin-left: auto; }
+/** A kept variable's value on the bench's variables tab: one line, plain text, cut with an ellipsis where the row runs out; the type stays at the right edge. */
+.bench-env-val { font-family: var(--mono, monospace); min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: color-mix(in srgb, currentColor 75%, transparent); }
+.bench-env-val + .bench-env-pv { flex: none; }
 .bench-env-err { color: var(--err); font-size: 0.88em; }
 /* Said plainly rather than drawn as a control that does nothing — an affordance that silently no-ops is
    worse than an absent one, because you cannot tell it from a bug. */

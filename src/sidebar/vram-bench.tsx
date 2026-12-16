@@ -103,7 +103,7 @@ function BenchVars() {
                 </button>
             </div>
             {vars.length
-                ? <ul class="bench-env-list">{vars.map((v) => <li key={v.name}><code>{v.name}</code><span class="bench-env-pv">{v.type}</span></li>)}</ul>
+                ? <ul class="bench-env-list">{vars.map((v) => <li key={v.name}><code>{v.name}</code>{v.repr != null ? <span class="bench-env-val">{v.repr}</span> : null}<span class="bench-env-pv">{v.type}</span></li>)}</ul>
                 : <div class="dim bench-env-vars-none">None yet. Anything a script defines at its top level is kept for the next run.</div>}
         </div>
     );
