@@ -4035,15 +4035,39 @@ test("desktop: the summary page closes with an X at the top right, copies its id
     expect(xb.y - card.y, "and at its top").toBeLessThan(40);
     // The id has its copy button beside it.
     await expect(sheet.locator(".sum-hash")).toContainText("3f9a0c21");
-    await expect(sheet.locator(".sum-hash").getByRole("button", { name: "Copy the session id" })).toHaveCount(1);
+    // The copy button copies the hash alone: not the title, not `runtime:hash`.
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const hash = (await sheet.locator(".sum-hash-id").textContent()).trim();
+    expect(hash).toBe(WAITING.split(":")[1]);
+    await sheet.locator(".sum-hash").getByRole("button", { name: "Copy the session id" }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(hash);
     // The Tab line names the tab it is on now, by title and whole address, and is the way to it.
     await expect(sheet.locator('.sum-line[data-field="page"]')).toHaveCount(0);
     const tab = sheet.locator('.sum-line[data-field="tab"] .sum-go');
     await expect(tab).toHaveText("Flights AMS → LIS — https://flights.example/search?from=AMS&to=LIS");
+    // The Tab line is the page's ONLY way-to-somewhere: no other line is a `.sum-go` button.
+    await expect(sheet.locator(".sum-go")).toHaveCount(1);
     await tab.click();
     await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
     await x.click();
     await expect(sheet).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a session whose tab privacy mode covers (a tab id, no address, no title) says 'address not known' on the card and the Summary page, and names no title or site", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`);
+    await page.evaluate((key) => globalThis.__chatFake.updateSummary(key, { page: { url: "", tabId: 41 }, currentPage: undefined }), POINTERS);
+    await page.locator(".chat-list .chat-row").first().waitFor();
+    await row(page, POINTERS).locator(".row-title .hc").hover();
+    await expect(page.locator(".hc-card .sum-line[data-field=\"tab\"] dd")).toHaveText("address not known");
+    await page.mouse.move(900, 600);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Fares, cited" });
+    await expect(sheet.locator('.sum-line[data-field="tab"] dd')).toHaveText("address not known");
+    await expect(sheet).not.toContainText("flights.example");
+    await expect(sheet).not.toContainText("Flights AMS");
     expect(errors).toEqual([]);
     await page.close();
 });

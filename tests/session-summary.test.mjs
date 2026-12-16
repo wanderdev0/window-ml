@@ -154,6 +154,40 @@ test("tabWords: title and site for the card, title and address for the page; no 
     assert.equal(tabWords({ kind: "none" }, true), "No tab");
 });
 
+// --- a covered tab: the worker sends a tab id with no URL and no title, and the views name neither ---
+
+test("a session whose tab privacy mode covers (page {url:'', tabId}, no title, no currentPage) says 'address not known' on the card and the page, and shows no title or host", () => {
+    const covered = row({ page: { url: "", tabId: 41 } });
+    assert.deepEqual(tabState(covered), { kind: "tab", url: "" });
+    for (const [what, lines] of [["card", shortFormLines(covered, rt(), NOW, 2)], ["page", summaryLines(covered, rt(), NOW)]]) {
+        assert.equal(val(lines, "tab"), "address not known", what);
+        assert.doesNotMatch(String(val(lines, "tab")), /example|https?:|—/, `${what} draws no title or site`);
+    }
+});
+
+// --- the Tab line's click: tabFocus is offered only where the runtime can and may bring a tab forward ---
+
+test("tabFocus: undefined without a runtime, a tab id, the tabs capability or the tab.focus grant; otherwise sends exactly tab.focus for that tab", async () => {
+    const { tabFocus } = await import("../src/chat/page-chip.tsx");
+    const sent = [];
+    const store = { send: (c) => { sent.push(c); return Promise.resolve({ ok: true }); } };
+    const ok = rt({ id: "laptop", capabilities: { tabs: true }, grants: [{ scope: "drive" }] });
+    const on = row({ page: { url: "https://a.example/", tabId: 41 } });
+    assert.equal(tabFocus(store, undefined, on), undefined, "no runtime");
+    assert.equal(tabFocus(store, ok, row({ page: { url: "https://a.example/" } })), undefined, "no page.tabId");
+    assert.equal(tabFocus(store, ok, row()), undefined, "no page");
+    assert.equal(tabFocus(store, ok, undefined), undefined, "no summary");
+    assert.equal(tabFocus(store, rt({ ...ok, capabilities: { tabs: false } }), on), undefined, "capabilities.tabs false");
+    assert.equal(tabFocus(store, rt({ ...ok, capabilities: {} }), on), undefined, "capabilities.tabs absent");
+    assert.equal(tabFocus(store, rt({ ...ok, grants: [{ scope: "view" }] }), on), undefined, "no tab.focus grant (drive)");
+    assert.equal(sent.length, 0, "nothing sent while only asking for the function");
+    const go = tabFocus(store, ok, on);
+    assert.equal(typeof go, "function");
+    assert.equal(sent.length, 0, "building the click sends nothing");
+    go();
+    assert.deepEqual(sent, [{ type: "tab.focus", runtime: "laptop", tabId: 41 }]);
+});
+
 test("a list row with the hover card in place still opens its session on click, and the card is not in the DOM until hovered", async () => {
     const { JSDOM } = await import("jsdom");
     const { createRequire } = await import("node:module");
