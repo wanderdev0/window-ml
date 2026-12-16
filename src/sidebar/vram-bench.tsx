@@ -18,7 +18,8 @@ import { deepestUserLine } from "../python/py-format";
 import { pyValueParts } from "../python/py-render";
 import { CodeEditor } from "./code/code-editor";
 import type { RemoteCompletion, CodeEditorHandle } from "./code/code-editor-api";
-import { IconExpand, IconClose, IconChevron, IconTimer, IconPlay, IconStop, IconSendToModel } from "./icons";
+import { IconExpand, IconClose, IconChevron, IconTimer, IconSendToModel } from "./icons";
+import { RunButton } from "./run-button";
 import { type BenchJumpDetail, BENCH_JUMP_EVENT, PyBenchOut } from "./transcript/render-panel";
 import { benchH, BENCH_H_KEY, benchDock, BENCH_DOCK_KEY, view, viewReturn, benchOpen, BENCH_OPEN_KEY, benchEnv, benchKept, noteBenchEnv, benchLost, benchCode, lsSet, BENCH_CODE_KEY, benchRunning, benchResult, type BenchRun, benchLive, benchTimeout, noteBenchKept, benchSplit, BENCH_SPLIT_KEY, codeLineNumbers } from "./store";
 import { cursorTipOn, TipText } from "./ui-kit";
@@ -448,12 +449,11 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
                         ? "A run is stopped after **15s**. Click to let it run as long as it needs — for a script you know is slow. The model's own `python_exec` keeps the limit either way."
                         : "**No time limit** on runs here. A script that never finishes holds the sandbox until you close the bench, so put it back when you are done. The model's own `python_exec` is unaffected."} /></span>
                 </button>
-                <button class={`tt bench-play${running ? " is-stop" : ""}`} disabled={!running && !code.trim()} onClick={running ? stopRun : run} aria-label={running ? "Stop" : "Run"}>
-                    {running ? <IconStop /> : <IconPlay />}
+                <RunButton running={running} disabled={!code.trim()} onRun={run} onStop={stopRun}>
                     <span class="tt-pop wrap left" role="tooltip"><TipText md={running
                         ? "Stop the running script. It is interrupted; if it does not answer within a second the sandbox restarts and its variables are gone."
                         : "Run this script in the Pyodide sandbox. `⌘/Ctrl+↵` does the same, from anywhere in the bench."} /></span>
-                </button>
+                </RunButton>
                 {/* PLACEHOLDER, and DISABLED so it says so. The bench is where you work a script out; handing
                     the finished thing to the model as a turn is the obvious next move and it is not built.
                     Drawn rather than omitted because the shape of the row is worth settling now — and

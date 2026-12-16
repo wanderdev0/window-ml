@@ -9,6 +9,7 @@ import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { JsonNode, copyableValue } from "./transcript/json-tree";
 import { PanelHead } from "./panel-head";
+import { RunButton } from "./run-button";
 import { declaredNames, highlightJs } from "./code/js-syntax";
 import { TipText, cursorTipOn, type CtxItem } from "./ui-kit";
 import { useCopy } from "./copy-hash";
@@ -424,11 +425,9 @@ export function consoleSuggest(code: string, caret: number, shape: WatchShape | 
     return completeWatch(code, caret, shape, declaredNames(code, caret));
 }
 
-/** The console's INPUT (spec, "A console beside it"): the bench's code editor, in which the watch's language is typed as a
- *  program and run once when Enter is pressed, against this run's state. Read-only, so it asks no one: it cannot write,
- *  reach the page, fetch or spend tokens. Enter runs, Shift+Enter is a new line, Up and Down on the first and last line
- *  recall what was typed before, and it completes as the watch input does (`completeWatch`, over the same shape). */
-function ConsoleInput({ run, shape, placeholder, onRan }: { run: string; shape: WatchShape | undefined; placeholder: string; onRan: () => void }) {
+/** The console's INPUT, as the panel keeps it: the line being typed, which of the history the arrows are on, and the one send
+ *  that runs it. The editor and the header's ▶ read the same `submit`, so a key and a click are the same run. */
+function useConsoleInput(run: string | null, onRan: () => void) {
     const [draft, setDraft] = useState("");
     // Where the arrows are in the history: 0 is the line being typed, 1 the newest entry, and so on back.
     const back = useRef(0);
@@ -443,12 +442,20 @@ function ConsoleInput({ run, shape, placeholder, onRan }: { run: string; shape: 
         const code = draft;
         back.current = 0;
         setDraft("");
-        if (!code.trim()) return;
+        if (!run || !code.trim()) return;
         runConsole(run, code);
         onRan();
     };
-    return <CodeEditor class="bench-code rstate-code" value={draft} onChange={(v) => setDraft(v.slice(0, MAX_CONSOLE_CHARS))} language="javascript"
-        placeholder={placeholder} submit={submit} recall={recall} suggest={(code, caret) => consoleSuggest(code, caret, shape)} />;
+    return { draft, setDraft, recall, submit };
+}
+
+/** The console's INPUT (spec, "A console beside it"): the bench's code editor, in which the watch's language is typed as a
+ *  program and run once when Enter (or Cmd/Ctrl+Enter, or the header's ▶) is pressed, against this run's state. Read-only, so
+ *  it asks no one: it cannot write, reach the page, fetch or spend tokens. Shift+Enter is a new line, Up and Down on the first
+ *  and last line recall what was typed before, and it completes as the watch input does (`completeWatch`, over the same shape). */
+function ConsoleInput({ input, shape, placeholder }: { input: ReturnType<typeof useConsoleInput>; shape: WatchShape | undefined; placeholder: string }) {
+    return <CodeEditor class="bench-code rstate-code" value={input.draft} onChange={(v) => input.setDraft(v.slice(0, MAX_CONSOLE_CHARS))} language="javascript"
+        placeholder={placeholder} submit={input.submit} onRun={input.submit} recall={input.recall} suggest={(code, caret) => consoleSuggest(code, caret, shape)} />;
 }
 
 /** The ENTRIES tab: each entry of this run as it ran, newest last, scrolled to the newest, and the clear that empties this
@@ -540,6 +547,9 @@ export function RunStateView({ run }: { run: string | null }) {
     const [picked, setPicked] = useState<"entries" | "state" | null>(null);
     const tab = picked ?? (mine.length ? "entries" : "state");
     const ready = !!run && !error;
+    const input = useConsoleInput(run, () => setPicked("entries"));
+    // The bench's running look while an entry of this run has not been answered: one read at a time, and no Stop (a read cannot be recalled).
+    const waiting = mine.some((e) => e.r === undefined);
 
     const stateList = dump == null ? null : <>
         {dump.pageError ? <div class="hint" key="page-error">The page's own state (its answer, its <code>@pt</code>/<code>@box</code> tokens) is not shown: {dump.pageError}.</div> : null}
@@ -552,16 +562,17 @@ export function RunStateView({ run }: { run: string | null }) {
 
     return (
         <div class="rstate">
-            <PanelHead>
+            <PanelHead><>
                 {dump ? <span class="rstate-asof" {...cursorTipOn(paneTip(`Read from the service worker, and from the page the run is on, every ${RUN_STATE_POLL_MS / 1000} s while this panel is open.`))}>
                     as of {new Date(dump.ts).toLocaleTimeString()}</span> : <span />}
-            </PanelHead>
+                {ready ? <RunButton running={waiting} disabled={!input.draft.trim()} onRun={input.submit} /> : null}
+            </></PanelHead>
             {error ? <div class="hint err">could not read the run's state: {error}</div>
                 : !run ? <div class="hint">Open a session to see what its run holds.</div> : null}
             {ready ? (
                 <div class="bench-split">
                     <div class="bench-pane" style={{ flexGrow: consoleSplit.value }}>
-                        <ConsoleInput run={run} shape={dump?.shape} onRan={() => setPicked("entries")}
+                        <ConsoleInput input={input} shape={dump?.shape}
                             placeholder={mine.length ? "run" : "run read-only JS against this run: inspector.…, ml.current.…, statements, console.log"} />
                     </div>
                     <SplitDivider label="Drag to resize the console against its entries and state" onRatio={(r) => { consoleSplit.value = r; }} />
