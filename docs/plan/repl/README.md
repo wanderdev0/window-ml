@@ -2494,7 +2494,10 @@ version and reason when it pushes; the coordinator surfaced that reading to Shan
     call, the manifest's declared write set first, else the root with large subtrees made read-only for the call;
     on Linux an overlay copies nothing. All of the host part is unmeasured; the host lane times a clone and
     verifies the mechanisms before the spec commits. It is built after packages' writers and `open` for writing,
-    on their rollback.
+    on their rollback. Shane, 2026-12-15: the before copy is bounded by the large-file rule in FILE_ATTACHMENTS.md
+    ("Editing a large file"), so a full copy of a file over the cap is never made without the person's yes. Where
+    no copy-on-write clone exists, the review asks before the run instead of offering an undo after it. Still a
+    logged need, not scheduled.
   - **Ruling 128 (Shane, 2026-11-25: "I think this is fine, and it would block the cell and flag it to the
     user?"): a call whose outgoing arguments hold a secret's value is blocked and flagged.** SECRET_HANDLES.md
     states the gap as a known limit: the model's own tool arguments are not scrubbed, so a model that holds a
