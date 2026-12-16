@@ -898,11 +898,14 @@ device gives a session two names on two screens. It arrives with a `session.rena
 `SessionSummary.page` has carried the URL, title and `tabId` since the index existed, and nothing rendered it: the
 header read `Work laptop · qwen3:32b`, which names the machine and the model and not the document being acted on.
 On a page whose whole point is that an agent owns several tabs at once, that is the missing half of a session's
-identity. The host now sits in the list row and in the header's sub-line, with the title and the full URL in the
-tip, because a URL is long and both places ellipsize.
+identity. The host sits in the header's sub-line, with the title and the full URL in the tip. It sat in each list row
+too until 2026-12-16, when Shane ruled it (and the agent robot beside it) noise down every row: a row's hover card now
+says the kind and the tab the session is on NOW (`tabState`, `tabWords` in session-summary.tsx: title and site, or
+"No tab"), and the summary page says it with the whole address. The phone's list dropped both the same day.
 
 It is deliberately NOT a link. Opening the URL would make a second tab showing the same document, which is exactly
-not the tab the run holds, and the contract has no command for bringing an existing one to the front.
+not the tab the run holds. The chip and the summary's Tab line send `tab.focus` instead (`tabFocus`, page-chip.tsx),
+wherever the runtime has `tabs` and the session holds a tab, a remote runtime included.
 
 **The peek** (`PagePeek`) sends `tab.screenshot` for the session and opens the result in the same full-size view an
 image in a transcript opens in. Three conditions, and each one is a real case rather than defensive coding:
