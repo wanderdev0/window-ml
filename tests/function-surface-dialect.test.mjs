@@ -70,7 +70,6 @@ test("location is not a free form: every spelling of it asks (the dialect denies
     for (const js of ["location.href", "document.location.href", "window.location.href"]) {
         await assert.rejects(survey(js), (e) => e?.constructor?.name === "Denied", `${js} is denied, so the cell goes to the approval card`);
     }
-    }
 });
 
 // --- the snippets the result hints give the model (slice 1b, survey-hints.ts) ---
