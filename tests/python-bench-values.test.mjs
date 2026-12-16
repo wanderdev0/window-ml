@@ -246,12 +246,12 @@ test("a container of ten million items is drawn within the bound, element by ele
     for (const k of ["bigstr", "bigbytes"]) assert.ok(v[k].repr.length <= PY_VAR_REPR_MAX && v[k].repr.endsWith("…"), `${k}: ${v[k].repr}`);
     const fired = Number((await bench("print(len(calls))")).stdout.trim());
     assert.ok(fired > 0 && fired < 40, `a visit counter: ${fired} calls for ten million items`);
-    // Timing, with a wide margin: the listing alone (a cell that binds nothing) takes ~130 ms drawn right and ~2 s if the
-    // 10^8-character str or bytes were repr'd whole. The 1500 ms line is 10x the good case.
+    // Timing: the listing alone (a cell that binds nothing) takes ~37 ms drawn right and ~590 ms if the 10^8-character
+    // str or bytes were repr'd whole. The 250 ms line is 7x the good case and under half the bad one.
     const t0 = Date.now();
     await bench("pass");
     const listing = Date.now() - t0;
-    assert.ok(listing < 1500, `listing these took ${listing} ms`);
+    assert.ok(listing < 250, `listing these took ${listing} ms`);
 });
 
 test("numpy and pandas are drawn by their own summarising repr, within the cap", { skip, timeout: 180000 }, async () => {
@@ -373,12 +373,12 @@ test("a listing cut short by an interrupt leaves no tool registered", { skip, ti
 test("a 10^8-character str is drawn within the per-variable bound: sliced before repr, not the placeholder", { skip, timeout: 180000 }, async () => {
     await reset();
     await bench("huge = 'é' * 10**8\ntiny = 1");
-    // The listing of the cell above, alone: ~50 ms when the str is sliced before repr, ~950 ms when it is repr'd whole.
-    // Under 500 ms is 10x the good case and half the bad one.
+    // The listing of the cell above, alone: ~37 ms when the str is sliced before repr, ~410 ms when it is repr'd whole.
+    // The 200 ms line is 5x the good case and half the bad one.
     const t0 = Date.now();
     const r = await bench("pass");
     const listing = Date.now() - t0;
-    assert.ok(listing < 500, `listing a 10^8-character str took ${listing} ms`);
+    assert.ok(listing < 200, `listing a 10^8-character str took ${listing} ms`);
     const v = byName(r);
     assert.notEqual(v.huge.repr, PY_VAR_REPR_FAILED, "it did not run out its time");
     assert.ok(v.huge.repr.length <= PY_VAR_REPR_MAX && v.huge.repr.endsWith("…"), v.huge.repr);
