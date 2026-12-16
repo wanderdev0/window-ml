@@ -314,8 +314,7 @@ export interface ExportMessage {
 
 /* ------------------------------- steps ------------------------------- */
 
-
-/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card draws. */
+/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card and the chat page draw. */
 export interface ExportedAsk extends Omit<StepAsk, "site"> {}
 
 /**

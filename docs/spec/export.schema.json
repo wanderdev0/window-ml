@@ -2866,7 +2866,7 @@
     },
     "ExportedAsk": {
       "type": "object",
-      "description": "One nested ask as an export records it: a StepAsk without its `site`, which only the sidebar's step card draws.",
+      "description": "One nested ask as an export records it: a StepAsk without its `site`, which only the sidebar's step card and the chat page draw.",
       "properties": {
         "id": {
           "type": "string"
