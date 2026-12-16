@@ -641,8 +641,10 @@ names persist).
   (`benchLost`) instead of leaving it to surface as a NameError. A reset arms no watchdog, for the same reason a
   completion does not.
 Keep-state and reset are ours alone at the `PYTHON_EXEC` choke point: a page's `persist` is dropped and its
-`benchReset` refused. The environment panel lists the current mode's variables (`BenchVars`) with the one Reset,
-which clears both modes.
+`benchReset` refused. The output pane's `variables` tab (after `stdout` and `value`; `BenchVars`, handed to `PyBenchOut` as `vars`) lists the
+current mode's variables with the one Reset (no confirm), which clears both modes. It is always there once the pane is, empty
+wording and a disabled Reset included. With no run yet it is the tab shown, since it is the only one; after that a run never moves the selection to it, only a click does. The environment dropdown holds the
+versions and packages only.
 
 **One `openBench(code?)`.** There were two openers and they disagreed: a code block's ▶ went straight to the
 FULL page, which is precisely the trip the drawer exists to stop — you press it FROM a step in order to

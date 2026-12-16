@@ -311,7 +311,7 @@ assuming a resource-panel field is broken.** Hints go through `wireHint`; **an a
   config, and an invalid regex fails OPEN; `modelFilterAllows` is the single source. → architecture.md
 - **The background's cross-origin fetches rely on `<all_urls>`**, which "On click" site access withholds for
   third-party hosts: a known limitation, not a bug.
-- **The page you are ON is free in every fetch mode; a local file is never read** (`isCurrentPage`); the background
+- **The page you are ON is free in every fetch mode (a run with no tab is on no page); a local file is never read** (`isCurrentPage`); the background
   refuses every non-http(s) URL. → wire-and-fetch.md
 - **A privileged/credentialed background fetch MUST validate its target host; the client-side approval gate does NOT
   protect it.** `FETCH_SHEET` is hard-locked to the `docs.google.com/.../export?` shape (`SHEET_URL_OK`);
