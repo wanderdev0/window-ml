@@ -48,7 +48,7 @@ import { DockFrame, type DockPanel } from "./dock";
 import { categoryOf } from "./dock-layout";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
-import { PageChip, PagePick } from "./page-chip";
+import { PageChip, PagePick, tabFocus } from "./page-chip";
 import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { useNarrow } from "./narrow";
@@ -219,14 +219,6 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
             ) : null}
         </>
     );
-}
-
-/** The page chip's click: ask the RUNTIME to bring the run's tab (and its window) forward with `tab.focus`, so the chip
- *  works the same over a hub as on this browser. Undefined where there is no open tab or this client may not ask. */
-function tabFocus(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined): (() => void) | undefined {
-    const tabId = summary?.page?.tabId;
-    if (!rt || tabId == null || !rt.capabilities.tabs || !mayCommand(rt, "tab.focus")) return undefined;
-    return () => { void store.send({ type: "tab.focus", runtime: rt.id, tabId }); };
 }
 
 /**

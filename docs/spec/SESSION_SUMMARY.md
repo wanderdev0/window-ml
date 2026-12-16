@@ -24,9 +24,11 @@ The page READS. It edits nothing except what a tab's own spec allows (the access
 - The home tab is the summary. The other tabs are resources, files, access and tasks, in that order.
 - On a phone it is the same page as a dismissable overlay over the session, with the address of its tab ("Tasks tab",
   "Its address"): dismissing it returns to the transcript where it was.
-- Hovering a session row shows the SHORT FORM as a hover card (`src/sidebar/hover-card.tsx`, which exists and is unused
-  on rows): title, state, model, last activity and open asks, each by the rules below. The row's own tips (`Dot`,
-  `Stamp`, `PageChip`, `AgentBadge`) stay.
+- Hovering a session row shows the SHORT FORM as a hover card (`src/sidebar/hover-card.tsx`): title, state, open asks,
+  last activity, kind, model, the runtime (only when the list shows two or more runtimes) and the tab it is on now
+  (title and site), each by the rules below. The row itself carries no page host and no agent marker (Shane,
+  2026-12-16), on the web list and the phone's: the card and this page say both. The row's `Dot` and `Stamp` tips stay.
+- The page closes with an X at the top right of its frame, and its hash has a copy button beside it (2026-12-16).
 
 ## What a missing value draws
 
@@ -67,7 +69,7 @@ the shared `sessionMap` `Session` (`src/sidebar/store.ts`), and "local" the `DUM
 | Agent run or chat | have | `SessionSummary.kind` (host) | — |
 | Model | have | `SessionSummary.model` (host); a switched model in `run.model` (local) | — |
 | Runtime | have | `SessionId.runtime` → `RuntimeInfo` name, kind, online (host) | — |
-| Current page | partial | `SessionSummary.currentPage` (host, 2026-11-19): a worker-hosted run's tab after it moved, from the browser's navigation report; `SessionSummary.page` is the page it started on; `run.page` (local) | A page-hosted session has no current page (its page went with its document), and the report carries no title. Absent: the line says "started on". |
+| Tab it is on now | partial | `SessionSummary.page.tabId` (host): set while a tab holds the session, cleared by a detach or a closed tab; `page` is rewritten by a move or a resume; `currentPage` (host, 2026-11-19) is where that tab has navigated since, from the browser's navigation report | The line ("Tab") names the tab by title and address, or says "No tab" (detached, closed, or started with none); a plain chat that never had a page draws none. After a navigation the report carries no title, so only the address shows, and how long it has been on the tab is not recorded (a later PR, its contract hunk first). Where the header's page chip may bring the tab forward (`tab.focus`), the line does too. A tab the person cannot see (`hidden`) has words reserved and no runtime reports one yet. |
 | Capabilities | partial | `RuntimeInfo.capabilities` (host, per runtime); `run.init` (local, per run) | Nothing per session over the host (session-store). |
 | Started at, and by whom | have | `SessionSummary.createdTs`, `startedBy` (host) | — |
 | Open asks | have | `SessionSummary.pendingApprovals` (host); details in `run.approvals` (local) | — |
