@@ -257,9 +257,9 @@ export interface StepAsk {
      *  protected names that changed during it, `ShOutcome`); absent until it ran, or when it reported nothing. */
     outcome?: Record<string, unknown>;
     /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
-     *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn by the sidebar's step
-     *  card ONLY, for a python_exec cell: the chat page and the phone app do not draw it, though the event crosses the hub
-     *  with it. */
+     *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
+     *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
+     *  event crosses the hub with it. */
     site?: AskSite;
 }
 

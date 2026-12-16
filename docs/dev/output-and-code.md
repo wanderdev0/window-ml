@@ -191,7 +191,7 @@ it) and a triple-quoted string (whose statement it truncated) — all three foun
 and boxes the exact expression (`boxLineHtml` cuts the highlighted HTML at the columns, closing the box at each tag). The
 span is in the code as the model wrote it; the block shows it reflowed, and columns do not survive a reflow, so
 `siteInFormatted` (line-map.ts) carries it by the count of non-space characters before each end. A span that starts outside
-the code draws nothing, and one that ends past it stops at the code's end. Display only; sidebar only. Once answered the marks go.
+the code draws nothing, and one that ends past it stops at the code's end. Display only; the sidebar and the chat page draw it (one shared view), the phone does not yet. Once answered the marks go.
 
 **Line numbers survive any reformat (`src/line-map.ts`).** Every pretty-printer we show code through moves
 them, and a stack trace's whole content is a line number — so the rendered view and the error silently stop
