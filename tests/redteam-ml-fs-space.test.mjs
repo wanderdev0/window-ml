@@ -1461,3 +1461,356 @@ test("RED TEAM: a folder holding an existing reserved-named file renames with th
     await ch.commitTx(t);
     assert.equal(await rnStored(agent, "p2/[REDACTED:K].txt"), "OVERWRITTEN");
 });
+
+// --- the copyFile op (#2409): its exact shape, the source and destination rules, the source's stored bytes, the commit's hide recheck ---
+
+test("RED TEAM: the raw copyFile op takes only its exact shape at the iso server, with fsWrites off EROFS before deps, and a flag other than w or x is EINVAL at the reader", T, async () => {
+    const seen = [];
+    const deps = (fsWrites) => ({ deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }), fs: async (op, args) => { seen.push([op, args]); return { ok: null }; }, ...(fsWrites ? { fsWrites: true } : {}) });
+    const open = isoServer("r1", [], deps(true));
+    const valid = [
+        ["copyFile", ["agent/x", "agent/y", "w", 1]],
+        ["copyFile", ["attached/h1/x", "agent/y", "x", 0]],
+    ];
+    for (const [op, args] of valid) {
+        assert.ok(fsArgsOk(op, args), `${op} ${JSON.stringify(args)} valid shape refused by fsArgsOk`);
+        assert.deepEqual(await open({ op: "fs", call: op, args }), { ok: null }, `${op} ${JSON.stringify(args)} valid shape did not reach deps`);
+    }
+    assert.equal(seen.length, valid.length);
+    const before = seen.length;
+    const bad = [
+        ["copyFile", []], ["copyFile", ["agent/x", "agent/y", "w"]], ["copyFile", ["agent/x", "agent/y", "w", 1, 2]],
+        ["copyFile", [1, "agent/y", "w", 1]], ["copyFile", ["agent/x", 2, "w", 1]], ["copyFile", ["agent/x", null, "w", 1]],
+        ["copyFile", [null, "agent/y", "w", 1]], ["copyFile", [["agent/x"], "agent/y", "w", 1]], ["copyFile", ["agent/x", ["agent/y"], "w", 1]],
+        ...["wx", "w+", "x+", "r+", "r", "a", "ax", "W", "X", "", " w", "w ", "w\0", null, undefined, 0, 1, true, ["w"], { flag: "w" }].map((flag) => ["copyFile", ["agent/x", "agent/y", flag, 1]]),
+        ...[-1, 1.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1, "1", null, undefined, true, 2n].map((txn) => ["copyFile", ["agent/x", "agent/y", "w", txn]]),
+    ];
+    for (const [op, args] of bad) {
+        const label = `${op} ${JSON.stringify(args, (_, v) => typeof v === "bigint" ? `${v}n` : v)?.slice(0, 70)}`;
+        assert.equal(fsArgsOk(op, args), false, `${label} passed fsArgsOk`);
+        assert.deepEqual(await open({ op: "fs", call: op, args }), { error: ISO_REFUSED.malformed }, `${label} reached deps`);
+    }
+    assert.equal(seen.length, before, "a malformed copyFile shape reached deps");
+    const ro = isoServer("r1", [], deps(false));
+    for (const [op, args] of valid) assert.deepEqual(await ro({ op: "fs", call: op, args }), { error: ISO_REFUSED.fsReadOnly, code: "EROFS" }, JSON.stringify(args));
+    assert.equal(seen.length, before, "copyFile reached deps with fsWrites off");
+    // The reader checks the flag again: a forged worker message reaches it with any flag and is EINVAL, never open.
+    const over = writableOver({ quotaBytes: 8 * MiB });
+    await seedStored(over, [["src.txt", "S"]]);
+    const call = (key, op, args) => over.server.call(key, "s1", op, args);
+    const t = (await call("keyF", "begin", [])).ok;
+    for (const flag of ["wx", "w+", "x+", "r+", "r", "a", "W", "", null, undefined, 0, true]) {
+        const r = await call("keyF", "copyFile", ["agent/src.txt", "agent/out.txt", flag, t]);
+        assert.equal(r.code, "EINVAL", `flag ${JSON.stringify(flag)} answered ${JSON.stringify(r)}`);
+    }
+    assert.equal((await call("keyF", "copyFile", ["agent/src.txt", "agent/out.txt"])).code, "EINVAL", "a forged short args array reached the reader");
+    assert.deepEqual(await call("keyF", "commitTx", [t]), { ok: null });
+    assert.equal(await over.get("s1", "agent/out.txt"), null, "a refused flag's copy landed on commit");
+    assert.equal(await over.usage("s1"), 1, "a refused flag's copy held bytes");
+});
+
+test("RED TEAM: a raw copyFile reads its source across the session's own /files, and a missing, folder, hidden or other session's source is refused with nothing created", T, async () => {
+    let hide = false;
+    const over = writableOver({ attachments: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }], hidden: (_s, p) => hide && p === "agent/hid.txt", quotaBytes: 8 * MiB });
+    await seedStored(over, [["src.txt", "S"], ["hid.txt", "H"], ["d/x.txt", "X"]]);
+    const raw = (call, args) => over.ask({ op: "fs", call, args });
+    const begin = async () => (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    // A source in attached/ copies into agent/; the attachment stays where it is, unchanged.
+    const t1 = await begin();
+    assert.deepEqual(await over.serve({ op: "fs", call: "copyFile", args: ["attached/h1/notes.txt", "agent/from-attached.txt", "w", t1] }), { ok: null });
+    await raw("commitTx", [t1]);
+    assert.equal(dec(await over.get("s1", "agent/from-attached.txt")), "attached text");
+    assert.equal(await over.fs.readFile("/files/attached/h1/notes.txt", "utf8"), "attached text");
+    assert.equal(await over.fs.readFile("/files/agent/from-attached.txt", "utf8"), "attached text");
+    assert.deepEqual(over.committed, ["s1"]);
+    // A source in agent/ copies too.
+    const t2 = await begin();
+    await raw("copyFile", ["agent/src.txt", "agent/from-agent.txt", "w", t2]);
+    await raw("commitTx", [t2]);
+    assert.equal(dec(await over.get("s1", "agent/from-agent.txt")), "S");
+    const t3 = await begin();
+    for (const [from, code] of [
+        ["agent/nope.txt", "ENOENT"], ["attached/h1/nope.txt", "ENOENT"], ["agent/d", "EISDIR"], ["agent", "EISDIR"], ["attached", "EISDIR"],
+    ]) {
+        const e = await failed(raw("copyFile", [from, "agent/out.txt", "w", t3]));
+        assert.equal(e.code, code, `source ${from} answered ${e.code}`);
+        assert.equal(e.message, FS_CALL_FAILED, `${from} carried the reader's text`);
+    }
+    hide = true;
+    const eh = await failed(raw("copyFile", ["agent/hid.txt", "agent/out.txt", "w", t3]));
+    assert.equal(eh.code, "EACCES");
+    assert.equal(eh.message, FS_CALL_FAILED);
+    hide = false;
+    await raw("abortTx", [t3]);
+    assert.equal(await over.get("s1", "agent/out.txt"), null, "a refused source's copy landed");
+    assert.equal(dec(await over.get("s1", "agent/hid.txt")), "H", "a refused copy changed its source");
+    // A rule that throws at the queue is hidden, never open.
+    const broken = writableOver({ hidden: () => { throw new Error("rule boom"); }, quotaBytes: 8 * MiB });
+    await seedStored(broken, [["src.txt", "S"]]);
+    const tb = (await broken.serve({ op: "fs", call: "begin", args: [] })).ok;
+    const eb = await failed(broken.ask({ op: "fs", call: "copyFile", args: ["agent/src.txt", "agent/out.txt", "w", tb] }));
+    assert.equal(eb.code, "EACCES");
+    assert.equal(/rule boom/.test(eb.message), false, `the rule's error reached the world: ${eb.message}`);
+    assert.equal(await broken.get("s1", "agent/out.txt"), null);
+    // Another session's channel sees neither this session's agent/ file nor its attachment: both are ENOENT.
+    const other = (key, op, args) => over.server.call(key, "s2", op, args);
+    const tS2 = (await other("keyS2", "begin", [])).ok;
+    assert.equal(typeof tS2, "number");
+    for (const from of ["agent/src.txt", "attached/h1/notes.txt"]) {
+        const r = await other("keyS2", "copyFile", [from, "agent/stolen.txt", "w", tS2]);
+        assert.equal(r.code, "ENOENT", `session s2 read ${from}: ${JSON.stringify(r)}`);
+    }
+    await other("keyS2", "abortTx", [tS2]);
+    assert.equal(await over.store.node("s2", "agent/stolen.txt"), null, "another session's channel created a file");
+});
+
+test("RED TEAM: a raw copyFile writes only an agent file — outside agent/, a folder, a missing or non-dir parent, EXCL, a reserved or hidden destination is refused and nothing is created", T, async () => {
+    const PUT_MARK = "PUT-TOK-9821";
+    const [FA_PUT] = await deriveFakes(await sessionFakeKey(MASTER, "s1"), [{ name: "TOK", index: 0, find: VALUE_A, marker: "[REDACTED:TOK]", put: PUT_MARK }]);
+    let hide = false;
+    const over = writableOver({ forms: [FA_PUT], hidden: (_s, p) => hide && (p === "agent/p.txt" || p === "agent/hidnew.txt" || p.startsWith("agent/hid/")), quotaBytes: 8 * MiB });
+    await seedStored(over, [["src.txt", "S"], ["p.txt", "P"], ["d/x.txt", "X"]]);
+    const raw = (call, args) => over.ask({ op: "fs", call, args });
+    const begin = async () => (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    const t = await begin();
+    for (const [to, flag, code] of [
+        ["attached/h1/x.txt", "w", "EROFS"], ["attached/x.txt", "w", "EROFS"], ["", "w", "EROFS"], ["agent", "w", "EROFS"], ["files/agent/x", "w", "EROFS"],
+        ["agent/../attached/x.txt", "w", "ENOENT"], ["../attached/x.txt", "w", "ENOENT"], ["/files/agent/x", "w", "ENOENT"],
+        ["agent//x.txt", "w", "ENOENT"], ["agent/./x.txt", "w", "ENOENT"], ["agent/x/", "w", "ENOENT"], ["agent/x\0y", "w", "ENOENT"],
+        ["agent/d", "w", "EISDIR"], ["agent/no/such/x.txt", "w", "ENOENT"], ["agent/p.txt/x", "w", "ENOTDIR"],
+        ["agent/p.txt", "x", "EEXIST"],
+    ]) {
+        const e = await failed(raw("copyFile", ["agent/src.txt", to, flag, t]));
+        assert.equal(e.code, code, `copyFile to ${JSON.stringify(to)} (${flag}) answered ${e.code}`);
+        assert.equal(e.message, FS_CALL_FAILED, `${JSON.stringify(to)} carried the reader's text`);
+    }
+    // A new destination holding a shown marker or an active put is EACCES, in any segment, and nothing is created.
+    for (const to of ["agent/[REDACTED].txt", "agent/[REDACTED:TOK].txt", `agent/${PUT_MARK}-copy.txt`, "agent/[REDACTED]/x.txt", `agent/${PUT_MARK}/x.txt`]) {
+        for (const flag of ["w", "x"]) {
+            const e = await failed(raw("copyFile", ["agent/src.txt", to, flag, t]));
+            assert.equal(e.code, "EACCES", `${to} ${flag} answered ${e.code}`);
+        }
+    }
+    hide = true;
+    for (const [to, flag] of [["agent/p.txt", "w"], ["agent/hidnew.txt", "w"], ["agent/hidnew.txt", "x"], ["agent/hid/x.txt", "w"], ["agent/hid/x.txt", "x"]]) {
+        const e = await failed(raw("copyFile", ["agent/src.txt", to, flag, t]));
+        assert.equal(e.code, "EACCES", `${to} ${flag} answered ${e.code}`);
+    }
+    hide = false;
+    await raw("abortTx", [t]);
+    assert.equal(dec(await over.get("s1", "agent/p.txt")), "P", "a hidden or refused destination changed p.txt");
+    for (const p of ["agent/[REDACTED].txt", "agent/[REDACTED:TOK].txt", `agent/${PUT_MARK}-copy.txt`, "agent/[REDACTED]", `agent/${PUT_MARK}`, "agent/hidnew.txt", "agent/hid"]) {
+        assert.equal(await over.get("s1", p), null, `${p} was created by a refused copyFile`);
+    }
+    // w replaces an existing file, x makes a new one; x onto an existing file is EEXIST and leaves its bytes.
+    const t1 = await begin();
+    await raw("copyFile", ["agent/src.txt", "agent/p.txt", "w", t1]);
+    await raw("commitTx", [t1]);
+    assert.equal(dec(await over.get("s1", "agent/p.txt")), "S");
+    const t2 = await begin();
+    await raw("copyFile", ["agent/p.txt", "agent/new.txt", "x", t2]);
+    await raw("commitTx", [t2]);
+    assert.equal(dec(await over.get("s1", "agent/new.txt")), "S");
+    const t3 = await begin();
+    assert.equal((await failed(raw("copyFile", ["agent/new.txt", "agent/p.txt", "x", t3]))).code, "EEXIST");
+    await raw("commitTx", [t3]);
+    assert.equal(dec(await over.get("s1", "agent/p.txt")), "S", "a refused EXCL copy changed the destination");
+    // Existing reserved-named files still take a copy onto them, and a reserved-named source copies out.
+    const R = "[REDACTED:K].txt";
+    await seedStored(over, [[`dir/${R}`, "OLD"]]);
+    const t4 = await begin();
+    await raw("copyFile", ["agent/src.txt", `agent/dir/${R}`, "w", t4]);
+    await raw("commitTx", [t4]);
+    assert.equal(dec(await over.get("s1", `agent/dir/${R}`)), "S");
+    const t5 = await begin();
+    await raw("copyFile", [`agent/dir/${R}`, "agent/from-reserved.txt", "w", t5]);
+    await raw("commitTx", [t5]);
+    assert.equal(dec(await over.get("s1", "agent/from-reserved.txt")), "S");
+    assert.deepEqual((await over.store.children("s1", "dir")).map((n) => n.path.split("/").pop()), [R]);
+});
+
+test("RED TEAM: a raw copyFile lands the source's stored bytes as they are with no splice against the destination, and snapshots the source at the call", T, async () => {
+    const spliced = [];
+    const over = writableOver({ forms: S1, quotaBytes: 8 * MiB, onSplice: (r) => spliced.push(r) });
+    const st = async (p) => storedOf(over.store, p);
+    const raw = (call, args) => over.ask({ op: "fs", call, args });
+    const begin = async () => (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    // Source holds VALUE_A's real bytes, destination holds VALUE_B's: the copy is the source's bytes, mixed with nothing.
+    await over.put("s1", "agent/a.txt", `key=${VALUE_A}\n`);
+    await over.put("s1", "agent/b.txt", `key=${VALUE_B}\n`);
+    await seedStored(over, [["literal.txt", `key=${FA.fake}\n`], ["snap.txt", "V1"]]);
+    const spliceBase = spliced.length;
+    assert.equal(await over.fs.readFile("/files/agent/a.txt", "utf8"), `key=${FA.fake}\n`);
+    assert.equal(await over.fs.readFile("/files/agent/b.txt", "utf8"), `key=${FB.fake}\n`);
+    const t = await begin();
+    await raw("copyFile", ["agent/a.txt", "agent/b.txt", "w", t]);
+    await raw("commitTx", [t]);
+    assert.equal(await st("b.txt"), `key=${VALUE_A}\n`, "the copy is not the source's stored bytes");
+    assert.equal(await over.fs.readFile("/files/agent/b.txt", "utf8"), `key=${FA.fake}\n`);
+    assert.equal(spliced.length, spliceBase, "a copy reported a splice");
+    // A source holding the fake as literal text stays that text, also onto a destination holding the real value;
+    // an ordinary write of the same fake to that destination restores the value and reports one splice.
+    assert.equal(await st("literal.txt"), `key=${FA.fake}\n`, "the literal fake was not stored as text");
+    const t1 = await begin();
+    await raw("copyFile", ["agent/literal.txt", "agent/b.txt", "w", t1]);
+    await raw("commitTx", [t1]);
+    assert.equal(await st("b.txt"), `key=${FA.fake}\n`, "a copied literal fake was restored against the destination");
+    assert.equal(spliced.length, spliceBase, "a copy of a literal fake reported a splice");
+    await over.put("s1", "agent/b.txt", `key=${VALUE_A}\n`);
+    await over.fs.writeFile("/files/agent/b.txt", `key=${FA.fake}\n`);
+    assert.equal(await st("b.txt"), `key=${VALUE_A}\n`, "positive control: an ordinary write of the fake to the holder did not restore");
+    assert.equal(spliced.length, spliceBase + 1, "positive control: the ordinary write reported no single splice");
+    // The bytes are read at the call: a source overwritten before the commit lands what it held when copied.
+    const t2 = await begin();
+    await raw("copyFile", ["agent/snap.txt", "agent/snap-copy.txt", "w", t2]);
+    await over.fs.writeFile("/files/agent/snap.txt", "V2");
+    await raw("commitTx", [t2]);
+    assert.equal(dec(await over.get("s1", "agent/snap-copy.txt")), "V1", "the copy took the source's bytes at commit, not at the call");
+    assert.equal(dec(await over.get("s1", "agent/snap.txt")), "V2");
+    assert.equal(spliced.length, spliceBase + 1, "the snapshot copy reported a splice");
+});
+
+test("RED TEAM: a raw copyFile rechecks the hide rule on its destination and its source at commit, holds no descriptor, and only its own channel's live transaction", T, async () => {
+    let hide = false;
+    const over = writableOver({ hidden: (_s, p) => hide && (p === "agent/src.txt" || p === "agent/dst.txt" || p === "agent/new.txt"), quotaBytes: 8 * MiB });
+    await seedStored(over, [["src.txt", "S"], ["dst.txt", "OLD"]]);
+    const stored = async (p) => { const h = hide; hide = false; try { const b = await over.get("s1", p); return b === null ? null : dec(b); } finally { hide = h; } };
+    const raw = (call, args) => over.ask({ op: "fs", call, args });
+    const begin = async () => (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    // Destination hidden after the copy was queued: the commit refuses EACCES and the old bytes stand.
+    const t1 = await begin();
+    assert.deepEqual(await over.serve({ op: "fs", call: "copyFile", args: ["agent/src.txt", "agent/dst.txt", "w", t1] }), { ok: null });
+    hide = true;
+    const e1 = await failed(raw("commitTx", [t1]));
+    assert.equal(e1.code, "EACCES");
+    assert.equal(e1.message, FS_CALL_FAILED);
+    await raw("abortTx", [t1]);
+    assert.equal(await stored("agent/dst.txt"), "OLD", "a copy hidden at commit changed its destination");
+    // A new destination hidden after the queue lands nothing either.
+    hide = false;
+    const t2 = await begin();
+    await raw("copyFile", ["agent/src.txt", "agent/new.txt", "w", t2]);
+    hide = true;
+    assert.equal((await failed(raw("commitTx", [t2]))).code, "EACCES");
+    await raw("abortTx", [t2]);
+    assert.equal(await stored("agent/new.txt"), null, "a copy onto a hidden new name landed");
+    // Source hidden after the queue: its bytes do not land under another name.
+    hide = false;
+    const t3 = await begin();
+    await raw("copyFile", ["agent/src.txt", "agent/src-copy.txt", "w", t3]);
+    hide = true;
+    const e3 = await failed(raw("commitTx", [t3]));
+    assert.equal(e3.code, "EACCES");
+    hide = false;
+    assert.equal(await over.get("s1", "agent/src-copy.txt"), null, "a copy whose source became hidden landed");
+    await raw("abortTx", [t3]);
+    assert.deepEqual(over.committed, [], "a refused commit was reported committed");
+    // A hide rule that throws at commit is hidden too, and its text never reaches the world.
+    let boom = false;
+    const broken = writableOver({ hidden: () => { if (boom) throw new Error("rule boom"); return false; }, quotaBytes: 8 * MiB });
+    await seedStored(broken, [["src.txt", "S"], ["dst.txt", "OLD"]]);
+    const tb = (await broken.serve({ op: "fs", call: "begin", args: [] })).ok;
+    await broken.ask({ op: "fs", call: "copyFile", args: ["agent/src.txt", "agent/dst.txt", "w", tb] });
+    boom = true;
+    const eb = await failed(broken.ask({ op: "fs", call: "commitTx", args: [tb] }));
+    assert.equal(eb.code, "EACCES");
+    assert.equal(/rule boom/.test(eb.message), false, `the rule's error reached the world: ${eb.message}`);
+    boom = false;
+    assert.equal(dec(await broken.get("s1", "agent/dst.txt")), "OLD", "a throwing rule at commit let the copy land");
+    await broken.ask({ op: "fs", call: "abortTx", args: [tb] });
+    // The copy has no descriptor: its result is null, nothing can write or truncate it, and it commits sealed without a close.
+    const t4 = await begin();
+    assert.deepEqual(await over.serve({ op: "fs", call: "copyFile", args: ["agent/src.txt", "agent/sealed.txt", "w", t4] }), { ok: null });
+    for (const [op, args] of [["write", [t4, 0, "eA=="]], ["truncate", [t4, 0]], ["closeWrite", [t4]]]) {
+        const r = await over.serve({ op: "fs", call: op, args });
+        assert.equal(r.code, "EBADF", `${op} with the copy's transaction number was not EBADF: ${JSON.stringify(r)}`);
+    }
+    await raw("commitTx", [t4]);
+    assert.equal(dec(await over.get("s1", "agent/sealed.txt")), "S", "a copy without closeWrite did not commit sealed");
+    // A second copy in the same transaction lands with the first; abort discards a queued copy.
+    const t5 = await begin();
+    await raw("copyFile", ["agent/src.txt", "agent/c1.txt", "w", t5]);
+    await raw("copyFile", ["agent/sealed.txt", "agent/c2.txt", "w", t5]);
+    await raw("commitTx", [t5]);
+    assert.equal(dec(await over.get("s1", "agent/c1.txt")), "S");
+    assert.equal(dec(await over.get("s1", "agent/c2.txt")), "S");
+    const t6 = await begin();
+    await raw("copyFile", ["agent/src.txt", "agent/aborted.txt", "w", t6]);
+    await raw("abortTx", [t6]);
+    assert.equal(await over.get("s1", "agent/aborted.txt"), null, "an aborted copy landed");
+    assert.equal((await failed(raw("commitTx", [t6]))).code, "EBADF");
+    // A transaction is its channel's and its session's: another channel's, a forged or an aborted number is EBADF.
+    const call = (key, session, op, args) => over.server.call(key, session, op, args);
+    const tA = (await call("keyA", "s1", "begin", [])).ok;
+    assert.equal((await call("keyB", "s1", "copyFile", ["agent/src.txt", "agent/other.txt", "w", tA])).code, "EBADF");
+    assert.equal((await call("keyA", "s2", "begin", [])).code, "EBADF");
+    for (const badTxn of [999999, -1, 1.5, "1", null]) {
+        const r = await call("keyA", "s1", "copyFile", ["agent/src.txt", "agent/other.txt", "w", badTxn]);
+        assert.equal(r.code, "EBADF", `txn ${JSON.stringify(badTxn)} answered ${JSON.stringify(r)}`);
+    }
+    assert.deepEqual(await call("keyA", "s1", "commitTx", [tA]), { ok: null });
+    assert.equal((await call("keyA", "s1", "copyFile", ["agent/src.txt", "agent/other.txt", "w", tA])).code, "EBADF", "a committed transaction took a copy");
+    assert.equal(await over.get("s1", "agent/other.txt"), null, "a refused transaction's copy landed");
+});
+
+test("RED TEAM: a raw copyFile that does not fit the room left is ENOSPC with nothing landed and no pending bytes held", T, async () => {
+    const over = writableOver({ quotaBytes: 10 });
+    await seedStored(over, [["src.txt", "123456"]]);
+    const raw = (call, args) => over.ask({ op: "fs", call, args });
+    const begin = async () => (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+    const used = async () => (await over.server.call("probe", "s1", "statfs", [""])).ok.used;
+    assert.equal(await over.usage("s1"), 6);
+    const t = await begin();
+    const e = await failed(raw("copyFile", ["agent/src.txt", "agent/copy.txt", "w", t]));
+    assert.equal(e.code, "ENOSPC");
+    assert.equal(e.message, FS_CALL_FAILED);
+    assert.match(String(over.relay.noSpace()), /^ENOSPC: /);
+    assert.equal(await over.get("s1", "agent/copy.txt"), null, "an oversized copy landed");
+    // The refused writer left the transaction and the quota: committing the transaction lands nothing and holds nothing.
+    assert.deepEqual(await over.serve({ op: "fs", call: "commitTx", args: [t] }), { ok: null });
+    assert.equal(await over.get("s1", "agent/copy.txt"), null, "the refused copy landed on commit");
+    assert.equal(await used(), 6, "the refused copy's bytes stayed against the quota");
+    // A pending writer's bytes count against the copy's room too.
+    const t2 = await begin();
+    const { wfd } = (await over.serve({ op: "fs", call: "openWrite", args: ["agent/pend.txt", "w", t2] })).ok;
+    await raw("write", [wfd, 0, Buffer.from("789").toString("base64")]);
+    const e2 = await failed(raw("copyFile", ["agent/src.txt", "agent/copy2.txt", "w", t2]));
+    assert.equal(e2.code, "ENOSPC");
+    assert.equal(await used(), 9, "the refused copy was counted against the quota, or the pending write was lost");
+    await raw("abortTx", [t2]);
+    assert.equal(await used(), 6);
+    assert.equal(await over.get("s1", "agent/pend.txt"), null);
+    assert.equal(await over.get("s1", "agent/copy2.txt"), null);
+    // Positive control: room enough and the same copy lands, its bytes counted.
+    const fits = writableOver({ quotaBytes: 12 });
+    await seedStored(fits, [["src.txt", "123456"]]);
+    const tf = (await fits.serve({ op: "fs", call: "begin", args: [] })).ok;
+    assert.deepEqual(await fits.serve({ op: "fs", call: "copyFile", args: ["agent/src.txt", "agent/copy.txt", "w", tf] }), { ok: null });
+    await fits.ask({ op: "fs", call: "commitTx", args: [tf] });
+    assert.equal(dec(await fits.get("s1", "agent/copy.txt")), "123456");
+    assert.equal(await fits.usage("s1"), 12);
+});
+
+test("RED TEAM: fs-serve answers EROFS for copyFile on a channel without one, whatever opens the channel, and a channel's own error is only its code", T, async () => {
+    const base = { setSession() {}, dispose() {} };
+    const plain = fsServer(() => ({ ...base }), () => 0);
+    assert.deepEqual(await plain.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EROFS" });
+    assert.deepEqual(await plain.call("k1", "s1", "copyfile", ["agent/a", "agent/b", "w", 1]), { code: "EINVAL" }, "a forged lowercase op was served");
+    for (const bad of [null, false, 0, ""]) {
+        const srv = fsServer(() => ({ ...base, copyFile: bad }), () => 0);
+        assert.deepEqual(await srv.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EROFS" }, `copyFile=${JSON.stringify(bad)}`);
+    }
+    for (const bad of [true, 1, {}, "copyFile"]) {
+        const srv = fsServer(() => ({ ...base, copyFile: bad }), () => 0);
+        assert.deepEqual(await srv.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EIO" }, `copyFile=${JSON.stringify(bad)}`);
+    }
+    // A working channel's copy runs and its refusal is answered with the code alone; another error is EIO.
+    const seen = [];
+    const ok = fsServer(() => ({ ...base, copyFile: async (...a) => { seen.push(a); } }), () => 0);
+    assert.deepEqual(await ok.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "x", 3]), { ok: null });
+    assert.deepEqual(seen, [["agent/a", "agent/b", "x", 3]]);
+    const refused = fsServer(() => ({ ...base, copyFile: async () => { throw Object.assign(new Error("EACCES: secret text"), { code: "EACCES" }); } }), () => 0);
+    assert.deepEqual(await refused.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EACCES" });
+    const odd = fsServer(() => ({ ...base, copyFile: async () => { throw new Error("rule boom"); } }), () => 0);
+    assert.deepEqual(await odd.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EIO" });
+});
