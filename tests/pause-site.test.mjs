@@ -260,3 +260,25 @@ test("the code is the worker's own: a span pointing at a comment that reads like
         await p;
     } finally { c2.close(); }
 });
+
+// LIMIT of the facade reading the cell's text from `_ml_src`, a namespace global: it is right only while ONE cell runs per
+// kernel (python_exec is refused while another holds the kernel, ASYNC_CALLS.md). If two cells ever shared one, the facade
+// would compute a span against the other cell's text. Today that holds even under the cell queue and call handles; it would
+// break only under a background Python task interleaving with the next cell, because `_ml_src` names the LATEST cell. The worker checks every span against the code it holds for THIS step,
+// so the failure is a DROPPED site, never a box on something that is not a call of the member in this step's code.
+test("a site computed against a different cell's text is dropped, or lands on this step's own call of that member, never on anything else", async () => {
+    const held = 'a = 1\nr = await ml.sh.run(["a"])\n# note: ml.sh.run(["decoy"])\ns = "ml.sh.run(1)"';
+    const other = '\n\nprint(1)\nawait asyncio.sleep(0)\nz = await ml.sh.run(["from the other cell"])\n';
+    for (const needle of ['ml.sh.run(["from the other cell"])', "print(1)", "asyncio.sleep(0)"]) {
+        const a = await askWith({ code: other, needle, call: "ml.sh.run", held });
+        assert.equal("site" in a, false, `dropped: ${needle}`);
+    }
+    // A span that happens to coincide with this step's own call of the member is that call: the marks are right, by luck.
+    const own = spanOf(held, 'ml.sh.run(["a"])');
+    const a = await askWith({ code: held, call: "ml.sh.run", held, span: own });
+    assert.deepEqual(a.site, own);
+    // The held code is the authority on every other position too: none that is not a call of the member is ever kept.
+    for (const needle of ['# note: ml.sh.run(["decoy"])', '"ml.sh.run(1)"', "a = 1"]) {
+        assert.equal("site" in (await askWith({ code: held, needle, call: "ml.sh.run", held })), false, needle);
+    }
+});

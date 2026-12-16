@@ -4489,6 +4489,42 @@ test("pause marks: drawn while the run is live and the ask waits", async () => {
     await page.close();
     expect(errors).toEqual([]);
 });
+/** A second ask of the same cell, waiting beside the first (`asyncio.gather` of two calls), on the chat page. */
+const TWO_CODE = "import asyncio\na = ml.sh.run(['one'])\nb = ml.sh.run(['two'])\nawait asyncio.gather(a, b)";
+async function pausedTwo(page, key) {
+    await page.evaluate(([k, code]) => {
+        const hash = k.split(":")[1], now = Date.now();
+        const facts = (argv) => ({ argv, program: { path: "/bin/" + argv[0], inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" });
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause2`, ts: now, save: true, session: { hash, turn: 0 }, step: 92, seq: 902, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 2, col: 4, endLine: 2, endCol: 22 }, facts: facts(["one"]) },
+                { id: "b0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 1, site: { line: 3, col: 4, endLine: 3, endCol: 22 }, facts: facts(["two"]) }] });
+    }, [key, TWO_CODE]);
+}
+test("pause marks: two waiting asks of one cell are both boxed, numbered like their cards, and a card's hover marks its own box", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await expect(page.locator(".cline-paused")).toHaveCount(2);
+    await expect(page.locator(".cline-pause-arrow")).toHaveCount(2);
+    await expect(page.locator(".r-py-in .site-box")).toHaveCount(2);
+    await expect(page.locator(".r-py-in .pause-badge")).toHaveText(["1", "2"]);
+    await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
+    await page.locator(".astep-approve.ask").nth(1).hover();
+    await expect(page.locator(".site-box.is-hot")).toHaveCount(1);
+    await expect(page.locator(".site-box.is-hot")).toHaveText("ml.sh.run(['two'])");
+    await page.close();
+    expect(errors).toEqual([]);
+});
+test("pause marks: a run that ended with two asks pending draws no box, arrow or badge for either", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await expect(page.locator(".site-box")).toHaveCount(2);
+    await page.evaluate(([k]) => globalThis.__chatFake.updateSummary(k, { status: "interrupted", pendingApprovals: 0 }), [WAITING]);
+    await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
+    for (const sel of [".cline-paused", ".cline-pause-arrow", ".site-box", ".pause-badge"]) await expect(page.locator(sel)).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
 for (const [why, status] of [["ended", "interrupted"], ["stopped", "cancelled"]]) {
     test(`pause marks: an ask left pending on a run that ${why} draws nothing, as the card says nothing is left to approve`, async () => {
         const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);

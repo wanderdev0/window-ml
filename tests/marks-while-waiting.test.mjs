@@ -28,3 +28,39 @@ test("an answered ask, or a step with no asks, gives none", () => {
     assert.equal(pausedSite(step("allowed"), "h1", true), undefined);
     assert.equal(pausedSite({ step: 1, tool: "python_exec" }, "h1", true), undefined);
 });
+
+// --- several asks waiting at once: pausedSites gives every one, numbered as the cards are ---
+import { pausedSites } from "../src/sidebar/transcript/ask-card.tsx";
+const SITE2 = { line: 4, col: 0, endLine: 4, endCol: 10 };
+const two = (s1 = "pending", s2 = "pending") => ({ step: 1, seq: 7, tool: "python_exec", pending: true, asks: [
+    { id: "a0123456789abcdef01234567", kind: "sh", facts: {}, state: s1, raisedAt: 1, site: SITE },
+    { id: "b0123456789abcdef01234567", kind: "sh", facts: {}, state: s2, raisedAt: 2, site: SITE2 }] });
+
+test("two waiting asks give both sites, numbered 1 and 2 of 2, each carrying its ask's id", () => {
+    assert.deepEqual(pausedSites(two(), "h1", true).map(({ ask, n, of, ...s }) => [ask, n, of, s]),
+        [["a0123456789abcdef01234567", 1, 2, SITE], ["b0123456789abcdef01234567", 2, 2, SITE2]]);
+});
+
+test("one waiting ask gives its site with no number", () => {
+    const [s] = pausedSites(two("allowed"), "h1", true);
+    assert.equal(pausedSites(two("allowed"), "h1", true).length, 1);
+    assert.equal(s.n, undefined);
+    assert.deepEqual({ line: s.line, col: s.col, endLine: s.endLine, endCol: s.endCol }, SITE2);
+});
+
+test("the card's numbering counts a waiting ask that has no site, so badge and card agree", () => {
+    const st = two(); delete st.asks[0].site;
+    const [s] = pausedSites(st, "h1", true);
+    assert.deepEqual([s.n, s.of], [2, 2]);
+});
+
+test("a run the runtime no longer holds gives no site for either ask", () => {
+    assert.deepEqual(pausedSites(two(), "h1", false), []);
+});
+
+test("an ask just answered here drops out while the other stays", () => {
+    const st = two();
+    decidedSteps.add(askKey("h1", st.seq, st.asks[0].id));
+    try { assert.deepEqual(pausedSites(st, "h1", true).map((s) => s.ask), [st.asks[1].id]); }
+    finally { decidedSteps.delete(askKey("h1", st.seq, st.asks[0].id)); }
+});

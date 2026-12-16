@@ -139,3 +139,99 @@ test("an ask whose site is not a site (a string, a null, an array, wrong types, 
         assert.deepEqual(marks(w), { rows: 0, boxes: 0, arrows: 0 }, JSON.stringify(site));
     }
 });
+
+// --- several asks waiting at once: every one gets its box, tied to its card ---
+// `await asyncio.gather(ml.sh.run(a), ml.sh.run(b))` leaves two asks waiting, each on its own card (AskList). The code shows
+// every paused call, as a debugger does; with 2+ waiting a small number marks each box and its card, and a card's hover marks
+// its own box. One waiting ask looks exactly as it always did.
+
+const ID2 = "b0123456789abcdef01234567";
+const TWO = `import asyncio\na = ml.sh.run(['one'])\nb = ml.sh.run(['two'])\nawait asyncio.gather(a, b)`;
+const A1 = "ml.sh.run(['one'])", A2 = "ml.sh.run(['two'])";
+const twoAsks = (over1 = {}, over2 = {}, code = TWO) => [ask({ site: spanOf(code, A1), ...over1 }), ask({ id: ID2, site: spanOf(code, A2), raisedAt: 1001, ...over2 })];
+const badges = (w, where) => [...w.shadow.querySelectorAll(`${where} .pause-badge`)];
+const hot = (w) => [...w.shadow.querySelectorAll(".r-py-in .site-box.is-hot")].map((e) => e.textContent).join("|");
+/** Each waiting ask's box as text, by the ask it belongs to (a box is several adjacent pieces where the highlighter's tags cut it). */
+const boxesByAsk = (w) => { const m = new Map(); for (const e of w.shadow.querySelectorAll(".r-py-in .site-box")) m.set(e.getAttribute("data-ask"), (m.get(e.getAttribute("data-ask")) ?? "") + e.textContent); return [...m.values()]; };
+const fire = (el, type) => el.dispatchEvent(new (el.ownerDocument.defaultView.Event)(type, { bubbles: type !== "pointerenter" && type !== "pointerleave" }));
+
+test("two waiting asks on different lines: two boxes, two arrows, two tinted rows, and the badges in the cards' order", async () => {
+    const w = await show("ms1", TWO, twoAsks());
+    assert.deepEqual(marks(w).rows, 2);
+    assert.deepEqual(marks(w).arrows, 2);
+    assert.deepEqual(boxesByAsk(w), [A1, A2]);
+    const inCode = badges(w, ".r-py-in"), onCards = badges(w, ".astep-approve.ask");
+    assert.deepEqual(inCode.map((b) => b.textContent), ["1", "2"]);
+    assert.deepEqual(onCards.map((b) => b.textContent), ["1", "2"], "the cards are numbered in the order they are listed");
+    for (const b of [...inCode, ...onCards]) { assert.equal(b.getAttribute("role"), "img"); assert.ok(b.getAttribute("aria-label")); }
+    assert.equal(boxText(w), A1 + A2, "the badges are not inside a box's text");
+});
+
+test("two waiting asks on one line: both boxes on the row, one arrow", async () => {
+    const code = "import asyncio\nawait asyncio.gather(ml.sh.run(['one']), ml.sh.run(['two']))";
+    const w = await show("ms2", code, twoAsks({}, {}, code));
+    assert.deepEqual(marks(w).rows, 1);
+    assert.deepEqual(marks(w).arrows, 1);
+    assert.deepEqual(boxesByAsk(w), [A1, A2]);
+    assert.deepEqual(badges(w, ".r-py-in").map((b) => b.textContent), ["1", "2"]);
+});
+
+test("answering one: its box, arrow and badges go and the other's stay, with no badge left to number a single one", async () => {
+    const w = await show("ms3", TWO, twoAsks());
+    await w.dispatch(step("ms3", TWO, twoAsks({ state: "allowed", answeredAt: 2000 })));
+    await w.tick();
+    assert.deepEqual([marks(w).rows, marks(w).arrows], [1, 1]);
+    assert.deepEqual(boxesByAsk(w), [A2], "the unanswered one's");
+    assert.equal(badges(w, "*").length, 0, "one waiting ask: no badge anywhere");
+});
+
+test("one waiting ask: no badge on the code or the card, the marks as they were", async () => {
+    const w = await show("ms4", CODE, [ask({ site: spanOf(CODE, CALL) })]);
+    assert.equal(badges(w, "*").length, 0);
+    assert.deepEqual(marks(w), { rows: 1, boxes: marks(w).boxes, arrows: 1 });
+    assert.equal(boxText(w), CALL);
+});
+
+test("hovering or focusing a card marks only its own box", async () => {
+    const w = await show("ms5", TWO, twoAsks());
+    const cards = [...w.shadow.querySelectorAll(".astep-approve.ask")];
+    assert.equal(cards.length, 2);
+    assert.equal(hot(w), "");
+    fire(cards[1], "pointerenter"); await w.tick();
+    assert.equal(hot(w), A2);
+    fire(cards[1], "pointerleave"); await w.tick();
+    assert.equal(hot(w), "");
+    fire(cards[0].querySelector("button"), "focusin"); await w.tick();
+    assert.equal(hot(w), A1);
+    fire(cards[0].querySelector("button"), "focusout"); await w.tick();
+    assert.equal(hot(w), "");
+});
+
+test("a span from one step's seq never draws on another step's code", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("ms6", "pause"));
+    const codeB = "x = 0\ny = 0\nr = await ml.sh.run(['two'])";
+    const mk = (n, code, a) => agentStep("ms6", n, { seq: n, pending: true, awaitingApproval: false, approval: "user", tool: "python_exec", arguments: { code }, renderIn: { type: "python-in", mode: "script", code }, asks: [a] });
+    await w.dispatch(mk(1, CODE, ask({ site: spanOf(CODE, CALL) })));
+    await w.dispatch(mk(2, codeB, ask({ id: ID2, site: spanOf(codeB, A2) })));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    const blocks = [...w.shadow.querySelectorAll(".r-py-in")];
+    assert.equal(blocks.length, 2);
+    assert.deepEqual(blocks.map((b) => [...b.querySelectorAll(".site-box")].map((e) => e.textContent).join("")), [CALL, A2]);
+    assert.deepEqual(blocks.map((b) => b.querySelectorAll(".cline-pause-arrow").length), [1, 1]);
+    assert.equal(blocks[0].querySelector(".cline-paused .lno").textContent.includes("2"), true, "step 1's arrow is on its own line 2");
+    assert.equal(badges(w, "*").length, 0, "one ask per step: no badge");
+});
+
+test("an ask settled `ended` when its turn closed (sw-asks.ts) draws no box, arrow or badge, whether one or two were waiting", async () => {
+    const w = await show("ms7", TWO, twoAsks());
+    assert.deepEqual(marks(w).arrows, 2, "positive control");
+    await w.dispatch(step("ms7", TWO, twoAsks({ state: "ended", answeredAt: 2000 })));
+    await w.tick();
+    assert.deepEqual(marks(w), { rows: 1, boxes: marks(w).boxes, arrows: 1 }, "only the still-waiting one");
+    await w.dispatch(step("ms7", TWO, twoAsks({ state: "ended", answeredAt: 2000 }, { state: "ended", answeredAt: 2000 })));
+    await w.tick();
+    assert.deepEqual(marks(w), { rows: 0, boxes: 0, arrows: 0 });
+    assert.equal(badges(w, "*").length, 0);
+});
