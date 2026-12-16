@@ -405,7 +405,7 @@ test("the output pane tabs its sections, and lands you on the value rather than 
         await runInBench(frame, "print('one')\nprint('two')\nreturn {'answer': 42}");
 
         const tabs = frame.locator(".bench-tab");
-        expect(await tabs.allTextContents()).toEqual(["stdout", "value"]);
+        expect(await tabs.allTextContents()).toEqual(["stdout", "value", "variables"]);
         await expect(frame.locator(".bench-tab.on"), "the VALUE is what you ran it for").toHaveText("value");
         await expect(frame.locator(".bench-outbody")).toContainText("42");
         // Nothing is folded away: the thing you ran the script to see is on screen, not behind a disclosure.
@@ -479,7 +479,7 @@ test("full-page draws the same tabbed output pane the drawer does", async () => 
         await expect(frame.locator(".bench-drawer")).toHaveCount(0);
 
         await runInBench(frame, "print('one')\nreturn {'answer': 42}");
-        expect(await frame.locator(".bench-tab").allTextContents()).toEqual(["stdout", "value"]);
+        expect(await frame.locator(".bench-tab").allTextContents()).toEqual(["stdout", "value", "variables"]);
         await expect(frame.locator(".bench-tab.on")).toHaveText("value");
         await expect(frame.locator(".bench-div")).toBeVisible();
         // …and it is using the VIEW's height rather than its content's, or the divider has nothing to divide.
@@ -612,7 +612,7 @@ test("the bench streams stdout as the script runs, and the value supersedes it a
         // SETTLED: the real result supersedes the live stdout, and the value is what you land on — the
         // streaming pass must not leave you pinned to stdout, since you never chose it.
         await expect(frame.locator('.bench-play[aria-label="Run"]')).toBeVisible({ timeout: 20000 });
-        expect(await frame.locator(".bench-tab").allTextContents()).toEqual(["stdout", "value"]);
+        expect(await frame.locator(".bench-tab").allTextContents()).toEqual(["stdout", "value", "variables"]);
         await expect(frame.locator(".bench-tab.on"), "an auto-pick never sticks — only a click does").toHaveText("value");
         await expect(frame.locator(".bench-outbody")).toContainText("42");
         await frame.locator(".bench-tab", { hasText: "stdout" }).click();
@@ -978,8 +978,8 @@ test("the bench KEEPS its variables between runs — listed, completable, and re
         await runInBench(frame, "int(grid.sum())");
         await expect(frame.locator(".bench-outbody")).toContainText("276");
 
-        // The environment panel lists it, with its type.
-        await frame.locator(".bench-env-btn").click();
+        // The output pane's `variables` tab lists it, with its type.
+        await frame.locator(".bench-tab", { hasText: "variables" }).click();
         await expect(frame.locator(".bench-env-vars li", { hasText: "grid" })).toContainText("ndarray");
         // …and ONLY it: the worker's per-run inputs (INJECTED_IMAGE_B64/INJECTED_TABLES_JSON) were set in the
         // bench namespace too, and listed as two kept variables no script had defined.
@@ -997,7 +997,6 @@ test("the bench KEEPS its variables between runs — listed, completable, and re
         await content.press("Escape");
 
         // Reset forgets them; the next run starts empty and says nothing about a restart (it was asked for).
-        await frame.locator(".bench-env-btn").click();
         await frame.locator(".bench-env-reset").click();
         await expect(frame.locator(".bench-env-vars li")).toHaveCount(0);
         await runInBench(frame, "grid");

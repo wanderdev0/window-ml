@@ -471,6 +471,23 @@ export class RangedReader {
         const statOf = async (s: string, p: string, n: VNode): Promise<FileStat> =>
             ({ kind: n.kind, size: n.size, mtimeMs: n.mtimeMs, birthtimeMs: n.birthtimeMs, hidden: await isHidden(s, p), readonly: n.readonly });
         const hiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} is hidden`);
+        /**
+         * Whether a rename of the stored folder `from` to `to` (relative to `agent/`) moves a hidden file: the store
+         * moves the whole subtree, so each stored descendant is asked at the path it leaves and the one it lands on.
+         * A hide entry that matched a file's path must not stop matching because its folder was renamed.
+         */
+        const movesHidden = async (s: string, from: string, to: string): Promise<boolean> => {
+            for (let dirs = [from]; dirs.length;) {
+                const next: string[] = [];
+                for (const d of dirs) for (const c of await agent!.children(s, d)) {
+                    if (await isHidden(s, `agent/${c.path}`) || await isHidden(s, `agent/${to}${c.path.slice(from.length)}`)) return true;
+                    if (c.kind === "dir") next.push(c.path);
+                }
+                dirs = next;
+            }
+            return false;
+        };
+        const movedHiddenRefusal = (syscall: string, p: string): FsError => fsError("EACCES", syscall, p, `EACCES: ${quotedPath(p)} holds a hidden file`);
         const wfds = new Map<number, Writer>(); // state: plumbing — the channel's write descriptors, discarded at its end
         const txs = new Map<Txn, TxnState>(); // state: plumbing — what each open transaction will commit
         const agent = reader.deps.agent;
@@ -699,6 +716,7 @@ export class RangedReader {
             }),
             rename: (from, to, txn) => change("rename", txn, async (s) => {
                 const a = await writable(s, from, "rename"), b = await writable(s, to, "rename");
+                if (a.node?.kind === "dir" && a.path !== b.path && await movesHidden(s, rel(a.path), rel(b.path))) throw movedHiddenRefusal("rename", a.given);
                 return named({ op: "rename", from: rel(a.path), to: rel(b.path) }, a, b);
             }),
             unlink: (path, txn) => change("unlink", txn, async (s) => { const a = await writable(s, path, "unlink"); return named({ op: "unlink", path: rel(a.path) }, a); }),
@@ -725,6 +743,8 @@ export class RangedReader {
                 for (const i of st.items) {
                     const paths = "sealed" in i ? [i.path] : i.op === "rename" ? [`agent/${i.from}`, `agent/${i.to}`] : [`agent/${i.path}`];
                     for (const p of paths) if (await isHidden(s, p)) throw hiddenRefusal("commit", shownPath(p));
+                    // A folder's rename moves its subtree: a file under it hidden since the rename was queued stops it too.
+                    if (!("sealed" in i) && i.op === "rename" && i.from !== i.to && (await agent!.node(s, i.from))?.kind === "dir" && await movesHidden(s, i.from, i.to)) throw movedHiddenRefusal("commit", shownPath(`agent/${i.from}`));
                 }
                 live("commit");
                 if (txs.get(id) !== st) throw fsError("EBADF", "commit", undefined, `bad transaction ${String(txn)}`);
