@@ -445,7 +445,7 @@ test("the real guard on an index frame: an unfitted snapshot over the limit reac
 test("every reader of a row's page.url or currentPage.url on the chat page and the phone draws text or a host, never an href, a key or a tab match", async () => {
     const { readFileSync, readdirSync, statSync } = await import("node:fs");
     const { join } = await import("node:path");
-    const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? (f === "node_modules" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) && !/\.(gallery|test)\./.test(f) ? [p] : []; });
+    const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? (f === "node_modules" || f === "generated" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) && !/\.(gallery|test)\./.test(f) ? [p] : []; });
     const readers = [...walk("src/chat"), ...walk("mobile/src")].filter((f) => /(page|currentPage)\??\.url/.test(readFileSync(f, "utf8"))).sort();
     // Each, and what it does: search-page.tsx matches text; session-summary.tsx draws the Tab line as text (hostOf(url)
     // or the whole URL); page-chip.tsx draws hostOf(url) and focuses the tab by `tabId` (tabFocus), never by URL;
