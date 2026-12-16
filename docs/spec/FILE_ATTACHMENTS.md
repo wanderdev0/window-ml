@@ -936,7 +936,8 @@ builder tests each:
   `createReadStream` left this list; it is a member, as "`ml.fs`" under rulings 22 and 23 has it;
 - `watch`, `watchFile`, `unwatchFile`;
 - `fchmod`, which `fs/promises` does not have;
-- `mkdtemp` until the write members land (then a member over `mkdir`, the coordinator's ruling on B.4). `statfs` left
+- `mkdtemp` left this list on 2026-12-16: it is a member over `mkdir` (the coordinator's ruling on B.4), switched off
+  with the other writes ("The name changes", under "Writes"). `statfs` left
   this list on 2026-12-08: it is a member ("Space and mounts", below). AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
   dump and ML_TABLE.md's byte-exact copy are `ml.fs.cp`. `opendir` left it too (the coordinator's ruling): it is a
   member, paging its entries, as "`ml.fs`" under rulings 22 and 23 has it;
@@ -1047,13 +1048,29 @@ preview, like any other exec value.
   the file writes (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`,
   `writeFile` and `truncate`), each a transaction of one on the reader. Two switches hold them off until the red-team
   pass over #2299 and the name-change PR together, the worker's (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`,
-  `src/ml/ml-fs.ts`); with either off, `ml.fs` only reads. Not built: the name changes (`mkdir`, `rmdir`, `rm`,
-  `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`).
+  `src/ml/ml-fs.ts`); with either off, `ml.fs` only reads. BUILT 2026-12-16 and SWITCHED OFF by the same two switches: the name
+  changes (`mkdir`, `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`; "The name changes", below).
   (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
   discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
   files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
   when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).
+- **The name changes** (BUILT 2026-12-16, switched off with the file writes; `src/ml/ml-fs-names.ts`). `mkdir`,
+  `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp` and `mkdtemp` are members with Node's signatures, options and
+  error codes (`tests/ml-fs-names.test.mjs` runs one corpus on Node and on `ml.fs`). Each call is ONE transaction on
+  the reader: it commits whole or, on any error, is aborted and changes nothing, so a `cp -r` that fails part-way
+  leaves no file behind. They act only under `agent/`; a change at the root or in `attached/` is `EROFS`, and copying
+  FROM `attached/` works. A `copyFile` or `cp` stores the source's own bytes store-side, and no byte of the copy
+  passes through code; a read of the copy from code shows the fake of each registered secret, as a read of the source
+  does. A source that holds the fake as literal text is copied as that text, also onto a file that holds the value.
+  The source's hide is rechecked at commit. Departures from Node: `cp` from a `@tool:` value stays deferred (ruling
+  119), and `cp` with `filter` or a non-string source is `ERR_ML_FS_UNSUPPORTED`. The members are not in
+  `MlFs`'s JSDoc or `agent_api_docs` until the switches come on (the next PR); `tests/ml-fs-names.test.mjs` pins that text to main's.
+- **A failed raw `commitTx` keeps its transaction** (a stated limit, the coordinator's ruling on the #2299 red-team
+  pass, 2026-12-15). A channel caller's `commitTx` that fails leaves the transaction and its writers open, and their
+  pending bytes count in the session's room (`statfs`'s `used` includes them) until `abortTx`, the exec's end
+  (`FS_END`), a session switch, or the idle sweep (`FS_IDLE_MS`, 10 minutes, `src/session/fs-serve.ts`), which runs
+  only at the next `ml.fs` call. The members above never leave one open: each aborts its own on failure.
 
 #### Space and mounts
 
@@ -1251,8 +1268,8 @@ are what the model reads.
    the dialect entry.
 3. `ml.fs` write members, the quota setting, and the parity corpus extended to them. BUILT: the reader's write side,
    the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched off: the
-   `ml.fs` file writes and their parity rows ("Writes", "Deferred"). Not built: the name changes, then
-   `cp("@tool:…")`.
+   `ml.fs` file writes and their parity rows ("Writes", "Deferred"). BUILT 2026-12-16, switched off: the name
+   changes ("The name changes"). Not built: `cp("@tool:…")`.
 4. The Python mount on route A's type over the reader, slice 3's `files` as paths, the restart's remount. Must not
    break: route A's Stop rows, rerun on this server. BUILT (#2026, the async lane): the mount, remounted at every
    cell; its design was fixed by ruling 75's one store, not by the packages measurement. Not built: slice 3's `files`
@@ -2512,8 +2529,9 @@ Fetched values stay out.
 
 Shane's rulings 22, 23, 35 and 36 (2026-11-17 and 2026-11-18, in the coordinator's session), with the coordinator's
 calls under 22 to 25 (docs/plan/repl/README.md). BUILT (2026-11-24): Python's mount (#2026), the reader's read side
-(#2048, #2058), `ml.fs`'s read members (#2083) and Python's writes under `agent/` (#2121). Not built: `ml.fs`'s
-write members (next, ruling 119), the dump (deferred, ruling 119), and backup and the archive carrying files.
+(#2048, #2058), `ml.fs`'s read members (#2083) and Python's writes under `agent/` (#2121). Since then: `ml.fs`'s
+write members and name changes, built and switched off (2026-12-07 and 2026-12-16, "Writes"). Not built: listing them
+to the model and switching them on (ruling 119), the dump (deferred, ruling 119), and backup and the archive carrying files.
 This section SUPERSEDES three things in "A session's files as a directory" above: its layout (`/files/` itself
 writable), its mount
 (an eager MEMFS that loads the whole directory into the worker) and its quota multiplier (the three times measured for
@@ -2938,14 +2956,18 @@ is the one place every front end lists and opens through, so the rule is there.
    name addresses that file (an exclusive create is `EEXIST`), never a second one.
 7. The cursor is not a path: it is the last entry's ordinal among those sharing its shown name, then that shown name
    (`c:<ordinal>:<shown>`), so a folder of colliding names pages to its end. A cursor of any other shape is `EINVAL`.
-8. Under `agent/`, a create or a rename whose last segment holds a marker a shown name can carry and names no file
-   there is `EACCES: '<path>' is reserved`: it would make a second file under a shown name. The markers are one
+8. Under `agent/`, a create or a rename to a path that names no file there and any of whose segments holds a marker a
+   shown name can carry is `EACCES: '<path>' is reserved`: it would make a second file under a shown name, or a file
+   under a folder with one (any segment, 2026-12-16; before, only the last was checked). The markers are one
    static list (`SHOWN_MARKERS`, `secret-scrub.ts`): `[REDACTED` (both `[REDACTED:<NAME>]` and the bare `[REDACTED]`),
    the GitHub token's `[a GitHub token]`, `[server]`, `[price service]`, `[API key]` and `[model filter]`, whether or
    not that secret is set, since a create refused only while a secret is set would tell the model which are set (ruling
    131); any other `put` the forms carry at that call is reserved too. The text names the path the cell wrote and
    nothing of the configuration. A file already there under such a name (one made while the list followed the
-   configuration) is not a create: it lists, reads, takes a write, renames away and unlinks as any file does.
+   configuration) is not a create: it lists, reads, takes a write, renames away and unlinks as any file does. The
+   reservation governs MAKING a name, not writing one that exists (the coordinator's ruling, 2026-12-15): a rename,
+   copy or move onto or from such a file makes no new reserved name, and nothing new is made under a folder whose name
+   holds a marker.
 9. An entry's `name` is always the shown name, for every caller (the coordinator's ruling, amended by Shane,
    2026-11-24). The person's panel shows the REAL name on this device, with a tip saying how the model sees it: the
    reader has one extra output, `realName`, present only when the stored name differs from the shown one, and only for
@@ -3331,6 +3353,8 @@ and later message), `tests/ml-sh-redteam.test.mjs` (a put writes the text as att
 - Whether the page-image fallback for a scanned page without a vision model uses the reader model or OCR.
 - Whether embeddings of an attached document are kept with it, keyed by the blob's SHA-256, so a second question does
   not embed every page again.
+- A cited file's frozen version when the model removes or renames it (`rm`, `unlink`, `rename`): not built: the
+  name change applies, and no frozen version is taken first ("Mutable, frozen when cited").
 - `/shared/packages/` (ruled 2026-12-05): the host's export folder (the host lane names it in the build PR); how the
   path is made in the sandbox and which name a traceback gives; which `shared/` folder the `ml.fs` upgrade fixture
   holds; what a listing of `/` shows in `ml.fs`; patching by a flagged shadow copy in `/files/lib/` (proposed, waits

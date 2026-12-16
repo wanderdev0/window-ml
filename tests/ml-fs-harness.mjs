@@ -28,6 +28,7 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
  *   function giving it at each ask, for a row that changes the setting mid-write
  * @param o.storageFree the browser's estimate of its free storage, in bytes, or null for none (the reader's
  *   `storageFree`); absent, the reader has none
+ * @param o.hidden the hide rule (`(session, path) => boolean`, the reader's `hidden`), read at each ask; absent, nothing is hidden
  * @returns `fs` (ml.fs), `ask` (the world's raw channel, as a script that bypasses the facade would call it), `serve`
  *   (the iso server), `server` (the offscreen side), `sent` (every message the relay sent), `end` (the exec's end),
  *   `relay` (the worker's side, with `noSpace()`),
@@ -35,7 +36,7 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
  *   server reported), and with `agent`, `put(session, path, bytes)`, which commits a file at a reader path
  *   (`agent/x.txt`) as an earlier run did, `get(session, path)`, its bytes or null, and `usage(session)`, its stored total
  */
-export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes, storageFree } = {}) {
+export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes, storageFree, hidden } = {}) {
     if (workerWrites || bindingWrites) agent = true;
     const data = {}, rows = {};
     for (const [s, files] of Object.entries(sessions)) {
@@ -48,7 +49,7 @@ export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false,
     }
     const source = { attached: async (s) => rows[s] ?? [], blob: async (k) => new Blob([data[k]]), secretForms: async () => forms };
     const store = agent ? new AgentFiles({ idb: new IDBFactory(), dbName: "mlfs" }) : undefined;
-    const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}), ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}) });
+    const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}), ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}), ...(hidden ? { hidden: async (s, p) => hidden(s, p) } : {}) });
     const put = async (session, path, bytes) => {
         const ch = reader.openChannel("files");
         ch.setSession(session);
