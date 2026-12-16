@@ -107,3 +107,16 @@ test("an entry field with onRun: Cmd/Ctrl+Enter runs once through onRun, Enter o
     press("Enter", { shiftKey: true });
     assert.deepEqual(ran, ["run", "run", "submit"], "Shift+Enter: none");
 });
+
+test("the platform's other modifier: Meta+Enter is no run key off a Mac, and Ctrl+Enter is a run key on a Mac by design", () => {
+    const ran = [];
+    const { handle, press } = mount({ submit: () => ran.push("submit"), onRun: () => ran.push("run"), language: "javascript" });
+    handle.setValue("a");
+    if (/Mac/.test(globalThis.navigator?.platform ?? "")) {
+        press("Enter", { ctrlKey: true });
+        assert.deepEqual(ran, ["run"], "Ctrl+Enter is bound on every platform, so a Mac user's old habit still runs");
+    } else {
+        press("Enter", { metaKey: true });
+        assert.deepEqual(ran, [], "Meta+Enter is not Mod here: nothing runs, and nothing is submitted");
+    }
+});
