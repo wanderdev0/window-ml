@@ -2498,7 +2498,7 @@ a.out-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px
 .nav-divider .nav-rule { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--border) 35%, var(--border) 65%, transparent); }
 .nav-divider .nav-label { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
     font-size: .82em; color: var(--fg-faint); white-space: nowrap; }
-.nav-divider .nav-ico { color: var(--accent); flex: 0 0 auto; }
+.nav-divider .nav-ico { color: var(--fg-dim); flex: 0 0 auto; }
 .nav-divider .nav-url { color: var(--fg-dim); font-weight: 600; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
 /* The same seam, for a session picked up again on ANOTHER page after a gap (session.resume) rather than for a
    run walking to the next page. Heavier than a nav, because everything above it describes a page that is gone:
