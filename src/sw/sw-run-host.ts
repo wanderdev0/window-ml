@@ -107,6 +107,7 @@ import { runCovered } from "./run-covered";
 import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
+import { fetchKey } from "../fetch-canon";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
@@ -1009,8 +1010,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         const navDest = (url: string): URL | undefined => {
             try { return onPageUrl(url); } catch { return undefined; }
         };
-        /** Whether `url` is on the origin of the page the run's tab is on now. */
+        /** Whether `url` is on the origin of the page the run's tab is on now. A run with no tab is on no page
+         *  (TABLESS_RUN.md): the page it was on is shown, never free. */
         const fetchOnPageOrigin = (url: string): boolean => {
+            if (isNoTab(tabId)) return false;
             const here = pageUrlShown(tabId, p.pageUrl) || undefined;
             try { return !!here && new URL(url, here).origin === new URL(here).origin; } catch { return false; }
         };
@@ -2271,6 +2274,18 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         if (note) renderIn = { ...renderIn, note: prev ? `${prev}. ${note}` : note };
                     }
                     // The card's In is stored and exported with the step, so it crosses the stored scrub first.
+                    // With no tab, a fetch_url spelled other than absolute (`/x`, `//host/x`, `?q=1`) names, in the card's own URL slot, the
+                    // canonical URL it resolves to: the one its approval is stored and matched under (`grantRunFetch` keys
+                    // `fetchJudgedAs` through `fetchKey`), so the person approves what they are shown. An absolute spelling is
+                    // left as it is, and so is the site its credentialed line names unless the spelling named none. With a tab the card shows
+                    // the spelling, as it always did.
+                    if (tool === "fetch_url" && isNoTab(tabId) && typeof args.url === "string" && !/^[a-z][a-z0-9+.-]*:/i.test(args.url.trim()) && renderIn && typeof renderIn === "object" && (renderIn as { verb?: unknown }).verb === "fetch") {
+                        const href = fetchKey(fetchJudgedAs(args.url));
+                        if (/^https?:\/\//i.test(href)) {
+                            const r = renderIn as { asYou?: unknown };
+                            renderIn = { ...renderIn, target: href, ...(r.asYou !== undefined ? { asYou: new URL(href).host } : {}) };
+                        }
+                    }
                     if (renderIn) try { renderIn = await forStored(renderIn); } catch { renderIn = undefined; }
                     // Key by the OFFSET seq — the same value the app sees on the emitted step (emitStep
                     // offsets raw→seqBase+raw) and echoes back in SET_APPROVAL. Keying by the raw seq meant a
@@ -2489,6 +2504,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // the FETCH_URL handler still judges an as-you read against the sender's real frame URL, so a
                 // stale entry here can at worst ask for nothing or be refused there, never grant a read.
                 fetchIsCurrentPage: (url: string): boolean => {
+                    // A run with no tab is on no page: the page it was on is judged as any other.
+                    if (isNoTab(tabId)) return false;
                     const here = pageUrlShown(tabId, p.pageUrl) || undefined;
                     return !!here && isCurrentPage(url, here);
                 },

@@ -79,8 +79,9 @@ test("phone: nothing says its piece only on hover @mobile", async () => {
     // anything the page only says on hover is still sayable with no pointer at all. A web-only affordance is a
     // defect here rather than a difference, because this page IS the phone app's transcript (mobile/AGENTS.md).
     const { page, errors } = await open(PHONE);
+    // The list's rows draw no tips since the robot and the page host left them (2026-12-16), so the list may scan zero:
+    // the scan inside the session below is the one that shows the scanner finds tips at all.
     const onList = await pointerOnlyInfo(page);
-    expect(onList.scanned, "the list draws tips at all, so a clean result means something").toBeGreaterThan(0);
     expect(newPointerOnly(onList.unreachable), "a new hover-only explanation on the phone's list").toEqual([]);
 
     // And inside a session, where the approval card, the steps and the page chip are drawn.
@@ -826,12 +827,13 @@ test("desktop: a run says which tab it is driving, and peeks at it", async () =>
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
     // The header names the page, not only the machine and the model.
     await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
-    // In the LIST, on a row in its own runtime group. WAITING is not one: it sits in "Needs you", where a row names
-    // the machine instead, because out of its group that is the thing it has lost.
-    await expect(row(page, CAPPED).locator(".chat-page")).toHaveText("flights.example");
+    // NOT in the list (Shane, 2026-12-16): a row carries no page host and no robot; its hover card names the tab. A row
+    // out of its runtime group ("Needs you") still names the machine, because out of its group that is what it lost.
+    for (const k of [CAPPED, WAITING, CHAT, POINTERS]) {
+        await expect(row(page, k).locator(".chat-page")).toHaveCount(0);
+        await expect(row(page, k).locator(".agent-badge")).toHaveCount(0);
+    }
     await expect(row(page, WAITING).locator(".chat-row-rt")).toHaveText("Work laptop");
-    // A plain chat is on no page at all, and says nothing rather than something empty.
-    await expect(row(page, CHAT).locator(".chat-page")).toHaveCount(0);
     // The chip asks the RUNTIME to bring the tab forward, so it works the same over a hub.
     await page.locator(".chat-lede-sub .chat-page").click();
     await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
@@ -1607,11 +1609,11 @@ test("Summary opens the session's summary page from a row's menu and from the op
     await page.getByRole("menuitem", { name: "Summary" }).click();
     const dialog = page.getByRole("dialog", { name: "Cheapest AMS → LIS fare" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator(".sum-hash")).toHaveText(WAITING.split(":")[1]);
+    await expect(dialog.locator(".sum-hash-id")).toHaveText(WAITING.split(":")[1]);
     await expect(lineOf("state")).toHaveText("waiting on you");
     await expect(lineOf("asks")).toHaveText("1 pending");
     await expect(lineOf("model")).toHaveText("qwen3:32b");
-    await expect(lineOf("page")).toContainText("flights.example");
+    await expect(lineOf("tab")).toContainText("flights.example");
     // The tabs not built yet each say what they will hold, in one line.
     await dialog.getByRole("tab", { name: "Files" }).click();
     await expect(dialog.locator(".sum-empty")).toHaveText(/files/i);
@@ -3146,22 +3148,15 @@ test("the session list reads as the phone's: status first, one line, and what ne
     const meta = row.locator(".chat-row-meta");
     const x = async (sel) => (await meta.locator(sel).boundingBox()).x;
 
-    // WHERE IT STANDS, then WHAT IT IS, then WHERE IT LIVES.
-    expect(await x(".chat-appr-badge")).toBeLessThan(await x(".agent-badge"));
-    expect(await x(".agent-badge")).toBeLessThan(await x(".chat-page, .chat-row-rt"));
+    // WHERE IT STANDS, then WHERE IT LIVES. What it is (the robot) and its page host left the row (Shane, 2026-12-16);
+    // the hover card says both.
+    expect(await x(".chat-appr-badge")).toBeLessThan(await x(".chat-row-rt"));
+    await expect(meta.locator(".agent-badge, .chat-page")).toHaveCount(0);
 
     // One line, whatever is on it — a status that drops to a second row is in a different place on every row.
     for (const h of await page.locator(".chat-list .chat-row-meta").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) {
         expect(h).toBeLessThan(20);
     }
-
-    // The agent marker is the line's own size, and it carries the glyph the phone has always drawn.
-    const sizes = await meta.evaluate((m) => {
-        const px = (s) => parseFloat(getComputedStyle(m.querySelector(s)).fontSize);
-        return { agent: px(".agent-badge"), host: px(".chat-page, .chat-row-rt") };
-    });
-    expect(sizes.agent).toBeCloseTo(sizes.host, 1);
-    await expect(meta.locator(".agent-badge svg")).toHaveCount(1);
 
     // And what is waiting on you is the first group, however many machines there are — and it LEAVES its own group
     // while it is up there: the same row twice within one screen reads as a bug.
@@ -3994,6 +3989,143 @@ test("a capped session's list dot goes once it has been open here and stays gone
     expect(await shown(CAPPED)).toBe("hidden");
     // The status words stay: only the dot that says "look" went.
     await expect(page.locator(`.chat-row[data-session="${CAPPED}"] .chat-status`).last()).toHaveText("stopped at its step cap");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the row's hover card and the summary page say which tab a session is on now ---
+
+test("desktop: a row's hover card names the kind, the tab it is on now by title and site, and the machine when there are several", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await expect.poll(() => page.locator(".chat-list .chat-row").first().evaluate((e) => e.getAnimations().length), { timeout: 5000 }).toBe(0);
+    const field = (k) => page.locator(`.hc-card .sum-line[data-field="${k}"] dd`);
+    // POINTERS: an agent run on tab 41, still on the page it was recorded on, so the card has its title.
+    await row(page, POINTERS).locator(".row-title .hc").hover();
+    await expect(page.locator(".hc-card")).toBeVisible();
+    await expect(field("kind")).toHaveText("Agent run");
+    await expect(field("tab")).toHaveText("Flights AMS → LIS — flights.example");
+    // The demo lists several runtimes, so the machine is named.
+    await expect(field("runtime")).toHaveText("Work laptop");
+    await page.mouse.move(900, 600);
+    await expect(page.locator(".hc-card")).toHaveCount(0);
+    // CAPPED: its tab closed (a page with no tab id), so it is on none.
+    await row(page, CAPPED).locator(".row-title .hc").hover();
+    await expect(field("tab")).toHaveText("No tab");
+    await page.mouse.move(900, 600);
+    // CHAT: a plain chat was never on a tab, and the card says nothing about one.
+    await row(page, CHAT).locator(".row-title .hc").hover();
+    await expect(field("kind")).toHaveText("Chat");
+    await expect(field("tab")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: the summary page closes with an X at the top right, copies its id, and its Tab line brings that tab to the front", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Cheapest AMS → LIS fare" });
+    await expect(sheet).toBeVisible();
+    // No Close button at the foot: the way out is the X beside the title, at the top right of the card.
+    await expect(sheet.locator(".chat-dialog-actions")).toHaveCount(0);
+    const x = sheet.getByRole("button", { name: "Close" });
+    const [xb, tb, card] = [await x.boundingBox(), await sheet.locator(".sum-title").boundingBox(), await sheet.boundingBox()];
+    expect(xb.x, "the X is right of the title").toBeGreaterThan(tb.x + tb.width - 1);
+    expect(card.x + card.width - (xb.x + xb.width), "and near the card's right edge").toBeLessThan(40);
+    expect(xb.y - card.y, "and at its top").toBeLessThan(40);
+    // The id has its copy button beside it.
+    await expect(sheet.locator(".sum-hash")).toContainText("3f9a0c21");
+    // The copy button copies the hash alone: not the title, not `runtime:hash`.
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const hash = (await sheet.locator(".sum-hash-id").textContent()).trim();
+    expect(hash).toBe(WAITING.split(":")[1]);
+    await sheet.locator(".sum-hash").getByRole("button", { name: "Copy the session id" }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(hash);
+    // The Tab line names the tab it is on now, by title and whole address, and is the way to it.
+    await expect(sheet.locator('.sum-line[data-field="page"]')).toHaveCount(0);
+    const tab = sheet.locator('.sum-line[data-field="tab"] .sum-go');
+    await expect(tab).toHaveText("Flights AMS → LIS — https://flights.example/search?from=AMS&to=LIS");
+    // The Tab line is the page's ONLY way-to-somewhere: no other line is a `.sum-go` button.
+    await expect(sheet.locator(".sum-go")).toHaveCount(1);
+    await tab.click();
+    await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
+    await x.click();
+    await expect(sheet).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a session whose tab privacy mode covers (a tab id, no address, no title) says 'address not known' on the card and the Summary page, and names no title or site", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`);
+    await page.evaluate((key) => globalThis.__chatFake.updateSummary(key, { page: { url: "", tabId: 41 }, currentPage: undefined }), POINTERS);
+    await page.locator(".chat-list .chat-row").first().waitFor();
+    await row(page, POINTERS).locator(".row-title .hc").hover();
+    await expect(page.locator(".hc-card .sum-line[data-field=\"tab\"] dd")).toHaveText("address not known");
+    await page.mouse.move(900, 600);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Fares, cited" });
+    await expect(sheet.locator('.sum-line[data-field="tab"] dd')).toHaveText("address not known");
+    await expect(sheet).not.toContainText("flights.example");
+    await expect(sheet).not.toContainText("Flights AMS");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a session on no tab has a Tab line that says so and is not a button", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Plot the fare prices" });
+    await expect(sheet.locator('.sum-line[data-field="tab"] dd')).toHaveText("No tab");
+    await expect(sheet.locator('.sum-line[data-field="tab"] button')).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- a row's hover card opens at the pointer, not offset by the row's entrance animation ---
+
+/**
+ * Hovers a row title once its animated element (the `.chat-row`, or a revealed row's `.chat-row-wrap`) has no
+ * animation left, and asserts the hover card opens just below the pointer and inside the window.
+ */
+async function expectCardAtPointer(page, title, animated) {
+    // A bounded wait on the condition, not a sleep: while the entrance animation runs the transform is set and the card
+    // would be misplaced for a reason other than the fill. Reaching the cap fails the row.
+    await expect.poll(() => title.evaluate((e, sel) => e.closest(sel).getAnimations().length, animated), { timeout: 5000 }).toBe(0);
+    await title.scrollIntoViewIfNeeded();
+    const box = await title.boundingBox();
+    const at = { x: box.x + 20, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x - 3, at.y);
+    await page.mouse.move(at.x, at.y);
+    const card = page.locator(".hc-card");
+    await expect(card).toBeVisible();
+    const r = await card.boundingBox();
+    expect(r.y, "the card starts just below the pointer").toBeGreaterThanOrEqual(at.y);
+    expect(r.y, "and not rows further down").toBeLessThan(at.y + 60);
+    expect(r.x).toBeGreaterThanOrEqual(0);
+    expect(r.x + r.width).toBeLessThanOrEqual(DESKTOP.width);
+    expect(r.y + r.height).toBeLessThanOrEqual(DESKTOP.height);
+}
+
+test("desktop: a session row's hover card opens just below the pointer, inside the window, once the list has settled", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // The entrance animation (chat-row-in) has ended; a fill that held its last keyframe left every row a containing block
+    // for `position: fixed`, so the card was placed relative to the row and drawn rows below the pointer.
+    await expectCardAtPointer(page, page.locator(".chat-list .chat-row .row-title .hc").nth(2), ".chat-row");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a row revealed by 'N older' opens its hover card just below the pointer too", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // The revealed row's own entrance (chat-older-in, on `.chat-row-wrap.revealed`) is the second fill that held a
+    // transform; the first row above never reaches it.
+    const laptop = page.locator(".chat-list .chat-group").filter({ has: page.locator(".chat-rt", { hasText: "Work laptop" }) });
+    await laptop.getByRole("button", { name: /^48 older$/ }).click();
+    const revealed = laptop.locator(".chat-row-wrap.revealed");
+    await expect(revealed).toHaveCount(10);
+    await expectCardAtPointer(page, revealed.first().locator(".row-title .hc"), ".chat-row-wrap");
     expect(errors).toEqual([]);
     await page.close();
 });

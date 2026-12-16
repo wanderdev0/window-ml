@@ -100,6 +100,10 @@ interface Indexed {
     owner?: number;
     /** the tab the person last moved the run OFF (`onTab`): a late worker event from it does not move `owner` back */
     leftOwner?: number;
+    /** page URLs privacy mode made the row stop naming (`withholdPages`), in worker MEMORY only: never in the row, a
+     *  store, a client or the hub. They are still pages the run is recorded at (`recordedUrls`, run-covered.ts), so a run
+     *  that left a covered page reads as covered as it did while the row named it. A move clears them. */
+    withheld?: string[];
     hostedBy: "background" | "page";
     hasStart: boolean;
     /** agent: the run finished its latest turn, and the step it finished at */
@@ -253,7 +257,7 @@ export class SessionIndex {
         // A resume MOVES the session's page, which the fill above never does once a row has one: `pageGone` left it
         // the closed tab's url with no `tabId`, and `resumableHere` kept offering the resume. The worker's word only;
         // a page's copy of a note is its own claim about a url. The old title belonged to the old page.
-        if (ev.kind === "session-resumed" && src.trusted && src.tabId != null && ev.url) { s.summary.page = { url: ev.url, tabId: src.tabId }; delete s.summary.currentPage; this.pageTab(s); }
+        if (ev.kind === "session-resumed" && src.trusted && src.tabId != null && ev.url) { s.summary.page = { url: ev.url, tabId: src.tabId }; delete s.summary.currentPage; delete s.withheld; this.pageTab(s); }
         this.fold(s, ev);
         this.coalesce(s, ev);
 
@@ -288,7 +292,8 @@ export class SessionIndex {
     /**
      * A tab's top frame moved to `url` (the browser's report): every worker-hosted session still going on that tab is
      * on that page now. Returns the rows that changed. A page-hosted session's page went with its document, and a run
-     * that has ended is not "on" a page, so neither moves.
+     * that has ended is not "on" a page, so neither moves. The caller passes "" for a tab privacy mode covers (the
+     * worker's own switch, sw-sessions.ts): the row then names no address, as a move onto a covered tab does.
      */
     pageMoved(tabId: number, url: string): SessionSummary[] {
         const changed: SessionSummary[] = [];
@@ -574,7 +579,9 @@ export class SessionIndex {
                 id: restored.id, kind: restored.kind, gen: 0, ring: [], seen: count, bytes: 0,
                 lostThrough: count, lastCursor: count,
                 owner: undefined, hostedBy: "background", hasStart: true,
-                ended: true, endedStep: -1, endStatus: status === "interrupted" ? "error" : "done",
+                // The seal's stamp is the summary's lastTs (the index's clock when it last took an event of this session, at
+                // or after the result), so a restored session re-opens by the live rule (run-seal.ts): only on a step stamped later.
+                ended: true, endedStep: -1, ...(Number.isFinite(restored.lastTs) ? { endedTs: restored.lastTs } : {}), endStatus: status === "interrupted" ? "error" : "done",
                 gates: new Set(), openTurns: new Set(), lastResultKey: null, seenSays: new Set(), seenResumes: new Set(),
                 interrupted: status === "interrupted",
                 summary: restored, summaryJson: "", reportedTs: restored.lastTs,
@@ -749,8 +756,33 @@ export class SessionIndex {
         s.summary.page = { url: page.url ?? "", ...(page.url && page.title ? { title: page.title } : {}), tabId };
         this.pageTab(s);
         delete s.summary.currentPage;
+        delete s.withheld;
         s.summaryJson = "";
         return this.refreshSummary(s) ?? s.summary;
+    }
+
+    /** Privacy mode covers the page a session is on (PRIVACY_MODE.md, "Session rows"): its row stops naming any page, so
+     *  `page` keeps only its `tabId` (an empty `url`, no `title`) and `currentPage` goes, and the URLs are kept in memory
+     *  only ({@link recordedUrls}). Nothing comes back when the cover ends: the next navigation report names the page then.
+     *  Returns the changed row, or null when the session is not held or names no page already. */
+    withholdPages(hash: string): SessionSummary | null {
+        const s = this.sessions.get(hash);
+        if (!s) return null;
+        const p = s.summary.page, urls = [p?.url, s.summary.currentPage?.url].filter((u): u is string => !!u);
+        if (!urls.length && !p?.title) return null;
+        s.withheld = [...new Set([...(s.withheld ?? []), ...urls])];
+        if (p) s.summary.page = { url: "", ...(p.tabId != null ? { tabId: p.tabId } : {}) };
+        delete s.summary.currentPage;
+        s.summaryJson = "";
+        return this.refreshSummary(s) ?? s.summary;
+    }
+
+    /** Every page URL a session is recorded at: its row's page and current page, and what {@link withholdPages} took
+     *  out of the row. For the worker's privacy judge only (run-covered.ts); nothing here is published. */
+    recordedUrls(hash: string): string[] {
+        const s = this.sessions.get(hash);
+        if (!s) return [];
+        return [...new Set([s.summary.page?.url, s.summary.currentPage?.url, ...(s.withheld ?? [])].filter((u): u is string => !!u))];
     }
 
     /** The tab's document went away (closed, or replaced by a new page). A run hosted by that document cannot finish,

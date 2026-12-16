@@ -45,23 +45,44 @@ const OPEN_END = "open until P3 calls endJsRun at the run's end (the coordinator
 const SANDBOX_VALUE = "sandbox-answered-4417";
 const ok = (value = SANDBOX_VALUE) => ({ ok: true, value, logs: [], droppedLogChars: 0, broken: false });
 
+/** What the played server and config hold for the plain `ml` members, each a value nothing else in the harness says. */
+const SERVED = { model: "served-model-6131", listed: "listed-by-server-2207", cap: "cap-from-server-8812", loaded: "loaded-on-server-6620", tool: "tool-from-server-4471", ocr: "ocr-model-in-config-3307" };
+/** The config a `served` run starts with: its model and OCR model (read by nothing in these runs) are the ones only {@link SERVED} names. */
+const SERVED_CFG = { model: SERVED.model, ocrModel: SERVED.ocr };
+
+/**
+ * The played server's answer, for a `served` run, to a request one of the plain members makes; undefined for any other.
+ * @param call the request, as `onFetch` gets it
+ */
+function servedAnswer(call) {
+    if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: SERVED.model }, { id: SERVED.listed }] });
+    if (call.url.endsWith("/api/show") && call.body?.model === SERVED.model) return jsonResponse({ capabilities: ["completion", SERVED.cap] });
+    if (call.url.endsWith("/api/ps")) return jsonResponse({ models: [{ name: SERVED.loaded, model: SERVED.loaded, size: 1 }] });
+    if (call.url.endsWith("/api/v1/tools/")) return jsonResponse([{ id: SERVED.tool, name: SERVED.tool, specs: [] }]);
+    return undefined;
+}
+
 /**
  * A run with no tab, its model calling `calls` in order and then answering "done".
  * @param o.cfg settings added to the defaults
  * @param o.local stored values the worker starts with (a secret registry, say)
  * @param o.gates `(gate) => boolean | null`: how the person answers a step's own gate; null leaves it
+ * @param o.asks `({ seq, id, kind }) => boolean | null`: how the person answers a nested ask; absent, none is answered
  * @param o.sandbox `(msg, bg) => answer`: the offscreen document's answer to a JS_RUN; absent, the cell returns
  *  {@link SANDBOX_VALUE}
  * @param o.wait false to return as soon as the run starts (a row that stops it itself)
  * @param o.onNative the native host, played (tests/fake-native-host.mjs)
  * @param o.indexedDB the store the worker starts with
  * @param o.resume a saved session's hash: instead of starting a run, resume it with no tab and send it a message
+ * @param o.served true to play a server that holds {@link SERVED} (with `cfg: SERVED_CFG`): each plain member then
+ *  answers a value only that server, or that config, could have given
  * @returns the worker, the run's hash, `results()` (what the model read back for each tool call, in order), `cards`
- *  (every step gate shown), `jsRuns`, `jsEnds`, `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
+ *  (every step gate shown), `asks` (every nested ask seen), `jsRuns`, `jsEnds`, `bodies()` (every request to the model),
+ *  `tabSends()`, `injected()`, `port`, `live()`, `cancel()`, `stop()`
  */
-async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, onNative, indexedDB, resume } = {}) {
+async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox, wait = true, onNative, indexedDB, resume, served = false } = {}) {
     const script = [...calls];
-    const cards = [], jsRuns = [], jsEnds = [];
+    const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", ...cfg },
         openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
@@ -69,7 +90,10 @@ async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, o
         ...(onNative ? { onNative } : {}),
         ...(indexedDB ? { indexedDB } : {}),
         onFetch: async (call) => {
+            if (served) { const a = servedAnswer(call); if (a) return a; }
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            // An Ollama behind the server with no model loaded, so ml.ps reads an answer (sw-llm.ts `findOllamaBase`).
+            if (call.url.endsWith("/api/ps")) return jsonResponse({ models: [] });
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const step = script.shift();
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
@@ -115,16 +139,25 @@ async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, o
     const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
     let cmdId = 5000;
     const command = (c) => port.send({ type: "cmd", id: ++cmdId, command: c });
-    const answer = (seq, decision) => command({ type: "approval.answer", session: { runtime: "local", hash }, seq, decision });
+    const answer = (seq, decision, ask) => command({ type: "approval.answer", session: { runtime: "local", hash }, seq, decision, ...(ask ? { ask } : {}) });
+    /** A nested ask seen for the first time (from the external list or the step's event): kept, and answered by `askGate`. */
+    const nested = (seq, id, kind) => {
+        if (asks.some((a) => a.seq === seq && a.id === id)) return;
+        asks.push({ seq, id, kind });
+        const d = askGate?.({ seq, id, kind });
+        if (d != null) answer(seq, d ? "approve" : "deny", id);
+    };
     const watch = setInterval(() => {
         for (const g of bg.context.__mlApprovals.list()) {
-            if (g.askId != null || cards.some((c) => c.key === g.key)) continue;
+            if (g.askId != null) { nested(g.seq, g.askId, g.tool); continue; }
+            if (cards.some((c) => c.key === g.key)) continue;
             cards.push(g);
             const d = gates?.(g);
             if (d != null) answer(g.seq ?? g.step, d ? "approve" : "deny");
         }
         for (const m of port.messages) {
             const ev = m.type === "stream" && m.message?.type === "event" ? m.message.event : null;
+            for (const a of ev?.asks ?? []) if (a?.state === "pending") nested(ev.seq, a.id, a.kind);
             if (ev?.awaitingApproval && !cards.some((c) => c.key === `ui:${ev.seq}`)) {
                 cards.push({ key: `ui:${ev.seq}`, seq: ev.seq, tool: ev.tool, arguments: ev.arguments });
                 const d = gates?.(ev);
@@ -134,7 +167,7 @@ async function run({ calls = [], cfg = {}, local, gates, sandbox, wait = true, o
     }, 1);
     const bodies = () => bg.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => c.body);
     const r = {
-        bg, hash, script, port, live, cards, jsRuns, jsEnds,
+        bg, hash, script, port, live, cards, asks, jsRuns, jsEnds, bodies,
         results: () => (bodies().at(-1)?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)),
         tabSends: () => bg.tabMessages.filter(([, m]) => m?.type !== "ML_DEBUG_TO_PAGE"),
         injected: () => (bg.scriptingCalls ?? []).filter(([k]) => k === "executeScript"),
@@ -156,7 +189,8 @@ const ALWAYS = () => true;
 const NEVER = () => false;
 
 // What the model reads, as move-run's src/sw/no-tab.ts builds it today: C2 stays; C3 and C4 are retired by P3.
-const C2_HEAD = "Error: this run has no tab, so a script here has no `document` or page.";
+// C2's head up to "page": P3 goes on after it (", and `exec` runs only scripts that use neither."), tier 1 ends it there.
+const C2_HEAD = "Error: this run has no tab, so a script here has no `document` or page";
 const C3_HEAD = "Error: with no tab, `exec` runs only a read-only script, and this one is not: ";
 const C4_HEAD = "Error: with no tab, `exec` runs only read-only scripts, and \"";
 const SETTING = SETTING_TEXT.autoApproveReadonly.name;
@@ -171,6 +205,108 @@ const OUTSIDE = [
     "return eval('1')",
     "return new Function('return 1')()",
 ];
+
+// --- the todo rows' sharper checks, and a stub P3 each one rejects while the old row accepted it ---
+
+/** Each script is on its own card's arguments exactly once, in order: a card that shows another script, or none, fails. */
+function eachScriptOnItsCard(cards, scripts) {
+    assert.equal(cards.length, scripts.length, "one card a script");
+    scripts.forEach((js, i) => {
+        const shown = JSON.stringify(cards[i]?.arguments ?? null);
+        assert.equal(shown.split(js).length - 1, 1, `card ${i} carries its own script once: ${shown.slice(0, 200)}`);
+    });
+}
+
+/** A long output was cut AT the cap, not emptied or replaced: at most the cap of it, and at least half of it, reached the model. */
+function cutNearCap(long, cap) {
+    assert.ok(!long.includes("x".repeat(cap + 1)), `the model read more than the cap: ${long.length} characters`);
+    assert.ok(long.includes("x".repeat(Math.ceil(cap / 2))), `positive control: the output was cut near the cap, not dropped: ${long.slice(0, 200)}`);
+}
+
+/** `value` was read by nobody: in no request the run made to the model, and nowhere in what the session stream carried. */
+function readByNobody(value, bodies, stream) {
+    assert.ok(bodies.length > 0, "control: the run made a request");
+    bodies.forEach((b, i) => assert.ok(!JSON.stringify(b).includes(value), `request ${i} carries the late value`));
+    assert.ok(!JSON.stringify(stream).includes(value), "the session's stream (its history) carries the late value");
+}
+
+/** One ml.fetch call, answered with a value: no error and no `ask`. */
+function fetchAnswered(seen) {
+    assert.deepEqual(seen.map(([m]) => m), ["fetch"], "exactly one answer");
+    const [[, a]] = seen;
+    assert.ok(a && !a.error && !("ask" in a) && "value" in a, `ml.fetch answers with a value: ${JSON.stringify(a).slice(0, 200)}`);
+}
+
+/**
+ * Each plain `ml` member: the arguments a cell calls it with, and whether a value is the one only the played server or
+ * config of a `served` run could have given ({@link SERVED}), so that a constant answer fails.
+ */
+const PLAIN = {
+    getModel: { args: [], holds: (v) => v === SERVED.model },
+    config: { args: [], holds: (v) => v?.model === SERVED.model },
+    models: { args: [], holds: (v) => Array.isArray(v) && v.includes(SERVED.listed) },
+    capabilities: { args: [SERVED.model], holds: (v) => Array.isArray(v) && v.includes(SERVED.cap) },
+    ps: { args: [], holds: (v) => Array.isArray(v) && v.some((m) => m?.model === SERVED.loaded) },
+    serverTools: { args: [], holds: (v) => Array.isArray(v) && v.some((t) => t?.id === SERVED.tool) },
+    settings: { args: [], holds: (v) => v?.ocrModel?.value === SERVED.ocr },
+};
+
+/** A plain member's wire answer is a value, and the server's own: no error, and what only {@link SERVED} holds. */
+function plainAnswered(member, a) {
+    assert.ok(a && !a.error && "value" in a, `ml.${member} answers with a value: ${JSON.stringify(a)?.slice(0, 200)}`);
+    assert.ok(PLAIN[member].holds(a.value), `ml.${member} answers the server's own value, not a constant: ${JSON.stringify(a.value)?.slice(0, 200)}`);
+}
+
+test("the todo rows' sharper checks reject a stub P3 the old assertions accepted, and pass a right one", () => {
+    // Card row: a stub that asks once per script with an exec card that shows the first script on every card.
+    const stubCards = OUTSIDE.map(() => ({ tool: "exec", arguments: { js: OUTSIDE[0] } }));
+    assert.equal(stubCards.length, OUTSIDE.length); for (const c of stubCards) assert.equal(c.tool, "exec");   // the old row's checks hold
+    assert.throws(() => eachScriptOnItsCard(stubCards, OUTSIDE), /card 1 carries its own script once/);
+    assert.throws(() => eachScriptOnItsCard(OUTSIDE.map(() => ({ tool: "exec" })), OUTSIDE), /card 0/, "a card with no arguments");
+    eachScriptOnItsCard(OUTSIDE.map((js) => ({ tool: "exec", arguments: { js } })), OUTSIDE);
+
+    // Cap row: a stub that drops a long output, or answers it with an error, reads under the cap as the old row asked.
+    const cap = OUTPUT_CAP.exec.default;
+    for (const stub of ["", "Error: the output was too long", `${C3_HEAD}x`]) {
+        assert.ok(!stub.includes("x".repeat(cap + 1)));   // the old row's check holds
+        assert.throws(() => cutNearCap(stub, cap), /cut near the cap/);
+    }
+    assert.throws(() => cutNearCap("x".repeat(cap + 1), cap), /more than the cap/);
+    cutNearCap(`${"x".repeat(cap)}…(${cap * 3} more characters)`, cap);
+
+    // Cancel row: a stub that never sends the model another request but keeps the late value in the session's history.
+    const before = { messages: [{ role: "user", content: "probe" }] };
+    const lateInHistory = [{ type: "stream", message: { type: "event", event: { tool: "exec", result: SANDBOX_VALUE } } }];
+    assert.ok(!(before.messages.filter((m) => m.role === "tool").some((m) => String(m.content).includes(SANDBOX_VALUE))));   // the old row's check holds
+    assert.throws(() => readByNobody(SANDBOX_VALUE, [before], lateInHistory), /stream \(its history\)/);
+    assert.throws(() => readByNobody(SANDBOX_VALUE, [before, { messages: [{ role: "tool", content: SANDBOX_VALUE }] }], []), /request 1/);
+    readByNobody(SANDBOX_VALUE, [before], [{ type: "stream", message: { type: "event", event: { tool: "exec", cancelled: true } } }]);
+
+    // ml.fetch row: a stub whose member is served but refuses, or asks first, is "not Absent" as the old row asked.
+    for (const stub of [[["fetch", { seq: 1, error: { code: "Denied", message: "needs approval" } }]], [["fetch", { seq: 1, ask: { card: "fetch" } }]], [["fetch", { seq: 1, value: {} }], ["fetch", { seq: 2, value: {} }]]]) {
+        assert.notEqual(stub[0][1]?.error?.code, "Absent");   // the old row's check holds
+        assert.throws(() => fetchAnswered(stub));
+    }
+    fetchAnswered([["fetch", { seq: 1, value: { url: SITE_URL, status: 200, ok: true } }]]);
+
+    // Plain-member row, every member of SERVED_PLAIN: a stub whose member answers a constant, whether the default
+    // harness's own answer or an empty one, is "an answer with no error" as the old row asked.
+    assert.deepEqual(Object.keys(PLAIN), SERVED_PLAIN, "every plain member has its server value");
+    const harnessDefault = { getModel: "m", config: { model: "m" }, models: ["m"], capabilities: null, ps: [], serverTools: [], settings: { model: { value: "m" } } };
+    const right = {
+        getModel: SERVED.model, config: { model: SERVED.model }, models: [SERVED.model, SERVED.listed], capabilities: ["completion", SERVED.cap],
+        ps: [{ model: SERVED.loaded }], serverTools: [{ id: SERVED.tool }], settings: { ocrModel: { value: SERVED.ocr } },
+    };
+    for (const m of SERVED_PLAIN) {
+        for (const value of [harnessDefault[m], null, "", [], {}, right[SERVED_PLAIN[(SERVED_PLAIN.indexOf(m) + 1) % SERVED_PLAIN.length]]]) {
+            const stub = { seq: 1, value };
+            assert.ok(stub && !stub.error);   // the old row's check holds
+            assert.throws(() => plainAnswered(m, stub), /not a constant/, `ml.${m} answering ${JSON.stringify(value)}`);
+        }
+        assert.throws(() => plainAnswered(m, { seq: 1, error: { code: "Denied", message: "no" } }), /with a value/);
+        plainAnswered(m, { seq: 1, value: right[m] });
+    }
+});
 
 // --- autoApproveReadonly on: what P3 keeps ---
 
@@ -198,6 +334,7 @@ test("outside the dialect, a no-tab exec asks the person, once per script, with 
     const r = await run({ calls: OUTSIDE.map((js) => exec(js)), gates: NEVER });
     assert.equal(r.cards.length, OUTSIDE.length, `one card a script: ${JSON.stringify(r.cards.map((c) => c.tool))}`);
     for (const c of r.cards) assert.equal(c.tool, "exec");
+    eachScriptOnItsCard(r.cards, OUTSIDE);
     for (const t of r.results()) assert.ok(!t.startsWith(C3_HEAD), `C3 is retired: ${t.slice(0, 120)}`);
 });
 
@@ -288,7 +425,7 @@ test("a cell's printed lines reach the model, and an output past exec's cap is c
         : ok("x".repeat(cap * 4))); })() });
     const [printed, long] = r.results();
     assert.ok(printed.includes("printed-line-61"), printed);
-    assert.ok(!long.includes("x".repeat(cap + 1)), `the model read more than the cap: ${long.length} characters`);
+    cutNearCap(long, cap);
 });
 
 // --- builder adversarial rows, the builder's own (the security pass over P3 is separate and still owed): a secret at the cut (the tier 1 lesson: scrub, then cut, with the secret slid across the boundary) ---
@@ -345,11 +482,12 @@ test("a run cancelled while its cell runs tells the offscreen document JS_END_RU
         assert.ok(await until(() => r.jsEnds.some((m) => m.run === r.hash), 8000), "JS_END_RUN was sent on cancel");
         release?.();
         await until(() => !r.live(), 8000);
+        for (let i = 0; i < 200; i++) await tick();   // room for a late write of the released value to land
     } finally {
         r.stop();
         release?.();
     }
-    assert.ok(!r.results().some((t) => t.includes(SANDBOX_VALUE)), "a value answered after the cancel is read by nobody");
+    readByNobody(SANDBOX_VALUE, r.bodies(), r.port.messages);
 });
 
 // --- the cell's ml: each served member answers, each absent one fails with the wire's own code ---
@@ -373,12 +511,26 @@ const SERVED_REACHED = [["dereference", ["@tool:nothing"]], ["range", ["@tool:no
 // Not on the wire, at first or ever: each fails as `Absent`, the wire's own code for a member the client lacks.
 const ABSENT = ["current", "fs", "queryAll", "a11y", "answer", "click", "chat"];
 
+test("control for the plain-member row: a served run's own survey reads each member's server value, and an unserved run's does not", T, async () => {
+    // The value each member must carry, as the model reads it back from the survey's JSON.
+    const mark = { getModel: SERVED.model, config: SERVED.model, models: SERVED.listed, capabilities: SERVED.cap, ps: SERVED.loaded, serverTools: SERVED.tool, settings: SERVED.ocr };
+    assert.deepEqual(Object.keys(mark), SERVED_PLAIN);
+    const surveys = SERVED_PLAIN.map((m) => exec(`ml.${m}(${PLAIN[m].args.map((a) => JSON.stringify(a)).join(", ")})`));
+    const r = await run({ calls: surveys, served: true, cfg: SERVED_CFG });
+    assert.deepEqual(r.cards.map((c) => c.key), [], "each read is answered by the survey, unasked");
+    assert.equal(r.results().length, SERVED_PLAIN.length, "one result a member");
+    SERVED_PLAIN.forEach((m, i) => assert.ok(r.results()[i].includes(mark[m]), `ml.${m} reads the served value ${mark[m]}: ${r.results()[i].slice(0, 300)}`));
+    const plain = await run({ calls: surveys });
+    SERVED_PLAIN.forEach((m, i) => assert.ok(!plain.results()[i]?.includes(mark[m]), `unserved, ml.${m} reads no served value: ${plain.results()[i]?.slice(0, 300)}`));
+});
+
 test("each ml member the wire serves a sandbox cell answers it: the server's members outright, the pointer, table and shell members with their own code", { ...T, todo: OPEN }, async () => {
     const seen = [];
-    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([...SERVED_PLAIN.map((m) => [m, []]), ...SERVED_REACHED], seen) });
+    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, served: true, cfg: SERVED_CFG, sandbox: caller([...SERVED_PLAIN.map((m) => [m, PLAIN[m].args]), ...SERVED_REACHED], seen) });
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
     assert.deepEqual(seen.map(([m]) => m), [...SERVED_PLAIN, ...SERVED_REACHED.map(([m]) => m)], "every call was answered");
-    for (const [m, a] of seen.slice(0, SERVED_PLAIN.length)) assert.ok(a && !a.error, `ml.${m} answers: ${JSON.stringify(a).slice(0, 200)}`);
+    // Each plain member answers what only the played server or config holds, so a constant answer fails the row.
+    for (const [m, a] of seen.slice(0, SERVED_PLAIN.length)) plainAnswered(m, a);
     for (const [m, a] of seen.slice(SERVED_PLAIN.length)) assert.notEqual(a?.error?.code, "Absent", `ml.${m} is served: ${JSON.stringify(a).slice(0, 200)}`);
 });
 
@@ -391,14 +543,51 @@ test("each ml member the wire does not serve a sandbox cell fails with the wire'
     assert.ok(seen.every(([, a]) => !/cannot call ml over the wire/.test(a?.error?.message ?? "")), "the client was open");
 });
 
-test("ml.fetch, the new wire member, is served to a sandbox cell", { ...T, todo: "open until P3 routes the cell; the wire member `fetch` is on main (#2356) (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
-    const seen = [];
-    const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller([["fetch", [SITE_URL]]], seen) });
-    assert.equal(r.jsRuns.length, 1, "control: the cell ran");
-    assert.notEqual(seen[0]?.[1]?.error?.code, "Absent", JSON.stringify(seen[0]?.[1]).slice(0, 200));
+test("ml.fetch, the new wire member, is served to a sandbox cell: an uncovered URL asks on the step; denied, it reads Denied and nothing is requested; approved, one request and a value", { ...T, todo: "open until P3 routes the cell; the wire member `fetch` is on main (#2356) (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
+    // With no page nothing is free, so the cell's fetch of SITE_URL raises a nested ask on the step that started it
+    // (sw-ml-fetch.ts). Each arm answers that ask at once; the timing says it was answered, not waited out to the cell's
+    // ask deadline (about 10 s), whose refusal is also not Absent.
+    const requested = (r) => r.bg.calls.filter((c) => c.url.startsWith("https://site.example/")).length;
+    for (const allow of [false, true]) {
+        const seen = [];
+        let tookMs = -1;
+        const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, asks: () => allow, sandbox: async (msg, bg) => {
+            const t0 = Date.now();
+            seen.push(["fetch", await call(bg, msg.wire.client, msg.run, "fetch", [SITE_URL])]);
+            tookMs = Date.now() - t0;
+            return ok();
+        } });
+        const arm = allow ? "approved" : "denied";
+        assert.equal(r.jsRuns.length, 1, `${arm}, control: the cell ran`);
+        assert.deepEqual(r.asks.map((a) => a.kind), ["fetch"], `${arm}: one nested ask, for the fetch`);
+        assert.ok(tookMs >= 0 && tookMs < 2000, `${arm}: answered by the person, not the deadline: ${tookMs} ms`);
+        if (allow) {
+            fetchAnswered(seen);
+            assert.equal(requested(r), 1, "approved: one request to the URL");
+        } else {
+            const [[, a]] = seen;
+            assert.equal(a?.error?.code, "Denied", JSON.stringify(a).slice(0, 200));
+            assert.match(a.error.message, /was declined/, "the person's no, not the deadline's");
+            assert.equal(requested(r), 0, "denied: nothing was requested");
+        }
+    }
 });
 
 // --- a cell waiting on the person: the nested ask ends by its deadline, before the cell's kill ---
+
+test("control for the rows that answer a nested ask: the harness answers one both ways, here an ml.sh call from a read-only exec", async () => {
+    for (const allow of [false, true]) {
+        const host = fakeNativeHost();
+        const r = await run({ calls: [exec('ml.sh.run(["python3", "x.py"])')], gates: ALWAYS, asks: () => allow, onNative: host.onNative, cfg: { shellEnabled: true, shellRoots: ["/w/proj"] } });
+        assert.deepEqual(r.asks.map((a) => a.kind), ["sh"], "one nested ask, for the shell call");
+        const [out] = r.results();
+        if (allow) assert.ok(host.calls.some((c) => c.call === "start"), `approved: the process started: ${out.slice(0, 160)}`);
+        else {
+            assert.match(out, /the person declined/, out.slice(0, 160));
+            assert.ok(!host.calls.some((c) => c.call === "start"), "denied: nothing started");
+        }
+    }
+});
 
 test("a cell whose ml.sh call asks and is never answered ends by the ask's deadline, before the cell's kill: Denied, nobody declined, nothing started", { timeout: 90000, todo: OPEN }, async () => {
     const host = fakeNativeHost();

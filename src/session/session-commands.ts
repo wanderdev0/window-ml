@@ -23,6 +23,9 @@ import { fitEvent, hubEventBudget, jsonBytes } from "./fit-event";
 import { approvalKey } from "../approval-key";
 import { ImagesRefused, VISION_UNKNOWN_REFUSAL } from "../image-gate";
 import { holdsShownMarker } from "../secret-scrub";
+import { imageHeader } from "./image-header";
+import { isFilePath } from "./mount-path";
+import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
 
 
 /** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
@@ -148,6 +151,9 @@ export interface CommandDeps {
     /** one page of one directory of a session's `/files/`, under its shown names, read in the offscreen document
      *  (files-list-serve.ts); the command's own failure with its sentence, or the page */
     listFiles?(hash: string, path: string, opts: { cursor?: string; limit?: number; detail?: boolean }): Promise<{ ok: FilesListing } | { fail: "invalid" | "not-found"; message: string }>;
+    /** a small picture of one image file of a session's `/files/`, drawn in the offscreen document
+     *  (files-thumb-serve.ts); the command's own failure with its fixed sentence, or the picture */
+    thumbnailFile?(hash: string, path: string): Promise<FilesThumbAnswer>;
     /** name a session (a capped, non-empty title), or with null return it to a generated title */
     renameSession(hash: string, title: string | null): void;
     /** every event this runtime still holds for a session, oldest first; empty when it holds none */
@@ -663,7 +669,12 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
 
             let outcome: PageOutcome | "adopted";
             try { outcome = await deps.adoptSession(t.tabId, s.id.hash, resumed); }
-            catch { return fail("unavailable", "that page is not reachable; the extension may not run there"); }
+            catch (e) {
+                // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
+                // is the reason, as for a covered tab, never "not reachable".
+                if (e instanceof PlacementRefused) return fail("forbidden", e.message);
+                return fail("unavailable", "that page is not reachable; the extension may not run there");
+            }
             if (outcome !== "adopted") {
                 if (outcome === "no-answer") return fail("unavailable", "that page did not answer; it may still be loading");
                 if (outcome === "busy") return fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it");
@@ -957,6 +968,24 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             return "ok" in r ? ok(r.ok) : fail(r.fail, r.message);
         },
 
+        "files.thumbnail": async (c) => {
+            const s = session(c);
+            if (s.error) return s.error;
+            if (!deps.thumbnailFile) return fail("unsupported", THUMB_SENTENCE.noRuntime);
+            if (c.mount !== undefined && c.mount !== "files") return fail("unsupported", THUMB_SENTENCE.mount);
+            if (!isFilePath(c.path)) return fail("invalid", THUMB_SENTENCE.path);
+            // PRIVACY MODE does not cover a thumbnail, and there is no gate (ruled 2026-12-14, FILE_THUMBNAILS.md): it is
+            // the person viewing their own session's files, with no run and no tab, as `files.list` is.
+            let r: FilesThumbAnswer;
+            try { r = await deps.thumbnailFile(s.id.hash, c.path); }
+            catch { return fail("unavailable", THUMB_SENTENCE.unavailable); }
+            if (!r || typeof r !== "object") return fail("unavailable", THUMB_SENTENCE.unavailable);
+            if ("ok" in r) return ok(r.ok);
+            // Only a sentence this command may carry reaches a client, whatever the server said.
+            const refused = thumbRefusal(r.fail, r.message);
+            return fail(refused.fail, refused.message);
+        },
+
         "tab.focus": async (c) => {
             const bad = ownRuntime(c);
             if (bad) return bad;
@@ -1050,7 +1079,7 @@ export function dataUrlBytes(dataUrl: string): number {
     return Math.floor((b64.length * 3) / 4) - pad;
 }
 
-/** A PNG's or JPEG's pixel size, read from its header bytes; null for anything else. */
+/** A PNG's or JPEG's pixel size, read from its header bytes (`imageHeader`, image-header.ts); null for anything else. */
 export function imageSize(dataUrl: string): { width: number; height: number } | null {
     const m = /^data:image\/(png|jpeg);base64,/.exec(dataUrl);
     if (!m) return null;
@@ -1059,22 +1088,6 @@ export function imageSize(dataUrl: string): { width: number; height: number } | 
         const bin = atob(dataUrl.slice(m[0].length, m[0].length + 256 * 1024));   // a JPEG's frame header can sit behind large EXIF blocks
         bytes = Uint8Array.from(bin, (ch) => ch.charCodeAt(0));
     } catch { return null; }
-    const u16 = (i: number): number => (bytes[i] << 8) | bytes[i + 1];
-    if (m[1] === "png") {
-        if (bytes.length < 24 || bytes[0] !== 0x89 || bytes[1] !== 0x50) return null;
-        const u32 = (i: number): number => ((bytes[i] << 24) >>> 0) + (bytes[i + 1] << 16) + (bytes[i + 2] << 8) + bytes[i + 3];
-        return { width: u32(16), height: u32(20) };
-    }
-    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-    let i = 2;
-    while (i + 9 < bytes.length) {
-        if (bytes[i] !== 0xff) return null;
-        const marker = bytes[i + 1];
-        // SOF0–SOF15 carry the frame size, except DHT (C4), JPG (C8) and DAC (CC).
-        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-            return { height: u16(i + 5), width: u16(i + 7) };
-        }
-        i += 2 + u16(i + 2);
-    }
-    return null;
+    const h = imageHeader(bytes);
+    return h && h.format === m[1] ? { width: h.width, height: h.height } : null;
 }

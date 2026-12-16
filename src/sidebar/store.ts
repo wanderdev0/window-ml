@@ -474,7 +474,7 @@ export const benchTimeout = signal<boolean>(lsGet("ml_bench_timeout") !== "off")
 export const benchTimes = signal<boolean>(lsGet("ml_bench_times") !== "off");
 /** A kept-state bench namespace as the worker last reported it: its `id` (new whenever it is created afresh)
  *  and the variables the user has in it. */
-export interface BenchKept { id: string; vars: { name: string; type: string }[] }
+export interface BenchKept { id: string; vars: { name: string; type: string; /** the value, one bounded line from the sandbox; absent for a class of the person's own */ repr?: string }[] }
 /** The bench's KEPT STATE. Session-only: the namespace lives in the sandbox's worker, so this is a report of it,
  *  never a copy that could outlive it. */
 export const benchKept = signal<BenchKept | null>(null);

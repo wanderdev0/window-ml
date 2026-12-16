@@ -14,6 +14,7 @@
 // the harness's captured refs) and stays that way. A FULL worker is a separate worker that is never
 // locked — that is why `self.name` is "readonly" or "full", set by the host when it spawns us.
 
+import { benchVarsScript } from "./bench-vars";
 import { PY_PACKAGE_LOADS, PY_LAZY_LOADS, PY_BENCH_BASE_NAMES, PY_STARTUP_PREPARE, pyodideLoadOptions, pinEnvironment } from "./python-env";
 import { DIALECT_FILES, DIALECT_MODULES, DIALECT_NODES } from "./dialect-data";
 import { wrapUserSetup, wrapUserScript, LOADERS_INSTALL, COMPLETE_HELPER, completeIn, RESET, injectInputs, stdoutWriter, bindTableBytes, takeIpc, releaseNamespace, hostRunScript, cancelPath, type PyCompletion } from "./python-runtime";
@@ -86,7 +87,7 @@ type WheelBytes = { filename: string; sha256: string; bytes: ArrayBuffer };
 type RunResult = { ok: boolean; value?: unknown; stdout: string; stdoutDropped?: number; error?: string; ipc?: ArrayBuffer; table?: { columns: string[]; rows: (string | number | null)[][]; rowCount?: number }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; bench?: BenchSession; prewarm?: "warm" | "starting"; notInDialect?: string; installFailed?: boolean; dropped?: { count: number; afterCell: number }; fatal?: boolean };
 /** A kept-state bench namespace after a run: which one it is (`id`, new whenever it is created afresh — a
  *  reset, or the worker restarting under it) and the variables the USER has in it, prelude names excluded. */
-type BenchSession = { id: string; vars: { name: string; type: string }[] };
+type BenchSession = { id: string; vars: { name: string; type: string; repr?: string }[] };
 
 // THE `ml` WIRE (ML_WIRE.md): one pending call per `seq`, matched to the answer the offscreen document
 // relays back. The worker never sees the client handle — the offscreen document stamps it — so this map
@@ -227,14 +228,14 @@ function resetBench(): void {
     for (const { ns } of benchNs.values()) { try { ns.destroy(); } catch { /* already gone */ } }
     benchNs.clear();
 }
-/** The user's names in a bench namespace, with their Python type — prelude bindings and `_` names excluded. */
-function benchVars(py: any, ns: any): BenchSession["vars"] {
-    py.globals.set("_ml_v_ns", ns);
+/** The user's names in a bench namespace, with their Python type — prelude bindings and `_` names excluded. `values`
+ *  adds each one's bounded repr (`bench-vars.ts`): the person's own bench tab asks for it, a run's manifest never does. */
+function benchVars(py: any, ns: any, values = false): BenchSession["vars"] {
+    const g = py.globals.get("dict")();
     try {
-        return JSON.parse(py.runPython(`import json as _jv
-_jv.dumps([{"name": _k, "type": type(_v).__name__} for _k, _v in sorted(_ml_v_ns.items())
-           if not _k.startswith("_") and _k not in ${JSON.stringify([...PY_BENCH_BASE_NAMES, "INJECTED_IMAGE_B64"])}])`) as string);
-    } finally { try { py.globals.delete("_ml_v_ns"); } catch { /* */ } }
+        g.set("_ns", ns);
+        return JSON.parse(py.runPython(benchVarsScript(values, [...PY_BENCH_BASE_NAMES, "INJECTED_IMAGE_B64"]), { globals: g }) as string);
+    } finally { try { g.destroy(); } catch { /* */ } }
 }
 
 // ROOT C: ONE NAMESPACE PER RUN (docs/spec/PYTHON_DIALECT.md "The namespace"). A run's cells share a
@@ -412,7 +413,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         const err = cancelled?.refusal ? `${String(ns.get("_err") ?? "")}${cancelled.refusal}` : ns.get("_err");
         // A kept-state run reports its namespace either way — what you defined before the line that failed
         // is still there, and the bench says so.
-        const keptResult = bench ? { bench: { id: bench.id, vars: benchVars(py, ns) } } : keptRun ? { bench: { id: keptRun.id, vars: benchVars(py, ns) } } : {};
+        const keptResult = bench ? { bench: { id: bench.id, vars: benchVars(py, ns, true) } } : keptRun ? { bench: { id: keptRun.id, vars: benchVars(py, ns) } } : {};
         if (err) return timed({ ok: false, stdout, error: String(err), ...over, ...keptResult });
         // A DataFrame/Series result also arrives structurally ({columns, rows}) so the UI can draw a real table.
         const tableJson = ns.get("_json_table");
@@ -440,7 +441,7 @@ async function run(code: string, image: string | null, hardened: boolean, onStdo
         // The wrapper itself failed (a user syntax error is caught INSIDE it, as `_err`). A kept namespace still exists,
         // and may hold the names earlier cells defined, so the scope manifest rides this result too.
         let keptCatch = {};
-        if (kept) { try { keptCatch = { bench: { id: kept.id, vars: benchVars(py, ns) } }; } catch { /* the namespace is unreadable */ } }
+        if (kept) { try { keptCatch = { bench: { id: kept.id, vars: benchVars(py, ns, !!bench) } }; } catch { /* the namespace is unreadable */ } }
         return timed({ ok: false, stdout: cancelled?.out ?? "", error: String((e && e.message) || e) + (cancelled?.refusal ? `\n${cancelled.refusal}` : ""), ...keptCatch });
     } finally {
         endInterrupt();
