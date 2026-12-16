@@ -891,7 +891,10 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat:not(.list-hidden) .chat-list .chat-row,
 .chat:not(.list-hidden) .chat-list .chat-rt,
 .chat:not(.list-hidden) .chat-list .chat-older {
-    animation: chat-row-in .28s cubic-bezier(.2, .7, .3, 1) both;
+    /* `backwards`, not `both`: a fill that HOLDS the last keyframe keeps `transform` computed as an identity matrix for
+       good, and that makes the element the containing block of a `position: fixed` descendant, so a row's hover card
+       (hover-card.tsx) was placed relative to the row, not the window. The end state is the style's own anyway. */
+    animation: chat-row-in .28s cubic-bezier(.2, .7, .3, 1) backwards;
     animation-delay: 150ms;   /* after the pane's own .24s is most of the way through */
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1351,7 +1354,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     from { opacity: 0; transform: translateY(-5px); }
     to { opacity: 1; transform: none; }
 }
-.chat-row-wrap.revealed { animation: chat-older-in 220ms ease-out both; animation-delay: calc(var(--i, 0) * 26ms); }
+.chat-row-wrap.revealed { animation: chat-older-in 220ms ease-out backwards; animation-delay: calc(var(--i, 0) * 26ms); }
 /* And ONE movement, not two: the list pane's own entrance animates every `.chat-row` it mounts, which a revealed row
    also is — the two together slid it diagonally, each on its own clock. */
 .chat-list .chat-row-wrap.revealed .chat-row { animation: none; }
