@@ -124,6 +124,10 @@ const inflight = new Map<string, AbortController>();
         return resolveApproval(key, norm);
     },
 };
+// TEST-ONLY (SW realm only): how many approval gates are pending, INCLUDING default "ui" gates the external channel
+// cannot list or resolve. The e2e per-test drain counts every gate so a run parked at a human-only gate is reported
+// as parked, not merely as an active run.
+(globalThis as unknown as { __mlPendingApprovalCountForTest?: unknown }).__mlPendingApprovalCountForTest = (): number => pendingApprovals.size;
 
 // Resolves once the startup rehydrate is done — CONTENT_READY awaits it so a page loading right after an SW
 // respawn doesn't miss the in-flight run (the respawn race).

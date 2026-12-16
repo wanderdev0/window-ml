@@ -74,16 +74,23 @@ export function beginTestFakes() {
 /** A drain that is still waiting on live runs after this long names what it is waiting on instead of hanging. */
 const DRAIN_DEADLINE_MS = 15_000;
 
+/** Sentinel a runState call's deadline timer rejects with (distinct from any error a closed worker throws). */
+const RUN_STATE_TIMEOUT = Symbol("runState timeout");
+
 /**
  * Wait for a test's fake traffic to settle: every registered extension idle (no active run, no pending approval
  * gate) and every fake's in-flight replies answered. A model CALL that arrives on any live fake after this call
  * starts is a LEAK and throws, naming the test and the late call — never swallowed, never blamed on the next test.
  * Non-chat probes (a config restore triggers the sidebar's /api/models health check) are not run traffic.
+ * The whole wait, including a runState evaluate that never answers, is bounded by `deadlineMs`; on timeout it
+ * throws `left work running after it ended: N active run(s), M in-flight fake request(s)` (naming the extension
+ * whose runState did not answer when that is what hung).
  * @param {RegisteredFake[]} live the fakes live when teardown began
  * @param {RegisteredExtension[]} exts the extensions launched in this worker
  * @param {string} title the ending test's title
+ * @param {number} [deadlineMs] how long to wait before the timeout error; defaults to the drain's 15 s
  */
-export async function drainTestWindow(live, exts, title) {
+export async function drainTestWindow(live, exts, title, deadlineMs = DRAIN_DEADLINE_MS) {
     // Captured synchronously, before the first await: anything counted after this is traffic from after the test.
     const base = live.map((f) => {
         const s = f.snapshot();
@@ -91,6 +98,7 @@ export async function drainTestWindow(live, exts, title) {
     });
     const closed = new Set();
     const started = Date.now();
+    let active = 0, inflight = 0;
     /** @returns {Error | null} */
     const lateError = () => {
         for (const b of base) {
@@ -103,20 +111,38 @@ export async function drainTestWindow(live, exts, title) {
         }
         return null;
     };
+    /** @param {string} [hung] the extension whose runState stalled, when that is why the deadline hit */
+    const timeoutError = (hung) => new Error(`test "${title}" left work running after it ended: ${active} active run(s), ${inflight} in-flight fake request(s)` +
+        (hung ? ` (${hung} runState did not answer within ${deadlineMs} ms)` : ""));
+    const remaining = () => Math.max(0, deadlineMs - (Date.now() - started));
     for (;;) {
         const late = lateError();
         if (late) throw late;
-        let active = 0, pending = 0;
+        inflight = 0;
+        for (const f of live) if (!f.isStopped?.()) inflight += f.inFlight?.() || 0;
+        if (remaining() <= 0) throw timeoutError();
+        let pending = 0;
+        active = 0;
         for (const e of exts) {
             if (closed.has(e)) continue;
+            const left = remaining();
+            if (left <= 0) throw timeoutError();
+            let timer;
             let st;
-            try { st = await e.runState(); } catch { closed.add(e); continue; }
+            try {
+                st = await Promise.race([
+                    e.runState(),
+                    new Promise((_, reject) => { timer = setTimeout(() => reject(RUN_STATE_TIMEOUT), left); }),
+                ]);
+            } catch (err) {
+                if (err === RUN_STATE_TIMEOUT) throw timeoutError(e.label || "extension");
+                closed.add(e);
+                continue;
+            } finally { clearTimeout(timer); }
             if (!st) { closed.add(e); continue; }
             active += st.active || 0;
             pending += st.pendingApprovals || 0;
         }
-        let inflight = 0;
-        for (const f of live) if (!f.isStopped?.()) inflight += f.inFlight?.() || 0;
         // Re-check after the awaits: a request that landed while we were asking the extension cannot be missed
         // just because the last look said idle.
         const lateAfter = lateError();
@@ -125,10 +151,9 @@ export async function drainTestWindow(live, exts, title) {
             throw new Error(`test "${title}" left a run parked at an approval gate (${pending} pending gate(s), ${active} active run(s))`);
         }
         if (active === 0 && inflight === 0) return;
-        if (Date.now() - started > DRAIN_DEADLINE_MS) {
-            throw new Error(`test "${title}" left work running after it ended: ${active} active run(s), ${inflight} in-flight fake request(s)`);
-        }
-        await new Promise((r) => setTimeout(r, 20));
+        const left = remaining();
+        if (left <= 0) throw timeoutError();
+        await new Promise((r) => setTimeout(r, Math.min(20, left)));
     }
 }
 

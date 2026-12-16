@@ -460,11 +460,17 @@ thing. The parts:
   `test` from `fake-log-fixture.mjs`, whose automatic fixture attaches the log for each spec file a worker
   loads; `tests/fake-llm-log.test.mjs` fails if any spec imports `test` straight from `@playwright/test`.
   The same fixture drains the test's fake window at teardown: it waits until every extension launched in the
-  worker has no active run or pending approval gate and every fake reply in flight is answered. A model call that
-  arrives on a fake after the test body ended throws on THAT test (`left a late model call after it ended`), never
-  swallowed into the next test's script cursor (a non-chat health probe, e.g. `/api/models` after a config
-  restore, is not run traffic); a run left parked at an approval gate or live past the drain's diagnostic deadline
-  fails it by name too.
+  worker has no active run or pending approval gate (every gate, including default "ui" gates the external channel
+  does not list) and every fake reply in flight is answered. A model call that arrives on a fake after the test
+  body ended throws on THAT test (`left a late model call after it ended`), never swallowed into the next test's
+  script cursor (a non-chat health probe, e.g. `/api/models` after a config restore, is not run traffic); a run
+  left parked at an approval gate throws `left a run parked at an approval gate (N pending gate(s), M active
+  run(s))`; work still live at the drain's 15 s deadline — or a `runState` evaluate that never answers within the
+  time left — throws `left work running after it ended: N active run(s), M in-flight fake request(s)`, naming the
+  stalled extension's `runState` when that is what hung. The deadline is `drainTestWindow`'s `deadlineMs`
+  parameter; `tests/fake-llm-log.test.mjs` pins polling until idle, the deadline message and a hung `runState`,
+  and `tests/e2e/drain.spec.mjs` is one expected-failing row (`test.fail`) whose run makes its second model call
+  during the drain.
   CI uploads `test-results/`
   on every shard run (`if-no-files-found: ignore`), so a flaky pass's failed-attempt log is an artifact
   too: `gh run download <run> -n e2e-results-<shard>`.

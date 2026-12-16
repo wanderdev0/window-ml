@@ -136,6 +136,32 @@ test("drainTestWindow fails a run left parked at an approval gate instead of wai
         (e) => /test "the parked row" left a run parked at an approval gate \(1 pending gate\(s\), 1 active run\(s\)\)/.test(e.message),
     );
 });
+test("drainTestWindow polls until an active run ends, even with no call or reply in flight", async () => {
+    const fake = { origin: "http://active", snapshot: () => ({ calls: [], requests: [] }), inFlight: () => 0 };
+    let polls = 0;
+    const ext = { runState: async () => ({ active: ++polls < 4 ? 1 : 0, pendingApprovals: 0 }) };
+    await drainTestWindow([fake], [ext], "the active row", 2000);
+    assert.equal(polls, 4, "drain kept polling while the extension reported an active run");
+});
+
+test("drainTestWindow fails on its deadline when a run stays active, naming active runs and in-flight replies", async () => {
+    const fake = { origin: "http://stuck", snapshot: () => ({ calls: [], requests: [] }), inFlight: () => 0 };
+    const ext = { runState: async () => ({ active: 1, pendingApprovals: 0 }) };
+    await assert.rejects(
+        () => drainTestWindow([fake], [ext], "the stuck row", 200),
+        (e) => /test "the stuck row" left work running after it ended: 1 active run\(s\), 0 in-flight fake request\(s\)$/.test(e.message),
+    );
+});
+
+test("drainTestWindow bounds a runState that never answers by its deadline and names the extension", async () => {
+    const fake = { origin: "http://hung", snapshot: () => ({ calls: [], requests: [] }), inFlight: () => 0 };
+    const ext = { label: "hung-ext", runState: () => new Promise(() => {}) };
+    await assert.rejects(
+        () => drainTestWindow([fake], [ext], "the hung row", 200),
+        (e) => /test "the hung row" left work running after it ended: 0 active run\(s\), 0 in-flight fake request\(s\) \(hung-ext runState did not answer within 200 ms\)$/.test(e.message),
+    );
+});
+
 
 // --- shouldAttachFakeLog: every status Playwright can report ---
 test("shouldAttachFakeLog writes nothing for a clean pass or expected failure, and attaches on any other status or a retry", () => {
