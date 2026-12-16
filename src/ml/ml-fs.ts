@@ -16,6 +16,7 @@
 
 import { quotedPath, statFsOf, type FsSpace } from "../python/files-reader";
 import { FsCore, FileHandle } from "./ml-fs-handle";
+import { nameMembers, COPYFILE_EXCL } from "./ml-fs-names";
 import { codeError, unsupported, abortError, ML_FS_READ_MAX, nodeError, noCallback, encodingOf, decode, asNodeError, NodeError, DESC } from "./ml-fs-node";
 export { ML_FS_READFILE_MAX, ML_FS_READ_MAX } from "./ml-fs-node";
 
@@ -54,7 +55,7 @@ export const ML_FS_CWD = "/files/agent";
 const PAGE = 500;
 
 /** Node's `fs.constants`, the access modes and the read-only open flag. */
-const CONSTANTS = Object.freeze({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0 });
+const CONSTANTS = Object.freeze({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, COPYFILE_EXCL });
 
 /** What `openWrite` starts a file as (files-reader.ts `WriteFlags`): empty, its old bytes, its old bytes if it exists, only if new. */
 type ReaderFlag = "w" | "a" | "r+" | "x";
@@ -75,7 +76,6 @@ const UNSUPPORTED: Record<string, string> = {
     createWriteStream: "use open() with handle.write()",
     watch: "nothing watches the session's files", watchFile: "nothing watches the session's files", unwatchFile: "nothing watches the session's files",
     fchmod: "fs/promises has no fchmod",
-    mkdtemp: "make a folder under /files/agent with mkdir",
 };
 
 /**
@@ -91,8 +91,8 @@ const OWNER_OPS: Record<string, string> = { chown: "chown", lchown: "lchown" };
 /** The members that write through an open file: EROFS under Node's syscall name while writes are off. */
 const FILE_WRITES: Record<string, string> = { writeFile: "open", appendFile: "open", truncate: "open" };
 
-/** The name changes, each EROFS under Node's syscall name until they land. */
-const NAME_WRITES: Record<string, string> = { mkdir: "mkdir", rmdir: "rmdir", rm: "rm", unlink: "unlink", rename: "rename", copyFile: "copyfile", cp: "cp" };
+/** The name changes (ml-fs-names.ts), each by Node's syscall name: EROFS under it while writes are off. */
+export const ML_FS_NAME_WRITES: Readonly<Record<string, string>> = Object.freeze({ mkdir: "mkdir", rmdir: "rmdir", rm: "rm", unlink: "unlink", rename: "rename", copyFile: "copyfile", cp: "cp", mkdtemp: "mkdtemp" });
 
 /** A path as the caller gave it, checked as Node checks it. */
 function pathArg(p: unknown): string {
@@ -503,7 +503,8 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
     // EROFS until it lands.
     const erofs = (syscall: string) => async (path: unknown) => { throw nodeError("EROFS", syscall, typeof path === "string" ? path : undefined); };
     if (!writes) for (const [name, syscall] of Object.entries(FILE_WRITES)) members[name] = erofs(syscall);
-    for (const [name, syscall] of Object.entries(NAME_WRITES)) members[name] = erofs(syscall);
+    if (writes) Object.assign(members, nameMembers({ call, ask, locate, listAll, pathArg }));
+    else for (const [name, syscall] of Object.entries(ML_FS_NAME_WRITES)) members[name] = erofs(syscall);
 
     const fs: Record<string, unknown> = {};
     for (const [name, fn] of Object.entries(members)) {

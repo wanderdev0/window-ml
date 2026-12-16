@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { fsOver } from "./ml-fs-harness.mjs";
-import { ML_FS_READFILE_MAX, ML_FS_READ_MAX, ML_FS_ROOTS, FS_WRITE_OPS, ML_FS_CWD, resolveFsPath, Stats, Dirent } from "../src/ml/ml-fs.ts";
+import { ML_FS_READFILE_MAX, ML_FS_READ_MAX, ML_FS_ROOTS, FS_WRITE_OPS, ML_FS_CWD, ML_FS_NAME_WRITES, resolveFsPath, Stats, Dirent } from "../src/ml/ml-fs.ts";
 import { isoServer, ISO_REFUSED, ISO_FS_ASK_MAX, fsArgsOk } from "../src/sw/iso-channel.ts";
 import { fsServer, FS_IDLE_MS, FS_CHANNELS_MAX } from "../src/session/fs-serve.ts";
 import { fsCallFor, FS_CALL_FAILED } from "../src/sw/sw-fs-call.ts";
@@ -372,7 +372,7 @@ test("every *Sync member, every callback form and each listed member refuses at 
     for (const name of ["readFileSync", "existsSync", "statSync", "writeFileSync"]) assert.throws(() => fs[name]("/files"), { code: "ERR_ML_FS_UNSUPPORTED", message: /await ml\.fs\./ }, name);
     assert.throws(() => fs.readFile("/files/attached/h1/notes.txt", () => {}), { code: "ERR_ML_FS_UNSUPPORTED", message: /promise form/ });
     assert.throws(() => fs.stat("/files", "x", () => {}), { code: "ERR_ML_FS_UNSUPPORTED" });
-    for (const name of ["createWriteStream", "watch", "watchFile", "unwatchFile", "fchmod", "mkdtemp"])
+    for (const name of ["createWriteStream", "watch", "watchFile", "unwatchFile", "fchmod"])
         assert.throws(() => fs[name]("/files"), { code: "ERR_ML_FS_UNSUPPORTED" }, name);
     // statfs left this list: a member (ml-fs-space.test.mjs), a promise at the call, never a throw.
     const statfs = fs.statfs("/files");
@@ -449,7 +449,9 @@ test("an encoding outside the list is refused by name, with the list", T, async 
 test("while writes are off, every write member, a write flag, and a readFile with a write flag reject EROFS without reaching the reader", T, async () => {
     const { fs, sent } = files();
     const before = sent.length;
-    for (const [name, syscall] of [["writeFile", "open"], ["appendFile", "open"], ["mkdir", "mkdir"], ["rmdir", "rmdir"], ["rm", "rm"], ["unlink", "unlink"], ["rename", "rename"], ["copyFile", "copyfile"], ["cp", "cp"], ["truncate", "open"]]) {
+    // The name changes enumerated from the binding's own list, so a member added to it is asked here unedited.
+    assert.deepEqual(Object.keys(ML_FS_NAME_WRITES).sort(), ["copyFile", "cp", "mkdir", "mkdtemp", "rename", "rm", "rmdir", "unlink"]);
+    for (const [name, syscall] of [["writeFile", "open"], ["appendFile", "open"], ["truncate", "open"], ...Object.entries(ML_FS_NAME_WRITES)]) {
         const e = await fails(fs[name]("/files/agent/x", "data"));
         assert.deepEqual([e.code, e.syscall], ["EROFS", syscall], name);
     }

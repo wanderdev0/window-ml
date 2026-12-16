@@ -1,0 +1,205 @@
+// ml-fs-names.test.mjs — `ml.fs`'s name changes with writes ON (ml-fs-harness.mjs, `writes: true`): mkdir, rmdir, rm,
+// unlink, rename, copyFile, cp and mkdtemp against Node's fs/promises on a temp directory; each call one transaction,
+// so a failure lands nothing; where they may act (agent/ only). With writes off each is EROFS (ml-fs.test.mjs). Spec:
+// docs/spec/FILE_ATTACHMENTS.md, "`ml.fs`: Node's `fs/promises`, with a session's files as its disk" and "Writes".
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import nodeFsp from "node:fs/promises";
+import nodeFs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fsOver } from "./ml-fs-harness.mjs";
+
+const T = { timeout: 10000 };
+
+/** A writable session: one attachment, `agent/` empty. */
+const writable = (over = {}) => fsOver({ writes: true, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] }, ...over });
+
+/** The code, syscall and path of a rejection. */
+const fails = async (p) => { try { await p; } catch (e) { return { code: e.code, syscall: e.syscall, path: e.path }; } assert.fail("did not reject"); };
+
+let tmp;
+before(async () => { tmp = await nodeFsp.mkdtemp(path.join(os.tmpdir(), "mlfs-n-")); });
+after(async () => { if (tmp) await nodeFsp.rm(tmp, { recursive: true, force: true }); });
+
+/** A value reduced to what is compared: the temp prefix as `/files/agent`. */
+function norm(v, root) {
+    if (typeof v === "string") return v.split(root).join("/files/agent");
+    if (Array.isArray(v)) return v.map((x) => norm(x, root));
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, norm(x, root)]));
+    return v;
+}
+
+/** What a script came to: its value, or its error's code, syscall and path (an `ERR_*` error's code alone: Node's message is its own). */
+async function outcome(script, fs, P, root) {
+    try { return { ok: norm(await script(fs, P), root) }; }
+    catch (e) { return { err: String(e.code).startsWith("ERR_") ? { code: e.code } : { code: e.code, syscall: e.syscall, path: norm(e.path, root) } }; }
+}
+
+/** Every path under the folder, sorted, folders marked with a slash: what a change left. */
+const tree = async (fs, P) => {
+    const out = [];
+    for (const e of await fs.readdir(P(""), { recursive: true, withFileTypes: true })) {
+        const rel = path.posix.join(path.relative(P(""), e.parentPath ?? e.path).split(path.sep).join("/"), e.name);
+        out.push(e.isDirectory() ? `${rel}/` : rel);
+    }
+    return out.sort();
+};
+
+/** A file of `text`, its folders made first. */
+const put = async (fs, P, rel, text = rel) => { const d = rel.split("/").slice(0, -1).join("/"); if (d) await fs.mkdir(P(d), { recursive: true }); await fs.writeFile(P(rel), text); };
+
+// --- Node parity: one corpus of name-change scripts, run on Node's fs/promises and on ml.fs ---
+
+/** Each script gets a fresh folder on each side, so the rows are independent. */
+const NAMES_CORPUS = {
+    "mkdir, then it is a folder": async (fs, P) => { await fs.mkdir(P("d")); return [(await fs.stat(P("d"))).isDirectory(), await tree(fs, P)]; },
+    "mkdir on an existing folder is EEXIST": async (fs, P) => { await fs.mkdir(P("d")); await fs.mkdir(P("d")); },
+    "mkdir on an existing file is EEXIST": async (fs, P) => { await put(fs, P, "f"); await fs.mkdir(P("f")); },
+    "mkdir under a missing folder is ENOENT": async (fs, P) => { await fs.mkdir(P("a/b")); },
+    "mkdir recursive resolves to the first folder made": async (fs, P) => { await fs.mkdir(P("a")); return [await fs.mkdir(P("a/b/c"), { recursive: true }), await tree(fs, P)]; },
+    "mkdir recursive on an existing folder resolves to undefined": async (fs, P) => { await fs.mkdir(P("a")); return [await fs.mkdir(P("a"), { recursive: true }) ?? "undefined"]; },
+    "mkdir recursive through a file is ENOTDIR": async (fs, P) => { await put(fs, P, "f"); await fs.mkdir(P("f/x/y"), { recursive: true }); },
+    "rmdir an empty folder": async (fs, P) => { await fs.mkdir(P("d")); await fs.rmdir(P("d")); return tree(fs, P); },
+    "rmdir a folder with a file is ENOTEMPTY": async (fs, P) => { await put(fs, P, "d/f"); await fs.rmdir(P("d")); },
+    "rmdir a file is ENOTDIR": async (fs, P) => { await put(fs, P, "f"); await fs.rmdir(P("f")); },
+    "rmdir a missing folder is ENOENT": async (fs, P) => { await fs.rmdir(P("d")); },
+    "unlink a file": async (fs, P) => { await put(fs, P, "f"); await fs.unlink(P("f")); return tree(fs, P); },
+    "unlink a missing file is ENOENT": async (fs, P) => { await fs.unlink(P("f")); },
+    "rm a file": async (fs, P) => { await put(fs, P, "f"); await fs.rm(P("f")); return tree(fs, P); },
+    "rm a missing path is ENOENT": async (fs, P) => { await fs.rm(P("f")); },
+    "rm a missing path with force is nothing": async (fs, P) => { await fs.rm(P("f"), { force: true }); return tree(fs, P); },
+    "rm a folder without recursive is ERR_FS_EISDIR": async (fs, P) => { await fs.mkdir(P("d")); await fs.rm(P("d")); },
+    "rm recursive takes the tree": async (fs, P) => { await put(fs, P, "d/a"); await put(fs, P, "d/e/b"); await put(fs, P, "keep"); await fs.rm(P("d"), { recursive: true }); return tree(fs, P); },
+    "rename a file": async (fs, P) => { await put(fs, P, "a", "A"); await fs.rename(P("a"), P("b")); return [await tree(fs, P), await fs.readFile(P("b"), "utf8")]; },
+    "rename onto an existing file replaces it": async (fs, P) => { await put(fs, P, "a", "A"); await put(fs, P, "b", "B"); await fs.rename(P("a"), P("b")); return [await tree(fs, P), await fs.readFile(P("b"), "utf8")]; },
+    "rename a folder moves what is under it": async (fs, P) => { await put(fs, P, "d/e/f"); await fs.rename(P("d"), P("m")); return tree(fs, P); },
+    "rename onto itself is nothing": async (fs, P) => { await put(fs, P, "a"); await fs.rename(P("a"), P("a")); return tree(fs, P); },
+    "rename a folder into itself is EINVAL": async (fs, P) => { await fs.mkdir(P("d")); await fs.rename(P("d"), P("d/in")); },
+    "rename a missing path is ENOENT": async (fs, P) => { await fs.rename(P("a"), P("b")); },
+    "rename a folder onto a file is ENOTDIR": async (fs, P) => { await fs.mkdir(P("d")); await put(fs, P, "f"); await fs.rename(P("d"), P("f")); },
+    "copyFile": async (fs, P) => { await put(fs, P, "a", "A"); await fs.copyFile(P("a"), P("b")); return [await tree(fs, P), await fs.readFile(P("b"), "utf8")]; },
+    "copyFile over an existing file replaces it": async (fs, P) => { await put(fs, P, "a", "A"); await put(fs, P, "b", "B"); await fs.copyFile(P("a"), P("b")); return fs.readFile(P("b"), "utf8"); },
+    "copyFile with COPYFILE_EXCL onto an existing file is EEXIST": async (fs, P) => { await put(fs, P, "a"); await put(fs, P, "b"); await fs.copyFile(P("a"), P("b"), fs.constants.COPYFILE_EXCL); },
+    "copyFile of a missing file is ENOENT": async (fs, P) => { await fs.copyFile(P("a"), P("b")); },
+    "cp a file": async (fs, P) => { await put(fs, P, "a", "A"); await fs.cp(P("a"), P("b")); return [await tree(fs, P), await fs.readFile(P("b"), "utf8")]; },
+    "cp a file makes the folders on the way": async (fs, P) => { await put(fs, P, "a", "A"); await fs.cp(P("a"), P("x/y/b")); return tree(fs, P); },
+    "cp a folder recursive": async (fs, P) => { await put(fs, P, "d/a"); await put(fs, P, "d/e/b"); await fs.cp(P("d"), P("c"), { recursive: true }); return tree(fs, P); },
+    "cp a folder onto a folder merges": async (fs, P) => { await put(fs, P, "d/a", "new"); await put(fs, P, "c/a", "old"); await put(fs, P, "c/z"); await fs.cp(P("d"), P("c"), { recursive: true }); return [await tree(fs, P), await fs.readFile(P("c/a"), "utf8")]; },
+    "cp a folder without recursive is ERR_FS_EISDIR": async (fs, P) => { await fs.mkdir(P("d")); await fs.cp(P("d"), P("c")); },
+    "cp with force off keeps the file there": async (fs, P) => { await put(fs, P, "a", "A"); await put(fs, P, "b", "B"); await fs.cp(P("a"), P("b"), { force: false }); return fs.readFile(P("b"), "utf8"); },
+    "cp with errorOnExist is ERR_FS_CP_EEXIST": async (fs, P) => { await put(fs, P, "a"); await put(fs, P, "b"); await fs.cp(P("a"), P("b"), { force: false, errorOnExist: true }); },
+    "cp a folder into itself is ERR_FS_CP_EINVAL": async (fs, P) => { await put(fs, P, "d/a"); await fs.cp(P("d"), P("d/in"), { recursive: true }); },
+    "cp onto itself is ERR_FS_CP_EINVAL": async (fs, P) => { await put(fs, P, "a"); await fs.cp(P("a"), P("a")); },
+    "cp a file onto a folder is ERR_FS_CP_NON_DIR_TO_DIR": async (fs, P) => { await put(fs, P, "a"); await fs.mkdir(P("d")); await fs.cp(P("a"), P("d")); },
+    "cp a folder onto a file is ERR_FS_CP_DIR_TO_NON_DIR": async (fs, P) => { await fs.mkdir(P("d")); await put(fs, P, "f"); await fs.cp(P("d"), P("f"), { recursive: true }); },
+    "cp a missing path is ENOENT": async (fs, P) => { await fs.cp(P("a"), P("b")); },
+    "mkdtemp makes a folder: the prefix and six characters": async (fs, P) => {
+        const made = await fs.mkdtemp(P("t-"));
+        return [made.startsWith(P("t-")), made.length - P("t-").length, (await fs.stat(made)).isDirectory()];
+    },
+};
+
+/**
+ * The rows where Linux and macOS answer differently: what Linux says, which the mount follows. Run on Node only on Linux.
+ * Unlinking a folder is EISDIR on Linux (EPERM on macOS); a file renamed onto a folder is EISDIR on Linux; a folder onto a
+ * non-empty folder is ENOTEMPTY on both, but macOS's is EEXIST under some volumes.
+ */
+const LINUX_ROWS = {
+    "unlink a folder is EISDIR": [async (fs, P) => { await fs.mkdir(P("d")); await fs.unlink(P("d")); }, { err: { code: "EISDIR", syscall: "unlink", path: "/files/agent/d" } }],
+    "rename a file onto a folder is EISDIR": [async (fs, P) => { await put(fs, P, "f"); await fs.mkdir(P("d")); await fs.rename(P("f"), P("d")); }, { err: { code: "EISDIR", syscall: "rename", path: "/files/agent/f" } }],
+    "rename a folder onto a non-empty folder is ENOTEMPTY": [async (fs, P) => { await fs.mkdir(P("a")); await put(fs, P, "b/x"); await fs.rename(P("a"), P("b")); }, { err: { code: "ENOTEMPTY", syscall: "rename", path: "/files/agent/a" } }],
+};
+
+let n = 0;
+for (const [name, script] of Object.entries(NAMES_CORPUS)) {
+    test(`parity: ${name}`, T, async () => {
+        const dir = path.join(tmp, `case${n++}`);
+        await nodeFsp.mkdir(dir);
+        const NODE_P = (rel) => (rel ? path.join(dir, rel) : dir);
+        const ML_P = (rel) => (rel ? `/files/agent/${rel}` : "/files/agent");
+        const node = await outcome(script, nodeFsp, NODE_P, dir);
+        const mine = await outcome(script, writable().fs, ML_P, dir);
+        assert.deepEqual(mine, node);
+    });
+}
+
+for (const [name, [script, linux]] of Object.entries(LINUX_ROWS)) {
+    test(`parity (Linux's answer): ${name}`, T, async () => {
+        const dir = path.join(tmp, `case${n++}`);
+        await nodeFsp.mkdir(dir);
+        assert.deepEqual(await outcome(script, writable().fs, (rel) => (rel ? `/files/agent/${rel}` : "/files/agent"), dir), linux);
+        if (process.platform === "linux") assert.deepEqual(await outcome(script, nodeFsp, (rel) => (rel ? path.join(dir, rel) : dir), dir), linux);
+    });
+}
+
+// --- where a name change may act: agent/ only, each call whole or not at all ---
+
+test("a name change outside agent/ is EROFS and changes nothing: attached/, the root, /files/agent itself", T, async () => {
+    const { fs, committed } = writable();
+    const f = "/files/attached/h1/notes.txt";
+    const rows = [
+        [() => fs.mkdir("/files/attached/d"), "mkdir"], [() => fs.unlink(f), "unlink"], [() => fs.rm(f), "rm"],
+        [() => fs.rmdir("/files/attached/h1"), "rmdir"], [() => fs.rename(f, "/files/agent/x"), "rename"], [() => fs.rename("/files/agent", "/files/agent2"), "rename"],
+        [() => fs.copyFile("/files/agent/none", f), "copyfile"], [() => fs.rmdir("/files/agent"), "rmdir"], [() => fs.mkdir("/files/d"), "mkdir"],
+    ];
+    await fs.writeFile("/files/agent/none", "x");
+    for (const [call, syscall] of rows) {
+        const e = await fails(call());
+        assert.equal(e.code, "EROFS", `${syscall} ${JSON.stringify(e)}`);
+    }
+    assert.equal(await fs.readFile(f, "utf8"), "attached text");
+    assert.equal(committed.length, 1, "only the writeFile landed");
+});
+
+test("copyFile and cp read from attached/ into agent/: the person's file stays, the copy is code's", T, async () => {
+    const { fs } = writable();
+    await fs.copyFile("/files/attached/h1/notes.txt", "/files/agent/copy.txt");
+    await fs.cp("/files/attached/h1", "/files/agent/h1", { recursive: true });
+    assert.equal(await fs.readFile("/files/agent/copy.txt", "utf8"), "attached text");
+    assert.deepEqual(await fs.readdir("/files/agent/h1"), ["notes.txt"]);
+    assert.equal((await fs.stat("/files/agent/copy.txt")).mode, 0o100644);
+    assert.equal((await fs.stat("/files/attached/h1/notes.txt")).mode, 0o100444);
+});
+
+test("a cp that fails part-way lands nothing: one transaction", T, async () => {
+    const { fs } = writable();
+    await fs.mkdir("/files/agent/src/z", { recursive: true });
+    await fs.writeFile("/files/agent/src/a", "a");
+    await fs.writeFile("/files/agent/src/z/b", "b");
+    // The destination holds a file where the tree has a folder: refused after a's copy was queued.
+    await fs.mkdir("/files/agent/dst");
+    await fs.writeFile("/files/agent/dst/z", "file");
+    assert.equal((await fails(fs.cp("/files/agent/src", "/files/agent/dst", { recursive: true }))).code, "ERR_FS_CP_DIR_TO_NON_DIR");
+    assert.deepEqual((await fs.readdir("/files/agent/dst")).sort(), ["z"]);
+});
+
+test("an rm -r that fails at its last step lands nothing: rm of /files/agent is EROFS and keeps every file", T, async () => {
+    const { fs } = writable();
+    await fs.writeFile("/files/agent/a", "a");
+    await fs.mkdir("/files/agent/d");
+    assert.equal((await fails(fs.rm("/files/agent", { recursive: true }))).code, "EROFS");
+    assert.deepEqual((await fs.readdir("/files/agent")).sort(), ["a", "d"]);
+});
+
+test("cp from a @tool: pointer, a value, or with filter is ERR_ML_FS_UNSUPPORTED, and reaches the reader with nothing", T, async () => {
+    const { fs, sent } = writable();
+    const before = sent.length;
+    for (const [src, o] of [["@tool:abc", undefined], [{ token: "@tool:abc" }, undefined], ["/files/agent/a", { filter: () => true }]]) {
+        assert.equal((await fails(fs.cp(src, "/files/agent/b", o))).code, "ERR_ML_FS_UNSUPPORTED", JSON.stringify(src));
+    }
+    assert.equal(sent.length, before);
+});
+
+test("mkdtemp, mkdir and cp make no name holding a marker a masked name is shown with: EACCES, reserved", T, async () => {
+    const { fs } = writable();
+    await fs.writeFile("/files/agent/a", "a");
+    for (const [call, p] of [[() => fs.mkdir("/files/agent/[REDACTED]"), "mkdir"], [() => fs.mkdtemp("/files/agent/[REDACTED]-"), "mkdtemp"], [() => fs.cp("/files/agent/a", "/files/agent/[REDACTED]/a"), "cp"], [() => fs.rename("/files/agent/a", "/files/agent/x[REDACTED:TOK]"), "rename"], [() => fs.copyFile("/files/agent/a", "/files/agent/[REDACTED].txt"), "copyfile"]]) {
+        assert.equal((await fails(call())).code, "EACCES", p);
+    }
+    assert.deepEqual(await fs.readdir("/files/agent"), ["a"]);
+});
+
+test("the mode bit of copyFile is fs.constants.COPYFILE_EXCL, as Node's", () => {
+    assert.equal(writable().fs.constants.COPYFILE_EXCL, nodeFs.constants.COPYFILE_EXCL);
+});
