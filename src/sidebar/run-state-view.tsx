@@ -9,7 +9,7 @@ import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { JsonNode, copyableValue } from "./transcript/json-tree";
 import { PanelHead } from "./panel-head";
-import { highlightJs } from "./code/js-syntax";
+import { declaredNames, highlightJs } from "./code/js-syntax";
 import { TipText, cursorTipOn, type CtxItem } from "./ui-kit";
 import { useCopy } from "./copy-hash";
 import { MAX_CONSOLE_CHARS, MAX_NOTE_CHARS, MAX_SHARED_WATCHES, MAX_WATCH_CHARS, MAX_WATCHES, SHARED_WATCHES_KEY, WATCH_NOTES_KEY, panelPath, shareable, watchNotes, type ConsoleResult, type WatchResult, type WatchShape } from "../state-watch";
@@ -418,6 +418,12 @@ function ConsoleRow({ e }: { e: ConsoleEntry }) {
     );
 }
 
+/** What the console's editor offers at the caret: the shape's completion (`completeWatch`) plus the names the text itself
+ *  declares, read from its syntax and nothing else (no value is evaluated, none looked up). */
+export function consoleSuggest(code: string, caret: number, shape: WatchShape | undefined): WatchCompletion[] {
+    return completeWatch(code, caret, shape, declaredNames(code, caret));
+}
+
 /** The console's INPUT (spec, "A console beside it"): the bench's code editor, in which the watch's language is typed as a
  *  program and run once when Enter is pressed, against this run's state. Read-only, so it asks no one: it cannot write,
  *  reach the page, fetch or spend tokens. Enter runs, Shift+Enter is a new line, Up and Down on the first and last line
@@ -442,7 +448,7 @@ function ConsoleInput({ run, shape, placeholder, onRan }: { run: string; shape: 
         onRan();
     };
     return <CodeEditor class="bench-code rstate-code" value={draft} onChange={(v) => setDraft(v.slice(0, MAX_CONSOLE_CHARS))} language="javascript"
-        placeholder={placeholder} submit={submit} recall={recall} suggest={(code, caret) => completeWatch(code, caret, shape)} />;
+        placeholder={placeholder} submit={submit} recall={recall} suggest={(code, caret) => consoleSuggest(code, caret, shape)} />;
 }
 
 /** The ENTRIES tab: each entry of this run as it ran, newest last, scrolled to the newest, and the clear that empties this
