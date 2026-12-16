@@ -1049,6 +1049,8 @@ test("python bench: a `variables` tab sits beside stdout and value, lists the ke
     tabByLabel(w, "variables").click();
     await w.flush();
     assert.equal(w.shadow.querySelector(".bench-tab.on").textContent, "variables");
+    assert.deepEqual([...w.shadow.querySelectorAll('[role=tab][aria-selected="true"]')].map((b) => b.textContent), ["variables"],
+        "exactly one tab is selected: the section the auto-pick chose is not also marked selected");
     const body = w.shadow.querySelector(".bench-outbody");
     assert.match(body.textContent, /kept between runs/);
     assert.deepEqual([...body.querySelectorAll(".bench-env-list li")].map((li) => li.textContent), ["iint", "timemodule"], "name, then type");
@@ -1082,6 +1084,36 @@ test("python bench: with nothing kept the variables tab is still there, empty, w
     assert.match(body.textContent, /None yet\. Anything a script defines at its top level is kept for the next run\./);
     assert.equal(body.querySelectorAll(".bench-env-list li").length, 0);
     assert.ok(body.querySelector(".bench-env-reset").disabled);
+});
+
+test("python bench: a variable's name is drawn as text, never as markup", async () => {
+    const name = "<img src=x onerror=alert(1)>";
+    const w = await benchWithKept({ id: "ns2", vars: [{ name, type: "int" }] });
+    tabByLabel(w, "variables").click();
+    await w.flush();
+    const list = w.shadow.querySelector(".bench-outbody .bench-env-list");
+    assert.equal(list.querySelector("li code").textContent, name, "the name verbatim, as the person's code spelled it");
+    assert.equal(w.shadow.querySelector(".bench-outbody img"), null, "no element was made from the name");
+});
+
+test("python bench: a run that has not answered yet shows the running state, not the kept variables", async () => {
+    let calls = 0;
+    const w = await loadSidebarWorld({ pythonExec: (p) => p.benchReset || p.env ? { ok: true }
+        : ++calls === 1 ? { ok: true, value: 1, stdout: "", bench: KEPT } : new Promise(() => {}) });
+    w.shadow.querySelector('[aria-label="Python bench"]').click();
+    await w.tick();
+    const ta = w.shadow.querySelector(".bench-code textarea");
+    ta.value = "i = 1";
+    ta.dispatchEvent(new w.window.Event("input"));
+    await w.tick();
+    w.shadow.querySelector(".bench-play").click();
+    await w.tick();
+    assert.ok(tabByLabel(w, "variables"), "positive control: the first run kept variables, so the tab is offered");
+    w.shadow.querySelector(".bench-play").click();
+    await w.tick();
+    assert.equal(calls, 2, "positive control: the second run started and has not answered");
+    assert.match(w.shadow.querySelector(".bench-outbody").textContent, /running…/, "the body is the running state");
+    assert.equal(tabByLabel(w, "variables").getAttribute("aria-selected"), "false", "the variables tab is not selected while it runs");
 });
 
 test("python bench: a returned DataFrame renders as a real table (PyDfTable), not a text repr", async () => {
