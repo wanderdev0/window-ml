@@ -87,7 +87,7 @@ export function SessionActions({ store, s, rt, title, onExport, onPicked, withGr
     const key: SessionKey = `${s.id.runtime}:${s.id.hash}`;
     const peek = usePeek(store, s.id, rt, key, s);
     const [page, setPage] = useState<"main" | "groups">("main");
-    if (page === "groups") return <GroupPage sessionKey={key} onBack={() => setPage("main")} onPicked={onPicked} />;
+    if (page === "groups") return <GroupPage store={store} sessionKey={key} onBack={() => setPage("main")} onPicked={onPicked} />;
     const pinnedNow = isPinned(s);
     const act = (run: () => void) => () => { onPicked(); run(); };
     return (
@@ -127,12 +127,14 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
         document.addEventListener("keydown", onKey);
         window.addEventListener("resize", close);
         // The list scrolling under an open menu would leave it pointing at a different row.
-        document.addEventListener("scroll", close, true);
+        // The menu's own scrolling (a long list of groups) is not the list scrolling away from under it.
+        const onScroll = (e: Event) => { if (!menu.current?.contains(e.target as Node)) close(); };
+        document.addEventListener("scroll", onScroll, true);
         return () => {
             document.removeEventListener("pointerdown", onDown);
             document.removeEventListener("keydown", onKey);
             window.removeEventListener("resize", close);
-            document.removeEventListener("scroll", close, true);
+            document.removeEventListener("scroll", onScroll, true);
         };
     }, [!!at]);
     const open = () => {

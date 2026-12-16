@@ -1,7 +1,7 @@
 # Spec: session groups in the chat page's list
 
-**Status: PROPOSED** (2026-12-16). Built on the web build and the extension's chat page as an unreleased first
-slice; the phone app is a separate PR. Per device only: see "Out of scope".
+**Status: BUILT** for the web build and the extension's chat page (2026-12-16). NOT built: the phone app (a separate
+PR) and any sync between devices. Per device only: see "Out of scope".
 
 ## What it is
 
@@ -25,7 +25,8 @@ SessionGroup { id, name, color, folded, keys }
 collapsed, empty allowed (drawn as "Unnamed group", the picker's word). `keys` are full session keys, `runtime:hash`,
 in the order they are drawn; a key is split on the LAST colon when its runtime is wanted (`runtimeOfKey`). A key is in
 at most one group. The groups themselves are an ordered array, drawn in the order they were made. The rules are
-`src/chat/session-groups.ts`, which is pure and imports nothing, so the phone's bundle can take it.
+`src/chat/session-groups.ts`, which is pure and imports only `src/chat/pin-order.ts` (itself import-free, and already shared with the phone), so the
+phone's bundle can take it.
 
 Bounds, on read as well as on write: 30 groups, 300 members each. A stored value of another shape reads as no
 groups (see "The upgrade").
@@ -41,6 +42,13 @@ A group's name, colour, fold and membership never reach a runtime, the hub, anot
 export, or anything a model reads. There is no contract command, no runtime change and no hub change. The backup
 inventory has no entry for the key, so a backup leaves it out, and the export code never names it; both are tests
 (`tests/session-groups.test.mjs`).
+
+## Search
+
+The search page draws results UNGROUPED, as it draws them ungrouped from Pinned: one flat list, newest first, each
+row with its date, because a search answers "which session", and a session found must open the same from wherever it
+was filed. A grouped session is found like any other, once, and the list beside the page still shows it in its
+group. (`tests/e2e/chat-web.spec.mjs`, "a grouped session found by search".)
 
 ## Where a session is drawn
 
@@ -73,8 +81,18 @@ Membership is by key and nothing is checked against the runtime on read.
 - Session archived, deleted by another device, expired by the runtime, runtime unpaired or unreachable: the key
   stays stored and draws nothing, like a pin whose session is gone. If the session comes back (unarchived, the
   runtime re-paired or online again) it is where it was. A stored group whose every member is gone draws no header and
-  stays stored for the same reason; it can be removed from the menu of any member that is still drawn, and otherwise
-  costs a few bytes.
+  stays stored for the same reason. Such a GHOST group has no header and no drawn member, so it is seen and removed in
+  one place: the "Add to group…" page of ANY session's menu lists EVERY stored group, a ghost marked "not in the
+  list", and its "Manage groups…" page has a "Remove <name>" row for each, which dissolves the group (its sessions are
+  untouched). A ghost counts against the 30.
+
+## The bounds
+
+30 groups and 300 members a group. Past either, the person is told in a plain sentence, as a notice (`ChatStore.notify`,
+the one a refused pin uses), and nothing changes: "New group…" at the 31st group says to remove one under Manage groups,
+and joining a full group, by menu or by drag, says the group is full. Reading a stored value that is over a bound keeps
+the FIRST 30 valid groups and the first 300 members of each, in order, and the read alone never writes the cut back:
+storage keeps what it had until the next edit.
 
 ## Dragging
 
@@ -95,8 +113,12 @@ One drag system: `pin-reorder.ts`, extended. Pinned, every group and every runti
 - Alt+ArrowUp or Alt+ArrowDown past the first or last row of a group takes the row out of the group.
 - Alt+ArrowUp on the first row of a runtime's section, when a group is drawn immediately above it, adds the row to
   the end of that group.
+- At the refused edges the keys never reach across Pinned or Needs you. Alt+ArrowUp from the first row of the first
+  group, with Pinned above it, takes the row OUT of the group and never pins it. Alt+ArrowUp on the first row of a
+  runtime's section with Pinned or another runtime above it, and Alt+ArrowDown on the last row of the list, do nothing.
 - A row's menu, and the open session's menu, have "Add to group…" (a second page: the groups, the session's own
-  ticked, and "New group…", which asks for a name and a colour) and, for a member, "Remove from group".
+  ticked, "New group…", which asks for a name and a colour, and "Manage groups…") and, for a member, "Remove from
+  group".
 - A group header's `⋮` has "Rename…", "Colour…" (the nine) and "Ungroup". The header itself is a button: it folds
   and unfolds.
 

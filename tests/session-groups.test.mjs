@@ -225,3 +225,43 @@ test("the groups' state is declared in the registry with audience `never`: no mo
     assert.equal(d.read, undefined);
     assert.equal(d.scope, "browser");
 });
+
+// --- the bounds, and groups that draw nothing ---
+
+test("reading an over-bound value keeps the first 30 groups and 300 members in order, and writes nothing back", async () => {
+    const many = Array.from({ length: MAX_GROUPS + 5 }, (_, i) => g(`g${i}`, Array.from({ length: i === 0 ? MAX_MEMBERS + 9 : 1 }, (_, j) => `r${i}:${j}`)));
+    // Invalid entries do not use up the slots.
+    const raw = { v: 1, groups: [null, { id: "bad" }, ...many] };
+    const out = groupsFrom(raw);
+    assert.deepEqual(out.map((x) => x.id), many.slice(0, MAX_GROUPS).map((x) => x.id));
+    assert.deepEqual(out[0].keys, many[0].keys.slice(0, MAX_MEMBERS));
+    const { installViewPrefs, sessionGroups } = await import("../src/chat/view-mode.tsx");
+    const writes = [];
+    installViewPrefs({ get: (k) => (k === "view.sessionGroups" ? raw : undefined), set: (k, v) => writes.push(k) });
+    assert.equal(sessionGroups.value.length, MAX_GROUPS);
+    assert.equal(writes.includes("view.sessionGroups"), false);
+});
+
+test("a full device refuses a 31st group and a full group a 301st member, with a sentence", async () => {
+    const { groupsFull, groupFull } = await import("../src/chat/session-groups.ts");
+    const full = Array.from({ length: MAX_GROUPS }, (_, i) => g(`g${i}`, [`r:${i}`]));
+    assert.equal(groupsFull(full), true);
+    assert.equal(groupsFull(full.slice(1)), false);
+    assert.equal(newGroup(full, { id: "n", name: "N", color: "red" }, "z:1").length, MAX_GROUPS);
+    const big = [g("b", Array.from({ length: MAX_MEMBERS }, (_, i) => `r:${i}`))];
+    assert.equal(groupFull(big, "b", "z:1"), true);
+    assert.equal(groupFull(big, "b", "r:3"), false);   // a member moving inside its own group is not a new member
+    assert.deepEqual(joinGroup(big, "b", "z:1", [], 0), big);
+    const { TOO_MANY_GROUPS, TOO_MANY_MEMBERS } = await import("../src/chat/session-groups-ui.tsx");
+    assert.match(TOO_MANY_GROUPS, /at most 30 groups.*Manage groups/);
+    assert.match(TOO_MANY_MEMBERS, /at most 300 sessions/);
+});
+
+test("30 ghost groups (no drawn member) fill the bound, and removing one frees a place", () => {
+    const ghosts = Array.from({ length: MAX_GROUPS }, (_, i) => g(`g${i}`, [`gone:${i}`]));
+    assert.deepEqual(drawnGroups(ghosts, [{ k: "live:1" }], (r) => r.k), []);   // nothing draws: no header to open a menu on
+    assert.equal(newGroup(ghosts, { id: "n", name: "N", color: "red" }, "live:1").length, MAX_GROUPS);   // refused: the device is full
+    const freed = ungroup(ghosts, "g7");                                           // "Manage groups…" > "Remove g7"
+    assert.equal(freed.length, MAX_GROUPS - 1);
+    assert.equal(newGroup(freed, { id: "n", name: "N", color: "red" }, "live:1").length, MAX_GROUPS);
+});

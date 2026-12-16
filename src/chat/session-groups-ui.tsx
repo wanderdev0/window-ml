@@ -5,7 +5,8 @@
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { SessionGroup, GroupColorName } from "./session-groups";
-import { GROUP_COLOR_NAMES, GROUP_NAME_MAX, cleanName, editGroup, groupOf, joinGroup, leaveGroup, newGroup, ungroup } from "./session-groups";
+import { GROUP_COLOR_NAMES, GROUP_NAME_MAX, MAX_GROUPS, MAX_MEMBERS, cleanName, editGroup, groupFull, groupOf, groupsFull, joinGroup, leaveGroup, newGroup, ungroup } from "./session-groups";
+import type { ChatStore } from "./chat-store";
 import { editGroups, newGroupId, sessionGroups } from "./view-mode";
 import { GROUP_COLOR } from "./tab-tree";
 import { MenuItem } from "./menu";
@@ -16,8 +17,16 @@ import { useDismissAt } from "../sidebar/use-dismiss";
 /** What the group dialog is open for, or null: a NEW group that `key`'s session is the first member of, or the name of an existing one. */
 const naming = signal<{ mode: "new"; key: string } | { mode: "rename"; id: string } | null>(null);
 
-/** Open the dialog that makes a new group around session `key`. */
-export const openNewGroup = (key: string): void => { naming.value = { mode: "new", key }; };
+/** What the person is told when a bound is hit: a plain sentence as a notice, never a silent no-op. */
+export const TOO_MANY_GROUPS = `This device keeps at most ${MAX_GROUPS} groups. Remove one under Add to group, Manage groups, then make this one.`;
+/** The sentence for a group already at its most members. */
+export const TOO_MANY_MEMBERS = `A group holds at most ${MAX_MEMBERS} sessions. Take one out of it, or use another group.`;
+
+/** Open the dialog that makes a new group around session `key`; at the most groups, say so instead. */
+export function openNewGroup(store: ChatStore, key: string): void {
+    if (groupsFull(sessionGroups.value)) { store.notify(TOO_MANY_GROUPS, "error"); return; }
+    naming.value = { mode: "new", key };
+}
 
 /** The name a group is shown under: the one it was given, else a plain "Unnamed group" (the tab picker's word). */
 export const groupTitle = (g: Pick<SessionGroup, "name">): string => g.name || "Unnamed group";
@@ -26,24 +35,44 @@ export const groupTitle = (g: Pick<SessionGroup, "name">): string => g.name || "
 export const GroupDot = ({ color }: { color: string }) => <span class="sg-dot" aria-hidden="true" style={{ "--gc": GROUP_COLOR[color] ?? "var(--fg-faint)" }} />;
 
 /** Put session `key` in group `id` at the end, or at place `at` among `shown` (the keys the group is drawing). */
-export const addToGroup = (key: string, id: string, shown: readonly string[] = [], at?: number): void => editGroups((g) => joinGroup(g, id, key, shown, at));
+export function addToGroup(store: ChatStore, key: string, id: string, shown: readonly string[] = [], at?: number): void {
+    if (groupFull(sessionGroups.value, id, key)) { store.notify(TOO_MANY_MEMBERS, "error"); return; }
+    editGroups((g) => joinGroup(g, id, key, shown, at));
+}
 
 /**
- * The rows of a session's menu that concern groups, as the SECOND PAGE of that menu: a back row, each group (the one the
- * session is in ticked), and "New group…". Joining and leaving here are the keyboard- and touch-reachable twins of the
- * drag, which is never the only way.
+ * The rows of a session's menu that concern groups, as the SECOND PAGE of that menu: a back row, EVERY stored group (the
+ * session's own ticked), "New group…", and "Manage groups…". A group that draws nothing (its sessions deleted, archived,
+ * or on a runtime that is gone) is listed here too, marked "not in the list", because this page is the one place such a
+ * group can be seen, and it counts against the bound. "Manage groups…" is the page that removes any of them. Joining and
+ * leaving here are the keyboard- and touch-reachable twins of the drag, which is never the only way.
  */
-export function GroupPage({ sessionKey, onBack, onPicked }: { sessionKey: string; onBack: () => void; onPicked: () => void }) {
+export function GroupPage({ store, sessionKey, onBack, onPicked }: { store: ChatStore; sessionKey: string; onBack: () => void; onPicked: () => void }) {
+    const [manage, setManage] = useState(false);
     const groups = sessionGroups.value;
     const mine = groupOf(groups, sessionKey);
+    const listed = new Set(store.listed().map((s) => `${s.id.runtime}:${s.id.hash}`));
+    const shown = (g: SessionGroup) => g.keys.some((k) => listed.has(k));
+    if (manage) {
+        return (
+            <>
+                <MenuItem icon={<IconBack />} label="Back" onPick={() => setManage(false)} />
+                {groups.map((g) => (
+                    <MenuItem key={g.id} icon={<GroupDot color={g.color} />} label={`Remove ${groupTitle(g)}`} detail={shown(g) ? undefined : "not in the list"}
+                        onPick={() => editGroups((all) => ungroup(all, g.id))} />
+                ))}
+            </>
+        );
+    }
     return (
         <>
             <MenuItem icon={<IconBack />} label="Back" onPick={onBack} />
+            <MenuItem icon={<IconPlus />} label="New group…" onPick={() => { onPicked(); openNewGroup(store, sessionKey); }} />
+            {groups.length ? <MenuItem icon={<IconTrash />} label="Manage groups…" onPick={() => setManage(true)} /> : null}
             {groups.map((g) => (
-                <MenuItem key={g.id} icon={<GroupDot color={g.color} />} label={groupTitle(g)} on={g.id === mine?.id}
-                    onPick={() => { onPicked(); if (g.id !== mine?.id) addToGroup(sessionKey, g.id); }} />
+                <MenuItem key={g.id} icon={<GroupDot color={g.color} />} label={groupTitle(g)} detail={shown(g) ? undefined : "not in the list"} on={g.id === mine?.id}
+                    onPick={() => { onPicked(); if (g.id !== mine?.id) addToGroup(store, sessionKey, g.id); }} />
             ))}
-            <MenuItem icon={<IconPlus />} label="New group…" onPick={() => { onPicked(); openNewGroup(sessionKey); }} />
         </>
     );
 }
@@ -68,18 +97,19 @@ export const forgetInGroups = (key: string): void => { if (groupOf(sessionGroups
  */
 export function GroupDialog() {
     const n = naming.value;
-    const group = n?.mode === "rename" ? sessionGroups.value.find((g) => g.id === n.id) : undefined;
-    const [text, setText] = useState("");
-    const [color, setColor] = useState<GroupColorName>("blue");
+    if (!n || (n.mode === "rename" && !sessionGroups.value.some((g) => g.id === n.id))) return null;
+    // Keyed by what it was opened for, so the fields START from the group (state set in an effect would land after
+    // a fast typist's first keystrokes and overwrite them).
+    return <GroupDialogBody key={n.mode === "new" ? `new:${n.key}` : n.id} n={n} />;
+}
+
+function GroupDialogBody({ n }: { n: NonNullable<typeof naming.value> }) {
+    const group = n.mode === "rename" ? sessionGroups.value.find((g) => g.id === n.id) : undefined;
+    const [text, setText] = useState(group?.name ?? "");
+    // The next colour the device has not used yet, as the browser does, so two new groups differ at a glance.
+    const [color, setColor] = useState<GroupColorName>(() => GROUP_COLOR_NAMES.find((c) => !sessionGroups.value.some((g) => g.color === c)) ?? "blue");
     const field = useRef<HTMLInputElement>(null);
-    useEffect(() => {
-        if (!n) return;
-        setText(group?.name ?? "");
-        // The next colour the device has not used yet, as the browser does, so two new groups differ at a glance.
-        if (n.mode === "new") setColor(GROUP_COLOR_NAMES.find((c) => !sessionGroups.value.some((g) => g.color === c)) ?? "blue");
-        requestAnimationFrame(() => field.current?.select());
-    }, [n]);
-    if (!n || (n.mode === "rename" && !group)) return null;
+    useEffect(() => { requestAnimationFrame(() => field.current?.select()); }, []);
     const close = () => { naming.value = null; };
     const go = () => {
         if (n.mode === "new") editGroups((g) => newGroup(g, { id: newGroupId(), name: text, color }, n.key));

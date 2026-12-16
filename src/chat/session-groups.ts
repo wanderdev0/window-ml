@@ -42,7 +42,9 @@ export function groupsFrom(raw: unknown): SessionGroup[] {
     if (!Array.isArray(list)) return [];
     const seenId = new Set<string>(), seenKey = new Set<string>();
     const out: SessionGroup[] = [];
-    for (const g of list.slice(0, MAX_GROUPS)) {
+    for (const g of list) {
+        // The FIRST `MAX_GROUPS` that are valid, in order. Reading never writes the cut back: storage keeps what it had.
+        if (out.length >= MAX_GROUPS) break;
         const o = g as Partial<SessionGroup> | null;
         if (!o || typeof o.id !== "string" || !o.id || seenId.has(o.id) || !Array.isArray(o.keys)) continue;
         const keys = o.keys.filter((k): k is string => typeof k === "string" && k.includes(":") && !seenKey.has(k)).slice(0, MAX_MEMBERS);
@@ -53,6 +55,15 @@ export function groupsFrom(raw: unknown): SessionGroup[] {
     }
     return out;
 }
+
+/** Is the device at the most groups it keeps? A new group is then refused, and the person told (`session-groups-ui.tsx`). */
+export const groupsFull = (groups: readonly SessionGroup[]): boolean => groups.length >= MAX_GROUPS;
+
+/** Is group `id` at the most members it holds, with `key` not yet among them? Joining is then refused, and the person told. */
+export const groupFull = (groups: readonly SessionGroup[], id: string, key: string): boolean => {
+    const g = groups.find((x) => x.id === id);
+    return !!g && !g.keys.includes(key) && g.keys.length >= MAX_MEMBERS;
+};
 
 /** What is written for `groups`. */
 export const groupsToStore = (groups: readonly SessionGroup[]): { v: 1; groups: SessionGroup[] } => ({ v: 1, groups: groups.map((g) => ({ ...g, keys: [...g.keys] })) });
@@ -76,6 +87,7 @@ const without = (groups: readonly SessionGroup[], key: string): SessionGroup[] =
 export function joinGroup(groups: readonly SessionGroup[], id: string, key: string, shown: readonly string[] = [], at?: number): SessionGroup[] {
     const target = groups.find((g) => g.id === id);
     if (!target) return [...groups];
+    if (!target.keys.includes(key) && target.keys.length >= MAX_MEMBERS) return [...groups];
     const visible = shown.filter((k) => k !== key && target.keys.includes(k));
     visible.splice(Math.max(0, Math.min(at ?? visible.length, visible.length)), 0, key);
     const base = without(groups, key);

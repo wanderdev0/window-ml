@@ -4552,6 +4552,13 @@ test("desktop: a group's menu renames, recolours and ungroups it, and ungrouping
     const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", color: "blue", keys: [CHAT, POINTERS] }));
     const grp = page.locator('.tp-grp[data-group="gA"]');
     await expect(grp.locator(".tp-group-title")).toHaveText("Fares");
+    // The colour marker is a rounded SQUARE, not a circle: a circle reads as a row's status dot.
+    const radius = (loc) => loc.evaluate((e) => { const c = getComputedStyle(e), w = parseFloat(c.width); return { r: parseFloat(c.borderTopLeftRadius), w, raw: c.borderTopLeftRadius }; });
+    const marker = await radius(grp.locator(".tp-group-dot")), status = await radius(page.locator(".chat-row .dot").first());
+    expect(marker.r).toBeGreaterThan(0);
+    expect(marker.r).toBeLessThan(marker.w / 2);
+    expect(status.r).toBeGreaterThanOrEqual(status.w / 2);
+    expect(marker.raw).not.toBe(status.raw);
     await grp.getByRole("button", { name: /Options for group/ }).click();
     await page.getByRole("menuitem", { name: "Rename…" }).click();
     await page.getByLabel("Group name").fill("Prices");
@@ -4600,4 +4607,71 @@ test("desktop: a FOLDED group says on its header that something inside is runnin
     await expect(head.locator(".sg-attn")).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
+});
+
+// --- session groups: bounds, ghosts, search, and the keys at the refused edges ---
+
+test("desktop: a grouped session found by search is drawn ungrouped, once, and opens; the list still shows it in its group", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT] }));
+    await page.locator(".chat-list").getByRole("button", { name: "Search sessions" }).click();
+    const search = page.locator(".chat-search");
+    await search.locator("input").fill("KV cache");
+    const hit = search.locator(`.chat-search-row[data-session="${CHAT}"]`);
+    await expect(hit).toHaveCount(1);
+    await expect(search.locator(".tp-grp, .tp-group")).toHaveCount(0);
+    await hit.click();
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(CHAT)));
+    await expect(page.locator(`.tp-grp[data-group="gA"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: 30 groups that draw nothing fill the bound; New group says so, and Manage groups removes a ghost", async () => {
+    const ghosts = Array.from({ length: 30 }, (_, i) => ({ id: `ghost${i}`, name: `Ghost ${i}`, keys: [`gone:${i}`] }));
+    const { page, errors } = await open(DESKTOP, "", seeded(...ghosts));
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);   // nothing to see on the list
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await expect(page.getByRole("menuitemcheckbox", { name: /Ghost 0/ })).toContainText("not in the list");
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await expect(page.locator(".chat-notice.error")).toContainText("at most 30 groups");
+    await expect(page.getByLabel("Group name")).toHaveCount(0);
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "Manage groups…" }).click();
+    await page.getByRole("menuitem", { name: /Remove Ghost 7/ }).click();
+    expect((await storedGroups(page)).length).toBe(29);
+    await page.keyboard.press("Escape");
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await expect(page.getByLabel("Group name")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: Alt+ArrowUp from the first group row, with Pinned above, leaves the group and never pins; other refused edges do nothing", async () => {
+    const { page, errors } = await open(DESKTOP, "", { ...seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }), "view.pinned": [CAPPED] });
+    const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+    const pinnedKeys = () => page.locator(".chat-pinned .chat-row").evaluateAll((els) => els.map((e) => e.dataset.session));
+    await expect.poll(pinnedKeys).toEqual([CAPPED]);
+    await rowOf(CHAT).focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([POINTERS]);
+    expect(await pinnedKeys()).toEqual([CAPPED]);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.pinned") ?? "[]"))).toEqual([CAPPED]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    // A runtime's first row with Pinned above it and no group: nothing moves, nothing is pinned.
+    await page.close();
+    const two = await open(DESKTOP, "", { "view.pinned": [CAPPED] });
+    const first = two.page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first();
+    const key = await first.getAttribute("data-session");
+    await first.focus();
+    await two.page.keyboard.press("Alt+ArrowUp");
+    expect(await two.page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first().getAttribute("data-session")).toBe(key);
+    expect(await two.page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.pinned") ?? "[]"))).toEqual([CAPPED]);
+    expect(two.errors).toEqual([]);
+    await two.page.close();
+    expect(errors).toEqual([]);
 });
