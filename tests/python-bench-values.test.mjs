@@ -1,5 +1,7 @@
-// python-bench-values.test.mjs — the bench's variables tab shows each kept variable's VALUE: a bounded one-line repr computed in
-// the sandbox, never a __repr__ of the person's own, never anything that changes the namespace.
+// python-bench-values.test.mjs — the bench's variables tab shows each kept variable's VALUE the way a debugger's variables pane does
+// (pydevd's SafeRepr, which Jupyter's debugger uses): builtin containers walked with per-level caps and a depth cap, a container
+// over them shown as `<list, len() = N>` and never repr'd whole, strings cut to a length, anything else by its own __repr__ under
+// a time bound. A person's own __repr__ IS called, once per drawn element; nothing changes the namespace.
 //
 // The real python-worker.ts under a fake `self` and the real Pyodide in Node (`dist/pyodide/`, self-SKIPS without it), as
 // python-worker-bridges.test.mjs boots it. Its own file because `lockdown()` is once per realm. Where the value goes after
@@ -70,15 +72,29 @@ const byName = (r) => Object.fromEntries((r.bench?.vars ?? []).map((v) => [v.nam
 // --- the value ---
 
 test("a kept variable is listed with a bounded one-line repr beside its name and type", { skip, timeout: 180000 }, async () => {
-    const r = await bench("n = 7\nxs = list(range(1000))\ns = 'a' * 5000\nd = {i: i for i in range(100)}\ntext = 'line one\\nline two'");
+    const r = await bench("n = 7\nxs = [1, 2, 3]\ns = 'a' * 5000\nd = {'k': [1, 2]}\ntext = 'line one\\nline two'\nbig_list = list(range(1000))");
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
     assert.equal(v.n.repr, "7");
     assert.equal(v.n.type, "int");
-    assert.match(v.xs.repr, /^\[0, 1, 2, 3, 4, 5, \.\.\.\]$/, "a list is cut while it is built, to reprlib's few items");
-    assert.ok(v.s.repr.length <= PY_VAR_REPR_MAX, `a 5000-char string is cut: ${v.s.repr.length}`);
-    assert.ok(v.d.repr.length <= PY_VAR_REPR_MAX && v.d.repr.startsWith("{0: 0, 1: 1"), v.d.repr);
+    assert.equal(v.xs.repr, "[1, 2, 3]");
+    assert.equal(v.d.repr, "{'k': [1, 2]}");
+    assert.ok(v.s.repr.length <= PY_VAR_REPR_MAX && v.s.repr.endsWith("…"), `a 5000-char string is cut: ${v.s.repr}`);
     assert.ok(!/\n/.test(v.text.repr), "one line: " + JSON.stringify(v.text.repr));
+    assert.equal(v.big_list.repr, "<list, len() = 1000>", "a container over the per-level cap is not repr'd");
+});
+
+test("the per-level caps and the depth cap follow pydevd's SafeRepr: 60 at the top, 20 inside, two levels", { skip, timeout: 180000 }, async () => {
+    const r = await bench("at60 = list(range(60))\nat61 = list(range(61))\ninner20 = [list(range(20))]\ninner21 = [list(range(21))]\ntwo = [[1]]\nthree = [[[1]]]\nd60 = {i: 0 for i in range(60)}\nd61 = {i: 0 for i in range(61)}");
+    const v = byName(r);
+    assert.match(v.at60.repr, /^\[0, 1, 2, /, "60 is within the cap");
+    assert.equal(v.at61.repr, "<list, len() = 61>");
+    assert.match(v.inner20.repr, /^\[\[0, 1, /);
+    assert.equal(v.inner21.repr, "<list, len() = 1>", "an inner list over 20 makes its holder long");
+    assert.equal(v.two.repr, "[[1]]");
+    assert.equal(v.three.repr, "<list, len() = 1>", "past two levels");
+    assert.match(v.d60.repr, /^\{0: 0, /);
+    assert.equal(v.d61.repr, "<dict, len() = 61>");
 });
 
 // --- the cap ---
@@ -90,30 +106,31 @@ test("the cap and the placeholder are named exports of python-env", () => {
 });
 
 test("the length cap: exactly the cap is shown whole, one more is cut with the ellipsis", { skip, timeout: 180000 }, async () => {
-    // A class outside __main__ whose repr is a string of the length asked, so reprlib's own limits do not decide the length.
     const make = (n) => `import types as _t\n_m = _t.ModuleType('shapes'); _g = _m.__dict__\nexec("class R:\\n    def __repr__(self): return 'x' * ${n}", _g)\nv${n} = _g['R']()\n`;
     const r = await bench(make(PY_VAR_REPR_MAX) + make(PY_VAR_REPR_MAX + 1));
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
     assert.equal(v[`v${PY_VAR_REPR_MAX}`].repr, "x".repeat(PY_VAR_REPR_MAX), "at the cap: whole");
     const cut = v[`v${PY_VAR_REPR_MAX + 1}`].repr;
-    assert.ok(cut.endsWith("…") && cut.length <= PY_VAR_REPR_MAX, `cap+1 is cut with the ellipsis: ${JSON.stringify(cut)}`);
-    assert.equal(cut, "x".repeat(PY_VAR_REPR_MAX - 1) + "…");
+    assert.equal(cut, "x".repeat(PY_VAR_REPR_MAX - 1) + "…", "cap+1: cut with the ellipsis");
 });
 
 // --- a repr that raises or does not return ---
 
+const LIBCLASS = (name, body) => `import types as _t\n_g = _t.ModuleType('libmod').__dict__\nexec(${JSON.stringify(`class ${name}:\n${body}`)}, _g)\n`;
+
 test("a __repr__ that raises shows the type's name and the fixed placeholder", { skip, timeout: 180000 }, async () => {
-    const r = await bench("n = 1\nimport types as _t\n_g = _t.ModuleType('boom').__dict__\nexec(\"class Boom:\\n    def __repr__(self): raise ValueError('nope')\", _g)\nb = _g['Boom']()");
+    const r = await bench("n = 1\n" + LIBCLASS("Boom", "    def __repr__(self): raise ValueError('nope')\n") + "b = _g['Boom']()\nboxed = [_g['Boom'](), 5]");
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
     assert.deepEqual({ type: v.b.type, repr: v.b.repr }, { type: "Boom", repr: PY_VAR_REPR_FAILED });
+    assert.equal(v.boxed.repr, `[${PY_VAR_REPR_FAILED}, 5]`, "inside a list only that element is the placeholder");
     assert.equal(v.n.repr, "1", "the others are listed all the same");
 });
 
 test("a __repr__ that loops is stopped under the time bound and shows the placeholder", { skip, timeout: 180000 }, async () => {
     const t0 = Date.now();
-    const r = await bench("n = 2\nimport types as _t\n_g = _t.ModuleType('spin').__dict__\nexec(\"class Spin:\\n    def __repr__(self):\\n        while True: pass\", _g)\nsp = _g['Spin']()");
+    const r = await bench("n = 2\n" + LIBCLASS("Spin", "    def __repr__(self):\n        while True: pass\n") + "sp = _g['Spin']()");
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
     assert.deepEqual({ type: v.sp.type, repr: v.sp.repr }, { type: "Spin", repr: PY_VAR_REPR_FAILED });
@@ -121,22 +138,68 @@ test("a __repr__ that loops is stopped under the time bound and shows the placeh
     assert.ok(Date.now() - t0 < 20000, "the loop ended, it was not waited out");
 });
 
-// --- the person's own classes ---
-
-test("a class defined in the cell is never asked for its __repr__: the type only, and nothing it does fires", { skip, timeout: 180000 }, async () => {
-    const r = await bench("calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        global fired\n        fired = True\n        return 'MINE'\nm = Mine()\nboxed = [Mine(), 3]");
+test("a __repr__ that catches the timeout exception in a loop is still ended", { skip, timeout: 180000 }, async () => {
+    const t0 = Date.now();
+    const r = await bench("after = 1\n" + LIBCLASS("Stubborn", "    def __repr__(self):\n        try:\n            while True: pass\n        except BaseException: pass\n        while True:\n            try:\n                while True: pass\n            except BaseException: pass\n") + "st = _g['Stubborn']()");
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
-    assert.equal(v.m.type, "Mine");
-    assert.equal(v.m.repr, undefined, "type only: no value field");
-    assert.ok(!String(v.boxed.repr).includes("MINE"), `nor from inside a list: ${v.boxed.repr}`);
-    assert.equal(v.calls.repr, "[]", "positive control: a plain list is shown");
-    const after = await bench("print(calls, 'fired' in globals())");
-    assert.match(after.stdout, /\[\] False/, "the side effect did not run when the tab listed the values");
-    // Even one that claims another module: it is still the cell's own function.
-    const claims = await bench("class Sly:\n    def __repr__(self):\n        calls.append(2)\n        return 'SLY'\nSly.__module__ = 'collections'\nsly = Sly()");
-    assert.equal(byName(claims).sly.repr, undefined);
-    assert.match((await bench("print(calls)")).stdout, /\[\]/);
+    assert.deepEqual({ type: v.st.type, repr: v.st.repr }, { type: "Stubborn", repr: PY_VAR_REPR_FAILED });
+    assert.equal(v.after.repr, "1");
+    assert.ok(Date.now() - t0 < 20000, `ended in ${Date.now() - t0} ms`);
+});
+
+// --- the person's own classes: drawn by their __repr__, as Jupyter does, once per drawn element ---
+
+test("a person's class is drawn by its own __repr__", { skip, timeout: 180000 }, async () => {
+    const r = await bench("class Mine:\n    def __repr__(self): return 'Mine<7>'\nm = Mine()\nboxed = [Mine(), 3]");
+    const v = byName(r);
+    assert.equal(v.m.repr, "Mine<7>");
+    assert.equal(v.boxed.repr, "[Mine<7>, 3]");
+});
+
+test("a person's __repr__ fires at most once per drawn element: a list over the cap fires none", { skip, timeout: 180000 }, async () => {
+    const r = await bench("calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\none = Mine()\nbig = [one] * 100\nbigger = [Mine() for _ in range(10**5)]");
+    const v = byName(r);
+    assert.equal(v.big.repr, "<list, len() = 100>");
+    assert.equal(v.bigger.repr, "<list, len() = 100000>");
+    // `one` itself is drawn once.
+    assert.equal(v.one.repr, "MINE");
+    assert.match((await bench("print(len(calls))")).stdout, /^1\s*$/m, "only `one` was drawn; the two long lists fired nothing");
+});
+
+test("a person's __repr__ in a list within the cap fires only for the elements drawn before the cut", { skip, timeout: 180000 }, async () => {
+    const r = await bench("calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\nxs = [Mine() for _ in range(50)]\ncalls.clear()");
+    const v = byName(r);
+    const drawn = (v.xs.repr.match(/MINE/g) ?? []).length;
+    assert.ok(drawn >= 5 && drawn < 50, `positive control: some drawn, the rest cut: ${v.xs.repr}`);
+    const fired = Number((await bench("print(len(calls))")).stdout.trim());
+    assert.ok(fired >= drawn && fired <= drawn + 1, `fired ${fired} for ${drawn} drawn`);
+});
+
+test("a list that contains itself is drawn finite", { skip, timeout: 180000 }, async () => {
+    const r = await bench("loop = [1]\nloop.append(loop)\nd = {}\nd['me'] = d");
+    const v = byName(r);
+    assert.equal(v.loop.repr, "<list, len() = 2>");
+    assert.equal(v.d.repr, "<dict, len() = 1>");
+});
+
+test("a container of ten million items is drawn within the bound, with no whole-container repr", { skip, timeout: 180000 }, async () => {
+    const r = await bench("calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\nbig = [Mine()] * 10**7\nbigset = set(range(10**6))\nbigstr = 'é' * 10**8\nbigbytes = b'z' * 10**8");
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const v = byName(r);
+    assert.equal(v.big.repr, "<list, len() = 10000000>");
+    assert.equal(v.bigset.repr, "<set, len() = 1000000>");
+    for (const k of ["bigstr", "bigbytes"]) assert.ok(v[k].repr.length <= PY_VAR_REPR_MAX && v[k].repr.endsWith("…"), `${k}: ${v[k].repr}`);
+    assert.match((await bench("print(len(calls))")).stdout, /^0\s*$/m);
+});
+
+test("numpy and pandas are drawn by their own summarising repr, within the cap", { skip, timeout: 180000 }, async () => {
+    const r = await bench("import numpy as np, pandas as pd\ngrid = np.arange(24).reshape(4, 6)\nbig = np.zeros(10**7)\nframe = pd.DataFrame({'a': range(1000), 'b': range(1000)})");
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const v = byName(r);
+    assert.match(v.grid.repr, /^array\(\[\[ ?0, +1, /);
+    assert.match(v.big.repr, /^array\(\[0\., +0\./);
+    assert.ok(v.frame.repr.length <= PY_VAR_REPR_MAX && !v.frame.repr.includes(PY_VAR_REPR_FAILED), v.frame.repr);
 });
 
 // --- listing changes nothing ---
@@ -147,7 +210,6 @@ test("listing the values leaves the namespace and `_` as the cell left them", { 
     assert.equal(byName(first).k.repr, "[1, 2]", "positive control: the listing read k");
     const second = await bench("print(sorted(globals()), _)");
     assert.equal(second.stdout.trim(), first.stdout.trim(), "same names, same `_`, after the tab listed them");
-    assert.equal(posted.filter((m) => m.id === first.id && m.partial).length >= 0, true);
 });
 
 // --- plain text ---
@@ -179,54 +241,4 @@ test("a run's own cell (not the bench) reports names and types and no value", { 
     const v = byName(r);
     assert.equal(v.secret_like?.type, "str", "positive control: listed");
     assert.ok(!("repr" in v.secret_like), JSON.stringify(v.secret_like));
-});
-
-// --- the person's class reached only through another object ---
-
-// A library container's own __repr__ calls repr() on its elements directly, so reprlib's per-level guard never sees them. The
-// listing must not fire a person's __repr__ whatever holds the instance, so one row per container, each defining a class
-// whose __repr__ appends to a list, holding an instance in the container, and listing the variables.
-const MINE = "class Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\n    def __str__(self):\n        calls.append(2)\n        return 'MINE'\ncalls = []\nm = Mine()\n";
-const HELD = {
-    "collections.OrderedDict": "import collections\nheld = collections.OrderedDict(a=m)",
-    "collections.deque": "import collections\nheld = collections.deque([m])",
-    "collections.defaultdict": "import collections\nheld = collections.defaultdict(list)\nheld['k'].append(m)",
-    "collections.Counter": "import collections\nheld = collections.Counter({m: 1})",
-    "collections.ChainMap": "import collections\nheld = collections.ChainMap({'a': m})",
-    "a dataclass from a library module": "import types as _t, dataclasses as _d\n_g = _t.ModuleType('libmod').__dict__\nexec('import dataclasses\\n@dataclasses.dataclass\\nclass LD:\\n    x: object', _g)\nheld = _g['LD'](m)",
-    "a numpy object array": "import numpy as np\nheld = np.array([m], dtype=object)",
-    "a pandas object column": "import pandas as pd\nheld = pd.DataFrame({'c': [m]})",
-    "functools.partial": "import functools\nheld = functools.partial(print, m)",
-    "a bound method of the object": "held = m.__repr__",
-    "a class defined inside a function, held only in a list": "def mk():\n    class Hidden:\n        def __repr__(self):\n            calls.append(3)\n            return 'HIDDEN'\n    return Hidden()\nheld = [[mk()]]",
-    "a class defined inside a function, held only by a library container": "import collections\ndef mk():\n    class Hidden:\n        def __repr__(self):\n            calls.append(3)\n            return 'HIDDEN'\n    return Hidden()\nheld = collections.OrderedDict(h=mk())",
-};
-for (const [name, held] of Object.entries(HELD)) {
-    test(`a person's __repr__ held in ${name} does not fire when the tab lists the values`, { skip, timeout: 180000 }, async () => {
-        const r = await bench(MINE + held);
-        assert.equal(r.ok, true, JSON.stringify(r));
-        const v = byName(r);
-        assert.equal(typeof v.held.repr === "string" && v.held.repr.length > 0, true, `positive control: it is listed with a value: ${JSON.stringify(v.held)}`);
-        assert.ok(!/MINE|HIDDEN/.test(v.held.repr), `the value came from the person's __repr__: ${v.held.repr}`);
-        const after = await bench("print(calls)");
-        assert.match(after.stdout, /\[\]/, `the listing fired the person's __repr__ or __str__: ${after.stdout}`);
-    });
-}
-
-test("the person's classes are put back after a listing: their own __repr__ works for them again", { skip, timeout: 180000 }, async () => {
-    await bench(MINE + "import collections\nheld = collections.deque([m])");
-    const r = await bench("print(repr(m), str(m), type(m).__dict__['__repr__'].__name__, calls)");
-    assert.match(r.stdout, /MINE MINE __repr__ \[1, 2\]/, r.stdout);
-});
-
-// --- a __repr__ that catches the timeout ---
-
-test("a __repr__ that catches the timeout exception in a loop is still ended", { skip, timeout: 180000 }, async () => {
-    const t0 = Date.now();
-    const r = await bench("import types as _t\n_g = _t.ModuleType('stubborn').__dict__\nexec(\"class Stubborn:\\n    def __repr__(self):\\n        try:\\n            while True: pass\\n        except BaseException: pass\\n        while True:\\n            try:\\n                while True: pass\\n            except BaseException: pass\", _g)\nst = _g['Stubborn']()\nafter = 1");
-    assert.equal(r.ok, true, JSON.stringify(r));
-    const v = byName(r);
-    assert.deepEqual({ type: v.st.type, repr: v.st.repr }, { type: "Stubborn", repr: PY_VAR_REPR_FAILED });
-    assert.equal(v.after.repr, "1");
-    assert.ok(Date.now() - t0 < 20000, `ended in ${Date.now() - t0} ms`);
 });
