@@ -582,6 +582,7 @@ test("RED TEAM: with both switches off every write op is EROFS at the worker bef
     const shapes = [
         ["begin", []], ["openWrite", ["agent/x", "w", 1]], ["write", [1, 0, "AAAA"]], ["truncate", [1, 0]],
         ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]],
+        ["rename", ["agent/x", "agent/y", 1]], ["unlink", ["agent/x", 1]], ["mkdir", ["agent/d", 1]], ["rmdir", ["agent/d", 1]],
     ];
     assert.deepEqual(shapes.map(([op]) => op).sort(), [...FS_WRITE_OPS].sort(), "the row enumerates every write op");
     const off = fsOver({ agent: true, quotaBytes: 8 * MiB, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
@@ -595,6 +596,8 @@ test("RED TEAM: with both switches off every write op is EROFS at the worker bef
         const out = [];
         for (const flag of ["w", "wx", "w+", "a", "ax", "a+", "r+", "rs+"]) out.push(await failed(fs.open(p, flag)));
         for (const call of [() => fs.writeFile(p, "y"), () => fs.appendFile(p, "y"), () => fs.truncate(p, 0), () => fs.truncate("/files/agent/kept.txt", 0)]) out.push(await failed(call()));
+        for (const call of [() => fs.mkdir("/files/agent/d"), () => fs.rmdir("/files/agent/d"), () => fs.rm("/files/agent/w.txt"), () => fs.unlink("/files/agent/w.txt"),
+            () => fs.rename("/files/agent/w.txt", "/files/agent/r.txt"), () => fs.copyFile("/files/agent/w.txt", "/files/agent/c.txt"), () => fs.cp("/files/agent/w.txt", "/files/agent/c.txt"), () => fs.mkdtemp("/files/agent/t-")]) out.push(await failed(call()));
         return out;
     };
     for (const e of await members(off.fs)) assert.equal(e.code, "EROFS", e.message);
@@ -605,9 +608,10 @@ test("RED TEAM: with both switches off every write op is EROFS at the worker bef
     for (const sw of [{ workerWrites: true, bindingWrites: false }, { workerWrites: false, bindingWrites: true }]) {
         const over = fsOver({ ...sw, quotaBytes: 8 * MiB, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
         await over.put("s1", "agent/kept.txt", "kept");
-        const n = over.sent.length;
+        await over.put("s1", "agent/w.txt", "w");
+        const n = over.sent.filter((m) => m.type === "FS_CALL" && FS_WRITE_OPS.includes(m.op)).length;
         for (const e of await members(over.fs)) assert.equal(e.code, "EROFS", `${JSON.stringify(sw)}: ${e.message}`);
-        assert.equal(over.sent.length, n, `${JSON.stringify(sw)}: a write op reached the relay`);
+        assert.equal(over.sent.filter((m) => m.type === "FS_CALL" && FS_WRITE_OPS.includes(m.op)).length, n, `${JSON.stringify(sw)}: a write op reached the relay`);
         assert.equal(dec(await over.get("s1", "agent/kept.txt")), "kept", `${JSON.stringify(sw)}: the stored file changed`);
         assert.deepEqual(over.committed, [], JSON.stringify(sw));
     }
