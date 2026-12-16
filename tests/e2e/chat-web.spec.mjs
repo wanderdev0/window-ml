@@ -4465,3 +4465,41 @@ test("what was typed, and a send still unanswered, come back after the tab's ren
     await expect(third.locator(".composer .cinput")).toHaveValue("a message whose send never got an answer");
     await ctx.close();
 });
+
+// --- WHERE A python_exec CELL PAUSED (AskSite): marks only while the ask really waits ---
+// The arrow, the tinted row and the box are for an ask the runtime still holds. The card beside the code says "This run ended
+// before anyone answered" when it does not, and the code must not claim the opposite.
+const PAUSE_CODE = "import asyncio\nfor i in range(3):\n    r = await ml.sh.run([\"ls\", \"-la\"])\n    print(r)";
+async function pausedCell(page, key) {
+    await page.evaluate(([k, code]) => {
+        const hash = k.split(":")[1], now = Date.now();
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause`, ts: now, save: true, session: { hash, turn: 0 }, step: 90, seq: 900, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 3, col: 14, endLine: 3, endCol: 38 },
+                facts: { argv: ["ls", "-la"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
+    }, [key, PAUSE_CODE]);
+}
+test("pause marks: drawn while the run is live and the ask waits", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedCell(page, WAITING);
+    await expect(page.locator(".cline-paused")).toHaveCount(1);
+    await expect(page.locator(".cline-pause-arrow")).toHaveCount(1);
+    await expect(page.locator(".site-box").first()).toBeVisible();
+    await expect(page.locator(".appr-dead")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+for (const [why, status] of [["ended", "interrupted"], ["stopped", "cancelled"]]) {
+    test(`pause marks: an ask left pending on a run that ${why} draws nothing, as the card says nothing is left to approve`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+        await pausedCell(page, WAITING);
+        await expect(page.locator(".cline-paused")).toHaveCount(1);
+        await page.evaluate(([k, st]) => globalThis.__chatFake.updateSummary(k, { status: st, pendingApprovals: 0 }), [WAITING, status]);
+        await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
+        await expect(page.locator(".cline-paused")).toHaveCount(0);
+        await expect(page.locator(".cline-pause-arrow")).toHaveCount(0);
+        await expect(page.locator(".site-box")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
