@@ -268,21 +268,39 @@ const fetchCards = (r) => r.cards("fetch_url").map((e) => JSON.parse(JSON.string
 test("no tab: a relative, scheme-relative or query-only fetch_url's card names the canonical URL it resolves to, in full", T, async () => {
     const r = await run();
     await detach(r);
-    r.script.push(fetchUrl("/secret"), fetchUrl("//site.example/x"), fetchUrl("?q=1"));
+    r.script.push(fetchUrl("/secret"), fetchUrl("//site.example/x"), fetchUrl("?q=1"), fetchUrl("/secret", { credentials: true }));
     await turn(r);
-    assert.deepEqual(fetchCards(r).map((c) => c.target), ["https://site.example/secret", "https://site.example/x", "https://site.example/page?q=1"]);
+    assert.deepEqual(fetchCards(r).map((c) => [c.target, c.asYou]), [
+        ["https://site.example/secret", undefined],
+        ["https://site.example/x", undefined],
+        ["https://site.example/page?q=1", undefined],
+        // A credentialed relative spelling names no site of its own; its card names the one it resolves to, not "that site".
+        ["https://site.example/secret", "site.example"],
+    ]);
     assert.deepEqual([...r.siteRequests()], [], "denied, nothing was fetched");
 });
 
 test("an absolute fetch_url's card is unchanged, byte for byte: the URL as spelled, and its site when credentialed", T, async () => {
     const r = await run();
     await detach(r);
-    r.script.push(fetchUrl("https://news.example/Some/Path?b=2&a=1#frag"), fetchUrl("https://news.example/x", { credentials: true }));
+    // The third and fourth spellings are not canonical (`new URL(x).href !== x`), so a card that rewrote absolute URLs would differ.
+    r.script.push(fetchUrl("https://news.example/Some/Path?b=2&a=1#frag"), fetchUrl("https://news.example/x", { credentials: true }),
+        fetchUrl("HTTPS://News.Example:443/a/../b"), fetchUrl("HTTPS://News.Example:443/a/../c", { credentials: true }));
     await turn(r);
     assert.deepEqual(fetchCards(r), [
         { type: "action", verb: "fetch", target: "https://news.example/Some/Path?b=2&a=1#frag", note: "full page" },
         { type: "action", verb: "fetch", target: "https://news.example/x", asYou: "news.example" },
+        { type: "action", verb: "fetch", target: "HTTPS://News.Example:443/a/../b", note: "full page" },
+        { type: "action", verb: "fetch", target: "HTTPS://News.Example:443/a/../c", asYou: "news.example" },
     ]);
+});
+
+test("control, with the tab open: a scheme-relative fetch_url's card shows the spelling as main showed it (the canonical URL is for runs with no tab)", T, async () => {
+    const r = await run();
+    r.script.push(fetchUrl("//news.example/x"), fetchUrl("//news.example/y", { credentials: true }));
+    await turn(r);
+    assert.deepEqual(fetchCards(r).map((c) => [c.target, c.asYou]), [["//news.example/x", undefined], ["//news.example/y", "that site"]]);
+    assert.deepEqual([...r.siteRequests()], [], "denied, nothing was fetched");
 });
 
 // --- a session render of the page the run was on: with no tab there is no page to render, approved or not ---

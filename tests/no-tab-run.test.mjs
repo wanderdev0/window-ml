@@ -1930,7 +1930,6 @@ async function cover7(r) {
 const namesSite = (r, from) => r.bodies().slice(from).map((b) => readText(b)).filter((t) => t.includes("site.example"));
 /** The requests the worker made to the covered page's origin. */
 const siteRequests = (r) => r.bg.calls.filter((c) => /^https?:\/\/site\.example\//.test(c.url)).map((c) => c.url);
-/** A relative fetch_url, which only a page could resolve. */
 /**
  * Sends a message whose turn's fetch_url asks (a run with no tab is on no page, so the page it was on is not free):
  * nothing reaches site.example before the card, which is then approved the chat page's way, and the turn ends.
@@ -1948,6 +1947,7 @@ async function sendAsked(r, text, id, calls) {
     assert.ok(await until(() => !r.live()), "the turn it started ends");
     return answer;
 }
+/** A relative fetch_url, which only a page could resolve. */
 const relFetch = { name: "fetch_url", args: { url: "/secret" } };
 
 test("privacy: detached from a covered tab, the detach note names no page; uncovered, it names it", T, async () => {
