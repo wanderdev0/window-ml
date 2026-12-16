@@ -265,7 +265,8 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
 - **Not changed, a stated limit:** a saved session's events keep its start event (`pageUrl`, `pageTitle`), and a held
   run's snapshot (`ml_bgrun_*`) keeps `p.pageUrl`. These were recorded before the cover; when the tab is covered while
   still on that page (the one the run started on, or the one a held run last moved to), they name the covered page, in
-  the clear. This change does not alter them; open, with Shane (2026-12-16).
+  the clear. These records are left as they are (Shane, 2026-12-16): they are the person's own record of what happened
+  before the switch was turned on.
 
 Rows: `privacy-session-rows.test.mjs`; `stale-tab-run-covered.test.mjs`, "with the real index".
 
@@ -356,7 +357,9 @@ None of these reaches a page or names a URL.
 - A restart: a restored tab is covered under its new id; two restored tabs with the same URL are both covered; a
   pending entry is caught by a late restore; an entry still unmatched is gone after the next new browser session; an
   entry whose tab is still open after an extension reload stays on its id, and an uncovered tab on the same URL stays
-  uncovered; a covered tab's hash follows its navigations; `chrome.storage.local` holds no covered URL in the clear.
+  uncovered; a covered tab's hash follows its navigations; the switch's own state (the `privacyMode` key and what it
+  stores) holds no covered URL in the clear. A run's start event and its `ml_bgrun_*` snapshot are the stated limit in
+  "Session rows".
 
 ## Build order (the coordinator, 2026-12-03)
 
