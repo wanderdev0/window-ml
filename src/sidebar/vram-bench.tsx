@@ -89,8 +89,7 @@ export function BenchVer() {
 }
 
 /** The variables the bench is KEEPING between runs, and the one control that clears them. The output pane's "variables" tab, beside the result you ran the script for: a person who reaches for a
- *  name that is not there looks here first. It is offered only when there is
- *  something to clear, because a button that visibly does nothing reads as broken. */
+ *  name that is not there looks here first. */
 function BenchVars() {
     const vars = benchKept.value?.vars ?? [];
     const any = vars.length > 0;
