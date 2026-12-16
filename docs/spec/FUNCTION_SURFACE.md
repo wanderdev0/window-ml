@@ -35,7 +35,12 @@ the filter reads only that. A tool with no `fn` is always offered.
 | `ancestors` | survey | same | read-only `exec` (`el.closest`, `parentElement`) | same |
 | `countMatches` | survey | same | read-only `exec` (`ml.queryAll(sel).length`) | same |
 | `sampleText` | survey | same | read-only `exec` | same |
-| `pageInfo` | survey | same | read-only `exec` (`location`, `document.title`) | same |
+| `pageInfo` | survey | same | read-only `exec` (`document.URL`, `document.title`) | same |
+
+`pageInfo`'s function form reads the page's URL as `document.URL`, which the read-only dialect runs without asking
+(as `document.title` and `document.documentElement.lang`). `location`, `document.location` and `window.location` are
+denied in the dialect (`DENIED_PROPS`, readonly-exec/policy.ts) and send the cell to the approval card, as does
+`new URL(…)`. Pinned by tests/function-surface-dialect.test.mjs.
 
 When `autoApproveReadonly` is off the seven stay offered: code would ask where the tool does not.
 

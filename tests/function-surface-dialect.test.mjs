@@ -58,3 +58,16 @@ test("exec's survey note runs free and gives each control's role, name, state an
     assert.deepEqual(rows.map((r) => [r.role, r.name, r.selector]), [["button", "Delete row", "#del"], ["checkbox", "Done", "#done"], ["textbox", "Search", "#q"]]);
     assert.match(rows[1].state, /checked/, "a control's state is read");
 });
+
+// --- the forms the spec names for pageInfo (FUNCTION_SURFACE.md, the slice 1 table) ---
+
+test("pageInfo's function form: document.URL and document.title run free and return the page's URL and title", async () => {
+    assert.equal(await survey("document.URL"), "https://site.example/", "the page's own URL, free");
+    assert.equal(await survey("document.title"), dom.window.document.title, "the page's title, free");
+});
+
+test("location is not a free form: every spelling of it asks (the dialect denies it)", async () => {
+    for (const js of ["location.href", "document.location.href", "window.location.href"]) {
+        await assert.rejects(survey(js), (e) => e?.constructor?.name === "Denied", `${js} is denied, so the cell goes to the approval card`);
+    }
+});
