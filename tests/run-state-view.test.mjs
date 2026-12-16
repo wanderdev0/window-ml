@@ -680,40 +680,78 @@ test("run button: while the console waits for its answer it shows the bench's ru
 
 // --- completion: the console's source is the shape's, plus the names the text declares ---
 
-test("the console's completion: a name the text declares is offered, and what it holds is not looked up", () => {
+/** The editor bundle's own factory, as cm-editor.ts defines it, over the real parser: what a loaded bundle offers the panel. */
+async function realFactory() {
+    const { highlightJs, declaredNames } = await import("../src/sidebar/code/js-syntax.ts");
+    return { mount: () => ({ setValue() {}, getValue: () => "", focus() {}, setLineNumbers() {}, markLine() {}, flashLine: () => false, destroy() {} }), highlight: highlightJs, declaredNames };
+}
+
+test("the console's completion: a name the text declares is offered (read by the loaded bundle), and what it holds is not looked up", async () => {
     const shape = { t: "object", keys: { inspector: { t: "object", keys: { run: { t: "object", keys: { init: { t: "number" } } } } } } };
-    const text = "for (const t of inspector.run.init.tools) t";
-    assert.deepEqual(V.consoleSuggest(text, text.length, shape).map((c) => c.label), ["t"]);
-    assert.deepEqual(V.consoleSuggest("const total = 1; to", 19, shape).map((c) => c.label), ["total"]);
-    assert.deepEqual(V.consoleSuggest("const total = 1; total.", 23, shape), [], "no shape for a declared name: nothing after its dot");
-    assert.deepEqual(V.consoleSuggest("inspector.run.", 14, shape).map((c) => c.label), ["init"], "the shape's completion still works");
-    assert.deepEqual(V.consoleSuggest("insp", 4, undefined), [], "before the first read there is no shape, and no name declared");
+    win.__mlCodeEditor = await realFactory();
+    try {
+        const text = "for (const t of inspector.run.init.tools) t";
+        assert.deepEqual(V.consoleSuggest(text, text.length, shape).map((c) => c.label), ["t"]);
+        assert.deepEqual(V.consoleSuggest("const total = 1; to", 19, shape).map((c) => c.label), ["total"]);
+        assert.deepEqual(V.consoleSuggest("const total = 1; total.", 23, shape), [], "no shape for a declared name: nothing after its dot");
+        assert.deepEqual(V.consoleSuggest("inspector.run.", 14, shape).map((c) => c.label), ["init"], "the shape's completion still works");
+        assert.deepEqual(V.consoleSuggest("insp", 4, undefined), [], "before the first read there is no shape, and no name declared");
+    } finally { delete win.__mlCodeEditor; }
+    assert.deepEqual(V.consoleSuggest("inspector.run.", 14, shape).map((c) => c.label), ["init"], "without the bundle the shape's completion is all there is");
+    assert.deepEqual(V.consoleSuggest("const total = 1; to", 19, shape), [], "and no declared names");
 });
 
 // --- entries: the echoed line is highlighted from the JavaScript parser's tokens, as text nodes ---
 
-test("an echoed line renders highlight spans whose text is exactly what was typed; markup in it stays text", async () => {
-    const code = 'for (const t of x) console.log("<b>")';
+/** An entry's echoed line, drawn with `code` as a finished entry of run r1. */
+async function showEcho(code) {
     V.consoleEntries.value = [{ run: "r1", code, r: { expr: code, logs: ["<b>"] } }];
     withConsole({ members: [], entries: [] }, {});
-    const host = await show({ members: [], entries: [] });
+    return show({ members: [], entries: [] });
+}
+const ECHO = 'for (const t of x) console.log("<b>")';
+/** Every node under `line` is a text node or a span holding only text. */
+const textAndSpansOnly = (line) => [...line.querySelectorAll("*")].every((n) => n.nodeName === "SPAN" && [...n.childNodes].every((c) => c.nodeType === 3));
+
+test("an echoed line is plain text nodes until the editor bundle has loaded, and stays so when it never does", async () => {
+    const host = await showEcho(ECHO);   // no bundle in jsdom: the load fails
     const line = host.querySelector(".rstate-console-text");
-    assert.equal(line.textContent, code, "the line's text is the input, character for character");
-    assert.equal(line.querySelector("b"), null, "no element was made of the `<b>` in the string");
+    assert.equal(line.textContent, ECHO);
+    assert.equal(line.children.length, 0, "no element at all: one text node, no spans, no markup built from the `<b>`");
+    assert.ok([...line.childNodes].every((c) => c.nodeType === 3));
     assert.equal(host.querySelector(".rstate-console-code b"), null);
-    const kinds = Object.fromEntries([...line.querySelectorAll("span")].map((s) => [s.className, s.textContent]));
-    assert.equal(kinds["hljs-keyword"] !== undefined, true, "a keyword span");
-    assert.equal(line.querySelector(".hljs-string").textContent, '"<b>"', "the string is one span holding the markup as text");
-    for (const n of line.querySelectorAll("*")) assert.equal([...n.childNodes].every((c) => c.nodeType === 3 || c.nodeName === "SPAN"), true, "spans and text nodes only");
+    assert.equal(win.document.querySelector(".hljs-keyword"), null);
 });
 
-test("an echoed line with nothing to colour is its text, and an unterminated string still keeps every character", async () => {
-    for (const code of ["inspector.x", 'a = "oops', "", "  x  +  1 "]) {
-        V.consoleEntries.value = [{ run: "r1", code: code || "x", r: { expr: code, value: 1 } }];
-        withConsole({ members: [], entries: [] }, {});
-        const host = await show({ members: [], entries: [] });
-        assert.equal(host.querySelector(".rstate-console-text").textContent, code || "x");
-    }
+test("an echoed line is recoloured when the bundle loads, with the text exactly as before and nothing built as markup", async () => {
+    chrome.runtime.getURL = (f) => `chrome-extension://x/${f}`;
+    try {
+        const host = await showEcho(ECHO);
+        const line = host.querySelector(".rstate-console-text");
+        assert.equal(line.children.length, 0, "plain while the bundle is on its way");
+        const script = [...win.document.head.querySelectorAll("script")].find((x) => x.src.endsWith("cm-editor.js"));
+        assert.ok(script, "the panel asked for the editor bundle");
+        win.__mlCodeEditor = await realFactory();
+        await act(async () => { script.onload(); });
+        const after = host.querySelector(".rstate-console-text");
+        assert.equal(after.textContent, ECHO, "same text");
+        assert.ok(after.querySelector(".hljs-keyword"), "a keyword span");
+        assert.equal(after.querySelector(".hljs-string").textContent, '"<b>"', "the markup in the string stays text");
+        assert.equal(after.querySelector("b"), null);
+        assert.ok(textAndSpansOnly(after));
+    } finally { delete win.__mlCodeEditor; delete chrome.runtime.getURL; }
+});
+
+test("an echoed line drawn after the bundle is already there is coloured at once; odd lines keep every character", async () => {
+    win.__mlCodeEditor = await realFactory();
+    try {
+        for (const code of [ECHO, "inspector.x", 'a = "oops', "  x  +  1 "]) {
+            const host = await showEcho(code);
+            assert.equal(host.querySelector(".rstate-console-text").textContent, code);
+        }
+        const host = await showEcho(ECHO);
+        assert.ok(host.querySelector(".rstate-console-text .hljs-keyword"));
+    } finally { delete win.__mlCodeEditor; }
 });
 
 // --- the text size: the bench's, by its own rule ---
