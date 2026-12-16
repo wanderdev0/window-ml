@@ -12,8 +12,8 @@ tail gets a pointer and the worked example in `agent_api_docs` (2026-12-02); mod
 on a fetch, modes 2 and 3, the parked-result notification (ruling d), and piece 2 of the sign-in flow
 ("A detached call that asks the person to sign in"). PROPOSED 2026-12-14, not built: Stop, hold and archive for a
 session, and event-receiving sessions as an opt-in ("Stop, hold and archive"). PROPOSED 2026-12-16, not built: the calls of one reply run
-together, by the resource each holds ("Concurrent rounds"), and Python work that outlives its cell, an open question
-waiting on Shane. This is the one place the design
+together, by the resource each holds ("Concurrent rounds"), and Python work that outlives its cell, decided by Shane (the
+cell queue, then call handles, then background tasks). This is the one place the design
 lives. The memories, the open-topics map and the specs that touch a piece of it point here, and a build of any mode
 starts from this file.
 
@@ -957,7 +957,7 @@ How it was measured:
 - A call's time is its event's phases, minus `model` and minus `wait` (the approval wait).
 - "Saving" is the sum of a round's call times minus their maximum. It is an upper bound: it assumes the calls are
   independent and hold different resources, which was not checked.
-- The script is in the async lane's scratchpad (`rounds.py`).
+- The notebook is `notebooks/concurrent-rounds/rounds.ipynb`, its inputs pinned in that folder's `data/`.
 
 Results:
 - 2,324 rounds (8.5%) carry more than one call, and nearly all of those carry exactly two.
@@ -980,10 +980,10 @@ Results:
   `exec`+`look` (121), `fetch_url`+`look` (108), `fetch_url` twice (82).
 
 Under the rule below, far less overlaps. Two calls on one tab stay serial, and so do the commonest pairs
-(`look`+`pageInfo`, `exec` twice, `exec`+`look`). A round in which any call waits for a card runs as today. Counted that
-way, 521 of the 2,324 multi-call rounds overlap, and they save 200 s: 0.2% of all tool time, against the 1.7% upper
-bound above (`rounds2.py`). Most of the upper bound is two reads of one tab, and letting those overlap is a later flip
-that is not in this item.
+(`look`+`pageInfo`, `exec` twice, `exec`+`look`). A gated call is judged only after every earlier tab call has
+released the tab. Counted that way, with every round that includes an approval wait counted as zero, 381 of the 2,324
+multi-call rounds overlap, and they save 168 s: 0.2% of all tool time, against the 1.7% upper bound above. Most of
+the upper bound is two reads of one tab, and letting those overlap is a later flip that is not in this item.
 
 Reading: on today's tasks the first slice saves almost nothing. The item does not rest on today's saving. It rests on
 two things:
@@ -1030,9 +1030,8 @@ A call made FROM CODE falls under the same rule:
 
 ### Judging and approval cards
 
-**There is no pass before the round.** The coordinator's first draft judged every call before the round started, to
-choose between running the round as today and overlapping it. That pass cannot be a dry run, because the judgements
-of the commonest tools have side effects:
+**There is no pass before the round.** A pass that judged every call before the round started, to choose a mode for
+it, cannot be a dry run, because the judgements of the commonest tools have side effects:
 - `exec` and `python_exec` are judged by RUNNING them (the read-only try, `tryReadonly`; the Python dialect decides
   membership by running the cell, `tryPythonInside`).
 - `click` and `type` are judged by asking the page (`judgeAct` sends a precheck, records the act, writes the run log).
@@ -1046,7 +1045,7 @@ Putting rounds with those tools in as-today mode would leave almost nothing to o
 - **Turns come in call order.** Call k+1 is judged only once call k's judgement is over: k runs without a card, or
   its read-only try has started, or its card has been answered.
 - **A call whose judgement reads a resource is judged behind every earlier call of the round that holds that
-  resource.** The judgements that read the tab, from a full pass over the gate (`sw-run-host.ts`, `agent-host.ts`):
+  resource**: only once that call has RELEASED it (returned, or detached), never merely once it has started. The judgements that read the tab, from a full pass over the gate (`sw-run-host.ts`, `agent-host.ts`):
 
 | Judgement | Tools | What it reads of the tab |
 | --- | --- | --- |
@@ -1070,6 +1069,40 @@ Putting rounds with those tools in as-today mode would leave almost nothing to o
   `grantRunOrigin`, `grantRunFetch`, `approvedSheets` and run policies are all written at a card's answer, and the
   arrival hold is written by a tab call's navigation. Judging in call order therefore keeps today's order for all of
   them.
+
+**Nothing a late card writes makes a later judgement stricter.** Call k+1 may be judged once call k's read-only try
+has started, so k can still get a card after k+1 was judged. Every write a card's answer or a judgement makes that
+makes a LATER judgement stricter, from a pass over the gate:
+- A denied `change_setting` card (`noteSettingDeclined`): later `change_setting` calls for that key are refused.
+- An accepted `propose_policy` (`addRunPolicy`, any effect, deny and ask included): later `fetch_url`, `navigate`,
+  `click`, `type` and `change_setting` calls ask or are refused. A new ask or deny policy also withdraws a tab's
+  remembered fetch consents when they are read (`withdrawn`).
+- The arrival deny and ask cards: "End run" ends it, and "Go back" or a deny can move the run to no tab, so later page
+  tools become unrunnable. The hold itself is set by a navigation (`judgeHere`), never by a card.
+- A once-grant consumed by its fetch (`takeOnceFetch`, `takeCredFetch`): the same URL asks again.
+
+None of these is written by a LATE card:
+- Each comes from a card raised at a call's own turn, which holds the judging of every later call until it is
+  answered.
+- A once-grant is keyed to its call's seq, so no sibling consumes another's.
+- The only cards that can come after k+1 was judged are the card of a read-only try that fell out of the dialect, and
+  an ask raised from code. The first writes consents only when approved, which loosens. The second offers no
+  "remember" (`sw-shell-call.ts`) and writes nothing that is kept.
+- No ordinary deny is remembered, and `consentedOrigins` and `navOnlyOrigins` only grow.
+- A Stop or a cancel at any card stops the run, as below.
+
+So the rule stands. A row pins each write above: under overlap, the later call is judged as strictly as it is today.
+If a later change lets a late card write any of them, the rule becomes stricter: k+1 is judged only once k's judgement
+can no longer raise a card.
+
+**What can overlap in the first slice**, in plain words:
+- two `fetch_url` calls;
+- a `fetch_url` and a `python_exec` cell, in either order;
+- a `python_exec` cell, or a `fetch_url`, started BEFORE a tab call, beside that tab call (a gated call AFTER a tab
+  call waits for the tab to be released);
+- an ungated call that holds no tab (`agent_api_docs`, `task`, `chat_metadata`) beside anything.
+
+Two calls on one tab never overlap. A cell and a later cell never overlap, because they share the kernel.
 
 **Cards while siblings run.**
 - At most one card is pending at a time. A call that asks holds the judging of every later call until its card is
