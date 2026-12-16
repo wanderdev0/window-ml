@@ -111,13 +111,18 @@ test("OPT-IN: a default 'ui' run's gate is NOT listed or resolvable by the chann
     ]);
     const before = fake.calls().length;   // calls accumulate across tests → measure THIS run's
     // Default routing ("ui") — a human is meant to approve; an external driver must NOT be able to.
-    page.evaluate(() => window.ml.agent("Set the title.", { env: false })).catch(() => {});   // fire-and-forget (stays gated; rejects on page.close — swallow it)
+    await page.evaluate(() => {
+        window.__gatedRun = window.ml.createAgent({ env: false });   // handle so we can cancel the gated run and wait for it to end
+        window.__gatedRunP = window.__gatedRun.run("Set the title.").catch(() => {});
+        return true;
+    });
     // Wait until the run has actually reached the gate (its tool-call request hit the model), then assert
     // the channel can't see it — the gate exists internally, but only opted-in runs are exposed.
     await expect.poll(() => fake.calls().length - before, { timeout: 15000 }).toBeGreaterThanOrEqual(1);
     await page.waitForTimeout(500);   // let the gate open after the tool-call response
     expect(await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).toHaveLength(0);
-    await page.close();   // abandons the still-gated run (harmless); afterAll tears the SW down
+    await page.evaluate(async () => { window.__gatedRun.cancel(); await window.__gatedRunP; return true; });
+    await page.close();
 });
 
 test("resolve() on an unknown/stale key is a harmless no-op (returns false)", async () => {
