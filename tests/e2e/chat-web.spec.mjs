@@ -1584,13 +1584,13 @@ test("one session, one menu: the list's dots and the chat's offer the same thing
         .evaluateAll((els) => els.map((e) => e.firstChild?.textContent?.trim()));
 
     await page.locator(".chat-row-more").first().click();
-    expect(await labels(".chat-row-menu")).toEqual(["Summary", "Pin to the top", "Rename…", "Look at the page", "Copy session id", "Delete…"]);
+    expect(await labels(".chat-row-menu")).toEqual(["Summary", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Copy session id", "Delete…"]);
     await page.keyboard.press("Escape");
 
     // The open session's menu: the same list, plus the one thing that can only be done where a transcript is held.
     await row(page, WAITING).click();
     await page.locator(".chat-head-more").first().click();
-    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Pin to the top", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
+    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
     // CALM VIEW IS NOT AMONG THEM. It is how the page reads, not something done to this session, and it lives in the
     // gear with the other page-wide choices — it used to be here too, behind a condition on the window's width.
     await expect(page.locator(".chat-head-menu")).not.toContainText("Calm view");
@@ -4464,4 +4464,140 @@ test("what was typed, and a send still unanswered, come back after the tab's ren
     const third = await reopen();
     await expect(third.locator(".composer .cinput")).toHaveValue("a message whose send never got an answer");
     await ctx.close();
+});
+
+// --- session groups: made from a row's menu, filled and ordered by dragging, folded, left by dragging out ---
+
+/** Groups seeded into this device's stored view state (`view.sessionGroups`), as `groupsToStore` writes them. */
+const seeded = (...groups) => ({ "view.sessionGroups": { v: 1, groups: groups.map((g) => ({ name: "", color: "blue", folded: false, ...g })) } });
+const groupKeys = (page, id) => page.locator(`.tp-grp[data-group="${id}"] .chat-row`).evaluateAll((els) => els.map((e) => e.dataset.session));
+const storedGroups = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.sessionGroups") ?? "null")?.groups ?? []);
+/** A mouse drag of one element's middle to a point, in steps, released there. */
+async function dragTo(page, from, x, y) {
+    const b = await from.boundingBox();
+    await page.mouse.move(b.x + 40, b.y + b.height / 2);
+    await page.mouse.down();
+    const x0 = b.x + 40, y0 = b.y + b.height / 2;
+    for (let i = 1; i <= 10; i++) await page.mouse.move(x0 + (x - x0) * i / 10, y0 + (y - y0) * i / 10);
+}
+
+test("desktop: a group is made from a row's menu, joined and left by dragging, reordered inside, folded, and kept across a reload", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+
+    // NEW GROUP from the menu: the session leaves its runtime's section and a header carrying the name appears.
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await page.getByLabel("Group name").fill("Reading");
+    await page.getByRole("radio", { name: "green" }).click();
+    await page.getByRole("button", { name: "Create" }).click();
+    const head = page.locator(".tp-group", { hasText: "Reading" });
+    await expect(head).toBeVisible();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+    const id = await page.locator(".tp-grp[data-group]").first().getAttribute("data-group");
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(0);
+
+    // DRAG A ROW ONTO THE GROUP, above its first row: it joins there, and leaves its runtime's section.
+    const target = await rowOf(CHAT).boundingBox();
+    await dragTo(page, rowOf(POINTERS), target.x + 60, target.y + 4);
+    await expect(page.locator(`.tp-grp[data-group="${id}"]`)).toHaveClass(/drop-over/);
+    await expect(page.locator(".chat-row-wrap.drop-before")).toHaveCount(1);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([POINTERS, CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${POINTERS}"]`)).toHaveCount(0);
+    expect((await storedGroups(page))[0].keys).toEqual([POINTERS, CHAT]);
+
+    // DRAG WITHIN THE GROUP reorders it, as in Pinned.
+    await page.waitForTimeout(250);
+    const low = await rowOf(CHAT).boundingBox();
+    await dragTo(page, rowOf(POINTERS), low.x + 60, low.y + low.height - 2);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT, POINTERS]);
+
+    // COLLAPSE and expand: the rows are shut away (inert) and the stored state follows.
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(`.tp-grp[data-group="${id}"] .tp-grp-body`)).toHaveAttribute("inert", "");
+    expect((await storedGroups(page))[0].folded).toBe(true);
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+
+    // A reload keeps the group, its order and its colour.
+    await page.reload();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT, POINTERS]);
+    await expect(page.locator(`.tp-grp[data-group="${id}"]`)).toHaveCSS("--gc", "#81c995");
+
+    // DRAG OUT: onto the runtime's section, the session leaves the group and goes back to it.
+    await page.waitForTimeout(250);
+    const home = await page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first().boundingBox();
+    await dragTo(page, rowOf(POINTERS), home.x + 60, home.y + home.height / 2);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${POINTERS}"]`)).toHaveCount(1);
+
+    // The last member leaving removes the group (Alt+ArrowDown on the last row of a group: out).
+    await rowOf(CHAT).focus();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);
+    await expect.poll(() => storedGroups(page)).toEqual([]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a group's menu renames, recolours and ungroups it, and ungrouping keeps its sessions", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", color: "blue", keys: [CHAT, POINTERS] }));
+    const grp = page.locator('.tp-grp[data-group="gA"]');
+    await expect(grp.locator(".tp-group-title")).toHaveText("Fares");
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    await page.getByLabel("Group name").fill("Prices");
+    await page.getByRole("button", { name: "Rename" }).click();
+    await expect(grp.locator(".tp-group-title")).toHaveText("Prices");
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Colour…" }).click();
+    await page.getByRole("menuitemradio", { name: "Red" }).click();
+    expect((await storedGroups(page))[0]).toMatchObject({ name: "Prices", color: "red" });
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Ungroup" }).click();
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);
+    for (const k of [CHAT, POINTERS]) await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${k}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: the row menu joins and leaves a group with no drag, and a pinned member shows once, in Pinned", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT] }));
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+    await menuOf(POINTERS).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Fares" }).click();
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS]);
+    // Pinned wins: pinning a member moves its row to Pinned and out of the group's drawing, and the group still holds it.
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Pin to the top" }).click();
+    await expect(page.locator(`.chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    await expect(page.locator(`.chat-pinned .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([POINTERS]);
+    expect((await storedGroups(page))[0].keys).toEqual([CHAT, POINTERS]);
+    await menuOf(POINTERS).click();
+    await page.getByRole("menuitem", { name: "Remove from group" }).click();
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);   // CHAT is pinned: nothing is left to draw
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a FOLDED group says on its header that something inside is running", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gB", name: "Boxes", folded: true, keys: [WATCHED, CHAT] }));
+    const head = page.locator('.tp-grp[data-group="gB"] .tp-group');
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(head.locator(".sg-attn")).toHaveCount(1);
+    await expect(head).toHaveAttribute("aria-label", /1 running/);
+    await head.click();
+    await expect(head.locator(".sg-attn")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
 });

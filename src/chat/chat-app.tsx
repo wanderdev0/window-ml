@@ -37,6 +37,7 @@ import { MenuItem } from "./menu";
 import { SessionModelPicker } from "./model-picker";
 import { ChatSeesImages } from "./sees-images";
 import { DeleteConfirm, RenameDialog, SessionActions, usePeek } from "./row-menu";
+import { GroupDialog } from "./session-groups-ui";
 import { SessionSummaryDialog, summaryFor, summaryTab } from "./session-summary";
 import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
@@ -212,7 +213,7 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
                     {/* CALM VIEW IS NOT HERE. It is how the whole page reads, not something done to this session, and
                         it already lives in the gear's menu — where it was duplicated behind a condition on the window's
                         width, so whether the item existed depended on how wide the window was. */}
-                    {s && rt ? <SessionActions store={store} s={s} rt={rt} title={title || "Session"} onPicked={() => setAt(null)}
+                    {s && rt ? <SessionActions store={store} s={s} rt={rt} title={title || "Session"} withGroups onPicked={() => setAt(null)}
                         onExport={sessionKey ? () => (exportingChat.value = { key: sessionKey, title: title || "Session", partial, store }) : undefined} /> : null}
                 </div>
             ) : null}
@@ -871,6 +872,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
             <Lightbox platform={platform} />
             <DeleteConfirm store={store} />
             <RenameDialog store={store} />
+            <GroupDialog />
             <SessionSummaryDialog store={store} extras={extras} />
             <ExportChat />
         </div>

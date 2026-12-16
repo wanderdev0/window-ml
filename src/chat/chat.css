@@ -1372,6 +1372,48 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-pinned .chat-row-wrap.settling .chat-row { background: var(--panel); box-shadow: none; transition: box-shadow .18s ease; }
 @media (prefers-reduced-motion: reduce) { .chat-pinned.reordering .chat-row-wrap, .chat-pinned .chat-row-wrap .chat-row { transition: none; } }
 
+/* SESSION GROUPS (session-groups.ts, session-groups-ui.tsx): a group is the tab picker's group box (`.tp-grp`, group-box.tsx)
+   drawn in the session list, so its colour arm, dot, count and chevron are that one's. What is added is the header's `⋮`,
+   the badge a FOLDED group wears for what is running or unread inside it, and the dragging look the Pinned section has.
+   The rows of a group, and of a runtime's section, move the way Pinned's do; a row carried out of its box must not be
+   clipped by it, so a box being dragged in lets its rows overflow. */
+.tp-group-wrap { position: relative; }
+.chat-list .tp-grp { margin-bottom: 14px; }
+.chat-list .tp-group { padding-right: 36px; color: var(--fg); }
+/* A session group header's `⋮` button, which opens its rename, colour and ungroup menu. */
+.sg-more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .15s ease; }
+.tp-group-wrap:hover .sg-more, .tp-group-wrap:focus-within .sg-more, .sg-more.on { opacity: 1; }
+@media (hover: none), (pointer: coarse) { .sg-more { opacity: .7; } }
+.chat.narrow .sg-more { opacity: .7; }
+/* The badge a FOLDED session group wears on its header for a running or unread session inside. */
+.sg-attn { display: inline-flex; align-items: center; gap: 4px; margin-left: -2px; font-size: 11px; color: var(--fg-dim); }
+.sg-attn i { width: 7px; height: 7px; border-radius: 50%; background: var(--gc); animation: sg-pulse 1.6s ease-in-out infinite; }
+.sg-attn.unread i { animation: none; box-shadow: 0 0 0 2px var(--panel); }
+@keyframes sg-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .sg-attn i { animation: none; } }
+.chat-group .chat-row-wrap, .tp-grp .chat-row-wrap { -webkit-touch-callout: none; }
+/* A section whose row is being dragged (pin-reorder.ts): no text is selected while it moves. */
+.reordering { user-select: none; -webkit-user-select: none; }
+.tp-grp.reordering .tp-grp-rows, .chat-group.reordering .chat-group-rows { overflow: visible; }
+.tp-grp.reordering .chat-row-wrap, .chat-group.reordering .chat-row-wrap { transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+.tp-grp.reordering .chat-row-wrap.dragging, .chat-group.reordering .chat-row-wrap.dragging { transition: none; z-index: 2; cursor: grabbing; pointer-events: none; }
+.chat-pinned.reordering .chat-row-wrap.dragging { pointer-events: none; }
+.tp-grp .chat-row-wrap.dragging .chat-row, .chat-group .chat-row-wrap.dragging .chat-row { background: var(--panel); box-shadow: 0 6px 18px rgb(0 0 0 / .18); }
+/* Where a carried row would land: the box it is over is outlined in its colour, and a line marks the place among its rows. */
+.tp-grp.drop-over { border-radius: 10px; outline: 2px dashed var(--gc); outline-offset: 1px; }
+.tp-grp .chat-row-wrap.drop-before { box-shadow: 0 -2px 0 0 var(--gc); }
+.tp-grp .chat-row-wrap.drop-after { box-shadow: 0 2px 0 0 var(--gc); }
+@media (prefers-reduced-motion: reduce) { .tp-grp.reordering .chat-row-wrap, .chat-group.reordering .chat-row-wrap { transition: none; } }
+/* The group dialog's colours: nine round swatches in the browser's own palette (`GROUP_COLOR`). */
+/* The row of colour choices in the new-group dialog. */
+.sg-swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; }
+/* One colour choice in the new-group dialog, a round button in the browser group colour. */
+.sg-swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; background: var(--gc); cursor: pointer; padding: 0; }
+.sg-swatch[aria-checked="true"] { border-color: var(--fg); box-shadow: 0 0 0 2px var(--panel) inset; }
+.sg-swatch:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+/* A small dot in a browser group colour, beside a group name in a menu. */
+.sg-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--gc); }
+
 /* A row's `⋮`. It arrives with the pointer, in the corner the timestamp was using — the time is what you read on a
    row you are scanning, the menu is what you want from the one you are on, and they never need to be seen together.
    Keyboard focus shows it too; a touch screen cannot hover, so there it is always shown and the row makes room. */
