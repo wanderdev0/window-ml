@@ -11,7 +11,6 @@ import { signal } from "@preact/signals";
 import { useRef, useEffect } from "preact/hooks";
 import type { SessionStatus, SessionKey, RuntimeInfo, SessionSummary } from "../session/session-host";
 import { IconChevron, IconHistory, IconPin, IconPlus, IconSearch, IconCompose, IconInbox } from "../sidebar/icons";
-import { AgentBadge } from "../sidebar/transcript/reply";
 import type { Status } from "../sidebar/store";
 import { Stamp, Dot, cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { ChatStore } from "./chat-store";
@@ -19,7 +18,6 @@ import { useFadeEdges } from "./fade-edges";
 import { mayCommand, speaksOurContract } from "./grants";
 import { openSession, mainView, openSearch, TasksButton } from "./nav";
 import { startableOn, type StartKind, StartMenu } from "./new-session";
-import { PageChip } from "./page-chip";
 import { isPinned, RowMenu } from "./row-menu";
 import { toggleRuntime, foldedRuntimes, pinned, ListToggle, orderPins, readState } from "./view-mode";
 import { endingSeen, isUnread } from "./read-marks";
@@ -65,7 +63,9 @@ function RuntimeHead({ store, rt, folded, onStart }: { store: ChatStore; rt: Run
 
 /** One session in the list, from its index row (the transcript is fetched only when it is opened). The row and its
  *  `⋮` are siblings in a wrapper rather than one inside the other, because a button cannot hold a button. */
-function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, reveal }: { store: ChatStore; s: SessionSummary; rt: RuntimeInfo; active: boolean; unread: boolean; read: boolean; showRuntime?: boolean;
+function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, reveal, runtimes }: { store: ChatStore; s: SessionSummary; rt: RuntimeInfo; active: boolean; unread: boolean; read: boolean; showRuntime?: boolean;
+    /** how many distinct runtimes the list shows, for the hover card: it names the machine from two */
+    runtimes: number;
     /** mark it pinned, for a row OUTSIDE the Pinned group — where being in that group is the mark */
     showPin?: boolean;
     /** this row was just REVEALED by "older on this runtime": its place in that page, which staggers the animation.
@@ -82,7 +82,7 @@ function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, re
             <button class={`row chat-row${active ? " active" : ""}`} data-session={key} onClick={() => openSession(key)}>
                 <Dot status={DOT[s.status] ?? "pending"} warn={s.status === "capped" ? "Stopped at its step cap. Open it to give it more steps." : undefined} />
                 <span class="chat-row-body">
-                    <b class="row-title"><SessionHoverCard s={s} rt={rt} title={title} /></b>
+                    <b class="row-title"><SessionHoverCard s={s} rt={rt} title={title} runtimes={runtimes} /></b>
                     {/* WHERE IT STANDS COMES FIRST, then what kind of session it is, then where it lives — the phone's
                         order (mobile ListScreen), and the phone's for the phone's reason: a status that trails a page
                         host of any length is one the eye has to hunt for again on every row. It was last here, after
@@ -98,13 +98,11 @@ function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, re
                             and the row drops into Pinned once the gate is answered — but nothing moved at the time,
                             so the press read as a press that did nothing. */}
                         {showPin && isPinned(s) ? <span class="chat-row-pin" aria-label="Pinned"><IconPin /></span> : null}
-                        {s.kind === "agent" ? <AgentBadge /> : null}
-                        {/* OUT OF ITS GROUP, the machine is what the row is missing; the page host is what it can
-                            spare, since opening it says both. Showing both in a 300px column truncated each of them
-                            to about a word. The phone's rule, for the phone's reason. */}
-                        {showRuntime
-                            ? <span class="chat-row-rt">{rt.name}</span>
-                            : s.page ? <PageChip page={s.page} /> : null}
+                        {/* OUT OF ITS GROUP, the machine is what the row is missing, so it is said. The page host and the
+                            robot that marked an agent run are NOT on the row (Shane, 2026-12-16: down every row they were
+                            noise): the hover card names the kind and the tab the session is on now, and the session's
+                            header names its page. The phone's rule too (mobile ListScreen). */}
+                        {showRuntime ? <span class="chat-row-rt">{rt.name}</span> : null}
                     </span>
                 </span>
                 <Stamp ts={s.lastTs - offset} snap="right" />
@@ -220,7 +218,7 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
     const olderOn = (id: string) => sessions.filter((s) => s.id.runtime === id && !isPinned(s) && !isRecent(s));
     const row = (s: SessionSummary, showRuntime = false, showPin = false, reveal?: number) => {
         const key = keyOf(s);
-        return <IndexRow key={key} store={store} s={s} rt={rtOf.get(s.id.runtime)!} active={activeKey === key} unread={isUnread(marks, key, s.status, s.lastTs, localTs(s, rtOf.get(s.id.runtime)), activeKey === key)} read={endingSeen(marks, key, s.status, s.lastTs)} showRuntime={showRuntime} showPin={showPin} reveal={reveal} />;
+        return <IndexRow key={key} store={store} s={s} rt={rtOf.get(s.id.runtime)!} active={activeKey === key} unread={isUnread(marks, key, s.status, s.lastTs, localTs(s, rtOf.get(s.id.runtime)), activeKey === key)} read={endingSeen(marks, key, s.status, s.lastTs)} showRuntime={showRuntime} showPin={showPin} reveal={reveal} runtimes={runtimes.length} />;
     };
     const revealed = shownOlder.value;
     return (

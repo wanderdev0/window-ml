@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 // The session list FIRST, as a page loads it (the gallery did): the page's status words once came through an import
 // cycle from it, and loaded in this order they were still undefined, so the state line went missing.
 await import("../src/chat/session-list.tsx");
-const { summaryLines, shortFormLines, SHORT_FORM_KEYS } = await import("../src/chat/session-summary.tsx");
+const { summaryLines, shortFormLines, SHORT_FORM_KEYS, tabState, tabWords } = await import("../src/chat/session-summary.tsx");
 const { STATUS_LABEL } = await import("../src/chat/status-words.ts");
 
 const NOW = Date.UTC(2026, 10, 19, 12, 0, 0);
@@ -31,8 +31,12 @@ test("every SessionStatus draws a state line; the list's own words are reused, a
 
 // --- a field with no source draws no line ---
 
-test("a row with only the required fields draws state, last activity, kind, runtime and started, and nothing else", () => {
-    assert.deepEqual(keys(summaryLines(row(), rt(), NOW)), ["state", "last", "kind", "runtime", "started"]);
+test("a row with only the required fields draws state, last activity, kind, runtime, its tab and started, and nothing else", () => {
+    // The default row is an agent run with no page: it is on no tab, which is a fact the Tab line says.
+    assert.deepEqual(keys(summaryLines(row(), rt(), NOW)), ["state", "last", "kind", "runtime", "tab", "started"]);
+    assert.equal(val(summaryLines(row(), rt(), NOW), "tab"), "No tab");
+    // A plain chat that never had a page was never on a tab: no line, not "No tab".
+    assert.deepEqual(keys(summaryLines(row({ kind: "chat" }), rt(), NOW)), ["state", "last", "kind", "runtime", "started"]);
 });
 
 test("an unknown model (null or absent), no page, no starter and zero asks each draw no line, never a zero, a dash or 'none'", () => {
@@ -45,12 +49,13 @@ test("an unknown model (null or absent), no page, no starter and zero asks each 
     assert.doesNotMatch(val(summaryLines(row(), rt(), NOW), "started"), /by/);
 });
 
-test("each present field draws its line: model, open asks, the start page labelled as the START page, who started it", () => {
-    const lines = summaryLines(row({ model: "qwen3:32b", pendingApprovals: 2, page: { url: "https://x.example/", title: "X" }, startedBy: { id: "p", kind: "device", name: "Phone" } }), rt(), NOW);
+test("each present field draws its line: model, open asks, the tab it is on now with its whole address, who started it", () => {
+    const lines = summaryLines(row({ model: "qwen3:32b", pendingApprovals: 2, page: { url: "https://x.example/a", title: "X", tabId: 7 }, startedBy: { id: "p", kind: "device", name: "Phone" } }), rt(), NOW);
     assert.equal(val(lines, "model"), "qwen3:32b");
     assert.equal(val(lines, "asks"), "2 pending");
-    assert.equal(lines.find((l) => l.key === "page").label, "Started on");
-    assert.match(val(lines, "page"), /X — https:\/\/x\.example\//);
+    assert.equal(lines.find((l) => l.key === "tab").label, "Tab");
+    assert.equal(val(lines, "tab"), "X — https://x.example/a");
+    assert.ok(!keys(lines).includes("page"), "no 'Started on' line any more");
     assert.match(val(lines, "started"), /, by Phone$/);
     assert.equal(val(summaryLines(row({ kind: "chat" }), rt(), NOW), "kind"), "Chat");
     assert.equal(val(summaryLines(row({ kind: "embed" }), rt(), NOW), "kind"), "Embed", "an embed session is not reported as a chat");
@@ -94,24 +99,93 @@ test("the sidebar's session store opens one port through services() and closes i
 
 // --- the row's hover card: the short form ---
 
-test("the short form is exactly state, last, model and asks, in summaryLines' own order, with the same words", () => {
-    const r = row({ status: "waiting", model: "qwen3:32b", pendingApprovals: 2 });
-    const full = summaryLines(r, rt(), NOW), short = shortFormLines(r, rt(), NOW);
-    assert.deepEqual(keys(short), ["state", "asks", "last", "model"]);
+test("the short form, with two runtimes, is state, asks, last, kind, model, runtime and tab, in summaryLines' own order", () => {
+    const r = row({ status: "waiting", model: "qwen3:32b", pendingApprovals: 2, page: { url: "https://x.example/a", title: "X", tabId: 7 } });
+    const full = summaryLines(r, rt(), NOW), short = shortFormLines(r, rt(), NOW, 2);
+    assert.deepEqual(keys(short), ["state", "asks", "last", "kind", "model", "runtime", "tab"]);
     assert.deepEqual([...keys(short)].sort(), [...SHORT_FORM_KEYS].sort());
-    for (const l of short) assert.equal(l.value, val(full, l.key), `${l.key} is the page's own wording`);
+    for (const l of short) if (l.key !== "tab") assert.equal(l.value, val(full, l.key), `${l.key} is the page's own wording`);
+    assert.equal(val(short, "tab"), "X — x.example", "the card names the SITE; the page has the whole address");
 });
 
-test("each absent field draws no line in the short form: no model, no asks", () => {
-    assert.deepEqual(keys(shortFormLines(row({ model: null, pendingApprovals: 0 }), rt(), NOW)), ["state", "last"]);
-    assert.deepEqual(keys(shortFormLines(row({ model: "m", pendingApprovals: 0 }), rt(), NOW)), ["state", "last", "model"]);
-    assert.deepEqual(keys(shortFormLines(row({ model: null, pendingApprovals: 1 }), rt(), NOW)), ["state", "asks", "last"]);
-    assert.deepEqual(keys(shortFormLines(row({ lastTs: NaN, model: null }), rt(), NOW)), ["state"]);
+test("the machine is named in the short form only from two runtimes: zero, one and absent leave it out", () => {
+    for (const n of [undefined, 0, 1]) assert.ok(!keys(shortFormLines(row(), rt(), NOW, n)).includes("runtime"), `runtimes=${n}`);
+    for (const n of [2, 3]) assert.equal(val(shortFormLines(row(), rt(), NOW, n), "runtime"), "This browser", `runtimes=${n}`);
+    assert.equal(val(shortFormLines(row(), rt({ online: false, name: "Desk" }), NOW, 2), "runtime"), "Desk (offline)");
 });
 
-test("the short form never carries kind, runtime, page or started", () => {
+test("each absent field draws no line in the short form: no model, no asks, no tab for a plain chat", () => {
+    const chat = (over) => row({ kind: "chat", ...over });
+    assert.deepEqual(keys(shortFormLines(chat({ model: null, pendingApprovals: 0 }), rt(), NOW)), ["state", "last", "kind"]);
+    assert.deepEqual(keys(shortFormLines(chat({ model: "m", pendingApprovals: 0 }), rt(), NOW)), ["state", "last", "kind", "model"]);
+    assert.deepEqual(keys(shortFormLines(chat({ model: null, pendingApprovals: 1 }), rt(), NOW)), ["state", "asks", "last", "kind"]);
+    assert.deepEqual(keys(shortFormLines(chat({ lastTs: NaN, model: null }), rt(), NOW)), ["state", "kind"]);
+});
+
+test("the short form never carries started", () => {
     const r = row({ model: "m", page: { url: "https://a.example/", title: "A" }, startedBy: { id: "x", kind: "local", name: "Me" } });
-    for (const k of ["kind", "runtime", "page", "started"]) assert.ok(!keys(shortFormLines(r, rt(), NOW)).includes(k), k);
+    assert.ok(!keys(shortFormLines(r, rt(), NOW, 2)).includes("started"));
+});
+
+// --- the tab a session is on NOW: every shape of the row's page fields ---
+
+test("tabState: a tab id means a tab; its title only while no navigation has been reported; currentPage is where it is now", () => {
+    const P = { url: "https://a.example/start", title: "Start" };
+    // Every combination of page (absent / no tab id / tab id), currentPage (absent / set) and kind (chat / agent / embed).
+    for (const kind of ["chat", "agent", "embed"]) {
+        assert.deepEqual(tabState(row({ kind })), kind === "agent" ? { kind: "none" } : null, `${kind}, no page`);
+        assert.deepEqual(tabState(row({ kind, page: P })), { kind: "none" }, `${kind}, page with no tab id: detached or closed`);
+        assert.deepEqual(tabState(row({ kind, page: { ...P, tabId: 3 } })), { kind: "tab", url: P.url, title: "Start" }, `${kind}, on its tab`);
+        assert.deepEqual(tabState(row({ kind, page: { ...P, tabId: 3 }, currentPage: { url: "https://b.example/x" } })), { kind: "tab", url: "https://b.example/x" }, `${kind}, navigated: no title`);
+        assert.deepEqual(tabState(row({ kind, page: P, currentPage: { url: "https://b.example/x" } })), { kind: "none" }, `${kind}, navigated then left`);
+    }
+    assert.deepEqual(tabState(row({ kind: "agent" })), { kind: "none" }, "an agent run with no page: started with no tab");
+    assert.equal(tabState(row({ kind: "chat" })), null, "a plain chat was never on a tab");
+});
+
+test("tabWords: title and site for the card, title and address for the page; no address, a hidden tab and no tab each say so", () => {
+    const t = { kind: "tab", url: "https://a.example/p?q=1", title: "A" };
+    assert.equal(tabWords(t, false), "A — a.example");
+    assert.equal(tabWords(t, true), "A — https://a.example/p?q=1");
+    assert.equal(tabWords({ kind: "tab", url: "https://a.example/p" }, false), "a.example");
+    assert.equal(tabWords({ kind: "tab", url: "" }, false), "address not known", "privacy mode or an unread switch leaves the URL empty");
+    assert.equal(tabWords({ kind: "tab", url: "not a url" }, false), "not a url", "an address that does not parse is shown as given");
+    assert.equal(tabWords({ kind: "hidden", url: "https://a.example/" }, false), "Hidden tab — a.example");
+    assert.equal(tabWords({ kind: "none" }, true), "No tab");
+});
+
+// --- a covered tab: the worker sends a tab id with no URL and no title, and the views name neither ---
+
+test("a session whose tab privacy mode covers (page {url:'', tabId}, no title, no currentPage) says 'address not known' on the card and the page, and shows no title or host", () => {
+    const covered = row({ page: { url: "", tabId: 41 } });
+    assert.deepEqual(tabState(covered), { kind: "tab", url: "" });
+    for (const [what, lines] of [["card", shortFormLines(covered, rt(), NOW, 2)], ["page", summaryLines(covered, rt(), NOW)]]) {
+        assert.equal(val(lines, "tab"), "address not known", what);
+        assert.doesNotMatch(String(val(lines, "tab")), /example|https?:|—/, `${what} draws no title or site`);
+    }
+});
+
+// --- the Tab line's click: tabFocus is offered only where the runtime can and may bring a tab forward ---
+
+test("tabFocus: undefined without a runtime, a tab id, the tabs capability or the tab.focus grant; otherwise sends exactly tab.focus for that tab", async () => {
+    const { tabFocus } = await import("../src/chat/page-chip.tsx");
+    const sent = [];
+    const store = { send: (c) => { sent.push(c); return Promise.resolve({ ok: true }); } };
+    const ok = rt({ id: "laptop", capabilities: { tabs: true }, grants: [{ scope: "drive" }] });
+    const on = row({ page: { url: "https://a.example/", tabId: 41 } });
+    assert.equal(tabFocus(store, undefined, on), undefined, "no runtime");
+    assert.equal(tabFocus(store, ok, row({ page: { url: "https://a.example/" } })), undefined, "no page.tabId");
+    assert.equal(tabFocus(store, ok, row()), undefined, "no page");
+    assert.equal(tabFocus(store, ok, undefined), undefined, "no summary");
+    assert.equal(tabFocus(store, rt({ ...ok, capabilities: { tabs: false } }), on), undefined, "capabilities.tabs false");
+    assert.equal(tabFocus(store, rt({ ...ok, capabilities: {} }), on), undefined, "capabilities.tabs absent");
+    assert.equal(tabFocus(store, rt({ ...ok, grants: [{ scope: "view" }] }), on), undefined, "no tab.focus grant (drive)");
+    assert.equal(sent.length, 0, "nothing sent while only asking for the function");
+    const go = tabFocus(store, ok, on);
+    assert.equal(typeof go, "function");
+    assert.equal(sent.length, 0, "building the click sends nothing");
+    go();
+    assert.deepEqual(sent, [{ type: "tab.focus", runtime: "laptop", tabId: 41 }]);
 });
 
 test("a list row with the hover card in place still opens its session on click, and the card is not in the DOM until hovered", async () => {
