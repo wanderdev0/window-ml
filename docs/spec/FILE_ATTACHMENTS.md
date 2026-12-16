@@ -2815,6 +2815,9 @@ now carries. The read members are built (#2083); the write members are next (rul
   a folder with everything under it and the rule is by path, a rename is refused with `EACCES` when its source or
   anything under it is hidden, or when it would land a file on a hidden path, at the call and again at the commit; the
   hide does not follow the file and no entry is re-keyed (`movesHidden`, `src/session/ranged-reader.ts`; 2026-12-16).
+  The commit's recheck judges the stored tree, not the transaction's own staged changes, so a caller that batches a
+  rename with other changes in one transaction is not covered until the store's own check lands; until then no caller
+  batches one (Python and `ml.fs` commit each change in a transaction of its own).
 
 ### Dumping a `@tool:` value into `agent/` (ruling 36)
 

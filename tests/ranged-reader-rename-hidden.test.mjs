@@ -78,6 +78,19 @@ test("a file a built-in default holds (.env) refuses a rename of its folder, as 
     assert.equal(await stored(agent, "app/.env"), "TOKEN=1");
 });
 
+test("the refusal comes at ch.rename itself, before any commit, leaving and landing alike, and the transaction holds nothing", T, async () => {
+    const { agent, ch } = await setup({ "proj/key.txt": "SECRET", "src/key.txt": "mine" }, [hide("/files/agent/proj/key.txt"), hide("/files/agent/dst/key.txt")]);
+    const t = await ch.begin();
+    const e = await refused(ch.rename("agent/proj", "agent/p2", t), "EACCES");
+    assert.match(e.message, /'agent\/proj' holds a hidden file/);
+    await refused(ch.rename("agent/src", "agent/dst", t), "EACCES");
+    await ch.commitTx(t);
+    assert.equal(await stored(agent, "proj/key.txt"), "SECRET");
+    assert.equal(await stored(agent, "src/key.txt"), "mine");
+    assert.equal(await agent.node("s1", "p2"), null);
+    assert.equal(await agent.node("s1", "dst"), null);
+});
+
 // --- the reverse: a rename that lands a visible file on a hidden path ---
 
 test("a folder whose file would land on a hidden path is not renamed (EACCES)", T, async () => {

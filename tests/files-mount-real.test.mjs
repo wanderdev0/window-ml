@@ -368,6 +368,34 @@ test("the reverse, os.rename: a folder whose file would land on a hidden path is
     } finally { await ctl("hide", null); }
 });
 
+test("the reverse, os.replace: a folder whose file would land on a hidden path is not renamed", T, async () => {
+    try {
+        await seedHidden("rf", hideOn("/files/agent/rf2/key.txt"));
+        assert.equal((await tryCell("os.replace('/files/agent/rf', '/files/agent/rf2')", "/files/agent/rf/key.txt")).split("\n")[0], "PermissionError");
+        assert.equal(await ctl("committed", "s1", "agent/rf2/key.txt"), undefined);
+        assert.equal(text(await ctl("committed", "s1", "agent/rf/key.txt")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
+test("the reverse, shutil.move inside agent/: the rename is refused and its copy fallback does not write the hidden path", T, async () => {
+    try {
+        await seedHidden("rg", hideOn("/files/agent/rg2/key.txt"));
+        const out = await tryCell("shutil.move('/files/agent/rg', '/files/agent/rg2')", "/files/agent/rg/key.txt");
+        assert.notEqual(out.split("\n")[0], "moved", out);
+        assert.equal(await ctl("committed", "s1", "agent/rg2/key.txt"), undefined);
+        assert.equal(text(await ctl("committed", "s1", "agent/rg/key.txt")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
+test("e3's escape, os.rename two levels down: a folder whose hidden file sits two folders below it is not renamed", T, async () => {
+    try {
+        await ok("import os\nos.makedirs('/files/agent/rh/a/b')\nopen('/files/agent/rh/a/b/key.txt', 'w').write('SECRET')");
+        await ctl("hide", hideOn("/files/agent/rh/a/b/key.txt"));
+        assert.equal(await tryCell("os.rename('/files/agent/rh', '/files/agent/rh2')", "/files/agent/rh2/a/b/key.txt"), "PermissionError\nFileNotFoundError");
+        assert.equal(text(await ctl("committed", "s1", "agent/rh/a/b/key.txt")), "SECRET");
+    } finally { await ctl("hide", null); }
+});
+
 test("already held, shutil.move out of the mount: the copy across stops at the hidden file, which never reaches /tmp", T, async () => {
     try {
         await seedHidden("re", hideOn("/files/agent/re/key.txt"));
