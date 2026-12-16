@@ -192,7 +192,7 @@ export async function launchClean({ dist = path.resolve("dist"), args = [], exte
                 if (!s) return null;
                 const ids = new Set([...(s.controllers || []), ...(s.starting || [])]);
                 for (const [, list] of s.activeRuns || []) for (const id of list) ids.add(id);
-                const pendingApprovals = g.__mlPendingApprovalCountForTest?.() ?? (g.__mlApprovals?.list?.() || []).length;
+                const pendingApprovals = s.pendingApprovals ?? 0;
                 return { active: ids.size, pendingApprovals };
             }),
         });

@@ -124,11 +124,6 @@ const inflight = new Map<string, AbortController>();
         return resolveApproval(key, norm);
     },
 };
-// TEST-ONLY (SW realm only): how many approval gates are pending, INCLUDING default "ui" gates the external channel
-// cannot list or resolve. The e2e per-test drain counts every gate so a run parked at a human-only gate is reported
-// as parked, not merely as an active run.
-(globalThis as unknown as { __mlPendingApprovalCountForTest?: unknown }).__mlPendingApprovalCountForTest = (): number => pendingApprovals.size;
-
 // Resolves once the startup rehydrate is done — CONTENT_READY awaits it so a page loading right after an SW
 // respawn doesn't miss the in-flight run (the respawn race).
 // Logs this worker's start, and infers the previous one's eviction from a heartbeat it left in storage.session.
@@ -181,12 +176,14 @@ startValueSweeps(liveHeldSessions);   // its first pass releases held rows no se
     s.add(runId); activeRuns.set(tabId, s);
 };
 // TEST-ONLY (SW realm only, like the ones above): what the worker holds for runs, store by store, so a test can assert a
-// refused or failed START_RUN/RESUME_RUN left nothing behind (tests/redteam-run-payload.test.mjs).
+// refused or failed START_RUN/RESUME_RUN left nothing behind (tests/redteam-run-payload.test.mjs). pendingApprovals
+// counts every open gate, including default "ui" gates __mlApprovals.list() cannot show (the e2e per-test drain).
 (globalThis as unknown as { __mlRunStateForTest?: unknown }).__mlRunStateForTest = () => ({
     controllers: [...runControllers.keys()], inboxes: [...runInboxes.keys()], bgRuns: [...bgRuns.keys()],
     activeRuns: [...activeRuns.entries()].map(([tab, ids]) => [tab, [...ids]]), rebuilds: [...runRebuilds.keys()],
     replayTabs: [...runReplayBuffer.keys()], deref: [...derefByRun.keys()], context: [...contextByRun.keys()], turns: [...turnByRun.keys()],
     starting: [...new Set([...workerRunsStarting, ...startingControllers.keys()])], sessions: sessionServer.index.list().map((s) => s.id.hash),
+    pendingApprovals: pendingApprovals.size,
 });
 // TEST-ONLY (SW realm only, like the ones above): the worker's own answer to who started a run (`runStartedBy`), so a
 // red-team row can ask it after a REAL flow — a start, a hand-over, an eviction, a resume — with no message type that
