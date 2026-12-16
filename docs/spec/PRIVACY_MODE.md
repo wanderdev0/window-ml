@@ -243,6 +243,34 @@ The limits, stated:
   navigate (the model reads the fixed text) until the person moves it, the cover is turned off, or the held URL is
   dropped. The over-cover's consequence; fail-closed.
 
+## Session rows
+
+A session's row (`SessionSummary`) never names a page a covered tab is on: it goes to the chat page, the phone and a hub
+client, and the saved row is stored. Judged by the worker's own switch at the moment, never by anything in a message.
+
+- **A navigation of a covered tab** (`webNavigation`, `sessionPageMoved` in sw-sessions.ts) is reported to the index with
+  no address: the row of a worker-hosted run on that tab names no current page, and reads "address not known", as a move
+  onto a covered tab already does (`onTab` with an empty page). A switch that cannot be read counts as covered.
+- **A tab that becomes covered** (each change of the switch, `onPrivacyChange`): every session on it, worker-hosted or
+  page-hosted, by its row's tab or the tab the index binds it to, loses `page.url`, `page.title` and `currentPage` (`SessionIndex.withholdPages`); the
+  row keeps its tab. The new row is sent, so every client's copy, a hub client's included, is replaced, and a saved row
+  is rewritten. With "this tab", a row whose page or current page is a URL the switch holds (by hash) is cleared too,
+  whatever tab it names. With "all tabs", only rows on a tab are cleared. A stated limit: a row with no tab keeps the
+  page it started on, which does not mean that page is covered.
+- **Nothing comes back** when the cover ends: the row names no page until the next navigation report names one.
+- **The URLs taken out of a row** stay in worker memory only (`withheld`), as pages the run is recorded at for
+  `runCovered` (above, rule 2), so clearing the row does not uncover the run; a move clears them.
+- **A restarted worker** clears every restored row that names a covered page before it lists any (what the code before
+  this stored included), and rewrites it.
+- **Not changed, a stated limit:** a saved session's events keep its start event (`pageUrl`, `pageTitle`), and a held
+  run's snapshot (`ml_bgrun_*`) keeps `p.pageUrl`. These were recorded before the cover; when the tab is covered while
+  still on that page (the one the run started on, or the one a held run last moved to), they name the covered page, in
+  the clear. These records are left as they are (Shane, 2026-12-16): they are the person's own record of what happened
+  before the switch was turned on.
+
+Rows: `privacy-session-rows.test.mjs`, `privacy-session-rows-sw.test.mjs`; `stale-tab-run-covered.test.mjs`, "with the
+real index".
+
 ## In flight when it turns on
 
 - A page call already sent: its answer is dropped and the model reads the fixed text. The check runs again when the
@@ -330,7 +358,9 @@ None of these reaches a page or names a URL.
 - A restart: a restored tab is covered under its new id; two restored tabs with the same URL are both covered; a
   pending entry is caught by a late restore; an entry still unmatched is gone after the next new browser session; an
   entry whose tab is still open after an extension reload stays on its id, and an uncovered tab on the same URL stays
-  uncovered; a covered tab's hash follows its navigations; `chrome.storage.local` holds no covered URL in the clear.
+  uncovered; a covered tab's hash follows its navigations; the switch's own state (the `privacyMode` key and what it
+  stores) holds no covered URL in the clear. A run's start event and its `ml_bgrun_*` snapshot are the stated limit in
+  "Session rows".
 
 ## Build order (the coordinator, 2026-12-03)
 

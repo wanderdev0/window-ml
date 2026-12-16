@@ -322,6 +322,14 @@ export class SessionServer {
         return rows;
     }
 
+    /** Privacy mode covers the page a session is on: its row stops naming the page (`SessionIndex.withholdPages`), and the
+     *  new row is sent, so every client's copy, a hub client's included, is replaced. */
+    withholdPages(hash: string): SessionSummary | null {
+        const row = this.index.withholdPages(hash);
+        if (row) this.broadcastIndex({ type: "upsert", session: row });
+        return row;
+    }
+
     /** A session the client asked to keep (`ephemeral` absent on the command that started it). Returns the events it
      *  had already emitted before it could be marked, which the caller saves; nothing when it was already marked. */
     markSaved(hash: string): MlDebugEvent[] {
