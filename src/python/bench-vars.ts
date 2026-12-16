@@ -17,7 +17,8 @@ import { PY_VAR_REPR_FAILED, PY_VAR_REPR_MAX, PY_VAR_REPR_MS, PY_VAR_REPR_TOTAL_
  * Jupyter; numpy and pandas summarise themselves. A `__repr__` that raises is shown as `PY_VAR_REPR_FAILED`.
  *
  * Time is bounded by `sys.monitoring` (a callback on every call and loop jump past a deadline raises, and keeps raising, so a
- * `__repr__` that swallows the exception in a loop still ends); a single call into C is not interruptible.
+ * `__repr__` that swallows the exception in a loop still ends); a single call into C is not interruptible. The tool id (3, else 4) is
+ * taken and freed in a `finally`; when neither is free there is no bound, so every value is `PY_VAR_REPR_FAILED`.
  * @param values whether to compute values at all (the bench's own tab; a run's manifest is names and types only)
  * @param hide names that are not the person's (the prelude's)
  * @returns the Python source, ending in the JSON text as its last expression
@@ -145,16 +146,16 @@ def _cb(code, *a):
         raise _Late()
 
 def _one(x):
-    if _spent[0] >= _ALL: return _FAILED
+    if _spent[0] >= _ALL or _tool is None: return _FAILED   # no free tool id: no bound, so no value
     start = _tm.perf_counter()
     _dl[0] = start + _EACH
-    if _tool is not None: _mon.set_events(_tool, _EV)
+    _mon.set_events(_tool, _EV)
     try:
         return _draw(x)
     except (Exception, _Late):
         return _FAILED
     finally:
-        if _tool is not None: _mon.set_events(_tool, 0)
+        _mon.set_events(_tool, 0)
         _dl[0] = 0.0
         _spent[0] += _tm.perf_counter() - start
 
@@ -172,6 +173,7 @@ try:
 finally:
     if _tool is not None:
         _mon.set_events(_tool, 0)
+        _mon.clear_tool_id(_tool)   # callbacks and any local events, then the id goes back
         _mon.free_tool_id(_tool)
 _jv.dumps(out)`;
 }
