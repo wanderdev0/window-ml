@@ -15,6 +15,10 @@
 // `mkdir`, `rm`, `rename` and the rest of the name changes are EROFS until they land.
 
 import { quotedPath, statFsOf, type FsSpace } from "../python/files-reader";
+import { FsCore, FileHandle } from "./ml-fs-handle";
+import { nameMembers, COPYFILE_EXCL } from "./ml-fs-names";
+import { codeError, unsupported, abortError, ML_FS_READ_MAX, nodeError, noCallback, encodingOf, decode, asNodeError, NodeError, DESC } from "./ml-fs-node";
+export { ML_FS_READFILE_MAX, ML_FS_READ_MAX } from "./ml-fs-node";
 
 /** The reader's read ops, which the worker forwards (iso-channel.ts) and the offscreen document serves (fs-serve.ts). */
 export const FS_READ_OPS = ["stat", "opendir", "open", "read", "fstat", "close", "statfs"] as const;
@@ -23,9 +27,9 @@ export type FsReadOp = typeof FS_READ_OPS[number];
 
 /**
  * The reader's write ops, as Python's mount uses them (files-reader.ts `FilesChannel`): a transaction, a file written in
- * it, its commit. The worker forwards them only to a server built with writes on (iso-channel.ts `fsWrites`).
+ * it, a name changed in it (rename, unlink, mkdir, rmdir), a file copied in it, its commit. The worker forwards them only to a server built with writes on (iso-channel.ts `fsWrites`).
  */
-export const FS_WRITE_OPS = ["begin", "openWrite", "write", "truncate", "closeWrite", "commitTx", "abortTx"] as const;
+export const FS_WRITE_OPS = ["begin", "openWrite", "write", "truncate", "closeWrite", "commitTx", "abortTx", "rename", "unlink", "mkdir", "rmdir", "copyFile"] as const;
 /** One of the reader's write ops. */
 export type FsWriteOp = typeof FS_WRITE_OPS[number];
 /** Any op an `ml.fs` channel request may carry. */
@@ -33,12 +37,6 @@ export type FsOp = FsReadOp | FsWriteOp;
 
 /** One channel call: resolves with the reader's answer, rejects with an `Error` whose `code` is the reader's. */
 export type FsTransport = (op: FsOp, args: unknown[]) => Promise<unknown>;
-
-/** The most bytes `readFile` returns whole: past it, read by range (`open` and `handle.read`). */
-export const ML_FS_READFILE_MAX = 8 * 1024 * 1024;
-
-/** The most bytes one `handle.read` moves: the reader's chunk (files-reader.ts `FILES_CHUNK`). */
-export const ML_FS_READ_MAX = 512 * 1024;
 
 /** The most entries a recursive `readdir` lists before it refuses: a bound on one call's work, far past any real tree. */
 export const ML_FS_READDIR_MAX = 100_000;
@@ -56,19 +54,8 @@ export const ML_FS_CWD = "/files/agent";
 /** One directory page, as the reader pages them (ranged-reader.ts `DIR_PAGE_MAX`). */
 const PAGE = 500;
 
-/** The text of each error code, as Node words it. */
-const DESC: Record<string, string> = {
-    ENOENT: "no such file or directory", ENOTDIR: "not a directory", EISDIR: "illegal operation on a directory",
-    EBADF: "bad file descriptor", EACCES: "permission denied", EROFS: "read-only file system", EEXIST: "file already exists",
-    ENOSPC: "no space left on device", ENOTEMPTY: "directory not empty", EINVAL: "invalid argument", EIO: "i/o error", EAGAIN: "resource temporarily unavailable", ENOSYS: "function not implemented",
-};
-
-/** The encodings a read decodes to; anything else is refused by name. */
-const ENCODINGS = ["utf8", "utf-8", "latin1", "base64", "hex"] as const;
-type Encoding = typeof ENCODINGS[number];
-
 /** Node's `fs.constants`, the access modes and the read-only open flag. */
-const CONSTANTS = Object.freeze({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0 });
+const CONSTANTS = Object.freeze({ F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1, O_RDONLY: 0, COPYFILE_EXCL });
 
 /** What `openWrite` starts a file as (files-reader.ts `WriteFlags`): empty, its old bytes, its old bytes if it exists, only if new. */
 type ReaderFlag = "w" | "a" | "r+" | "x";
@@ -89,7 +76,6 @@ const UNSUPPORTED: Record<string, string> = {
     createWriteStream: "use open() with handle.write()",
     watch: "nothing watches the session's files", watchFile: "nothing watches the session's files", unwatchFile: "nothing watches the session's files",
     fchmod: "fs/promises has no fchmod",
-    mkdtemp: "make a folder under /files/agent with mkdir",
 };
 
 /**
@@ -105,47 +91,8 @@ const OWNER_OPS: Record<string, string> = { chown: "chown", lchown: "lchown" };
 /** The members that write through an open file: EROFS under Node's syscall name while writes are off. */
 const FILE_WRITES: Record<string, string> = { writeFile: "open", appendFile: "open", truncate: "open" };
 
-/** The name changes, each EROFS under Node's syscall name until they land. */
-const NAME_WRITES: Record<string, string> = { mkdir: "mkdir", rmdir: "rmdir", rm: "rm", unlink: "unlink", rename: "rename", copyFile: "copyfile", cp: "cp" };
-
-/** An `Error` shaped as Node's: `code`, `syscall` and, when the call named them, `path` and `dest`. */
-type NodeError = Error & { code: string; syscall?: string; path?: string; dest?: string };
-
-/**
- * A Node-shaped error. The message is Node's form, built here from the code: never a text the channel sent.
- * @param code the error code
- * @param syscall the call, as Node names it
- * @param path the path as the caller wrote it, if any
- * @param dest a two-path call's second path (`link`, `symlink`), as Node's `dest`
- */
-function nodeError(code: string, syscall: string, path?: string, dest?: string): NodeError {
-    const e = new Error(`${code}: ${DESC[code] ?? DESC.EIO}, ${syscall}${path === undefined ? "" : ` ${quotedPath(path)}`}${dest === undefined ? "" : ` -> ${quotedPath(dest)}`}`) as NodeError;
-    e.code = code;
-    e.syscall = syscall;
-    if (path !== undefined) e.path = path;
-    if (dest !== undefined) e.dest = dest;
-    return e;
-}
-
-/** An error with a code of its own (ERR_*), as Node's argument checks throw. */
-function codeError(code: string, message: string, Kind: ErrorConstructor = Error): NodeError {
-    const e = new Kind(message) as NodeError;
-    e.code = code;
-    return e;
-}
-
-/** The refusal of a member or form `ml.fs` does not have. */
-const unsupported = (what: string, instead: string) => codeError("ERR_ML_FS_UNSUPPORTED", `ml.fs: ${what} is not supported: ${instead}.`);
-
-/**
- * A channel failure as the caller's error: a reader code becomes Node's error for this call; anything without one (the
- * worker's own sentence: a budget, a malformed request) is passed on as it is.
- */
-function asNodeError(e: unknown, syscall: string, path?: string): Error {
-    const code = (e as { code?: unknown })?.code;
-    if (typeof code === "string" && code in DESC) return nodeError(code, syscall, path);
-    return e instanceof Error ? e : new Error(String(e));
-}
+/** The name changes (ml-fs-names.ts), each by Node's syscall name: EROFS under it while writes are off. */
+export const ML_FS_NAME_WRITES: Readonly<Record<string, string>> = Object.freeze({ mkdir: "mkdir", rmdir: "rmdir", rm: "rm", unlink: "unlink", rename: "rename", copyFile: "copyfile", cp: "cp", mkdtemp: "mkdtemp" });
 
 /** A path as the caller gave it, checked as Node checks it. */
 function pathArg(p: unknown): string {
@@ -185,68 +132,6 @@ export function resolveFsPath(p: string, roots: readonly string[] = ML_FS_ROOTS)
     return { root: top, rel: rest.join("/"), dirOnly };
 }
 
-/** The encoding an options argument names, or null for bytes; refuses one this API does not decode. */
-function encodingOf(options: unknown): Encoding | null {
-    const enc = typeof options === "string" ? options : options && typeof options === "object" ? (options as { encoding?: unknown }).encoding : undefined;
-    if (enc === undefined || enc === null || enc === "buffer") return null;
-    const e = String(enc).toLowerCase();
-    if ((ENCODINGS as readonly string[]).includes(e)) return e as Encoding;
-    throw unsupported(`the encoding ${JSON.stringify(enc)}`, `supported: ${ENCODINGS.join(", ")}, or none for bytes`);
-}
-
-/** Bytes decoded as Node's `Buffer.toString` does: invalid UTF-8 becomes U+FFFD, and a BOM is kept. */
-function decode(b: Uint8Array, enc: Encoding): string {
-    if (enc === "utf8" || enc === "utf-8") return new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
-    let s = "";
-    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-    if (enc === "latin1") return s;
-    if (enc === "base64") return toB64(b);
-    let h = "";
-    for (const x of b) h += x.toString(16).padStart(2, "0");
-    return h;
-}
-
-/** The base64 alphabet. Coded here rather than with `atob`/`btoa`: the world's globals are not this module's to rely on. */
-const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const B64_INDEX = new Map([...B64].map((c, i) => [c, i]));
-
-/** A base64 payload as bytes. */
-function fromB64(s: string): Uint8Array {
-    const t = s.replace(/=+$/, "");
-    const out = new Uint8Array(Math.floor(t.length * 3 / 4));
-    let bits = 0, n = 0, at = 0;
-    for (const c of t) {
-        bits = (bits << 6) | (B64_INDEX.get(c) ?? 0); n += 6;
-        if (n >= 8) { n -= 8; out[at++] = (bits >> n) & 0xff; }
-    }
-    return out;
-}
-
-/** Bytes as base64, as Node's `Buffer.toString("base64")` writes them. */
-function toB64(b: Uint8Array): string {
-    let s = "";
-    for (let i = 0; i < b.length; i += 3) {
-        const x = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
-        s += B64[(x >> 18) & 63] + B64[(x >> 12) & 63] + (i + 1 < b.length ? B64[(x >> 6) & 63] : "=") + (i + 2 < b.length ? B64[x & 63] : "=");
-    }
-    return s;
-}
-
-/** A string as the bytes Node's `Buffer.from(s, encoding)` gives. */
-function encode(s: string, enc: Encoding): Uint8Array {
-    if (enc === "utf8" || enc === "utf-8") return new TextEncoder().encode(s);
-    if (enc === "latin1") return Uint8Array.from(s, (c) => c.charCodeAt(0) & 0xff);
-    if (enc === "base64") return fromB64(s.replace(/[^A-Za-z0-9+/]/g, ""));
-    // hex: pairs up to the first that is not one, as Node's.
-    const out: number[] = [];
-    for (let i = 0; i + 1 < s.length; i += 2) {
-        const b = parseInt(s.slice(i, i + 2), 16);
-        if (!/^[0-9a-fA-F]{2}$/.test(s.slice(i, i + 2))) break;
-        out.push(b);
-    }
-    return Uint8Array.from(out);
-}
-
 /** The flags an open names, as Node checks them: a string Node knows, or 0 (`O_RDONLY`). */
 function flagSpec(flags: unknown): FlagSpec {
     if (flags === undefined || flags === null || flags === 0) return FLAGS.r;
@@ -257,7 +142,7 @@ function flagSpec(flags: unknown): FlagSpec {
 }
 
 /** What the reader says a path is (files-reader.ts `FileStat`). */
-interface ReaderStat { kind: "file" | "dir"; size: number; mtimeMs: number; birthtimeMs: number; hidden?: boolean; readonly?: boolean }
+export interface ReaderStat { kind: "file" | "dir"; size: number; mtimeMs: number; birthtimeMs: number; hidden?: boolean; readonly?: boolean }
 
 /** Node's `Stats`, with the fields the reader knows; one it cannot answer (`ino`, `uid`, `atimeMs`, …) is absent, never zero. */
 export class Stats {
@@ -297,21 +182,6 @@ export class Dirent {
 /** A path joined as Node's `path.join` joins a listed name onto the directory the caller named. */
 const joinPath = (dir: string, name: string) => (dir.endsWith("/") ? dir + name : `${dir}/${name}`);
 
-/** A member's last argument is a callback: the callback form, refused at the call. */
-function noCallback(name: string, args: unknown[]): void {
-    if (typeof args[args.length - 1] === "function") throw unsupported(`the callback form of ${name}`, "use the promise form, await ml.fs." + name + "(…)");
-}
-
-/** Bytes for a write: a string in `enc`, or a view's own bytes (never copied until the channel encodes them). */
-function bytesOf(data: unknown, enc: Encoding): Uint8Array {
-    if (typeof data === "string") return encode(data, enc);
-    if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-    throw codeError("ERR_INVALID_ARG_TYPE", `The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received ${data === null ? "null" : typeof data}`, TypeError);
-}
-
-/** An abort as Node's: `AbortError`, `ABORT_ERR`. */
-const abortError = () => Object.assign(new Error("The operation was aborted"), { name: "AbortError", code: "ABORT_ERR" });
-
 /**
  * Make `ml.fs` over a channel.
  * @param call the channel to the reader, through the worker
@@ -332,6 +202,8 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
     const ask = async <T>(op: FsOp, args: unknown[], syscall: string, path?: string): Promise<T> => {
         try { return await call(op, args) as T; } catch (e) { throw asNodeError(e, syscall, path); }
     };
+    /** What this `ml.fs`'s handles ask of it. */
+    const core: FsCore = { call, ask, statsOf, aborters };
 
     /**
      * The reader's path for `given`, or null for `/` itself; a path under no root is ENOENT for `syscall`, the same
@@ -399,209 +271,6 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
         return out;
     };
 
-    /** Read `fd` from `position` to its end, refusing past `ML_FS_READFILE_MAX`; `signal` is checked between chunks. */
-    const readAll = async (fd: number, from: number, size: number, given: string | undefined, signal?: AbortSignal): Promise<Uint8Array> => {
-        if (size - from > ML_FS_READFILE_MAX)
-            throw codeError("ERR_FS_FILE_TOO_LARGE", `File size (${size}) is greater than ${ML_FS_READFILE_MAX / 1024 / 1024} MiB, the most ml.fs.readFile returns whole: read it by range with ml.fs.open() and handle.read(), or line by line with handle.readLines().`, RangeError);
-        const parts: Uint8Array[] = [];
-        let pos = from, total = 0;
-        for (;;) {
-            if (signal?.aborted) throw abortError();
-            const r = await ask<{ n: number; b64: string }>("read", [fd, pos, ML_FS_READ_MAX], "read", given);
-            if (!r.n) break;
-            const b = fromB64(r.b64).subarray(0, r.n);
-            parts.push(b); pos += r.n; total += r.n;
-            if (total > ML_FS_READFILE_MAX) throw codeError("ERR_FS_FILE_TOO_LARGE", `File size is greater than ${ML_FS_READFILE_MAX / 1024 / 1024} MiB.`, RangeError);
-        }
-        const out = new Uint8Array(total);
-        let at = 0;
-        for (const p of parts) { out.set(p, at); at += p.length; }
-        return out;
-    };
-
-    /** What a handle opened for writing holds: its transaction, the path as written, and how it reads and writes. */
-    interface Writing { txn: number; given: string; read: boolean; append: boolean }
-
-    /**
-     * Node's `FileHandle`: its own position, and EBADF once closed. Opened for writing, its writes go to the file's
-     * pending part, which a read through it sees and which lands at `close` (one transaction), or not at all.
-     */
-    class FileHandle {
-        readonly fd: number;
-        #pos = 0; #closed = false; #size: number;
-        readonly #dir: boolean; readonly #w: Writing | null;
-        constructor(fd: number, size: number, dir: boolean, w: Writing | null = null) {
-            this.fd = fd; this.#size = size; this.#dir = dir; this.#w = w;
-            if (w) aborters.set(this, async () => {
-                if (this.#closed) return;
-                this.#closed = true;
-                await call("abortTx", [w.txn]).catch(() => undefined);
-            });
-        }
-        #live(syscall: string): void {
-            if (this.#closed) throw nodeError("EBADF", syscall);
-            if (this.#dir) throw nodeError("EISDIR", syscall);
-            if (syscall === "read" && this.#w && !this.#w.read) throw nodeError("EBADF", syscall);
-        }
-        /** The open writer, or EBADF: a handle opened for reading does not write. */
-        #writer(syscall: string): Writing {
-            if (this.#closed || !this.#w) throw nodeError("EBADF", syscall);
-            return this.#w;
-        }
-        /** Node's three forms: `(buffer, offset?, length?, position?)`, `(buffer, options)`, `(options?)`. */
-        async read(a?: unknown, b?: unknown, c?: unknown, d?: unknown): Promise<{ bytesRead: number; buffer: Uint8Array }> {
-            noCallback("read", [a, b, c, d].filter((x) => x !== undefined));
-            let buffer: Uint8Array, offset: number, length: number, position: unknown;
-            if (ArrayBuffer.isView(a)) {
-                buffer = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
-                if (b && typeof b === "object") {
-                    const o = b as { offset?: number; length?: number; position?: unknown };
-                    offset = o.offset ?? 0; length = o.length ?? buffer.byteLength - offset; position = o.position ?? null;
-                } else { offset = (b as number) ?? 0; length = (c as number) ?? buffer.byteLength - offset; position = d ?? null; }
-            } else {
-                const o = (a ?? {}) as { buffer?: ArrayBufferView; offset?: number; length?: number; position?: unknown };
-                const v = o.buffer ?? new Uint8Array(16384);
-                buffer = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
-                offset = o.offset ?? 0; length = o.length ?? buffer.byteLength - offset; position = o.position ?? null;
-            }
-            if (!Number.isInteger(offset) || offset < 0 || offset > buffer.byteLength) throw codeError("ERR_OUT_OF_RANGE", `The value of "offset" is out of range. It must be >= 0 && <= ${buffer.byteLength}. Received ${offset}`, RangeError);
-            if (!Number.isInteger(length) || length < 0 || offset + length > buffer.byteLength) throw codeError("ERR_OUT_OF_RANGE", `The value of "length" is out of range. It must be >= 0 && <= ${buffer.byteLength - offset}. Received ${length}`, RangeError);
-            this.#live("read");
-            if (length === 0) return { bytesRead: 0, buffer };
-            const at = typeof position === "bigint" ? Number(position) : typeof position === "number" && position >= 0 ? position : null;
-            const r = await ask<{ n: number; b64: string }>("read", [this.fd, at ?? this.#pos, Math.min(length, ML_FS_READ_MAX)], "read", this.#w?.given);
-            const bytes = r.n ? fromB64(r.b64).subarray(0, r.n) : new Uint8Array(0);
-            buffer.set(bytes, offset);
-            if (at === null) this.#pos += bytes.length;
-            return { bytesRead: bytes.length, buffer };
-        }
-        /** The rest of the file from this handle's position, as `readFile` gives it. */
-        async readFile(options?: unknown): Promise<Uint8Array | string> {
-            noCallback("readFile", [options]);
-            const enc = encodingOf(options);
-            this.#live("read");
-            const b = await readAll(this.fd, this.#pos, this.#size, this.#w?.given, (options as { signal?: AbortSignal })?.signal);
-            this.#pos += b.length;
-            return enc ? decode(b, enc) : b;
-        }
-        /**
-         * The file's lines, read chunk by chunk from this handle's position; `\n`, `\r\n` and a lone `\r` end a line, as
-         * Node's readline does, and the handle closes at the end. The handle's version was pinned at open, so a file
-         * written meanwhile does not make it longer: the iteration always ends.
-         */
-        readLines(options?: unknown): AsyncIterableIterator<string> {
-            const enc = encodingOf(options ?? "utf8") ?? "utf8";
-            const self = this;
-            async function* lines(): AsyncGenerator<string> {
-                const td = enc === "utf8" || enc === "utf-8" ? new TextDecoder("utf-8", { ignoreBOM: true }) : null;
-                let carry = "";
-                try {
-                    for (;;) {
-                        const { bytesRead, buffer } = await self.read({ buffer: new Uint8Array(ML_FS_READ_MAX) });
-                        const text = bytesRead ? (td ? td.decode(buffer.subarray(0, bytesRead), { stream: true }) : decode(buffer.subarray(0, bytesRead), enc)) : (td ? td.decode() : "");
-                        carry += text;
-                        // A `\r` at the end may be the first half of `\r\n`: held until the next chunk says.
-                        const parts = carry.split(/\r\n|\n|\r(?!$)/);
-                        carry = parts.pop() ?? "";
-                        if (!bytesRead && carry.endsWith("\r")) carry = carry.slice(0, -1) + "\n";
-                        for (const l of parts) yield l;
-                        if (!bytesRead) break;
-                    }
-                    const rest = carry.split(/\r\n|\n|\r/);
-                    if (rest[rest.length - 1] === "") rest.pop();
-                    for (const l of rest) yield l;
-                } finally { await self.close(); }
-            }
-            return lines();
-        }
-        async stat(): Promise<Stats> {
-            if (this.#closed) throw nodeError("EBADF", "fstat");
-            return statsOf(await ask<ReaderStat>("fstat", [this.fd], "fstat"));
-        }
-        /** `bytes` at `at` (the end when appending), chunk by chunk; `signal` is checked between chunks. */
-        async #put(bytes: Uint8Array, at: number | null, signal?: AbortSignal): Promise<number> {
-            const w = this.#writer("write");
-            let pos = w.append ? this.#size : at ?? this.#pos;
-            for (let off = 0; off < bytes.length; off += ML_FS_READ_MAX) {
-                if (signal?.aborted) throw abortError();
-                const chunk = bytes.subarray(off, off + ML_FS_READ_MAX);
-                await ask("write", [this.fd, pos, toB64(chunk)], "write", w.given);
-                pos += chunk.length;
-                this.#size = Math.max(this.#size, pos);
-            }
-            if (w.append || at === null) this.#pos = pos;
-            return bytes.length;
-        }
-        /**
-         * Node's forms: `(buffer, offset?, length?, position?)`, `(buffer, options)`, and `(string, position?, encoding?)`.
-         * A position of null writes at the handle's own and moves it; a handle opened to append writes at the end.
-         */
-        async write(data: unknown, b?: unknown, c?: unknown, d?: unknown): Promise<{ bytesWritten: number; buffer: unknown }> {
-            noCallback("write", [data, b, c, d].filter((x) => x !== undefined));
-            const posOf = (p: unknown) => (typeof p === "bigint" ? Number(p) : typeof p === "number" && p >= 0 ? p : null);
-            if (typeof data === "string") {
-                const enc = encodingOf(typeof c === "string" ? c : typeof b === "string" ? b : undefined) ?? "utf8";
-                this.#writer("write");
-                return { bytesWritten: await this.#put(encode(data, enc), posOf(typeof b === "string" ? null : b)), buffer: data };
-            }
-            const v = bytesOf(data, "utf8");
-            let offset: number, length: number, position: unknown;
-            if (b && typeof b === "object") {
-                const o = b as { offset?: number; length?: number; position?: unknown };
-                offset = o.offset ?? 0; length = o.length ?? v.byteLength - offset; position = o.position ?? null;
-            } else { offset = (b as number) ?? 0; length = (c as number) ?? v.byteLength - offset; position = d ?? null; }
-            if (!Number.isInteger(offset) || offset < 0 || offset > v.byteLength) throw codeError("ERR_OUT_OF_RANGE", `The value of "offset" is out of range. It must be >= 0 && <= ${v.byteLength}. Received ${offset}`, RangeError);
-            if (!Number.isInteger(length) || length < 0 || offset + length > v.byteLength) throw codeError("ERR_OUT_OF_RANGE", `The value of "length" is out of range. It must be >= 0 && <= ${v.byteLength - offset}. Received ${length}`, RangeError);
-            this.#writer("write");
-            return { bytesWritten: await this.#put(v.subarray(offset, offset + length), posOf(position)), buffer: data };
-        }
-        /** `data` (a string, bytes, or an iterable of them) from the handle's position, as Node's `filehandle.writeFile`. */
-        async writeFile(data: unknown, options?: unknown): Promise<void> {
-            noCallback("writeFile", [data, options]);
-            const o = (typeof options === "string" ? { encoding: options } : options ?? {}) as { encoding?: unknown; signal?: AbortSignal };
-            const enc = encodingOf(o.encoding) ?? "utf8";
-            this.#writer("write");
-            if (o.signal?.aborted) throw abortError();
-            const iterable = typeof data !== "string" && !ArrayBuffer.isView(data) && data !== null && typeof data === "object"
-                && (Symbol.asyncIterator in data || Symbol.iterator in data);
-            if (!iterable) { await this.#put(bytesOf(data, enc), null, o.signal); return; }
-            for await (const part of data as AsyncIterable<unknown>) await this.#put(bytesOf(part, enc), null, o.signal);
-        }
-        /** As `writeFile`: Node's `filehandle.appendFile` is the same call, the handle's flags deciding where it lands. */
-        async appendFile(data: unknown, options?: unknown): Promise<void> { return this.writeFile(data, options); }
-        /** The file cut or zero-filled to `len` bytes; the handle's position stays. */
-        async truncate(len: unknown = 0): Promise<void> {
-            const w = this.#writer("ftruncate");
-            const n = typeof len === "number" && len > 0 ? Math.floor(len) : 0;
-            await ask("truncate", [this.fd, n], "ftruncate", w.given);
-            this.#size = n;
-        }
-        /** Nothing to flush: what was written lands at `close`, which is when another open sees it. */
-        async sync(): Promise<void> { if (this.#closed) throw nodeError("EBADF", "fsync"); }
-        async datasync(): Promise<void> { if (this.#closed) throw nodeError("EBADF", "fdatasync"); }
-        /**
-         * Closes the handle; closing it again resolves, as Node's does. A handle opened for writing commits here: the
-         * file lands, or the commit's error (ENOSPC, EACCES, …) is thrown with the path and the file is as it was.
-         */
-        async close(): Promise<void> {
-            if (this.#closed) return;
-            this.#closed = true;
-            if (this.#w) {
-                const { txn, given } = this.#w;
-                try {
-                    await call("closeWrite", [this.fd]);
-                    await call("commitTx", [txn]);
-                } catch (e) {
-                    await call("abortTx", [txn]).catch(() => undefined);
-                    throw asNodeError(e, "close", given);
-                }
-                return;
-            }
-            if (!this.#dir) await ask("close", [this.fd], "close");
-        }
-        async [Symbol.asyncDispose](): Promise<void> { await this.close(); }
-    }
-
     /** Node's `Dir`, paging the reader's listing; `rel` null is `/`, whose few roots are one page. */
     class Dir {
         readonly path: string;
@@ -647,19 +316,19 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
                 if ((e as NodeError)?.code === "EROFS" && (await statOf(given, "open").catch(() => null))?.kind === "dir") throw nodeError("EISDIR", "open", given);
                 throw e;
             }
-            return new FileHandle(o.wfd, o.size, false, { txn, given, read: spec.read, append: spec.append });
+            return new FileHandle(core, o.wfd, o.size, false, { txn, given, read: spec.read, append: spec.append });
         }
         const { rel, dirOnly } = locate(given, "open");
         // `/` opens as a folder does; reading it is EISDIR.
-        if (rel === null) return new FileHandle(-1, 0, true);
+        if (rel === null) return new FileHandle(core, -1, 0, true);
         let o: { fd: number; size: number };
         try { o = await call("open", [rel]) as { fd: number; size: number }; } catch (e) {
             // A folder opens, as Node's does; reading it is EISDIR.
-            if ((e as { code?: unknown })?.code === "EISDIR") return new FileHandle(-1, 0, true);
+            if ((e as { code?: unknown })?.code === "EISDIR") return new FileHandle(core, -1, 0, true);
             throw asNodeError(e, "open", given);
         }
         if (dirOnly) { await call("close", [o.fd]).catch(() => undefined); throw nodeError("ENOTDIR", "open", given); }
-        return new FileHandle(o.fd, o.size, false);
+        return new FileHandle(core, o.fd, o.size, false);
     }
 
     /**
@@ -834,7 +503,8 @@ export function mlFs(call: FsTransport, opts: { writes?: boolean } = {}): Record
     // EROFS until it lands.
     const erofs = (syscall: string) => async (path: unknown) => { throw nodeError("EROFS", syscall, typeof path === "string" ? path : undefined); };
     if (!writes) for (const [name, syscall] of Object.entries(FILE_WRITES)) members[name] = erofs(syscall);
-    for (const [name, syscall] of Object.entries(NAME_WRITES)) members[name] = erofs(syscall);
+    if (writes) Object.assign(members, nameMembers({ call, ask, locate, listAll, pathArg }));
+    else for (const [name, syscall] of Object.entries(ML_FS_NAME_WRITES)) members[name] = erofs(syscall);
 
     const fs: Record<string, unknown> = {};
     for (const [name, fn] of Object.entries(members)) {
