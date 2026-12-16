@@ -58,9 +58,10 @@ export async function runCovered(runId: string | null | undefined, tabId: number
  * @param gate the choke point
  * @param runId the run, when the caller knows it
  * @param tabId the tab the call is for
+ * @param extra URLs the caller read itself (the live tab's)
  */
-export async function refuseIfRunCovered(gate: PrivacyGate, runId: string | null | undefined, tabId: number | null | undefined): Promise<void> {
-    if (!(await runCovered(runId, tabId))) return;
+export async function refuseIfRunCovered(gate: PrivacyGate, runId: string | null | undefined, tabId: number | null | undefined, extra: readonly (string | undefined)[] = []): Promise<void> {
+    if (!(await runCovered(runId, tabId, extra))) return;
     privacyRefusal(gate, { tabId, runId });
     throw new PrivacyRefused(gate);
 }
