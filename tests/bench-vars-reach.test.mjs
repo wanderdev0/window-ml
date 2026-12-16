@@ -40,3 +40,27 @@ test("no run yet but variables kept: the pane shows, on the variables tab, with 
     assert.deepEqual([...root.querySelectorAll(".bench-env-list li")].map((li) => li.textContent), ["iint", "timemodule"]);
     assert.equal(root.querySelector(".bench-env-reset").disabled, false, "variables listed, so Reset is enabled");
 });
+
+// --- the value beside the name and type ---
+
+test("a kept variable's value is drawn beside its name and type", async () => {
+    store.benchResult.value = null; store.benchRunning.value = false;
+    store.benchKept.value = { id: "a", vars: [{ name: "n", type: "int", repr: "7" }, { name: "m", type: "Mine" }] };
+    const root = await draw();
+    const rows = [...root.querySelectorAll(".bench-env-list li")];
+    assert.deepEqual(rows.map((li) => li.querySelector("code").textContent), ["n", "m"]);
+    assert.equal(rows[0].querySelector(".bench-env-val")?.textContent, "7");
+    assert.equal(rows[0].querySelector(".bench-env-pv").textContent, "int");
+    assert.equal(rows[1].querySelector(".bench-env-val"), null, "a variable with no value (its own class) shows the type alone");
+});
+
+test("a value that is markup is drawn as text and makes no element", async () => {
+    store.benchResult.value = null; store.benchRunning.value = false;
+    const hostile = ["<b>x</b>", "<img src=x onerror=alert(1)>"];
+    store.benchKept.value = { id: "a", vars: hostile.map((repr, i) => ({ name: `v${i}`, type: "str", repr })) };
+    const root = await draw();
+    const vals = [...root.querySelectorAll(".bench-env-val")];
+    assert.deepEqual(vals.map((v) => v.textContent), hostile);
+    assert.equal(root.querySelector(".bench-env-list b, .bench-env-list img"), null);
+    assert.equal(root.querySelectorAll(".bench-env-list li *").length, 3 * 2, "only our own code, value and type per row");
+});
