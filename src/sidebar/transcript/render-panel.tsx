@@ -1604,13 +1604,13 @@ function PythonOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }:
  *  least advertises that something exists. So every section a result has gets a tab, an ERROR is marked and
  *  steals the selection, a chosen tab survives the next run when it still exists (or the loop would reset
  *  your view on every run), and a script that produced nothing SAYS so rather than showing an empty pane. */
-export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor, { type: "python-out" }> | null; running?: boolean; marks?: [number, number][] }) {
+export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescriptor, { type: "python-out" }> | null; running?: boolean; marks?: [number, number][]; vars?: ComponentChildren }) {
     const sections = d ? pyOutSections(d) : [];
     // ONLY A CLICK PINS A TAB. The distinction is load-bearing rather than fussy: while a script is running,
     // the only section that exists is the stdout streaming in, so an auto-selection would "stick" to stdout
     // and the value you ran the script for would then land behind a tab you never chose. What survives the
     // next run is the tab YOU picked.
-    const [pinned, setPinned] = useState<PyOutSectionId | null>(null);
+    const [pinned, setPinned] = useState<PyOutSectionId | "variables" | null>(null);
     useEffect(() => {
         // Nothing to pick from — and the pin is LEFT ALONE rather than cleared. Every run clears the result
         // first, so this fires between runs; clearing here wiped your choice in that gap and the next result
@@ -1620,11 +1620,14 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
         // on, and the moment it breaks that is no longer the question. It pins, so clicking away to read what
         // was printed first holds.
         if (sections.some((x) => x.id === "error")) { setPinned("error"); return; }
-        setPinned((p) => (p && sections.some((x) => x.id === p) ? p : null));
+        setPinned((p) => (p && (p === "variables" || sections.some((x) => x.id === p)) ? p : null));
     }, [d]);
     // With nothing pinned: the LAST section, which is the returned value — stdout comes first, and what you
     // ran the script for is the answer, not the printing on the way to it.
     const active = sections.find((x) => x.id === pinned) ?? sections[sections.length - 1];
+    // The VARIABLES tab (the bench's kept namespace) sits after the result's sections; it is the caller's body, not a section of a result.
+    // With no run at all yet (nothing to show but the kept variables) the variables tab is the one selected.
+    const onVars = !!vars && (pinned === "variables" || (!d && !running && !sections.length && pinned == null));
     // OFFERED ONLY WHEN THERE ARE TIMES TO HIDE. With Settings → Appearance off, or a run that printed
     // nothing, the gutter is not drawn, and a toggle that visibly changes nothing reads as a broken one.
     const hasTimes = showOutTimes.value && !!marks?.length;
@@ -1636,10 +1639,11 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
                 RESHAPED at the moment the result landed: a bare label became a tab row, everything under it
                 moved, and the surface you had been watching for the last ten seconds turned into a different
                 one. The header of a pane should not depend on what happens to be in it. */}
-            <TabStrip tabs={sections.map((x) => ({ id: x.id, label: x.label, err: x.id === "error" }))} active={active?.id} onPick={(id) => setPinned(id as PyOutSectionId)}>
+            <TabStrip tabs={[...sections.map((x) => ({ id: x.id, label: x.label, err: x.id === "error" })), ...(vars ? [{ id: "variables", label: "variables" }] : [])]}
+                active={onVars ? "variables" : active?.id} onPick={(id) => setPinned(id as PyOutSectionId | "variables")}>
                 {/* While it runs and nothing has printed yet there is no section to name — but the strip
                     still has to be the same height, or it appears from nowhere with the first line. */}
-                {!sections.length ? <span class="bench-tab dim" aria-hidden="true">output</span> : null}
+                {!sections.length && !vars ? <span class="bench-tab dim" aria-hidden="true">output</span> : null}
                 {/* The produced-at gutter, switched off HERE rather than in Settings: it is usually worth having
                     and occasionally just noise, and the moment you want it gone you are looking at this pane.
                     Its eye is crossed out when off, which says the state without striking through the label. */}
@@ -1659,7 +1663,8 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
                 {/* The states that are not a section, each said out loud — an empty pane is
                     indistinguishable from a bench that did not run. There is no "nothing yet" case: until
                     the first run this whole pane is absent and the editor has the bench to itself. */}
-                {running && !d ? <span class="dim">running…</span>
+                {onVars ? vars
+                    : running && !d ? <span class="dim">running…</span>
                     : !d ? null
                         : !active ? <span class="dim">(ran — no output, no return)</span>
                             : <>

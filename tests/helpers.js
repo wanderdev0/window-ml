@@ -1163,7 +1163,7 @@ async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaMode
                 // The spend chip asks the worker to price a session's calls; `priceCalls(calls)` plays the worker.
                 else if (type === "PRICE_CALLS") cb(priceCalls ? { data: priceCalls(msg.payload.calls) } : { data: null });
                 else if (type === "DUMP_HOUSEKEEPING") { hkCalls.push(msg.payload); cb({ data: hkEvents }); }
-                else if (type === "PYTHON_EXEC") { pyCalls.push(msg.payload); cb({ data: typeof pythonExec === "function" ? pythonExec(msg.payload) : (pythonExec || { ok: true, value: 42, stdout: "" }) }); }   // background wraps: { data: PyResult }
+                else if (type === "PYTHON_EXEC") { pyCalls.push(msg.payload); const r = typeof pythonExec === "function" ? pythonExec(msg.payload) : (pythonExec || { ok: true, value: 42, stdout: "" }); if (r && typeof r.then === "function") r.then((v) => cb({ data: v })); else cb({ data: r }); }   // a promise answers when it settles (a run still going)   // background wraps: { data: PyResult }
                 // The site lists. `siteAccess(payload)` plays the worker (a real bundle's SITE_ACCESS, edits included);
                 // `siteLists` only answers a read with fixed lists.
                 else if (type === "SITE_ACCESS" && siteAccess) Promise.resolve(siteAccess(msg.payload || {})).then((r) => cb(JSON.parse(JSON.stringify(r ?? null))));

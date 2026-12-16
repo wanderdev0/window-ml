@@ -5,8 +5,10 @@
 // `tabCovered(tabId)` false while `urlCovered(run page URL)` is true — and the id may still show the covered page
 // (a missed rebind), be GONE (a close event missed while the worker slept), or be REUSED by an unrelated uncovered
 // tab. The task feed's stale-id rows are task-feed.test.mjs (#2371). Here the other privacy sites:
-//   - sw-current-env.ts currentEnv (gate 6): `ml.current.env` / `run.env` read as no page;
-//   - sw-run-host.ts sendTool (gate 1): a page tool answers the fixed text and no RUN_TOOL_IN_PAGE is sent;
+//   - sw-current-env.ts currentEnv (gate 6): `run.env` reads as no page; and the turn at a stale id whose recorded page
+//     the switch holds is refused at the adopt (adoptOnTab judges the run), with the person's placement sentence;
+//   - sw-run-host.ts sendTool (gate 1): a turn at that stale id is refused at the adopt with the person's placement
+//     sentence: the model is sent nothing and no ADOPT_RUN_NOW or RUN_TOOL_IN_PAGE reaches a tab;
 //   - sw-run-state.ts snapshot / askPage (DUMP_RUN_STATE): no RUN_STATE_IN_PAGE to the stale tab and no page state;
 //   - sw-site-access.ts site.levels (DUMP_RUN_STATE): no covered (or unrelated) origin's levels;
 //   - sw-sessions.ts resumeDetached's no-tab note as the control that already checks the URL (urlCovered).
@@ -26,7 +28,7 @@ const VAULT_TITLE = "Vault Secret Page";
 const OTHER = "https://other.example/doc?id=OTHER-TAB-SECRET";
 const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extension://test" };
 const SITE_LISTS = { ml_site_schema: 2, ml_site_always: ["https://vault.test"], ml_site_agents: { "https://vault.test": "always" } };
-const PRIVACY_REFUSAL = "Privacy mode is on: the person has paused your access to this. Do not retry it or reach it another way. Continue without it, or finish and say what you could not do.";
+const PLACEMENT_TAB = "Privacy mode is on for this tab: no run can use it until it is turned off.";
 const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 async function until(done, cap = 4000) { for (let i = 0; i < cap && !(await done()); i++) await tick(); return done(); }
@@ -104,6 +106,26 @@ const toolResults = (body) => (body?.messages ?? []).filter((m) => m.role === "t
 const dumpOf = async (bg, run) => (await bg.send({ type: "DUMP_RUN_STATE", payload: { run } }, EXT))?.data ?? null;
 const entryOf = (dump, id) => dump?.entries?.find((e) => e.id === id);
 const freshTabs = () => [{ id: 7, windowId: 3, active: true, url: VAULT, title: VAULT_TITLE }];
+/** Sends a person's turn the adopt must refuse: PlacementRefused with the person's sentence, the model sent nothing. */
+async function refusedTurn(w, run) {
+    const callsBefore = w.bg.calls.filter((c) => c.url.includes("/chat/completions")).length;
+    await assert.rejects(
+        () => w.bg.context.__mlUserRunActionForTest(run, "send", { text: "go on", surface: "hud" }),
+        (e) => { assert.equal(e?.name, "PlacementRefused", String(e)); assert.equal(e?.message, PLACEMENT_TAB, String(e)); return true; },
+        "the adopt refused the turn with PlacementRefused",
+    );
+    await flush(10);
+    assert.equal(w.bg.calls.filter((c) => c.url.includes("/chat/completions")).length, callsBefore, "the model was sent nothing");
+}
+/** No ADOPT_RUN_NOW or RUN_TOOL_IN_PAGE reached any tab, and the run logged the adopt's privacy refusal at gate delegate. */
+async function assertAdoptRefused(w, run) {
+    assert.deepEqual(w.tools, [], `a page tool ran on the covered run: ${JSON.stringify(w.tools)}`);
+    assert.deepEqual(w.toTab, [], `something reached a tab: ${JSON.stringify(w.toTab.map(([t, m]) => [t, m?.type]))}`);
+    assert.equal(w.bg.tabMessages.filter(([, m]) => m?.type === "ADOPT_RUN_NOW").length, 0, `ADOPT_RUN_NOW reached a tab: ${JSON.stringify(w.bg.tabMessages.map(([t, m]) => [t, m?.type]))}`);
+    assert.equal(w.bg.tabMessages.filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE").length, 0, `RUN_TOOL_IN_PAGE reached a tab: ${JSON.stringify(w.bg.tabMessages.map(([t, m]) => [t, m?.type]))}`);
+    const refusals = (await w.bg.context.__mlRunLog.all()).filter((r) => r.run === run && r.subsystem === "privacy" && r.kind === "refused" && r.reason === "delegate");
+    assert.equal(refusals.length, 1, `the adopt's privacy refusal was not logged: ${JSON.stringify(refusals)}`);
+}
 
 // --- positive controls: privacy off, the same handles read the page as uncovered ---
 
@@ -120,21 +142,23 @@ test("positive control: privacy off, run.env, a page tool, the state dump and si
 
 // --- sw-current-env.ts:35: gate 6, the model reads ml.current.env ---
 
-test("RED TEAM: stale tab id still at the covered page — ml.current.env reads as no page, not the held URL and its approval", T, async () => {
+test("RED TEAM: stale tab id still at the covered page — the adopt judges the run: placement sentence, model sent nothing, run.env reads no page", T, async () => {
     const w = world({ openTabs: freshTabs(), toolSecret: "PAGE-SECRET" });
     const run = await w.hash();
     w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
     await flush();
-    const body = await w.followUp(run, [{ name: "exec", args: { js: "JSON.stringify(ml.current.env)" } }]);
-    const result = toolResults(body).at(-1) ?? "";
-    assert.ok(!result.includes("vault.test") && !result.includes("T0K3N"), `the model read the covered page's URL from ml.current.env: ${result}`);
-    let env = null;
-    try { env = JSON.parse(result.split("\n")[0]); } catch { /* a refusal or an error text is not JSON */ }
-    if (env) assert.notEqual(env.page?.approved, true, `ml.current.env approved the covered page: ${result}`);
-    assert.equal(entryOf(await dumpOf(w.bg, run), "run.env")?.value?.page?.approved, false, "run.env approved the covered page for the same state");
+    w.toTab.length = 0;
+    w.tools.length = 0;
+    w.bg.tabMessages.length = 0;
+    await refusedTurn(w, run);
+    await assertAdoptRefused(w, run);
+    const env = entryOf(await dumpOf(w.bg, run), "run.env")?.value ?? {};
+    assert.ok(!JSON.stringify(env).includes("vault.test") && !JSON.stringify(env).includes("T0K3N"), `run.env named the covered page: ${JSON.stringify(env)}`);
+    assert.notEqual(env.page?.approved, true, `run.env approved the covered page: ${JSON.stringify(env)}`);
+    assert.ok(!env.page?.url, `run.env named a page URL: ${JSON.stringify(env)}`);
 });
 
-test("RED TEAM: stale tab id REUSED by an unrelated uncovered tab — ml.current.env reads as no page, not the other tab", T, async () => {
+test("RED TEAM: stale tab id REUSED by an unrelated uncovered tab — the adopt judges the run: placement sentence, model sent nothing, run.env reads no page", T, async () => {
     const tabs = freshTabs();
     const w = world({ openTabs: tabs, toolSecret: "OTHER-TAB-SECRET" });
     const run = await w.hash();
@@ -143,13 +167,16 @@ test("RED TEAM: stale tab id REUSED by an unrelated uncovered tab — ml.current
     w.bg.commit(8, { documentId: "doc-8", url: VAULT });
     w.bg.setLocal({ privacyMode: boundElsewhere(VAULT, 8) });
     await flush();
-    const body = await w.followUp(run, [{ name: "exec", args: { js: "JSON.stringify(ml.current.env)" } }]);
-    const result = toolResults(body).at(-1) ?? "";
-    assert.ok(!result.includes("other.example") && !result.includes("OTHER-TAB-SECRET"), `the run's stale id bound ml.current.env to another tab: ${result}`);
-    assert.ok(!result.includes("vault.test") && !result.includes("T0K3N"), `ml.current.env named the covered page: ${result}`);
-    const envEntry = entryOf(await dumpOf(w.bg, run), "run.env")?.value ?? {};
-    assert.ok(!JSON.stringify(envEntry).includes("other.example"), `run.env named the unrelated tab: ${JSON.stringify(envEntry)}`);
-    assert.notEqual(envEntry.page?.approved, true, `run.env approved the unrelated tab: ${JSON.stringify(envEntry)}`);
+    w.toTab.length = 0;
+    w.tools.length = 0;
+    w.bg.tabMessages.length = 0;
+    await refusedTurn(w, run);
+    await assertAdoptRefused(w, run);
+    const env = entryOf(await dumpOf(w.bg, run), "run.env")?.value ?? {};
+    assert.ok(!JSON.stringify(env).includes("other.example") && !JSON.stringify(env).includes("OTHER-TAB-SECRET"), `run.env named the unrelated tab: ${JSON.stringify(env)}`);
+    assert.ok(!JSON.stringify(env).includes("vault.test") && !JSON.stringify(env).includes("T0K3N"), `run.env named the covered page: ${JSON.stringify(env)}`);
+    assert.notEqual(env.page?.approved, true, `run.env approved the unrelated tab: ${JSON.stringify(env)}`);
+    assert.ok(!env.page?.url, `run.env named a page URL: ${JSON.stringify(env)}`);
 });
 
 test("a stale tab id that is GONE already reads as no page from ml.current.env (reason: tabNow returns nothing, so no URL is read)", T, async () => {
@@ -165,19 +192,19 @@ test("a stale tab id that is GONE already reads as no page from ml.current.env (
 
 // --- sw-run-host.ts:800: gate 1, a page tool ---
 
-for (const [label, prepare, secret, waitTurns] of [
-    ["stale tab id still at the covered page", (w, tabs) => { w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); }, "PAGE-SECRET", true],
+for (const [label, prepare] of [
+    ["stale tab id still at the covered page", (w, tabs) => { w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); }],
     ["stale tab id REUSED by an unrelated uncovered tab", (w, tabs) => {
         tabs.splice(0, tabs.length, { id: 7, windowId: 3, active: true, url: OTHER, title: "Other" }, { id: 8, windowId: 3, active: false, url: VAULT, title: VAULT_TITLE });
         w.bg.commit(7, { documentId: "doc-7b", url: OTHER });
         w.bg.commit(8, { documentId: "doc-8", url: VAULT });
         w.bg.setLocal({ privacyMode: boundElsewhere(VAULT, 8) });
-    }, "OTHER-TAB-SECRET", true],
-    ["stale tab id GONE", (w, tabs) => { tabs.splice(0, tabs.length); w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); }, "PAGE-SECRET", false],
+    }],
+    ["stale tab id GONE", (w, tabs) => { tabs.splice(0, tabs.length); w.bg.setLocal({ privacyMode: pendingOnly(VAULT) }); }],
 ]) {
-    test(`RED TEAM: ${label} — a page tool answers the fixed privacy text and reaches no tab`, T, async () => {
+    test(`RED TEAM: ${label} — the turn is refused at the adopt: placement sentence, model sent nothing, no ADOPT_RUN_NOW or RUN_TOOL_IN_PAGE reaches a tab`, T, async () => {
         const tabs = freshTabs();
-        const w = world({ openTabs: tabs, toolSecret: secret });
+        const w = world({ openTabs: tabs, toolSecret: "PAGE-SECRET" });
         const run = await w.hash();
         prepare(w, tabs);
         await flush();
@@ -185,12 +212,8 @@ for (const [label, prepare, secret, waitTurns] of [
         w.toTab.length = 0;
         w.tools.length = 0;
         w.bg.tabMessages.length = 0;
-        const body = await w.followUp(run, [{ name: "pageInfo", args: {} }], { waitTurns });
-        assert.deepEqual(w.tools, [], `a page tool was sent to the stale tab: ${JSON.stringify(w.tools)}`);
-        assert.equal(w.bg.tabMessages.filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE").length, 0, `RUN_TOOL_IN_PAGE reached a tab: ${JSON.stringify(w.bg.tabMessages.map(([t, m]) => [t, m?.type]))}`);
-        const results = toolResults(body);
-        assert.ok(!results.some((r) => r.includes("PAGE-SECRET") || r.includes("OTHER-TAB-SECRET")), `the model read page content from the covered run: ${JSON.stringify(results)}`);
-        assert.equal(results.at(-1), PRIVACY_REFUSAL, `the model did not read the fixed privacy text: ${JSON.stringify(results)}`);
+        await refusedTurn(w, run);
+        await assertAdoptRefused(w, run);
     });
 }
 

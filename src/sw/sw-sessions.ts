@@ -46,6 +46,7 @@ import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
+import { tabNow } from "./top-frame";
 import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
@@ -63,7 +64,7 @@ import { shellCapabilities, refreshShell, onShellStatus, hostMissing, hostIsOutd
 import { folderRecordFits, type SessionFolder } from "../archive/folder-record";
 import { keptEvent } from "./sw-asks";
 import { onRegistryChanged } from "./sw-secret-registry";
-import { placementRefusal, urlCovered } from "./sw-privacy";
+import { coveredBy, onPrivacyChange, placementRefusal, privacyState, tabCovered, urlCovered, type PrivacyState } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { type WorkerClaim, eventSession, pageMayWrite } from "../event-admission";
 import { approvalFor } from "./sw-start-approval";
@@ -256,7 +257,7 @@ export type RunDeps = Pick<CommandDeps, "steer" | "cancelRun" | "resolveApproval
     /** a message or Continue for a run the worker built; null when the run is not the worker's (sw-run-start.ts) */
     userRunAction(hash: string, action: "send" | "continue", body: Record<string, unknown>, fromTabId?: number, origin?: import("../contract/contract-run").PromptOrigin): Promise<PageOutcome | null>;
     /** register a run's builtin toolset in a tab's page and hear its context (the ADOPT_RUN_NOW push) */
-    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig): Promise<{ pageInfo?: string; error?: string; unanswered?: true }>;
+    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig, judge?: import("./adopt-run").AdoptJudge): Promise<{ pageInfo?: string; error?: string; unanswered?: true }>;
 };
 
 let handler: ((command: Command, from?: CommandFrom) => Promise<CommandResult<CommandType>>) | null = null;
@@ -508,7 +509,9 @@ export function configureSessionCommands(run: RunDeps): void {
                 const rebuild = held.p.rebuild;
                 if (!rebuild) return "none";
                 trackRun(tabId, hash, rebuild);
-                const reply = await run.adoptOnTab(tabId, hash, rebuild);
+                // The person's resume onto another tab moves the run: judged by that tab, as a move is.
+                // Refused by privacy mode (`PlacementRefused`): unfiled as a page that did not take it, then said.
+                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { untrackRun(tabId, hash); throw e; });
                 if (reply.error) { untrackRun(tabId, hash); return "unanswered" in reply && reply.unanswered ? "no-answer" : "none"; }
                 const moved = await moveRun(hash, tabId);
                 if ("refused" in moved) { untrackRun(tabId, hash); return "none"; }
@@ -526,10 +529,19 @@ export function configureSessionCommands(run: RunDeps): void {
             makeWorkerRun(hash);
             const rebuild = bgRuns.get(hash)!.p.rebuild;
             trackRun(tabId, hash, rebuild);
-            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild) : { error: "no toolset to rebuild" };
+            // The person's resume onto a tab is a move they start: judged by that tab and its live URL, as a move is
+            // (PRIVACY_MODE.md, "A run's tab id and its pages"), not by the saved page.
+            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
             const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : "unanswered" in reply && reply.unanswered ? "no-answer" : "none";
             // On a tab again: a release deadline set when its tab closed is void.
             if (!reply.error) void cancelRelease(hash);
+            // Its recorded page is the tab it is on now, as a move's (`placeOnTab`): the saved page is no longer one
+            // recorded for it, so a cover on that page does not follow it here.
+            if (!reply.error) {
+                const live = await tabNow(tabId);
+                const snap = bgRuns.get(hash);
+                if (snap && live?.url && /^https?:/i.test(live.url)) snap.p = { ...snap.p, pageOrigin: new URL(live.url).origin, pageUrl: live.url, pageTitle: live.title || undefined };
+            }
             // A page that did not take it must not leave a run hydrated against a tab that is not holding it: the
             // next thing to read `bgRuns` would believe that tab owns this session.
             if (outcome !== "adopted") { bgRuns.delete(hash); untrackRun(tabId, hash); }
@@ -879,7 +891,10 @@ if (sessionStore) {
             // A row keeps a tab id only when this browser session gave that row that tab (row-tabs.ts), and that tab is open.
             const own = keepOwnTabs(rows, await rowTabsNow());
             const restored = sessionServer.index.restore(own.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
-            sessionServer.restored(restored);
+            // A row naming a page privacy mode covers (one an older worker stored, a covered tab's current page) is
+            // cleared before the list is sent. A switch that cannot be read clears every row on a tab.
+            await privacyState().catch(() => ({ all: true, tabs: [], urls: {}, pending: [] })).then((s) => withholdCoveredRows(s, false)).catch(() => undefined);
+            sessionServer.restored(restored.map((r) => sessionServer.index.get(r.id.hash) ?? r));
             // A page's own run (never saved, so no row lists it) live when the browser restarted: nobody can reach it, and its
             // snapshot holds page content, so it is deleted (TABLESS_RUN.md, "A run live when the browser restarted").
             void hydrationDone.then(() => { for (const [runId, held] of [...bgRuns]) if (held.restarted && !sessionServer.index.get(runId)?.saved) dropUnlistedRestart(runId); });
@@ -1277,15 +1292,60 @@ export function saveRunHistory(hash: string, history: Omit<Extract<SessionHistor
     sessionStore?.putHistory(hash, { kind: "agent", ...history });
 }
 
+// state: plumbing — each tab's navigation reports still waiting on the privacy switch, so they land in the order they came.
+const movesInFlight = new Map<number, Promise<void>>();
+
 /**
  * A tab's top frame moved (`webNavigation`, the browser's report): the worker-hosted sessions on it are on that page
- * now (`SessionSummary.currentPage`). A saved one's row is written, so a restarted worker lists it there too.
+ * now (`SessionSummary.currentPage`). A saved one's row is written, so a restarted worker lists it there too. A tab
+ * privacy mode covers at that moment, by the worker's own switch, is reported with no address (PRIVACY_MODE.md,
+ * "Session rows"): the row reads "address not known" and the covered URL is never stored or sent. A switch that cannot
+ * be read counts as covered.
  * @param tabId the tab
  * @param url the page it is on now
  */
 export function sessionPageMoved(tabId: number, url: string): void {
-    afterTabEvents(tabId, () => { for (const row of sessionServer.pageMoved(tabId, url)) if (row.saved) sessionStore?.putSummary(row); });
+    const next = (movesInFlight.get(tabId) ?? Promise.resolve())
+        .then(() => tabCovered(tabId)).catch(() => true)
+        .then((covered) => afterTabEvents(tabId, () => { for (const row of sessionServer.pageMoved(tabId, covered ? "" : url)) if (row.saved) sessionStore?.putSummary(row); }));
+    movesInFlight.set(tabId, next);
+    void next.finally(() => { if (movesInFlight.get(tabId) === next) movesInFlight.delete(tabId); });
 }
+
+/**
+ * The sessions whose rows name a page privacy mode covers under `s` (PRIVACY_MODE.md, "Session rows"): a session on a
+ * covered tab (its row's `page.tabId`, or the tab the index binds it to), and with "this tab" a row whose page or
+ * current page is a URL the switch holds (`urlCovered`, by hash, bound or pending), whatever tab it names. With "all
+ * tabs" only rows on a tab: a row with no tab names where it was, not a page it is on.
+ * @param s the switch
+ * @returns the session hashes
+ */
+async function coveredRowHashes(s: PrivacyState): Promise<string[]> {
+    const out: string[] = [];
+    const byUrl = !s.all && (Object.keys(s.urls).length > 0 || s.pending.length > 0);
+    for (const row of sessionServer.index.list()) {
+        const tabs = [row.page?.tabId, sessionServer.index.binding(row.id.hash)?.tabId].filter((t): t is number => t != null);
+        if (tabs.some((t) => coveredBy(s, t))) { out.push(row.id.hash); continue; }
+        if (!byUrl) continue;
+        for (const url of [row.page?.url, row.currentPage?.url]) if (url && await urlCovered(url)) { out.push(row.id.hash); break; }
+    }
+    return out;
+}
+
+/**
+ * Take a covered page out of every row that names one (`withholdPages`), sending each changed row (`send`) and writing a
+ * saved one, so a hub client's copy and the store's are replaced. Run at each change of the switch and on the list a
+ * restarted worker restores (what the code before this stored included).
+ * @param s the switch
+ * @param send whether to send the changed rows now (false while restoring: the restored list is sent after)
+ */
+async function withholdCoveredRows(s: PrivacyState, send: boolean): Promise<void> {
+    for (const hash of await coveredRowHashes(s)) {
+        const row = send ? sessionServer.withholdPages(hash) : sessionServer.index.withholdPages(hash);
+        if (row?.saved) sessionStore?.putSummary(row);
+    }
+}
+onPrivacyChange((s) => { void withholdCoveredRows(s, true).catch(() => undefined); });
 
 /**
  * A tab's document went away (`tabs.onRemoved`, `onReplaced`, a navigation that ends a page's run): the rows it changed

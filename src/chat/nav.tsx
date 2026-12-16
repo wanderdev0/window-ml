@@ -145,11 +145,13 @@ export function GearMenu({ graphsRt, benchRt, logRt, stateRt, labelled }: {
                                     logRt && { rt: logRt, label: "Execution log", icon: <IconLog />, on: logOpen.value, run: () => setLogOpen(!logOpen.value) },
                                     stateRt && { rt: stateRt, label: "Run state", icon: <IconRows />, on: stateOpen.value, run: () => setStateOpen(!stateOpen.value) },
                                 ].filter((r): r is NonNullable<typeof r> => !!r);
-                                let i = 0;
-                                return sectionsByRuntime(rows).map((sec) => (
-                                    <MenuSection key={sec.rt.id ?? sec.rt.name} name={sec.rt.name}>
-                                        {sec.rows.map((r) => <MenuItem key={r.label} sub={{ i: i++, open: sub }} icon={r.icon} label={r.label} on={r.on} onPick={pick(r.run)} />)}
-                                    </MenuSection>
+                                const item = (r: (typeof rows)[number]) => <MenuItem key={r.label} sub={{ open: sub }} icon={r.icon} label={r.label} on={r.on} onPick={pick(r.run)} />;
+                                const secs = sectionsByRuntime(rows);
+                                // A header naming the device tells the eye nothing when there is only one to name: it is
+                                // drawn when there are two or more runtimes to tell apart. The group keeps its label
+                                // either way, so a screen reader still hears which device a row acts on.
+                                return secs.map((sec) => (
+                                    <MenuSection key={sec.rt.id ?? sec.rt.name} name={sec.rt.name} headless={secs.length < 2}>{sec.rows.map(item)}</MenuSection>
                                 ));
                             }}
                         </MenuGroup>

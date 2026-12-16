@@ -219,7 +219,16 @@ a rebind the restart match missed, or a close the worker slept through (the red 
    URLs are where the run started or was last moved (`p.pageUrl`), its session row's page and current page, and what its
    tab last showed. It is read at gate 6 (`ml.current.env`), at gate 1 (a page tool's call, and the send itself in
    `delegateSend`: the call, its answer, a verify, the turn's finish), at the state inspector's page read and its
-   `site.levels`, and in the task list. The turn start's adopt is not judged by the run yet (see the limits below).
+   `site.levels`, in the task list, at the adopt (`ADOPT_RUN_NOW`, `adoptOnTab`, at each send and on its answer) and at
+   a navigate from no tab. A turn start refused at the adopt tells the person why with the placement sentence, and the
+   model is sent nothing.
+3. A move the person starts is judged by where it goes: its adopt reads the destination tab and that tab's live URL
+   alone, so a run moved off a covered page onto an uncovered tab runs there (a move with `MOVE_RUN` from the
+   extension's own surface, or a resume onto a tab of a held run or a saved session, whose recorded page becomes that
+   tab's), and a move onto a covered tab is refused, as before. The judge is chosen by the worker's own caller, never by
+   a message field. A move the MODEL starts (a navigate from no tab) is judged by the run, before a tab is opened and
+   again at the move. A move in a run's first turn updates its session row at once, so the page it left stops being
+   recorded for it.
 
 The limits, stated:
 
@@ -227,12 +236,40 @@ The limits, stated:
   included: a run that started on a page another tab covers, or that left a page the person then covered, reads as
   covered until a move replaces its recorded pages or the switch stops holding that URL (the cover turned off, or a
   pending entry dropped at the next browser session). Fail-closed, accepted by the coordinator (2026-12-15).
-- **The adopt.** The turn start's `ADOPT_RUN_NOW` (the toolset registration: no tool content, no answer read) is judged
-  by the tab id alone, as before. Under a stale id a covered page, or a page on a reused id, still receives it. The next
-  change judges it by the run and tells the person why the turn did not start.
-- **A live move in a run's first turn.** The run has no stored snapshot yet, so the move does not replace its recorded
-  pages until the turn ends; under the over-cover its page tools then read the fixed text for the rest of that turn, and
-  the person is shown nothing. Fail-closed; repaired with the adopt.
+- **"This tab".** A turn start refused under the over-cover is told the placement sentence, which says privacy mode is
+  on for this tab, though the cover may come from a page recorded for the run rather than the tab the person is on. No
+  other sentence is said.
+- **A navigate from no tab.** A run with no tab whose recorded page the switch holds cannot open a tab by its own
+  navigate (the model reads the fixed text) until the person moves it, the cover is turned off, or the held URL is
+  dropped. The over-cover's consequence; fail-closed.
+
+## Session rows
+
+A session's row (`SessionSummary`) never names a page a covered tab is on: it goes to the chat page, the phone and a hub
+client, and the saved row is stored. Judged by the worker's own switch at the moment, never by anything in a message.
+
+- **A navigation of a covered tab** (`webNavigation`, `sessionPageMoved` in sw-sessions.ts) is reported to the index with
+  no address: the row of a worker-hosted run on that tab names no current page, and reads "address not known", as a move
+  onto a covered tab already does (`onTab` with an empty page). A switch that cannot be read counts as covered.
+- **A tab that becomes covered** (each change of the switch, `onPrivacyChange`): every session on it, worker-hosted or
+  page-hosted, by its row's tab or the tab the index binds it to, loses `page.url`, `page.title` and `currentPage` (`SessionIndex.withholdPages`); the
+  row keeps its tab. The new row is sent, so every client's copy, a hub client's included, is replaced, and a saved row
+  is rewritten. With "this tab", a row whose page or current page is a URL the switch holds (by hash) is cleared too,
+  whatever tab it names. With "all tabs", only rows on a tab are cleared. A stated limit: a row with no tab keeps the
+  page it started on, which does not mean that page is covered.
+- **Nothing comes back** when the cover ends: the row names no page until the next navigation report names one.
+- **The URLs taken out of a row** stay in worker memory only (`withheld`), as pages the run is recorded at for
+  `runCovered` (above, rule 2), so clearing the row does not uncover the run; a move clears them.
+- **A restarted worker** clears every restored row that names a covered page before it lists any (what the code before
+  this stored included), and rewrites it.
+- **Not changed, a stated limit:** a saved session's events keep its start event (`pageUrl`, `pageTitle`), and a held
+  run's snapshot (`ml_bgrun_*`) keeps `p.pageUrl`. These were recorded before the cover; when the tab is covered while
+  still on that page (the one the run started on, or the one a held run last moved to), they name the covered page, in
+  the clear. These records are left as they are (Shane, 2026-12-16): they are the person's own record of what happened
+  before the switch was turned on.
+
+Rows: `privacy-session-rows.test.mjs`, `privacy-session-rows-sw.test.mjs`; `stale-tab-run-covered.test.mjs`, "with the
+real index".
 
 ## In flight when it turns on
 
@@ -321,7 +358,9 @@ None of these reaches a page or names a URL.
 - A restart: a restored tab is covered under its new id; two restored tabs with the same URL are both covered; a
   pending entry is caught by a late restore; an entry still unmatched is gone after the next new browser session; an
   entry whose tab is still open after an extension reload stays on its id, and an uncovered tab on the same URL stays
-  uncovered; a covered tab's hash follows its navigations; `chrome.storage.local` holds no covered URL in the clear.
+  uncovered; a covered tab's hash follows its navigations; the switch's own state (the `privacyMode` key and what it
+  stores) holds no covered URL in the clear. A run's start event and its `ml_bgrun_*` snapshot are the stated limit in
+  "Session rows".
 
 ## Build order (the coordinator, 2026-12-03)
 

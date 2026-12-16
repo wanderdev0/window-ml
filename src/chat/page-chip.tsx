@@ -4,8 +4,10 @@
 // itself — and having it live in one of them made the other import from its sibling, which is how the list and the
 // pane came to depend on each other in a circle.
 
-import type { SessionSummary } from "../session/session-host";
+import type { RuntimeInfo, SessionSummary } from "../session/session-host";
 import { cursorTipOn } from "../sidebar/ui-kit";
+import type { ChatStore } from "./chat-store";
+import { mayCommand } from "./grants";
 
 /** A page's host, which is what tells two of someone's tabs apart in one line. Falls back to the whole string,
  *  because a runtime's `page.url` is untrusted input and may not parse. */
@@ -22,7 +24,7 @@ function hostOf(url: string): string {
  * in a row that already ellipsizes.
  *
  * It is NOT a link. Opening the URL would make a second tab showing the same document, which is precisely not the
- * tab the run holds, and there is no command in the contract for putting an existing one in front.
+ * tab the run holds; `onShow` brings the run's own tab to the front instead (`tabFocus`, the contract's `tab.focus`).
  */
 export function PageChip({ page, onShow }: { page: NonNullable<SessionSummary["page"]>; onShow?: () => void }) {
     const tip = <span><b>{page.title || "the page this run is on"}</b><br />{page.url}{onShow ? <><br /><i>Click to bring that tab to the front.</i></> : null}</span>;
@@ -69,4 +71,12 @@ export function PagePick({ page, busy, onPick, detachTab }: { page?: SessionSumm
     // Said, not only tipped: a disabled button gets no pointer events, so its tip would never show.
     if (busy) return <WaitNote what="none" />;
     return <button class="chat-pagepick chat-pagepick-go" aria-label="Pick a tab for this session" {...cursorTipOn("The next turn runs with no page. Pick a tab for it.")} onClick={onPick}>page: none ▾</button>;
+}
+
+/** The page chip's click: ask the RUNTIME to bring the run's tab (and its window) forward with `tab.focus`, so the chip
+ *  works the same over a hub as on this browser. Undefined where there is no open tab or this client may not ask. */
+export function tabFocus(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined): (() => void) | undefined {
+    const tabId = summary?.page?.tabId;
+    if (!rt || tabId == null || !rt.capabilities.tabs || !mayCommand(rt, "tab.focus")) return undefined;
+    return () => { void store.send({ type: "tab.focus", runtime: rt.id, tabId }); };
 }

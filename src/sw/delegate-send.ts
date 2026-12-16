@@ -118,8 +118,8 @@ export const delegateSend = async (tabId: number, msg: unknown, documentId?: str
     // Privacy mode (PRIVACY_MODE.md, gate 1) is decided at each send, after every wait, and again when the answer arrives:
     // an answer from a tab covered while the call was out is dropped, and the caller reads the fixed text instead.
     // A page tool's send (a call, its answer, a verify, the turn's finish) is judged by the run's recorded pages too
-    // (`refuseIfRunCovered`), so a stale tab id reaches no covered page and no unrelated tab. Any other send (the adopt,
-    // ADOPT_RUN_NOW) is judged by the tab alone: a limit, PRIVACY_MODE.md "A run's tab id and its pages".
+    // (`refuseIfRunCovered`), so a stale tab id reaches no covered page and no unrelated tab. Any other send is judged by
+    // the tab here; the adopt (ADOPT_RUN_NOW) is judged by the run or its destination too, by `adoptOnTab`'s `beforeSend`.
     const guard = (): Promise<void> => (msg as { type?: unknown } | null)?.type === "RUN_TOOL_IN_PAGE" ? refuseIfRunCovered("delegate", runOf(msg), tabId) : refuseIfCovered("delegate", tabId);
     const send = async () => {
         await guard();

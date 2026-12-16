@@ -89,9 +89,8 @@ export function BenchVer() {
     return <span class="bench-ver" {...cursorTipOn(<>Python {env.python} on Pyodide {env.pyodide}. Open <strong>environment</strong> for the packages.</>)}>py {env.python}</span>;
 }
 
-/** The variables the bench is KEEPING between runs, and the one control that clears them. Beside the packages because both answer "what is in this sandbox", and a person who reaches for a
- *  name that is not there looks here first. It is offered only when there is
- *  something to clear, because a button that visibly does nothing reads as broken. */
+/** The variables the bench is KEEPING between runs, and the one control that clears them. The output pane's "variables" tab, beside the result you ran the script for: a person who reaches for a
+ *  name that is not there looks here first. */
 function BenchVars() {
     const vars = benchKept.value?.vars ?? [];
     const any = vars.length > 0;
@@ -105,7 +104,7 @@ function BenchVars() {
                 </button>
             </div>
             {vars.length
-                ? <ul class="bench-env-list">{vars.map((v) => <li key={v.name}><code>{v.name}</code><span class="bench-env-pv">{v.type}</span></li>)}</ul>
+                ? <ul class="bench-env-list">{vars.map((v) => <li key={v.name}><code>{v.name}</code>{v.repr != null ? <span class="bench-env-val">{v.repr}</span> : null}<span class="bench-env-pv">{v.type}</span></li>)}</ul>
                 : <div class="dim bench-env-vars-none">None yet. Anything a script defines at its top level is kept for the next run.</div>}
         </div>
     );
@@ -256,7 +255,6 @@ function BenchEnv() {
                                 <input class="bench-env-q" placeholder="Filter packages" spellcheck={false}
                                     value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
                             </div>
-                            <BenchVars />
                             <ul class="bench-env-list">
                                 {hits.map((p) => (
                                     <li key={p.name}><code>{p.name}</code>{p.version ? <span class="bench-env-pv">{p.version}</span> : <span class="dim">not installed</span>}</li>
@@ -380,7 +378,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
     ), [result, running, live]);
     // Has this bench produced anything yet? Sticky — `result` is cleared at the start of every run, and a
     // pane that vanished and came back between runs would throw the editor's height around each time.
-    const hasOut = running || result != null;
+    const hasOut = running || result != null || (benchKept.value?.vars.length ?? 0) > 0;
     // WHERE THE LAST RUN FAILED, in the code as it is NOW. The traceback's numbers are about the script that
     // ran (kept on the result), and you usually go on typing after a failure — so the line is followed through
     // lines added or removed above it, and dropped once the line itself is edited, rather than left marking
@@ -420,7 +418,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
                 {drag ? <><span class="bench-title">Python bench</span><BenchVer /></> : docked ? <BenchVer /> : null}
                 <BenchEnvButton />
                 <span class="tt bench-info" aria-label="about the bench">ⓘ<span class="tt-pop wrap left" role="tooltip">
-                    <TipText md="Runs against the SAME sandbox `python_exec` uses (offscreen → worker → Pyodide), but in its own namespace: **variables are kept between runs**, like a notebook, separately for readonly and full. Reset them in **environment**. Code-only — no page image or tables. `return` a value (or end with a bare expression, Jupyter-style); `print()` is captured. 15s cap." />
+                    <TipText md="Runs against the SAME sandbox `python_exec` uses (offscreen → worker → Pyodide), but in its own namespace: **variables are kept between runs**, like a notebook, separately for readonly and full. Reset them in **variables**. Code-only — no page image or tables. `return` a value (or end with a bare expression, Jupyter-style); `print()` is captured. 15s cap." />
                 </span></span>
                 {/* THE GRAB PILL is centred on the ROW, which is the only place a drawer handle reads as one —
                     centred in the leftover space instead, it sat visibly off to one side, because the name and
@@ -508,7 +506,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
                     <SplitDivider label="Drag to resize the script against its output" onRatio={(r) => { benchSplit.value = r; }}
                         onEnd={() => { try { chrome.storage.local.set({ [BENCH_SPLIT_KEY]: benchSplit.value }); } catch { /* no extension storage */ } }} />
                     <div class="bench-pane" style={{ flexGrow: 1 - benchSplit.value }}>
-                        <PyBenchOut d={outD} running={running} marks={live?.marks} />
+                        <PyBenchOut d={outD} running={running} marks={live?.marks} vars={<BenchVars />} />
                     </div>
                 </> : null}
             </div>

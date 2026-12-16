@@ -8,7 +8,7 @@ import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from "
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import { Bot, Plus } from "lucide-react-native";
+import { Plus } from "lucide-react-native";
 import { IconCompose, IconGear, IconInbox, IconSearch } from "../icons";
 import * as Haptics from "expo-haptics";
 import type { RuntimeInfo, SessionSummary } from "../../../src/session/session-host";
@@ -226,14 +226,10 @@ function Row({ s: x, unread, read, runtimeName, onPress, onLongPress, moveBy }: 
                         : label ? <Text style={[s.rowState, { color: tone === "err" ? p.err : tone === "stopped" ? p.warn : p.fgDim }]}>{label}</Text> : null}
                     {/* The run's background tasks, in the web list's words (`taskMarkText`): quiet, after where it stands. */}
                     {taskMark ? <Text numberOfLines={1} style={[s.metaText, { color: p.fgDim, flexShrink: 1 }]}>{taskMark}</Text> : null}
-                    {/* The robot alone, as on the calm page (2026-10-09): most sessions are agent runs, and the word down every
-                        row was noise. A phone has no hover, so the meaning rides the accessibility label. */}
-                    {x.kind === "agent" ? <View style={s.kind} accessible accessibilityLabel="Agent session"><Bot size={13} color={p.fgFaint} /></View> : null}
-                    {/* Out of its runtime's section, the machine is what the row is missing; the page host is what
-                        it can spare, since the transcript says that on the next tap. */}
-                    {runtimeName
-                        ? <Text numberOfLines={1} style={[s.metaText, { color: p.fgFaint, flexShrink: 1 }]}>{runtimeName}</Text>
-                        : x.page ? <Text numberOfLines={1} style={[s.metaText, { color: p.fgFaint, flexShrink: 1 }]}>{hostOf(x.page.url)}</Text> : null}
+                    {/* Out of its runtime's section, the machine is what the row is missing, so it is said. The robot and
+                        the page host are NOT on the row (Shane, 2026-12-16, as on the web list): the session's Summary
+                        names its kind and the tab it is on now. */}
+                    {runtimeName ? <Text numberOfLines={1} style={[s.metaText, { color: p.fgFaint, flexShrink: 1 }]}>{runtimeName}</Text> : null}
                 </View>
             </View>
             <View style={s.rowEnd}>
@@ -241,11 +237,6 @@ function Row({ s: x, unread, read, runtimeName, onPress, onLongPress, moveBy }: 
             </View>
         </Pressable>
     );
-}
-
-/** A page's host, for a row's meta line. */
-function hostOf(url: string): string {
-    try { return new URL(url).host; } catch { return url; }
 }
 
 const s = StyleSheet.create({
@@ -285,7 +276,6 @@ const s = StyleSheet.create({
     // Kind, page, status: the second line.
     rowMeta: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 3 },
     // The agent robot.
-    kind: { flexDirection: "row", alignItems: "center", gap: 3 },
     // Every small grey word in a row.
     metaText: { fontSize: 13 },
     // The time over the approvals badge, at the row's end.
