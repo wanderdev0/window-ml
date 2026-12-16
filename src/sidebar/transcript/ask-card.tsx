@@ -11,7 +11,7 @@ import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../c
 import { ASK_ID } from "../../approval-key";
 import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { services } from "../services";
-import { CopyableCode } from "../code-block";
+import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
 import { ApprovalRow } from "./approval-row";
 import { IconWarn } from "../icons";
 import { REVEALS_CAUSE, shCardLines, type ShCardLine, type ShFacts } from "../../shell/sh-call";
@@ -58,6 +58,23 @@ export function pausedSite(st: AgentStep, hash: string | undefined, live: boolea
 }
 
 /**
+ * Where a step's code paused, for EVERY ask of it that is waiting ({@link askWaiting}) on a run the runtime still holds, as a
+ * debugger shows every paused point. Each site carries its ask and, with 2+ asks waiting, its number among them: the order
+ * `AskList` lists the cards in, which count a waiting ask with no site too, so a badge and its card always agree.
+ * DISPLAY ONLY, like {@link pausedSite}.
+ * @param st the step
+ * @param hash the run
+ * @param live whether the runtime still holds the run's gates
+ * @returns the sites, in the cards' order; none when the run is not live
+ */
+export function pausedSites(st: AgentStep, hash: string | undefined, live: boolean): PauseSite[] {
+    if (!live) return [];
+    const waiting = (st.asks ?? []).filter((a) => askWaiting(a, hash, st.seq));
+    const several = waiting.length > 1;
+    return waiting.flatMap((a, i) => a.site ? [{ ...a.site, ask: a.id, ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []);
+}
+
+/**
  * The lines a card shows for an ask's facts: a shell call's own (argv, program, cwd, sandbox, paths, effects), or for a
  * kind this build does not know, each fact as it is.
  * @param a the ask
@@ -99,6 +116,12 @@ export function FactList({ lines, cls = "ask-facts", skipCommand }: { lines: ShC
     );
 }
 
+/** The handlers that light a card's own box in the code while the pointer or focus is on the card. */
+function hotOn(id: string): Record<string, () => void> {
+    const on = () => { hotAsk.value = id; }, off = () => { if (hotAsk.value === id) hotAsk.value = null; };
+    return { onPointerEnter: on, onPointerLeave: off, onFocusIn: on, onFocusOut: off };
+}
+
 /** How long a card that was just answered takes to leave, in the calm view: the footer's count has ticked by then. */
 const LEAVE_MS = 520;
 
@@ -108,6 +131,7 @@ const LEAVE_MS = 520;
  * eases away rather than vanishing, so what you just did visibly goes somewhere. An answered ask of another kind (an
  * arrival) stays the one line it was.
  * @gallery {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
+ * @gallery two waiting {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}},{"id":"b0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","log"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @gallery-flow answered the card eases away tests/gallery-flows/AskListAnswer.mjs {"st":{"step":3,"seq":3,"tool":"exec","pending":true,"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"}}]},"hash":"r1","live":true}
  * @group approval
  * @param st the step
@@ -162,7 +186,8 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
                 if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} />;
                 return (
-                    <div key={a.id} class="astep-approve ask">
+                    <div key={a.id} class="astep-approve ask" {...hotOn(a.id)}>
+                        {waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
                             ? <span class="appr-ask">{a.why?.line ?? String(a.facts?.url ?? "")}</span>

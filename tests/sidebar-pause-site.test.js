@@ -150,7 +150,7 @@ const TWO = `import asyncio\na = ml.sh.run(['one'])\nb = ml.sh.run(['two'])\nawa
 const A1 = "ml.sh.run(['one'])", A2 = "ml.sh.run(['two'])";
 const twoAsks = (over1 = {}, over2 = {}, code = TWO) => [ask({ site: spanOf(code, A1), ...over1 }), ask({ id: ID2, site: spanOf(code, A2), raisedAt: 1001, ...over2 })];
 const badges = (w, where) => [...w.shadow.querySelectorAll(`${where} .pause-badge`)];
-const hot = (w) => [...w.shadow.querySelectorAll(".r-py-in .site-box.is-hot")].map((e) => e.textContent).join("|");
+const hot = (w) => [...w.shadow.querySelectorAll(".r-py-in .site-box.is-hot")].map((e) => e.textContent).join("");
 /** Each waiting ask's box as text, by the ask it belongs to (a box is several adjacent pieces where the highlighter's tags cut it). */
 const boxesByAsk = (w) => { const m = new Map(); for (const e of w.shadow.querySelectorAll(".r-py-in .site-box")) m.set(e.getAttribute("data-ask"), (m.get(e.getAttribute("data-ask")) ?? "") + e.textContent); return [...m.values()]; };
 const fire = (el, type) => el.dispatchEvent(new (el.ownerDocument.defaultView.Event)(type, { bubbles: type !== "pointerenter" && type !== "pointerleave" }));

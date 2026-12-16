@@ -10,7 +10,7 @@ import { services } from "../services";
 import { useState, useEffect, useRef, useContext } from "preact/hooks";
 import type { PersistGrant } from "../../contract/contract-agent";
 import type { RenderDescriptor } from "../../contract/contract-render";
-import type { AskSite, DebugAgentConfig } from "../../contract/contract-debug";
+import type { DebugAgentConfig } from "../../contract/contract-debug";
 import type { PromptDisplay } from "../../contract/contract-run";
 import { resolveOutputCap } from "../../contract/contract-pointers";
 import { jsBridgeLine } from "../../python/bridge-names";
@@ -36,7 +36,8 @@ import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
-import { AskList, pausedSite } from "./ask-card";
+import type { PauseSite } from "../code-block";
+import { AskList, pausedSites } from "./ask-card";
 import { ShCalls } from "./sh-calls";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
@@ -77,7 +78,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: string; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: AskSite }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: string; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -632,8 +633,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                                the utility model to annotate ITSELF. Only the step holds both halves. */
                             ctx={hash && st.seq != null ? { hash, seq: st.seq, result: st.result } : undefined}
                             failed={stepFailed}
-                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSite`): drawn on python_exec's code. */
-                            pause={pausedSite(st, hash ?? undefined, live)}
+                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
+                            pause={pausedSites(st, hash ?? undefined, live)}
                             raw={<RawArgs args={args || {}} schema={paramSchema} />} rawText={rawArgsText(args || {})} />
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
