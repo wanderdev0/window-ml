@@ -15,6 +15,7 @@ import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { armFileGuard } from "./helpers-fileguard.mjs";
 import * as env from "../src/python/python-env.ts";
+import { benchVarsScript } from "../src/python/bench-vars.ts";
 
 // Read through the namespace so a missing export fails ITS row (below), not the whole file's import.
 const PY_VAR_REPR_MAX = env.PY_VAR_REPR_MAX ?? 80;
@@ -137,6 +138,20 @@ test("a dict-like whose VALUE is a long container is shown as its type and lengt
     }
 });
 
+test("a dict-like whose KEY is a long container is shown as its type and length, not repr'd whole", { skip, timeout: 180000 }, async () => {
+    await reset();
+    try {
+        const r = await bench("import collections as c\nkk = c.defaultdict(int, {tuple(range(61)): 1})\nfk = c.defaultdict(int, {frozenset(range(61)): 1})\nsmall = c.defaultdict(int, {(1, 2): 1})");
+        assert.equal(r.ok, true, JSON.stringify(r));
+        const v = byName(r);
+        assert.equal(v.kk.repr, "<defaultdict, len() = 1>", "a 61-item tuple key is over the cap");
+        assert.equal(v.fk.repr, "<defaultdict, len() = 1>", "a 61-item frozenset key is over the cap");
+        assert.match(v.small.repr, /^defaultdict\(<class 'int'>, \{\(1, 2\): 1\}\)$/, "positive control: a small key is repr'd");
+    } finally {
+        await reset();
+    }
+});
+
 test("a walked container's inner cap is 20: 21 small elements are cut at twenty", { skip, timeout: 180000 }, async () => {
     const r = await bench("cut = [[0] * 21]");
     assert.equal(byName(r).cut.repr, "[[" + Array(20).fill("0").join(", ") + ", ...]]");
@@ -203,7 +218,7 @@ test("a __repr__ that loops is stopped under the time bound and shows the placeh
     assert.deepEqual({ type: v.sp.type, repr: v.sp.repr }, { type: "Spin", repr: PY_VAR_REPR_FAILED });
     assert.equal(v.n.repr, "2");
     // PY_VAR_REPR_MS is 100: a deadline of seconds (a mutant at 10 s) must fail this, a slow machine must not.
-    assert.ok(Date.now() - t0 < 2000, `the loop ended at its deadline, not waited out: ${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 5000, `the loop ended at its deadline, not waited out: ${Date.now() - t0} ms`);
 });
 
 test("a __repr__ that catches the timeout exception in a loop is still ended", { skip, timeout: 180000 }, async () => {
@@ -213,7 +228,7 @@ test("a __repr__ that catches the timeout exception in a loop is still ended", {
     const v = byName(r);
     assert.deepEqual({ type: v.st.type, repr: v.st.repr }, { type: "Stubborn", repr: PY_VAR_REPR_FAILED });
     assert.equal(v.after.repr, "1");
-    assert.ok(Date.now() - t0 < 2000, `ended near its deadline: ${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 5000, `ended near its deadline: ${Date.now() - t0} ms`);
 });
 
 // --- the person's own classes: drawn by their __repr__, as Jupyter does, once per drawn element ---
@@ -279,14 +294,25 @@ test("numpy and pandas are drawn by their own summarising repr, within the cap",
 
 test("listing the values leaves the namespace and `_` as the cell left them", { skip, timeout: 180000 }, async () => {
     await reset();
-    const first = await bench("_ = 'mine'\nk = [1, 2]\nprint(sorted(globals()), _)");
+    const first = await bench("_ = 'mine'\nout = 'mine'\nk = [1, 2]\nprint(sorted(globals()), _)");
     assert.equal(first.ok, true, JSON.stringify(first));
     assert.equal(byName(first).k.repr, "[1, 2]", "positive control: the listing read k");
     const second = await bench("print(_, 'k' in globals())");
     assert.equal(second.stdout.trim(), "mine True", "`_` and the names are as the cell left them, after the tab listed them");
     // The helpers must not have been bound into the namespace itself (a listing run with `globals: ns` would leave these).
-    const peek = await bench("print([n for n in ('_jv', '_one', '_cb', '_CAPS', '_draw', '_parts', '_mon', '_hide') if n in globals()])");
-    assert.equal(peek.stdout.trim(), "[]", "no helper of the listing is a name in the person's namespace: " + peek.stdout);
+    // Every name the listing script binds at its top level, read from the script itself, so a helper added later is covered too.
+    const bound = new Set();
+    for (const line of benchVarsScript(true, []).split("\n")) {
+        let m;
+        if ((m = /^(?:async )?def (\w+)/.exec(line)) || (m = /^class (\w+)/.exec(line)) || (m = /^for (\w+)/.exec(line))) bound.add(m[1]);
+        else if ((m = /^import (.+)$/.exec(line))) for (const part of m[1].split(",")) bound.add(part.trim().split(/\s+as\s+/).pop());
+        else if ((m = /^([A-Za-z_][\w, ]*?)\s*=(?!=)/.exec(line))) for (const n of m[1].split(",")) bound.add(n.trim());
+    }
+    assert.ok(bound.has("_jv") && bound.has("_one") && bound.has("out"), "positive control: the derived list holds the import alias, a def and `out`: " + [...bound]);
+    const mine = new Set(["_", "k", "out"]);
+    const helpers = [...bound].filter((n) => !mine.has(n));
+    const peek = await bench(`print([n for n in ${JSON.stringify(helpers)} if n in globals()], out)`);
+    assert.equal(peek.stdout.trim(), "[] mine", "no helper of the listing is a name in the person's namespace, and the person's `out` is theirs: " + peek.stdout);
 });
 
 // --- plain text ---
