@@ -1,7 +1,13 @@
 # Function surface: builtin tools offered as functions called from code
 
-Status: slice 1 IN PROGRESS (work `fn-surface`). The bench section is DECIDED (Shane, 2026-12-16); the run comes after
-the switch is built. Sections marked "to be filled" are written before the slice 1 PR.
+Status (work `fn-surface`): slice 1 BUILT by its PR: the switch, the seven survey tools leaving the offer, the
+switch-on wording of the system prompt and of the `exec`, `scroll` and `click` descriptions, the guard and the ratchet.
+NOT built: the result strings that still name a dropped tool, and `dereference` (slice 1b); the bench (DECIDED, Shane,
+2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED).
+
+**The setting.** `functionSurface` is GUARDED (coordinator, 2026-12-16): the model may propose it through
+`change_setting` and the person is always asked. A change takes effect at the next run the worker builds; it never
+changes the offer of the run that proposed it.
 
 ## What it is
 
@@ -23,7 +29,7 @@ the filter reads only that. A tool with no `fn` is always offered.
 
 | Tool | Kind | Dropped when | Function form | Stated loss |
 | --- | --- | --- | --- | --- |
-| `findByText` | survey | `autoApproveReadonly` on, `exec` offered | read-only `exec` (`ml.queryAll`, `innerText`) | closed-shadow reach (see below); the ready summary; no Python form |
+| `findByText` | survey | `autoApproveReadonly` on, `exec` offered | read-only `exec` (`ml.queryAll`, `innerText`) | closed-shadow reach (see below); the ready summary; no Python form; on a privacy-covered tab, a card before the same refusal |
 | `interactives` | survey | same | read-only `exec` (`ml.queryAll`, `ml.a11y`) | same; the compose hint moves to `exec`'s description |
 | `describeElement` | survey | same | read-only `exec` | same |
 | `ancestors` | survey | same | read-only `exec` (`el.closest`, `parentElement`) | same |
@@ -41,8 +47,10 @@ model-facing string that names the tool to follow the switch first (`derefHint(s
 All seven, and the page leg of a read-only `exec`, go through `sendTool` → `PAGE_TOOL_RUN` in the page.
 - **Asks.** The read-only try of an `exec` runs only when `autoApproveReadonly` is on, which is the drop condition. A
   survey inside the dialect runs without asking, as the tool does.
-- **Privacy.** On a covered tab a survey tool is refused outright. The `exec` read-only try throws `PrivacyRefused`,
-  falls through to the approval gate (an ask) and, if approved, is refused by the same gate. Stricter.
+- **Privacy.** On a covered tab a survey tool is refused outright, with no card. The `exec` read-only try throws
+  `PrivacyRefused`, falls through to the approval gate, which raises a card, and if approved is refused by the same
+  gate. The same answer, so rule 1 holds. The extra card is a stated cost; it is today's `exec` behaviour, unchanged by
+  the switch.
 - **Reach.** Equal origin rule for a worker-built run. The tools reach a CLOSED shadow root the page captured when
   `pierceClosedShadow` is on. `ml.queryAll` reads roots through the same seam (`traversableRoot`, `dom.ts`), so code
   may lose nothing here; hand-chained `.shadowRoot` does lose it. Not yet verified in every world an exec can run in
@@ -62,13 +70,13 @@ With the switch off every text is byte-identical to main (`tests/function-surfac
 - **`exec`'s last sentence** (`EXEC_SURVEY_NOTE` for `EXEC_PREFER_TOOL`, `tool-details.ts`), which also carries the
   compose hint `interactives` carried: "Survey the page here: `ml.queryAll(sel).map(el => ml.a11y(el))` gives each
   control's role, name, state and selector; exec is also for a custom filter or a computation."
-- **Two other descriptions** (`CODE_SURVEY_REWORDS`, `tools.ts`): scroll's "re-run look/countMatches/findByText to see"
-  reads "survey again in exec to see"; click's "Orient with scroll/look/findByText FIRST" reads "Orient with scroll and
-  an exec survey FIRST".
+- **Two other descriptions** (`CODE_SURVEY_REWORDS`, `tools.ts`), only the dropped names reworded and `look` kept:
+  scroll's "re-run look/countMatches/findByText to see" reads "re-run look or survey again in exec to see"; click's
+  "Orient with scroll/look/findByText FIRST" reads "Orient with scroll/look or an exec survey FIRST".
 
 Every name is in `agent_api_docs` (`ml.queryAll`, its `:contains("text")`, `ml.a11y`). Net, on a worker-built run with
-tool tokens and `autoApproveReadonly` on (chars/4): definitions 28,008 → 23,013 chars, system prompt 7,629 → 7,470,
-about 1,290 tokens saved per request.
+tool tokens and `autoApproveReadonly` on (chars/4): definitions 28,008 → 23,032 chars, system prompt 7,629 → 7,470,
+about 1,280 tokens saved per request (`docs/spec/PROMPT_BUDGET.md`, 2026-12-16).
 
 **The guard.** Over every assembled composition in both switch states, no system prompt or tool definition names a
 tool of the droppable set (read from the registry's `fn` data) that the run is not offered. Names are matched as bare
@@ -80,19 +88,20 @@ a dropped tool, such as "Re-run look/findByText to see the result." A ratchet ro
 naming one, each "not-yet" or with a standing reason; a new unlisted one fails. Slice 1b switches them, with
 `dereference`'s, by one helper taking the surface and the hint kind. The bench runs after 1b.
 
-**Pre-existing gap, not this lane's.** With the switch off, today's texts already name `look`, `locate` and `task` in
-runs that are not offered them (no vision model; no detachable call). Listed for the prompt review of the lanes that own
+**Pre-existing gap, not this lane's.** With the switch off, today's texts already name `look` and `locate` in runs that
+are not offered them (no vision model). `task` was checked too: every hit is the English word. Listed for the prompt review of the lanes that own
 vision and async; this lane does not rewrite them. The exact strings, on a worker-built run with no vision model
 (the English words "where to look", "look for one first" and "the task" are not tool references and are left out):
 - System prompt, the tool-tokens clause: "on exec / python_exec / look / locate / fetch_url".
 - System prompt, the shadow clause: "click it visually with `locate`/`@pt` if you have that tool".
 - `click`: "an `@pt:…` point token returned by locate", its `selector` parameter's "point token from locate", "instead
-  of a separate look()", "Orient with scroll/look/findByText FIRST" (reworded with the switch on, `look` kept).
+  of a separate look()", "Orient with scroll/look/findByText FIRST" (with the switch on, "Orient with scroll/look or an
+  exec survey FIRST": `look` kept).
 - `type`: "an `@pt:…` point token from locate", "instead of a separate look()".
 - `wait`: "instead of a separate look()".
 - `navigate`: "saves a `wait`+`look`/`fetch` turn", "an inline look".
-- `scroll`: "re-run look/countMatches/findByText" (reworded with the switch on).
-- `task`: no tool reference found; every hit is the English word.
+- `scroll`: "re-run look/countMatches/findByText" (with the switch on, "re-run look or survey again in exec": `look`
+  kept).
 
 ### Python
 
@@ -209,10 +218,11 @@ none is written twice. For now values pass between the languages; one language d
   and `python_exec` exists.
 - **Cost.** By pointer: two calls, the id (a few tokens) through the model, an ask on the Python side. By re-emission:
   the whole value through the model twice (read, then written into the cell).
-- **The smallest gap** for "survey in JS, analyse in Python" in two free cells with no re-emission: `ml.dereference`
-  admitted in the Python dialect as a synchronous call, which is `ML_WIRE.md` Step 1 for that one member. A second gap
-  only for survey results past 12,000 characters: `exec` keeps no stored whole of its value. This route is the intended
-  answer to the stated loss "no Python form for the survey tools".
+- **The smallest gap (PROPOSED: not ruled, not built)** for "survey in JS, analyse in Python" in two free cells with no
+  re-emission: `ml.dereference` admitted in the Python dialect as a synchronous call, which is `ML_WIRE.md` Step 1 for
+  that one member. It is a dialect extension, so it comes to the coordinator as a plan with its adversarial rows first,
+  and it is not part of 1b. A second gap only for survey results past 12,000 characters: `exec` keeps no stored whole of
+  its value. This route is the proposed answer to the stated loss "no Python form for the survey tools".
 
 ## Relation to async calls
 

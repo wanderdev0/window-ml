@@ -42,14 +42,33 @@ test("functionSurface defaults OFF, and lives in DevTools Settings (Advanced →
     assert.match(panel, /data-setting="functionSurface"/);
 });
 
-test("upgrade: settings stored before the switch existed read it as off, and the run is offered every survey tool", async () => {
+test("upgrade: settings stored before the switch existed read it as off, and assemble byte-identical text to a run without it", async () => {
     const old = JSON.parse(readFileSync(new URL("./fixtures/backup/settings-every-key-v1.json", import.meta.url), "utf8")).sync;
     assert.equal("functionSurface" in old, false, "the fixture predates the key");
-    // chrome.storage.sync.get(DEFAULT_CONFIG) (getConfig) fills a missing key from the defaults.
+    // chrome.storage.sync.get(DEFAULT_CONFIG) (getConfig) fills a missing key from the defaults; sw-run-start reads it so.
     const cfg = { ...DEFAULT_CONFIG, ...old };
     assert.equal(cfg.functionSurface === true, false);
-    const asm = await assemble({ functionSurface: cfg.functionSurface === true, autoRO: true });
-    for (const n of SEVEN) assert.ok(asm.byName[n], `${n} offered`);
+    const { ml, tools } = realTools();
+    const m = { ...ml, config: async () => ({ autoApproveReadonly: true }), _modelVision: async () => null, _resolveVisionModel: async () => null };
+    const upgraded = await assembleRun(m, "t", { tools, toolTokens: true, navigate: true, functionSurface: cfg.functionSurface === true });
+    const before = await assembleRun(m, "t", { tools, toolTokens: true, navigate: true });   // no such option at all: main's call
+    assert.equal(upgraded.systemPrompt, before.systemPrompt);
+    assert.equal(JSON.stringify(upgraded.toolDefs), JSON.stringify(before.toolDefs));
+    for (const n of SEVEN) assert.ok(upgraded.byName[n], `${n} offered`);
+});
+
+test("a change of the setting takes effect at the next run the worker builds, never in the run that proposed it", () => {
+    // Read once, in startMinted, before the run is assembled; nothing else in src/ reads it.
+    const start = readFileSync(new URL("../src/sw/sw-run-start.ts", import.meta.url), "utf8");
+    const read = start.indexOf("c.functionSurface === true");
+    assert.ok(read > 0 && read < start.indexOf("await assembleRun("), "read before the run is assembled");
+    assert.equal(start.split("functionSurface").length - 1, 3, "read once and passed once");
+    const readers = execFileSync("git", ["grep", "-l", "-F", ".functionSurface", "--", "src"], { encoding: "utf8", cwd: new URL("..", import.meta.url) }).trim().split("\n");
+    // The panel shows it; run start reads it; dropsFromOffer reads the fact it is handed, never the settings.
+    assert.deepEqual(readers.sort(), ["src/sidebar/settings/settings.tsx", "src/sw/sw-run-start.ts", "src/tools/tool-registry.ts"]);
+    // A running run's offer is fixed at assembly: a page rebuilt mid-run takes the assembled names, never the settings.
+    const assembly = readFileSync(new URL("../src/agent/run-assembly.ts", import.meta.url), "utf8");
+    assert.match(assembly, /toolNames: asm\.toolset\.filter\(\(t\) => !t\.remote\)\.map\(\(t\) => t\.name\)/);
 });
 
 // --- which builtins leave the offer (enumerated) ---

@@ -127,8 +127,8 @@ export function withCodeSurvey<T extends { name: string; description: string }>(
 /** The words of another tool's description that name a page-survey tool, and what a run surveying in code reads
  *  instead (`withCodeSurvey`). Each `from` occurs once in its tool's description (tests/function-surface.test.mjs). */
 export const CODE_SURVEY_REWORDS: Readonly<Record<string, readonly (readonly [string, string])[]>> = Object.freeze({
-    scroll: [["re-run look/countMatches/findByText to see", "survey again in exec to see"]],
-    click: [["Orient with scroll/look/findByText FIRST", "Orient with scroll and an exec survey FIRST"]],
+    scroll: [["re-run look/countMatches/findByText to see", "re-run look or survey again in exec to see"]],
+    click: [["Orient with scroll/look/findByText FIRST", "Orient with scroll/look or an exec survey FIRST"]],
 });
 
 // Appended to a page-SCANNING tool's output: the CLOSED shadow roots a selector scan couldn't enter, so the

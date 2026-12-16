@@ -608,3 +608,21 @@ the shell on; the size texts never carry it.
 Paid only by a call that stops, once; nothing is added to any prompt. "Nothing it computed, printed or added was kept"
 is true of the interpreter (the answer set is restored, no value or log comes with the error); a program `ml.sh`
 started or an `ml.embed` request made before the stop is not undone, and the text does not claim it is.
+
+## 2026-12-16: the function surface switch (`functionSurface`, docs/spec/FUNCTION_SURFACE.md)
+
+With the switch on, and read-only `exec` auto-approved, a run the worker builds is not offered the seven page-survey
+tools, and four texts say to survey in `exec` instead. With the switch off (the default) nothing changes: zero
+characters, byte-identical text (`tests/function-surface.test.mjs`). Measured on the first request of a worker-built
+run (the worker's real tools, tool tokens on, no vision model); characters, and tokens at four characters each.
+
+| Part | Switch off | Switch on | Change |
+| --- | --- | --- | --- |
+| Tool definitions (19 → 12 tools) | 28,008 | 23,032 | −4,976 chars, ~−1,244 tok |
+| System prompt (step 2 replaced) | 7,629 | 7,470 | −159 chars, ~−40 tok |
+| Per request | | | ~−1,280 tok |
+
+The texts added with the switch on: step 2 (`STEP2_CODE`), `exec`'s last sentence (`EXEC_SURVEY_NOTE`, which carries
+the compose hint `interactives` carried) and the `scroll` and `click` rewordings (`CODE_SURVEY_REWORDS`). They are
+included in the figures above.
+
