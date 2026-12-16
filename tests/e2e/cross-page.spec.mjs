@@ -1028,20 +1028,15 @@ test("cross-page (HUD card): a resume that navigates still shows the card on the
 // panel and the export's chat log scrambled. This asserts the follow-up's steps land AFTER turn 1's.
 test("cross-page: a HUD composer follow-up after a nav offsets its steps past the prior turn (no seq collision)", async () => {
     const page = await ext.context.newPage();
-    const evs = [];   // {agentId?} | {step, seq, tool}
-    await page.exposeFunction("__cpBase", (e) => evs.push(e));
-    await page.addInitScript(() => {
-        if (window.top !== window) return;
-        window.addEventListener("message", (e) => {
-            const d = e.data && e.data.__mlDebug;
-            if (!d) return;
-            if (d.kind === "agent") window.__cpBase({ agentId: d.id });
-            else if (d.kind === "agent-step") window.__cpBase({ step: d.step, seq: d.seq ?? null, tool: d.tool || null });
-        });
-    });
+    const evs = [];   // {kind:"agent", agentId} | {kind:"agent-step", step, seq, tool} | {kind:"agent-result", id, summary, error}
     await page.goto(site.url + "/");
     await waitForMl(page);
-    await watchRunEvents(ext, page, (d) => { if (d.kind === "agent") evs.push({ agentId: d.id }); else if (d.kind === "agent-step") evs.push({ step: d.step, seq: d.seq ?? null, tool: d.tool || null }); });   // the worker's events, which never reach the page
+    // The worker's events, which never reach the page (ML_DEBUG_TO_PAGE is not reposted to the page window).
+    await watchRunEvents(ext, page, (d) => {
+        if (d.kind === "agent") evs.push({ kind: d.kind, agentId: d.id });
+        else if (d.kind === "agent-step") evs.push({ kind: d.kind, step: d.step, seq: d.seq ?? null, tool: d.tool || null });
+        else if (d.kind === "agent-result") evs.push({ kind: d.kind, id: d.id, summary: d.summary, error: d.error });
+    });
 
     const before = fake.calls().length;
     fake.setScript([
@@ -1053,8 +1048,11 @@ test("cross-page: a HUD composer follow-up after a nav offsets its steps past th
     await page.evaluate(() => { window.ml.createAgent({ env: false }).run("Go to step 2 and read the code."); return true; });
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 20000 }).toBe("/step2");
     await expect.poll(() => fake.calls().length - before, { timeout: 20000 }).toBe(3);
-    const hash = evs.find((e) => e.agentId)?.agentId;
-    expect(hash, "captured the run hash").toBeTruthy();
+    // The events ride an async playwright binding, so they can still land after the poll on fake.calls() returned.
+    // Wait for the run's start event (the hash), then for turn 1's END event before freezing turn 1's boundary.
+    await expect.poll(() => evs.find((e) => e.agentId)?.agentId, { timeout: 15000 }).toBeTruthy();
+    const hash = evs.find((e) => e.agentId).agentId;
+    await expect.poll(() => evs.some((e) => e.kind === "agent-result" && e.id === hash), { timeout: 15000 }).toBe(true);
 
     // The boundary turn 1 reached — the follow-up must continue PAST it, not collide.
     const turn1Max = Math.max(...evs.filter((e) => e.step != null).map((e) => e.step));
@@ -1077,7 +1075,7 @@ test("cross-page: a HUD composer follow-up after a nav offsets its steps past th
     expect(Math.max(...followSteps.map((e) => e.step)), "follow-up steps continue past turn 1").toBeGreaterThan(turn1Max);
     const followSeqs = evs.slice(mark).filter((e) => e.seq != null).map((e) => e.seq);
     expect(followSeqs.length, "the follow-up made a seq'd tool step").toBeGreaterThan(0);
-    expect(followSeqs.every((sq) => !turn1Seqs.has(sq)), "follow-up seqs don't collide with turn 1's").toBe(true);
+    expect(followSeqs.every((sq) => !turn1Seqs.has(sq)), `follow-up seqs [${followSeqs}] don't collide with turn 1's [${[...turn1Seqs]}]`).toBe(true);
     await page.close();
 });
 
@@ -1127,9 +1125,12 @@ test("cross-domain durable resume: an SW restart during the cross-origin nav (si
     const page = await ext.context.newPage();
     await page.goto(site.url + "/");
     await waitForMl(page);
+    const results = [];
+    await watchRunEvents(ext, page, (d) => { if (d.kind === "agent-result") results.push({ id: d.id, summary: d.summary, error: d.error }); });
     const before = fake.calls().length;
     fake.setScript([
         { tool: "navigate", args: { url: site.crossOrigin + "/" } },   // cross-origin → gates for consent
+        { tool: "navigate", args: { url: "http://127.0.0.1:9/" } },    // another new origin → gates again; left unanswered so the eviction orphans the loop at a gate
         { tool: "findByText", args: { text: "XDOMAIN" } },             // runs ON the destination after re-adopt
         { content: "Continued after the grant restarted the worker." },
     ]);
@@ -1138,17 +1139,27 @@ test("cross-domain durable resume: an SW restart during the cross-origin nav (si
     const [gate] = await ext.sw.evaluate(() => globalThis.__mlApprovals.list());
     await ext.sw.evaluate((key) => globalThis.__mlApprovals.resolve(key, true), gate.key);   // approve the crossing
     await expect.poll(() => new URL(page.url()).host, { timeout: 20000 }).toBe(new URL(site.crossOrigin).host);   // it landed on the other origin
+    // The run's next turn asks to cross to another new origin, which opens a second gate. Leave it unanswered:
+    // the loop is now gate-suspended, so the eviction orphans it exactly as a real eviction does (its finally
+    // never runs, so the snapshot survives).
+    await expect.poll(async () => (await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).length, { timeout: 15000 }).toBe(1);
+    const [gated] = await ext.sw.evaluate(() => globalThis.__mlApprovals.list());
+    expect(gated.tool).toBe("navigate");
+    expect(gated.arguments.url).toBe("http://127.0.0.1:9/");
+    expect(fake.calls().length - before).toBe(2);
 
     // The site grant restarts the worker mid-nav → drop in-memory state (durable snapshot survives on disk).
     await ext.sw.evaluate(() => globalThis.__mlEvictForTest());
+    expect(await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).toHaveLength(0);   // the gate is gone
     // The site grant: the destination may use window.ml from here (granted before the reload, as a grant precedes the
     // document it covers; a hidden destination's document gets the run's tools in our world and no window.ml, SITE_PRESENCE.md step 3).
     await approveOrigin(ext.context.serviceWorkers().at(-1), site.crossOrigin);
     // The grant re-injects the content script = a fresh CONTENT_READY on the destination origin.
     await page.reload();
     await waitForMl(page);
-    // The run must RECOVER and finish (findByText + answer) — not vanish.
-    await expect.poll(() => fake.calls().length - before, { timeout: 20000 }).toBeGreaterThanOrEqual(3);
+    // The run must RECOVER and finish (findByText on the destination + answer) — not vanish.
+    await expect.poll(() => results.some((r) => !r.error && r.summary === "Continued after the grant restarted the worker."), { timeout: 20000 }).toBe(true);
+    expect(fake.calls().length - before).toBe(4);
     await page.close();
 });
 
