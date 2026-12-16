@@ -186,7 +186,7 @@ export async function launchClean({ dist = path.resolve("dist"), args = [], exte
     if (extension) {
         registerExtension({
             label: "clean-browser",
-            runState: () => closed ? null : sw(() => {
+            runState: async () => closed ? null : sw(() => {
                 const g = /** @type {any} */ (globalThis);
                 const s = g.__mlRunStateForTest?.();
                 if (!s) return null;

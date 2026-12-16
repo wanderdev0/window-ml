@@ -55,12 +55,18 @@ async function startCancellableRun(page, task) {
 }
 
 /**
- * Cancel the handle-backed run after its assertions and wait for the page-side promise to settle, so teardown
- * does not inherit a worker run still riding out its network-retry backoff.
+ * Cancel the handle-backed run after its assertions, wait for the page-side promise to settle and for the
+ * worker to drop the run, so teardown does not inherit a worker run still riding out its network-retry backoff.
  */
 async function cancelRunAndWait(page) {
-    await expect.poll(() => page.evaluate(() => !!window.__offlineRun?.hash), { timeout: 5000, message: "the run minted its hash before cancel" }).toBe(true);
+    await expect.poll(() => page.evaluate(() => !!window.__offlineRun?.hash && !!window.__offlineRun?.bg), { timeout: 5000, message: "the run was background-hosted and minted its hash before cancel" }).toBe(true);
+    const hash = await page.evaluate(() => window.__offlineRun.hash);
     await page.evaluate(async () => { window.__offlineRun.cancel(); await window.__offlineRunP; return true; });
+    await expect.poll(() => ext.sw.evaluate((h) => {
+        const s = globalThis.__mlRunStateForTest?.();
+        if (!s) return true;
+        return !(s.controllers.includes(h) || s.starting.includes(h) || s.activeRuns.some(([, ids]) => ids.includes(h)));
+    }, hash), { timeout: 10000, message: "the cancelled run left the worker's state" }).toBe(true);
 }
 
 const BACKEND = process.env.E2E_BACKEND;   // real-backend override (skips the fake)
@@ -298,13 +304,14 @@ test("smoke: the extension loads and window.ml runs a one-shot agent @real-ok", 
     // Same-origin plain fetch → auto-approves → the run finishes both turns with no approval given.
     let before = fake.calls().length;
     fake.setScript([{ tool: "fetch_url", args: { url: site.url + "/data.json" } }, { content: "done" }]);
-    await page.evaluate(() => { window.ml.agent("read same-origin json", { env: false, approvalRouting: "external" }); return true; });
+    const sameRun = page.evaluate(() => window.ml.agent("read same-origin json", { env: false, approvalRouting: "external" }).catch(() => {}));
     await expect.poll(() => fake.calls().length - before, { timeout: 20000 }).toBe(2);
+    await sameRun;   // the run ENDED before the next script is set: its second call cannot land after the test
     expect((await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).length).toBe(0);   // no gate for same-origin
     // Cross-origin plain fetch → gates (a gate appears in the external channel).
     before = fake.calls().length;
     fake.setScript([{ tool: "fetch_url", args: { url: site.crossOrigin + "/data.json" } }, { content: "done" }]);
-    await page.evaluate(() => { window.ml.agent("read cross-origin json", { env: false, approvalRouting: "external" }); return true; });
+    const crossRun = page.evaluate(() => window.ml.agent("read cross-origin json", { env: false, approvalRouting: "external" }).catch(() => {}));
     await expect.poll(async () => (await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).length, { timeout: 15000 }).toBe(1);
     const [gate] = await ext.sw.evaluate(() => globalThis.__mlApprovals.list());
     expect(String(gate.tool)).toBe("fetch_url");
@@ -315,6 +322,7 @@ test("smoke: the extension loads and window.ml runs a one-shot agent @real-ok", 
     // it had not broken this file sooner is that a neighbouring test's own indexing bug happened to resolve
     // this gate by accident. Denying is also what the test MEANT — it asserts that a cross-origin fetch asks.
     await ext.sw.evaluate((key) => globalThis.__mlApprovals.resolve(key, false), gate.key);
+    await crossRun;   // the denied gate lets the run answer its second call and END before the page closes
     await page.close();
     await configureExtension(ext.sw, { debugMode: "off" });
 });

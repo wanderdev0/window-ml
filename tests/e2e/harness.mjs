@@ -123,7 +123,7 @@ export async function launchExtension(/** @type {{ headful?: boolean, dist?: str
     const ext = { context, sw, extensionId, cdpEndpoint, close: async () => { closed = true; await panelBrowsers.get(ext)?.then((/** @type {any} */ b) => b.close()).catch(() => {}); await context.close(); } };
     registerExtension({
         label: "extension",
-        runState: () => closed ? null : ext.sw.evaluate(() => {
+        runState: async () => closed ? null : ext.sw.evaluate(() => {
             const g = /** @type {any} */ (globalThis);
             const s = g.__mlRunStateForTest?.();
             if (!s) return null;

@@ -121,7 +121,16 @@ test("OPT-IN: a default 'ui' run's gate is NOT listed or resolvable by the chann
     await expect.poll(() => fake.calls().length - before, { timeout: 15000 }).toBeGreaterThanOrEqual(1);
     await page.waitForTimeout(500);   // let the gate open after the tool-call response
     expect(await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).toHaveLength(0);
+    await expect.poll(() => page.evaluate(() => !!window.__gatedRun?.hash && !!window.__gatedRun?.bg), { timeout: 5000, message: "the run was background-hosted and minted its hash before cancel" }).toBe(true);
+    const hash = await page.evaluate(() => window.__gatedRun.hash);
     await page.evaluate(async () => { window.__gatedRun.cancel(); await window.__gatedRunP; return true; });
+    // Wait for the worker to drop the run too: close the page only once the cancel has actually landed, or the
+    // content script dies with the PAGE_CANCEL_RUN still queued and the worker run survives the test.
+    await expect.poll(() => ext.sw.evaluate((h) => {
+        const s = globalThis.__mlRunStateForTest?.();
+        if (!s) return true;
+        return !(s.controllers.includes(h) || s.starting.includes(h) || s.activeRuns.some(([, ids]) => ids.includes(h)));
+    }, hash), { timeout: 10000, message: "the cancelled run left the worker's state" }).toBe(true);
     await page.close();
 });
 
