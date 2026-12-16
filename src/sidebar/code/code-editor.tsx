@@ -29,10 +29,25 @@ function loadEditor(): Promise<CodeEditorFactory | null> {
         script.onerror = () => resolve(null);
         document.head.appendChild(script);
     }).then(factory => {
-        if (!factory) pending = null;
+        // Loaded or not, the memo is done: a loaded bundle is found on `window` first, a failed one is tried again.
+        pending = null;
         return factory;
     });
     return pending;
+}
+
+/**
+ * The editor bundle's factory once it has loaded, null until then and for good if it never does. For a page that needs
+ * what the bundle holds (the JavaScript parser) without importing it: it draws plain, and again when this answers.
+ */
+export function useEditorFactory(): CodeEditorFactory | null {
+    const [factory, setFactory] = useState<CodeEditorFactory | null>(() => window.__mlCodeEditor ?? null);
+    useEffect(() => {
+        let live = true;
+        void loadEditor().then(f => { if (live && f) setFactory(f); });
+        return () => { live = false; };
+    }, []);
+    return factory;
 }
 
 interface CodeEditorProps {

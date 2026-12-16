@@ -15,7 +15,8 @@ import { HighlightStyle, bracketMatching, indentUnit, syntaxHighlighting, syntax
 import { Compartment, EditorState, RangeSet, StateEffect, type StateEffectType, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, drawSelection, gutterLineClass, highlightActiveLine, keymap, lineNumbers, placeholder, rectangularSelection } from "@codemirror/view";
 import { HLJS_TAGS } from "./code/hljs-tags";
-import type { CodeEditorHandle, CodeEditorOptions, EditorSuggestion } from "./code/code-editor-api";
+import { declaredNames, highlightJs } from "./code/js-syntax";
+import type { CodeEditorFactory, CodeEditorHandle, CodeEditorOptions, EditorSuggestion } from "./code/code-editor-api";
 
 // Token colours: the code blocks' own `hljs-*` classes (code/hljs-tags.ts), so a light/dark switch moves the editor with them.
 const HLJS_STYLE = HighlightStyle.define(HLJS_TAGS);
@@ -264,7 +265,9 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
     ];
 }
 
-const factory = {
+const factory: CodeEditorFactory = {
+    highlight: highlightJs,
+    declaredNames,
     mount(parent: HTMLElement, options: CodeEditorOptions): CodeEditorHandle {
         // Guards a setValue that would otherwise be reported straight back as an edit, which turns
         // one keystroke into a loop between the editor and the component holding its value.

@@ -732,7 +732,7 @@ test("an echoed line is recoloured when the bundle loads, with the text exactly 
         const script = [...win.document.head.querySelectorAll("script")].find((x) => x.src.endsWith("cm-editor.js"));
         assert.ok(script, "the panel asked for the editor bundle");
         win.__mlCodeEditor = await realFactory();
-        await act(async () => { script.onload(); });
+        await act(async () => { script.onload(); await new Promise((r) => setTimeout(r, 0)); });
         const after = host.querySelector(".rstate-console-text");
         assert.equal(after.textContent, ECHO, "same text");
         assert.ok(after.querySelector(".hljs-keyword"), "a keyword span");

@@ -10,12 +10,11 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { JsonNode, copyableValue } from "./transcript/json-tree";
 import { PanelHead } from "./panel-head";
 import { RunButton } from "./run-button";
-import { declaredNames, highlightJs } from "./code/js-syntax";
 import { TipText, cursorTipOn, type CtxItem } from "./ui-kit";
 import { useCopy } from "./copy-hash";
 import { MAX_CONSOLE_CHARS, MAX_NOTE_CHARS, MAX_SHARED_WATCHES, MAX_WATCH_CHARS, MAX_WATCHES, SHARED_WATCHES_KEY, WATCH_NOTES_KEY, panelPath, shareable, watchNotes, type ConsoleResult, type WatchResult, type WatchShape } from "../state-watch";
 import { completeWatch, type WatchCompletion } from "../watch-complete";
-import { CodeEditor } from "./code/code-editor";
+import { CodeEditor, useEditorFactory } from "./code/code-editor";
 import { SplitDivider } from "./split-divider";
 import { TabStrip } from "./tab-strip";
 import { IconCheck, IconChevron, IconCopy, IconEye, IconClose } from "./icons";
@@ -403,11 +402,13 @@ export function runConsole(run: string, code: string): void {
  *  watch's; the line itself can be pinned as a watch when it is short enough to be one. */
 function ConsoleRow({ e }: { e: ConsoleEntry }) {
     const pinnable = e.code.length <= MAX_WATCH_CHARS && !watches.value.includes(e.code);
+    // The line is its text until the editor bundle (which holds the parser) has loaded, then the same text in coloured runs.
+    const runs = useEditorFactory()?.highlight(e.code) ?? [{ text: e.code, cls: "" }];
     return (
         <div class="rstate-console-entry">
             <div class="jt-row rstate-console-code">
                 <span class="rstate-console-prompt" aria-hidden="true">›</span>
-                <code class="rstate-console-text">{highlightJs(e.code).map((r, i) => (r.cls ? <span key={i} class={r.cls}>{r.text}</span> : r.text))}</code>
+                <code class="rstate-console-text">{runs.map((r, i) => (r.cls ? <span key={i} class={r.cls}>{r.text}</span> : r.text))}</code>
                 <span class="rstate-trail">
                     {pinnable ? <button class="rstate-copy" aria-label={`Watch ${e.code}`} onClick={() => addWatch(e.code)}
                         {...cursorTipOn(paneTip("Watch this: re-read it every two seconds, above"))}><IconEye /></button> : null}
@@ -422,7 +423,7 @@ function ConsoleRow({ e }: { e: ConsoleEntry }) {
 /** What the console's editor offers at the caret: the shape's completion (`completeWatch`) plus the names the text itself
  *  declares, read from its syntax and nothing else (no value is evaluated, none looked up). */
 export function consoleSuggest(code: string, caret: number, shape: WatchShape | undefined): WatchCompletion[] {
-    return completeWatch(code, caret, shape, declaredNames(code, caret));
+    return completeWatch(code, caret, shape, window.__mlCodeEditor?.declaredNames(code, caret) ?? []);
 }
 
 /** The console's INPUT, as the panel keeps it: the line being typed, which of the history the arrows are on, and the one send

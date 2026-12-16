@@ -48,6 +48,9 @@ export interface CodeEditorOptions {
     lineNumbers?: boolean;
 }
 
+/** One run of highlighted text: its characters and their `hljs-*` classes (empty for plain). Same shape as js-syntax.ts `JsRun`. */
+export interface CodeRun { text: string; cls: string; }
+
 /** One candidate from a `complete` source: the whole `name` and its kind (`module`/`function`/…). */
 export interface RemoteCompletion { name: string; type: string; }
 
@@ -76,6 +79,10 @@ export interface CodeEditorHandle {
 
 export interface CodeEditorFactory {
     mount(parent: HTMLElement, options: CodeEditorOptions): CodeEditorHandle;
+    /** JavaScript split into coloured runs (`js-syntax.ts`): the parser lives in this bundle, so a page that wants a line coloured asks here. */
+    highlight(code: string): CodeRun[];
+    /** The names a JavaScript text declares (`js-syntax.ts`), the one being typed at `caret` left out. */
+    declaredNames(code: string, caret?: number): string[];
 }
 
 declare global {
