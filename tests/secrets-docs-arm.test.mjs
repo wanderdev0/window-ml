@@ -65,7 +65,9 @@ test("the worker passes the run's own toolset, so a `pointer` run without agent_
     const host = fs.readFileSync(path.join(ROOT, "src/sw/sw-run-host.ts"), "utf8");
     assert.equal(host.split("withSecretsPointer(").length - 1, 1, "one call");
     assert.deepEqual([...host.matchAll(/withSecretsPointer\(redactedNote\(r\.counts\), (\w+)\)/g)].map((m) => m[1]), ["modelTools"]);
-    assert.match(host, /const toolDefs = modelTools\.map\(/, "modelTools is what the model is offered");
+    // The offer is re-read when the worker takes the run mid-turn (`reoffer`), so the defs are reassigned, always from modelTools.
+    assert.match(host, /const defsOf = \(tools[^)]*\) => tools\.map\(/, "the defs are built from a toolset by one function");
+    assert.deepEqual([...host.matchAll(/toolDefs = (\w+\([^)]*\))/g)].map((m) => m[1]), ["defsOf(modelTools)", "defsOf(modelTools)"], "modelTools is what the model is offered");
 });
 
 test("the build refuses an arm it does not know, before building anything", () => {

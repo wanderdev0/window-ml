@@ -8,7 +8,7 @@
 //
 // Two regressions live here permanently, both found by running this and neither visible from a unit
 // test: Ctrl+Enter on macOS, and characters landing in the order they were typed.
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fake-log-fixture.mjs";
 import { configureExtension, launchExtension, inShell, waitInShell, approveOrigin } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 

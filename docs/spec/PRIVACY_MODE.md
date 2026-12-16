@@ -196,6 +196,53 @@ script in the CDP world ends when gate 2 lets go of the debugger.
 A run that is on a covered tab stays there (detaching it is the person's choice, [`TABLESS_RUN.md`](TABLESS_RUN.md));
 each page call it makes is refused.
 
+It does not hide that a covered session has background work. Its count (`SessionSummary.background`) and its rows in the
+task list, drawn blank (no summary, no title), reach the person's own surfaces, and a finished task is counted in the
+lock-screen line "N background tasks finished" ([`NOTIFICATIONS.md`](NOTIFICATIONS.md)); no text of the task does. A
+stated limit (the coordinator, 2026-12-15): covered work leaving no count off-screen would be a change to the row and the
+list together.
+
+## A run's tab id and its pages
+
+The cover is kept by tab id, but a run can hold a tab id the switch no longer lists: one from before a browser restart,
+a rebind the restart match missed, or a close the worker slept through (the red team's #2387). Two rules close it.
+
+1. A run's stored tab id belongs to the browser session that wrote it. A run's snapshot (`ml_bgrun_*`) is stamped with
+   a token kept in `chrome.storage.session` (`ml_browser_token`, made once per browser session, compared for equality
+   only; never in a log line, an export, a value a model reads, a hub message or anything a page can read). A session
+   row's tab id counts only while `ml_row_tabs` (`storage.session`, a session hash and a tab id per row) says this
+   browser session gave the row that tab. It holds no URL and follows the same rules. An id with another stamp or entry,
+   or with none (what the code before this wrote), is void: the run or the row has no tab, and every reader takes its
+   no-tab path. Neither key is backed up.
+2. Whether privacy mode covers a RUN is judged by the run, not by its tab alone (`runCovered`, `run-covered.ts`): its
+   tab is covered, or ANY page URL recorded for the run is one the switch holds, bound to a tab or pending. The recorded
+   URLs are where the run started or was last moved (`p.pageUrl`), its session row's page and current page, and what its
+   tab last showed. It is read at gate 6 (`ml.current.env`), at gate 1 (a page tool's call, and the send itself in
+   `delegateSend`: the call, its answer, a verify, the turn's finish), at the state inspector's page read and its
+   `site.levels`, in the task list, at the adopt (`ADOPT_RUN_NOW`, `adoptOnTab`, at each send and on its answer) and at
+   a navigate from no tab. A turn start refused at the adopt tells the person why with the placement sentence, and the
+   model is sent nothing.
+3. A move the person starts is judged by where it goes: its adopt reads the destination tab and that tab's live URL
+   alone, so a run moved off a covered page onto an uncovered tab runs there (a move with `MOVE_RUN` from the
+   extension's own surface, or a resume onto a tab of a held run or a saved session, whose recorded page becomes that
+   tab's), and a move onto a covered tab is refused, as before. The judge is chosen by the worker's own caller, never by
+   a message field. A move the MODEL starts (a navigate from no tab) is judged by the run, before a tab is opened and
+   again at the move. A move in a run's first turn updates its session row at once, so the page it left stops being
+   recorded for it.
+
+The limits, stated:
+
+- **Over-cover.** A run on an UNCOVERED tab is covered when any page URL recorded for it equals a held URL, bound hashes
+  included: a run that started on a page another tab covers, or that left a page the person then covered, reads as
+  covered until a move replaces its recorded pages or the switch stops holding that URL (the cover turned off, or a
+  pending entry dropped at the next browser session). Fail-closed, accepted by the coordinator (2026-12-15).
+- **"This tab".** A turn start refused under the over-cover is told the placement sentence, which says privacy mode is
+  on for this tab, though the cover may come from a page recorded for the run rather than the tab the person is on. No
+  other sentence is said.
+- **A navigate from no tab.** A run with no tab whose recorded page the switch holds cannot open a tab by its own
+  navigate (the model reads the fixed text) until the person moves it, the cover is turned off, or the held URL is
+  dropped. The over-cover's consequence; fail-closed.
+
 ## In flight when it turns on
 
 - A page call already sent: its answer is dropped and the model reads the fixed text. The check runs again when the

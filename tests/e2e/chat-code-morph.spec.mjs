@@ -4,7 +4,7 @@
 // not stream at all, show the step with nothing to fly from, and an animation there is noise. The gallery flow
 // (tests/gallery-flows/CodeMorphDemo.mjs) checks the motion frame by frame; this checks WHEN it happens.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

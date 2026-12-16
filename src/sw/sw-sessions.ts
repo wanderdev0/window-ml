@@ -4,6 +4,7 @@
 // (docs/dev/chat-page.md §The local index).
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
+import { thumbnailSessionFile } from "./sw-files-thumb";
 import { restoreChatRecord } from "../session/chat-record";
 import { forgetRunPolicies, runPolicies, archivedPolicyLoss } from "./sw-policies";
 import { HASH_RE, hintSession, type SentFile } from "../contract/contract-run";
@@ -26,6 +27,8 @@ import { cleanTitle, titleMessages } from "../session/session-title";
 import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
 import { bindTaskFeed } from "./sw-task-feed";
+import { bindRunRows } from "./run-covered";
+import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
 import { bgRuns, deleteRun, hydrationDone, isWorkerRun, runHasNoTab, runInboxes, keptOnRebuild, makeWorkerRun, pageValueSession, runControllers, runRebuilds, startingControllers, trackRun, untrackRun, workerRunsStarting } from "./sw-runs";
 import { detachRun, moveRun, setOnDetached, setOnPlaced } from "./move-run";
 import { NO_RECEIVER, restoreContentScripts } from "./sw-page-restore";
@@ -43,6 +46,7 @@ import type { PdfMessage } from "../pdf/pdf-wire";
 import { pythonBundlePresent, deletePythonRun, pythonNamespace, setPythonLossSource } from "./sw-python";
 import { resumePython } from "../python/ns-reset";
 import { resumedNoTabNote, isNoTab, NO_TAB, offNoTab } from "./no-tab";
+import { tabNow } from "./top-frame";
 import { browserSession } from "./browser-session";
 import { cancelRelease, releaseRun } from "./sw-release";
 import { endTasks } from "./sw-tasks";
@@ -162,7 +166,7 @@ function localRuntime(): RuntimeInfo {
         // backend behind it); `pythonBench` is MEASURED, because a checkout without the wheels builds a bundle whose
         // bench would fail at run time. `localSettings`: this browser's pages may edit its settings, which only the
         // extension's own pages can (a phone over the hub reports the capability and holds nothing to edit with).
-        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
+        capabilities: { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: utilityModelSet, persistence: !!sessionStore, resourcePanel: true, pythonBench: pythonBundled, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, ...archiveCapability(), ...blankStartCapability(), ...shellCapabilities(), ...(attentionCodes().length ? { attention: attentionCodes() } : {}) },
         // This browser's own pages hold every scope.
         grants: [{ scope: "view" }, { scope: "drive" }, { scope: "approve" }, { scope: "screen" }],
     };
@@ -253,7 +257,7 @@ export type RunDeps = Pick<CommandDeps, "steer" | "cancelRun" | "resolveApproval
     /** a message or Continue for a run the worker built; null when the run is not the worker's (sw-run-start.ts) */
     userRunAction(hash: string, action: "send" | "continue", body: Record<string, unknown>, fromTabId?: number, origin?: import("../contract/contract-run").PromptOrigin): Promise<PageOutcome | null>;
     /** register a run's builtin toolset in a tab's page and hear its context (the ADOPT_RUN_NOW push) */
-    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig): Promise<{ pageInfo?: string; error?: string; unanswered?: true }>;
+    adoptOnTab(tabId: number, runId: string, rebuild: import("../contract").RebuildConfig, judge?: import("./adopt-run").AdoptJudge): Promise<{ pageInfo?: string; error?: string; unanswered?: true }>;
 };
 
 let handler: ((command: Command, from?: CommandFrom) => Promise<CommandResult<CommandType>>) | null = null;
@@ -458,6 +462,7 @@ export function configureSessionCommands(run: RunDeps): void {
         addFilesRule,
         removeFilesRule,
         listFiles: listSessionFiles,
+        thumbnailFile: thumbnailSessionFile,
         renameSession,
         ...(sessionStore ? { storageReport } : {}),
         listModels: async () => {
@@ -504,7 +509,9 @@ export function configureSessionCommands(run: RunDeps): void {
                 const rebuild = held.p.rebuild;
                 if (!rebuild) return "none";
                 trackRun(tabId, hash, rebuild);
-                const reply = await run.adoptOnTab(tabId, hash, rebuild);
+                // The person's resume onto another tab moves the run: judged by that tab, as a move is.
+                // Refused by privacy mode (`PlacementRefused`): unfiled as a page that did not take it, then said.
+                const reply = await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { untrackRun(tabId, hash); throw e; });
                 if (reply.error) { untrackRun(tabId, hash); return "unanswered" in reply && reply.unanswered ? "no-answer" : "none"; }
                 const moved = await moveRun(hash, tabId);
                 if ("refused" in moved) { untrackRun(tabId, hash); return "none"; }
@@ -522,10 +529,19 @@ export function configureSessionCommands(run: RunDeps): void {
             makeWorkerRun(hash);
             const rebuild = bgRuns.get(hash)!.p.rebuild;
             trackRun(tabId, hash, rebuild);
-            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild) : { error: "no toolset to rebuild" };
+            // The person's resume onto a tab is a move they start: judged by that tab and its live URL, as a move is
+            // (PRIVACY_MODE.md, "A run's tab id and its pages"), not by the saved page.
+            const reply = rebuild ? await run.adoptOnTab(tabId, hash, rebuild, "destination").catch((e: unknown) => { bgRuns.delete(hash); untrackRun(tabId, hash); throw e; }) : { error: "no toolset to rebuild" };
             const outcome: PageOutcome | "adopted" = !reply.error ? "adopted" : "unanswered" in reply && reply.unanswered ? "no-answer" : "none";
             // On a tab again: a release deadline set when its tab closed is void.
             if (!reply.error) void cancelRelease(hash);
+            // Its recorded page is the tab it is on now, as a move's (`placeOnTab`): the saved page is no longer one
+            // recorded for it, so a cover on that page does not follow it here.
+            if (!reply.error) {
+                const live = await tabNow(tabId);
+                const snap = bgRuns.get(hash);
+                if (snap && live?.url && /^https?:/i.test(live.url)) snap.p = { ...snap.p, pageOrigin: new URL(live.url).origin, pageUrl: live.url, pageTitle: live.title || undefined };
+            }
             // A page that did not take it must not leave a run hydrated against a tab that is not holding it: the
             // next thing to read `bgRuns` would believe that tab owns this session.
             if (outcome !== "adopted") { bgRuns.delete(hash); untrackRun(tabId, hash); }
@@ -818,7 +834,7 @@ async function readKept(hash: string): Promise<MlDebugEvent[]> {
 }
 
 /** The index and its server, for this worker's life. */
-export const sessionServer = new SessionServer(new SessionIndex({ runtime: localRuntimeId(), spawn }), {
+export const sessionServer = new SessionServer(new SessionIndex({ runtime: localRuntimeId(), spawn, onPageTab: noteRowTab }), {
     runtime: localRuntime,
     command: runCommand,
     // Every row leaves through the by-value scrub (SECRET_HANDLES.md, "A session row leaves the worker scrubbed").
@@ -831,6 +847,7 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
 
 bindTaskRows(sessionServer);
 bindTaskFeed(sessionServer, localRuntimeId, isLocalRuntime);
+bindRunRows(sessionServer);
 // A row withheld before the registry's first read, or sent before a value was registered, is sent again scrubbed.
 onRegistryChanged(() => sessionServer.reshow());
 
@@ -871,7 +888,9 @@ if (sessionStore) {
         .then(() => store.open())
         .then(async (rows) => {
             const openTabs = await tabsOfThisBrowser().catch(() => undefined);
-            const restored = sessionServer.index.restore(rows.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
+            // A row keeps a tab id only when this browser session gave that row that tab (row-tabs.ts), and that tab is open.
+            const own = keepOwnTabs(rows, await rowTabsNow());
+            const restored = sessionServer.index.restore(own.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
             sessionServer.restored(restored);
             // A page's own run (never saved, so no row lists it) live when the browser restarted: nobody can reach it, and its
             // snapshot holds page content, so it is deleted (TABLESS_RUN.md, "A run live when the browser restarted").
@@ -1211,7 +1230,9 @@ export async function unarchiveSession(hash: string): Promise<boolean | "live"> 
         get: async (k) => (await chrome.storage.local.get(k))[k],
         set: (k, v) => chrome.storage.local.set({ [k]: v }),
     }).catch(() => { /* storage unavailable: the chat reads, it just does not resume */ });
-    // An archived session has no live tab behind it: whatever id its row kept names another tab now, or none.
+    // An archived session has no live tab behind it: whatever id its row kept names another tab now, or none. Its row on
+    // disk still names it, so this browser session's record for it goes too: a later restore voids that id.
+    noteRowTab(got.summary.id.hash, undefined);
     sessionServer.restored(sessionServer.index.restore([{ summary: got.summary, count: got.events.length }], new Set()));
     await archiveCall("remove", { hash }).catch(() => { /* in both until the next archive: harmless */ });
     scheduleFolderSync();

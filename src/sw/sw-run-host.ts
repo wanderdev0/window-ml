@@ -33,7 +33,7 @@ import { grantableOrigin, originOf } from "../site-access";
 import type { StartRunPayload, ResumeRunPayload } from "../contract/contract-messages";
 import { type MlConfig, modelFilterAllows, defaultExecWorld } from "../contract/contract-config";
 import { workerPageContext } from "../agent/site-instructions";
-import { ourToolTexts } from "./builtin-texts";
+import { asOurBuiltins, builtinTexts, ourToolTexts, toolsRemovedLine } from "./builtin-texts";
 import { type RequestHint, hintSession, HASH_RE } from "../contract/contract-run";
 import { externalSheetIds, clipOut, isCurrentPage } from "../dom/dom";
 import { sealedDescribe } from "../tools/tools";
@@ -47,10 +47,10 @@ import { approveManifest, checkManifestProposal, draftCardNote, type CheckedMani
 import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw-files-proposal";
 import type { FilesProposal } from "./files-rule-proposal";
 import { approveLibrary, checkLibraryProposal, isLibraryDraft, precheckLibrary, type CheckedLibrary } from "./sw-library-proposal";
-import { isExtensionSender, senderSelfApproves } from "./sw-site-access";
+import { senderSelfApproves, isExtensionSender } from "./sw-site-access";
 import { relayDebugEvent } from "./sw-debug";
 import { streamAgentTurn, fetchLLM, getConfig, modelCapabilities, residentModels, fetchOllamaInfo } from "./sw-llm";
-import { ensureLocalTools, noteLocalStep, runLocalTool, runsInWorker, workerFacing } from "./sw-local-tools";
+import { ensureLocalTools, noteLocalStep, runLocalTool, runsInWorker, workerTexts } from "./sw-local-tools";
 import { lookPreviewArgs, workerLook } from "./worker-look";
 import { workerLocate } from "./worker-locate";
 import { runVision, workerWroteVision, type RunVision } from "./run-vision";
@@ -103,9 +103,11 @@ import { pageTurnText } from "../agent-start";
 import { toPageUi } from "./sw-side-panel";
 import { checkInstall, installApproved, installRequest, judgeAnswer, noteInstallOutcome, type PkgCheck } from "./sw-pkg-install";
 import { PrivacyRefused, privacyRefusal, shownUrl, storedUrlCheck, tabCovered } from "./sw-privacy";
+import { runCovered } from "./run-covered";
 import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
+import { fetchKey } from "../fetch-canon";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
@@ -800,7 +802,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         }
         // Nor anything to a tab privacy mode covers (PRIVACY_MODE.md, gate 1): the same shape as a run with no tab, answered
         // with the fixed text. The worker's own tools run as ever. `delegateSend` decides again at the send and on the answer.
-        if (!isNoTab(tabId) && needsPage(payload.name, payload.args, p.tools.some((t) => t.name === payload.name && !!t.remote)) && await tabCovered(tabId)) {
+        // Judged by the run's recorded pages too (`runCovered`), so a stale tab id reaches no tab and no page.
+        if (!isNoTab(tabId) && needsPage(payload.name, payload.args, p.tools.some((t) => t.name === payload.name && !!t.remote)) && await runCovered(runId, tabId)) {
             if (payload.renderOnly || payload.precheck || payload.readonlyTry) throw new PrivacyRefused("delegate");
             return { result: privacyRefusal("delegate", { tabId, runId }) };
         }
@@ -923,11 +926,43 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         // exec's `world` is offered only to a run the worker drives as this turn starts (withExecWorld): a page-built run's
         // exec runs in its page's world and nowhere else. The start event below carries the same list, so the export holds
         // what the model was sent.
-        const offerWorld = byWorker();
-        // A run the worker built and drives reads its worker tools' texts from the tools that run (workerFacing).
-        const shown = p.builtBy === "worker" && offerWorld ? workerFacing(runId, p) : p.tools;
-        const modelTools = offerWorld ? withExecLease(withExecWorld(shown)) : shown;
-        const toolDefs = modelTools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+        /** What the model is offered while the worker does, or does not, drive the run. The worker's: each builtin-named tool
+         *  under our text or withheld (`asOurBuiltins`), its worker tools' texts from the tools that run (workerTexts), and
+         *  for a run it did not mint, every other builtin's text from the factories, never the stored one, which a page
+         *  wrote. Computed at the turn's start and again when the worker takes the run during it (`reoffer`). */
+        const offerFor = (worker: boolean): { worker: boolean; withheld: string[]; tools: StartRunPayload["tools"] } => {
+            if (!worker) return { worker, withheld: [], tools: p.tools };
+            const mine = workerTexts(runId, p);
+            const facts = { crossOrigin: !!p.crossOrigin, toolTokens: !!p.toolTokens, docs: p.tools.some((t) => t?.name === "agent_api_docs"),
+                exec: p.tools.some((t) => t?.name === "exec"), driverSees: !!p.rebuild?.driverSees };
+            const theirs = p.startedBy === "person" && p.builtBy === "worker" ? undefined : builtinTexts(tabUrlNow(), facts);
+            const stored = new Map(p.tools.map((t) => [t.name, t]));
+            // A run the person started was assembled by the worker: its stored texts are ours already.
+            const o = asOurBuiltins(p.tools, (name) => mine.get(name) ?? (theirs ? theirs.get(name) : stored.get(name)));
+            return { worker, withheld: o.withheld, tools: withExecLease(withExecWorld(o.tools)) };
+        };
+        const defsOf = (tools: StartRunPayload["tools"]) => tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+        let offer = offerFor(byWorker());
+        const offerWorld = offer.worker;
+        let modelTools = offer.tools;
+        let toolDefs = defsOf(modelTools);
+        /** The tools as the start event and an `agent-config` carry them: what the model is sent, for the surfaces and exports. */
+        const configTools = () => modelTools.map(t => ({ name: t.name, requiresApproval: t.requiresApproval, vision: t.capabilities.includes("vision"), description: t.description, parameters: t.parameters, summary: t.summary, ...(t.remote ? { remote: t.remote } : {}) }));
+        /** Re-read the offer once the worker has taken the run during this turn (nav-handover.ts): from the next request on
+         *  the model is sent the worker's list, and the surfaces are told once, only when it changed.
+         *  @returns the names no longer offered, in the order the model was offered them */
+        const reoffer = (): string[] => {
+            if (offer.worker || !byWorker()) return [];
+            const before = modelTools.map((t) => t.name);
+            const was = JSON.stringify(toolDefs);
+            offer = offerFor(true);
+            modelTools = offer.tools;
+            toolDefs = defsOf(modelTools);
+            if (JSON.stringify(toolDefs) === was) return [];
+            fanEvent({ kind: "agent-config", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, config: { system: startEvent.config.system, tools: configTools() } });
+            const now = new Set(modelTools.map((t) => t.name));
+            return before.filter((n) => !now.has(n));
+        };
         // A bench variant's turn note also carries the pointer to the Secrets section (`atmark`); the same text as `modelTask` in what ships.
         const turnTask = inputNote ? `${framedTask}${withSecretsAtTurn(inputNote, modelTools)}` : framedTask;
         const approvedSheets = new Set<string>();   // external sheets approved this run (isSheetApproved)
@@ -975,8 +1010,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         const navDest = (url: string): URL | undefined => {
             try { return onPageUrl(url); } catch { return undefined; }
         };
-        /** Whether `url` is on the origin of the page the run's tab is on now. */
+        /** Whether `url` is on the origin of the page the run's tab is on now. A run with no tab is on no page
+         *  (TABLESS_RUN.md): the page it was on is shown, never free. */
         const fetchOnPageOrigin = (url: string): boolean => {
+            if (isNoTab(tabId)) return false;
             const here = pageUrlShown(tabId, p.pageUrl) || undefined;
             try { return !!here && new URL(url, here).origin === new URL(here).origin; } catch { return false; }
         };
@@ -1280,7 +1317,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             resumed: resurrected || undefined,   // the sidebar can mark it "resumed after interruption"
             config: {
                 system: p.systemPrompt, customSystem: false,
-                tools: modelTools.map(t => ({ name: t.name, requiresApproval: t.requiresApproval, vision: t.capabilities.includes("vision"), description: t.description, parameters: t.parameters, summary: t.summary, ...(t.remote ? { remote: t.remote } : {}) })),
+                tools: configTools(),
                 maxSteps: p.maxSteps, think: p.think, env: true, vision: null, systemAppend: null, unattended: p.unattended, silent: p.silent,
                 stream: p.stream,
             },
@@ -1482,7 +1519,12 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // A scrub inside the tool cut first (`inner`, SECRET_HANDLES.md "Cuts made inside a tool"): this one steps
                     // over its markers, and its cuts are carried into this text beside this scrub's own.
                     // A bench variant's count line names the Secrets section (secrets-docs-arm.ts); unchanged in what ships.
-                    return { text: r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(r.counts), modelTools), modelTools, name), redactions: carryCuts(inner, result, r.text, r.cuts) };
+                    // A hand-over decided during this call changes what the model is offered from its next request: the names it
+                    // lost are said once, here, in the result of the call it happened in (`reoffer`).
+                    await handOverSettled(tabId);
+                    const removed = toolsRemovedLine(reoffer());
+                    const text = r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(r.counts), modelTools), modelTools, name);
+                    return { text: removed ? `${text}\n\n${removed}` : text, redactions: carryCuts(inner, result, r.text, r.cuts) };
                 },
                 scrubText: (text, live) => live ? forLive(text) : forPerson(text),
                 scrubStored: forStored,
@@ -1561,7 +1603,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),
-                                ...(snap && execNames(js).current ? { current: async () => withMounts(await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log: eventsForRun(await runLog.all(), runId) })), tabId, !!p.autoApproveReadonly, !byWorker())), runId), runId), runId, byWorker() && namesMounts(js)) } : {}),
+                                ...(snap && execNames(js).current ? { current: async () => withMounts(await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log: eventsForRun(await runLog.all(), runId) })), tabId, !!p.autoApproveReadonly, !byWorker(), runId)), runId), runId), runId, byWorker() && namesMounts(js)) } : {}),
                             }).finally(() => fsCall?.end());
                             // A reading taken after a wait for the person is not simultaneous with one taken before: say so.
                             const spaced = { ...out, result: withNoSpace(out.result, fsCall?.noSpace()) };
@@ -1984,7 +2026,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // into it (sw-shared-watches.ts), which is async, and the evaluator asks for the snapshot synchronously.
                     // A snapshot that cannot be made is not the run's end: the survey falls through to the person.
                     let current: import("../agent/current-context").CurrentSnapshot | undefined;
-                    try { current = snap && wantsLog ? await withMounts(await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log })), tabId, !!p.autoApproveReadonly, !byWorker())), runId), runId), runId, byWorker() && namesMounts(args.js)) : undefined; } catch (e) {
+                    try { current = snap && wantsLog ? await withMounts(await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log })), tabId, !!p.autoApproveReadonly, !byWorker(), runId)), runId), runId), runId, byWorker() && namesMounts(args.js)) : undefined; } catch (e) {
                         recordRunLog(runId, { level: "warn", subsystem: "routing", kind: "current-failed", reason: e instanceof Error ? e.message || e.name : String(e), detail: { tool: name } });
                         return isNoTab(tabId) ? noTabAnswer({ kind: "declined" }, args) : null;
                     }
@@ -2232,6 +2274,18 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         if (note) renderIn = { ...renderIn, note: prev ? `${prev}. ${note}` : note };
                     }
                     // The card's In is stored and exported with the step, so it crosses the stored scrub first.
+                    // With no tab, a fetch_url spelled other than absolute (`/x`, `//host/x`, `?q=1`) names, in the card's own URL slot, the
+                    // canonical URL it resolves to: the one its approval is stored and matched under (`grantRunFetch` keys
+                    // `fetchJudgedAs` through `fetchKey`), so the person approves what they are shown. An absolute spelling is
+                    // left as it is, and so is the site its credentialed line names unless the spelling named none. With a tab the card shows
+                    // the spelling, as it always did.
+                    if (tool === "fetch_url" && isNoTab(tabId) && typeof args.url === "string" && !/^[a-z][a-z0-9+.-]*:/i.test(args.url.trim()) && renderIn && typeof renderIn === "object" && (renderIn as { verb?: unknown }).verb === "fetch") {
+                        const href = fetchKey(fetchJudgedAs(args.url));
+                        if (/^https?:\/\//i.test(href)) {
+                            const r = renderIn as { asYou?: unknown };
+                            renderIn = { ...renderIn, target: href, ...(r.asYou !== undefined ? { asYou: new URL(href).host } : {}) };
+                        }
+                    }
                     if (renderIn) try { renderIn = await forStored(renderIn); } catch { renderIn = undefined; }
                     // Key by the OFFSET seq — the same value the app sees on the emitted step (emitStep
                     // offsets raw→seqBase+raw) and echoes back in SET_APPROVAL. Keying by the raw seq meant a
@@ -2450,6 +2504,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // the FETCH_URL handler still judges an as-you read against the sender's real frame URL, so a
                 // stale entry here can at worst ask for nothing or be refused there, never grant a read.
                 fetchIsCurrentPage: (url: string): boolean => {
+                    // A run with no tab is on no page: the page it was on is judged as any other.
+                    if (isNoTab(tabId)) return false;
                     const here = pageUrlShown(tabId, p.pageUrl) || undefined;
                     return !!here && isCurrentPage(url, here);
                 },

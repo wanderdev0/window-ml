@@ -203,7 +203,7 @@ const GENRES = {
             "session-publisher.test.mjs", "session-relay.test.mjs", "session-storage-stats.test.mjs",
             "session-store.test.mjs", "python-ns-dropped-sw.test.mjs", "session-title.test.mjs", "shell-session-relay.test.mjs",
             "background-sessions.test.js", "sw-chat.test.mjs", "reducer-runtime-key.test.mjs",
-            "page-session-key.test.mjs", "page-session-upgrade.test.mjs", "page-session-origin.test.mjs"],
+            "page-session-key.test.mjs", "page-session-upgrade.test.mjs", "page-session-origin.test.mjs", "reducer-seal.test.mjs", "run-seal.test.mjs"],
     },
     // The model's proposal tools: a policy or a manifest or library it drafts, the card the person sees, what is stored.
     propose: {
@@ -215,8 +215,9 @@ const GENRES = {
         about: "the policy store's consumers and views: asks over a policy, the lifter, proposals, and a session's effective rows",
         files: ["policy-ask-worker.test.mjs", "policy-lift.test.mjs", "policy-proposals.test.mjs", "policy-effective-view.test.mjs", "policies-session-view-handler.test.mjs"],
     },
+    thumb: { about: "files.thumbnail's offscreen side: the image header and its EXIF orientation, the server's bounds and read cap, the image workers' slots and their wiring, the drawing host's queue, and what may reach it", files: ["thumb-host.test.mjs", "thumb-image-header.test.mjs", "thumb-image-workers.test.mjs", "thumb-orientation.test.mjs", "thumb-reach.test.mjs", "thumb-worker-slot.test.mjs"] },
     electricity: { about: "the price of a box's electricity: flat, two-rate and dynamic (hourly spot) prices, a stretch's energy split by hour, the guard, and old records read by new code", files: ["electricity-price.test.mjs", "electricity-dynamic.test.mjs", "electricity-guard.test.mjs", "electricity-upgrade.test.mjs", "energy-stretch.test.mjs"] },
-    nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
+    nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "handover-offer.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
     bench: {
         about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",
         files: ["bench-descriptor.test.mjs", "bench-metrics.test.mjs", "bench-serve.test.mjs",

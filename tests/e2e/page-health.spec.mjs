@@ -8,7 +8,7 @@
 // (crashed, busy and a stalled navigate told apart in delegate-send.ts, page-reachable.ts and sw-run-host.ts); each
 // keeps its BEFORE THE FIX note of what it measured then.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { createServer } from "node:http";
 import { launchExtension, configureExtension, waitForMl, approveOrigin } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";

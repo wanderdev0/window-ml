@@ -4,7 +4,7 @@
 //
 // The page is driven through its own UI, and the fake host is read back through `window.__chatFake`: what command
 // did the approve button send, and did the transcript change because the runtime said so.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";
@@ -3994,6 +3994,53 @@ test("a capped session's list dot goes once it has been open here and stays gone
     expect(await shown(CAPPED)).toBe("hidden");
     // The status words stay: only the dot that says "look" went.
     await expect(page.locator(`.chat-row[data-session="${CAPPED}"] .chat-status`).last()).toHaveText("stopped at its step cap");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- a row's hover card opens at the pointer, not offset by the row's entrance animation ---
+
+/**
+ * Hovers a row title once its animated element (the `.chat-row`, or a revealed row's `.chat-row-wrap`) has no
+ * animation left, and asserts the hover card opens just below the pointer and inside the window.
+ */
+async function expectCardAtPointer(page, title, animated) {
+    // A bounded wait on the condition, not a sleep: while the entrance animation runs the transform is set and the card
+    // would be misplaced for a reason other than the fill. Reaching the cap fails the row.
+    await expect.poll(() => title.evaluate((e, sel) => e.closest(sel).getAnimations().length, animated), { timeout: 5000 }).toBe(0);
+    await title.scrollIntoViewIfNeeded();
+    const box = await title.boundingBox();
+    const at = { x: box.x + 20, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x - 3, at.y);
+    await page.mouse.move(at.x, at.y);
+    const card = page.locator(".hc-card");
+    await expect(card).toBeVisible();
+    const r = await card.boundingBox();
+    expect(r.y, "the card starts just below the pointer").toBeGreaterThanOrEqual(at.y);
+    expect(r.y, "and not rows further down").toBeLessThan(at.y + 60);
+    expect(r.x).toBeGreaterThanOrEqual(0);
+    expect(r.x + r.width).toBeLessThanOrEqual(DESKTOP.width);
+    expect(r.y + r.height).toBeLessThanOrEqual(DESKTOP.height);
+}
+
+test("desktop: a session row's hover card opens just below the pointer, inside the window, once the list has settled", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // The entrance animation (chat-row-in) has ended; a fill that held its last keyframe left every row a containing block
+    // for `position: fixed`, so the card was placed relative to the row and drawn rows below the pointer.
+    await expectCardAtPointer(page, page.locator(".chat-list .chat-row .row-title .hc").nth(2), ".chat-row");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a row revealed by 'N older' opens its hover card just below the pointer too", async () => {
+    const { page, errors } = await open(DESKTOP);
+    // The revealed row's own entrance (chat-older-in, on `.chat-row-wrap.revealed`) is the second fill that held a
+    // transform; the first row above never reaches it.
+    const laptop = page.locator(".chat-list .chat-group").filter({ has: page.locator(".chat-rt", { hasText: "Work laptop" }) });
+    await laptop.getByRole("button", { name: /^48 older$/ }).click();
+    const revealed = laptop.locator(".chat-row-wrap.revealed");
+    await expect(revealed).toHaveCount(10);
+    await expectCardAtPointer(page, revealed.first().locator(".row-title .hc"), ".chat-row-wrap");
     expect(errors).toEqual([]);
     await page.close();
 });

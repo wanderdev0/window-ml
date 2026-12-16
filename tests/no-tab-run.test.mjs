@@ -1309,15 +1309,39 @@ test("a saved session moved to tab 8: its stored row names tab 8 and that page, 
     assert.deepEqual(nr.rows().get(r.hash)?.page, { url: OTHER_URL, title: "Other", tabId: 8 });
 });
 
-test("upgrade: a stored row the old code wrote for a session it moved (still naming tab 7) is read as stored, and a resume onto tab 7 runs there", T, async () => {
+test("upgrade: a stored row the old code wrote for a session it moved (still naming tab 7, no ml_row_tabs entry) has its tab id voided, shows its page, and a resume onto tab 7 runs there", T, async () => {
     const { r, indexedDB } = await savedMovedTo8();
-    // The fixture: what the old code left, the move never reaching the row.
+    // The fixture: what the old code left, the move never reaching the row, and no ml_row_tabs at all (the old code wrote none).
     const row = await storedRow(indexedDB, r.hash);
     row.summary.page = { url: SITE_URL, title: "Site", tabId: 7 };
     await putStoredRow(indexedDB, row);
+    const stored = structuredClone(r.bg.sessionStore);
+    delete stored.ml_row_tabs;
+    const nr = await boot({ indexedDB, from: r.bg, hash: r.hash, session: stored, extraTabs: [{ id: 7, windowId: 3, active: false, url: SITE_URL, title: "Seven" }] });
+    // What the chat page shows: the page, and no tab, since no entry says this browser session gave the row tab 7 (row-tabs.ts).
+    // Flipped from "tab 7, as stored": an extension update clears storage.session, and main then drops the id too.
+    assert.deepEqual(nr.rows().get(r.hash)?.page, { url: SITE_URL, title: "Site" });
+    const resumed = await nr.command({ type: "session.resume", session: session(r.hash), target: { kind: "tab", tabId: 7 } });
+    assert.equal(resumed.ok, true, JSON.stringify(resumed));
+    const since = nr.bg.tabMessages.length;
+    assert.equal((await send(nr, "go on", 9)).ok, true);
+    const results = (tab) => nr.bg.tabMessages.slice(since).filter(([t, m]) => t === tab && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result").length;
+    assert.equal(results(7), 1, "its turn's result went to tab 7's surfaces");
+    assert.equal(results(8), 0);
+    assert.equal(nr.rows().get(r.hash)?.page?.tabId, 7);
+});
+
+
+test("a stored row naming tab 7 while this browser session gave it tab 8 (an unequal ml_row_tabs entry) has its tab id voided, shows its page, and a resume onto tab 7 runs there", T, async () => {
+    const { r, indexedDB } = await savedMovedTo8();
+    // The fixture: the row on disk names tab 7, the map the worker left names tab 8 (the move's binding).
+    const row = await storedRow(indexedDB, r.hash);
+    row.summary.page = { url: SITE_URL, title: "Site", tabId: 7 };
+    await putStoredRow(indexedDB, row);
+    assert.equal(r.bg.sessionStore.ml_row_tabs?.[r.hash], 8, "the map names the tab this browser session gave the row");
     const nr = await nextWorker(r, indexedDB);
-    // What the chat page shows: the session on tab 7, as stored. No migration rewrites it; the next move or turn does.
-    assert.deepEqual(nr.rows().get(r.hash)?.page, { url: SITE_URL, title: "Site", tabId: 7 });
+    // What the chat page shows: the page, and no tab: the entry names another id (row-tabs.ts).
+    assert.deepEqual(nr.rows().get(r.hash)?.page, { url: SITE_URL, title: "Site" });
     const resumed = await nr.command({ type: "session.resume", session: session(r.hash), target: { kind: "tab", tabId: 7 } });
     assert.equal(resumed.ok, true, JSON.stringify(resumed));
     const since = nr.bg.tabMessages.length;
@@ -1906,6 +1930,23 @@ async function cover7(r) {
 const namesSite = (r, from) => r.bodies().slice(from).map((b) => readText(b)).filter((t) => t.includes("site.example"));
 /** The requests the worker made to the covered page's origin. */
 const siteRequests = (r) => r.bg.calls.filter((c) => /^https?:\/\/site\.example\//.test(c.url)).map((c) => c.url);
+/**
+ * Sends a message whose turn's fetch_url asks (a run with no tab is on no page, so the page it was on is not free):
+ * nothing reaches site.example before the card, which is then approved the chat page's way, and the turn ends.
+ * @param calls the request count before the send, for the "nothing before the card" check
+ */
+async function sendAsked(r, text, id, calls) {
+    r.port.send({ type: "cmd", id, command: { type: "session.send", session: { runtime: "local", hash: r.hash }, text } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === id)), "the send is answered");
+    const answer = r.port.messages.find((m) => m.type === "result" && m.id === id).result;
+    if (!answer.ok) return answer;
+    if (!r.port.messages.some((m) => m.type === "stream")) r.port.send({ type: "events", sub: 1, hash: r.hash });
+    assert.ok(await until(() => cards(r, "fetch_url").length > 0), "the fetch asks");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "nothing reached the stored page's site before the card was answered");
+    await answerCard(r, "fetch_url", "approve", id + 1000);
+    assert.ok(await until(() => !r.live()), "the turn it started ends");
+    return answer;
+}
 /** A relative fetch_url, which only a page could resolve. */
 const relFetch = { name: "fetch_url", args: { url: "/secret" } };
 
@@ -2002,7 +2043,7 @@ test("privacy: detached from a covered tab, a person's allow policy for the cove
     assert.deepEqual(namesSite(r, from), []);
 });
 
-test("privacy off: a detached run's relative fetch_url resolves against its stored page as on main, the first call after a cold worker too", T, async () => {
+test("privacy off: a detached run's relative fetch_url resolves against its stored page as on main, and is fetched only once its card is approved, the first call after a cold worker too", T, async () => {
     for (const evict of [false, true]) {
         // A session resumed after an eviction is a saved one.
         const { IDBFactory } = require("fake-indexeddb");
@@ -2017,13 +2058,35 @@ test("privacy off: a detached run's relative fetch_url resolves against its stor
         }
         const calls = r.bg.calls.length;
         r.script.push(relFetch);
-        const sent = await send(r, "go on", 72);
+        const sent = await sendAsked(r, "go on", 72, calls);
         assert.equal(sent.ok, true, JSON.stringify({ evict, sent, resumed: r.port.messages.find((m) => m.type === "result" && m.id === 71)?.result }));
         assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), ["https://site.example/secret"], `evict=${evict}: the relative URL resolved against the stored page and was fetched`);
     }
 });
 
-test("privacy on for another tab only: a detached run's relative fetch_url resolves against its stored page as on main", T, async () => {
+test("UPGRADE: a session saved with no tab and a stored page, resumed by a worker that restarted (as on an update), asks before it fetches that page's origin", T, async () => {
+    // What the old code left: the saved session (its payload's pageUrl) and the tab's grants, which lived in the worker's
+    // memory only (sw-consent.ts, lost on eviction), so an update never carries one into the new code.
+    const { IDBFactory } = require("fake-indexeddb");
+    const r = await run({ first: [], indexedDB: new IDBFactory(), keep: true });
+    assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+    await detach(r);
+    await r.bg.context.__mlEvictForTest();
+    r.port.send({ type: "cmd", id: 81, command: { type: "session.resume", session: session(r.hash), target: { kind: "detached" } } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 81)), "the resume is answered");
+    const calls = r.bg.calls.length;
+    r.script.push({ name: "fetch_url", args: { url: "https://site.example/other" } });
+    r.port.send({ type: "cmd", id: 82, command: { type: "session.send", session: session(r.hash), text: "go on" } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 82)), "the send is answered");
+    if (!r.port.messages.some((m) => m.type === "stream")) r.port.send({ type: "events", sub: 1, hash: r.hash });
+    assert.ok(await until(() => cards(r, "fetch_url").length > 0), "the fetch of the stored page's origin asks");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "nothing reached it before the card");
+    await answerCard(r, "fetch_url", "deny", 83);
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "denied, nothing was fetched");
+});
+
+test("privacy on for another tab only: a detached run's relative fetch_url resolves against its stored page as on main, and is fetched only once its card is approved", T, async () => {
     const r = await run({ first: [] });
     assert.ok(await until(() => r.turns() >= 1 && !r.live()));
     // Tab 8 covered, not tab 7: the stored page is not covered, and must not read as none.
@@ -2032,6 +2095,6 @@ test("privacy on for another tab only: a detached run's relative fetch_url resol
     await detach(r);
     const calls = r.bg.calls.length;
     r.script.push(relFetch);
-    assert.equal((await send(r, "go on")).ok, true);
+    assert.equal((await sendAsked(r, "go on", 1, calls)).ok, true);
     assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), ["https://site.example/secret"]);
 });

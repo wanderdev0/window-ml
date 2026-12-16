@@ -24,6 +24,7 @@ import { isolatedWrapper, isolatedMembers } from "../src/sw/sw-isolated-exec.ts"
 import { execNames } from "../src/sw/exec-routing.ts";
 import { quotedPath, PATH_SHOWN_MAX } from "../src/python/files-reader.ts";
 import { INVISIBLE } from "../src/agent/security.ts";
+import { resolveHidden } from "../src/files-hide.ts";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const enc = new TextEncoder();
@@ -583,6 +584,7 @@ test("RED TEAM: with both switches off every write op is EROFS at the worker bef
         ["begin", []], ["openWrite", ["agent/x", "w", 1]], ["write", [1, 0, "AAAA"]], ["truncate", [1, 0]],
         ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]],
         ["rename", ["agent/x", "agent/y", 1]], ["unlink", ["agent/x", 1]], ["mkdir", ["agent/d", 1]], ["rmdir", ["agent/d", 1]],
+        ["copyFile", ["agent/x", "agent/y", "w", 1]],
     ];
     assert.deepEqual(shapes.map(([op]) => op).sort(), [...FS_WRITE_OPS].sort(), "the row enumerates every write op");
     const off = fsOver({ agent: true, quotaBytes: 8 * MiB, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
@@ -1346,4 +1348,116 @@ test("RED TEAM: each of the eight name members keeps its boundary — under /fil
     assert.equal((await failed(over.fs.cp("@tool:T1", "/files/agent/x.txt"))).code, "ERR_ML_FS_UNSUPPORTED");
     assert.equal((await failed(over.fs.cp({ a: 1 }, "/files/agent/x.txt"))).code, "ERR_ML_FS_UNSUPPORTED");
     assert.equal(await over.store.node("s1", "x.txt"), null);
+});
+
+// --- the hidden-descendant rename escape: a folder rename moves the stored subtree, the hide rule is by path ---
+
+const rnText = (u) => new TextDecoder().decode(u);
+const rnHide = (source, id = source) => ({ id, effect: "hide", source, layer: "session" });
+/** A real RangedReader on a real AgentFiles on fake-indexeddb, hidden by production's resolveHidden over mutable entries. */
+async function rnWorld(files, entries = [], dirs = []) {
+    const agent = new AgentFiles({ idb: new IDBFactory(), dbName: "redteam-rename" });
+    const made = new Set([...dirs, ...Object.keys(files).flatMap((p) => p.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/")))]);
+    await agent.commit("s1", [
+        ...[...made].sort((a, b) => a.split("/").length - b.split("/").length).map((path) => ({ op: "mkdir", path })),
+        ...Object.entries(files).map(([path, text]) => ({ op: "put", path, data: new Blob([text]) })),
+    ]);
+    const source = { attached: async () => [], blob: async () => { throw new Error("no attachments here"); }, secretForms: async () => [] };
+    const hidden = (s, p) => resolveHidden(p === "" ? "/files" : `/files/${p}`, entries).hidden;
+    const reader = new RangedReader({ source, agent, hidden, now: () => 123 });
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    return { agent, ch, entries };
+}
+/** A stored file's bytes, read from the store itself around the hide rule. */
+async function rnStored(agent, path) {
+    const n = await agent.node("s1", path);
+    return n?.kind === "file" ? rnText(new Uint8Array(await (await agent.blob(n.blob)).arrayBuffer())) : undefined;
+}
+/** Queue one rename in its own transaction and commit it. */
+async function rnRename(ch, from, to) {
+    const t = await ch.begin();
+    try { await ch.rename(from, to, t); await ch.commitTx(t); } catch (e) { await ch.abortTx(t).catch(() => {}); throw e; }
+}
+
+test("RED TEAM: a folder holding a hidden file is not renamed at the queue, and the hidden file is unreadable at the old path and does not exist at the attempted new one", T, async () => {
+    for (const entry of ["/files/agent/proj/key.txt", "/files/agent/proj/*.txt", "/files/agent/proj/keys", "/files/agent/proj/*/key.txt"]) {
+        const at = entry.includes("keys") || entry.includes("/*/") ? "proj/keys/key.txt" : "proj/key.txt";
+        const { agent, ch } = await rnWorld({ [at]: "SECRET", "proj/open.md": "visible" }, [rnHide(entry)]);
+        const before = await failed(ch.open(`agent/${at}`));
+        assert.equal(before.code, "EACCES", entry);
+        const e = await failed(rnRename(ch, "agent/proj", "agent/p2"));
+        assert.equal(e.code, "EACCES", `${entry}: got ${e.code}: ${e.message}`);
+        assert.match(e.message, /'agent\/proj' holds a hidden file/);
+        assert.equal(await rnStored(agent, at), "SECRET");
+        assert.equal(await agent.node("s1", "p2"), null);
+        const old = await failed(ch.open(`agent/${at}`));
+        assert.equal(old.code, "EACCES", `${entry}: old path read`);
+        const moved = await failed(ch.open(`agent/p2/${at.split("/").slice(1).join("/")}`));
+        assert.equal(moved.code, "ENOENT", `${entry}: attempted new path read`);
+    }
+});
+
+test("RED TEAM: a folder holding an empty hidden subdirectory is not renamed at the queue (EACCES), and the subdirectory stays where its entry matches", T, async () => {
+    const { agent, ch } = await rnWorld({ "proj/open.md": "v" }, [rnHide("/files/agent/proj/keys")], ["proj/keys"]);
+    const e = await failed(rnRename(ch, "agent/proj", "agent/p2"));
+    assert.equal(e.code, "EACCES", `got ${e.code}: ${e.message}`);
+    assert.match(e.message, /'agent\/proj' holds a hidden file/);
+    assert.notEqual(await agent.node("s1", "proj/keys"), null);
+    assert.equal(await agent.node("s1", "p2"), null);
+});
+
+test("RED TEAM: a folder is not renamed when one of its own files would land on a hidden path two folders down (EACCES at the queue)", T, async () => {
+    const { agent, ch } = await rnWorld({ "src/a/key.txt": "mine", "src/b.txt": "b" }, [rnHide("/files/agent/dst/a/key.txt")]);
+    const e = await failed(rnRename(ch, "agent/src", "agent/dst"));
+    assert.equal(e.code, "EACCES", `got ${e.code}: ${e.message}`);
+    assert.match(e.message, /'agent\/src' holds a hidden file/);
+    assert.equal(await rnStored(agent, "src/a/key.txt"), "mine");
+    assert.equal(await agent.node("s1", "dst"), null);
+});
+
+test("RED TEAM: hidden after the rename was queued, the commit refuses EACCES, nothing lands, and the hidden file reads EACCES at the old path and ENOENT at the attempted new one", T, async () => {
+    for (const [label, row, readOld, readNew] of [
+        ["leaving", ["proj/key.txt", "SECRET"], "proj/key.txt", "p2/key.txt"],
+        ["landing", ["src/key.txt", "mine"], "src/key.txt", "dst/key.txt"],
+    ]) {
+        const { agent, ch, entries } = await rnWorld({ [row[0]]: row[1], "other.txt": "o" });
+        const from = label === "leaving" ? "proj" : "src";
+        const to = label === "leaving" ? "p2" : "dst";
+        const t = await ch.begin();
+        await ch.rename("agent/other.txt", "agent/other2.txt", t);
+        await ch.rename(`agent/${from}`, `agent/${to}`, t);
+        entries.push(rnHide(label === "leaving" ? `/files/agent/${row[0]}` : "/files/agent/dst/*"));
+        const e = await failed(ch.commitTx(t));
+        assert.equal(e.code, "EACCES", `${label}: got ${e.code}: ${e.message}`);
+        assert.match(e.message, new RegExp(`'agent\\/${from}' holds a hidden file`), label);
+        await ch.abortTx(t);
+        assert.equal(await rnStored(agent, row[0]), row[1], label);
+        assert.equal(await rnStored(agent, "other.txt"), "o", `${label}: the batch's other change landed`);
+        assert.equal(await agent.node("s1", to), null, label);
+        if (label === "leaving") {
+            const old = await failed(ch.open(`agent/${readOld}`));
+            assert.equal(old.code, "EACCES", `${label}: old path read`);
+        } else {
+            const old = await ch.open(`agent/${readOld}`);
+            await ch.close(old.fd);
+        }
+        const moved = await failed(ch.open(`agent/${readNew}`));
+        assert.equal(moved.code, "ENOENT", `${label}: attempted new path read`);
+    }
+});
+
+test("RED TEAM: a folder holding an existing reserved-named file renames with that one name only, and the existing file still takes a write", T, async () => {
+    const { agent, ch } = await rnWorld({ "proj/[REDACTED:K].txt": "RESERVED", "proj/open.md": "v" });
+    await rnRename(ch, "agent/proj", "agent/p2");
+    assert.equal(await rnStored(agent, "p2/[REDACTED:K].txt"), "RESERVED");
+    const names = (await agent.children("s1", "p2")).map((n) => n.path.split("/").pop()).sort();
+    assert.deepEqual(names, ["[REDACTED:K].txt", "open.md"]);
+    const t = await ch.begin();
+    const { wfd } = await ch.openWrite("agent/p2/[REDACTED:K].txt", "w", t);
+    const buf = new TextEncoder().encode("OVERWRITTEN");
+    await ch.write(wfd, 0, buf);
+    await ch.closeWrite(wfd);
+    await ch.commitTx(t);
+    assert.equal(await rnStored(agent, "p2/[REDACTED:K].txt"), "OVERWRITTEN");
 });
