@@ -79,12 +79,12 @@ let n = 0;
  * A running run with asks hosted, one file held for it, and a full wire client opened by its step SEQ with `deadline`
  * (or none). `call(member, args)` makes the call as the offscreen document does.
  */
-async function cell(deadline) {
+async function cell(deadline, code) {
     const runId = `wire-deadline-${++n}`;
     const ctl = new AbortController();
     runControllers.set(runId, ctl);
     turnByRun.set(runId, () => ({ origin: {} }));
-    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000 });
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000, ...(code !== undefined ? { code: () => code } : {}) });
     const bytes = Uint8Array.from({ length: 50 }, (_, i) => i);
     const key = await storeFetchedBody({ bytes, format: "text" }, `file ${runId}`);
     claimValue(key, runId);
@@ -107,7 +107,18 @@ async function denyCard(runId) {
     throw new Error("no card was raised");
 }
 
+/** The span of `needle` in `code` (1-based lines, 0-based columns, the end exclusive). */
+function spanOf(code, needle) {
+    const at = (i) => { const b = code.slice(0, i).split("\n"); return { line: b.length, col: b[b.length - 1].length }; };
+    const i = code.indexOf(needle);
+    assert.ok(i >= 0, needle);
+    const a = at(i), z = at(i + needle.length);
+    return { line: a.line, col: a.col, endLine: z.line, endCol: z.col };
+}
 const SITE = { line: 2, col: 14, endLine: 3, endCol: 9 };
+/** What each member's cell wrote, as the worker holds it for the step. */
+const CELL = { "sh.run": 'x = 1\nr = await ml.sh.run(["python3", "x.py"])', "sh.put": 'x = 1\nr = await ml.sh.put("@file:aaaaaaa", "r.pdf")', "sh.read": 'x = 1\nr = await ml.sh.read("a.txt")' };
+const CALL = { "sh.run": 'ml.sh.run(["python3", "x.py"])', "sh.put": 'ml.sh.put("@file:aaaaaaa", "r.pdf")', "sh.read": 'ml.sh.read("a.txt")' };
 
 /** The first ask the run's step holds once its card is up. */
 async function waitCard(runId) {
@@ -124,12 +135,13 @@ async function waitCard(runId) {
 for (const [member, argsOf] of [["sh.run", () => [["python3", "x.py"]]], ["sh.put", (c) => [c.ref, "r.pdf"]]]) {
     test(`${member}: the site of the call is on the ask it raises, while the ask waits`, async () => {
         native = host().onNative;
-        const c = await cell(undefined);
+        const c = await cell(undefined, CELL[member]);
+        const site = spanOf(CELL[member], CALL[member]);
         try {
-            const p = c.call(member, argsOf(c), SITE);
+            const p = c.call(member, argsOf(c), site);
             const a = await waitCard(c.runId);
             assert.equal(a.state, "pending");
-            assert.deepEqual(a.site, SITE);
+            assert.deepEqual(a.site, site);
             await denyCard(c.runId);
             await p;
         } finally { c.close(); }
@@ -138,7 +150,7 @@ for (const [member, argsOf] of [["sh.run", () => [["python3", "x.py"]]], ["sh.pu
     test(`${member}: a call that sent no site, or a malformed one, raises an ask with no site key`, async () => {
         native = host().onNative;
         for (const site of [undefined, null, "2:14", { line: 0, col: 1, endLine: 1, endCol: 2 }, { line: 1, col: 1.5, endLine: 1, endCol: 2 }, { line: 3, col: 0, endLine: 2, endCol: 4 }, { line: 1, col: 0, endLine: 1 }, { line: 1, col: -1, endLine: 1, endCol: 2 }, [1, 2, 3, 4]]) {
-            const c = await cell(undefined);
+            const c = await cell(undefined, CELL[member]);
             try {
                 const p = c.call(member, argsOf(c), site);
                 const a = await waitCard(c.runId);
@@ -177,4 +189,72 @@ test("serveWireCall hands a member that takes a site the checked one, and a malf
     assert.deepEqual(await serve(undefined), { seq: 1, value: 1 });
     const plain = { run: () => 3 };
     assert.deepEqual(await serveWireCall({ seq: 1, call: "m", args: [], run: null, site: SITE }, { run: null, members: { m: plain }, later: () => {}, isOpen: () => true, scrub: async (s) => s }), { seq: 1, value: 3 }, "a member with no `at` is called as before");
+});
+
+// --- the worker checks the span against the code IT holds for the step, and keeps it only for a call of the member that asks ---
+
+const { raiseAsk } = await import("../src/sw/sw-asks.ts");
+const FACTS = { argv: ["git", "status"], cwd: { path: "/w", inRoot: true }, effects: "unknown", sandboxed: true, placement: "host-sandbox" };
+
+/** Raise one ask for `call` with the span of `needle` in `code`, the worker holding `held` (default: `code`) for the step. */
+async function askWith({ code, needle, call, held = code, span }) {
+    const runId = `wire-verify-${++n}`;
+    const ctl = new AbortController();
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000, ...(held !== undefined ? { code: () => held } : {}) });
+    try {
+        const p = raiseAsk(runId, SEQ, { kind: "sh", facts: FACTS, site: { ...(span ?? spanOf(code, needle)), ...(call !== undefined ? { call } : {}) } });
+        const a = await waitCard(runId);
+        await denyCard(runId);
+        await p;
+        return a;
+    } finally { unhost(); ctl.abort(); }
+}
+
+test("a span that is a call of the member that asks, by its written name, is kept", async () => {
+    for (const [code, needle] of [['r = await ml.sh.run(["a"])', 'ml.sh.run(["a"])'], ['r = await ml.sh.run (["a"])', 'ml.sh.run (["a"])'], ['r = await ml.sh.run\t(["a"])', 'ml.sh.run\t(["a"])'],
+        ['r = await ml.sh.run(\n    ["a"])', 'ml.sh.run(\n    ["a"])'], ['x = 1\nawait ml.sh.run(["a"])', 'ml.sh.run(["a"])']]) {
+        const a = await askWith({ code, needle, call: "ml.sh.run" });
+        assert.deepEqual(a.site, spanOf(code, needle), JSON.stringify(code));
+    }
+    for (const [call, code, needle] of [["ml.sh.read", 'ml.sh.read("a")', 'ml.sh.read("a")'], ["ml.sh.put", 'ml.sh.put("f", "p")', 'ml.sh.put("f", "p")'], ["ml.fetch", 'r = ml.fetch("https://a.test/")', 'ml.fetch("https://a.test/")'], ["ml.table", 'df = ml.table("https://docs.google.com/x")', 'ml.table("https://docs.google.com/x")']])
+        assert.deepEqual((await askWith({ code, needle, call })).site, spanOf(code, needle), call);
+});
+
+test("a span that is anything else draws nothing: an alias, a comment, a string, another call, another member, a near name", async () => {
+    const drops = [
+        ["an aliased call", 'run = ml.sh.run\nr = await run(["a"])', 'run(["a"])', "ml.sh.run"],
+        ["a comment", '# ml.sh.run(["a"])\nr = await ml.sh.run(["a"])', '# ml.sh.run(["a"])', "ml.sh.run"],
+        ["a string", 's = "ml.sh.run(1)"\nr = await ml.sh.run(["a"])', '"ml.sh.run(1)"', "ml.sh.run"],
+        ["another call around it", 'print(await ml.sh.run(["a"]))', 'print(await ml.sh.run(["a"]))', "ml.sh.run"],
+        ["another call beside it", 'x = len("a")\nr = await ml.sh.run(["a"])', 'len("a")', "ml.sh.run"],
+        ["another member", 'r = await ml.sh.read("a")', 'ml.sh.read("a")', "ml.sh.run"],
+        ["a name that only starts the same", 'r = await ml.sh.runner(["a"])', 'ml.sh.runner(["a"])', "ml.sh.run"],
+        ["whitespace Python does not allow before the dot", 'r = await ml .sh.run(["a"])', 'ml .sh.run(["a"])', "ml.sh.run"],
+        ["a span that stops short of the call's end", 'r = await ml.sh.run(["a"])', 'ml.sh.run(["a"', "ml.sh.run"],
+        ["the name alone", 'r = await ml.sh.run(["a"])', 'ml.sh.run', "ml.sh.run"],
+        ["a member that is not the one asking", 'r = await ml.fetch("u")', 'ml.fetch("u")', "ml.sh.run"],
+    ];
+    for (const [why, code, needle, call] of drops) assert.equal("site" in (await askWith({ code, needle, call })), false, why);
+});
+
+test("the worker holds no code for the step, or the ask names no member: no site", async () => {
+    const code = 'r = await ml.sh.run(["a"])', needle = 'ml.sh.run(["a"])';
+    assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run", held: undefined })), false, "no code held");
+    assert.equal("site" in (await askWith({ code, needle, held: code })), false, "no member named");
+    assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run", held: "x = 1" })), false, "the held code has no such span");
+    assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run", held: 'r = await ml.sh.run(["a"])', span: { line: 1, col: 10, endLine: 9, endCol: 4 } })), false, "a span past the held code");
+});
+
+test("the code is the worker's own: a span pointing at a comment that reads like the call gains nothing", async () => {
+    native = host().onNative;
+    const held = 'x = 1\nr = await ml.sh.run(["python3", "x.py"])\n# ml.sh.run(["decoy"])';
+    const c2 = await cell(undefined, held);
+    try {
+        const site = spanOf(held, '# ml.sh.run(["decoy"])');
+        const p = c2.call("sh.run", [["python3", "x.py"]], site);
+        const a = await waitCard(c2.runId);
+        assert.equal("site" in a, false);
+        await denyCard(c2.runId);
+        await p;
+    } finally { c2.close(); }
 });
