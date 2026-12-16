@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { startFakeLlm } from "./e2e/fake-llm.mjs";
-import { buildFakeLog, shouldAttachFakeLog } from "./e2e/fake-log.mjs";
+import { buildFakeLog, shouldAttachFakeLog, drainTestWindow } from "./e2e/fake-log.mjs";
 import { MARKED, markIndex, scan } from "../scripts/js-scan.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -72,6 +72,69 @@ test("buildFakeLog names the test's outcome and marks this test's call and reque
         test: "a row", status: "failed", expected: "passed", retry: 0,
         fakes: [{ origin: "http://x", window: { calls: [1, 3], requests: [1, 2] }, calls: snap.calls, requests: snap.requests }],
     });
+});
+
+// --- the per-test fake window: drain passes only on idle, fails late traffic and parked gates on the leaving test ---
+test("drainTestWindow passes when no extension has a run and no fake reply is in flight", async () => {
+    const log = { calls: [], requests: [] };
+    const fake = { origin: "http://idle", snapshot: () => ({ calls: log.calls.slice(), requests: log.requests.slice() }), inFlight: () => 0 };
+    await drainTestWindow([fake], [{ runState: async () => ({ active: 0, pendingApprovals: 0 }) }], "an idle row");
+});
+
+test("drainTestWindow waits on an in-flight fake reply until it is answered", async () => {
+    let flight = 1;
+    const fake = { origin: "http://busy", snapshot: () => ({ calls: [], requests: [] }), inFlight: () => flight };
+    let checks = 0;
+    const ext = { runState: async () => ({ active: 0, pendingApprovals: 0 }) };
+    const orig = ext.runState;
+    ext.runState = async () => { checks++; if (checks === 2) flight = 0; return orig(); };
+    await drainTestWindow([fake], [ext], "an in-flight row");
+    assert.ok(checks >= 2, "drain looked again after the reply settled");
+});
+
+test("drainTestWindow fails the leaving test on a late fake model call, naming its path and script step", async () => {
+    const log = { calls: [], requests: [] };
+    let polls = 0;
+    const fake = { origin: "http://late", snapshot: () => ({ calls: log.calls.slice(), requests: log.requests.slice() }), inFlight: () => 0 };
+    const ext = {
+        runState: async () => {
+            polls++;
+            if (polls === 1) {
+                log.requests.push({ at: Date.now(), method: "POST", path: "/api/chat/completions" });
+                log.calls.push({ at: Date.now(), path: "/api/chat/completions", body: {}, scriptIndex: 1, side: false });
+                return { active: 1 };
+            }
+            return { active: 0 };
+        },
+    };
+    await assert.rejects(
+        () => drainTestWindow([fake], [ext], "the leaving row"),
+        (e) => /test "the leaving row" left a late model call after it ended: 1 chat call\(s\) on http:\/\/late \(first call: \/api\/chat\/completions, scriptIndex=1, side=false\)/.test(e.message),
+    );
+});
+
+test("drainTestWindow does not fail a late non-chat health probe once the extension is idle", async () => {
+    const log = { calls: [], requests: [] };
+    let polls = 0;
+    const fake = { origin: "http://probe", snapshot: () => ({ calls: log.calls.slice(), requests: log.requests.slice() }), inFlight: () => 0 };
+    const ext = {
+        runState: async () => {
+            polls++;
+            if (polls === 1) log.requests.push({ at: Date.now(), method: "GET", path: "/api/models" });
+            return { active: 0, pendingApprovals: 0 };
+        },
+    };
+    await drainTestWindow([fake], [ext], "the probing row");
+    assert.ok(polls >= 1);
+});
+
+test("drainTestWindow fails a run left parked at an approval gate instead of waiting on it", async () => {
+    const fake = { origin: "http://gate", snapshot: () => ({ calls: [], requests: [] }), inFlight: () => 0 };
+    const ext = { runState: async () => ({ active: 1, pendingApprovals: 1 }) };
+    await assert.rejects(
+        () => drainTestWindow([fake], [ext], "the parked row"),
+        (e) => /test "the parked row" left a run parked at an approval gate \(1 pending gate\(s\), 1 active run\(s\)\)/.test(e.message),
+    );
 });
 
 // --- shouldAttachFakeLog: every status Playwright can report ---

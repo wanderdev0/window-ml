@@ -12,6 +12,7 @@ import net from "node:net";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { registerExtension } from "./fake-log.mjs";
 
 const DEFAULT_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../dist");
 
@@ -118,7 +119,20 @@ export async function launchExtension(/** @type {{ headful?: boolean, dist?: str
     const extensionId = new URL(sw.url()).host;
     if (incognito) sw = await allowIncognito(context, extensionId);
     const cdpEndpoint = cdpPort ? `http://127.0.0.1:${cdpPort}` : null;
-    const ext = { context, sw, extensionId, cdpEndpoint, close: async () => { await panelBrowsers.get(ext)?.then((/** @type {any} */ b) => b.close()).catch(() => {}); await context.close(); } };
+    let closed = false;
+    const ext = { context, sw, extensionId, cdpEndpoint, close: async () => { closed = true; await panelBrowsers.get(ext)?.then((/** @type {any} */ b) => b.close()).catch(() => {}); await context.close(); } };
+    registerExtension({
+        label: "extension",
+        runState: () => closed ? null : ext.sw.evaluate(() => {
+            const g = /** @type {any} */ (globalThis);
+            const s = g.__mlRunStateForTest?.();
+            if (!s) return null;
+            const ids = new Set([...(s.controllers || []), ...(s.starting || [])]);
+            for (const [, list] of s.activeRuns || []) for (const id of list) ids.add(id);
+            const pendingApprovals = (g.__mlApprovals?.list?.() || []).length;
+            return { active: ids.size, pendingApprovals };
+        }),
+    });
     return ext;
 }
 

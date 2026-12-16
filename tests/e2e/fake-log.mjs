@@ -1,12 +1,16 @@
-// fake-log.mjs — the fake-LLM request log: what a test leaves for a result that did not pass cleanly.
+// fake-log.mjs — the fake-LLM request log and per-test fake window: what a test leaves for a result that did not
+// pass cleanly, and the drain that fails a test which leaves a run calling the fake after it ended.
 
 import fs from "node:fs";
 
 /** @typedef {{ calls: any[], requests: any[] }} FakeSnapshot */
-/** @typedef {{ origin: string, snapshot: () => FakeSnapshot, isStopped?: () => boolean, mark?: { calls: number, requests: number } }} RegisteredFake */
+/** @typedef {{ origin: string, snapshot: () => FakeSnapshot, inFlight?: () => number, isStopped?: () => boolean, mark?: { calls: number, requests: number } }} RegisteredFake */
+/** @typedef {{ label?: string, runState: () => Promise<{ active: number, pendingApprovals?: number } | null> }} RegisteredExtension */
 
 /** Every fake started by this worker and not yet stopped when a test began. @type {RegisteredFake[]} */
 const fakes = [];
+/** Every extension launched by this worker (harness.mjs / clean-browser.mjs), so a test's end can wait for its runs. @type {RegisteredExtension[]} */
+const extensions = [];
 
 /**
  * Register a fake backend so its full request log (every chat request's body and arrival time, and every other
@@ -15,6 +19,15 @@ const fakes = [];
  */
 export function registerFake(fake) {
     fakes.push(fake);
+}
+
+/**
+ * Register an extension's run state for the per-test drain: at a test's end the fixture waits until its runs and
+ * in-flight requests are idle, so a late call fails the test that left it rather than the next one.
+ * @param {RegisteredExtension} ext `runState()` answers `{ active, pendingApprovals }`, or null when closed
+ */
+export function registerExtension(ext) {
+    extensions.push(ext);
 }
 
 /**
@@ -56,6 +69,77 @@ export function beginTestFakes() {
         const s = f.snapshot();
         f.mark = { calls: s.calls.length, requests: s.requests.length };
     }
+}
+
+/** A drain that is still waiting on live runs after this long names what it is waiting on instead of hanging. */
+const DRAIN_DEADLINE_MS = 15_000;
+
+/**
+ * Wait for a test's fake traffic to settle: every registered extension idle (no active run, no pending approval
+ * gate) and every fake's in-flight replies answered. A model CALL that arrives on any live fake after this call
+ * starts is a LEAK and throws, naming the test and the late call — never swallowed, never blamed on the next test.
+ * Non-chat probes (a config restore triggers the sidebar's /api/models health check) are not run traffic.
+ * @param {RegisteredFake[]} live the fakes live when teardown began
+ * @param {RegisteredExtension[]} exts the extensions launched in this worker
+ * @param {string} title the ending test's title
+ */
+export async function drainTestWindow(live, exts, title) {
+    // Captured synchronously, before the first await: anything counted after this is traffic from after the test.
+    const base = live.map((f) => {
+        const s = f.snapshot();
+        return { f, calls: s.calls.length };
+    });
+    const closed = new Set();
+    const started = Date.now();
+    /** @returns {Error | null} */
+    const lateError = () => {
+        for (const b of base) {
+            const s = b.f.snapshot();
+            const newCalls = s.calls.slice(b.calls);
+            if (!newCalls.length) continue;
+            const call = newCalls[0];
+            return new Error(`test "${title}" left a late model call after it ended: ${newCalls.length} chat call(s) on ${b.f.origin} ` +
+                `(first call: ${call.path}, scriptIndex=${call.scriptIndex}, side=${!!call.side})`);
+        }
+        return null;
+    };
+    for (;;) {
+        const late = lateError();
+        if (late) throw late;
+        let active = 0, pending = 0;
+        for (const e of exts) {
+            if (closed.has(e)) continue;
+            let st;
+            try { st = await e.runState(); } catch { closed.add(e); continue; }
+            if (!st) { closed.add(e); continue; }
+            active += st.active || 0;
+            pending += st.pendingApprovals || 0;
+        }
+        let inflight = 0;
+        for (const f of live) if (!f.isStopped?.()) inflight += f.inFlight?.() || 0;
+        // Re-check after the awaits: a request that landed while we were asking the extension cannot be missed
+        // just because the last look said idle.
+        const lateAfter = lateError();
+        if (lateAfter) throw lateAfter;
+        if (pending > 0) {
+            throw new Error(`test "${title}" left a run parked at an approval gate (${pending} pending gate(s), ${active} active run(s))`);
+        }
+        if (active === 0 && inflight === 0) return;
+        if (Date.now() - started > DRAIN_DEADLINE_MS) {
+            throw new Error(`test "${title}" left work running after it ended: ${active} active run(s), ${inflight} in-flight fake request(s)`);
+        }
+        await new Promise((r) => setTimeout(r, 20));
+    }
+}
+
+/**
+ * Drain the worker's current fakes and extensions at the end of a test.
+ * @param {string} title the ending test's title
+ */
+export async function drainTestFakes(title) {
+    const live = fakes.filter((f) => !f.isStopped?.());
+    if (!live.length && !extensions.length) return;
+    await drainTestWindow(live, extensions, title);
 }
 
 /**

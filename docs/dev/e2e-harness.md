@@ -459,6 +459,12 @@ thing. The parts:
   (`fake-log.mjs`, registered by `startFakeLlm`; a clean pass writes nothing). Every e2e spec imports
   `test` from `fake-log-fixture.mjs`, whose automatic fixture attaches the log for each spec file a worker
   loads; `tests/fake-llm-log.test.mjs` fails if any spec imports `test` straight from `@playwright/test`.
+  The same fixture drains the test's fake window at teardown: it waits until every extension launched in the
+  worker has no active run or pending approval gate and every fake reply in flight is answered. A model call that
+  arrives on a fake after the test body ended throws on THAT test (`left a late model call after it ended`), never
+  swallowed into the next test's script cursor (a non-chat health probe, e.g. `/api/models` after a config
+  restore, is not run traffic); a run left parked at an approval gate or live past the drain's diagnostic deadline
+  fails it by name too.
   CI uploads `test-results/`
   on every shard run (`if-no-files-found: ignore`), so a flaky pass's failed-attempt log is an artifact
   too: `gh run download <run> -n e2e-results-<shard>`.
