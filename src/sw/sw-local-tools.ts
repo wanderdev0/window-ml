@@ -20,7 +20,7 @@ import { buildWorkerTools, dropWorkerTools, spendDelta, workerSpend, workerToolT
 import { modelFacing } from "../agent/run-assembly";
 
 /** What a run's local tools need to run: the tools by name, and the vision facts their ToolContext carries. */
-interface LocalToolset { byName: Record<string, MlTool>; model: string | null; driverSees: boolean; visionModel: string | null; }
+interface LocalToolset { byName: Record<string, MlTool>; model: string | null; driverSees: boolean; visionModel: string | null; offered?: readonly string[]; }
 
 /** The local (remote-backed) tools of each worker-built run, keyed by run id. Set at start, dropped when the run is. */
 const localToolsets = new Map<string, LocalToolset>();
@@ -29,9 +29,9 @@ const localToolsets = new Map<string, LocalToolset>();
  * Register the tools of a run that the worker executes itself.
  * @param runId the run
  * @param tools the tools to run here (a worker-built run's remote tools)
- * @param facts the run's model and vision facts, for the tools' ToolContext
+ * @param facts the run's model and vision facts, and the names of its whole offer, for the tools' ToolContext
  */
-export function registerLocalTools(runId: string, tools: MlTool[], facts: { model: string | null; driverSees: boolean; visionModel: string | null }): void {
+export function registerLocalTools(runId: string, tools: MlTool[], facts: { model: string | null; driverSees: boolean; visionModel: string | null; offered?: readonly string[] }): void {
     if (!tools.length) return;
     localToolsets.set(runId, { byName: Object.fromEntries(tools.map((t) => [t.name, t])), ...facts });
 }
@@ -66,7 +66,7 @@ export async function ensureLocalTools(runId: string, p: StartRunPayload, tabId:
     const bundleIds = [...new Set(p.tools.flatMap((t) => (t.remote ? [t.remote.toolId] : [])))];
     const bundles = offered.size ? await listServerTools().catch(() => []) : [];
     const tools = buildServerTools(workerMl(tabUrl()) as unknown as MlApi, bundles, bundleIds, []).filter((t) => offered.has(t.name));
-    registerLocalTools(runId, [...tools, ...builtin], { model: p.model, driverSees: !!p.rebuild?.driverSees, visionModel: p.rebuild?.visionModel ?? null });
+    registerLocalTools(runId, [...tools, ...builtin], { model: p.model, driverSees: !!p.rebuild?.driverSees, visionModel: p.rebuild?.visionModel ?? null, offered: p.tools.map((t) => t.name) });
 }
 
 /** Whether a worker-built run's send of `name` belongs here: a remote tool, or a builtin that never reads the page. */
@@ -140,7 +140,8 @@ export async function runLocalTool(send: ToolSend, onStream?: (text: string, ts?
     if (send.renderOnly) return { result: "", renderIn: descriptorFor(tool, { result: "" }, args).in };
     if (send.precheck) return { result: "", precheckFailed: false };   // a remote tool has no doomed-action precheck
     if (send.readonlyTry) return { result: "", readonly: false };     // only `exec` has a read-only try
-    const ctx = toolContext(set.byName, set.model, null, set.driverSees, set.visionModel);
+    const offered = set.offered;
+    const ctx = { ...toolContext(set.byName, set.model, null, set.driverSees, set.visionModel), ...(offered ? { offers: (n: string) => offered.includes(n) } : {}) };
     const before = workerSpend(send.runId);
     const env = envelopeFrom(tool, args, await executeTool(tool, args, ctx, onStream));
     // What its own model calls spent (fetch_url's reader), as the page reports a delegated tool's: the delta.

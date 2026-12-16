@@ -70,4 +70,15 @@ test("location is not a free form: every spelling of it asks (the dialect denies
     for (const js of ["location.href", "document.location.href", "window.location.href"]) {
         await assert.rejects(survey(js), (e) => e?.constructor?.name === "Denied", `${js} is denied, so the cell goes to the approval card`);
     }
+    }
+});
+
+// --- the snippets the result hints give the model (slice 1b, survey-hints.ts) ---
+
+test("`where`'s snippet runs free and returns the page's URL, the place the sentence says it checks", async () => {
+    const { SURVEY_HINTS } = await import("../src/tools/survey-hints.ts");
+    const text = SURVEY_HINTS.where((n) => n === "exec");
+    const [js] = [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    assert.equal(js, "location.href");
+    assert.equal(await survey(js), "https://site.example/", "free (it resolves: no ask, no NotInDialect) and the page's own URL");
 });
