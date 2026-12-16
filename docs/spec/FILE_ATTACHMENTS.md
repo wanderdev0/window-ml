@@ -1060,11 +1060,12 @@ preview, like any other exec value.
   error codes (`tests/ml-fs-names.test.mjs` runs one corpus on Node and on `ml.fs`). Each call is ONE transaction on
   the reader: it commits whole or, on any error, is aborted and changes nothing, so a `cp -r` that fails part-way
   leaves no file behind. They act only under `agent/`; a change at the root or in `attached/` is `EROFS`, and copying
-  FROM `attached/` works. A copy reads what code would read, the fake of each registered secret included, and the
-  commit restores the real value from the source's own bytes, as for a Python write (ruling 100). Departures from
-  Node: `cp` from a `@tool:` value stays deferred (ruling 119), and `cp` with `filter` or a non-string source is
-  `ERR_ML_FS_UNSUPPORTED`. The members are not in `MlFs`'s JSDoc or `agent_api_docs` until the switches come on (the
-  next PR); `tests/ml-fs-names.test.mjs` pins that text to main's.
+  FROM `attached/` works. A `copyFile` or `cp` stores the source's own bytes store-side, and no byte of the copy
+  passes through code; a read of the copy from code shows the fake of each registered secret, as a read of the source
+  does. A source that holds the fake as literal text is copied as that text, also onto a file that holds the value.
+  The source's hide is rechecked at commit. Departures from Node: `cp` from a `@tool:` value stays deferred (ruling
+  119), and `cp` with `filter` or a non-string source is `ERR_ML_FS_UNSUPPORTED`. The members are not in
+  `MlFs`'s JSDoc or `agent_api_docs` until the switches come on (the next PR); `tests/ml-fs-names.test.mjs` pins that text to main's.
 - **A failed raw `commitTx` keeps its transaction** (a stated limit, the coordinator's ruling on the #2299 red-team
   pass, 2026-12-15). A channel caller's `commitTx` that fails leaves the transaction and its writers open, and their
   pending bytes count in the session's room (`statfs`'s `used` includes them) until `abortTx`, the exec's end
