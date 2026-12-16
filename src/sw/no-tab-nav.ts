@@ -5,6 +5,7 @@ import type { RenderDescriptor } from "../contract";
 import { queueNavMove } from "./move-run";
 import { recordRunLog } from "./sw-run-log";
 import { privacyRefusal, sessionCovered } from "./sw-privacy";
+import { runCovered } from "./run-covered";
 
 /** How long the opened tab may take to load before the navigate reports it did not. */
 const NAV_LOAD_MS = 15000;
@@ -70,6 +71,9 @@ export async function navigateFromNoTab(runId: string, url: string): Promise<{ r
     if (!await siteOpenable(dest.origin)) return { result: `Error: ${noAccessText(dest.origin)} No tab was opened.` };
     // Privacy mode, "all tabs" (gate 7): no run opens a tab. The model reads the fixed text.
     if (await sessionCovered()) return { result: privacyRefusal("placement", { runId }) };
+    // Nor a run privacy mode covers by a page recorded for it (`runCovered`): its own navigate does not take it off that
+    // page. Before the tab opens, so nothing is opened or queued; the model reads the fixed text.
+    if (await runCovered(runId, null)) return { result: privacyRefusal("placement", { runId }) };
     const tab = await Promise.resolve(chrome.tabs.create({ url: dest.href, active: true })).catch((e) => ({ error: String((e as Error)?.message || e) }));
     if ("error" in tab || tab.id == null) return { result: "Error: the browser did not open a tab." };
     const loaded = await tabLoaded(tab.id);

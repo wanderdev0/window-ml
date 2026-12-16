@@ -931,7 +931,7 @@ export function NavDivider({ url }: { url: string }) {
         <div class="nav-divider" title={url}>
             <span class="nav-rule" aria-hidden="true" />
             <span class="nav-label">
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12h13M13 6l6 6-6 6" /></svg>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12h13M13 6l6 6-6 6" /></svg>
                 navigated to <b class="nav-url">{prettyUrl(url)}</b> · session resumed
             </span>
             <span class="nav-rule" aria-hidden="true" />
@@ -968,7 +968,7 @@ export function CapDivider({ stoppedAt, granted, text }: {
         <div class="nav-divider cap-divider">
             <span class="nav-rule" aria-hidden="true" />
             <span class="nav-label" {...cursorTipPlain(text ? `It said: ${text}` : "The run stopped at its step cap here, and was continued.")}>
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 5v14M10 12h9m-4-4 4 4-4 4" /></svg>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 5v14M10 12h9m-4-4 4 4-4 4" /></svg>
                 stopped at <b class="nav-url">{stoppedAt} steps</b>
                 {granted != null ? <> · continued with <b class="nav-url">{granted}</b></> : <> · continued</>}
             </span>
@@ -1007,7 +1007,7 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
                     </span>,
                 )}
             >
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
                 {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"} · after {fmtDur(r.afterMs)}
             </span>
             <span class="nav-rule" aria-hidden="true" />
