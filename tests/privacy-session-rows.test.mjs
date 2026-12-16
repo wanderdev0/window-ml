@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { SessionIndex } from "../src/session/session-index.ts";
+import { SessionServer } from "../src/session/session-server.ts";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground } = require("./helpers");
@@ -71,6 +72,35 @@ test("withholdPages clears a page-hosted session on the covered tab too, and the
     assert.doesNotMatch(JSON.stringify(row), /Own page|site\/own/);
 });
 
+// --- the server: what a chat page's port and a hub client's sink are sent when a row is cleared ---
+
+test("withholdPages sends the cleared row to every page and every sink (the hub connection's), with no address, title or new field", () => {
+    const index = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
+    // `row` as the worker's own server has it would scrub secrets; identity here, so only withholdPages changes the row.
+    const srv = new SessionServer(index, { runtime: () => ({ id: "local", name: "This browser", kind: "browser", online: true, capabilities: {} }), command: async () => ({ ok: false }), row: (r) => r });
+    const port = { messages: [], handlers: [], onDisconnect: { addListener() {} }, onMessage: { addListener(f) { port.handlers.push(f); } }, postMessage(m) { port.messages.push(structuredClone(m)); } };
+    srv.attach(port);
+    for (const h of port.handlers) h({ type: "sessions" });
+    // A hub client is served through `side.watch`, which sw-hub.ts binds to this server's `watch`: a sink like this one.
+    const sunk = [];
+    srv.watch({ index: (u) => sunk.push(structuredClone(u)), stream: () => {} });
+    srv.ingest(start("aaaa0001"), bgSrc);
+    srv.pageMoved(TAB, "https://site/later");
+    const before = sunk.filter((u) => u.type === "upsert").at(-1).session;
+    assert.match(JSON.stringify(before), /site\/later/, "positive control: the sink had the page");
+    sunk.length = 0; port.messages.length = 0;
+    srv.withholdPages("aaaa0001");
+    const toSink = sunk.filter((u) => u.type === "upsert").map((u) => u.session);
+    const toPort = port.messages.filter((m) => m.type === "index" && m.update.type === "upsert").map((m) => m.update.session);
+    assert.equal(toSink.length, 1, "the hub's sink is sent the cleared row once");
+    assert.deepEqual(toPort, toSink, "the chat page is sent the same row");
+    const row = toSink[0];
+    assert.deepEqual(row.page, { url: "", tabId: TAB });
+    assert.equal("currentPage" in row, false);
+    assert.doesNotMatch(JSON.stringify(row), /site\/|Start page/);
+    for (const k of Object.keys(row)) assert.ok(k in before, `no field the row did not have: ${k}`);
+});
+
 // --- the worker: a live run on tab 7, the switch changed the way the popup changes it ---
 
 const SITE = "https://site.example/page";
@@ -83,8 +113,8 @@ const off = { all: false, tabs: [], urls: {}, pending: [] };
 const thisTab = (id) => ({ all: false, tabs: [id], urls: {}, pending: [] });
 const ALL = { all: true, tabs: [], urls: {}, pending: [] };
 
-/** A worker with a run live on tab 7 (its first model call held), saved, watched by a chat page's port and by the sink a
- *  hub client is served from. `local` seeds storage (a switch already on). */
+/** A worker with a run live on tab 7 (its first model call held), saved, watched by a chat page's port (the server sends
+ *  a hub client's sink the same update, above). `local` seeds storage (a switch already on). */
 async function live({ local = {}, indexedDB } = {}) {
     let release;
     const held = new Promise((r) => { release = r; });
@@ -103,8 +133,6 @@ async function live({ local = {}, indexedDB } = {}) {
     bg.commit(7, { documentId: "doc-7", url: SITE });
     const port = bg.connect("ml-sessions", { url: "chrome-extension://test/sidebar/chat.html" });
     port.send({ type: "sessions" });
-    const hub = [];
-    bg.context.__mlWatchSessionsForTest({ index: (u) => hub.push(structuredClone(u)), stream: () => undefined });
     const rows = () => {
         const map = new Map();
         for (const m of port.messages) {
@@ -119,10 +147,12 @@ async function live({ local = {}, indexedDB } = {}) {
     try { hash = (await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 4 }, { keep: true })).hash; } catch { /* refused */ }
     const cover = async (v) => { bg.setLocal({ privacyMode: v }); for (let i = 0; i < 20; i++) await tick(); };
     const nav = async (url, n) => { bg.commit(7, { documentId: `doc-${n}`, url }); for (let i = 0; i < 20; i++) await tick(); };
-    return { bg, port, hub, rows, hash, release, cover, nav, row: () => rows().get(hash) };
+    return { bg, port, rows, hash, release, cover, nav, row: () => rows().get(hash) };
 }
-/** Everything that crossed to a client so far: the chat page's port and the hub's sink. */
-const crossed = (w) => JSON.stringify(w.port.messages.filter((m) => m.type === "index")) + JSON.stringify(w.hub);
+/** Everything that crossed to a client so far (a hub client's sink is sent the same updates, the server row above). */
+const crossed = (w) => JSON.stringify(w.port.messages.filter((m) => m.type === "index"));
+/** The rows of `hash` the chat page's port was sent (in a snapshot or an upsert), in order. */
+const sentRows = (w, from = 0) => w.port.messages.slice(from).filter((m) => m.type === "index").flatMap((m) => (m.update.type === "snapshot" ? m.update.sessions : m.update.type === "upsert" ? [m.update.session] : [])).filter((s) => s.id.hash === w.hash);
 
 test("covered at the start: the run is not placed, and no row anywhere names the tab's page", T, async () => {
     const w = await live({ local: { privacyMode: thisTab(7) } });
@@ -136,23 +166,24 @@ test("covered at the start: the run is not placed, and no row anywhere names the
 test("covered after the start with no navigation since: the row is sent again with no address and no title", T, async () => {
     const w = await live();
     assert.ok(await until(() => w.row()?.page?.url === SITE), "the row names the page while uncovered");
-    const hubBefore = w.hub.length;
+    const sentBefore = w.port.messages.length;
+    // A copy now: the harness's port keeps the objects it was posted, as a real port's serialization would not.
+    const was = structuredClone(w.row());
     await w.cover(thisTab(7));
     assert.ok(await until(() => w.row()?.page?.url === ""), JSON.stringify(w.row()?.page));
     assert.equal(w.row().page.title, undefined);
     assert.equal(w.row().page.tabId, 7, "it is still on its tab");
     assert.equal(w.row().currentPage, undefined);
-    const hubRow = w.hub.slice(hubBefore).filter((u) => u.type === "upsert" && u.session.id.hash === w.hash).at(-1)?.session;
-    assert.ok(hubRow, "the hub client is sent the new row, which replaces its copy");
-    assert.equal(hubRow.page.url, "");
-    assert.doesNotMatch(JSON.stringify(hubRow), /site\.example|Site title/);
-    const sentBefore = w.hub.slice(0, hubBefore).filter((u) => u.type === "upsert" && u.session.id.hash === w.hash).at(-1)?.session;
-    for (const k of Object.keys(hubRow)) assert.ok(k in sentBefore, `the row sent on cover adds no field: ${k}`);
-    assert.deepEqual(Object.keys(hubRow.page).sort(), ["tabId", "url"]);
+    const sent = sentRows(w, sentBefore).at(-1);
+    assert.ok(sent, "the client is sent the new row, which replaces its copy");
+    assert.equal(sent.page.url, "");
+    assert.doesNotMatch(JSON.stringify(sent), /site\.example|Site title/);
+    for (const k of Object.keys(sent)) assert.ok(k in was, `the row sent on cover adds no field: ${k}`);
+    assert.deepEqual(Object.keys(sent.page).sort(), ["tabId", "url"]);
     w.release();
 });
 
-test("covered, then navigated: no address is recorded, sent to a client or the hub, or stored", T, async () => {
+test("covered, then navigated: no address is recorded, sent to a client, or stored", T, async () => {
     const { IDBFactory } = require("fake-indexeddb");
     const indexedDB = new IDBFactory();
     const w = await live({ indexedDB });
