@@ -584,6 +584,18 @@ test("the editor: the arrows recall history only from the first or last line; a 
     assert.equal(input.value, "one\ntwo");
 });
 
+// --- completion: the console's source is the shape's, plus the names the text declares ---
+
+test("the console's completion: a name the text declares is offered, and what it holds is not looked up", () => {
+    const shape = { t: "object", keys: { inspector: { t: "object", keys: { run: { t: "object", keys: { init: { t: "number" } } } } } } };
+    const text = "for (const t of inspector.run.init.tools) t";
+    assert.deepEqual(V.consoleSuggest(text, text.length, shape).map((c) => c.label), ["t"]);
+    assert.deepEqual(V.consoleSuggest("const total = 1; to", 19, shape).map((c) => c.label), ["total"]);
+    assert.deepEqual(V.consoleSuggest("const total = 1; total.", 23, shape), [], "no shape for a declared name: nothing after its dot");
+    assert.deepEqual(V.consoleSuggest("inspector.run.", 14, shape).map((c) => c.label), ["init"], "the shape's completion still works");
+    assert.deepEqual(V.consoleSuggest("insp", 4, undefined), [], "before the first read there is no shape, and no name declared");
+});
+
 // --- entries: the echoed line is highlighted from the JavaScript parser's tokens, as text nodes ---
 
 test("an echoed line renders highlight spans whose text is exactly what was typed; markup in it stays text", async () => {

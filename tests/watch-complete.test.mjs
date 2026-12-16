@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { completeWatch, MAX_COMPLETIONS } = await import("../src/watch-complete.ts");
+const { declaredNames } = await import("../src/sidebar/code/js-syntax.ts");
 const { treeShape } = await import("../src/state-watch.ts");
 const { offeredMethods, MUTATING_METHODS } = await import("../src/readonly-exec/policy.ts");
 
@@ -126,4 +127,51 @@ test("HALTING: a huge or deep tree is described within bounds, and the list is c
     assert.ok(depth <= 10, `described ${depth} levels`);
     const many = Array.from({ length: 200 }, () => Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`k${i}`, { x: { y: 1 } }])));
     assert.ok(JSON.stringify(treeShape({ a: many, b: many, c: many })).length < 400_000, "the node budget holds");
+});
+
+// --- names the text declares (syntactic only: no value is read, nothing is evaluated) ---
+
+test("declaredNames: const/let/var, for-of and for-in bindings, arrow and function parameters, destructured names, in text order", () => {
+    assert.deepEqual(declaredNames("const a = 1; let b; var c = 2"), ["a", "b", "c"]);
+    assert.deepEqual(declaredNames("for (const t of xs) t; for (const k in o) k"), ["t", "k"]);
+    assert.deepEqual(declaredNames("xs.map((x, i) => x + i); function f(p, q) { return p }"), ["x", "i", "f", "p", "q"]);
+    assert.deepEqual(declaredNames("const { a, b: c } = o; const [d, e] = l"), ["a", "c", "d", "e"]);
+    assert.deepEqual(declaredNames("const a = 1; const a = 2"), ["a"], "once");
+});
+
+test("declaredNames: a property, a string and a comment that look like a declaration are not names; nor is the declaration being typed", () => {
+    assert.deepEqual(declaredNames('o.const = 1; ({ let: 2 }); "const s = 1"; // let z'), []);
+    assert.deepEqual(declaredNames("const fo", 8), [], "the name under the caret is the one being typed, not one to offer");
+    assert.deepEqual(declaredNames("const a = 1; const fo", 21), ["a"]);
+    assert.deepEqual(declaredNames("const t = 1; t", 14), ["t"], "a use after the declaration still sees it");
+});
+
+test("declaredNames: reads text only; any text, however broken, answers within bounds", () => {
+    assert.deepEqual(declaredNames("const ("), []);
+    assert.deepEqual(declaredNames("}}} for (const ["), []);
+    assert.ok(declaredNames("const a=1;".repeat(5000)).length <= 1);
+    assert.equal(declaredNames(Array.from({ length: 500 }, (_, i) => `const v${i} = ${i}`).join(";")).length, MAX_COMPLETIONS, "capped at what a list may hold");
+});
+
+test("a declared name is offered at a bare name, in the order declared, ahead of the roots, and is not offered after a dot", () => {
+    const got = (text, declared) => completeWatch(text, text.length, SHAPE, declared).map((c) => [c.label, c.kind]);
+    assert.deepEqual(got("tot", ["total", "t"]), [["total", "root"]]);
+    assert.deepEqual(got("in", ["index", "i"]), [["index", "root"], ["inspector", "root"]]);
+    assert.deepEqual(got("t", ["t"]), [["t", "root"]], "`t` after `for (const t of …)` offers `t`, though it is typed in full");
+    assert.deepEqual(got("inspector.t", ["t"]), [], "after a dot a declared name is not a member");
+    assert.deepEqual(got('"t', ["t"]), [], "inside a string nothing completes");
+    assert.deepEqual(got("Math", ["Math"]).length, 1, "a name that is also a root is listed once");
+});
+
+test("`window`, `fetch` and `document` are not offered at a bare name: the dialect has no such roots", () => {
+    for (const w of ["w", "wi", "f", "fe", "d", "do", "doc", "g", "gl"]) {
+        const got = labels(w);
+        for (const bad of ["window", "fetch", "document", "globalThis"]) assert.ok(!got.includes(bad), `${bad} offered for "${w}"`);
+    }
+});
+
+test("the shape completion is unchanged with declared names present (the rows above cover each form without them)", () => {
+    const text = "inspector.run.init.";
+    assert.deepEqual(completeWatch(text, text.length, SHAPE, ["task"]).map((c) => c.label), completeWatch(text, text.length, SHAPE).map((c) => c.label));
+    assert.deepEqual(completeWatch("insp", 4, SHAPE, []).map((c) => c.label), ["inspector"]);
 });
