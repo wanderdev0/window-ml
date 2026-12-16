@@ -584,6 +584,100 @@ test("the editor: the arrows recall history only from the first or last line; a 
     assert.equal(input.value, "one\ntwo");
 });
 
+// --- the run button and the run chords, as the bench has them ---
+
+const playButton = (host) => host.querySelector('.rstate .bench-play[aria-label="Run"]');
+const typeIn = (host, code) => { const input = consoleInput(host); return act(async () => { input.value = code; input.dispatchEvent(new win.Event("input", { bubbles: true })); }); };
+const press = (host, init) => act(async () => { consoleInput(host).dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); });
+
+test("run button: the bench's own, in the header bar beside `as of`, disabled while the input is empty or blank", async () => {
+    withConsole({ members: [], entries: [] }, {});
+    const host = await show({ members: [], entries: [] });
+    const b = playButton(host);
+    assert.ok(b, "a button with the bench's class and aria-label Run");
+    assert.equal(b.disabled, true, "nothing typed");
+    assert.equal(b.parentElement, host.querySelector(".rstate-asof").parentElement, "in the header row, beside `as of`");
+    assert.ok(b.compareDocumentPosition(host.querySelector(".rstate-asof")) & 2, "to its right");
+    assert.ok(b.querySelector("svg"), "the bench's play icon");
+    await typeIn(host, "   ");
+    assert.equal(playButton(host).disabled, true, "blank is empty");
+    await typeIn(host, "1 + 1");
+    assert.equal(playButton(host).disabled, false);
+});
+
+test("run button: one click sends exactly one run of what is typed, and clears the line", async () => {
+    V.consoleEntries.value = [];
+    const sent = withConsole({ members: [], entries: [] }, { "1 + 1": { expr: "1 + 1", value: 2 } });
+    const host = await show({ members: [], entries: [] });
+    await typeIn(host, "1 + 1");
+    await act(async () => { playButton(host).click(); });
+    assert.deepEqual(sent, [{ run: "r1", console: "1 + 1" }]);
+    assert.equal(consoleInput(host).value, "");
+    assert.equal(playButton(host).disabled, true, "empty again");
+    assert.equal(V.consoleEntries.value.length, 1);
+});
+
+test("run chords: Cmd+Enter and Ctrl+Enter send one each, Enter sends one, Shift+Enter sends none", async () => {
+    V.consoleEntries.value = [];
+    const sent = withConsole({ members: [], entries: [] }, {});
+    const host = await show({ members: [], entries: [] });
+    await typeIn(host, "a.b");
+    await press(host, { key: "Enter", metaKey: true });
+    assert.equal(sent.length, 1, "Cmd+Enter");
+    await typeIn(host, "c.d");
+    await press(host, { key: "Enter", ctrlKey: true });
+    assert.equal(sent.length, 2, "Ctrl+Enter");
+    await typeIn(host, "e.f");
+    await press(host, { key: "Enter", shiftKey: true });
+    assert.equal(sent.length, 2, "Shift+Enter");
+    await press(host, { key: "Enter" });
+    assert.deepEqual(sent.map((m) => m.console), ["a.b", "c.d", "e.f"], "Enter: one more, of the line Shift+Enter left");
+});
+
+test("run chords, with CodeMirror up: the editor is handed `onRun` (else Cmd/Ctrl+Enter is swallowed) and `submit`, and each sends one run", async () => {
+    V.consoleEntries.value = [];
+    const sent = withConsole({ members: [], entries: [] }, {});
+    let options;
+    win.__mlCodeEditor = { mount: (_parent, o) => { options = o; return { setValue() {}, getValue: () => "", focus() {}, setLineNumbers() {}, markLine() {}, flashLine: () => false, destroy() {} }; } };
+    try {
+        const host = await show({ members: [], entries: [] });
+        assert.equal(typeof options.onRun, "function");
+        assert.equal(typeof options.submit, "function");
+        assert.equal(options.language, "javascript");
+        await act(async () => { options.onChange("a.b"); });
+        await act(async () => { options.onRun(); });
+        assert.deepEqual(sent, [{ run: "r1", console: "a.b" }]);
+        await act(async () => { options.onChange("c.d"); });
+        await act(async () => { options.submit(); });
+        assert.deepEqual(sent.map((m) => m.console), ["a.b", "c.d"]);
+        assert.ok(host);
+    } finally { delete win.__mlCodeEditor; }
+});
+
+test("run button: while the console waits for its answer it shows the bench's running state, runs nothing more, and offers no Stop", async () => {
+    V.consoleEntries.value = [];
+    const sent = [];
+    let answer;
+    chrome.runtime.sendMessage = (msg, cb) => {
+        if (msg.payload.console === undefined) return cb({ data: { ts: 0, members: [], entries: [] } });
+        sent.push(msg.payload);
+        answer = () => cb({ data: { ts: 0, console: { expr: msg.payload.console, value: 1 } } });
+    };
+    const host = await show({ members: [], entries: [] });
+    await typeIn(host, "slow");
+    await act(async () => { playButton(host).click(); });
+    await typeIn(host, "next");
+    const b = playButton(host);
+    assert.ok(b.classList.contains("is-stop"), "the bench's running look");
+    assert.equal(b.disabled, true);
+    assert.equal(host.querySelector('.rstate .bench-play[aria-label="Stop"]'), null, "no Stop");
+    await act(async () => { b.click(); });
+    assert.equal(sent.length, 1);
+    await act(async () => { answer(); });
+    assert.equal(playButton(host).classList.contains("is-stop"), false);
+    assert.equal(playButton(host).disabled, false, "answered, and `next` is waiting to be run");
+});
+
 // --- completion: the console's source is the shape's, plus the names the text declares ---
 
 test("the console's completion: a name the text declares is offered, and what it holds is not looked up", () => {

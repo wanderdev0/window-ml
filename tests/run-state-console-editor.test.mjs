@@ -87,3 +87,19 @@ test("the bench's default stays Python: `def` is a keyword there and `const` is 
     const js = mount({ value: "const x = 1", language: "python" });
     assert.notEqual(js.parent.querySelector(".cm-content .hljs-keyword")?.textContent, "const");
 });
+
+// --- the run chords of an entry field: Enter, Mod-Enter and Ctrl-Enter each run it once; Shift+Enter never ---
+
+test("an entry field with onRun: Cmd/Ctrl+Enter runs once through onRun, Enter once through submit, Shift+Enter neither", () => {
+    const ran = [];
+    const { handle, press } = mount({ submit: () => ran.push("submit"), onRun: () => ran.push("run"), language: "javascript" });
+    handle.setValue("a");
+    press("Enter", { metaKey: true });
+    assert.deepEqual(ran, ["run"], "Cmd+Enter: one run");
+    press("Enter", { ctrlKey: true });
+    assert.deepEqual(ran, ["run", "run"], "Ctrl+Enter: one run");
+    press("Enter");
+    assert.deepEqual(ran, ["run", "run", "submit"], "Enter: one run");
+    press("Enter", { shiftKey: true });
+    assert.deepEqual(ran, ["run", "run", "submit"], "Shift+Enter: none");
+});
