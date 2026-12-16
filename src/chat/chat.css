@@ -1907,8 +1907,10 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
     margin: 2px 2px 6px; padding: 8px 12px; border: none; border-radius: 10px; background: var(--panel-2); color: var(--fg);
     font: inherit; font-size: 13.5px; outline: none;
 }
-/* The scrolling part of the list, under New tab and the rule. */
-.tp-list { overflow-y: auto; min-height: 36px; flex: 1 1 auto; }
+/* The scrolling part of the list, under New tab and the rule. Its scrollbar's room is reserved (`stable`), so filtering a
+   long list short, which takes the scrollbar away, never moves the rows' right-hand ends. The popup's own width is a
+   fixed figure from `placePop`, so it never depended on the scrollbar. */
+.tp-list { overflow-y: auto; scrollbar-gutter: stable; min-height: 36px; flex: 1 1 auto; }
 /* A row: icon, title, host, and a check on the chosen one. */
 .tp-row {
     display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: none; border-radius: 10px;
