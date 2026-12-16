@@ -1893,10 +1893,10 @@ async function gutterProbe(page, { pill, listName, filterName, query, rowText })
         const r = el.getBoundingClientRect();
         const list = el.querySelector(".tp-list");
         const row = [...el.querySelectorAll(".tp-title")].find((t) => t.textContent.includes(text));
-        const wrap = row.closest(".tp-rowwrap, .tp-row");
+        const wrap = row.closest(".tp-rowwrap") ?? row.closest(".tp-row");
         // The right-hand end of the row (host name, pin, check) is what an unreserved scrollbar pushes left.
         const ends = [...wrap.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right);
-        return { left: r.left, width: r.width, over: list.scrollHeight > list.clientHeight, textLeft: row.getBoundingClientRect().left, rowRight: wrap.getBoundingClientRect().right, rightmost: Math.max(...ends) };
+        return { left: r.left, width: r.width, over: list.scrollHeight > list.clientHeight, textLeft: row.getBoundingClientRect().left, rowRight: wrap.getBoundingClientRect().right, outsideRight: el.querySelector(".tp-fixed .tp-row").getBoundingClientRect().right, rightmost: Math.max(...ends) };
     }, rowText);
     const long = await measure();
     await pop.getByRole("searchbox", { name: filterName }).fill(query);
@@ -1905,6 +1905,10 @@ async function gutterProbe(page, { pill, listName, filterName, query, rowText })
     return { long, short };
 }
 function expectStable({ long, short }) {
+    // A row ABOVE the scrolling list (New tab, the default model) ends where the list's rows end, scrollbar or none.
+    for (const [state, m] of [["long", long], ["short", short]]) {
+        expect(Math.abs(m.outsideRight - m.rowRight), `${state}: row outside the list ends at ${m.outsideRight}, a row inside at ${m.rowRight}`).toBeLessThanOrEqual(0.5);
+    }
     expect(long.over, "the long list scrolls").toBe(true);
     expect(short.over, "the filtered list does not").toBe(false);
     expect(Math.abs(short.left - long.left), `popup left ${long.left} -> ${short.left}`).toBeLessThanOrEqual(0.5);
@@ -1919,10 +1923,10 @@ test("the model picker's text and popup stay put when filtering takes its scroll
     await page.evaluate(() => {
         const f = globalThis.__chatFake;
         for (let i = 0; i < 40; i++) f.models.push({ id: `bulk-model-${String(i).padStart(2, "0")}:7b`, where: "local" });
-        f.models.push({ id: "zeta-short:1b", where: "local" });
+        f.models.push({ id: "qwen-short:1b", where: "local" });
     });
     await askAgain(page);
-    const probe = await gutterProbe(page, { pill: page.getByRole("button", { name: /^Model:/ }), listName: "Model", filterName: "Filter models", query: "zeta", rowText: "zeta-short" });
+    const probe = await gutterProbe(page, { pill: page.getByRole("button", { name: /^Model:/ }), listName: "Model", filterName: "Filter models", query: "qwen", rowText: "qwen-short" });
     expectStable(probe);
     expect(errors).toEqual([]);
     await page.close();

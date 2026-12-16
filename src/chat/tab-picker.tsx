@@ -159,6 +159,7 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
             {p.open && p.popProps ? (
                 <div {...p.popProps} class="chat-menu tp-pop" aria-label="Where it runs">
                     <input {...p.filterProps} placeholder="Filter tabs" aria-label="Filter tabs" />
+                    <div class="tp-fixed">
                     <button type="button" role="option" aria-selected={value === "blank"} {...p.row("blank")}>
                         <span class="tp-fav tp-new" aria-hidden="true"><IconPlus /></span>
                         <span class="tp-title">New tab</span>
@@ -173,6 +174,7 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
                         </button>
                     ) : null}
                     <div class="tp-rule" role="separator" />
+                    </div>
                     {withheld > 0 && !p.q.trim() ? (
                         // Said, not silently dropped: a tab that is open but missing reads as a bug in the list.
                         <div class="tp-warn" role="note">
