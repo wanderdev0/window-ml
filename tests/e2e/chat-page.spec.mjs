@@ -792,6 +792,16 @@ test("the run state panel shows the LIVE turn: what it was asked, the gate it wa
         await expect(panel.locator(".rstate-console-entry")).toHaveCount(2);
         await expect(panel.locator(".rstate-code .cm-line")).toHaveCount(2);
         await consoleInput.press("Escape");
+        // The bench's ▶ in the header runs what is typed, once; Ctrl+Enter runs it too.
+        const play = chat.locator('.bench-play[aria-label="Run"]');
+        await expect(play).toBeEnabled();
+        await play.click();
+        await expect(panel.locator(".rstate-console-entry")).toHaveCount(3);
+        await expect(panel.locator(".rstate-console-entry").last()).toContainText("ml.current.messages");
+        await expect(play).toBeDisabled();
+        await consoleInput.fill("1 + 1");
+        await consoleInput.press("Control+Enter");
+        await expect(panel.locator(".rstate-console-entry")).toHaveCount(4);
         // The state list is the other tab.
         await panel.getByRole("tab", { name: "state" }).click();
         await expect(panel.locator('[data-group="console"]')).toHaveCount(0);
