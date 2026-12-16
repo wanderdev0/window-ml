@@ -3713,6 +3713,8 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
 .rstate .jt-row { font-size: 0.88em; }
 .rstate-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 8px 8px; }
 /* When the panel's snapshot was read, in the dock's bar. */
+/* The header row: `as of` and the console's ▶ Run, the time pushed to the right beside the button. */
+.rstate-head { display: flex; align-items: center; justify-content: flex-end; flex: none; gap: 2px; }
 .rstate-asof { color: var(--fg-faint); font-size: 0.85em; font-variant-numeric: tabular-nums; margin-left: auto; padding-right: 4px; }
 /* A group of members (`run`, `grants`), headed by its name, which folds it. */
 .rstate-group { margin-top: 4px; }

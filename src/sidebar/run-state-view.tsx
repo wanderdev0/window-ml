@@ -562,11 +562,11 @@ export function RunStateView({ run }: { run: string | null }) {
 
     return (
         <div class="rstate">
-            <PanelHead><>
+            <PanelHead><div class="rstate-head">
                 {dump ? <span class="rstate-asof" {...cursorTipOn(paneTip(`Read from the service worker, and from the page the run is on, every ${RUN_STATE_POLL_MS / 1000} s while this panel is open.`))}>
                     as of {new Date(dump.ts).toLocaleTimeString()}</span> : <span />}
                 {ready ? <RunButton running={waiting} disabled={!input.draft.trim()} onRun={input.submit} /> : null}
-            </></PanelHead>
+            </div></PanelHead>
             {error ? <div class="hint err">could not read the run's state: {error}</div>
                 : !run ? <div class="hint">Open a session to see what its run holds.</div> : null}
             {ready ? (
