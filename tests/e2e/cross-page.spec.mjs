@@ -45,6 +45,30 @@ async function startDyingBackend() {
     return { url: `http://127.0.0.1:${srv.address().port}/api/chat/completions`, stop: () => new Promise((r) => srv.close(r)) };
 }
 
+/** Start a handle-backed run on the page and keep its promise, so a test can cancel it and wait for it to end. */
+async function startCancellableRun(page, task) {
+    await page.evaluate((t) => {
+        window.__offlineRun = window.ml.createAgent({ env: false });
+        window.__offlineRunP = window.__offlineRun.run(t).catch(() => {});
+        return true;
+    }, task);
+}
+
+/**
+ * Cancel the handle-backed run after its assertions, wait for the page-side promise to settle and for the
+ * worker to drop the run, so teardown does not inherit a worker run still riding out its network-retry backoff.
+ */
+async function cancelRunAndWait(page) {
+    await expect.poll(() => page.evaluate(() => !!window.__offlineRun?.hash && !!window.__offlineRun?.bg), { timeout: 5000, message: "the run was background-hosted and minted its hash before cancel" }).toBe(true);
+    const hash = await page.evaluate(() => window.__offlineRun.hash);
+    await page.evaluate(async () => { window.__offlineRun.cancel(); await window.__offlineRunP; return true; });
+    await expect.poll(() => ext.sw.evaluate((h) => {
+        const s = globalThis.__mlRunStateForTest?.();
+        if (!s) return true;
+        return !(s.controllers.includes(h) || s.starting.includes(h) || s.activeRuns.some(([, ids]) => ids.includes(h)));
+    }, hash), { timeout: 10000, message: "the cancelled run left the worker's state" }).toBe(true);
+}
+
 const BACKEND = process.env.E2E_BACKEND;   // real-backend override (skips the fake)
 let ext, fake, site;
 
@@ -280,13 +304,14 @@ test("smoke: the extension loads and window.ml runs a one-shot agent @real-ok", 
     // Same-origin plain fetch → auto-approves → the run finishes both turns with no approval given.
     let before = fake.calls().length;
     fake.setScript([{ tool: "fetch_url", args: { url: site.url + "/data.json" } }, { content: "done" }]);
-    await page.evaluate(() => { window.ml.agent("read same-origin json", { env: false, approvalRouting: "external" }); return true; });
+    const sameRun = page.evaluate(() => window.ml.agent("read same-origin json", { env: false, approvalRouting: "external" }).catch(() => {}));
     await expect.poll(() => fake.calls().length - before, { timeout: 20000 }).toBe(2);
+    await sameRun;   // the run ENDED before the next script is set: its second call cannot land after the test
     expect((await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).length).toBe(0);   // no gate for same-origin
     // Cross-origin plain fetch → gates (a gate appears in the external channel).
     before = fake.calls().length;
     fake.setScript([{ tool: "fetch_url", args: { url: site.crossOrigin + "/data.json" } }, { content: "done" }]);
-    await page.evaluate(() => { window.ml.agent("read cross-origin json", { env: false, approvalRouting: "external" }); return true; });
+    const crossRun = page.evaluate(() => window.ml.agent("read cross-origin json", { env: false, approvalRouting: "external" }).catch(() => {}));
     await expect.poll(async () => (await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).length, { timeout: 15000 }).toBe(1);
     const [gate] = await ext.sw.evaluate(() => globalThis.__mlApprovals.list());
     expect(String(gate.tool)).toBe("fetch_url");
@@ -297,6 +322,7 @@ test("smoke: the extension loads and window.ml runs a one-shot agent @real-ok", 
     // it had not broken this file sooner is that a neighbouring test's own indexing bug happened to resolve
     // this gate by accident. Denying is also what the test MEANT — it asserts that a cross-origin fetch asks.
     await ext.sw.evaluate((key) => globalThis.__mlApprovals.resolve(key, false), gate.key);
+    await crossRun;   // the denied gate lets the run answer its second call and END before the page closes
     await page.close();
     await configureExtension(ext.sw, { debugMode: "off" });
 });
@@ -471,6 +497,7 @@ test("approval: resolving a gate clears the approve/deny box on other surfaces i
     if (BACKEND) return;
     const page = await ext.context.newPage();
     const steps = [];
+    let ended = false;
     await page.exposeFunction("__apEv", (e) => steps.push(e));
     await page.addInitScript(() => {
         if (window.top !== window) return;
@@ -481,7 +508,11 @@ test("approval: resolving a gate clears the approve/deny box on other surfaces i
     });
     await page.goto(site.url + "/");
     await waitForMl(page);
-    await watchRunEvents(ext, page, (d) => { if (d.kind === "agent-step") steps.push({ seq: d.seq, awaitingApproval: !!d.awaitingApproval, approval: d.approval || null, hasResult: d.result != null }); });   // the worker's events, which never reach the page
+    await watchRunEvents(ext, page, (d) => {
+        if (d.kind === "agent-step") steps.push({ seq: d.seq, awaitingApproval: !!d.awaitingApproval, approval: d.approval || null, hasResult: d.result != null });
+        else if (d.kind === "agent-result") ended = true;
+    });   // the worker's events, which never reach the page
+    const before = fake.calls().length;
     fake.setScript([
         { tool: "exec", args: { js: "window.__gate = 1; 'mutated'" } },   // a MUTATING exec -> out of the readonly dialect -> gates
         { content: "done" },
@@ -502,6 +533,11 @@ test("approval: resolving a gate clears the approve/deny box on other surfaces i
     // The page surface gets a DECIDED patch for that step (awaiting cleared, approval set, NO result yet) -
     // proving it clears BEFORE the tool's DONE (which carries the result).
     await expect.poll(() => steps.some((s) => s.seq === gateSeq && !s.awaitingApproval && s.approval === "user" && !s.hasResult), { timeout: 5000 }).toBe(true);
+    // Do not close the page while this run is still live: its next model call would land in a later test's fake
+    // window. Wait for the run to END — its second model call answered and the run-result event seen — so nothing
+    // of this test is still in flight when the next test's setScript resets the shared fake.
+    await expect.poll(() => ended, { timeout: 10000, message: "the approval test's run ended before the page closed" }).toBe(true);
+    await expect.poll(() => fake.calls().length - before, { timeout: 5000 }).toBe(2);
     await page.close();
 });
 
@@ -992,20 +1028,15 @@ test("cross-page (HUD card): a resume that navigates still shows the card on the
 // panel and the export's chat log scrambled. This asserts the follow-up's steps land AFTER turn 1's.
 test("cross-page: a HUD composer follow-up after a nav offsets its steps past the prior turn (no seq collision)", async () => {
     const page = await ext.context.newPage();
-    const evs = [];   // {agentId?} | {step, seq, tool}
-    await page.exposeFunction("__cpBase", (e) => evs.push(e));
-    await page.addInitScript(() => {
-        if (window.top !== window) return;
-        window.addEventListener("message", (e) => {
-            const d = e.data && e.data.__mlDebug;
-            if (!d) return;
-            if (d.kind === "agent") window.__cpBase({ agentId: d.id });
-            else if (d.kind === "agent-step") window.__cpBase({ step: d.step, seq: d.seq ?? null, tool: d.tool || null });
-        });
-    });
+    const evs = [];   // {kind:"agent", agentId} | {kind:"agent-step", step, seq, tool} | {kind:"agent-result", id, summary, error}
     await page.goto(site.url + "/");
     await waitForMl(page);
-    await watchRunEvents(ext, page, (d) => { if (d.kind === "agent") evs.push({ agentId: d.id }); else if (d.kind === "agent-step") evs.push({ step: d.step, seq: d.seq ?? null, tool: d.tool || null }); });   // the worker's events, which never reach the page
+    // The worker's events, which never reach the page (ML_DEBUG_TO_PAGE is not reposted to the page window).
+    await watchRunEvents(ext, page, (d) => {
+        if (d.kind === "agent") evs.push({ kind: d.kind, agentId: d.id });
+        else if (d.kind === "agent-step") evs.push({ kind: d.kind, step: d.step, seq: d.seq ?? null, tool: d.tool || null });
+        else if (d.kind === "agent-result") evs.push({ kind: d.kind, id: d.id, summary: d.summary, error: d.error });
+    });
 
     const before = fake.calls().length;
     fake.setScript([
@@ -1017,8 +1048,11 @@ test("cross-page: a HUD composer follow-up after a nav offsets its steps past th
     await page.evaluate(() => { window.ml.createAgent({ env: false }).run("Go to step 2 and read the code."); return true; });
     await expect.poll(() => new URL(page.url()).pathname, { timeout: 20000 }).toBe("/step2");
     await expect.poll(() => fake.calls().length - before, { timeout: 20000 }).toBe(3);
-    const hash = evs.find((e) => e.agentId)?.agentId;
-    expect(hash, "captured the run hash").toBeTruthy();
+    // The events ride an async playwright binding, so they can still land after the poll on fake.calls() returned.
+    // Wait for the run's start event (the hash), then for turn 1's END event before freezing turn 1's boundary.
+    await expect.poll(() => evs.find((e) => e.agentId)?.agentId, { timeout: 15000 }).toBeTruthy();
+    const hash = evs.find((e) => e.agentId).agentId;
+    await expect.poll(() => evs.some((e) => e.kind === "agent-result" && e.id === hash), { timeout: 15000 }).toBe(true);
 
     // The boundary turn 1 reached — the follow-up must continue PAST it, not collide.
     const turn1Max = Math.max(...evs.filter((e) => e.step != null).map((e) => e.step));
@@ -1041,7 +1075,7 @@ test("cross-page: a HUD composer follow-up after a nav offsets its steps past th
     expect(Math.max(...followSteps.map((e) => e.step)), "follow-up steps continue past turn 1").toBeGreaterThan(turn1Max);
     const followSeqs = evs.slice(mark).filter((e) => e.seq != null).map((e) => e.seq);
     expect(followSeqs.length, "the follow-up made a seq'd tool step").toBeGreaterThan(0);
-    expect(followSeqs.every((sq) => !turn1Seqs.has(sq)), "follow-up seqs don't collide with turn 1's").toBe(true);
+    expect(followSeqs.every((sq) => !turn1Seqs.has(sq)), `follow-up seqs [${followSeqs}] don't collide with turn 1's [${[...turn1Seqs]}]`).toBe(true);
     await page.close();
 });
 
@@ -1091,9 +1125,12 @@ test("cross-domain durable resume: an SW restart during the cross-origin nav (si
     const page = await ext.context.newPage();
     await page.goto(site.url + "/");
     await waitForMl(page);
+    const results = [];
+    await watchRunEvents(ext, page, (d) => { if (d.kind === "agent-result") results.push({ id: d.id, summary: d.summary, error: d.error }); });
     const before = fake.calls().length;
     fake.setScript([
         { tool: "navigate", args: { url: site.crossOrigin + "/" } },   // cross-origin → gates for consent
+        { tool: "navigate", args: { url: "http://127.0.0.1:9/" } },    // another new origin → gates again; left unanswered so the eviction orphans the loop at a gate
         { tool: "findByText", args: { text: "XDOMAIN" } },             // runs ON the destination after re-adopt
         { content: "Continued after the grant restarted the worker." },
     ]);
@@ -1102,17 +1139,27 @@ test("cross-domain durable resume: an SW restart during the cross-origin nav (si
     const [gate] = await ext.sw.evaluate(() => globalThis.__mlApprovals.list());
     await ext.sw.evaluate((key) => globalThis.__mlApprovals.resolve(key, true), gate.key);   // approve the crossing
     await expect.poll(() => new URL(page.url()).host, { timeout: 20000 }).toBe(new URL(site.crossOrigin).host);   // it landed on the other origin
+    // The run's next turn asks to cross to another new origin, which opens a second gate. Leave it unanswered:
+    // the loop is now gate-suspended, so the eviction orphans it exactly as a real eviction does (its finally
+    // never runs, so the snapshot survives).
+    await expect.poll(async () => (await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).length, { timeout: 15000 }).toBe(1);
+    const [gated] = await ext.sw.evaluate(() => globalThis.__mlApprovals.list());
+    expect(gated.tool).toBe("navigate");
+    expect(gated.arguments.url).toBe("http://127.0.0.1:9/");
+    expect(fake.calls().length - before).toBe(2);
 
     // The site grant restarts the worker mid-nav → drop in-memory state (durable snapshot survives on disk).
     await ext.sw.evaluate(() => globalThis.__mlEvictForTest());
+    expect(await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).toHaveLength(0);   // the gate is gone
     // The site grant: the destination may use window.ml from here (granted before the reload, as a grant precedes the
     // document it covers; a hidden destination's document gets the run's tools in our world and no window.ml, SITE_PRESENCE.md step 3).
     await approveOrigin(ext.context.serviceWorkers().at(-1), site.crossOrigin);
     // The grant re-injects the content script = a fresh CONTENT_READY on the destination origin.
     await page.reload();
     await waitForMl(page);
-    // The run must RECOVER and finish (findByText + answer) — not vanish.
-    await expect.poll(() => fake.calls().length - before, { timeout: 20000 }).toBeGreaterThanOrEqual(3);
+    // The run must RECOVER and finish (findByText on the destination + answer) — not vanish.
+    await expect.poll(() => results.some((r) => !r.error && r.summary === "Continued after the grant restarted the worker."), { timeout: 20000 }).toBe(true);
+    expect(fake.calls().length - before).toBe(4);
     await page.close();
 });
 
@@ -1377,13 +1424,14 @@ test("backend offline (HUD card): a dead backend surfaces a 'Backend unreachable
     const page = await ext.context.newPage();
     await page.goto(site.url + "/");
     await waitForMl(page);
-    await page.evaluate(() => { window.ml.agent("Say hi.", { env: false }).catch(() => {}); return true; });
+    await startCancellableRun(page, "Say hi.");
 
     const card = () => page.frames().filter((f) => f.url().includes("sidebar.html") && !f.isDetached()).pop();
     // The dead box surfaces as the offline card ("Backend unreachable") or, while collapsed, the offline orb
     // ("Backend down") — either is the fix (vs the old silent "Starting…" that hung forever).
     await expect.poll(async () => { const f = card(); try { return f ? ((await f.locator("body").textContent()) || "") : ""; } catch { return ""; } }, { timeout: 25000 }).toMatch(/Backend (unreachable|down)/i);
 
+    await cancelRunAndWait(page);
     await configureExtension(ext.sw, { chatUrl: fake.url, debugMode: "off" });   // restore for later tests
     await page.close();
 });
@@ -1395,13 +1443,14 @@ test("backend offline (overlay panel): a dead backend surfaces the top offline b
     const page = await ext.context.newPage();
     await page.goto(site.url + "/");
     await waitForMl(page);
-    await page.evaluate(() => { window.ml.agent("Say hi.", { env: false }).catch(() => {}); return true; });
+    await startCancellableRun(page, "Say hi.");
 
     const sb = () => page.frames().filter((f) => f.url().includes("sidebar.html") && !f.isDetached()).pop();
     await clickInShell(page, "sidebar", "#ml-sb-tab");   // open the overlay panel (banner is in the app body regardless)
     await expect.poll(async () => { const f = sb(); try { return f ? await f.locator(".backend-offline").count() : 0; } catch { return 0; } }, { timeout: 25000 }).toBeGreaterThanOrEqual(1);
     await expect(sb().locator(".backend-offline")).toContainText("Backend unreachable");
 
+    await cancelRunAndWait(page);
     await configureExtension(ext.sw, { chatUrl: fake.url, debugMode: "off" });   // restore
     await page.close();
 });
@@ -1415,7 +1464,7 @@ test("backend offline (mid-run): a server that dies after a step surfaces offlin
     const page = await ext.context.newPage();
     await page.goto(site.url + "/");
     await waitForMl(page);
-    await page.evaluate(() => { window.ml.agent("Find the Step text, then summarise.", { env: false }).catch(() => {}); return true; });
+    await startCancellableRun(page, "Find the Step text, then summarise.");
 
     const sb = () => page.frames().filter((f) => f.url().includes("sidebar.html") && !f.isDetached()).pop();
     // The run started (a session materialised) and then the box died → the offline state surfaces instead of
@@ -1424,6 +1473,7 @@ test("backend offline (mid-run): a server that dies after a step surfaces offlin
     await expect.poll(async () => { const f = sb(); try { return f ? await f.locator(".row").count() : 0; } catch { return 0; } }, { timeout: 25000 }).toBeGreaterThanOrEqual(1);
     await expect.poll(async () => { const f = sb(); try { return f ? await f.locator(".backend-offline").count() : 0; } catch { return 0; } }, { timeout: 25000 }).toBeGreaterThanOrEqual(1);
 
+    await cancelRunAndWait(page);
     await dying.stop().catch(() => {});
     await configureExtension(ext.sw, { chatUrl: fake.url, debugMode: "off" });   // restore
     await page.close();
