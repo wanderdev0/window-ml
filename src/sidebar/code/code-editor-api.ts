@@ -41,8 +41,9 @@ export interface CodeEditorOptions {
      * row (the first, by default).
      */
     suggest?(code: string, caret: number): EditorSuggestion[];
-    /** `plain`: no language, so no Python highlighting or completion (the console's text is JavaScript). Default `python`. */
-    language?: "python" | "plain";
+    /** `plain`: no language. `javascript`: JavaScript highlighting, with no completion of its own (the console's text is
+     *  JavaScript; names come from `suggest`). Default `python`. */
+    language?: "python" | "plain" | "javascript";
     /** Draw a line-number gutter. Later changes go through {@link CodeEditorHandle.setLineNumbers}. */
     lineNumbers?: boolean;
 }

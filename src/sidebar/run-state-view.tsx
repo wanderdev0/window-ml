@@ -9,6 +9,7 @@ import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { JsonNode, copyableValue } from "./transcript/json-tree";
 import { PanelHead } from "./panel-head";
+import { highlightJs } from "./code/js-syntax";
 import { TipText, cursorTipOn, type CtxItem } from "./ui-kit";
 import { useCopy } from "./copy-hash";
 import { MAX_CONSOLE_CHARS, MAX_NOTE_CHARS, MAX_SHARED_WATCHES, MAX_WATCH_CHARS, MAX_WATCHES, SHARED_WATCHES_KEY, WATCH_NOTES_KEY, panelPath, shareable, watchNotes, type ConsoleResult, type WatchResult, type WatchShape } from "../state-watch";
@@ -405,7 +406,7 @@ function ConsoleRow({ e }: { e: ConsoleEntry }) {
         <div class="rstate-console-entry">
             <div class="jt-row rstate-console-code">
                 <span class="rstate-console-prompt" aria-hidden="true">›</span>
-                <code class="rstate-console-text">{e.code}</code>
+                <code class="rstate-console-text">{highlightJs(e.code).map((r, i) => (r.cls ? <span key={i} class={r.cls}>{r.text}</span> : r.text))}</code>
                 <span class="rstate-trail">
                     {pinnable ? <button class="rstate-copy" aria-label={`Watch ${e.code}`} onClick={() => addWatch(e.code)}
                         {...cursorTipOn(paneTip("Watch this: re-read it every two seconds, above"))}><IconEye /></button> : null}
@@ -440,7 +441,7 @@ function ConsoleInput({ run, shape, placeholder, onRan }: { run: string; shape: 
         runConsole(run, code);
         onRan();
     };
-    return <CodeEditor class="bench-code rstate-code" value={draft} onChange={(v) => setDraft(v.slice(0, MAX_CONSOLE_CHARS))} language="plain"
+    return <CodeEditor class="bench-code rstate-code" value={draft} onChange={(v) => setDraft(v.slice(0, MAX_CONSOLE_CHARS))} language="javascript"
         placeholder={placeholder} submit={submit} recall={recall} suggest={(code, caret) => completeWatch(code, caret, shape)} />;
 }
 

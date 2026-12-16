@@ -9,31 +9,16 @@
 
 import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, completionStatus, moveCompletionSelection, selectedCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { javascript } from "@codemirror/lang-javascript";
 import { globalCompletion, localCompletionSource, python } from "@codemirror/lang-python";
 import { HighlightStyle, bracketMatching, indentUnit, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { Compartment, EditorState, RangeSet, StateEffect, type StateEffectType, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, GutterMarker, drawSelection, gutterLineClass, highlightActiveLine, keymap, lineNumbers, placeholder, rectangularSelection } from "@codemirror/view";
-import { tags as t } from "@lezer/highlight";
+import { HLJS_TAGS } from "./code/hljs-tags";
 import type { CodeEditorHandle, CodeEditorOptions, EditorSuggestion } from "./code/code-editor-api";
 
-// Token colours come from the Atom One stylesheet the sidebar already swaps on theme change
-// (prefs.ts), by emitting the same `hljs-*` class names highlight.js does instead of colours of our
-// own. So the editor matches every rendered code block exactly, follows a light/dark switch with no
-// work, and a future theme swap moves both together — three things a second palette would break.
-const HLJS_STYLE = HighlightStyle.define([
-    { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], class: "hljs-comment" },
-    { tag: [t.keyword, t.controlKeyword, t.definitionKeyword, t.moduleKeyword, t.operatorKeyword, t.self], class: "hljs-keyword" },
-    { tag: [t.string, t.special(t.string), t.escape, t.regexp], class: "hljs-string" },
-    { tag: [t.number, t.integer, t.float], class: "hljs-number" },
-    { tag: [t.bool, t.null, t.atom], class: "hljs-literal" },
-    { tag: [t.function(t.variableName), t.function(t.definition(t.variableName))], class: "hljs-title" },
-    { tag: [t.standard(t.variableName), t.standard(t.name)], class: "hljs-built_in" },
-    { tag: [t.className, t.definition(t.className)], class: "hljs-built_in" },
-    { tag: [t.propertyName, t.attributeName], class: "hljs-attr" },
-    { tag: [t.meta, t.annotation], class: "hljs-meta" },
-    { tag: t.typeName, class: "hljs-type" },
-    { tag: t.invalid, class: "hljs-deletion" },
-]);
+// Token colours: the code blocks' own `hljs-*` classes (code/hljs-tags.ts), so a light/dark switch moves the editor with them.
+const HLJS_STYLE = HighlightStyle.define(HLJS_TAGS);
 
 // Structure only. Everything with a colour reads a sidebar CSS variable, so the editor re-themes with
 // the rest of the panel rather than holding a copy of the palette. The code SURFACE reads the code theme's own
@@ -247,7 +232,8 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         if (!selectedCompletion(view.state)) moveCompletionSelection(true)(view);
         return acceptCompletion(view);
     } }] : [];
-    const plain = options.language === "plain";
+    // JavaScript for highlighting only: its global-scope completion stays off (the console's names come from `suggest`).
+    const language = options.language === "plain" ? [] : options.language === "javascript" ? javascript() : python();
     return [
         numbering.of(gutterFor(!!options.lineNumbers)),
         markField,
@@ -265,7 +251,7 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         options.suggest ? autocompletion({ override: [suggestSource(options.suggest)], selectOnOpen: false })
             : options.complete ? autocompletion({ override: [withRemote(options.complete)] }) : autocompletion(),
         indentUnit.of("    "),
-        plain ? [] : python(),
+        language,
         syntaxHighlighting(HLJS_STYLE),
         THEME,
         options.placeholder ? placeholder(options.placeholder) : [],
