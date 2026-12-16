@@ -72,29 +72,43 @@ const byName = (r) => Object.fromEntries((r.bench?.vars ?? []).map((v) => [v.nam
 // --- the value ---
 
 test("a kept variable is listed with a bounded one-line repr beside its name and type", { skip, timeout: 180000 }, async () => {
-    const r = await bench("n = 7\nxs = [1, 2, 3]\ns = 'a' * 5000\nd = {'k': [1, 2]}\ntext = 'line one\\nline two'\nbig_list = list(range(1000))");
+    const r = await bench("n = 7\nxs = [1, 2, 3]\ns = 'a' * 5000\nd = {'k': [1, 2]}\ntext = 'line one\\nline two'\nbig_list = list(range(1000))\nt1 = (1,)\ndq = __import__('collections').deque([1, 2])\nod = __import__('collections').OrderedDict(a=1)");
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
     assert.equal(v.n.repr, "7");
     assert.equal(v.n.type, "int");
     assert.equal(v.xs.repr, "[1, 2, 3]");
     assert.equal(v.d.repr, "{'k': [1, 2]}");
+    assert.equal(v.t1.repr, "(1,)");
+    assert.equal(v.dq.repr, "deque([1, 2])");
+    assert.equal(v.od.repr, "OrderedDict([('a', 1)])");
     assert.ok(v.s.repr.length <= PY_VAR_REPR_MAX && v.s.repr.endsWith("…"), `a 5000-char string is cut: ${v.s.repr}`);
     assert.ok(!/\n/.test(v.text.repr), "one line: " + JSON.stringify(v.text.repr));
-    assert.equal(v.big_list.repr, "<list, len() = 1000>", "a container over the per-level cap is not repr'd");
+    assert.equal(v.big_list.repr.length, PY_VAR_REPR_MAX, "a long list is drawn element by element until the cap");
+    assert.ok(v.big_list.repr.startsWith("[0, 1, 2, 3, 4, ") && v.big_list.repr.endsWith("…"), v.big_list.repr);
 });
 
-test("the per-level caps and the depth cap follow pydevd's SafeRepr: 60 at the top, 20 inside, two levels", { skip, timeout: 180000 }, async () => {
-    const r = await bench("at60 = list(range(60))\nat61 = list(range(61))\ninner20 = [list(range(20))]\ninner21 = [list(range(21))]\ntwo = [[1]]\nthree = [[[1]]]\nd60 = {i: 0 for i in range(60)}\nd61 = {i: 0 for i in range(61)}");
+test("a container of another type over the per-level cap is shown as its type and length, never repr'd", { skip, timeout: 180000 }, async () => {
+    // pydevd's SafeRepr walks list/tuple/set/frozenset/deque/dict/OrderedDict itself; any other container (a Counter, a
+    // defaultdict, a list subclass with its own repr) is repr'd whole only when it is small, else `<Type, len() = N>`.
+    const r = await bench("import collections as c\nclass Sub(list):\n    def __repr__(self): return 'SUB'\nsmall = c.Counter('ab')\nc60 = c.Counter(range(60))\nc61 = c.Counter(range(61))\nbigc = c.Counter(range(10**6))\ndd = c.defaultdict(int, {i: 1 for i in range(100)})\nsub = Sub(range(61))\nnested = [c.Counter(range(21))]");
+    assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
-    assert.match(v.at60.repr, /^\[0, 1, 2, /, "60 is within the cap");
-    assert.equal(v.at61.repr, "<list, len() = 61>");
-    assert.match(v.inner20.repr, /^\[\[0, 1, /);
-    assert.equal(v.inner21.repr, "<list, len() = 1>", "an inner list over 20 makes its holder long");
+    assert.match(v.small.repr, /^Counter\(\{'a': 1, 'b': 1\}\)$/);
+    assert.match(v.c60.repr, /^Counter\(/);
+    assert.equal(v.c61.repr, "<Counter, len() = 61>");
+    assert.equal(v.bigc.repr, "<Counter, len() = 1000000>");
+    assert.equal(v.dd.repr, "<defaultdict, len() = 100>");
+    assert.equal(v.sub.repr, "<Sub, len() = 61>");
+    assert.equal(v.nested.repr, "[<Counter, len() = 21>]", "inside a list the cap is 20");
+});
+
+test("the depth cap: two levels are drawn and a third is cut, as pydevd's SafeRepr does", { skip, timeout: 180000 }, async () => {
+    const r = await bench("two = [[1]]\nthree = [[[1]]]\ndeep = {'a': {'b': {'c': 1}}}");
+    const v = byName(r);
     assert.equal(v.two.repr, "[[1]]");
-    assert.equal(v.three.repr, "<list, len() = 1>", "past two levels");
-    assert.match(v.d60.repr, /^\{0: 0, /);
-    assert.equal(v.d61.repr, "<dict, len() = 61>");
+    assert.equal(v.three.repr, "[[[...]]]");
+    assert.equal(v.deep.repr, "{'a': {'b': {...}}}");
 });
 
 // --- the cap ---
@@ -157,40 +171,39 @@ test("a person's class is drawn by its own __repr__", { skip, timeout: 180000 },
     assert.equal(v.boxed.repr, "[Mine<7>, 3]");
 });
 
-test("a person's __repr__ fires at most once per drawn element: a list over the cap fires none", { skip, timeout: 180000 }, async () => {
-    const r = await bench("calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\none = Mine()\nbig = [one] * 100\nbigger = [Mine() for _ in range(10**5)]");
-    const v = byName(r);
-    assert.equal(v.big.repr, "<list, len() = 100>");
-    assert.equal(v.bigger.repr, "<list, len() = 100000>");
-    // `one` itself is drawn once.
-    assert.equal(v.one.repr, "MINE");
-    assert.match((await bench("print(len(calls))")).stdout, /^1\s*$/m, "only `one` was drawn; the two long lists fired nothing");
-});
+const COUNTED = "calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\n";
 
-test("a person's __repr__ in a list within the cap fires only for the elements drawn before the cut", { skip, timeout: 180000 }, async () => {
-    const r = await bench("calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\nxs = [Mine() for _ in range(50)]\ncalls.clear()");
+test("a person's __repr__ fires at most once per drawn element: a list of 100 fires only for those that fit the cap", { skip, timeout: 180000 }, async () => {
+    const r = await bench(COUNTED + "xs = [Mine() for _ in range(100)]\ncalls.clear()");
     const v = byName(r);
     const drawn = (v.xs.repr.match(/MINE/g) ?? []).length;
-    assert.ok(drawn >= 5 && drawn < 50, `positive control: some drawn, the rest cut: ${v.xs.repr}`);
+    assert.ok(drawn >= 5 && drawn < 30, `positive control: some drawn, the rest cut: ${v.xs.repr}`);
     const fired = Number((await bench("print(len(calls))")).stdout.trim());
     assert.ok(fired >= drawn && fired <= drawn + 1, `fired ${fired} for ${drawn} drawn`);
+});
+
+test("a top-level object's __repr__ fires once per listing", { skip, timeout: 180000 }, async () => {
+    await bench(COUNTED + "one = Mine()\ncalls.clear()");
+    const fired = Number((await bench("print(len(calls))")).stdout.trim());
+    assert.equal(fired, 1, "the first cell's listing drew `one` once (this cell's own listing comes after its print)");
 });
 
 test("a list that contains itself is drawn finite", { skip, timeout: 180000 }, async () => {
     const r = await bench("loop = [1]\nloop.append(loop)\nd = {}\nd['me'] = d");
     const v = byName(r);
-    assert.equal(v.loop.repr, "<list, len() = 2>");
-    assert.equal(v.d.repr, "<dict, len() = 1>");
+    assert.equal(v.loop.repr, "[1, [...]]");
+    assert.equal(v.d.repr, "{'me': {...}}");
 });
 
-test("a container of ten million items is drawn within the bound, with no whole-container repr", { skip, timeout: 180000 }, async () => {
-    const r = await bench("calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'MINE'\nbig = [Mine()] * 10**7\nbigset = set(range(10**6))\nbigstr = 'é' * 10**8\nbigbytes = b'z' * 10**8");
+test("a container of ten million items is drawn within the bound, element by element and never whole", { skip, timeout: 180000 }, async () => {
+    const r = await bench(COUNTED + "big = [Mine()] * 10**7\nbigset = set(range(10**6))\nbigstr = 'é' * 10**8\nbigbytes = b'z' * 10**8\ncalls.clear()");
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
-    assert.equal(v.big.repr, "<list, len() = 10000000>");
-    assert.equal(v.bigset.repr, "<set, len() = 1000000>");
+    assert.ok(v.big.repr.startsWith("[MINE, MINE, ") && v.big.repr.length <= PY_VAR_REPR_MAX, v.big.repr);
+    assert.ok(v.bigset.repr.startsWith("{0, 1, 2"), v.bigset.repr);
     for (const k of ["bigstr", "bigbytes"]) assert.ok(v[k].repr.length <= PY_VAR_REPR_MAX && v[k].repr.endsWith("…"), `${k}: ${v[k].repr}`);
-    assert.match((await bench("print(len(calls))")).stdout, /^0\s*$/m);
+    const fired = Number((await bench("print(len(calls))")).stdout.trim());
+    assert.ok(fired > 0 && fired < 40, `a visit counter: ${fired} calls for ten million items`);
 });
 
 test("numpy and pandas are drawn by their own summarising repr, within the cap", { skip, timeout: 180000 }, async () => {
