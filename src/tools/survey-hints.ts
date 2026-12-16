@@ -81,7 +81,7 @@ export const SURVEY_HINTS = Object.freeze({
     where(has: HasTool): string {
         const v = via(["pageInfo"], has);
         if (v.whole) return "check where you are (pageInfo) before acting";
-        return v.code ? "check where you are (`location.href` in exec) before acting" : "check where you are before acting";
+        return v.code ? "check where you are (`document.URL` in exec) before acting" : "check where you are before acting";
     },
     /**
      * The sentence "Verify the CURRENT page (look / findByText)" after a navigation mid-call.

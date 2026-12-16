@@ -79,6 +79,6 @@ test("`where`'s snippet runs free and returns the page's URL, the place the sent
     const { SURVEY_HINTS } = await import("../src/tools/survey-hints.ts");
     const text = SURVEY_HINTS.where((n) => n === "exec");
     const [js] = [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
-    assert.equal(js, "location.href");
+    assert.equal(js, "document.URL");
     assert.equal(await survey(js), "https://site.example/", "free (it resolves: no ask, no NotInDialect) and the page's own URL");
 });

@@ -101,7 +101,7 @@ the switch drops a tool only when `exec` is offered).
 | --- | --- | --- | --- |
 | `resee` | "Re-run look/findByText to see {X}." | "Re-run look or survey again in exec to see {X}." | click, type, a verify in the worker, scroll, wait |
 | `readNext` | "— read it with look/findByText next" | "— read it with look or an exec survey next" | a verify with no vision model |
-| `where` | "check where you are (pageInfo) before acting" | WHERE_CODE_FORM | a navigation that did not load |
+| `where` | "check where you are (pageInfo) before acting" | "check where you are (`document.URL` in exec) before acting" | a navigation that did not load |
 | `afterNav` | "Verify the CURRENT page (look / findByText)" | "Verify the CURRENT page (look, or survey it in exec)" | a call the page navigated away from |
 | `legend` | "(use these selectors with click/type/findByText)" | "(use these selectors with click/type, or in exec)" | the DOM legend of look, locate and a verify |
 
