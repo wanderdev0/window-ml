@@ -981,6 +981,8 @@ test("the bench KEEPS its variables between runs — listed, completable, and re
         // The output pane's `variables` tab lists it, with its type.
         await frame.locator(".bench-tab", { hasText: "variables" }).click();
         await expect(frame.locator(".bench-env-vars li", { hasText: "grid" })).toContainText("ndarray");
+        // …and its VALUE, one bounded line from the sandbox, drawn as text beside the type.
+        await expect(frame.locator(".bench-env-vars li", { hasText: "grid" }).locator(".bench-env-val")).toContainText("array(");
         // …and ONLY it: the worker's per-run inputs (INJECTED_IMAGE_B64/INJECTED_TABLES_JSON) were set in the
         // bench namespace too, and listed as two kept variables no script had defined.
         await expect(frame.locator(".bench-env-vars li")).toHaveCount(1);
