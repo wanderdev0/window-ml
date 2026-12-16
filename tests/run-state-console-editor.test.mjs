@@ -31,6 +31,8 @@ function mount(options) {
     return { handle, press, parent };
 }
 
+// --- the entry field's keys: Enter submits, Shift+Enter is a new line, the arrows recall, and the bench's editor is left alone ---
+
 test("an entry field: Enter submits and is claimed, Shift+Enter is a new line and submits nothing", () => {
     let ran = 0;
     const { handle, press } = mount({ submit: () => { ran++; }, language: "plain" });
@@ -94,10 +96,12 @@ test("an entry field with onRun: Cmd/Ctrl+Enter runs once through onRun, Enter o
     const ran = [];
     const { handle, press } = mount({ submit: () => ran.push("submit"), onRun: () => ran.push("run"), language: "javascript" });
     handle.setValue("a");
-    press("Enter", { metaKey: true });
-    assert.deepEqual(ran, ["run"], "Cmd+Enter: one run");
+    // CodeMirror's Mod is Cmd on a Mac and Ctrl elsewhere, decided from the same `navigator.platform` it reads at import.
+    const mod = /Mac/.test(globalThis.navigator?.platform ?? "") ? { metaKey: true } : { ctrlKey: true };
+    press("Enter", mod);
+    assert.deepEqual(ran, ["run"], "Mod+Enter: one run");
     press("Enter", { ctrlKey: true });
-    assert.deepEqual(ran, ["run", "run"], "Ctrl+Enter: one run");
+    assert.deepEqual(ran, ["run", "run"], "Ctrl+Enter: one run, on any platform");
     press("Enter");
     assert.deepEqual(ran, ["run", "run", "submit"], "Enter: one run");
     press("Enter", { shiftKey: true });
