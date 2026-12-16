@@ -47,6 +47,14 @@ interface CodeEditorProps {
     /** A completion backend beyond the static list (the bench passes Jedi-in-the-sandbox). Only CodeMirror
      *  asks it; the textarea fallback has no completion to offer. */
     complete?: CodeEditorOptions["complete"];
+    /** Enter runs and Shift+Enter is a new line (see {@link CodeEditorOptions.submit}). The textarea fallback does the same. */
+    submit?(): void;
+    /** Up/Down history from the first/last line (see {@link CodeEditorOptions.recall}). The textarea does the same. */
+    recall?: CodeEditorOptions["recall"];
+    /** A completion source of its own (see {@link CodeEditorOptions.suggest}). Only CodeMirror lists it. */
+    suggest?: CodeEditorOptions["suggest"];
+    /** `plain` for text that is not Python. */
+    language?: CodeEditorOptions["language"];
     /** Class for the field itself, so callers keep owning its size and border. */
     class?: string;
     /** A line-number gutter (the log's "show line numbers" preference, for the bench). The textarea has none. */
@@ -64,15 +72,15 @@ interface CodeEditorProps {
  * built bundle lands, so it is never NOT usable. Controlled by `value`/`onChange`; the caller owns its size.
  * Extracted for the Python bench; reach for it instead of a bare `<textarea class="code">`.
  */
-export function CodeEditor({ value, onChange, onRun, placeholder, complete, class: className = "", lineNumbers, markLine, handleRef }: CodeEditorProps) {
+export function CodeEditor({ value, onChange, onRun, placeholder, complete, submit, recall, suggest, language, class: className = "", lineNumbers, markLine, handleRef }: CodeEditorProps) {
     const host = useRef<HTMLDivElement>(null);
     const editor = useRef<CodeEditorHandle | null>(null);
     const [upgraded, setUpgraded] = useState(false);
 
     // The editor is mounted once, but its callbacks are read through a ref so a re-render with a new
     // closure does not mean tearing the view down and losing the cursor with it.
-    const latest = useRef({ onChange, onRun, complete });
-    latest.current = { onChange, onRun, complete };
+    const latest = useRef({ onChange, onRun, complete, submit, recall, suggest });
+    latest.current = { onChange, onRun, complete, submit, recall, suggest };
 
     // Every text this editor has produced and not yet seen come back. Typing goes out as onChange and
     // returns as a new `value` prop a render later, and pushing that back in replaces the document
@@ -100,6 +108,10 @@ export function CodeEditor({ value, onChange, onRun, placeholder, complete, clas
                 // Cmd/Ctrl+Enter for a caller that has nothing to run.
                 onRun: onRun ? () => latest.current.onRun?.() : undefined,
                 complete: complete ? (code, line, column) => latest.current.complete?.(code, line, column) ?? Promise.resolve(null) : undefined,
+                submit: submit ? () => latest.current.submit?.() : undefined,
+                recall: recall ? (dir) => latest.current.recall?.(dir) : undefined,
+                suggest: suggest ? (code, caret) => latest.current.suggest?.(code, caret) ?? [] : undefined,
+                language,
                 lineNumbers: latestView.current.lineNumbers,
             });
             editor.current.markLine(latestView.current.markLine ?? null);
@@ -139,6 +151,18 @@ export function CodeEditor({ value, onChange, onRun, placeholder, complete, clas
             const start = field.selectionStart, end = field.selectionEnd;
             onChange(value.slice(0, start) + "    " + value.slice(end));
             requestAnimationFrame(() => { field.selectionStart = field.selectionEnd = start + 4; });
+        } else if (e.key === "Enter" && submit && !e.shiftKey && !e.isComposing) {
+            // An entry field: Enter runs it; Shift+Enter is left to the textarea, which makes it a new line.
+            e.preventDefault();
+            submit();
+        } else if (recall && (e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+            // History from the first line (Up) or the last (Down); elsewhere the arrow moves the caret as usual.
+            const at = field.selectionStart === field.selectionEnd ? field.selectionStart : -1;
+            const edge = e.key === "ArrowUp" ? at >= 0 && !field.value.slice(0, at).includes("\n") : at >= 0 && !field.value.slice(at).includes("\n");
+            if (!edge) return;
+            e.preventDefault();
+            const v = recall(e.key === "ArrowUp" ? -1 : 1);
+            if (v !== undefined) { onChange(v); requestAnimationFrame(() => { field.selectionStart = field.selectionEnd = v.length; }); }
         } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && onRun) {
             // Same contract as the editor: handled here means handled ONLY here.
             e.preventDefault();

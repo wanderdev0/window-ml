@@ -24,12 +24,34 @@ export interface CodeEditorOptions {
      * past its budget for this, and a late answer is dropped.
      */
     complete?(code: string, line: number, column: number): Promise<RemoteCompletion[] | null>;
+    /**
+     * Enter runs, Shift+Enter is a new line: a field that holds one entry at a time (the Run state console). Absent,
+     * Enter is a new line and only Cmd/Ctrl+Enter runs, as in the bench.
+     */
+    submit?(): void;
+    /**
+     * Up and Down step through what was entered before, when the caret is on the first line (Up) or the last (Down) and
+     * no completion list is open. Given the direction (-1 is older), it answers the text to show, or undefined at either
+     * end, where the key does nothing.
+     */
+    recall?(dir: -1 | 1): string | undefined;
+    /**
+     * A SYNCHRONOUS completion source of its own, over the whole document and the caret's offset: it replaces the
+     * language's own sources. With it Enter takes a row only after the arrows were used, and Tab takes the highlighted
+     * row (the first, by default).
+     */
+    suggest?(code: string, caret: number): EditorSuggestion[];
+    /** `plain`: no language, so no Python highlighting or completion (the console's text is JavaScript). Default `python`. */
+    language?: "python" | "plain";
     /** Draw a line-number gutter. Later changes go through {@link CodeEditorHandle.setLineNumbers}. */
     lineNumbers?: boolean;
 }
 
 /** One candidate from a `complete` source: the whole `name` and its kind (`module`/`function`/…). */
 export interface RemoteCompletion { name: string; type: string; }
+
+/** One row of a `suggest` list: shown as `label`, it replaces the text from `from` to the caret with `insert`. */
+export interface EditorSuggestion { label: string; insert: string; from: number; kind: "key" | "method" | "root"; detail: string; }
 
 /** The live editor, as the sidebar sees it. */
 export interface CodeEditorHandle {

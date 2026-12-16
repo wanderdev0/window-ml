@@ -23,6 +23,7 @@ import { type BenchJumpDetail, BENCH_JUMP_EVENT, PyBenchOut } from "./transcript
 import { benchH, BENCH_H_KEY, benchDock, BENCH_DOCK_KEY, view, viewReturn, benchOpen, BENCH_OPEN_KEY, benchEnv, benchKept, noteBenchEnv, benchLost, benchCode, lsSet, BENCH_CODE_KEY, benchRunning, benchResult, type BenchRun, benchLive, benchTimeout, noteBenchKept, benchSplit, BENCH_SPLIT_KEY, codeLineNumbers } from "./store";
 import { cursorTipOn, TipText } from "./ui-kit";
 import { followDrag } from "./drag";
+import { SplitDivider } from "./split-divider";
 import { PanelHead, useDocked } from "./panel-head";
 
 // Shape a raw PYTHON_EXEC response into a `python-out` descriptor for RenderPanel.
@@ -367,19 +368,6 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); }
     };
     const splitRef = useRef<HTMLDivElement>(null);
-    /** DRAG THE DIVIDER — a RATIO, not a pixel height. The bench is itself resizable (the drawer's edge, and
-     *  the panel it lives in), so pinning the editor to pixels would let a shorter drawer eat the whole
-     *  output pane. Clamped so neither pane can be dragged out of existence: a pane you cannot get back is
-     *  not a smaller pane, it is a lost one. */
-    const onSplit = (e: PointerEvent) => {
-        const host = (e.currentTarget as HTMLElement).parentElement;
-        if (!host) return;
-        followDrag(e, (ev) => {
-            const b = host.getBoundingClientRect();
-            if (b.height <= 0) return;
-            benchSplit.value = Math.max(0.15, Math.min(0.85, (ev.clientY - b.top) / b.height));
-        }, () => { try { chrome.storage.local.set({ [BENCH_SPLIT_KEY]: benchSplit.value }); } catch { /* no extension storage */ } });
-    };
     // MEMOED on the result, not rebuilt each render: the output pane keeps your chosen tab across runs, and
     // it decides that from this object's identity — a fresh one every render would re-pick on every keypress.
     // WHILE IT RUNS, the streamed stdout IS the result — the same descriptor shape, so the pane draws it with
@@ -517,8 +505,8 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
                     instant you press ▶ — carrying "running…", which is the feedback that moment needs — so
                     the layout shifts once, on a deliberate action, rather than on each result landing. */}
                 {hasOut ? <>
-                    <div class="bench-div" role="separator" aria-label="Drag to resize the script against its output"
-                        aria-orientation="horizontal" onPointerDown={onSplit}><i class="bench-div-pill" aria-hidden="true" /></div>
+                    <SplitDivider label="Drag to resize the script against its output" onRatio={(r) => { benchSplit.value = r; }}
+                        onEnd={() => { try { chrome.storage.local.set({ [BENCH_SPLIT_KEY]: benchSplit.value }); } catch { /* no extension storage */ } }} />
                     <div class="bench-pane" style={{ flexGrow: 1 - benchSplit.value }}>
                         <PyBenchOut d={outD} running={running} marks={live?.marks} />
                     </div>

@@ -1200,7 +1200,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat .jt-args .jt-row { font-size: 1em; }
 /* The bench was built for the panel, where its editor is 0.88em of the base: give it the base that makes its code
    `--code-fs`, and its toolbar and tabs scale with it instead of with the page's reading size. */
-.chat-dock .bench, .dock-slot > .bench-top { font-size: calc(var(--code-fs) / .88); }
+.chat-dock .bench, .chat-dock .rstate, .dock-slot > .bench-top { font-size: calc(var(--code-fs) / .88); }
 .chat-dock .bench .code, .chat-dock .bench .md pre.code { font-size: var(--code-fs); }
 
 /* The same rule for a CODE block's own tools (explain, copy, bench): they belong to the block, so they arrive when

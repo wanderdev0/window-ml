@@ -13,6 +13,9 @@ import { TipText, cursorTipOn, type CtxItem } from "./ui-kit";
 import { useCopy } from "./copy-hash";
 import { MAX_CONSOLE_CHARS, MAX_NOTE_CHARS, MAX_SHARED_WATCHES, MAX_WATCH_CHARS, MAX_WATCHES, SHARED_WATCHES_KEY, WATCH_NOTES_KEY, panelPath, shareable, watchNotes, type ConsoleResult, type WatchResult, type WatchShape } from "../state-watch";
 import { completeWatch, type WatchCompletion } from "../watch-complete";
+import { CodeEditor } from "./code/code-editor";
+import { SplitDivider } from "./split-divider";
+import { TabStrip } from "./tab-strip";
 import { IconCheck, IconChevron, IconCopy, IconEye, IconClose } from "./icons";
 import type { RunStateDump, RunStateMember } from "../sw/sw-run-state";
 import type { StateEntry, StateLoss } from "../state-registry";
@@ -258,20 +261,15 @@ function WatchRow({ expr, r }: { expr: string; r: WatchResult | undefined }) {
 
 /**
  * The line an expression is typed on, completing against the shape of what it reads (watch-complete.ts): the watch
- * group's and the console's. Tab takes the highlighted row; Enter takes it only after the arrows were used, so Enter
- * still submits what was typed. With no list open, the arrows recall `recall`'s history, when there is one.
+ * group's. Tab takes the highlighted row; Enter takes it only after the arrows were used, so Enter still submits what
+ * was typed. (The console types in the bench's code editor and completes through the same {@link completeWatch}.)
  */
-function ExprInput({ shape, onSubmit, recall, label, placeholder, maxLength, cls = "", inputCls = "rstate-watch-input" }: {
+function ExprInput({ shape, onSubmit, label, placeholder }: {
     shape: WatchShape | undefined;
     /** Called with what was typed; the line is cleared afterwards. */
     onSubmit: (text: string) => void;
-    /** The entry `dir` steps back (-1 is older) from the one shown, or undefined at either end. */
-    recall?: (dir: -1 | 1) => string | undefined;
     label: string;
     placeholder: string;
-    maxLength?: number;
-    cls?: string;
-    inputCls?: string;
 }) {
     const [draft, setDraft] = useState("");
     const [caret, setCaret] = useState(0);
@@ -299,10 +297,6 @@ function ExprInput({ shape, onSubmit, recall, label, placeholder, maxLength, cls
             e.preventDefault();
             setHot((hot + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
             setChosen(true);
-        } else if (recall && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-            e.preventDefault();
-            const v = recall(e.key === "ArrowUp" ? -1 : 1);
-            if (v !== undefined) put(v, v.length);
         } else if (items.length && (e.key === "Tab" || (e.key === "Enter" && chosen))) { e.preventDefault(); take(items[Math.min(hot, items.length - 1)]); }
         else if (e.key === "Enter") submit();
         else if (e.key === "Escape") { if (items.length) setListing(false); else edit("", 0); }
@@ -310,9 +304,9 @@ function ExprInput({ shape, onSubmit, recall, label, placeholder, maxLength, cls
             requestAnimationFrame(() => setCaret(el.selectionStart ?? el.value.length));
     };
     return (
-        <div class={`jt-row rstate-watch-add${cls ? ` ${cls}` : ""}`}>
+        <div class="jt-row rstate-watch-add">
             <span class="tri jt-tri-space" aria-hidden="true"><IconChevron /></span>
-            <input ref={input} class={inputCls} type="text" spellcheck={false} aria-label={label} value={draft} maxLength={maxLength}
+            <input ref={input} class="rstate-watch-input" type="text" spellcheck={false} aria-label={label} value={draft}
                 role="combobox" aria-autocomplete="list" aria-expanded={items.length > 0} aria-controls={listId}
                 aria-activedescendant={items.length ? `${listId}-${Math.min(hot, items.length - 1)}` : undefined}
                 placeholder={placeholder}
@@ -423,11 +417,12 @@ function ConsoleRow({ e }: { e: ConsoleEntry }) {
     );
 }
 
-/** The CONSOLE (spec, "A console beside it"): the watch's language as a program, run once when Enter is pressed, against
- *  this run's state. Read-only, so it asks no one: it cannot write, reach the page, fetch or spend tokens. */
-function ConsoleGroup({ run, shape }: { run: string; shape: WatchShape | undefined }) {
-    const shut = folded.value.has("console");
-    const mine = consoleEntries.value.filter((e) => e.run === run);
+/** The console's INPUT (spec, "A console beside it"): the bench's code editor, in which the watch's language is typed as a
+ *  program and run once when Enter is pressed, against this run's state. Read-only, so it asks no one: it cannot write,
+ *  reach the page, fetch or spend tokens. Enter runs, Shift+Enter is a new line, Up and Down on the first and last line
+ *  recall what was typed before, and it completes as the watch input does (`completeWatch`, over the same shape). */
+function ConsoleInput({ run, shape, placeholder, onRan }: { run: string; shape: WatchShape | undefined; placeholder: string; onRan: () => void }) {
+    const [draft, setDraft] = useState("");
     // Where the arrows are in the history: 0 is the line being typed, 1 the newest entry, and so on back.
     const back = useRef(0);
     const recall = (dir: -1 | 1): string | undefined => {
@@ -437,25 +432,34 @@ function ConsoleGroup({ run, shape }: { run: string; shape: WatchShape | undefin
         back.current = next;
         return next === 0 ? "" : h[h.length - next];
     };
-    return (
-        <section class={`rstate-group rstate-console${shut ? " shut" : ""}`} data-group="console">
-            <button class="rstate-group-head" aria-expanded={!shut} onClick={() => toggleGroup("console")}>
-                console
-                <span class="rstate-group-end">
-                    {shut ? <span class="rstate-count">{mine.length} entr{mine.length === 1 ? "y" : "ies"}</span> : null}
-                    <span class={`tri${shut ? "" : " open"}`} aria-hidden="true"><IconChevron /></span>
-                </span>
-            </button>
-            {shut ? null : <>
-                {mine.map((e, i) => <ConsoleRow key={i} e={e} />)}
-                <ExprInput shape={shape} cls="rstate-console-add" inputCls="rstate-console-input" label="Run in the console" maxLength={MAX_CONSOLE_CHARS}
-                    onSubmit={(code) => { back.current = 0; runConsole(run, code); }} recall={recall}
-                    placeholder={mine.length ? "run" : "run read-only JS against this run: inspector.…, ml.current.…, statements, console.log"} />
-                {mine.length ? <button class="rstate-console-clear" onClick={() => { consoleEntries.value = consoleEntries.value.filter((e) => e.run !== run); }}>clear</button> : null}
-            </>}
-        </section>
-    );
+    const submit = () => {
+        const code = draft;
+        back.current = 0;
+        setDraft("");
+        if (!code.trim()) return;
+        runConsole(run, code);
+        onRan();
+    };
+    return <CodeEditor class="bench-code rstate-code" value={draft} onChange={(v) => setDraft(v.slice(0, MAX_CONSOLE_CHARS))} language="plain"
+        placeholder={placeholder} submit={submit} recall={recall} suggest={(code, caret) => completeWatch(code, caret, shape)} />;
 }
+
+/** The ENTRIES tab: each entry of this run as it ran, newest last, scrolled to the newest, and the clear that empties this
+ *  run's only. */
+function ConsoleEntries({ run }: { run: string }) {
+    const mine = consoleEntries.value.filter((e) => e.run === run);
+    const end = useRef<HTMLDivElement>(null);
+    // The newest is at the bottom, where the eye is after typing above: bring it into view when one arrives or answers.
+    useEffect(() => { end.current?.scrollIntoView?.({ block: "end" }); }, [consoleEntries.value]);
+    return <>
+        {mine.map((e, i) => <ConsoleRow key={i} e={e} />)}
+        {mine.length ? <button class="rstate-console-clear" onClick={() => { consoleEntries.value = consoleEntries.value.filter((e) => e.run !== run); }}>clear</button> : null}
+        <div ref={end} />
+    </>;
+}
+
+/** The console's and the state's share of the panel, top pane over bottom, as the bench's script and output are split. */
+const consoleSplit = signal(0.3);   // state: ui
 
 /**
  * The RUN STATE view for one run. Read through the worker (DUMP_RUN_STATE) on mount and every
@@ -524,6 +528,21 @@ export function RunStateView({ run }: { run: string | null }) {
         groups.set(g, [...(groups.get(g) ?? []), m]);
     }
 
+    const mine = consoleEntries.value.filter((e) => e.run === run);
+    // Entries once something has run, and when the panel opens with entries to read; otherwise the state. A tab clicked stays.
+    const [picked, setPicked] = useState<"entries" | "state" | null>(null);
+    const tab = picked ?? (mine.length ? "entries" : "state");
+    const ready = !!run && !error;
+
+    const stateList = dump == null ? null : <>
+        {dump.pageError ? <div class="hint" key="page-error">The page's own state (its answer, its <code>@pt</code>/<code>@box</code> tokens) is not shown: {dump.pageError}.</div> : null}
+        {nothingLive ? <div class="hint rstate-idle" key="idle">This browser holds nothing live for this session. Its run has
+            ended and the service worker has restarted since, or it was a chat rather than an agent run. What the session kept is
+            its transcript and its execution log.</div> : null}
+        <WatchGroup key="watch" results={dump.watches} shape={dump.shape} />
+        {[...groups].map(([g, ms]) => <Group key={g} g={g} ms={ms} byId={byId} />)}
+    </>;
+
     return (
         <div class="rstate">
             <PanelHead>
@@ -531,15 +550,19 @@ export function RunStateView({ run }: { run: string | null }) {
                     as of {new Date(dump.ts).toLocaleTimeString()}</span> : <span />}
             </PanelHead>
             {error ? <div class="hint err">could not read the run's state: {error}</div>
-                : !run ? <div class="hint">Open a session to see what its run holds.</div>
-                    : dump == null ? null
-                        : [...(dump.pageError ? [<div class="hint" key="page-error">The page's own state (its answer, its <code>@pt</code>/<code>@box</code> tokens) is not shown: {dump.pageError}.</div>] : []),
-                            ...(nothingLive ? [<div class="hint rstate-idle" key="idle">This browser holds nothing live for this session. Its run has
-                                ended and the service worker has restarted since, or it was a chat rather than an agent run. What the session kept is
-                                its transcript and its execution log.</div>] : []),
-                            <WatchGroup key="watch" results={dump.watches} shape={dump.shape} />,
-                            <ConsoleGroup key="console" run={run} shape={dump.shape} />,
-                            ...[...groups].map(([g, ms]) => <Group key={g} g={g} ms={ms} byId={byId} />)]}
+                : !run ? <div class="hint">Open a session to see what its run holds.</div> : null}
+            {ready ? (
+                <div class="bench-split">
+                    <div class="bench-pane" style={{ flexGrow: consoleSplit.value }}>
+                        <ConsoleInput run={run} shape={dump?.shape} onRan={() => setPicked("entries")}
+                            placeholder={mine.length ? "run" : "run read-only JS against this run: inspector.…, ml.current.…, statements, console.log"} />
+                    </div>
+                    <SplitDivider label="Drag to resize the console against its entries and state" onRatio={(r) => { consoleSplit.value = r; }} />
+                    <div class="bench-pane" style={{ flexGrow: 1 - consoleSplit.value }}>
+                        <TabStrip tabs={[{ id: "entries", label: "entries" }, { id: "state", label: "state" }]} active={tab} onPick={(id) => setPicked(id as "entries" | "state")} />
+                        <div class="rstate-body">{tab === "entries" ? <ConsoleEntries run={run} /> : stateList}</div>
+                    </div>
+                </div>) : null}
         </div>
     );
 }
