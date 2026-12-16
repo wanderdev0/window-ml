@@ -51,6 +51,7 @@ import { senderTrust } from "./sw-consent";
 import { htmlToMarkdownOffscreen } from "./sw-offscreen";
 import { fetchLLM, getConfig } from "./sw-llm";
 import { isWorkerRun } from "./sw-runs";
+import { isNoTab } from "./no-tab";
 import { forModelMessages } from "./sw-scrub";
 import type { PageTableData } from "./worker-page-read";
 
@@ -396,9 +397,12 @@ function runMl(ctx: RunCtx): MlApi {
                 derivedFetchFields(live, { markdown: () => md, python: ctx.python });
                 return live;
             }
-            const trust = await senderTrust({ tab: { id: ctx.tabId, url: tabUrl } as chrome.tabs.Tab, url: tabUrl });
+            // A run with no tab is on no page (TABLESS_RUN.md): the page it was on is no sender, so neither its site's
+            // self-approval nor its origin frees the fetch here. Its URL still resolves a relative spelling (`tabUrl`).
+            const noTab = isNoTab(ctx.tabId);
+            const trust = noTab ? "untrusted" : await senderTrust({ tab: { id: ctx.tabId, url: tabUrl } as chrome.tabs.Tab, url: tabUrl });
             const r = await fetchUrlFor({ url: String(url), credentials, rendered, format }, {
-                tabId: ctx.tabId, frameUrl: tabUrl, tabUrl, untrusted: trust === "untrusted", disclose: false,
+                tabId: ctx.tabId, ...(noTab ? {} : { frameUrl: tabUrl }), tabUrl, untrusted: trust === "untrusted", disclose: false,
                 // The run's own approvals, which no page can reach (grantRunFetch), and its policies (sw-policies.ts), judged
                 // here again at the choke point rather than trusted from the gate's earlier answer.
                 // An origin the person approved a navigate to covers every URL under it, as you or not, and is not spent;
@@ -519,7 +523,8 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         // A Sheet is read with the person's login, so the call must have been approved for it: the gate approves the
         // ones the code names as literals (dom.ts externalSheetIds), and any other asks here, on a trusted page too, since
         // a source the code COMPUTES is seen by no gate. The page's own Sheet (`current` on a Sheet's tab) is the page.
-        if (!sheetPage && !(id && ctx.pyCall?.sheets.has(id))) {
+        // With no tab the Sheet the run was on is not the page it is on: it asks as any other Sheet does.
+        if ((!sheetPage || isNoTab(ctx.tabId)) && !(id && ctx.pyCall?.sheets.has(id))) {
             await deps.sheet(id ?? url, url);
             if (id) { ctx.pyCall?.sheets.add(id); ctx.pyCall?.approveSheet?.(id); }
         }
@@ -598,7 +603,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         code, image: shot?.image ?? null, stream: !!opts.onStdout, ...(opts.keep === true ? { keep: true } : {}),
     }, requestId, {
         ownSurface: false, tabId: ctx.tabId, disclose: false,
-        untrusted: async () => (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
+        // A run with no tab is on no page: the site it was on lends the cell no trust.
+        untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
         pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true,
         wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}),
         ...(onStdout ? { stream: onStdout } : {}),
