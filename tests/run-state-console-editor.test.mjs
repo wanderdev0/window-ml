@@ -1,0 +1,70 @@
+// The console's editor with CodeMirror really mounted (src/sidebar/cm-editor.ts), in jsdom: the keys an ENTRY field adds to
+// the bench's editor (Enter runs, Shift+Enter is a new line, Up and Down recall history from the first and last line) and
+// that the bench's own Python editor is left as it was. The completion list needs a real layout and typing, so the e2e
+// (chat-page.spec.mjs, the Run state console) covers it; the candidates themselves are watch-complete.test.mjs's.
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+
+let win, factory;
+before(async () => {
+    const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
+    win = dom.window;
+    for (const k of ["window", "document", "Node", "HTMLElement", "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "Element", "Range", "KeyboardEvent", "DOMRect", "Window"]) globalThis[k] = k === "window" ? win : win[k];
+    win.Range.prototype.getClientRects = () => [];
+    win.Range.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 });
+    await import("../src/sidebar/cm-editor.ts");
+    factory = win.__mlCodeEditor;
+});
+
+/** Mount an editor with `options` and return it with a way to press a key in it. */
+function mount(options) {
+    const parent = win.document.createElement("div");
+    win.document.body.append(parent);
+    const handle = factory.mount(parent, { value: "", onChange: () => {}, ...options });
+    const content = parent.querySelector(".cm-content");
+    const press = (key, extra = {}) => {
+        const e = new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...extra });
+        content.dispatchEvent(e);
+        return e.defaultPrevented;
+    };
+    return { handle, press, parent };
+}
+
+test("an entry field: Enter submits and is claimed, Shift+Enter is a new line and submits nothing", () => {
+    let ran = 0;
+    const { handle, press } = mount({ submit: () => { ran++; }, language: "plain" });
+    handle.setValue("a.b");
+    assert.equal(press("Enter", { shiftKey: true }), true, "CodeMirror handles it itself");
+    assert.equal(ran, 0);
+    assert.ok(handle.getValue().includes("\n") && handle.getValue().length === 4, "a new line was inserted");
+    assert.equal(press("Enter"), true);
+    assert.equal(ran, 1);
+});
+
+test("without `submit`, Enter is a new line as in the bench", () => {
+    const { handle, press } = mount({});
+    handle.setValue("x");
+    press("Enter");
+    assert.equal(handle.getValue().length, 2);
+    assert.ok(handle.getValue().includes("\n"));
+});
+
+test("an entry field: Up on the first line and Down on the last recall history; elsewhere the arrow moves the caret", () => {
+    const asked = [];
+    const answers = { "-1": "older", "1": "" };
+    const changes = [];
+    const { handle, press } = mount({ value: "one\ntwo", recall: (d) => { asked.push(d); return answers[d]; }, onChange: (v) => changes.push(v) });
+    // A document given at mount has its caret at the start: the first line.
+    press("ArrowDown");
+    assert.deepEqual(asked, [], "Down from the first line of two is a caret move");
+    press("ArrowDown");
+    assert.deepEqual(asked, [1], "Down again, now on the last line, recalls");
+    assert.equal(handle.getValue(), "", "what it answered replaced the document");
+    assert.equal(changes.at(-1), "", "reported as an edit, so the caller's draft follows");
+    const first = mount({ value: "one\ntwo", recall: (d) => { asked.push(d); return answers[d]; } });
+    asked.length = 0;
+    first.press("ArrowUp");
+    assert.deepEqual(asked, [-1], "Up from the first line recalls");
+    assert.equal(first.handle.getValue(), "older");
+});

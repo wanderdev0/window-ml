@@ -13,7 +13,7 @@ let answer = null;
 before(async () => {
     const dom = new JSDOM("<!doctype html><html><body><div id='root'></div><div id='tip'></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
     win = dom.window;
-    for (const k of ["window", "document", "Node", "HTMLElement", "MutationObserver", "getComputedStyle", "requestAnimationFrame"]) globalThis[k] = k === "window" ? win : win[k];
+    for (const k of ["window", "document", "Node", "HTMLElement", "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) globalThis[k] = k === "window" ? win : win[k];
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { clipboard: { writeText: async () => {} }, platform: "Test" } });
     globalThis.chrome = {
         runtime: { sendMessage: (_msg, cb) => cb(answer), lastError: undefined },
@@ -26,7 +26,7 @@ before(async () => {
     ui = await import("../src/sidebar/ui-kit.tsx");
 });
 // The view polls on an interval: unmount after every test, or the runner never exits.
-afterEach(() => { act(() => render(null, doc.getElementById("root"))); });
+afterEach(() => { act(() => render(null, doc.getElementById("root"))); V.consoleEntries.value = []; });
 
 const member = (id, over = {}) => ({ id, realm: "worker", scope: "run", audience: "model", lostOn: ["worker-eviction"], describe: `${id} holds things`, ...over });
 const entry = (m, value, over = {}) => ({ ...m, value, ...over });
@@ -414,7 +414,8 @@ function withConsole(dump, answers) {
     };
     return sent;
 }
-const consoleInput = (host) => host.querySelector(".rstate-console-input");
+/** The console's input: the bench's code editor, which draws its textarea until the CodeMirror bundle lands (never, here). */
+const consoleInput = (host) => host.querySelector(".rstate-code textarea");
 async function typeRun(host, code) {
     const input = consoleInput(host);
     await act(async () => { input.value = code; input.dispatchEvent(new win.Event("input", { bubbles: true })); });
@@ -485,12 +486,118 @@ test("each run shows its own entries; an entry can be pinned as a watch, and cle
     assert.deepEqual(V.consoleEntries.value.map((e) => e.run), ["r2"], "another run's entries are left alone");
 });
 
-test("the console input completes like the watch input, over the same shape", async () => {
-    V.consoleEntries.value = [];
+test("the console input is the bench's code editor, not a one-line input; its completion is CodeMirror's (run-state-console-editor.test.mjs)", async () => {
     withConsole({ members: [], entries: [], shape: SHAPE }, {});
     const host = await show({ members: [], entries: [], shape: SHAPE });
+    assert.ok(host.querySelector(".rstate-code.ced"), "the bench's `CodeEditor` frame");
+    assert.equal(host.querySelector(".rstate-console-input"), null);
+    assert.equal(host.querySelector(".rstate-console-add"), null);
+});
+
+// --- the layout: the Python bench's, the console's editor over a divider over two tabs ---
+
+const tabs = (host) => [...host.querySelectorAll(".bench-tabs .bench-tab")];
+const picked = (host) => tabs(host).filter((t) => t.getAttribute("aria-selected") === "true").map((t) => t.textContent);
+const clickTab = (host, name) => act(async () => { tabs(host).find((t) => t.textContent === name).click(); });
+
+test("layout: the console's editor on top, the bench's divider, then the bench's tab strip with entries and state", async () => {
+    withConsole({ members: [], entries: [] }, {});
+    const host = await show({ members: [], entries: [] });
+    const split = host.querySelector(".rstate > .bench-split");
+    assert.ok(split, "the bench's split");
+    const [top, div, bottom] = [...split.children];
+    assert.ok(top.matches(".bench-pane") && top.querySelector(".ced.bench-code"), "the editor is in the top pane, the bench's own field class");
+    assert.ok(div.matches(".bench-div") && div.getAttribute("role") === "separator" && div.querySelector(".bench-div-pill"), "the bench's divider");
+    assert.ok(bottom.matches(".bench-pane") && bottom.firstElementChild.matches('.bench-tabs[role="tablist"]'), "the tab strip heads the bottom pane");
+    assert.deepEqual(tabs(host).map((t) => t.textContent), ["entries", "state"]);
+});
+
+test("layout: the state list has no CONSOLE row, and WATCH is its first group", async () => {
+    const a = member("grants.call"), r = member("run.init");
+    withConsole({ members: [a, r], entries: [] }, {});
+    const host = await show({ members: [a, r], entries: [] });
+    assert.equal(host.querySelector('[data-group="console"]'), null);
+    const heads = [...host.querySelectorAll(".rstate-body .rstate-group-head")].map((x) => x.firstChild.textContent.trim());
+    assert.deepEqual(heads, ["watch", "grants", "run"]);
+});
+
+test("tabs: state when the panel opens with no entries, entries when it opens with some; running an entry selects entries and shows it", async () => {
+    V.watches.value = [];
+    const r = member("run.init");
+    withConsole({ members: [r], entries: [entry(r, 1)] }, { "1 + 1": { expr: "1 + 1", value: 2 } });
+    let host = await show({ members: [r], entries: [entry(r, 1)] });
+    assert.deepEqual(picked(host), ["state"]);
+    assert.ok(host.querySelector('[data-group="run"]'), "the state list is showing");
+    assert.equal(host.querySelector(".rstate-console-entry"), null);
+    await typeRun(host, "1 + 1");
+    assert.deepEqual(picked(host), ["entries"]);
+    assert.equal(host.querySelector('[data-group="run"]'), null, "the state list is not");
+    assert.match(host.querySelector(".rstate-console-entry").textContent, /1 \+ 1[\s\S]*‹\s*2/);
+    host = await show({ members: [r], entries: [entry(r, 1)] });
+    assert.deepEqual(picked(host), ["entries"], "a run that has entries opens on them");
+});
+
+test("tabs: a clicked tab stays through the next read; running something takes the selection back to entries", async () => {
+    V.watches.value = [];
+    V.consoleEntries.value = [{ run: "r1", code: "inspector.x", r: { expr: "inspector.x", value: 1 } }];
+    const r = member("run.init");
+    withConsole({ members: [r], entries: [] }, {});
+    const host = await show({ members: [r], entries: [] });
+    assert.deepEqual(picked(host), ["entries"]);
+    await clickTab(host, "state");
+    assert.deepEqual(picked(host), ["state"]);
+    await act(async () => { V.addWatch("inspector.y"); });   // a watch added re-reads at once
+    assert.deepEqual(picked(host), ["state"], "the read did not move it");
+    await typeRun(host, "inspector.z");
+    assert.deepEqual(picked(host), ["entries"]);
+    V.watches.value = [];
+});
+
+test("the editor: Enter runs and is claimed; Shift+Enter is left to be a new line and runs nothing", async () => {
+    const sent = withConsole({ members: [], entries: [] }, {});
+    const host = await show({ members: [], entries: [] });
     const input = consoleInput(host);
-    await act(async () => { input.value = "inspector.run.init.to"; input.setSelectionRange(21, 21); input.dispatchEvent(new win.Event("input", { bubbles: true })); });
-    assert.deepEqual(offered(host), ["tools"]);
-    assert.notEqual(host.querySelector(".rstate-console-add ul").id, host.querySelector(".rstate-watches .rstate-watch-input").getAttribute("aria-controls"), "two inputs, two lists");
+    await act(async () => { input.value = "a.b"; input.dispatchEvent(new win.Event("input", { bubbles: true })); });
+    const shift = new win.KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true });
+    await act(async () => { input.dispatchEvent(shift); });
+    assert.equal(shift.defaultPrevented, false, "the textarea inserts the newline itself");
+    assert.deepEqual(sent, []);
+    assert.equal(input.value, "a.b");
+    const enter = new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => { input.dispatchEvent(enter); });
+    assert.equal(enter.defaultPrevented, true);
+    assert.deepEqual(sent, [{ run: "r1", console: "a.b" }]);
+});
+
+test("the editor: the arrows recall history only from the first or last line; a multi-line entry keeps its caret keys", async () => {
+    V.consoleHistory.value = ["old", "one\ntwo"];
+    withConsole({ members: [], entries: [] }, {});
+    const host = await show({ members: [], entries: [] });
+    const input = consoleInput(host);
+    const arrow = async (k) => { const e = new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }); await act(async () => { input.dispatchEvent(e); }); return e.defaultPrevented; };
+    assert.equal(await arrow("ArrowUp"), true);
+    assert.equal(input.value, "one\ntwo");
+    input.setSelectionRange(5, 5);   // on the last line
+    assert.equal(await arrow("ArrowUp"), false, "not on the first line: the caret moves, history does not");
+    input.setSelectionRange(1, 1);
+    assert.equal(await arrow("ArrowDown"), false, "not on the last line");
+    assert.equal(input.value, "one\ntwo");
+});
+
+// --- the text size: the bench's, by its own rule ---
+
+const css = async (f) => (await import("node:fs")).readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+const rule = (text, sel) => text.split("\n").find((l) => l.startsWith(sel));
+
+test("font size: the panel takes the bench's base through the bench's own chat rule, and its rows the editor's size", async () => {
+    const chat = await css("chat/chat.css"), side = await css("sidebar/sidebar.css"), cm = await css("sidebar/cm-editor.ts");
+    // On the chat page the bench's base is `--code-fs / .88`; the panel is on that one rule, not on a figure of its own.
+    const bench = chat.match(/^(\.chat-dock [^{]*\.bench[^{]*)\{ font-size: (calc\(var\(--code-fs\) \/ \.88\)); \}/m);
+    assert.ok(bench, "the bench's rule");
+    assert.ok(bench[1].split(",").map((x) => x.trim()).includes(".chat-dock .rstate"), "the Run state panel is in that rule");
+    // Elsewhere the base is the panel's own, as the bench's (`.bench` sets none): 1em, not the 0.92em it had.
+    assert.match(rule(side, ".rstate {"), /font-size: 1em;/);
+    // A row is the editor's own size, which the bench's editor sets in CodeMirror's theme.
+    const editor = cm.match(/fontSize: "([\d.]+em)"/)[1];
+    assert.equal(rule(side, ".rstate .jt-row {").match(/font-size: ([\d.]+em)/)[1], editor);
 });
