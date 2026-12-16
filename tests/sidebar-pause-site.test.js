@@ -120,3 +120,22 @@ test("only a waiting ask is drawn: an answered one with a site beside a waiting 
     const w = await show("as9", CODE, [ask({ id: "b" + ID.slice(1), state: "allowed", answeredAt: 2000, site: spanOf(CODE, CALL) }), ask()]);
     assert.deepEqual(marks(w), { rows: 0, boxes: 0, arrows: 0 });
 });
+
+// --- a client that does not know `site`, or is sent a shape it does not expect, still shows the ask ---
+// A hub carries a step's asks as they are (fit-event.ts), so an older client meets a field it never heard of, and a newer
+// runtime may send a site this build cannot read. The ask is what the person answers: it must show, and nothing may throw.
+
+test("an ask with a field this build does not know still shows its card, and its site still draws", async () => {
+    const w = await show("as10", CODE, [ask({ site: spanOf(CODE, CALL), futureField: { nested: [1, 2] }, anotherOne: "x" })]);
+    assert.ok(w.shadow.querySelector(".astep-approve.ask .appr-btn.yes"), "the card and its Approve are there");
+    assert.equal(marks(w).arrows, 1);
+});
+
+test("an ask whose site is not a site (a string, a null, an array, wrong types, an end before the start) still shows its card and draws no marks", async () => {
+    let n = 0;
+    for (const site of ["3:14", null, [3, 14, 3, 38], {}, { line: "3", col: 14, endLine: 3, endCol: 38 }, { line: 3, col: 14, endLine: 2, endCol: 1 }, { line: -1, col: 0, endLine: 1, endCol: 2 }, 42, true]) {
+        const w = await show(`as11${n++}`, CODE, [ask({ site })]);
+        assert.ok(w.shadow.querySelector(".astep-approve.ask .appr-btn.yes"), `the card shows for ${JSON.stringify(site)}`);
+        assert.deepEqual(marks(w), { rows: 0, boxes: 0, arrows: 0 }, JSON.stringify(site));
+    }
+});

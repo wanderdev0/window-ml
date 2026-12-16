@@ -4503,3 +4503,21 @@ for (const [why, status] of [["ended", "interrupted"], ["stopped", "cancelled"]]
         expect(errors).toEqual([]);
     });
 }
+
+test("pause marks, upgrade: an ask stored with no site, or with a field this build does not know, shows its card and draws no marks on the chat page", async () => {
+    for (const extra of [{}, { futureField: { nested: [1] } }, { site: "not a site" }]) {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+        await page.evaluate(([k, code, extra]) => {
+            const hash = k.split(":")[1], now = Date.now();
+            globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-old`, ts: now, save: true, session: { hash, turn: 0 }, step: 91, seq: 901, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+                renderIn: { type: "python-in", mode: "script", code },
+                asks: [{ id: "b0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, ...extra,
+                    facts: { argv: ["ls"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
+        }, [WAITING, PAUSE_CODE, extra]);
+        await expect(page.locator(".astep-approve.ask")).toContainText("ls");
+        await expect(page.locator(".cline-paused")).toHaveCount(0);
+        await expect(page.locator(".site-box")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    }
+});
