@@ -646,6 +646,15 @@ current mode's variables with the one Reset (no confirm), which clears both mode
 wording and a disabled Reset included, and a run never selects it: only a click does. The environment dropdown holds the
 versions and packages only.
 
+**A variable's value on the tab** (`bench-vars.ts`, `benchVars(py, ns, true)` in the worker). Each row is name, a one-line repr, type. The repr
+is `reprlib`'s with small limits, built in the sandbox in a PRIVATE globals dict (nothing bound in the namespace, `_` untouched), cut to
+`PY_VAR_REPR_MAX` with an ellipsis, and computed only for the bench's own persistent namespace: a run's cell reports `{ name, type }` and
+`offscreen.ts` keeps exactly that in `runNsVars`, so no repr reaches the state inspector or the model. A class of the person's own in the
+type's MRO (no `__module__`, `__main__`, or a `__repr__` that is a function of the namespace) is never asked: type alone, also inside a
+list. A `__repr__` that raises or outlasts `PY_VAR_REPR_MS` (a trace check: a Python loop ends, one long C call does not) shows
+`PY_VAR_REPR_FAILED`. The panel draws it as a text node. The `ml` facade's handles carry `__module__ = "wml_ml"` so a secret handle shows
+`<secret 'name'>`; any other value is whatever the cell holds, which for an `ml` answer is the fake (`SECRET_HANDLES.md`).
+
 **One `openBench(code?)`.** There were two openers and they disagreed: a code block's ▶ went straight to the
 FULL page, which is precisely the trip the drawer exists to stop — you press it FROM a step in order to
 compare against that step. Both go through the one function now, which honours the dock preference and puts
