@@ -5,8 +5,9 @@ PR) and any sync between devices. Per device only: see "Out of scope".
 
 ## What it is
 
-Browser tab groups, for the sessions in the chat page's list. A group has a name, one of the browser's nine colours,
-a folded or open state and an ordered list of sessions. Sessions from different runtimes may share a group, as they
+Browser tab groups, for the sessions in the chat page's list. A group has a name, one of the browser's nine colours (drawn as the small rounded square a browser tab
+group uses, never a circle, which reads as a row's status dot), a folded or open state and an ordered list of
+sessions. Sessions from different runtimes may share a group, as they
 share Pinned. A grouped session leaves its runtime's section and is drawn under its group's header, between Pinned and
 the runtimes.
 
@@ -101,9 +102,17 @@ One drag system: `pin-reorder.ts`, extended. Pinned, every group and every runti
 - Mouse: press and move 5 px. Touch: long press (350 ms), then drag; a quick swipe still scrolls. Escape cancels.
 - Over its own group, a row reorders inside it, with the same sliding rows as Pinned.
 - Over another group (its header or its rows), a row joins it at the place under the pointer: the group's outline
-  lights in its colour and a line marks the place. Over a FOLDED group (header only) it joins at the end.
-- Over the list outside any group, a row leaves its group. Over Pinned and Needs you the drop is refused and the row
-  settles back.
+  lights in its colour and a GAP opens at that place, as in a browser's tab strip. The group's rows from that place
+  down, and everything below the group, slide down by the dragged row's height; the rows below the dragged row in the
+  section it came from, and everything below that section, slide up by the same, so the gap it left closes and nothing
+  below both moves. This is the transform-then-commit mechanism of Pinned's reorder (`translateY` while the pointer is
+  down, the settle curve, transforms cleared in the layout effect of the render that draws the result). On the drop
+  the row eases into the gap and then the list is drawn with it there. Over a FOLDED group (header only) no gap opens
+  and it joins at the end.
+- Over the list outside any group, a row leaves its group: the gap it left closes. It lands in its own runtime's
+  section, which is not necessarily under the pointer, so no gap opens there and the row settles in at once. Over
+  Pinned and Needs you the drop is refused: nothing moves, and the row settles back.
+- With `prefers-reduced-motion: reduce` nothing slides or eases: the gap appears and closes at once.
 - A runtime section's own order is the runtime's (newest first): its rows can be carried to a group, not reordered.
 - Groups themselves are not draggable in this version; they stay in the order they were made.
 
@@ -123,6 +132,21 @@ One drag system: `pin-reorder.ts`, extended. Pinned, every group and every runti
   and unfolds.
 
 Every drag action has one of these.
+
+## Rows glide when they change section
+
+A session that moves to another section (leaves or joins a group, its group dissolved, Pinned and unpinned, into or out
+of Needs you) does not jump: every row still on screen glides from its old place to its new one on the list's settle
+curve, a FLIP (`list-flip.ts`, `useListFlip`), and a dissolved group's header fades away where it stood, on a copy of
+it. A change of order alone (a session moved up the list by a new message) animates nothing. A drop or keyboard move
+has already moved the rows by hand and is not animated twice (`suppressFlip`). With reduced motion nothing animates.
+
+## The header's context menu
+
+Right-clicking a group's header opens the menu of its `⋮` (Rename…, Colour…, Ungroup) at the pointer, and the default
+browser menu is prevented there only. The ContextMenu key and Shift+F10 on the focused header do the same (the
+browser raises `contextmenu` for them from the header's own place); the `⋮` button stays for pointer and touch. No
+other element of the list has a context menu.
 
 ## What a folded group says
 

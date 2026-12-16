@@ -26,7 +26,8 @@ import { endingSeen, isUnread } from "./read-marks";
 import { pinnedInOrder } from "./pin-order";
 import { useReorder, type Cross } from "./pin-reorder";
 import { GroupBox } from "./group-box";
-import { GroupMenuButton, addToGroup, groupTitle } from "./session-groups-ui";
+import { useListFlip } from "./list-flip";
+import { GroupMenuButton, addToGroup, groupContextMenu, groupMenuKey, groupTitle } from "./session-groups-ui";
 import { attentionOf, drawnGroups, editGroup, homeOf, leaveGroup, reorderGroup, type DrawnGroup } from "./session-groups";
 import { approvalsPending, STATUS_LABEL } from "./status-words";
 import { taskMarkText, TASK_MARK_TIP } from "./task-mark-text";
@@ -218,7 +219,7 @@ function GroupSection({ d, row, unread, cross }: { d: DrawnGroup<SessionSummary>
             label={`${title}, ${d.rows.length} session${d.rows.length === 1 ? "" : "s"}${g.folded && words ? `, ${words}` : ""}`}
             onToggle={() => editGroups((all) => editGroup(all, g.id, { folded: !g.folded }))}
             badge={g.folded && (at.live || at.unread) ? <span class={`sg-attn ${at.live ? "live" : "unread"}`} data-attn={words} aria-hidden="true"><i /></span> : null}
-            actions={<GroupMenuButton group={g} />}
+            actions={<GroupMenuButton group={g} />} headProps={{ onContextMenu: groupContextMenu(g.id), onKeyDown: groupMenuKey(g.id) }}
             boxProps={{ ref, "data-group": g.id, "aria-label": `Group ${title}`, "aria-description": "Drag a row, or press Alt+Up or Alt+Down on it, to change the order. Alt+Down on the last row takes it out of the group." }}>
             {d.rows.map((s) => row(s))}
         </GroupBox>
@@ -258,9 +259,12 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
     // WHERE EACH SESSION IS DRAWN is one rule (`homeOf`): needs you, then pinned, then its group, then its runtime.
     const grouped = new Set(groups.flatMap((g) => g.keys));
     const home = (s: SessionSummary) => homeOf({ needs: upTop.has(keyOf(s)), pinned: isPinned(s), grouped: grouped.has(keyOf(s)), recent: isRecent(s) });
+    // Where each session is drawn, by section: a change of it (not a re-sort) is what makes the rows glide (`useListFlip`).
+    const where = new Map(sessions.map((s) => [keyOf(s), home(s) === "group" ? `group:${groups.find((g) => g.keys.includes(keyOf(s)))?.id}` : home(s)]));
+    useListFlip(listScroll, where);
     const drawn = drawnGroups(groups, sessions.filter((s) => home(s) === "group" && rtOf.has(s.id.runtime)), keyOf);
     const unreadOf = (s: SessionSummary) => isUnread(marks, keyOf(s), s.status, s.lastTs, localTs(s, rtOf.get(s.id.runtime)), activeKey === keyOf(s));
-    const cross: Cross = { onDrop: (key, to) => (to.group == null ? editGroups((g) => leaveGroup(g, key)) : addToGroup(key, to.group, to.shown, to.index)) };
+    const cross: Cross = { onDrop: (key, to) => (to.group == null ? editGroups((g) => leaveGroup(g, key)) : addToGroup(store, key, to.group, to.shown, to.index)) };
     /** A runtime's sessions from before the recent window, newest first — the list's own, not a round trip. */
     const olderOn = (id: string) => sessions.filter((s) => s.id.runtime === id && home(s) === "older");
     const row = (s: SessionSummary, showRuntime = false, showPin = false, reveal?: number) => {

@@ -140,6 +140,27 @@ function GroupDialogBody({ n }: { n: NonNullable<typeof naming.value> }) {
 /** Which group's `⋮` menu is open, and where. One at a time, like the rows'. */
 const openGroupMenu = signal<{ id: string; top: number; left: number; page: "main" | "colour" } | null>(null);
 
+/**
+ * Open group `id`'s menu at the pointer: what right-clicking its header does, and the ContextMenu key or Shift+F10 on the
+ * focused header (the browser raises `contextmenu` for those too, from the header's own place). The same menu as the `⋮`.
+ */
+export function groupContextMenu(id: string): (e: MouseEvent) => void {
+    return (e) => {
+        e.preventDefault();
+        openGroupMenu.value = { id, top: Math.min(e.clientY, window.innerHeight - 160), left: Math.max(8, Math.min(e.clientX, window.innerWidth - 200)), page: "main" };
+    };
+}
+
+/** The ContextMenu key and Shift+F10 on a focused group header open its menu at the header, where the browser may not raise `contextmenu` for them. */
+export function groupMenuKey(id: string): (e: KeyboardEvent) => void {
+    return (e) => {
+        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+        e.preventDefault();
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        openGroupMenu.value = { id, top: Math.min(r.bottom, window.innerHeight - 160), left: Math.max(8, Math.min(r.left + 24, window.innerWidth - 200)), page: "main" };
+    };
+}
+
 /** A group header's `⋮` and its menu: rename, colour, ungroup (which keeps every session). */
 export function GroupMenuButton({ group }: { group: SessionGroup }) {
     const m = openGroupMenu.value;

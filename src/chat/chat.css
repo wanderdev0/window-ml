@@ -1399,10 +1399,13 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .tp-grp.reordering .chat-row-wrap.dragging, .chat-group.reordering .chat-row-wrap.dragging { transition: none; z-index: 2; cursor: grabbing; pointer-events: none; }
 .chat-pinned.reordering .chat-row-wrap.dragging { pointer-events: none; }
 .tp-grp .chat-row-wrap.dragging .chat-row, .chat-group .chat-row-wrap.dragging .chat-row { background: var(--panel); box-shadow: 0 6px 18px rgb(0 0 0 / .18); }
-/* Where a carried row would land: the box it is over is outlined in its colour, and a line marks the place among its rows. */
-.tp-grp.drop-over { border-radius: 10px; outline: 2px dashed var(--gc); outline-offset: 1px; }
-.tp-grp .chat-row-wrap.drop-before { box-shadow: 0 -2px 0 0 var(--gc); }
-.tp-grp .chat-row-wrap.drop-after { box-shadow: 0 2px 0 0 var(--gc); }
+/* Where a carried row would land: the box it is over is outlined in its colour, and the rows below the place slide down to open a gap (pin-reorder.ts). */
+.tp-grp.drop-over .tp-grp-rows { overflow: visible; }
+.tp-grp.drop-over::after { content: ""; position: absolute; z-index: 1; left: -4px; right: -4px; top: -3px; bottom: calc(-3px - var(--gap, 0px)); border: 2px dashed var(--gc); border-radius: 10px; pointer-events: none; transition: bottom .18s cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) { .tp-grp.drop-over::after { transition: none; } }
+.tp-grp .chat-row-wrap.settling, .chat-group .chat-row-wrap.settling { z-index: 2; }
+.tp-grp .chat-row-wrap.settling .chat-row, .chat-group .chat-row-wrap.settling .chat-row { background: var(--panel); }
+.chat-list-scroll { position: relative; }
 @media (prefers-reduced-motion: reduce) { .tp-grp.reordering .chat-row-wrap, .chat-group.reordering .chat-row-wrap { transition: none; } }
 /* The group dialog's colours: nine round swatches in the browser's own palette (`GROUP_COLOR`). */
 /* The row of colour choices in the new-group dialog. */
