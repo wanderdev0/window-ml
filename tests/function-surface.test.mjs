@@ -174,6 +174,9 @@ const LITERALS = [
     ["src/dom/dom.ts", "\\n${indent}  › ${shadowKids.length} element", "not-yet"],
     ["src/dom/dom.ts", "\\n${indent}  › ${kids.length} element", "not-yet"],
     ["src/dom/legend.ts", "\\n\\nDOM in view (use these selectors with click/type/findByText)", "not-yet"],
+    // A nested template: the scan reads from its inner closing backtick, so the entry starts there.
+    ["src/sw/sw-run-host.ts", " : \" The new page is still loading — wait, then look.\"}", "not-yet"],
+    ["src/sw/sw-run-host.ts", "Error: the navigation to ${stalled.to} did not load", "not-yet"],
     ["src/setting-text.ts", "Default OFF. An experiment.", "the setting's tip, read by the person, not the model"],
     ["src/sw/worker-verify.ts", " Re-run look/findByText to see the result.", "not-yet"],
     ["src/tools/builtin-tools.ts", "say so if it's illegible, and use sampleText/findByText", "look's prompt to the vision model, not the driver"],
@@ -196,9 +199,10 @@ const LITERALS = [
     ["src/tools/tools.ts", "Waited ${dur}ms.${verify ? \"\" : \" Re-run look/findByText", "not-yet"],
 ];
 
-/** Every string literal in src/ whose text (template substitutions removed) names a droppable tool. */
+/** Every string literal in src/ naming a droppable tool. A name read as a property (`x.pageInfo`, code inside a
+ *  template's substitution) is not text; text inside a substitution (`${v ? "" : " Re-run …"}`) is. */
 function literalsNaming(names) {
-    const re = new RegExp(`\\b(${names.join("|")})\\b`);
+    const re = new RegExp(`(?<![.\\w])(${names.join("|")})\\b`);
     const LIT = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
     const files = execFileSync("git", ["ls-files", "src"], { encoding: "utf8", cwd: new URL("..", import.meta.url) }).trim().split("\n")
         .filter((f) => /\.tsx?$/.test(f) && !f.endsWith(".gen.ts"));
@@ -212,7 +216,7 @@ function literalsNaming(names) {
             for (const m of line.matchAll(LIT)) {
                 const body = m[0].slice(1, -1);
                 if (names.includes(body)) continue;   // a bare name: a tool's own `name`, a key, a lookup
-                if (re.test(body.replace(/\$\{[^}]*\}/g, ""))) out.push([f, body]);
+                if (re.test(body)) out.push([f, body]);
             }
         }
     }
