@@ -328,13 +328,41 @@ test("Panels names a runtime's section only when there are two or more runtimes;
     assert.deepEqual(two.heads, ["mlbox", "This browser"], "two runtimes: each named");
 });
 
+// --- the stylesheet's shape: rules found by EXACT selector, comments stripped, no match is an error ---
+
+/** chat.css with comments removed, as `{ sels, body }` per plain rule (`sels` split on commas, trimmed). `scope` is a
+ *  media query's text to read only the rules inside it, else every rule. */
+async function cssRules(scope) {
+    const { readFileSync } = await import("node:fs");
+    let css = readFileSync(new URL("../src/chat/chat.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    if (scope) {
+        const parts = [];
+        for (let i = css.indexOf(scope); i >= 0; i = css.indexOf(scope, i + 1)) {
+            let depth = 0, j = css.indexOf("{", i);
+            const start = j + 1;
+            for (; j < css.length; j++) { if (css[j] === "{") depth++; else if (css[j] === "}" && --depth === 0) break; }
+            parts.push(css.slice(start, j));
+        }
+        css = parts.join("\n");
+    }
+    return [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].map((m) => ({ sels: m[1].split(",").map((s) => s.trim()), body: m[2] }));
+}
+/** The bodies of the rules whose selector list holds `sel` EXACTLY; throws when there is none, so a renamed or
+ *  re-commented rule fails loudly instead of leaving an assertion about nothing. */
+function ruleBodies(rules, sel) {
+    const hit = rules.filter((r) => r.sels.includes(sel)).map((r) => r.body);
+    if (!hit.length) throw new Error(`no rule for ${sel}`);
+    return hit;
+}
+
 test("the flyout slides in as one filled sheet: its rows carry no animation of their own", async () => {
     const { readFileSync } = await import("node:fs");
     const css = readFileSync(new URL("../src/chat/chat.css", import.meta.url), "utf8");
-    const rule = (sel) => css.split("}").map((b) => b.trim()).filter((b) => b.startsWith(sel + " {") || b.startsWith(sel + "{"));
-    const own = rule(".chat-menu.chat-menu-flyout").join("\n");
+    const rules = await cssRules();
+    const own = ruleBodies(rules, ".chat-menu.chat-menu-flyout").join("\n");
     assert.match(own, /animation:\s*chat-fly\b/, "the sheet itself slides in");
-    const rows = rule(".chat-menu-flyout .chat-menu-item.chat-menu-sub").join("\n");
+    const rows = ruleBodies(rules, ".chat-menu-flyout .chat-menu-item.chat-menu-sub").join("\n");
+    assert.ok(rows.trim(), "the rows rule is found and has declarations");
     assert.doesNotMatch(rows, /animation\s*:/, "no per-row animation");
     assert.doesNotMatch(css, /@keyframes chat-fly-item/);
 });
@@ -349,8 +377,8 @@ test("with no runtime able to open a panel, there is no Panels row and so no hea
 });
 
 test("the sheet's slide has a no-motion path under prefers-reduced-motion", async () => {
-    const { readFileSync } = await import("node:fs");
-    const css = readFileSync(new URL("../src/chat/chat.css", import.meta.url), "utf8");
-    const blocks = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\) \{([^@]*?)\n\}/g)].map((m) => m[1]);
-    assert.ok(blocks.some((b) => /\.chat-menu\.chat-menu-flyout[^{]*\{\s*animation:\s*none/.test(b)), "the flyout's own animation is switched off");
+    // The OPENING rule's selector, exactly: `.chat-menu.chat-menu-flyout.leaving` alone must not satisfy it.
+    const reduced = await cssRules("@media (prefers-reduced-motion: reduce)");
+    assert.ok(ruleBodies(reduced, ".chat-menu.chat-menu-flyout").some((b) => /animation:\s*none/.test(b)), "the opening slide is switched off");
+    assert.ok(ruleBodies(reduced, ".chat-menu.chat-menu-flyout.leaving").some((b) => /animation:\s*none/.test(b)), "and so is the leaving one");
 });
