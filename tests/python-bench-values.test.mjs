@@ -105,6 +105,42 @@ test("a container of another type over the per-level cap is shown as its type an
     assert.equal(v.nested.repr, "[<Counter, len() = 21>]", "inside a list the cap is 20");
 });
 
+test("a dict-like whose VALUE is a long container is shown as its type and length, not repr'd whole", { skip, timeout: 180000 }, async () => {
+    await reset();
+    try {
+        const r = await bench("import collections as c\ndd = c.defaultdict(list, {'k': list(range(61))})\nhuge = c.defaultdict(list, {'k': list(range(3 * 10**7))})\nsmall = c.defaultdict(list, {'k': [1]})");
+        assert.equal(r.ok, true, JSON.stringify(r));
+        const v = byName(r);
+        assert.equal(v.dd.repr, "<defaultdict, len() = 1>");
+        assert.equal(v.huge.repr, "<defaultdict, len() = 1>", "one 3*10^7-item list inside is never repr'd");
+        assert.match(v.small.repr, /^defaultdict\(<class 'list'>, \{'k': \[1\]\}\)$/);
+        const t1 = Date.now();
+        await bench("pass");
+        assert.ok(Date.now() - t1 < 1500, `listing took ${Date.now() - t1} ms (the whole repr took ~1 s)`);
+    } finally {
+        await reset(); // a 3*10^7 list left in the namespace would spend later rows' listing budget
+    }
+});
+
+test("a walked container's inner cap is 20: 21 small elements are cut at twenty", { skip, timeout: 180000 }, async () => {
+    const r = await bench("cut = [[0] * 21]");
+    assert.equal(byName(r).cut.repr, "[[" + Array(20).fill("0").join(", ") + ", ...]]");
+});
+
+test("the listing's total time is bounded: values past PY_VAR_REPR_TOTAL_MS are the placeholder", { skip, timeout: 180000 }, async () => {
+    await reset();
+    const n = Math.ceil(env.PY_VAR_REPR_TOTAL_MS / env.PY_VAR_REPR_MS) + 5;
+    const t0 = Date.now();
+    let r;
+    try {
+        r = await bench("import types as _t\n_g = _t.ModuleType('libmod').__dict__\nexec(\"class Spin:\\n    def __repr__(self):\\n        while True: pass\", _g)\n" + Array.from({ length: n }, (_, i) => `a${String(i).padStart(2, "0")} = _g['Spin']()`).join("\n") + "\nzz = 1");
+    } finally { await reset(); } // the spinners would spend the next rows' budget
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const v = byName(r);
+    assert.equal(v.zz.repr, PY_VAR_REPR_FAILED, "sorts last, after the budget was spent");
+    assert.ok(Date.now() - t0 < env.PY_VAR_REPR_TOTAL_MS + 3000, `ended at the total bound: ${Date.now() - t0} ms`);
+});
+
 test("the depth cap: two levels are drawn and a third is cut, as pydevd's SafeRepr does", { skip, timeout: 180000 }, async () => {
     const r = await bench("two = [[1]]\nthree = [[[1]]]\ndeep = {'a': {'b': {'c': 1}}}");
     const v = byName(r);
@@ -151,7 +187,8 @@ test("a __repr__ that loops is stopped under the time bound and shows the placeh
     const v = byName(r);
     assert.deepEqual({ type: v.sp.type, repr: v.sp.repr }, { type: "Spin", repr: PY_VAR_REPR_FAILED });
     assert.equal(v.n.repr, "2");
-    assert.ok(Date.now() - t0 < 20000, "the loop ended, it was not waited out");
+    // PY_VAR_REPR_MS is 100: a deadline of seconds (a mutant at 10 s) must fail this, a slow machine must not.
+    assert.ok(Date.now() - t0 < 2000, `the loop ended at its deadline, not waited out: ${Date.now() - t0} ms`);
 });
 
 test("a __repr__ that catches the timeout exception in a loop is still ended", { skip, timeout: 180000 }, async () => {
@@ -161,7 +198,7 @@ test("a __repr__ that catches the timeout exception in a loop is still ended", {
     const v = byName(r);
     assert.deepEqual({ type: v.st.type, repr: v.st.repr }, { type: "Stubborn", repr: PY_VAR_REPR_FAILED });
     assert.equal(v.after.repr, "1");
-    assert.ok(Date.now() - t0 < 20000, `ended in ${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 2000, `ended near its deadline: ${Date.now() - t0} ms`);
 });
 
 // --- the person's own classes: drawn by their __repr__, as Jupyter does, once per drawn element ---
@@ -209,6 +246,12 @@ test("a container of ten million items is drawn within the bound, element by ele
     for (const k of ["bigstr", "bigbytes"]) assert.ok(v[k].repr.length <= PY_VAR_REPR_MAX && v[k].repr.endsWith("…"), `${k}: ${v[k].repr}`);
     const fired = Number((await bench("print(len(calls))")).stdout.trim());
     assert.ok(fired > 0 && fired < 40, `a visit counter: ${fired} calls for ten million items`);
+    // Timing, with a wide margin: the listing alone (a cell that binds nothing) takes ~130 ms drawn right and ~2 s if the
+    // 10^8-character str or bytes were repr'd whole. The 1500 ms line is 10x the good case.
+    const t0 = Date.now();
+    await bench("pass");
+    const listing = Date.now() - t0;
+    assert.ok(listing < 1500, `listing these took ${listing} ms`);
 });
 
 test("numpy and pandas are drawn by their own summarising repr, within the cap", { skip, timeout: 180000 }, async () => {
@@ -223,11 +266,15 @@ test("numpy and pandas are drawn by their own summarising repr, within the cap",
 // --- listing changes nothing ---
 
 test("listing the values leaves the namespace and `_` as the cell left them", { skip, timeout: 180000 }, async () => {
+    await reset();
     const first = await bench("_ = 'mine'\nk = [1, 2]\nprint(sorted(globals()), _)");
     assert.equal(first.ok, true, JSON.stringify(first));
     assert.equal(byName(first).k.repr, "[1, 2]", "positive control: the listing read k");
-    const second = await bench("print(sorted(globals()), _)");
-    assert.equal(second.stdout.trim(), first.stdout.trim(), "same names, same `_`, after the tab listed them");
+    const second = await bench("print(_, 'k' in globals())");
+    assert.equal(second.stdout.trim(), "mine True", "`_` and the names are as the cell left them, after the tab listed them");
+    // The helpers must not have been bound into the namespace itself (a listing run with `globals: ns` would leave these).
+    const peek = await bench("print([n for n in ('_jv', '_one', '_cb', '_CAPS', '_draw', '_parts', '_mon', '_hide') if n in globals()])");
+    assert.equal(peek.stdout.trim(), "[]", "no helper of the listing is a name in the person's namespace: " + peek.stdout);
 });
 
 // --- plain text ---
@@ -259,6 +306,34 @@ test("a run's own cell (not the bench) reports names and types and no value", { 
     const v = byName(r);
     assert.equal(v.secret_like?.type, "str", "positive control: listed");
     assert.ok(!("repr" in v.secret_like), JSON.stringify(v.secret_like));
+});
+
+test("a run's cell that RAISES reports names and types and no value either", { skip, timeout: 180000 }, async () => {
+    const r = await cell("secret_like = 'hunter2'\nraise ValueError('boom')", { wire: true, run: "values-run-raise" });
+    assert.equal(r.ok, false, JSON.stringify(r));
+    const v = byName(r);
+    assert.equal(v.secret_like?.type, "str", "positive control: listed on the error path");
+    assert.ok(!("repr" in v.secret_like), JSON.stringify(v.secret_like));
+});
+
+test("a run's cell whose wrapper itself fails (the worker's catch path) reports no value either", { skip, timeout: 180000 }, async () => {
+    // The first cell empties `__builtins__`: the NEXT cell's setup throws before the cell runs, and the worker answers from its
+    // catch, with the scope manifest of what the run kept. That manifest is names and types.
+    await cell("secret_like = 'hunter2'\nglobals()['__builtins__'] = {}", { wire: true, run: "values-run-catch" });
+    const r = await cell("pass", { wire: true, run: "values-run-catch" });
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.match(r.error, /NameError/, "positive control: this is the catch path");
+    const v = byName(r);
+    assert.equal(v.secret_like?.type, "str", "positive control: the manifest rode the failure");
+    assert.ok(!("repr" in v.secret_like), JSON.stringify(v.secret_like));
+});
+
+test("a run's namespace never has a __repr__ called for the listing", { skip, timeout: 180000 }, async () => {
+    const r = await cell("calls = []\nclass Mine:\n    def __repr__(self):\n        calls.append(1)\n        return 'M'\nm = Mine()\nprint('before', len(calls))", { wire: true, run: "values-run-norepr" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.ok(!("repr" in byName(r).m), JSON.stringify(byName(r).m));
+    const n = await cell("print('calls', len(calls))", { wire: true, run: "values-run-norepr" });
+    assert.match(n.stdout, /calls 0/, n.stdout);
 });
 
 // --- the time bound's sys.monitoring tool ---
@@ -296,7 +371,14 @@ test("a listing cut short by an interrupt leaves no tool registered", { skip, ti
 // --- a huge str ---
 
 test("a 10^8-character str is drawn within the per-variable bound: sliced before repr, not the placeholder", { skip, timeout: 180000 }, async () => {
-    const r = await bench("huge = 'é' * 10**8\ntiny = 1");
+    await reset();
+    await bench("huge = 'é' * 10**8\ntiny = 1");
+    // The listing of the cell above, alone: ~50 ms when the str is sliced before repr, ~950 ms when it is repr'd whole.
+    // Under 500 ms is 10x the good case and half the bad one.
+    const t0 = Date.now();
+    const r = await bench("pass");
+    const listing = Date.now() - t0;
+    assert.ok(listing < 500, `listing a 10^8-character str took ${listing} ms`);
     const v = byName(r);
     assert.notEqual(v.huge.repr, PY_VAR_REPR_FAILED, "it did not run out its time");
     assert.ok(v.huge.repr.length <= PY_VAR_REPR_MAX && v.huge.repr.endsWith("…"), v.huge.repr);
