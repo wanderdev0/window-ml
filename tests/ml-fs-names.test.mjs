@@ -203,3 +203,42 @@ test("mkdtemp, mkdir and cp make no name holding a marker a masked name is shown
 test("the mode bit of copyFile is fs.constants.COPYFILE_EXCL, as Node's", () => {
     assert.equal(writable().fs.constants.COPYFILE_EXCL, nodeFs.constants.COPYFILE_EXCL);
 });
+
+// --- what the model reads about ml.fs is main's, byte for byte: the members are unlisted until PR 4 ---
+
+/** The sha256 of each piece of model-facing ml.fs text, taken from main at b4cfaf50, before any name change existed.
+ *  The members built here are reached only with writes on, and both switches are off, so nothing the model reads may
+ *  mention them yet. Only the ml.fs pieces are pinned, so another lane's doc edit elsewhere does not trip this row. */
+const MAIN_ML_FS_TEXT = Object.freeze({
+    contractIface: "f22e0add6100f2271d77126e6246e07027071eb2500f178bb91beeec0f7afe1b",
+    contractMember: "51e835edf0483c2f9b72d0122eb6947512bab35b0075e673b92c62d7e6028343",
+    docsMember: "07c7d9a96e519d938c2eb9ec8573e32d788c3afa44a8007f85e7bf9493ce5512",
+    docsType: "77e7eb208e1f89afc1756c0729b4c0b63a150e504b604edb491437b6ec90d3e7",
+});
+
+test("the MlFs contract text and its agent_api_docs pages are byte-identical to main's", async () => {
+    const { createHash } = await import("node:crypto");
+    const { ML_API_DOCS, ML_API_PARTS } = await import("../src/api-docs.gen.ts");
+    const sha = (s) => createHash("sha256").update(s).digest("hex");
+    const between = (s, a, b) => {
+        const i = s.indexOf(a);
+        const j = s.indexOf(b, i);
+        assert.ok(i >= 0 && j >= 0, `no ${JSON.stringify(a)}`);
+        return s.slice(i, j + b.length);
+    };
+    const fsMember = (s) => {
+        const j = s.indexOf("readonly fs?: MlFs;");
+        assert.ok(j >= 0, "no ml.fs member");
+        return s.slice(s.lastIndexOf("/**", j), j + "readonly fs?: MlFs;".length);
+    };
+    const contract = nodeFs.readFileSync(new URL("../src/contract.ts", import.meta.url), "utf8");
+    assert.equal(sha(between(contract, "/** `ml.fs`: Node's", "\n}\n")), MAIN_ML_FS_TEXT.contractIface);
+    assert.equal(sha(fsMember(contract)), MAIN_ML_FS_TEXT.contractMember);
+    assert.equal(sha(fsMember(ML_API_DOCS)), MAIN_ML_FS_TEXT.docsMember);
+    assert.equal(sha(fsMember(ML_API_PARTS.mlApi)), MAIN_ML_FS_TEXT.docsMember);
+    assert.equal(sha(between(ML_API_DOCS, "### MlFs\n", "\n```\n")), MAIN_ML_FS_TEXT.docsType);
+    assert.equal(sha(ML_API_PARTS.types.MlFs), MAIN_ML_FS_TEXT.docsType);
+    for (const name of ["mkdir", "rmdir", "rename", "unlink", "copyFile", "mkdtemp", "cp", "rm"]) {
+        assert.ok(!new RegExp(`\\b${name}\\(`).test(ML_API_PARTS.types.MlFs), `${name} is listed`);
+    }
+});
