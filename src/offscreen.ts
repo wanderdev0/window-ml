@@ -55,6 +55,9 @@ import { RangedReader } from "./session/ranged-reader";
 import { AgentFiles } from "./session/agent-files";
 import { fsServer } from "./session/fs-serve";
 import { filesListServer, notifyingCommits } from "./session/files-list-serve";
+import { filesThumbServer } from "./session/files-thumb-serve";
+import { createImageWorkers } from "./image-workers";
+import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
@@ -119,11 +122,20 @@ const filesList = filesListServer({
     attachedCount: async (session) => (await filesSource.attached(session)).length,
     agentCount: async (session) => (await agentFiles.stats(session)).files,
 });
+// files.thumbnail (files-thumb-serve.ts): one file a request, a fresh channel each time, the session the worker's word;
+// drawn in the image worker one at a time under a wall-clock cap (thumb-host.ts).
+// Its own image worker, never the compaction's: a thumbnail's timeout kill fails only thumbnails (image-workers.ts).
+const imageWorkers = createImageWorkers(() => new Worker(chrome.runtime.getURL("image-worker.js")) as unknown as SlotWorker);
+const filesThumb = filesThumbServer({
+    open: () => filesReader.openChannel("files", { formsOnce: true }),
+    draw: (req) => imageWorkers.draw(req),
+});
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;   // the service worker's word only, like every message here
     if (msg?.type === "FS_CALL") { void fsChannels.call(msg.key, msg.session, msg.op, msg.args).then(sendResponse); return true; }
     if (msg?.type === "FS_END") fsChannels.end(msg.key);
     if (msg?.type === "FILES_LIST") { void filesList.list(msg.session, msg.path, { cursor: msg.cursor, limit: msg.limit, detail: msg.detail === true }).then(sendResponse); return true; }
+    if (msg?.type === "FILES_THUMB") { void filesThumb.thumbnail(msg.session, msg.path).then(sendResponse); return true; }
     return undefined;
 });
 
@@ -862,40 +874,14 @@ function ensureArchiveWorker(): Worker {
 }
 
 // ---- The image worker (image-worker.ts): saved screenshots re-encoded as lossless WebP ----
-// Started on the first IMAGE_COMPACT and stopped once idle: libwebp's memory is worth nothing between batches.
-let imageWorker: Worker | null = null;   // state: plumbing
-let imageSeq = 0;   // state: plumbing
-const imagePending = new Map<number, (r: { url: string | null; error?: string }) => void>();   // state: plumbing
-let imageIdle: ReturnType<typeof setTimeout> | null = null;   // state: plumbing
-/** How long the image worker is kept after its last answer. */
-const IMAGE_IDLE_MS = 60_000;
-
-function ensureImageWorker(): Worker {
-    if (imageIdle) { clearTimeout(imageIdle); imageIdle = null; }
-    if (imageWorker) return imageWorker;
-    const w = new Worker(chrome.runtime.getURL("image-worker.js"));
-    w.onmessage = (e: MessageEvent) => {
-        const { id, ...reply } = e.data ?? {};
-        imagePending.get(id)?.(reply);
-        imagePending.delete(id);
-        if (!imagePending.size && imageWorker === w) imageIdle = setTimeout(() => { if (imagePending.size) return; w.terminate(); imageWorker = null; imageIdle = null; }, IMAGE_IDLE_MS);
-    };
-    w.onerror = (e) => {
-        for (const done of imagePending.values()) done({ url: null, error: `image worker stopped: ${e.message || "error"}` });
-        imagePending.clear();
-        imageWorker = null;
-    };
-    imageWorker = w;
-    return w;
-}
+// The compaction slot is `imageWorkers.compact` (image-workers.ts): started on the first IMAGE_COMPACT, stopped once idle,
+// and a crash answers each pending compaction `{ url: null, error }`, so the compaction keeps its PNG.
 
 chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     // Only the service worker asks (sw-image-compact.ts), and only ever about a PNG data URL: the worker FETCHES the
     // URL to decode it, so anything else would make it a fetcher.
     if (msg?.type === "IMAGE_COMPACT" && !sender.tab && typeof msg.url === "string" && PNG_DATA_URL.test(msg.url)) {
-        const id = ++imageSeq;
-        imagePending.set(id, sendResponse);
-        ensureImageWorker().postMessage({ id, url: msg.url });
+        void imageWorkers.compact({ url: msg.url }).then(sendResponse);
         return true;
     }
     return undefined;

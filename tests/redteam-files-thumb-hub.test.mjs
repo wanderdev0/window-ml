@@ -3,8 +3,8 @@
 // refused before the handler, exactly as `files.list` is.
 //
 // Written failing-first against main, where the type is not in COMMAND_SCOPE, so hub-runtime.ts's unknown-type branch
-// (hub-runtime.ts:310) answers first and every row below is `{ todo }`: the scope is checked BEFORE the handler, and the
-// control proves a view-sealed command reaches it.
+// (hub-runtime.ts:310) answers first. Against slice 1 both rows below pass and are plain: the scope is checked BEFORE
+// the handler, and the control proves a view-sealed command reaches it.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HUB, LIVE, device, hex, poll, startHub } from "./fixtures/hub-harness.mjs";
@@ -16,7 +16,6 @@ const { HubRuntime } = await import("../src/hub/runtime/hub-runtime.ts");
 const { DeviceRegistry } = await import("../src/hub/runtime/hub-devices.ts");
 const { COMMAND_SCOPE, SESSION_CONTRACT_VERSION } = await import("../src/session/session-host.ts");
 
-const TODO = "slice 1 of FILE_THUMBNAILS.md: the type is not in COMMAND_SCOPE on main, so hub-runtime.ts answers it as unknown before the scope check";
 /** How long one ask may wait for its result before failing by name: a row must never hang on client.next(). */
 const ASK_TIMEOUT_MS = 5000;
 /** Two byte strings (a nonce, an answer) equal. */
@@ -88,12 +87,12 @@ async function world() {
 
 // --- the declared scope, and the gate that reads it before the handler ---
 
-test("RED TEAM (thumbnail hub): the command's declared scope is view, as files.list's is", { todo: TODO }, () => {
+test("RED TEAM (thumbnail hub): the command's declared scope is view, as files.list's is", {}, () => {
     assert.equal(COMMAND_SCOPE["files.thumbnail"], "view");
     assert.equal(COMMAND_SCOPE["files.list"], "view", "control: the scope the type is compared with is the listing's");
 });
 
-test("RED TEAM (thumbnail hub): sealed under drive it is forbidden before the handler, and under view from a device narrowed to nothing", { ...LIVE, todo: TODO }, async () => {
+test("RED TEAM (thumbnail hub): sealed under drive it is forbidden before the handler, and under view from a device narrowed to nothing", { ...LIVE }, async () => {
     const w = await world();
     let admin, tablet;
     try {
@@ -108,7 +107,7 @@ test("RED TEAM (thumbnail hub): sealed under drive it is forbidden before the ha
         assert.equal(seen(), 1, "a view-sealed files.thumbnail reaches the handler");
         assert.notEqual(mine.error?.message, "this runtime does not know that command", "the runtime knows the type");
 
-        // It moves the person's screen, not their files: a device that can drive the session is refused before the handler.
+        // A thumbnail read needs view only: a command sealed under drive is refused before the handler.
         const before = seen();
         const drive = await w.ask(tablet, SCOPE.drive, cmd);
         assert.deepEqual([drive.ok, drive.error?.code], [false, "forbidden"]);
