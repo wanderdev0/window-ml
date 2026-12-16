@@ -72,6 +72,26 @@ test("withholdPages clears a page-hosted session on the covered tab too, and the
     assert.doesNotMatch(JSON.stringify(row), /Own page|site\/own/);
 });
 
+test("withheld URLs add up: cover, a navigation once uncovered, cover again, and the judge still holds every page", () => {
+    const i = ix();
+    i.ingest(start("aaaa0001"), bgSrc);
+    i.pageMoved(TAB, "https://site/first");
+    i.withholdPages("aaaa0001");                        // covered on /first
+    i.pageMoved(TAB, "https://site/second");            // uncovered, it moved on
+    i.withholdPages("aaaa0001");                        // covered again
+    assert.deepEqual(i.recordedUrls("aaaa0001").sort(), ["https://site/first", "https://site/second", "https://site/start"]);
+});
+
+test("a resume onto a new page clears what was withheld, as a move does: the run is recorded at the page it resumed on", () => {
+    const i = ix();
+    i.ingest(start("aaaa0001"), bgSrc);
+    i.withholdPages("aaaa0001");
+    assert.ok(i.recordedUrls("aaaa0001").includes("https://site/start"), "the fixture: the start page is withheld");
+    const r = i.ingest(base("aaaa0001", "session-resumed", { id: "note-1", url: "https://resumed.example/", fromUrl: "https://site/start", afterMs: 1, dropped: ["state"] }), { tabId: 22, trusted: true });
+    assert.equal(r.accepted, true, `the fixture: the worker's resume note is taken (${r.reason})`);
+    assert.deepEqual(i.recordedUrls("aaaa0001"), ["https://resumed.example/"]);
+});
+
 // --- the server: what a chat page's port and a hub client's sink are sent when a row is cleared ---
 
 test("withholdPages sends the cleared row to every page and every sink (the hub connection's), with no address, title or new field", () => {
@@ -225,6 +245,17 @@ test("all tabs: the row on a tab loses its page, and a navigation records no add
     w.release();
 });
 
+test("a switch that cannot be read counts as covered: the row loses its page and a navigation records no address", T, async () => {
+    const w = await live();
+    assert.ok(await until(() => w.row()?.page?.url === SITE));
+    await w.cover("not a switch");                     // stored, but not the switch's shape (parsePrivacy: on everywhere)
+    assert.ok(await until(() => w.row()?.page?.url === ""), JSON.stringify(w.row()?.page));
+    await w.nav(SECRET, 2);
+    assert.equal(w.row().currentPage, undefined);
+    assert.doesNotMatch(crossed(w), /bank\.example|SECRET123/);
+    w.release();
+});
+
 test("control: with the switch off, a navigation is recorded as the current page", T, async () => {
     const w = await live();
     assert.ok(await until(() => w.row()?.page?.url === SITE));
@@ -236,7 +267,9 @@ test("control: with the switch off, a navigation is recorded as the current page
 
 // --- upgrade: a row an older worker stored, naming a covered tab's current page ---
 
-test("upgrade: a stored row naming a page the switch covers is cleared before a restarted worker lists it, and rewritten", T, async () => {
+/** A row the old code stored naming a covered page (its run navigated while covered), read by a NEW worker whose stored
+ *  switch is `stored`; asserts the row is never listed with that page and is rewritten without it. */
+async function upgrade(stored) {
     const { IDBFactory } = require("fake-indexeddb");
     const indexedDB = new IDBFactory();
     // The old code: the run navigated while the tab was covered, and its row stored that page.
@@ -248,7 +281,7 @@ test("upgrade: a stored row naming a page the switch covers is cleared before a 
     assert.match(JSON.stringify(await storedRow(indexedDB, first.hash)), /SECRET123/, "the fixture: the stored row names the page");
     first.release();
     // A new worker, the switch on for tab 7 (the same browser session, so the row keeps its tab).
-    const local = { ...structuredClone(first.bg.localStore), privacyMode: thisTab(7) };
+    const local = { ...structuredClone(first.bg.localStore), privacyMode: stored };
     for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
     // The browser session already seen by the switch (privacyModeSession), so starting up writes nothing and no change of
     // the switch fires: only the restore's own pass can clear the row.
@@ -262,7 +295,11 @@ test("upgrade: a stored row naming a page the switch covers is cleared before a 
     assert.doesNotMatch(JSON.stringify(listed()), /bank\.example|SECRET123/, "never listed with the covered page, not even first");
     for (let i = 0; i < 60 && /SECRET123/.test(JSON.stringify(await storedRow(indexedDB, first.hash))); i++) await tick();
     assert.doesNotMatch(JSON.stringify(await storedRow(indexedDB, first.hash)), /SECRET123/, "the stored row is rewritten");
-});
+}
+
+test("upgrade: a stored row naming a page the switch covers is cleared before a restarted worker lists it, and rewritten", T, () => upgrade(thisTab(7)));
+
+test("upgrade, a switch that cannot be read at the restart: the row is cleared as for \"all tabs\", before it is listed", T, () => upgrade({ all: "yes", tabs: [7] }));
 
 /** The stored row of a saved session (tests/no-tab-run.test.mjs `storedRow`). */
 async function storedRow(idb, hash) {
