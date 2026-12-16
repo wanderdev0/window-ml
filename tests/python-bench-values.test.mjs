@@ -71,6 +71,21 @@ const bench = (code) => cell(code, { persist: true });
 const reset = () => cell("", { benchReset: true });
 const byName = (r) => Object.fromEntries((r.bench?.vars ?? []).map((v) => [v.name, v]));
 
+/**
+ * Run one listing of what the namespace holds NOW under `tracemalloc` and return its answer and its peak in bytes. The cell that
+ * starts the trace is itself listed straight after it, and that listing is what is measured; a second cell reads the peak and stops
+ * the trace. Allocation does not depend on how loaded the machine is, as a timing does: a listing that repr's a 10^8-character
+ * str whole allocates ~100 MB, one that slices it first about 1 MB (the trace's own bookkeeping and the cell's tail included).
+ */
+async function listingPeak() {
+    const listed = await bench("import tracemalloc\ntracemalloc.start()\ntracemalloc.reset_peak()");
+    const read = await bench("print('PEAK', tracemalloc.get_traced_memory()[1])\ntracemalloc.stop()");
+    const peak = Number(/PEAK (\d+)/.exec(read.stdout)?.[1]);
+    assert.ok(Number.isFinite(peak), "positive control: tracemalloc ran in the sandbox: " + JSON.stringify(read));
+    return { listed, peak };
+}
+const PEAK_BOUND = 10 * 1024 * 1024;
+
 // --- the value ---
 
 test("a kept variable is listed with a bounded one-line repr beside its name and type", { skip, timeout: 180000 }, async () => {
@@ -110,13 +125,13 @@ test("a dict-like whose VALUE is a long container is shown as its type and lengt
     try {
         const r = await bench("import collections as c\ndd = c.defaultdict(list, {'k': list(range(61))})\nhuge = c.defaultdict(list, {'k': list(range(3 * 10**7))})\nsmall = c.defaultdict(list, {'k': [1]})");
         assert.equal(r.ok, true, JSON.stringify(r));
-        const v = byName(r);
+        // Allocation first: the listing alone, under tracemalloc. The whole repr of the 3*10^7-item list is hundreds of MB.
+        const { listed, peak } = await listingPeak();
+        assert.ok(peak < PEAK_BOUND, `listing a defaultdict holding a 3*10^7-item list allocated a peak of ${peak} bytes`);
+        const v = byName(listed);
         assert.equal(v.dd.repr, "<defaultdict, len() = 1>");
         assert.equal(v.huge.repr, "<defaultdict, len() = 1>", "one 3*10^7-item list inside is never repr'd");
         assert.match(v.small.repr, /^defaultdict\(<class 'list'>, \{'k': \[1\]\}\)$/);
-        const t1 = Date.now();
-        await bench("pass");
-        assert.ok(Date.now() - t1 < 1500, `listing took ${Date.now() - t1} ms (the whole repr took ~1 s)`);
     } finally {
         await reset(); // a 3*10^7 list left in the namespace would spend later rows' listing budget
     }
@@ -246,12 +261,9 @@ test("a container of ten million items is drawn within the bound, element by ele
     for (const k of ["bigstr", "bigbytes"]) assert.ok(v[k].repr.length <= PY_VAR_REPR_MAX && v[k].repr.endsWith("…"), `${k}: ${v[k].repr}`);
     const fired = Number((await bench("print(len(calls))")).stdout.trim());
     assert.ok(fired > 0 && fired < 40, `a visit counter: ${fired} calls for ten million items`);
-    // Timing: the listing alone (a cell that binds nothing) takes ~37 ms drawn right and ~590 ms if the 10^8-character
-    // str or bytes were repr'd whole. The 250 ms line is 7x the good case and under half the bad one.
-    const t0 = Date.now();
-    await bench("pass");
-    const listing = Date.now() - t0;
-    assert.ok(listing < 250, `listing these took ${listing} ms`);
+    // Allocation, not time: the listing alone peaks near 1 MB drawn right; a 10^8-character str or bytes repr'd whole is ~100 MB each.
+    const { peak } = await listingPeak();
+    assert.ok(peak < PEAK_BOUND, `listing these allocated a peak of ${peak} bytes`);
 });
 
 test("numpy and pandas are drawn by their own summarising repr, within the cap", { skip, timeout: 180000 }, async () => {
@@ -373,12 +385,9 @@ test("a listing cut short by an interrupt leaves no tool registered", { skip, ti
 test("a 10^8-character str is drawn within the per-variable bound: sliced before repr, not the placeholder", { skip, timeout: 180000 }, async () => {
     await reset();
     await bench("huge = 'é' * 10**8\ntiny = 1");
-    // The listing of the cell above, alone: ~37 ms when the str is sliced before repr, ~410 ms when it is repr'd whole.
-    // The 200 ms line is 5x the good case and half the bad one.
-    const t0 = Date.now();
-    const r = await bench("pass");
-    const listing = Date.now() - t0;
-    assert.ok(listing < 200, `listing a 10^8-character str took ${listing} ms`);
+    // The listing of the cell above, alone, under tracemalloc: ~1 MB when the str is sliced before repr, ~100 MB when it is repr'd whole.
+    const { listed: r, peak } = await listingPeak();
+    assert.ok(peak < PEAK_BOUND, `listing a 10^8-character str allocated a peak of ${peak} bytes`);
     const v = byName(r);
     assert.notEqual(v.huge.repr, PY_VAR_REPR_FAILED, "it did not run out its time");
     assert.ok(v.huge.repr.length <= PY_VAR_REPR_MAX && v.huge.repr.endsWith("…"), v.huge.repr);
