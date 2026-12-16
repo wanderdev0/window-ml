@@ -268,7 +268,8 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
   the clear. These records are left as they are (Shane, 2026-12-16): they are the person's own record of what happened
   before the switch was turned on.
 
-Rows: `privacy-session-rows.test.mjs`; `stale-tab-run-covered.test.mjs`, "with the real index".
+Rows: `privacy-session-rows.test.mjs`, `privacy-session-rows-sw.test.mjs`; `stale-tab-run-covered.test.mjs`, "with the
+real index".
 
 ## In flight when it turns on
 
