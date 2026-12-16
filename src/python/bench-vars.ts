@@ -40,7 +40,7 @@ def _long(o, lv):
     try:
         if not isinstance(o, _LONG) or isinstance(o, range): return False
         if lv >= len(_CAPS) or len(o) > _CAPS[lv]: return True
-        return any(_long(i, lv + 1) for i in o)
+        return any(_long(i, lv + 1) for i in ((*o, *o.values()) if isinstance(o, dict) else o))
     except Exception:
         return True
 
