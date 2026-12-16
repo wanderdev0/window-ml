@@ -139,7 +139,7 @@ export interface AgentLoopDeps {
     // Mid-run STEERING (a.say()): drained at each step boundary (before the model call) — returns any user
     // messages queued since the last step, injected via pushUser so the model sees them on its next turn.
     // Omit → no steering. The queue lives in the caller's world (page handle / SW inbox).
-    drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number })[];
+    drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number; kind?: "json" })[];
     pushUser?(messages: unknown[], text: string, images?: string[]): void;
     // Self-introspection (ml.chatMetaTool): resolve the run's model facts for the metadata summary.
     // World-specific (page: ml.capabilities/ml.ps/config; background: the SW's caches). The token/message
@@ -976,14 +976,16 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
     let promptLast = 0, genTotal = 0, modelCalls = 0;
     const usages: TokenUsage[] = [];   // every call's usage sample → runStats (cumulative in/out spend + tok/s) for chat_metadata
     /** Mint the pointer to a task result's stored whole as it arrives through the inbox, and the line that names it
-     *  (empty when tool tokens are off, or the whole is no longer than what the model reads). */
-    const taskPointer = (task: string, value: string, chars: number, text: string, step: number): string => {
+     *  (empty when tool tokens are off, or the whole is no longer than what the model reads). `kind` "json" is the tool's
+     *  word that the whole it kept was kept as JSON (fetch_url's textKind): the pointer is typed json as the call's own
+     *  step would have typed it. */
+    const taskPointer = (task: string, value: string, chars: number, text: string, step: number, kind?: "json"): string => {
         if (!opts.toolTokens || !opts.runHash || chars <= text.length) return "";
         const s = ++seq;
         const id = toolToken(opts.runHash, (opts.seqBase ?? 0) + s);
         try {
             opts.claimValue?.(value);
-            tokenStore.note({ id, tool: "task", kind: "text", out: text, value, label: cleanLabel(`task ${task} result`), in: JSON.stringify({ id: task }), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s });
+            tokenStore.note({ id, tool: "task", kind: kind === "json" ? "json" : "text", out: text, value, label: cleanLabel(`task ${task} result`), in: JSON.stringify({ id: task }), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s });
         } catch (e) { threw("task", "run", e); return ""; }
         return cutNote(id, chars);
     };
@@ -1003,7 +1005,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // client, and says which task it is.
             // A cut one carries its stored whole, which gets the pointer the call's own step would have minted, named on it.
             if (typeof queued !== "string" && queued.task) {
-                const said = queued.value ? `${text}${taskPointer(queued.task, queued.value, queued.chars ?? 0, text, step)}` : text;
+                const said = queued.value ? `${text}${taskPointer(queued.task, queued.value, queued.chars ?? 0, text, step, queued.kind)}` : text;
                 pushed(() => deps.pushUser?.(messages, said, queued.images), { surface: null, client: null, task: queued.task });
                 continue;
             }

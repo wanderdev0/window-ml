@@ -331,6 +331,27 @@ detached text is one exec call answered with it, against the same call answered 
   drives.
 - The panel interview on the detached text (as `python-detach`) is still owed.
 
+## fetch_url's lease: `expect_ms`, a sentence, and a fetch task in the lifetimes list (2026-12-16)
+
+A worker-built run's `fetch_url` now detaches past its lease (ASYNC_CALLS.md, mode 1), as `exec` did above. Not measured
+on a backend: the figures are characters and an estimate of tokens at four characters each. No run of two spaces in any
+of them (`tests/fetch-lease.test.mjs`).
+
+| Where | Who pays | Characters | ~Tokens |
+| --- | --- | --- | --- |
+| fetch_url's description gains `FETCH_DETACH_DESC` | every call of a run the worker builds with fetch_url | 128 (127 and a space) | 32 |
+| fetch_url's `expect_ms` parameter (`FETCH_EXPECT_PARAM`) | the same | 175, plus the key and its type | 44 |
+| the lifetimes list's "A fetch: this turn." becomes "A fetch task: until you answer, or 5 min." | every run with the default prompt | +22 (19 to 41) | 6 |
+| `fetchDetachedText` | once, when a fetch detaches | 354 (no `expect_ms`) | 89 |
+| `fetchCancelText` | once, when a cancel aborts it | 77 | 19 |
+| `FETCH_TAIL_ABSENT` | a `task` tail on a running fetch | 36 | 9 |
+
+- A page-built run pays none of the first two: `withFetchLease` is applied beside `withExecLease`, only to a run whose
+  fetch_url runs in the worker.
+- Every stage of the worker fetch path takes the call's abort (the request and its judged hops, the Markdown ladder, a
+  rendered tab, the `ask` reader's model call), so the cancel has one text, and it claims only the stop it made.
+- The late result is fetch_url's own text through its own formatter: nothing new for the model to read there.
+
 ## `task` reaches every run with `python_exec` (2026-11-12)
 
 A `python_exec` cell of a worker-hosted run now detaches past its lease (ASYNC_CALLS.md mode 1), so `task` is offered

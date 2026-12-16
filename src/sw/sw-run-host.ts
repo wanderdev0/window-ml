@@ -57,6 +57,7 @@ import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
 import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
+import { withFetchLease } from "../agent/fetch-lease";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
 import { outputCapPrecheck } from "../contract/contract-pointers";
@@ -69,7 +70,7 @@ import { namesMounts, withMounts } from "./sw-current-mounts";
 import { isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
-import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, takePyRefusal, takePyFacts, pythonDialectReady, retabWorkerRun } from "./worker-tools";
+import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, noteRunFetchSeq, takePyRefusal, takePyFacts, pythonDialectReady, retabWorkerRun } from "./worker-tools";
 import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cell-facts";
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
@@ -939,7 +940,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const stored = new Map(p.tools.map((t) => [t.name, t]));
             // A run the person started was assembled by the worker: its stored texts are ours already.
             const o = asOurBuiltins(p.tools, (name) => mine.get(name) ?? (theirs ? theirs.get(name) : stored.get(name)));
-            return { worker, withheld: o.withheld, tools: withExecLease(withExecWorld(o.tools)) };
+            // fetch_url's lease is offered only where the worker runs it (sw-fetch-task.ts): elsewhere it runs in the page.
+            const leased = withExecLease(withExecWorld(o.tools));
+            return { worker, withheld: o.withheld, tools: runsInWorker(p, "fetch_url") ? withFetchLease(leased) : leased };
         };
         const defsOf = (tools: StartRunPayload["tools"]) => tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
         let offer = offerFor(byWorker());
@@ -1642,6 +1645,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // and a page table are asked of the page as data, worker-media.ts, worker-page-read.ts); only a
                     // page-built run's still runs on its page, an approved site's, and mints the tab's.
                     const pyInWorker = name === "python_exec" && byWorker() && runsInWorker(p, name);
+                    // A fetch_url the worker runs is leased (sw-fetch-task.ts): its task and run-log records name this step.
+                    const fetchInWorker = name === "fetch_url" && byWorker() && runsInWorker(p, name);
+                    if (fetchInWorker && call) noteRunFetchSeq(runId, seqBase + call.seq);
                     if (pyInWorker) {
                         await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* nothing granted: fails closed */ });
                         const pyCode = String((args as { code?: unknown }).code ?? "");
@@ -1955,6 +1961,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     } finally {
                         dropCallGrants(tabId, callKey);   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
                         if (pyInWorker) { noteCell(call?.seq, pyNote(takePyFacts(runId))); grantRunPython(runId, null); }
+                        if (fetchInWorker) noteRunFetchSeq(runId, undefined);
                         if (reads) execReads.delete(runId);
                         if (onStream) delegateStreams.delete(runId);   // the call is done — stop routing live chunks to it
                     }
@@ -2554,7 +2561,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     for (const it of items) if (it.id) fanEvent({ kind: "agent-say-seen", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, sayId: it.id });
                     // Each says where it was typed, so a run steered from another surface reports THAT one.
                     // A task's result is no one's typing: it carries its id and leaves the run's latest origin standing.
-                    return items.map(it => (it.task ? { text: it.text, task: it.task, ...(it.value ? { value: it.value, chars: it.chars } : {}), ...(it.images ? { images: it.images } : {}) } : it.origin || it.images ? { text: it.text, ...(it.origin ? { origin: it.origin } : {}), ...(it.images ? { images: it.images } : {}) } : it.text));
+                    return items.map(it => (it.task ? { text: it.text, task: it.task, ...(it.value ? { value: it.value, chars: it.chars, ...(it.kind ? { kind: it.kind } : {}) } : {}), ...(it.images ? { images: it.images } : {}) } : it.origin || it.images ? { text: it.text, ...(it.origin ? { origin: it.origin } : {}), ...(it.images ? { images: it.images } : {}) } : it.text));
                 },
                 signal: abortCtl.signal,
                 // chat_metadata: the run's model FACTS from the SW's caches (the loop supplies the live
