@@ -358,20 +358,25 @@ test("a backup made while a saved session is bound to tab 7 sends the archive wo
     assert.ok(!all.includes("ml_browser_token") && !all.includes("ml_row_tabs"), "a storage key reached the archive worker");
 });
 
-// --- what privacy mode still lets through under a stale tab id (stated limits) ---
+// --- what privacy mode does with a follow-up under a stale tab id ---
 
-test("STATED LIMIT: under privacy mode a follow-up on a run whose tab shows a covered page still ADOPTs on tab 7 (judged by tab id only); its page tool is refused", T, async () => {
-    // The ADOPT_RUN_NOW send is judged by the tab id alone, which the switch no longer lists after a missed rebind. The
-    // follow-up PR removes this residue; until then the row pins it so a change of it is seen. The page TOOL is refused.
+test("under privacy mode a follow-up on a run whose tab shows a covered page (its id unlisted) is refused at the adopt: no ADOPT_RUN_NOW to tab 7, no page tool, the model sent nothing, and the person reads the placement sentence", T, async () => {
+    // The ADOPT_RUN_NOW send is judged by the run (`runCovered`: its recorded pages too), so the id the switch no longer lists
+    // after a missed rebind does not let it through. The refusal is the person's sentence (docs/spec/PRIVACY_MODE.md), not the
+    // model's fixed text; the full rows are tests/adopt-by-run.test.mjs.
     const w = world({ openTabs: [{ id: 7, windowId: 3, active: true, url: VAULT, title: VAULT_TITLE }], privacy: true, session: { privacyModeSession: true } });
     const run = await w.settled();
     w.bg.setLocal({ privacyMode: pendingOnly(VAULT) });
     await flush();
     w.toTab.length = 0;
-    const body = await w.followUp(run, [{ name: "pageInfo", args: {} }]);
-    assert.ok(w.toTab.some(([t, m]) => t === 7 && m?.type === "ADOPT_RUN_NOW"), `ADOPT_RUN_NOW was sent to tab 7: ${JSON.stringify(w.toTab.map(([t, m]) => [t, m?.type]))}`);
+    w.script.push({ name: "pageInfo", args: {} });
+    const calls = w.bg.calls.length;
+    const answer = await w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: run, action: "send", text: "go on", surface: "hud" } }, { tab: { id: 7, url: VAULT }, url: "chrome-extension://test/sidebar.html", frameId: 1 });
+    await flush(20);
+    assert.equal(w.toTab.some(([, m]) => m?.type === "ADOPT_RUN_NOW"), false, `no ADOPT_RUN_NOW was sent: ${JSON.stringify(w.toTab.map(([t, m]) => [t, m?.type]))}`);
     assert.equal(w.toTab.filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE").length, 0, "no page tool was sent");
-    assert.equal(toolResults(body).at(-1), PRIVACY_REFUSAL, `the model read the fixed privacy text: ${JSON.stringify(toolResults(body))}`);
+    assert.deepEqual(answer, { data: null, refused: "Privacy mode is on for this tab: no run can use it until it is turned off." }, "the person reads the placement sentence");
+    assert.equal(w.bg.calls.length, calls, "the model was sent nothing");
 });
 
 test("site.levels in the state dump: named for an open tab with privacy off, undefined once the run's tab is closed (privacy off)", T, async () => {

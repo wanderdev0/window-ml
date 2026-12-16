@@ -407,16 +407,37 @@ test("SHELL_LISTENING positive control: a listening document on tab 7 receives t
     assert.ok(await until(() => w.bg.tabMessages.slice(since).some(([t, m]) => t === 7 && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-tasks" && m.event.id === hash && m.event.background?.running === 1)), "positive control: the new document was replayed the agent-tasks notice");
 });
 
-test("RED TEAM: SHELL_LISTENING — a stale held run on tab 7 replays nothing to tab 7 or the sentinel", T, async () => {
+test("RED TEAM: SHELL_LISTENING — a stale held run on tab 7 with a detached task replays nothing to tab 7 or the sentinel", T, async () => {
     const m = await midTurn();
     const w = reboot(m.hash, m.snap, { session: { ml_sessions_browser_seen: true, ml_browser_token: OTHER_TOKEN }, tab7: VAULT });
     await restored(w, m.hash, heldNoTab);
     await flush();
     const since = w.bg.tabMessages.length;
+    // A task of the run really exists and its count notice went out: a run treated as on tab 7 would have it in the ring.
+    const det = w.bg.context.__mlDetachTaskForTest(m.hash, "ml.sh");
+    await flush(15);
+    const feed = await w.bg.send({ type: "TASK_LIST" }, EXT);
+    assert.ok(JSON.stringify(feed).includes(det.id), `the task was not detached: ${JSON.stringify(feed).slice(0, 400)}`);
     w.bg.commit(7, { documentId: "doc-7d", url: VAULT });
     void w.bg.send({ type: "SHELL_LISTENING" }, { tab: { id: 7, url: VAULT }, url: VAULT, origin: "https://vault.test", frameId: 0, documentId: "doc-7d" });
     await flush(20);
     assert.deepEqual(badSends(w.bg, since), [], "a replay reached tab 7 or the sentinel");
+    m.release();
+});
+
+// --- hydrate's fresh branch (src/sw/sw-runs.ts:422): a matching token stamp is still void in a fresh browser session ---
+
+test("RED TEAM: hydrate's fresh branch — a snapshot stamped with this worker's token but a fresh browser session is held with no tab and reaches no tab 7 or the sentinel", T, async () => {
+    const m = await midTurn();
+    assert.equal(m.snap.browser, m.token, "the snapshot carries this worker's browser token");
+    const w = reboot(m.hash, m.snap, { session: { ml_browser_token: m.token }, tab7: VAULT });
+    await restored(w, m.hash, heldNoTab);
+    assert.deepEqual(w.state().activeRuns, [], "no tab holds the fresh-session run");
+    await flush();
+    const since = w.bg.tabMessages.length;
+    const body = await w.followUp(m.hash, [{ name: "exec", args: { js: "document.title", world: "page" } }]);
+    assert.ok(toolResults(body).some((r) => NO_PAGE_RE.test(r)), `the model reads the no-page text: ${toolResults(body).join(" | ")}`);
+    assert.deepEqual(badSends(w.bg, since), [], "something of the run reached tab 7 or the sentinel");
     m.release();
 });
 
