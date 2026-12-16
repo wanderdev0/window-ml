@@ -584,6 +584,32 @@ test("the editor: the arrows recall history only from the first or last line; a 
     assert.equal(input.value, "one\ntwo");
 });
 
+// --- entries: the echoed line is highlighted from the JavaScript parser's tokens, as text nodes ---
+
+test("an echoed line renders highlight spans whose text is exactly what was typed; markup in it stays text", async () => {
+    const code = 'for (const t of x) console.log("<b>")';
+    V.consoleEntries.value = [{ run: "r1", code, r: { expr: code, logs: ["<b>"] } }];
+    withConsole({ members: [], entries: [] }, {});
+    const host = await show({ members: [], entries: [] });
+    const line = host.querySelector(".rstate-console-text");
+    assert.equal(line.textContent, code, "the line's text is the input, character for character");
+    assert.equal(line.querySelector("b"), null, "no element was made of the `<b>` in the string");
+    assert.equal(host.querySelector(".rstate-console-code b"), null);
+    const kinds = Object.fromEntries([...line.querySelectorAll("span")].map((s) => [s.className, s.textContent]));
+    assert.equal(kinds["hljs-keyword"] !== undefined, true, "a keyword span");
+    assert.equal(line.querySelector(".hljs-string").textContent, '"<b>"', "the string is one span holding the markup as text");
+    for (const n of line.querySelectorAll("*")) assert.equal([...n.childNodes].every((c) => c.nodeType === 3 || c.nodeName === "SPAN"), true, "spans and text nodes only");
+});
+
+test("an echoed line with nothing to colour is its text, and an unterminated string still keeps every character", async () => {
+    for (const code of ["inspector.x", 'a = "oops', "", "  x  +  1 "]) {
+        V.consoleEntries.value = [{ run: "r1", code: code || "x", r: { expr: code, value: 1 } }];
+        withConsole({ members: [], entries: [] }, {});
+        const host = await show({ members: [], entries: [] });
+        assert.equal(host.querySelector(".rstate-console-text").textContent, code || "x");
+    }
+});
+
 // --- the text size: the bench's, by its own rule ---
 
 const css = async (f) => (await import("node:fs")).readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");

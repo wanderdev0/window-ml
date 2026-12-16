@@ -68,3 +68,22 @@ test("an entry field: Up on the first line and Down on the last recall history; 
     assert.deepEqual(asked, [-1], "Up from the first line recalls");
     assert.equal(first.handle.getValue(), "older");
 });
+
+// --- the console's language: JavaScript, highlighted with the code blocks' own classes ---
+
+test("language `javascript`: the editor's content carries highlight spans for a keyword and a string, in the code blocks' classes", () => {
+    const { handle, parent } = mount({ value: 'const s = "hi"', language: "javascript" });
+    const content = parent.querySelector(".cm-content");
+    assert.ok(content.querySelector(".hljs-keyword"), "`const` is a keyword span");
+    assert.equal(content.querySelector(".hljs-keyword").textContent, "const");
+    assert.ok(content.querySelector(".hljs-string"), "the literal is a string span");
+    assert.equal(content.querySelector(".hljs-string").textContent, '"hi"');
+    assert.equal(handle.getValue(), 'const s = "hi"');
+});
+
+test("the bench's default stays Python: `def` is a keyword there and `const` is not", () => {
+    const { parent } = mount({ value: "def f(): pass" });
+    assert.equal(parent.querySelector(".cm-content .hljs-keyword")?.textContent, "def");
+    const js = mount({ value: "const x = 1", language: "python" });
+    assert.notEqual(js.parent.querySelector(".cm-content .hljs-keyword")?.textContent, "const");
+});
