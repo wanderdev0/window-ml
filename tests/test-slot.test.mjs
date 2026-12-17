@@ -15,7 +15,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -786,8 +786,9 @@ test("a job that ignores SIGTERM: what is left of its process group gets SIGKILL
 
 test("an attached run past its cap: its stderr says it was stopped at the cap, the record ends timedout, and it exits 143", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), started = path.join(dir, "started");
-    // acquire's own process is the job (what test.mjs is): this test's polling is what reaches the cap and signals it.
-    const holder = `import fs from "node:fs"; import { acquire } from ${JSON.stringify(SLOT)}; await acquire({ cmd: ["holder"], maxTimeMs: 1200 }); fs.writeFileSync(${JSON.stringify(started)}, ""); setInterval(() => {}, 1000);`;
+    // The supervisor runs the command in the ticket's group; this test's polling reaches the cap and stops that group.
+    const command = `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(started)}, ""); setInterval(() => {}, 1000);`;
+    const holder = `import { acquire } from ${JSON.stringify(SLOT)}; const r = await acquire({ cmd: [process.execPath, "--input-type=module", "-e", ${JSON.stringify(command)}], maxTimeMs: 1200 }); process.exit(r.code);`;
     const env = { ...process.env, TEST_SLOT_DIR: dir };
     for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS"]) delete env[k]; // each would skip the queue
     const child = spawn(process.execPath, ["--input-type=module", "-e", holder], { cwd: ROOT, env, stdio: ["ignore", "ignore", "pipe"] });
@@ -855,18 +856,30 @@ test("jobEnv: a detached job gets the named variables and none named like a secr
 // --- reclaiming a dead holder ---
 
 test("a holder whose process has died is reclaimed and the next run is granted at once", { timeout: 10_000 }, async (t) => {
-    const dir = tmpDir(), dead = deadPid(), said = [];
+    const dir = tmpDir(), dead = deadPid(), said = [], gate = path.join(dir, "go");
     assert.equal(procLive(dead, null), false);
     writeQueue(dir, [holder(dead, "Sat Nov  7 00:00:00 2026")]);
-    const r = await acquire({ cmd: ["me"], env: { TEST_SLOT_DIR: dir }, log: (s) => said.push(s), signal: t.signal });
-    assert.equal(typeof r.ticket, "string");
-    assert.ok(said.some((s) => s.includes(`reclaimed the slot from pid ${dead}`)), said.join("\n"));
-    const q = look(r.ticket, { dir });
-    assert.equal(q.job.state, "running");
-    assert.equal(q.job.pid, process.pid);
-    assert.equal(q.state.jobs.find((j) => j.ticket === "held").state, "lost");
-    finish(r.ticket, 0, { dir });
-    delete process.env.TEST_SLOT_TICKET; delete process.env.TEST_SLOT_JOBS;
+    const env = { ...process.env, TEST_SLOT_DIR: dir };
+    for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS"]) delete env[k];
+    const command = `setInterval(() => { if (require("fs").existsSync(${JSON.stringify(gate)})) process.exit(0); }, 25)`;
+    const running = acquire({ cmd: [process.execPath, "-e", command], env, log: (s) => said.push(s), signal: t.signal });
+    let ticket = null;
+    try {
+        await until(() => { const q = look(null, { dir }); ticket = q.running[0]?.ticket ?? null; return ticket; }, 5000, "the supervised run to be granted");
+        assert.ok(said.some((s) => s.includes(`reclaimed the slot from pid ${dead}`)), said.join("\n"));
+        const q = look(ticket, { dir });
+        assert.equal(q.job.state, "running");
+        assert.equal(q.job.pid, q.job.pgid, "the supervisor leads the recorded group");
+        assert.notEqual(q.job.pid, process.pid);
+        assert.equal(q.state.jobs.find((j) => j.ticket === "held").state, "lost");
+        fs.writeFileSync(gate, "");
+        const r = await running;
+        assert.deepEqual([r.ticket, r.supervised, r.code], [ticket, true, 0]);
+        assert.equal(look(ticket, { dir }).job.state, "done");
+    } finally {
+        try { fs.writeFileSync(gate, ""); } catch { /* dir gone */ }
+        await running.catch(() => {});
+    }
 });
 
 test("a holder's pid reused by another process is reclaimed: the start time does not match", () => {
@@ -1612,26 +1625,281 @@ test("test.mjs inside a granted run is not queued behind it", async () => {
     assert.equal(r.err.match(/test-slot: \d+ workers?/g)?.length, 1, "one grant, the outer run's");
 });
 
+// --- process groups: a job's children end with it, and only its recorded group is signalled ---
+
+const killIfSafe = (pid) => { if (Number.isInteger(pid) && pid > 1 && pid !== process.pid) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } } };
+const killGroupIfSafe = (pgid) => { if (safePgid(pgid)) { try { process.kill(-pgid, "SIGKILL"); } catch { /* gone */ } } };
+const pgidOf = (pid) => Number(spawnSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim());
+const cleanEnv = (dir) => { const env = { ...process.env, TEST_SLOT_DIR: dir }; for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS", "TEST_SLOT_MAX_TIME"]) delete env[k]; return env; };
+/** Start `test-slot.mjs run` in a child this test owns; resolves with its code and collected output. */
+const runWrapper = (dir, cmd) => {
+    const child = spawn(process.execPath, [SLOT, "run", "--", ...cmd], { cwd: ROOT, env: cleanEnv(dir), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    const exited = new Promise((resolve) => child.on("close", (code, signal) => resolve({ code, signal, out, err })));
+    return { child, exited };
+};
+
+test("a detached job that exits leaving a child in its group does not end its ticket until the group is gone", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid");
+    const runner = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));process.exit(0);`;
+    let pgid = null, child = null;
+    try {
+        const { ticket } = submit({ cmd: [process.execPath, "-e", runner], cwd: ROOT, dir });
+        let job = null;
+        await until(() => { job = look(ticket, { dir }).job; return job?.pid; }, 5000, "the job to start");
+        pgid = job.pgid;
+        assert.ok(Number.isInteger(pgid) && pgid === job.pid, "the detached leader records its own group");
+        const done = await waitFor(ticket, { dir, log: () => {} });
+        assert.deepEqual([done.state, done.exit], ["done", 0]);
+        assert.ok(fs.existsSync(childFile), "the runner spawned its child");
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        assert.throws(() => process.kill(child, 0), "the ticket ends only after the child is gone");
+        assert.equal(groupAlive(pgid), false, "the group is gone");
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+    }
+});
+
+test("cancel ends a detached job's whole group, including a child the runner spawned", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid"), ready = path.join(dir, "ready");
+    const runner = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
+    let pgid = null, child = null;
+    try {
+        const { ticket } = submit({ cmd: [process.execPath, "-e", runner], cwd: ROOT, dir });
+        await until(() => fs.existsSync(ready), 5000, "the runner's child");
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        const job = look(ticket, { dir }).job;
+        pgid = job.pgid;
+        assert.equal(pgid, job.pid, "detached leader records its group");
+        assert.equal(cancel(ticket, { dir }), "running");
+        await until(() => { const j = look(ticket, { dir }).job; let live = true; try { process.kill(child, 0); } catch { live = false; } return !live && j.state === "cancelled"; }, 5000, "cancel to end the child and the ticket");
+        assert.equal(groupAlive(pgid), false);
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+    }
+});
+
+test("a leader killed with SIGKILL and its child still alive: the next reap ends the child", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "cmd.pid");
+    const command = `require("fs").writeFileSync(${JSON.stringify(childFile)},String(process.pid));setInterval(()=>{},1000);`;
+    let pgid = null, child = null;
+    try {
+        const { ticket } = submit({ cmd: [process.execPath, "-e", command], cwd: ROOT, dir });
+        let job = null;
+        await until(() => { job = look(ticket, { dir }).job; return job?.pid && fs.existsSync(childFile); }, 5000, "the job and its command");
+        pgid = job.pgid;
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        assert.ok(Number.isInteger(pgid) && pgid === job.pid, "new record carries pgid");
+        process.kill(job.pid, "SIGKILL");
+        assert.doesNotThrow(() => process.kill(child, 0), "the child lives while the leader is dead");
+        await until(() => { const q = look(ticket, { dir }); let live = true; try { process.kill(child, 0); } catch { live = false; } return !live && q.job.state === "lost"; }, 5000, "the next reap to end the child");
+        assert.equal(groupAlive(pgid), false, "group gone");
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+    }
+});
+
+test("reap stops a lost record's group when no process has pid == pgid: the living members are the original ones", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid");
+    const leaderScript = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));process.exit(0);`;
+    let leaderPid = null, child = null;
+    try {
+        const leader = spawn(process.execPath, ["-e", leaderScript], { detached: true, stdio: "ignore" });
+        leaderPid = leader.pid;
+        await new Promise((r) => leader.once("exit", r));
+        await until(() => fs.existsSync(childFile), 5000, "the surviving child");
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        assert.doesNotThrow(() => process.kill(-leaderPid, 0), "the group still has the child");
+        assert.throws(() => process.kill(leaderPid, 0), "no process has pid == pgid");
+        writeQueue(dir, [{ ticket: "old-lost", mode: "detached", kind: "unit", cmd: ["x"], cwd: ROOT, key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "lost", pid: leaderPid, pgid: leaderPid, started: "then", grantedAt: new Date().toISOString(), jobs: 1, endedAt: new Date().toISOString() }]);
+        look("old-lost", { dir });
+        await until(() => { try { process.kill(child, 0); return false; } catch { return true; } }, 5000, "the lost record's child to be stopped");
+        assert.equal(groupAlive(leaderPid), false, "group gone");
+    } finally {
+        killGroupIfSafe(leaderPid); killIfSafe(child);
+    }
+});
+
+test("a process whose pid equals the recorded pgid but started at another time is a reused id: not signalled", () => {
+    const sent = [];
+    const signal = (t, s) => sent.push([t, s]);
+    const started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "t", pid: 777, pgid: 777, started, startedKey: startKey(started), startedUtcKey: startKey(started) };
+    const probe = { alive: (pid) => pid === 777, startTime: () => "Tue Jan  2 00:00:00 2001", groupAlive: () => true };
+    assert.equal(signalJob(rec, "SIGTERM", { signal, probe, selfPgid: 999 }), false);
+    assert.deepEqual(sent, [], "reused pgid is not signalled");
+    // With no process at pid == pgid and the group non-empty, the members are the original ones.
+    const deadLeader = { ...rec, pid: 778, pgid: 778 };
+    const noLeader = { alive: () => false, startTime: () => null, groupAlive: () => true };
+    assert.equal(signalJob(deadLeader, "SIGTERM", { signal, probe: noLeader, selfPgid: 999 }), true);
+    assert.deepEqual(sent, [[-778, "SIGTERM"]]);
+});
+
+test("only a safe recorded pgid is signalled: a pattern, pid 0, pid 1 and the caller's own group are refused", () => {
+    const self = ownPgid();
+    assert.ok(Number.isInteger(self) && self > 1, "ps reads this process's group");
+    const sent = [];
+    const signal = (t, s) => sent.push([t, s]);
+    const probe = { alive: () => true, startTime: () => "then", groupAlive: () => true };
+    for (const bad of ["*", "node", "pgid", -5, 0, 1, self]) {
+        const rec = { ticket: "t", pid: typeof bad === "number" ? bad : 4242, pgid: bad, started: "then" };
+        assert.equal(safePgid(bad, self), false, `safePgid refuses ${JSON.stringify(bad)}`);
+        assert.equal(signalJob(rec, "SIGTERM", { signal, probe, selfPgid: self }), false, `signalJob refuses ${JSON.stringify(bad)}`);
+    }
+    assert.deepEqual(sent, [], "nothing was signalled");
+    assert.equal(safePgid(424242, self), true);
+    assert.equal(signalJob({ ticket: "t", pid: 424242, pgid: 424242, started: "then" }, "SIGTERM", { signal, probe, selfPgid: self }), true);
+    assert.deepEqual(sent, [[-424242, "SIGTERM"]], "only the recorded pgid is the target");
+});
+
+for (const [sig, wrapperCode] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+    test(`attached: ${sig} from the terminal parent is forwarded to the supervisor's group, which ends`, { timeout: 15_000 }, async () => {
+        const dir = tmpDir(), ready = path.join(dir, "ready"), got = path.join(dir, "got");
+        const command = `const fs=require("fs");for(const s of ["SIGINT","SIGTERM","SIGHUP"])process.on(s,()=>{fs.writeFileSync(${JSON.stringify(got)},s);process.exit(7);});fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
+        let P = null, pgid = null;
+        try {
+            P = runWrapper(dir, [process.execPath, "-e", command]);
+            await until(() => fs.existsSync(ready), 5000, "the command to start");
+            const running = look(null, { dir }).running[0];
+            pgid = running.pgid;
+            P.child.kill(sig);
+            const r = await P.exited;
+            assert.equal(r.code, wrapperCode, r.err);
+            assert.equal(fs.readFileSync(got, "utf8"), sig, "the command received the forwarded signal");
+            assert.equal(groupAlive(pgid), false, "the group ended");
+            const done = look(running.ticket, { dir }).job;
+            assert.equal(done.state, "done");
+            assert.equal(done.exit, 7);
+        } finally {
+            killGroupIfSafe(pgid);
+            if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+        }
+    });
+}
+
+test("attached: killing the parent with SIGKILL ends the supervisor's group", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), pidFile = path.join(dir, "cmd.pid");
+    const command = `require("fs").writeFileSync(${JSON.stringify(pidFile)},String(process.pid));setInterval(()=>{},1000);`;
+    let P = null, pgid = null, child = null;
+    try {
+        P = runWrapper(dir, [process.execPath, "-e", command]);
+        await until(() => fs.existsSync(pidFile), 5000, "the command to start");
+        child = Number(fs.readFileSync(pidFile, "utf8"));
+        const running = look(null, { dir }).running[0];
+        pgid = running.pgid;
+        P.child.kill("SIGKILL");
+        await P.exited;
+        await until(() => { let live = true; try { process.kill(child, 0); } catch { live = false; } return !live && !groupAlive(pgid); }, 5000, "the command's group to end");
+        await until(() => !["running", "queued"].includes(look(running.ticket, { dir }).job.state), 5000, "the record to end");
+        const done = look(running.ticket, { dir }).job;
+        assert.ok(["lost", "done"].includes(done.state), `ended as ${done.state}`);
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+        if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+test("attached: the command runs in the supervisor's recorded group, not the caller's terminal group", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), info = path.join(dir, "info"), gate = path.join(dir, "go");
+    const command = `const fs=require("fs");fs.writeFileSync(${JSON.stringify(info)},JSON.stringify({pid:process.pid,ppid:process.ppid}));const t=setInterval(()=>{if(fs.existsSync(${JSON.stringify(gate)})){clearInterval(t);process.exit(0);}},25);`;
+    let P = null, pgid = null, child = null;
+    try {
+        P = runWrapper(dir, [process.execPath, "-e", command]);
+        await until(() => fs.existsSync(info), 5000, "the command to start");
+        const got = JSON.parse(fs.readFileSync(info, "utf8"));
+        child = got.pid;
+        const running = look(null, { dir }).running[0];
+        pgid = running.pgid;
+        assert.equal(running.mode, "attached");
+        assert.equal(running.pid, running.pgid, "the record carries the supervisor's group");
+        assert.notEqual(running.pgid, ownPgid(), "the supervisor is not in the caller's terminal group");
+        assert.equal(got.ppid, running.pid, "the supervisor is the command's parent");
+        assert.equal(pgidOf(got.pid), running.pgid, "the command runs in the recorded group");
+        assert.notEqual(P.child.pid, running.pgid, "the waiting parent is outside the group");
+        fs.writeFileSync(gate, "");
+        const r = await P.exited;
+        assert.equal(r.code, 0, r.err);
+        assert.equal(look(running.ticket, { dir }).job.state, "done");
+    } finally {
+        try { fs.writeFileSync(gate, ""); } catch { /* dir gone */ }
+        killGroupIfSafe(pgid); killIfSafe(child);
+        if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+test("attached: a command that exits leaves no child running in the recorded group", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid");
+    const command = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));setTimeout(()=>process.exit(0),50);`;
+    let P = null, pgid = null, child = null;
+    try {
+        P = runWrapper(dir, [process.execPath, "-e", command]);
+        const r = await P.exited;
+        assert.equal(r.code, 0, r.err);
+        assert.ok(fs.existsSync(childFile), "the spawned child pid was written");
+        child = Number(fs.readFileSync(childFile, "utf8"));
+        const [job] = look(null, { dir }).state.jobs;
+        pgid = job.pgid;
+        assert.ok(Number.isInteger(pgid) && pgid === job.pid, "attached record carries the supervisor's pgid");
+        assert.throws(() => process.kill(child, 0), "the child is gone when the command returns");
+        assert.equal(groupAlive(pgid), false, "group gone");
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+        if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+test("upgrade: a running record with no pgid is read as no group: its cap stops its recorded pid only", { timeout: 10_000 }, async () => {
+    const dir = tmpDir(), dummy = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+    try {
+        await until(() => startTime(dummy.pid), 5000, "the dummy's start time");
+        const local = startTimeLocal(dummy.pid), utc = startTime(dummy.pid);
+        const old = { ticket: "old", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: dummy.pid, started: local, startedKey: startKey(local), startedUtcKey: startKey(utc), grantedAt: new Date(Date.now() - 60_000).toISOString(), jobs: 1 };
+        assert.equal("pgid" in old, false, "today's format before this change has no pgid");
+        writeQueue(dir, [old]);
+        const { sent, kill } = kills();
+        const q = look("old", { dir, deps: { kill, timeCap: () => 1 } });
+        assert.deepEqual(sent, [["old", "SIGTERM"]], "cap stops through the recorded pid");
+        assert.equal(q.job.pgid, undefined, "no pgid invented");
+        assert.equal(q.job.state, "running", "its process is still alive");
+        const targets = [];
+        assert.equal(signalJob(q.job, "SIGKILL", { signal: (t, s) => targets.push([t, s]), selfPgid: ownPgid() }), true);
+        assert.deepEqual(targets, [[dummy.pid, "SIGKILL"]], "no recorded pgid: the positive leader pid, never -pid");
+    } finally {
+        killIfSafe(dummy.pid);
+    }
+});
+
 // --- sharing memory with the bench ---
 
 test("a grant subtracts the browsers a sweep just admitted, joins the bench's ledger as `tests`, and leaves it when done", { timeout: 10_000 }, async (t) => {
-    const dir = tmpDir(), said = [];
+    const dir = tmpDir(), said = [], gate = path.join(dir, "go");
     // A sweep (another live process) that admitted 3 GB of browsers its tree does not hold yet.
     const sweep = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    const env = { ...process.env, TEST_SLOT_DIR: dir };
+    for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS"]) delete env[k];
+    let running = null;
     try {
         register({ kind: "runner", pid: sweep.pid, pending: [{ bytes: 3 * GB, until: Date.now() + 60_000 }, { bytes: 9 * GB, until: Date.now() - 1 }] });
-        const r = await acquire({ cmd: ["me"], env: { TEST_SLOT_DIR: dir }, log: (s) => said.push(s), signal: t.signal });
-        const job = look(r.ticket, { dir }).job;
+        const command = `setInterval(() => { if (require("fs").existsSync(${JSON.stringify(gate)})) process.exit(0); }, 25)`;
+        running = acquire({ cmd: [process.execPath, "-e", command], env, log: (s) => said.push(s), signal: t.signal });
+        let ticket = null;
+        await until(() => { ticket = look(null, { dir }).running[0]?.ticket ?? null; return ticket; }, 5000, "the grant");
+        const job = look(ticket, { dir }).job;
         assert.equal(job.sizing.coming, 3 * GB, "the expired admission is not counted");
         assert.equal(job.jobs, jobsFor({ ...job.sizing, available: job.sizing.available - 3 * GB, cap: capFor("unit") }));
         assert.ok(said.some((l) => l.includes("3.0 GB of it promised to bench browsers and other test runs starting up")), said.join("\n"));
         const mine = ledger().find((e) => e.kind === "tests");
-        assert.deepEqual([mine.pid, mine.ticket, mine.planned], [process.pid, r.ticket, priceAt(job.sizing, job.jobs)]);
-        finish(r.ticket, 0, { dir });
+        assert.deepEqual([mine.pid, mine.ticket, mine.planned], [job.pid, ticket, priceAt(job.sizing, job.jobs)]);
+        fs.writeFileSync(gate, "");
+        const r = await running;
+        assert.equal(r.code, 0);
         assert.equal(ledger().some((e) => e.kind === "tests"), false, "a finished run leaves the ledger");
     } finally {
+        try { fs.writeFileSync(gate, ""); } catch { /* dir gone */ }
+        if (running) await running.catch(() => {});
         unregister(sweep.pid); sweep.kill();
-        delete process.env.TEST_SLOT_TICKET; delete process.env.TEST_SLOT_JOBS;
     }
 });
 

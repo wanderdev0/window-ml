@@ -302,6 +302,7 @@ const ON_CI = !!(process.env.CI || process.env.GITHUB_ACTIONS);
 // (test-slot.mjs), and is given its workers from the memory free when its turn comes. CI, `TEST_SLOT=off` and a run
 // inside a queued job skip the wait; `--jobs` still decides the workers.
 const SLOT = args.includes("--check-genres") || args.includes("--timings-baseline") ? null : await acquire({ cmd: [process.execPath, ...process.argv.slice(1)], cwd: ROOT, kind: "unit" });
+if (SLOT?.supervised) process.exit(SLOT.code);
 const jobsArg = process.argv.find((a) => a.startsWith("--jobs"));
 const JOBS = Math.max(1, Number(jobsArg?.split("=")[1] ?? process.argv[process.argv.indexOf("--jobs") + 1])
     || SLOT?.jobs || Math.min(8, ON_CI ? CORES : Math.max(1, CORES - 2)));
