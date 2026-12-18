@@ -263,6 +263,9 @@ export interface StepAsk {
     /** Only on a task ask: when it settles "nobody answered in time" (epoch ms), the call's arrival plus the wait. Set
      *  once by the worker, for the card and the export; the model never reads it. */
     expiresAt?: number;
+    /** Only with `state` "ended" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task
+     *  ended; `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
+    taskEnd?: "finished" | "cancelled" | "run-ended" | "restart" | "ask-lost";
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the

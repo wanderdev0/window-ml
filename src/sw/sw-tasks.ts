@@ -492,6 +492,27 @@ export function taskCounts(runId: string): TaskCounts {
  */
 export function onTaskCounts(f: (runId: string, c: TaskCounts) => void): void { countListeners.push(f); }
 
+/** How a task ended, as a waiting ask of it records it: its own end, a cancel, or its turn's or run's end. */
+export type TaskEndKind = "finished" | "cancelled" | "run-ended";
+
+const endListeners: ((runId: string, id: string, end: TaskEndKind) => void)[] = [];   // state: plumbing — who hears that a task's end was decided; the end itself is the table's
+
+/**
+ * Hear each task's end at the moment it is decided, before any cancel is awaited, so the first end decided is the one heard.
+ * @param f called with the run, the task id and how it ended
+ */
+export function onTaskEnd(f: (runId: string, id: string, end: TaskEndKind) => void): void { endListeners.push(f); }
+
+/**
+ * Tell each listener a task's end was decided.
+ * @param runId the run
+ * @param id the task
+ * @param end how it ended
+ */
+function taskEnded(runId: string, id: string, end: TaskEndKind): void {
+    for (const f of endListeners) { try { f(runId, id, end); } catch { /* one listener's failure is not the rest's */ } }
+}
+
 function announceCounts(runId: string): void {
     const c = taskCounts(runId);
     for (const f of countListeners) { try { f(runId, c); } catch { /* one listener's failure is not the rest's */ } }
@@ -651,6 +672,7 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     // Ended already (its run's end, a page change's cancel): a result that comes late is dropped, and nothing starts.
     if (t.status !== "running") { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "late-result", detail: { id: t.id, tool: t.tool } }); return; }
     t.ending = true;
+    taskEnded(runId, t.id, o.status === "cancelled" || o.status === "orphaned" ? "cancelled" : "finished");
     const endedMs = Date.now();
     const scrubbed = await forModel(o.text);
     const text = scrubbed.text;
@@ -773,7 +795,9 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
         try { void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ }); } catch { /* no storage */ }
     }
     if (!mine) return;
-    await Promise.all([...mine.values()].filter((t) => t.status === "running").map(async (t) => {
+    const running = [...mine.values()].filter((t) => t.status === "running");
+    for (const t of running) taskEnded(runId, t.id, "run-ended");
+    await Promise.all(running.map(async (t) => {
         t.waiter = undefined;
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         t.status = c.confirmed ? "cancelled" : "orphaned";
@@ -795,6 +819,7 @@ export async function cancelPageTasks(runId: string): Promise<void> {
     if (!mine) return;
     await Promise.all([...mine.values()].filter((t) => t.status === "running" && !t.ending && !t.claimed && t.exec.pageBound === true).map(async (t) => {
         t.claimed = true;
+        taskEnded(runId, t.id, "cancelled");
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         // Ended or cancelled while the cancel was in flight: that end's status stands.
         if (t.status !== "running") return;
@@ -859,6 +884,7 @@ export async function stopTaskByPerson(runId: string, id: string): Promise<{ con
     // Its own end, or another cancel (a page change, the turn's end), is being written: that end stands.
     if (t.ending || t.claimed) return { confirmed: true };
     t.claimed = true;
+    taskEnded(runId, t.id, "cancelled");
     t.stopping = (async () => {
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
@@ -895,6 +921,7 @@ export async function endTurnTasks(runId: string, text: (cancel: string) => stri
     if (!mine) return;
     await Promise.all([...mine.values()].filter((t) => t.status === "running" && !t.ending && !t.claimed && t.exec.turnBound === true).map(async (t) => {
         t.claimed = true;
+        taskEnded(runId, t.id, "run-ended");
         t.waiter = undefined;
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return;
