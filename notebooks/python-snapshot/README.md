@@ -5,6 +5,7 @@
 - [measure-snapshot.mjs](measure-snapshot.mjs): the driver. One item per run (feasibility, delta, timing, breaks,
   binding, determinism), each a series of [snap-child.mjs](snap-child.mjs) processes, one Pyodide per process.
   [stages.mjs](stages.mjs) holds the cells and the checks.
+- [chrome-harness.mjs](chrome-harness.mjs): the same route in Chromium, in a stand-in for the python worker (section 7).
 
 Run (each item is batch work, under five minutes except `timing`):
 
@@ -197,6 +198,139 @@ Two causes. The order of the libraries inside a package comes from a Python set 
 follows the hash seed. Across packages, one `loadPackage` call installs its packages concurrently, so the order is a
 race. Only both fixed gives one layout.
 
+## 7. In Chrome (slice 0 of docs/spec/PYTHON_SNAPSHOT.md)
+
+The direct route again, in Chromium, in a stand-in for the python worker. [chrome-harness.mjs](chrome-harness.mjs)
+copies a built `dist/` into the scratch directory (never a clone's `dist/`), bundles
+[chrome/snap-worker.ts](chrome/snap-worker.ts) and [chrome/snap-page.ts](chrome/snap-page.ts) into that copy, and
+loads it as an extension in Playwright's Chromium (`launchExtension`, tests/e2e/harness.mjs). The worker is a
+dedicated worker at the extension's origin, named "readonly", running the product's own boot pieces in
+`getPyodide`'s order: `loadPyodide`, `pinEnvironment`, the restricted listing charge, the `/files` mount over the real
+wire (served by an in-memory channel of generated files), the start-up set, the lazy loads, `sharePackages`,
+`PY_STARTUP_PREPARE`, then `lockdownReadonly`. One job per worker: a restore always lands in a worker that never saw
+the interpreter it restores. [pin_chrome.py](pin_chrome.py) pins each item into `data/chrome-<item>.json`; the
+tables are in the notebook's "Chrome (slice 0)" section.
+
+    SNAP_SCRATCH=<scratch dir> node scripts/test-slot.mjs run --kind batch -- \
+      node --import tsx notebooks/python-snapshot/chrome-harness.mjs <reach|layout|feasibility|lockdown|breaks|compress|timing|restricted>
+    SNAP_SCRATCH=<scratch dir> .venv/bin/python notebooks/python-snapshot/pin_chrome.py <item>…
+
+Where the stand-in differs from the product worker, each is a job field: `seq` (one `loadPackage` per package,
+dependencies first), `seed` (`PYTHONHASHSEED` passed to `loadPyodide`), `early` (internals held before the lockdown),
+`product` (the start-up set before the stage's packages). Its imports are python-worker.ts's, in the same order, plus
+`stages.mjs`; nothing in `src/` is changed or hooked, except that the `restricted` item hands `restrictedCharge` a
+module whose charge copies the heap once (the take from inside a cell).
+
+Measured on 2026-12-18 at branch commit 34040461 (main 5430b59f merged in); the restricted item at 2bc39811. Nothing the harness imports from `src/` or `stages.mjs` changed between the two; only the harness gained the `restricted` item (17d20468), behind job fields the other items do not set. HeadlessChrome 151, one laptop (Apple silicon).
+
+### The answer in Chrome
+
+- **The route holds under the product's boot.** Every restore matched the maker: stages a, a2, b, c, d, e and r with
+  no lockdown (2 of 2 each), and a, c and e with the lockdown in both workers and `/files` mounted (2 of 2 each, with
+  and without keeping the boot's own JS references, and with the internals reached only after the lockdown).
+- **One layout needs both changes.** Five boots of the start-up set gave one layout only with one package per call
+  AND a pinned seed; one call, or a random seed, gave five different layouts in five boots (200 libraries). The
+  sequential load was faster here too: 1977 to 2073 ms against 2401 to 2556 ms for one call.
+- **`pinEnvironment` removes `PYTHONHASHSEED` from `os.environ`** after boot. The seed still fixes the layout (it is
+  read at start-up), but a cell cannot see which seed its kernel has (spec Open point 9).
+- **Taking an image is gzip-bound.** `CompressionStream` gzip takes 0.22 s for the bare image and 3.0 s for the
+  start-up set's 241 MiB (69 MiB out); deflate and deflate-raw are the same size and time. Node's zstd took 0.04 and
+  0.43 s for the same stages. Decompressing costs 29 to 355 ms.
+- **Peak memory of a take is the copy.** Compressing straight from the live heap, in 4 MiB chunks, took the same time
+  and grew the renderer's RSS by 117 MB for the start-up set, against 338 MB for a whole copy first (medians of 5;
+  stage a 12 against 44 MB). (An earlier run on 2026-12-15 gave 75 to 95 against 310 to 410 MB; its data was lost before it was pinned, so that figure is unpinned and cannot be reproduced.)
+- **A restore costs the boot and the loads.** Start-up set: 3.9 s to restore (boot 0.7, loads 2.2, decompress 0.36,
+  overwrite 0.02, check 0.3) against 8.4 s for a cold start that reruns the cells; numpy: 1.2 against 1.3 s.
+- **The secret scan is not cheap.** A byte scan for 200 generated 24-character values took 140 ms on the bare image
+  and 1.46 s on the start-up set's: 25 to 56% of the gzip time, well over the spec's quarter.
+
+### Restoring under the lockdown: what the product worker must keep past it
+
+Listed, not proposed. After `lockdownReadonly`, with nothing captured early, everything the restore uses is still
+reachable through the interpreter object the worker already holds (`py._module`: `HEAP8`, `growMemory`, `wasmTable`,
+`LDSO`, the hiwire get/set/immortal calls; `py._api`: `serializeHiwireState`, `getExpectedKeys`, `config.jsglobals`,
+`lockfile`; `py.FS`: `streams`, `createStream`, `lookupPath`, `ErrnoError`); neither object is frozen. Gone from the
+global scope: `self`, `postMessage`, `CompressionStream`, `DecompressionStream`, `ReadableStream`. Kept: `crypto.subtle`,
+`performance`, `Proxy`. So the worker must hold, from before the lockdown:
+
+- `CompressionStream` and `DecompressionStream` (or the compression happens outside the worker);
+- `postMessage` (already captured as `post`);
+- its own hiwire record: `serializeHiwireState` refuses after the lockdown ("Unexpected hiwire entry at index 2", a
+  fixed slot the lockdown changed), so the worker records the table itself;
+- the JS references its own boot made (the files mount's refusal, the cell gate, the harness), kept by index in the
+  restoring worker: rebound by path or made dead instead, a new asyncio task fails ("JS reference lost").
+
+Also: `js.Function.new` is refused under the lockdown (the CSP has no `unsafe-eval`); a pending JS promise has to be
+built with `js.Promise.new` and a proxy.
+
+### What breaks after a restore (stage x, under the lockdown)
+
+As in Node: a file object open in the image returns what it had buffered ("line2"), then every read, write or seek
+on it raises `OSError` (EBADF), and a reused descriptor too; a JS object the image held raises `JsException` ("JS
+reference lost"); a JS global by path, its method and `new` work; `random`'s state is the maker's (the same three
+values); a new asyncio task runs; tasks pending on a timer or a JS promise stay pending, without a crash; `/files`
+reads fresh. A file written in MEMFS before the take is gone (MEMFS is JS-side).
+
+### The restriction state
+
+It is in linear memory only. The dialect setup added no hiwire slot and did not grow the heap; it changed 18.2 MB of
+bytes over 38,486 4 KiB pages, 0.87 MB of them below `__heap_base` (the core's statics, where `Python/restricted.c`'s
+tables are). That is an upper bound, since it includes the Python objects the tables refer to. The only JS-side piece
+is the listing hook, which the boot installs and which charges whatever thread state is current. `_restricted.build()`
+reports build flags, not the tables, so no size readout of the tables themselves exists.
+
+Compared by behaviour (the probes, in this order, each in `restricted.run_cell` unless top-level): a cell's value;
+`open(…, 'w')` refused ("call on builtin_function_or_method"); `os.remove` refused, the file kept; `os.listdir`
+allowed; `glob.glob` allowed (a lifted call); `budget=1000` tripped by a 100,000-step loop and not by a 100-step one;
+`depth=10` tripped at 50 frames and not at 5; `memory=100000` tripped by `[0] * 200000`; a binding a cell made before
+the take; then, top-level, a 200,000-step loop, recursion 100 deep, a file write and the frame count.
+
+| image taken | restore 1 | restore 2 |
+| --- | --- | --- |
+| between cells | every probe as the maker's | every probe as the maker's |
+| inside a restricted cell (`os.listdir`, budget 20000, depth 30), restriction in force | still under that cell's restriction: the first top-level call raises "the step budget (20000) ran out" | the same |
+| inside a lifted call in a restricted cell (`glob.glob`) | crash (fatal): "memory access out of bounds" | the same |
+| between cells, a coroutine suspended on an await (a task on a Python future; a bare coroutine) | both resume: `set_result(21)` gives the task 42, `send(41)` gives 42 | the same |
+
+**A requirement on the later build:** an image is taken only between cells, with no restricted extent live, and the
+worker refuses a take otherwise (a worker-side check, with a test row). Evidence: the two rows above. The thread
+state's restricted flag and its spent budget are in the image, and nothing in the restored worker ever leaves the dead
+cell's `_restricted.run()` to clear them. Inside a lifted call the image also holds that call's live frames.
+
+### The compressor
+
+| stage | take s, copy + gzip | take s, chunked gzip | gzip MiB | RSS growth MB, whole / chunked | Node take s, copy + zstd | Node zstd MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| a: bare | 0.22 | 0.22 | 6.6 | 44 / 12 | 0.04 | 5.7 |
+| c: numpy | 1.06 | 1.04 | 14.9 | 94 / 43 | 0.09 | 11.6 |
+| d: pandas | 1.12 | 1.10 | 25.6 | 140 / 21 | 0.14 | 19.9 |
+| e: start-up set | 2.99 | 3.03 | 68.9 | 338 / 117 | 0.43 | 55.4 |
+
+The secret scan, measured as above, adds 25 to 56% of the gzip time on top. Recommendation: `CompressionStream` gzip,
+chunked straight from the live heap, taken when a session parks and never per cell. It is the only compressor the
+worker has without downloading code. It costs 3 s at most, on a worker nothing else is waiting for, and its peak memory
+is a third of a whole copy's. zstd in wasm would cut that time about 7× and the bytes about 20%, but it needs a
+downloaded module, so it is worth asking for only if a park's 3 s turns out to matter.
+
+### What slice 0 could not establish
+
+- **The real worker.** A stand-in runs the product's boot pieces at the product's origin; python-worker.ts itself, its
+  message protocol and the offscreen document around it were not exercised.
+- **Branded Chrome**, other machines, and an image restored in another launch of the browser (every restore here was
+  in the same browser process tree as its maker), or in another engine (Node to Chrome).
+- **zstd in Chrome**: not measured (no download).
+- **Peak memory beyond the renderer.** RSS is `ps` of the extension's renderer process, which also holds the page and
+  every other worker; `performance.measureUserAgentSpecificMemory` needs cross-origin isolation, which an extension
+  page lacks. A figure that could not be attributed to the take window is left out.
+- **A take during a suspended restricted cell**: no such suspension exists today (an `await` leaves the dialect).
+  What remains, as agreed with the async lane:
+  1. async: the thread state's restricted flag, budget and depth across a webloop switch, with a field readout if the
+     pinned fork offers one (after its WIRING item);
+  2. this notebook: nothing further on restriction in slice 0; the requirement above records that a take is valid
+     only between cells with no restricted extent live;
+  3. whoever builds the await feature: re-run `chrome-harness.mjs restricted` with a take during a suspended
+     restricted cell, against async's readout.
+
 ## What a design would have to record and guarantee
 
 Recorded beside each image:
@@ -218,8 +352,8 @@ Guaranteed by the worker:
 
 None of this needs a core change: the driver used Pyodide internals (`_api.serializeHiwireState`,
 `_module.__hiwire_set`, `LDSO`, `wasmTable`, `growMemory`, `FS.createStream`), which are not public API and can change
-with any Pyodide version (images are bound to one build anyway). In the readonly worker these would have to be
-captured before the lockdown strips them; not measured.
+with any Pyodide version (images are bound to one build anyway). In the readonly worker they all stay reachable
+through the interpreter object after the lockdown; what must be captured before it is listed in section 7.
 
 What a fork change would buy, described and not made: (1) the built-in restore growing the memory to the image's size
 (a line in `restoreSnapshot`); (2) `serializeHiwireState` accepting the loaded-packages record, primitives and
@@ -234,13 +368,13 @@ restore could start from the built-in route's 153 ms boot; how much library inst
   worker the boot and package-load times differ (Chrome's wasm tiers and code cache, the extension's fetch of the
   wheels), zstd is not assumed to be available (`CompressionStream` offers gzip and deflate; gzip was ten times slower
   here), and copying a 241 MiB heap doubles the worker's memory for a moment (docs/spec/MEMORY_LIMITS.md). The layout,
-  determinism and crash-or-exception results are properties of the core and its JS glue and should carry over; not
-  checked.
+  determinism and crash-or-exception results are properties of the core and its JS glue and should carry over.
+  Section 7 measures Chromium; its own limits are listed there.
 - **An image made in one engine and restored in another** (Node to Chrome), and across machines.
 - **Table slots that are called again.** No stage called a function through a slot added after the loads, so the
   table repair is exercised but not proven necessary; ctypes callbacks (JS functions wrapped by `addFunction`) cannot be
   named by library export and would be refused.
-- **The lockdown and the files mount** of the real worker: not in this harness.
+- **The lockdown and the files mount** of the real worker: not in this harness (section 7 runs them in Chromium).
 - **Cost of the sequential load in production**: here it was faster than one call (1.9 s against 2.4 s for the
   start-up set), in Node with local files.
 - Only Pyodide's own `scheduleCallback` webloop was tested; threads do not exist in this build.

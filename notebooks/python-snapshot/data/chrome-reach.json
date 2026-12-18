@@ -1,0 +1,262 @@
+{
+  "commit": "34040461478123a1c026707c3a1eaf97f050326b",
+  "extracted_at": "2026-12-18T20:32:28+00:00",
+  "rows": {
+    "env": {
+      "coi": false,
+      "cores": 15,
+      "deviceMemory": 16,
+      "sab": true,
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36"
+    },
+    "item": "reach",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "load1": 16.48,
+      "memGB": 24,
+      "platform": "darwin"
+    },
+    "pids": 1,
+    "runs": [
+      {
+        "kind": "reach",
+        "lockdown": true,
+        "out": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "harnessPtr": 134047360,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "reach",
+            "seed": 0,
+            "seq": true,
+            "stage": "a"
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "reach": {
+            "FS.ErrnoError": "function",
+            "FS.createStream": "function",
+            "FS.lookupPath": "function",
+            "FS.streams": "object",
+            "Object.isFrozen(py._api)": "false",
+            "Object.isFrozen(py._module)": "false",
+            "_api.config.jsglobals": "object",
+            "_api.getExpectedKeys": "function",
+            "_api.lockfile": "object",
+            "_api.serializeHiwireState": "function",
+            "_module.HEAP8": "object",
+            "_module.LDSO": "object",
+            "_module.__hiwire_get": "function",
+            "_module.__hiwire_immortal_add": "function",
+            "_module.__hiwire_immortal_get": "function",
+            "_module.__hiwire_set": "function",
+            "_module.growMemory": "function",
+            "_module.wasmTable": "object",
+            "globalThis.CompressionStream": "absent",
+            "globalThis.DecompressionStream": "absent",
+            "globalThis.Proxy": "function",
+            "globalThis.ReadableStream": "absent",
+            "globalThis.crypto.subtle": "object",
+            "globalThis.performance": "object",
+            "globalThis.postMessage": "absent",
+            "globalThis.self": "absent",
+            "py.FS": "object",
+            "py._api": "object",
+            "py._module": "object"
+          },
+          "t": {
+            "boot": 763.3,
+            "load": 1904.5,
+            "lockdown": 26.8
+          }
+        }
+      },
+      {
+        "kind": "reach",
+        "lockdown": false,
+        "out": {
+          "bootHiwire": {
+            "hash": "7168a2c5d6b32561",
+            "kinds": [
+              [
+                "null",
+                6
+              ],
+              [
+                "obj:Object",
+                4
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                1
+              ],
+              [
+                "fn:scheduleCallback",
+                1
+              ],
+              [
+                "fn:?",
+                1
+              ],
+              [
+                "undefined",
+                1
+              ]
+            ],
+            "n": 14
+          },
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "filesMounted": true,
+          "job": {
+            "files": true,
+            "lazy": true,
+            "lockdown": false,
+            "product": true,
+            "role": "reach",
+            "seed": 0,
+            "seq": true,
+            "stage": "a"
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "ok": true,
+          "reach": {
+            "FS.ErrnoError": "function",
+            "FS.createStream": "function",
+            "FS.lookupPath": "function",
+            "FS.streams": "object",
+            "Object.isFrozen(py._api)": "false",
+            "Object.isFrozen(py._module)": "false",
+            "_api.config.jsglobals": "object",
+            "_api.getExpectedKeys": "function",
+            "_api.lockfile": "object",
+            "_api.serializeHiwireState": "function",
+            "_module.HEAP8": "object",
+            "_module.LDSO": "object",
+            "_module.__hiwire_get": "function",
+            "_module.__hiwire_immortal_add": "function",
+            "_module.__hiwire_immortal_get": "function",
+            "_module.__hiwire_set": "function",
+            "_module.growMemory": "function",
+            "_module.wasmTable": "object",
+            "globalThis.CompressionStream": "function",
+            "globalThis.DecompressionStream": "function",
+            "globalThis.Proxy": "function",
+            "globalThis.ReadableStream": "function",
+            "globalThis.crypto.subtle": "object",
+            "globalThis.performance": "object",
+            "globalThis.postMessage": "function",
+            "globalThis.self": "object",
+            "py.FS": "object",
+            "py._api": "object",
+            "py._module": "object"
+          },
+          "t": {
+            "boot": 689.9,
+            "load": 2017.1
+          }
+        }
+      }
+    ]
+  },
+  "source": {
+    "item": "reach",
+    "raw": "$SNAP_SCRATCH/raw/chrome-reach.json",
+    "script": "notebooks/python-snapshot/chrome-harness.mjs"
+  }
+}
