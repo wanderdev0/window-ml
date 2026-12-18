@@ -51,6 +51,7 @@ const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
 const { forModel } = await import("../src/sw/sw-scrub.ts");
 const { RangedReader } = await import("../src/session/ranged-reader.ts");
 const { AgentFiles } = await import("../src/session/agent-files.ts");
+const { snapshotOf } = await import("./hide-snapshot.mjs");
 const { wireRun, wireCall, OFFSCREEN, plain } = await import("./ml-wire-harness.mjs");
 const { WIRE_VALUE_CAP } = await import("../src/sw/sw-ml-wire.ts");
 
@@ -169,7 +170,7 @@ async function mountRead(text, forms) {
     const bytes = new TextEncoder().encode(text);
     const source = { attached: async () => [{ handle: "h1", name: STORED, key: "k1", bytes: bytes.length, sha256: "sha-h1", attachedMs: 5000 }],
         blob: async () => new Blob([bytes]), secretForms: async () => forms };
-    const reader = new RangedReader({ source, now: () => 123, onLost: () => {}, agent });
+    const reader = new RangedReader({ source, now: () => 123, onLost: () => {}, agent, hiddenAt: snapshotOf(() => false) });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
     const { fd, size } = await ch.open(`attached/h1/${SHOWN}`);

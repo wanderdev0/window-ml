@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fsOver } from "./ml-fs-harness.mjs";
+import { snapshotOf } from "./hide-snapshot.mjs";
 import { isoServer, ISO_REFUSED, fsArgsOk } from "../src/sw/iso-channel.ts";
 import { FS_CALL_FAILED, fsCallFor, withNoSpace } from "../src/sw/sw-fs-call.ts";
 import { fsServer, FS_HINT_MAX, FS_CHANNELS_MAX, FS_IDLE_MS } from "../src/session/fs-serve.ts";
@@ -436,7 +437,7 @@ function writableOver({ runId = "s1", session = "s1", hidden = () => false, form
     const source = { attached: async (s) => (s === session ? rows.map((r) => r.row) : []), blob: async (k) => new Blob([data[k]]), secretForms: async () => forms };
     const store = new AgentFiles({ idb: new IDBFactory(), dbName: "mlfs-redteam" });
     const reader = new RangedReader({
-        source, agent: store, hidden, quotaBytes: async () => quotaBytes,
+        source, agent: store, hidden, hiddenAt: snapshotOf(hidden), quotaBytes: async () => quotaBytes,
         ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}),
         ...(onLost ? { onLost } : {}), ...(onSplice ? { onSplice } : {}),
     });
@@ -1009,7 +1010,7 @@ async function seedStored(over, entries) {
     await over.store.commit("s1", [
         ...[...dirs].sort((a, b) => a.split("/").length - b.split("/").length).map((path) => ({ op: "mkdir", path })),
         ...entries.map(([path, text]) => ({ op: "put", path, data: new Blob([text]) })),
-    ]);
+    ], { hidden: () => false });
 }
 
 test("RED TEAM: PR 3's name ops take only their exact shape at the iso server, and with fsWrites off each is EROFS before deps", T, async () => {
@@ -1361,10 +1362,10 @@ async function rnWorld(files, entries = [], dirs = []) {
     await agent.commit("s1", [
         ...[...made].sort((a, b) => a.split("/").length - b.split("/").length).map((path) => ({ op: "mkdir", path })),
         ...Object.entries(files).map(([path, text]) => ({ op: "put", path, data: new Blob([text]) })),
-    ]);
+    ], { hidden: () => false });
     const source = { attached: async () => [], blob: async () => { throw new Error("no attachments here"); }, secretForms: async () => [] };
     const hidden = (s, p) => resolveHidden(p === "" ? "/files" : `/files/${p}`, entries).hidden;
-    const reader = new RangedReader({ source, agent, hidden, now: () => 123 });
+    const reader = new RangedReader({ source, agent, hidden, hiddenAt: snapshotOf(hidden), now: () => 123 });
     const ch = reader.openChannel("files");
     ch.setSession("s1");
     return { agent, ch, entries };
