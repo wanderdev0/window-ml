@@ -15,7 +15,11 @@ const listeners = [];
 const sent = [];
 const workers = [];
 class FakeWorker {
-    constructor(url, opts) { this.url = url; this.name = opts?.name; this.posts = []; this.terminated = false; this.throwOn = null; workers.push(this); }
+    /** When set, the next js-worker construction throws once, as an allocation failure would. */
+    static throwOnJsConstruct = false;
+    constructor(url, opts) {
+        if (FakeWorker.throwOnJsConstruct && String(url).endsWith("/js-worker.js")) { FakeWorker.throwOnJsConstruct = false; throw new DOMException("Failed to construct 'Worker'.", "DataCloneError"); }
+        this.url = url; this.name = opts?.name; this.posts = []; this.terminated = false; this.throwOn = null; workers.push(this); }
     postMessage(m) {
         if (this.throwOn?.(m)) { this.throwOn = null; throw new DOMException("Failed to execute 'postMessage' on 'Worker': could not be cloned.", "DataCloneError"); }
         this.posts.push(m);
@@ -35,6 +39,7 @@ globalThis.chrome = {
 };
 await import("../src/offscreen.ts");
 const L = await import("../src/js-sandbox/limits.ts");
+const { REAP_LIVE_MS } = await import("../src/python/py-reap.ts");
 const H = await import("../src/js-sandbox/js-host.ts");
 /** The one sentence both sandboxes answer a cell with when its entry post throws. */
 const NOT_SENT = "Not run: this cell could not be sent to the sandbox. Nothing of it ran; the next cell runs as usual.";
@@ -74,8 +79,10 @@ function sendCounted(msg) {
 }
 /** Make the NEXT entry post of any worker throw, once: a run's first cell makes its worker and posts in one turn. */
 function armNextEntryPost() {
+    // A worker binds `postMessage` when it is made, so the wrapper it holds outlives the restore below: it throws once only.
     const orig = FakeWorker.prototype.postMessage;
-    FakeWorker.prototype.postMessage = function (m) { if (isEntry(m)) { FakeWorker.prototype.postMessage = orig; throw new DOMException("Failed to execute 'postMessage' on 'Worker': could not be cloned.", "DataCloneError"); } return orig.call(this, m); };
+    let spent = false;
+    FakeWorker.prototype.postMessage = function (m) { if (!spent && isEntry(m)) { spent = true; FakeWorker.prototype.postMessage = orig; throw new DOMException("Failed to execute 'postMessage' on 'Worker': could not be cloned.", "DataCloneError"); } return orig.call(this, m); };
     return () => { FakeWorker.prototype.postMessage = orig; };
 }
 /** A Python run's worker after one answered cell, ready to throw on its next entry post. */
@@ -238,4 +245,80 @@ test("JS: after a failed queued cell, the next cell of that client gets its wire
     const next = await jsWired("j-q-wire", "c-j-q-wire");
     assert.equal(next.post?.wire, true, "a leftover wire entry would run this cell with no wire");
     void firstId;
+});
+
+// --- Python: the worker is still reaped when its idle clock was stopped for a cell that never arrived ---
+
+/** The reap's takeDropped ask, if the worker was posted one after the last entry. */
+const reapAsked = (w) => w.posts.at(-1)?.takeDropped === true;
+
+test("Python: after a failed entry post, an idle worker is reaped after REAP_LIVE_MS (the clock the cell stopped is restarted)", async () => {
+    const w = await pyReady("p-reap");
+    await answerNow(pyFailing("p-reap"));
+    mock.timers.tick(REAP_LIVE_MS);
+    await settle();
+    assert.equal(reapAsked(w), true, "the reap asked the worker for its late drops");
+});
+
+test("Python: control: after an answered cell, the same tick makes the reap's ask", async () => {
+    const first = await pyCell("p-reap-ctl");
+    first.w.reply({ id: first.id, ok: true, stdout: "" });
+    await first.answer;
+    mock.timers.tick(REAP_LIVE_MS);
+    await settle();
+    assert.equal(reapAsked(first.w), true);
+});
+
+// --- Python: the run's first cell ---
+
+test("Python: a fresh run's first cell whose entry post throws leaves a live worker, no namespace drop, and the next cell runs on it", async () => {
+    const disarm = armNextEntryPost();
+    const r = await answerNow(pyFailing("p-fresh"));
+    disarm();
+    assert.equal(r.error, NOT_SENT);
+    const next = await pyCell("p-fresh");
+    assert.ok(next.w, "the next cell reaches a worker");
+    assert.equal(next.w.posts.some((p) => p.code === "pass"), true);
+    next.w.reply({ id: next.id, ok: true, stdout: "" });
+    await next.answer;
+    mock.timers.tick(120_000 + 1);
+    await settle();
+    assert.equal(next.w.terminated, false, "no start bound of the failed cell may kill the worker");
+    assert.deepEqual(sent.filter((m) => m.type === "PY_NS_DROPPED" && m.run === "p-fresh"), []);
+});
+
+// --- Python: a library a worker never received ---
+
+test("Python: a library cell whose entry post throws does not mark the worker as holding a library: removing one restarts nothing", async () => {
+    const disarm = armNextEntryPost();
+    const r = await answerNow(send({ type: "PY_RUN", code: "", hardened: true, tables: null, principal: "run:p-lib", library: { op: "load", lib: { name: "x" } }, wire: { client: "c-p-lib", run: "p-lib" } }));
+    disarm();
+    assert.equal(r.error, NOT_SENT);
+    const w = pyWorkers().at(-1);
+    assert.deepEqual(await send({ type: "PY_DROP_LIBRARIES" }), { ok: true, restarted: 0 });
+    assert.equal(w.terminated, false);
+    assert.deepEqual(sent.filter((m) => m.type === "PY_NS_DROPPED" && m.run === "p-lib"), []);
+});
+
+test("Python: control: after a library cell that was sent, removing a library restarts its worker", async () => {
+    const answer = send({ type: "PY_RUN", code: "", hardened: true, tables: null, principal: "run:p-lib-ctl", library: { op: "load", lib: { name: "x" } }, wire: { client: "c-p-lib-ctl", run: "p-lib-ctl" } });
+    await settle();
+    const w = pyWorkers().at(-1);
+    w.reply({ id: w.posts.at(-1).id, ok: true, stdout: "" });
+    await answer;
+    assert.deepEqual(await send({ type: "PY_DROP_LIBRARIES" }), { ok: true, restarted: 1 });
+    assert.equal(w.terminated, true);
+});
+
+// --- JavaScript: the run's worker could not be made ---
+
+test("JS: a js-worker that cannot be constructed answers JS_RUN exactly once, with CELL_NOT_SENT and no raw text", async () => {
+    FakeWorker.throwOnJsConstruct = true;
+    const answers = sendCounted({ type: "JS_RUN", run: "j-ctor", script: "return 1" });
+    await settle();
+    FakeWorker.throwOnJsConstruct = false;
+    assert.equal(answers.length, 1);
+    assert.equal(answers[0].ok, false);
+    assert.equal(answers[0].message, NOT_SENT);
+    assert.doesNotMatch(JSON.stringify(answers[0]), RAW);
 });
