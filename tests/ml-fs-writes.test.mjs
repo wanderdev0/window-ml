@@ -469,3 +469,32 @@ test("each commit is reported once, and a refused one is not", T, async () => {
     await fails(fs.writeFile("/files/attached/h1/notes.txt", "x"));
     assert.deepEqual(committed, ["s1", "s1"]);
 });
+
+// --- the upgrade: a session's files from before the switch, written through ml.fs after it ---
+
+test("a session whose agent/ files earlier runs wrote (Python's route, the only writer before the switch) is written through ml.fs with production's switch: each file is writable, a value it holds is restored, and a folder renames and removes whole", T, async () => {
+    const { EXEC_FS_WRITES } = await import("../src/sw/sw-current-mounts.ts");
+    assert.equal(EXEC_FS_WRITES, true, "this row reads production's switch");
+    const { fs, put, store, usage, reader } = fsOver({ agent: true, writes: EXEC_FS_WRITES, forms: [FAKED], sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
+    // What an earlier run left, through the files channel Python's mount writes by: its folders as its mkdir makes them.
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    for (const d of ["agent/data", "agent/data/deep"]) { const t = await ch.begin(); await ch.mkdir(d, t); await ch.commitTx(t); }
+    ch.dispose();
+    await put("s1", "agent/cfg.txt", `key=${VALUE}\n`);
+    await put("s1", "agent/data/a.csv", "a,b\n1,2\n");
+    await put("s1", "agent/data/deep/b.txt", "deep");
+    assert.equal((await fs.stat("/files/agent/cfg.txt")).mode, 0o100644);
+    await fs.access("/files/agent/cfg.txt", fs.constants.W_OK);
+    const shown = await fs.readFile("/files/agent/cfg.txt", "utf8");
+    assert.equal(shown, `key=${FAKED.fake}\n`);
+    await fs.writeFile("/files/agent/cfg.txt", `${shown}more=1\n`);
+    assert.equal(await stored(store, "cfg.txt"), `key=${VALUE}\nmore=1\n`);
+    await fs.rename("/files/agent/data", "/files/agent/moved");
+    assert.equal(await fs.readFile("/files/agent/moved/a.csv", "utf8"), "a,b\n1,2\n");
+    assert.equal(await fs.readFile("/files/agent/moved/deep/b.txt", "utf8"), "deep");
+    assert.equal((await fails(fs.stat("/files/agent/data"))).code, "ENOENT");
+    await fs.rm("/files/agent/moved", { recursive: true });
+    assert.deepEqual(await fs.readdir("/files/agent"), ["cfg.txt"]);
+    assert.equal(await usage("s1"), `key=${VALUE}\nmore=1\n`.length);
+});
