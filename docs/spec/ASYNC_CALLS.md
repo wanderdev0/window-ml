@@ -1324,7 +1324,7 @@ was not read.
 
 ## Asks from a detached cell (DECIDED 2026-12-18)
 
-**Status: DECIDED, not built.** Shane decided the shape (relayed by the small-fixes lane), and the coordinator ruled
+**Status: DECIDED; slice 1 (the worker) building in parts, slice 2 (the card) not built.** Shane decided the shape (relayed by the small-fixes lane), and the coordinator ruled
 the rest inside it. The async lane builds slice 1 (the worker); the small-fixes lane builds slice 2 (the card, its
 marks, the e2e). Every reason string and model line below is the string a row asserts (the card's lines, slice 2's e2e).
 
@@ -1407,7 +1407,15 @@ restart's failure a fourth.
 
 A task ask is judged as the attached ask of the same call would be, and the person's Approve covers that one call
 only: the card offers no "Always allow" and no remember. The cap of `MAX_ASKS_PER_STEP` (64) counts per task, so a
-task looping over a call stops raising cards past it (`limit`), as a step does.
+task looping over a call stops raising cards past it (`limit`), as a step does. Past it the cell reads `TASK_LIMIT_REFUSED`,
+"this task already asked 64 times; make fewer calls that need approval in one task" (the step's own `LIMIT_REFUSED` says
+"step"), each time, and only one closing record of those calls is stored, carrying their count (`refusedCount`).
+
+A run holds at most `MAX_WAITING_TASK_ASKS` (8) task asks waiting at once, across its tasks, since 64 per task does not
+bound N tasks. A ninth task's call that would show a card settles `limit` with no card, and the cell reads
+`WAITING_REFUSED`, "this run already has 8 asks waiting for the person; wait for an answer before another call that needs
+approval". An ask queued behind its own task's waiting one is not counted, nor is a refusal made with no card; a `limit`
+settle counts toward its task's 64. The figures in both texts are read from the constants.
 
 ### Re-judged when a policy changes
 
@@ -1425,7 +1433,13 @@ with a row for each surface.
 
 A task ask does not hold the turn, and the turn's own approval card does not hold it: both can show at once, each with
 its own answer. A task has at most one waiting ask. A second ask from the same task while one waits (Python's `asyncio`
-can make two calls at once) waits behind it, and its own five minutes start when its card shows.
+can make two calls at once) waits behind it. Its five minutes (`ASK_WAIT_MS`) count from its call's arrival (the
+`ML_CALL` the worker holds while it waits), not from when its card shows: the bound is on how long that message is held,
+which a queue does not pause. It shows with whatever time is left; with none left it settles once, "nobody answered in
+time", with no card and no second event. Deny the rest settles a queued ask at once.
+
+Two different tasks each have their own waiting ask at once, each with its own five minutes: answering one settles only
+that one, and Deny the rest on one task leaves the other task's waiting ask asking (row 29).
 
 ### When the task, the run or the worker ends first
 
@@ -1437,6 +1451,7 @@ can make two calls at once) waits behind it, and its own five minutes start when
 | A turn-bound task's turn ends (a detached `exec`) | cancelled by `endTurnTasks` | settles `ended`, `taskEnd: "run-ended"` |
 | Hold | runs on ("A hold holds delivery, not work") | keeps waiting; an answer resumes the cell, not the session |
 | Archive, delete, release | cancelled by `endTasks` | settles `ended`, `taskEnd: "run-ended"` |
+| The run's page changes | cancelled by `cancelPageTasks` (or `orphaned`, its cancel not confirmed) | settles `ended`, `taskEnd: "page-left"`, in both |
 | The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below) |
 | The worker is evicted, the task is gone (orphaned at rehydration) | `orphaned` | settles `ended`, `taskEnd: "restart"` |
 
@@ -1469,12 +1484,18 @@ Slice 1, for a task ask:
   before the worker serves stored events or an answer: an Approve on a card whose worker died wakes the worker, the
   sweep runs first, the ask settles `ask-lost`, and nothing is performed.
 - **Readers without the sweep** (the archive, a restored backup, an export opened later) draw a task ask whose run is
-  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data.
+  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data. A reader that meets a `taskEnd`
+  value it does not know (an older reader, a newer value) shows the ask as ended, with no invented wording.
 
-Open, measured before slice 1's code: a queued task ask can keep one `ML_CALL` message pending past five minutes.
-Whether Chrome stops a worker whose message event has been pending past its per-event limit while a card waits is to
-be measured in the built extension; if it does, a queued ask loses its question by design, and that is ruled before
-slice 1 is built.
+**The wall, a bound and not a guarantee.** Chrome stops a worker whose message event has been pending about six minutes:
+measured with no debugger attached, a pending `sendResponse` was stopped at about 360 s and the late answer lost (A0,
+2026-12-18), beside the earlier 345 s answered and 390 s lost (`docs/dev/async-calls.md`). The wall counts from the
+`ML_CALL` event's start; the ask's five minutes count from the ask (the call's arrival, for a queued one). So the margin is
+about 45 s minus whatever the call spent before it asked, and a call that runs on after a late approval can cross the wall
+too. When it is crossed, the cell reads the restart text above and the ask settles once. No keepalive is added.
+
+After a restart the cell's later `ml` calls are refused as above ("this sender cannot call ml over the wire"); no text
+the model reads changes for it.
 
 ### Rules the card keeps
 
@@ -1503,13 +1524,36 @@ Optional fields on `StepAsk` (`src/contract/contract-debug.ts`); no new `AskStat
   attached ask of that step is).
 - `by?: { policy: string }`: a policy answered the ask; `state` says which way (`allowed` or `denied`). Attached asks too.
 - `rest?: true`: the person answered with Deny the rest; `state` is `denied`.
-- `taskEnd?: "finished" | "cancelled" | "run-ended" | "restart" | "ask-lost"`: only with `state: "ended"` on a task
-  ask. `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost.
+- `taskEnd?: "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost"`: only with `state: "ended"`
+  on a task ask. `page-left`: the run's page changed and the task, bound to the old page, was cancelled, its cancel
+  confirmed or not. `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost.
   `note` stays free text.
 
 The answer for Deny the rest is `{ approved: false, rest: true }`, on the existing `SET_APPROVAL` decision object.
 
-A call refused by an earlier Deny the rest or by `on_ask: "refuse"` raises no `StepAsk` and no card.
+- `refused?: "option" | "rest" | "limit"`: the ask was refused with no card, by `on_ask: "refuse"`, an earlier Deny the
+  rest, or a limit (the task's 64, the run's 8 waiting). `state` is `denied` and `note` the reason the cell received.
+- `refusedCount?: number`: only on a task's one closing record past its 64, the number of its calls refused past it.
+  Absent means no count is shown, never 0.
+- `expiresAt?: number`: only on a task ask, when it settles "nobody answered in time" (epoch ms): its call's arrival
+  plus `ASK_WAIT_MS`, set once by the worker, never recomputed and never taken from a page or a cell.
+
+`expiresAt`, `refusedCount` and `taskEnd` reach the card and the export only: never the cell's outcome (what the code
+reads), `run.approvals` (which the model may read), or the page-hosted loop's step event. A row pins each.
+
+A call refused by an earlier Deny the rest, by `on_ask: "refuse"` or by a limit shows no card; it leaves a settled record,
+born settled: one event, never pending, with its `refused` cause, never in the waiting count, "Needs you", the 8-waiting
+bound or a notification. These count toward the task's 64.
+
+**Where a task ask is stored.** Each state of a task ask is its own event, `{ kind: "agent-task-ask", ask: StepAsk }`,
+with `ask.task` required, not a re-emit of the step (a re-emit appends and would copy the step's result at each state
+change). Storage and both exports keep one entry per ask id, the latest in stream order, a settled one never reverting;
+the mark at `task.step` is derived when read, never written on the step. It stores what an attached ask stores on its
+step, through the same scrub, and never enters the page-hosted loop's event list.
+
+Each task ask joins to its task: the first message carrying `task: <id>` (the export's message `task` and `atStep`), or
+the `task` tool step whose `arguments.id` is that id (row 30). A task read from code through `ml.current.tasks` is not
+tagged: a stated limit.
 
 ### The run log
 
@@ -1539,6 +1583,8 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
   - Nobody answered: "No one answered in time: denied."
   - `taskEnd` `finished`, `cancelled`, `run-ended`: "The cell ended before you answered: it {finished | was cancelled |
     stopped with the run}."
+  - `taskEnd` `page-left` (a placeholder, which slice 2 finalises and brings to the coordinator): "The cell ended before
+    you answered: the page this run used changed."
   - A policy: "Answered by a policy: the policy \"{label}\" {allows | refuses} it." These are the re-judge's words today;
     if the attached card's change, this line changes with them.
   - `taskEnd` `restart`: "The extension restarted, and this cell's task did not survive it."
@@ -1555,7 +1601,8 @@ Slice 1 lands with these live; tests first, a reviewer, and a red-team pass befo
 3. The same after the turn ended (the run gone from the asks' map): the card still shows.
 4. A detached isolated-world `exec`'s call that asks, inside its turn (after the step's DONE): the card shows.
 5. `on_ask: "refuse"`: a call that would ask is refused with "refused without asking: this task was detached with
-   on_ask \"refuse\"", no `StepAsk`, and one `task-ask-refused` record with `cause: "option"`.
+   on_ask \"refuse\"", no card, one born-settled record (`refused: "option"`), and one `task-ask-refused` record with
+   `cause: "option"`.
 6. Deny the rest: this call and a later would-ask call of the same task are refused, the later one with "refused: the
    person denied this task's remaining calls that need approval", no card, `cause: "rest"`; another task's call still
    asks.
@@ -1568,8 +1615,10 @@ Slice 1 lands with these live; tests first, a reviewer, and a red-team pass befo
 11. A `sheet` task ask is not re-judged when a matching policy is added.
 12. The three no-person reasons (rows 5, 6, 8) are three different strings, and the restart text (row 23) a fourth.
 13. A task ask and the turn's own card show at once, each answered on its own.
-14. Two asks from one task at once: the second shows only after the first settles, and its five minutes start then.
-15. Each row of the table above: the task's end and the ask's `taskEnd`, and Stop and Hold leaving it waiting.
+14. Two asks from one task at once: the second shows only after the first settles, with what is left of the five
+    minutes counted from its call's arrival; with none left it settles once, "nobody answered in time", no card.
+15. Each row of the table above: the task's end and the ask's `taskEnd`, `page-left` in both outcomes of a page change
+    (the model's line for it unchanged, byte for byte), and Stop and Hold leaving it waiting.
 16. An Approve after the ask settled runs nothing.
 17. Nobody answers: the code reads "nobody answered in time" and the card settles `timeout`.
 18. An unattended run's detached cell: every ask refused at once, as today.
@@ -1586,6 +1635,13 @@ Slice 1 lands with these live; tests first, a reviewer, and a red-team pass befo
 27. Upgrade: a task row and step events saved by the code before slice 1, read by slice 1, show a running task and
     attached-style asks, and nothing breaks.
 28. (Slice 2.) The task card's slide-in does not move, cover or take focus from another card's buttons.
+29. Two tasks each with an ask waiting: each has its own five minutes, answering one settles only it, and Deny the rest
+    on one leaves the other's waiting ask asking ("its scope is that task only", above).
+30. The export joins each task ask to its task, by the first message carrying `task: <id>` or the `task` step naming it.
+31. With 8 task asks waiting in a run, a ninth task's call is refused `limit` with `WAITING_REFUSED` and no card; a
+    queued call and a refusing task are not counted.
+32. Past a task's 64 the cell reads `TASK_LIMIT_REFUSED` each time and one closing record carries `refusedCount`; that
+    count, `expiresAt` and `taskEnd` reach no model surface, a row for each.
 
 The red-team pass asks, among others: can a page or the cell's code answer its own card, clear Deny the rest, raise an
 ask under another task's id, or make the card render its text as ours.
@@ -1593,8 +1649,8 @@ ask under another task's id, or make the card render its text as ours.
 ### Open points
 
 - **The budget.** The parameter costs 512 characters (about 128 tokens) per request where it is offered (two tools),
-  the detach sentence 77 or 80 once per detach, a refusal 67 to 73 once, and the restart text 78 to 81 (by the member name) once per call a stopped worker never answered; nothing is added to the system prompt. The
-  PROMPT_BUDGET.md entry lands with slice 1, which ships the text.
+  the detach sentence 77 or 80 once per detach, a refusal 67 to 110 once (the two limits' texts the longest), and the restart text 78 to 81 (by the member name) once per call a stopped worker never answered; nothing is added to the system prompt. The
+  PROMPT_BUDGET.md entry for the refusals lands with slice 1; the parameter and the detach sentence get theirs with the PR that offers them.
 - **Background Python tasks (form T).** Its binding condition applies here unchanged: a task's call is judged and
   carded under its originating step, or refused, never under another step.
 

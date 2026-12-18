@@ -722,3 +722,27 @@ read nothing, or was answered only by its kill.
 Paid only by a cell whose entry post threw, once, in the cell's result (the model reads it only there); nothing is added
 to any prompt. By ruling it names no cause and gives no size advice: the document cannot tell a clone failure from an
 allocation failure, and a guess at either would send the model after the wrong fix.
+
+## 2026-12-18: a detached task's call refused without a card (`src/sw/sw-asks.ts`, ASYNC_CALLS.md, "Asks from a detached cell")
+
+A detached cell's call that needs approval now asks the person (a card) instead of being refused at once as if the run
+had ended. Four refusals are made with no card, each a constant a row asserts exactly, after the consumer's existing
+prefix (`ml.fetch: `, for example), as an attached refusal reads today:
+
+| Constant | Text | Characters | Tokens (÷4) |
+| --- | --- | --- | --- |
+| `TASK_LIMIT_REFUSED` | `this task already asked 64 times; make fewer calls that need approval in one task` | 81 | ~20 |
+| `WAITING_REFUSED` | `this run already has 8 asks waiting for the person; wait for an answer before another call that needs approval` | 110 | ~28 |
+| `REST_REFUSED` | `refused: the person denied this task's remaining calls that need approval` | 73 | ~18 |
+| `OPTION_REFUSED` | `refused without asking: this task was detached with on_ask "refuse"` | 67 | ~17 |
+
+The figures are the constants (`MAX_ASKS_PER_STEP`, counted per task; `MAX_WAITING_TASK_ASKS`), read into the text, so
+the text cannot name a figure that is false. The step's own `LIMIT_REFUSED` is unchanged; the task's says "task", since
+a task's 64 is counted apart from its step's. Each is paid only by a call refused that way, once, in the cell's error
+(the model reads it only through the cell's output); nothing is added to any prompt or tool definition. Past a task's 64,
+every later call still reads `TASK_LIMIT_REFUSED`, and only one record of them is stored.
+
+`OPTION_REFUSED` is reachable only once `on_ask` is offered on the detaching call, which is not in this PR; the
+parameter's description and the detach sentence (256, and 77 or 80, characters, the spec's "The budget") get their own
+entry with the PR that offers them. What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
+reaches no model: rows pin each away from the cell's outcome, `run.approvals` and the page-hosted step event.
