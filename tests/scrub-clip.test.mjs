@@ -141,7 +141,7 @@ test("scrubClip tail: a GitHub token whose prefix lies before the tail's start i
 test("scrubClipEnds: a value across either cut leaves no fragment; when the two windows meet the whole text is scrubbed", () => {
     const V = oddValue(20), subs = reg(["SEC", V]);
     for (const k of [40, 50, 55, 60]) {
-        const raw = `${"a".repeat(k)}${V}${"b".repeat(5_000)}${V}${"c".repeat(k)}`;
+        const raw = `${"a".repeat(k)}${V}${"b".repeat(2 * REGISTRY_FORM_MAX + 1_000)}${V}${"c".repeat(k)}`;   // past 2W: two ends
         const r = scrubClipEnds(raw, 60, 60, [], subs);
         assert.ok("head" in r, "two ends");
         assert.ok(!leaks(r.head.text) && !leaks(r.tail.text), `k=${k}: ${JSON.stringify([r.head.text, r.tail.text])}`);
