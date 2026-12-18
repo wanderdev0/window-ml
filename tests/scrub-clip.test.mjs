@@ -8,7 +8,7 @@
 // is the mirror.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { scrubClip, scrubClipEnds, margin, registrySubs, valueForms, REGISTRY_FORM_MAX, REGISTRY_MAX_VALUE, REGISTRY_MIN_VALUE } from "../src/secret-registry.ts";
+import { scrubClip, scrubClipEnds, margin, entryRefusal, registrySubs, valueForms, REGISTRY_FORM_MAX, REGISTRY_MAX_VALUE, REGISTRY_MIN_VALUE } from "../src/secret-registry.ts";
 import { GITHUB_TOKEN_SHAPES } from "../src/secret-scrub.ts";
 
 /** A value made of characters no marker, filler or note holds, so any of them in an output is a fragment. */
@@ -154,18 +154,43 @@ test("scrubClipEnds: a value across either cut leaves no fragment; when the two 
 
 // --- W, and the read it bounds ---
 
-test("W's parts are pinned: the longest registered form is REGISTRY_FORM_MAX, and margin() covers it, the token shapes and a config field", () => {
-    const worst = "一".repeat(REGISTRY_MAX_VALUE);   // three UTF-8 bytes each: percent-encoded to nine characters
-    const longest = Math.max(...valueForms(worst).map((f) => f.length));
-    assert.equal(longest, REGISTRY_FORM_MAX, "a value's longest form; raise REGISTRY_FORM_MAX if a form grows");
-    for (const ch of ["a", "é", "一", "😀", "'", "\\", "\""]) {
-        const v = ch.repeat(Math.floor(REGISTRY_MAX_VALUE / ch.length));
-        assert.ok(Math.max(...valueForms(v).map((f) => f.length)) <= REGISTRY_FORM_MAX, `a value of ${JSON.stringify(ch)}`);
+test("W's parts are pinned: every encoding class at the full 512 code points has its longest form within REGISTRY_FORM_MAX, and the astral class reaches it", () => {
+    // entryRefusal counts code points, so each class is taken at REGISTRY_MAX_VALUE of them: ASCII, 2-byte, 3-byte BMP,
+    // U+2028 (escaped in JSON), astral (a surrogate pair, 4 UTF-8 bytes) and U+10FFFF, the last code point.
+    const classes = { ascii: "a", ascii_escaped: "\"", two_byte: "é", three_byte: "一", line_separator: "\u2028", astral: "😀", last: "\u{10FFFF}" };
+    const longest = {};
+    for (const [cls, ch] of Object.entries(classes)) {
+        const v = ch.repeat(REGISTRY_MAX_VALUE);
+        assert.equal([...v].length, REGISTRY_MAX_VALUE, `${cls}: 512 code points`);
+        assert.equal(entryRefusal([], { name: "X", value: v }), null, `${cls}: a person may register it`);
+        longest[cls] = Math.max(...valueForms(v).map((f) => f.length));
+        assert.ok(longest[cls] <= REGISTRY_FORM_MAX, `${cls}: longest form ${longest[cls]} within ${REGISTRY_FORM_MAX}`);
     }
+    assert.equal(REGISTRY_FORM_MAX, 12 * REGISTRY_MAX_VALUE);
+    assert.equal(Math.max(...Object.values(longest)), REGISTRY_FORM_MAX, `the bound is reached, not loose: ${JSON.stringify(longest)}`);
     const tokenMax = Math.max(...GITHUB_TOKEN_SHAPES.map((t) => t.prefix.length + t.max));
     assert.ok(margin([]) >= tokenMax, `margin covers the longest token (${tokenMax})`);
-    assert.ok(margin(reg(["W", worst])) >= REGISTRY_FORM_MAX);
     assert.equal(margin([], [{ find: "k".repeat(9_000), put: "[api key]" }]), 9_000, "a config field longer than any form sets W at call time");
+});
+
+test("W does not depend on the registry: the read is the same with no value, a 512-char ASCII value and a 512-code-point astral one", () => {
+    const raw = "a".repeat(100_000);
+    const reads = [[], reg(["A", "b".repeat(REGISTRY_MAX_VALUE)]), reg(["S", "😀".repeat(REGISTRY_MAX_VALUE)])].map((subs) => [scrubClip(raw, 500, "head", [], subs).read, scrubClip(raw, 500, "tail", [], subs).read]);
+    assert.deepEqual(reads[0], [[0, 500 + REGISTRY_FORM_MAX - 1], [raw.length - 500 - REGISTRY_FORM_MAX + 1, raw.length]], "the floor sets W");
+    assert.deepEqual(reads[1], reads[0], "a 512-char ASCII value");
+    assert.deepEqual(reads[2], reads[0], "a 512-code-point astral value");
+});
+
+test("scrubClip: a stored entry over the cap (registrySubs does not recheck), across the cut, leaves no fragment", () => {
+    const V = oddValue(REGISTRY_FORM_MAX + 1_000), subs = reg(["OLD", V]);
+    for (const side of ["head", "tail"]) {
+        const raw = side === "head" ? `${"a".repeat(400)}${V}${"b".repeat(20_000)}` : `${"b".repeat(20_000)}${V}${"a".repeat(400)}`;
+        const r = scrubClip(raw, 500, side, [], subs);
+        assert.ok(!leaks(r.text), `${side}: ${JSON.stringify(r.text.slice(0, 80))}`);
+        assert.ok(r.text.length <= 500);
+    }
+    const ends = scrubClipEnds(`${"a".repeat(400)}${V}${"b".repeat(40_000)}${V}${"a".repeat(400)}`, 500, 500, [], subs);
+    assert.ok("head" in ends && !leaks(ends.head.text) && !leaks(ends.tail.text), "head and tail");
 });
 
 test("scrubClip: a config field longer than any registered form, across the cut, leaves no fragment", () => {
@@ -179,7 +204,7 @@ test("scrubClip: a config field longer than any registered form, across the cut,
 test("scrubClip reads a bounded window of a text over 1M: [0, N + W) for a head, [M - N - W, M) for a tail", () => {
     const V = oddValue(40), subs = reg(["SEC", V]);
     const raw = `${"a".repeat(2_000_000)}${V}`;
-    const W = margin(subs) - 1;
+    const W = Math.max(REGISTRY_FORM_MAX, margin(subs)) - 1;
     const h = scrubClip(raw, 500, "head", [], subs);
     assert.deepEqual(h.read, [0, 500 + W], "the head read");
     const t = scrubClip(raw, 500, "tail", [], subs);
