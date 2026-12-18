@@ -4,7 +4,7 @@ import { getConfig } from "./sw-llm";
 import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf, type SecretField, type SecretSub } from "../secret-scrub";
 import type { MlConfig } from "../contract/contract-config";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { registryIsReady, registryReady, registrySubsNow } from "./sw-secret-registry";
 import type { SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
@@ -184,6 +184,27 @@ export async function forModel(text: string): Promise<{ text: string; changed: b
     try { secrets = await configSecrets(); await registryReady(); } catch { return { text: "Error: the tool failed (its message could not be checked).", changed: true, counts: {}, cuts: [] }; }
     const reg = scrubAll(text, secrets, registrySubsNow());
     return { text: reg.text, changed: reg.text !== text, counts: reg.counts, cuts: reg.cuts };
+}
+
+/**
+ * A tool's text clipped to `n` characters for the model (`scrubClip`): the config and the registry are read ONCE, and
+ * the model's text (config secrets, registered values, token shapes) and the person's key (registered values only, as
+ * {@link forPerson}) are both built from that one snapshot, each scrubbing only a window around its own cut.
+ * @param raw the tool's text, unclipped
+ * @param n the most characters the model's text may hold
+ * @param side which end is kept
+ * @returns the model's text, whether it differs from the raw span it covers, the kept names and cuts, that span
+ *  [from, to) of `whole` raw characters, and the key; forModel's failure sentence when the secrets cannot be read
+ */
+export async function clipForModel(raw: string, n: number, side: "head" | "tail"): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[]; from: number; to: number; whole: number; key: string }> {
+    let secrets: SecretSub[] | null = null, registry = true;
+    try { secrets = await configSecrets(); } catch { secrets = null; }
+    try { await registryReady(); } catch { registry = false; }
+    const subs = registrySubsNow();
+    const key = registry ? scrubClip(raw, n, side, [], subs, false).text : REGISTRY_NOT_READ;
+    if (!secrets || !registry) return { text: "Error: the tool failed (its message could not be checked).", changed: true, counts: {}, cuts: [], from: 0, to: 0, whole: raw.length, key };
+    const m = scrubClip(raw, n, side, secrets, subs, true);
+    return { text: m.text, changed: m.text !== raw.slice(m.from, m.to), counts: m.counts, cuts: m.cuts, from: m.from, to: m.to, whole: m.whole, key };
 }
 
 /**
