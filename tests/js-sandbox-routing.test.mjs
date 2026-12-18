@@ -332,7 +332,7 @@ test("a script that needs the page, or asks for the page's world, reads C2 befor
 
 // --- autoApproveReadonly on: a script outside the dialect asks, then runs in the sandbox ---
 
-test("outside the dialect, a no-tab exec asks the person, once per script, with the script on the card", { ...T, todo: OPEN }, async () => {
+test("outside the dialect, a no-tab exec asks the person, once per script, with the script on the card", T, async () => {
     const r = await run({ calls: OUTSIDE.map((js) => exec(js)), gates: NEVER });
     assert.equal(r.cards.length, OUTSIDE.length, `one card a script: ${JSON.stringify(r.cards.map((c) => c.tool))}`);
     for (const c of r.cards) assert.equal(c.tool, "exec");
@@ -340,7 +340,7 @@ test("outside the dialect, a no-tab exec asks the person, once per script, with 
     for (const t of r.results()) assert.ok(!t.startsWith(C3_HEAD), `C3 is retired: ${t.slice(0, 120)}`);
 });
 
-test("approved, each out-of-dialect script runs in the sandbox exactly once, as written, for its own run, and the model reads its value", { ...T, todo: OPEN }, async () => {
+test("approved, each out-of-dialect script runs in the sandbox exactly once, as written, for its own run, and the model reads its value", T, async () => {
     const r = await run({ calls: OUTSIDE.map((js) => exec(js)), gates: ALWAYS });
     assert.deepEqual(r.jsRuns.map((m) => m.script), OUTSIDE, "one JS_RUN a script, its text unchanged");
     for (const m of r.jsRuns) {
@@ -354,7 +354,7 @@ test("approved, each out-of-dialect script runs in the sandbox exactly once, as 
     reachedNoTab(r, "approved, sandbox");
 });
 
-test("denied, an out-of-dialect script runs nowhere: no sandbox, no tab, and the model reads no value", { ...T, todo: OPEN }, async () => {
+test("denied, an out-of-dialect script runs nowhere: no sandbox, no tab, and the model reads no value", T, async () => {
     const r = await run({ calls: OUTSIDE.map((js) => exec(js)), gates: NEVER });
     assert.equal(r.cards.length, OUTSIDE.length, "each was asked");
     assert.deepEqual(r.jsRuns, [], "a denied script never reaches the sandbox");
@@ -366,7 +366,7 @@ test("denied, an out-of-dialect script runs nowhere: no sandbox, no tab, and the
 
 const OFF = { autoApproveReadonly: false };
 
-test("with autoApproveReadonly off, every no-tab exec asks first: inside, needs-page and outside alike", { ...T, todo: OPEN }, async () => {
+test("with autoApproveReadonly off, every no-tab exec asks first: inside, needs-page and outside alike", T, async () => {
     const calls = [exec(INSIDE), exec(NEEDS_PAGE[0]), exec(OUTSIDE[0])];
     const r = await run({ cfg: OFF, calls, gates: NEVER });
     assert.equal(r.cards.length, calls.length, "a card for each");
@@ -375,14 +375,14 @@ test("with autoApproveReadonly off, every no-tab exec asks first: inside, needs-
     assert.deepEqual(r.jsRuns, []);
 });
 
-test("with autoApproveReadonly off, an APPROVED script inside the dialect is answered by the survey, not the sandbox", { ...T, todo: OPEN }, async () => {
+test("with autoApproveReadonly off, an APPROVED script inside the dialect is answered by the survey, not the sandbox", T, async () => {
     const r = await run({ cfg: OFF, calls: [exec(INSIDE)], gates: ALWAYS });
     assert.equal(r.cards.length, 1);
     assert.deepEqual(r.results(), ["[2,4,6]"]);
     assert.deepEqual(r.jsRuns, []);
 });
 
-test("with autoApproveReadonly off, an APPROVED script that needs the page reads C2 without running anywhere (the ruled case)", { ...T, todo: OPEN }, async () => {
+test("with autoApproveReadonly off, an APPROVED script that needs the page reads C2 without running anywhere (the ruled case)", T, async () => {
     const r = await run({ cfg: OFF, calls: NEEDS_PAGE.map((js) => exec(js)), gates: ALWAYS });
     assert.equal(r.cards.length, NEEDS_PAGE.length, "each asked, as every exec does with the setting off");
     const out = r.results();
@@ -392,7 +392,7 @@ test("with autoApproveReadonly off, an APPROVED script that needs the page reads
     reachedNoTab(r, "approved needs-page");
 });
 
-test("with autoApproveReadonly off, an APPROVED out-of-dialect script runs in the sandbox", { ...T, todo: OPEN }, async () => {
+test("with autoApproveReadonly off, an APPROVED out-of-dialect script runs in the sandbox", T, async () => {
     const r = await run({ cfg: OFF, calls: [exec(OUTSIDE[1])], gates: ALWAYS });
     assert.deepEqual(r.jsRuns.map((m) => m.script), [OUTSIDE[1]]);
     assert.ok(r.results()[0]?.includes(SANDBOX_VALUE), r.results()[0]);
@@ -401,7 +401,7 @@ test("with autoApproveReadonly off, an APPROVED out-of-dialect script runs in th
 
 // --- what the model reads when a cell stops ---
 
-test("each way a cell stops reads its own fixed text, and nothing the engine did not say", { ...T, todo: OPEN }, async () => {
+test("each way a cell stops reads its own fixed text, and nothing the engine did not say", T, async () => {
     const STOPS = [
         { ok: false, stop: "time", message: JS_BOUND_TEXT.time },
         { ok: false, stop: "memory", message: JS_BOUND_TEXT.memory },
@@ -420,7 +420,7 @@ test("each way a cell stops reads its own fixed text, and nothing the engine did
     }
 });
 
-test("a cell's printed lines reach the model, and an output past exec's cap is cut there", { ...T, todo: OPEN }, async () => {
+test("a cell's printed lines reach the model, and an output past exec's cap is cut there", T, async () => {
     const cap = OUTPUT_CAP.exec.default;
     const r = await run({ calls: [exec(OUTSIDE[0]), exec(OUTSIDE[0])], gates: ALWAYS, sandbox: (() => { let n = 0; return () => (n++ === 0
         ? { ...ok("v"), logs: [{ level: "log", text: "printed-line-61" }] }
@@ -432,7 +432,7 @@ test("a cell's printed lines reach the model, and an output past exec's cap is c
 
 // --- builder adversarial rows, the builder's own (the security pass over P3 is separate and still owed): a secret at the cut (the tier 1 lesson: scrub, then cut, with the secret slid across the boundary) ---
 
-test("builder adversarial: a registered secret a cell returns ACROSS exec's output cut leaves no prefix of itself, at every offset", { ...T, todo: OPEN }, async () => {
+test("builder adversarial: a registered secret a cell returns ACROSS exec's output cut leaves no prefix of itself, at every offset", T, async () => {
     const VALUE = "Zq9SecretValue7731";
     const cap = OUTPUT_CAP.exec.default;
     // The formatting around the value is P3's, so the sweep is wide: every offset from well before the cap to past it.
@@ -451,7 +451,7 @@ test("builder adversarial: a registered secret a cell returns ACROSS exec's outp
     }
 });
 
-test("builder adversarial: a registered secret in a cell's printed line never reaches the model, at the start or across the cut", { ...T, todo: OPEN }, async () => {
+test("builder adversarial: a registered secret in a cell's printed line never reaches the model, at the start or across the cut", T, async () => {
     const VALUE = "Zq9SecretValue7731";
     const cap = OUTPUT_CAP.exec.default;
     const lines = ["ffff" + VALUE, "ffff" + "e".repeat(cap - 10) + VALUE, "ffff" + "e".repeat(cap - 6) + VALUE];
@@ -467,14 +467,14 @@ test("builder adversarial: a registered secret in a cell's printed line never re
 
 // --- the run's end leaves no engine state ---
 
-test("a run that ran a sandbox cell tells the offscreen document JS_END_RUN for that run when it ends", { ...T, todo: OPEN_END }, async () => {
+test("a run that ran a sandbox cell tells the offscreen document JS_END_RUN for that run when it ends", T, async () => {
     const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS });
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
     assert.ok(await until(() => r.jsEnds.length > 0, 2000), "JS_END_RUN was sent");
     assert.deepEqual(r.jsEnds.map((m) => m.run), [r.hash]);
 });
 
-test("a run cancelled while its cell runs tells the offscreen document JS_END_RUN, and the model never reads the late value", { ...T, todo: OPEN_END }, async () => {
+test("a run cancelled while its cell runs tells the offscreen document JS_END_RUN, and the model never reads the late value", T, async () => {
     let release;
     const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, wait: false, sandbox: () => new Promise((res) => { release = () => res(ok()); }) });
     // The run is not awaited here, so its watcher is stopped whatever an assertion does: a live interval holds the file.
@@ -526,7 +526,7 @@ test("control for the plain-member row: a served run's own survey reads each mem
     SERVED_PLAIN.forEach((m, i) => assert.ok(!plain.results()[i]?.includes(mark[m]), `unserved, ml.${m} reads no served value: ${plain.results()[i]?.slice(0, 300)}`));
 });
 
-test("each ml member the wire serves a sandbox cell answers it: the server's members outright, the pointer, table and shell members with their own code", { ...T, todo: OPEN }, async () => {
+test("each ml member the wire serves a sandbox cell answers it: the server's members outright, the pointer, table and shell members with their own code", T, async () => {
     const seen = [];
     const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, served: true, cfg: SERVED_CFG, sandbox: caller([...SERVED_PLAIN.map((m) => [m, PLAIN[m].args]), ...SERVED_REACHED], seen) });
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
@@ -536,7 +536,7 @@ test("each ml member the wire serves a sandbox cell answers it: the server's mem
     for (const [m, a] of seen.slice(SERVED_PLAIN.length)) assert.notEqual(a?.error?.code, "Absent", `ml.${m} is served: ${JSON.stringify(a).slice(0, 200)}`);
 });
 
-test("each ml member the wire does not serve a sandbox cell fails with the wire's own code, Absent", { ...T, todo: OPEN }, async () => {
+test("each ml member the wire does not serve a sandbox cell fails with the wire's own code, Absent", T, async () => {
     const seen = [];
     const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: caller(ABSENT.map((m) => [m, []]), seen) });
     assert.equal(r.jsRuns.length, 1, "control: the cell ran");
@@ -545,7 +545,7 @@ test("each ml member the wire does not serve a sandbox cell fails with the wire'
     assert.ok(seen.every(([, a]) => !/cannot call ml over the wire/.test(a?.error?.message ?? "")), "the client was open");
 });
 
-test("ml.fetch, the new wire member, is served to a sandbox cell: an uncovered URL asks on the step; denied, it reads Denied and nothing is requested; approved, one request and a value", { ...T, todo: "open until P3 routes the cell; the wire member `fetch` is on main (#2356) (JS_SANDBOX.md, \"`ml.fetch` over the wire\")" }, async () => {
+test("ml.fetch, the new wire member, is served to a sandbox cell: an uncovered URL asks on the step; denied, it reads Denied and nothing is requested; approved, one request and a value", T, async () => {
     // With no page nothing is free, so the cell's fetch of SITE_URL raises a nested ask on the step that started it
     // (sw-ml-fetch.ts). Each arm answers that ask at once; the timing says it was answered, not waited out to the cell's
     // ask deadline (about 10 s), whose refusal is also not Absent.
@@ -591,7 +591,7 @@ test("control for the rows that answer a nested ask: the harness answers one bot
     }
 });
 
-test("a cell whose ml.sh call asks and is never answered ends by the ask's deadline, before the cell's kill: Denied, nobody declined, nothing started", { timeout: 90000, todo: OPEN }, async () => {
+test("a cell whose ml.sh call asks and is never answered ends by the ask's deadline, before the cell's kill: Denied, nobody declined, nothing started", { timeout: 90000 }, async () => {
     const host = fakeNativeHost();
     const seen = [];
     let sentAt = 0, answeredAt = 0;
@@ -613,7 +613,7 @@ test("a cell whose ml.sh call asks and is never answered ends by the ask's deadl
 
 // --- the cell's wire is bound to its run and its cell ---
 
-test("the cell's ml client answers for its own run only, and is closed once the cell has ended", { ...T, todo: OPEN }, async () => {
+test("the cell's ml client answers for its own run only, and is closed once the cell has ended", T, async () => {
     const seen = [];
     const r = await run({ calls: [exec(OUTSIDE[0])], gates: ALWAYS, sandbox: async (msg, bg) => {
         seen.push(["own", await call(bg, msg.wire.client, msg.run, "config")]);
@@ -660,7 +660,7 @@ async function tier1Store() {
     return { idb, local: f.local, hash: f.hash, script: f.script };
 }
 
-test("UPGRADE: a session tier 1 saved with a C3 refusal in its history resumes with no tab, and its next out-of-dialect exec asks and runs in the sandbox", { ...T, todo: OPEN }, async () => {
+test("UPGRADE: a session tier 1 saved with a C3 refusal in its history resumes with no tab, and its next out-of-dialect exec asks and runs in the sandbox", T, async () => {
     const t1 = await tier1Store();
     const r = await run({ indexedDB: t1.idb, local: t1.local, resume: t1.hash, calls: [exec(t1.script)], gates: ALWAYS });
     const read = (r.bg.calls.filter((c) => c.url.includes("/chat/completions")).at(-1)?.body.messages ?? []).map((m) => String(m.content ?? ""));
