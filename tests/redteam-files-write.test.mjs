@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 const T = { timeout: 10000 };
@@ -29,6 +30,7 @@ function setup(over = {}) {
     deps.agent = agent;
     if (over.quota) deps.quotaBytes = over.quota;
     if (over.hidden) deps.hidden = over.hidden;
+    deps.hiddenAt = snapshotOf(over.hidden ?? (() => false));
     const reader = new RangedReader(deps);
     const ch = reader.openChannel("files");
     ch.setSession("s1");
@@ -134,7 +136,7 @@ test("RED TEAM (files write): no write verb reaches outside /files/agent/, and t
 
 test("RED TEAM (files write): a hidden path is refused by every write verb, and a descriptor cannot read the bytes of a file hidden after it was opened", T, async () => {
     let hidden = false;
-    const { ch } = setup({ hidden: async (_s, p) => hidden && p.startsWith("agent/secret") });
+    const { ch } = setup({ hidden: (_s, p) => hidden && p.startsWith("agent/secret") });
     await put(ch, "agent/secret.txt", "TOPSECRET");
     assert.equal(await slurp(ch, "agent/secret.txt"), "TOPSECRET", "positive control: visible, it reads");
     // A descriptor opened while visible, then the person hides the file: the read-back is refused, not served from the
