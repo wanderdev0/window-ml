@@ -492,8 +492,8 @@ export function taskCounts(runId: string): TaskCounts {
  */
 export function onTaskCounts(f: (runId: string, c: TaskCounts) => void): void { countListeners.push(f); }
 
-/** How a task ended, as a waiting ask of it records it: its own end, a cancel, or its turn's or run's end. */
-export type TaskEndKind = "finished" | "cancelled" | "run-ended";
+/** How a task ended, as a waiting ask of it records it: its own end, a cancel, its turn's or run's end, or the run's page changing. */
+export type TaskEndKind = "finished" | "cancelled" | "run-ended" | "page-left";
 
 const endListeners: ((runId: string, id: string, end: TaskEndKind) => void)[] = [];   // state: plumbing — who hears that a task's end was decided; the end itself is the table's
 
@@ -819,7 +819,8 @@ export async function cancelPageTasks(runId: string): Promise<void> {
     if (!mine) return;
     await Promise.all([...mine.values()].filter((t) => t.status === "running" && !t.ending && !t.claimed && t.exec.pageBound === true).map(async (t) => {
         t.claimed = true;
-        taskEnded(runId, t.id, "cancelled");
+        // "page-left" whether or not the cancel is confirmed: the ask's end is the page change, not the cancel's outcome.
+        taskEnded(runId, t.id, "page-left");
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         // Ended or cancelled while the cancel was in flight: that end's status stands.
         if (t.status !== "running") return;

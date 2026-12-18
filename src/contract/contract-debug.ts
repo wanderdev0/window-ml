@@ -264,8 +264,9 @@ export interface StepAsk {
      *  once by the worker, for the card and the export; the model never reads it. */
     expiresAt?: number;
     /** Only with `state` "ended" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task
-     *  ended; `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
-    taskEnd?: "finished" | "cancelled" | "run-ended" | "restart" | "ask-lost";
+     *  ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not);
+     *  `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
+    taskEnd?: "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost";
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the
