@@ -77,6 +77,26 @@ test("a task ask is drawn under the step it was detached from, after that step's
     assert.match(md, /"argv": \[\s*"git",\s*"status"\s*\]/, "its facts are beside it");
 });
 
+test("a task ask is placed by the run's cumulative step, never the per-turn number: an ask detached at turn 2's first step is drawn under Step 18, not Step 1", () => {
+    // Turn 2 starts at step 18, its own first step (localStep 1), as turn 1's step 1 is. Only the cumulative number tells them apart.
+    const s = session([ask({ task: { id: "t2", step: 18, localStep: 1, detachedAt: 1_700_000_005_000 } })]);
+    s.steps = [
+        { step: 1, localStep: 1, seq: 1, ts: 1_700_000_000_500, tool: "python_exec", arguments: { code: "x" }, result: "turn 1", approval: "readonly" },
+        { step: 2, localStep: 2, seq: 2, ts: 1_700_000_001_000, thought: "turn 1 done" },
+        { step: 18, localStep: 1, seq: 3, ts: 1_700_000_005_000, tool: "python_exec", arguments: { code: "y" }, result: "turn 2", approval: "readonly" },
+        { step: 19, localStep: 2, seq: 4, ts: 1_700_000_008_000, thought: "turn 2 done" },
+    ];
+    const { md } = serializeSession(s);
+    const step1 = md.indexOf("Step 1 ·"), step2 = md.indexOf("Step 2 ·"), step18 = md.indexOf("Step 18 ·"), step19 = md.indexOf("Step 19 ·");
+    assert.ok(step1 >= 0 && step2 > step1 && step18 > step2 && step19 > step18, md);
+    // The note ("Task t2 asked (") and its facts' disclosure ("Task t2 asked · sh · the facts") both sit under Step 18.
+    const at = md.indexOf("Task t2 asked (");
+    assert.ok(at > step18 && at < step19, `drawn under Step 18:\n${md}`);
+    assert.equal(at, md.lastIndexOf("Task t2 asked ("), "drawn once");
+    assert.ok(!md.slice(0, step18).includes("Task t2"), "nothing of it under turn 1's Step 1");
+    assert.ok(!md.includes("Task asks at steps not in this export"), "placed, so not under the closing heading");
+});
+
 test("two task asks at one step keep their first-arrival order", () => {
     const { md } = serializeSession(session([ask({ id: "q1", task: task("tB") }), ask({ id: "q2", task: task("tA") })]));
     assert.ok(md.indexOf("Task tB asked") < md.indexOf("Task tA asked"));
