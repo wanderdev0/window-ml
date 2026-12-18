@@ -1512,6 +1512,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const shellOffered = byWorker() && !!p.shell;
             // What the survey's members serve reaches it faked (ruling 133), with this run's session's fakes.
             const surveyForms = await sessionFakeForms(runId).catch(() => null);
+            // Each clip of the result cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
+            const cut = await cutSnapshot();
             const w = await guardSurvey(sh, () => evalReadonlyInWorker(args, {
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
@@ -1519,6 +1521,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 live,
                 signal: abortCtl.signal,
                 ...(shellOffered ? { shell: true } : {}),
+                ...(cut ? { cut } : {}),
             }));
             if (w.kind === "stopped") {
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-sh-stopped", reason: w.why, detail: { tool: name, calls: sh?.started.length ?? 0 } });

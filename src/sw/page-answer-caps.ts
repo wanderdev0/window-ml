@@ -10,7 +10,7 @@
 // run's execution log.
 
 import { PAGE_TABLE_CAPS } from "./worker-page-read";
-import { clipOut } from "../dom/dom";
+import { clipOut, type RawCut } from "../dom/dom";
 import { OUTPUT_CAP, resolveOutputCap, type OutputCapTool } from "../contract/contract-pointers";
 import { UI_OUT_CAP } from "../contract/contract-chat";
 
@@ -89,17 +89,9 @@ export const droppedNote = (field: string, chars: number): string =>
  * @param cutAt where to cut it so no value is kept in part (sw-scrub.ts `cutSnapshot`); without it, at the cap
  * @returns the context to use, or undefined for none
  */
-export function capPageContext(info: unknown, clip = true, cutAt?: (raw: string, n: number) => number): string | undefined {
-    return typeof info === "string" && info ? (clip ? clipAt(info, UI_OUT_CAP, cutAt) : info) : undefined;
+export function capPageContext(info: unknown, clip = true, cutAt?: RawCut): string | undefined {
+    return typeof info === "string" && info ? (clip ? clipOut(info, UI_OUT_CAP, cutAt) : info) : undefined;
 }
-
-/** A head clip at `cutAt`'s cut, when given, with the note `clipOut` writes: the raw text up to a cut that never falls
- *  inside a value (sw-scrub.ts `cutSnapshot`), for the scrub it crosses next to mask. */
-const clipAt = (raw: string, n: number, cutAt?: (raw: string, n: number) => number): string => {
-    if (!cutAt || raw.length <= n) return clipOut(raw, n);
-    const to = cutAt(raw, n);
-    return `${raw.slice(0, to)}… [first ${to} of ${raw.length} chars]`;
-};
 
 type Cell = string | number | boolean | null | Record<string, unknown> | unknown[];
 
@@ -256,7 +248,7 @@ function capRender(d: unknown, note: (field: string, what: PageAnswerCut["what"]
  * @param cutAt where to cut `result` so no value is kept in part (sw-scrub.ts `cutSnapshot`); without it, at the cap
  * @returns `env` itself when nothing was over, else a copy within the caps
  */
-export function capPageAnswer<T>(env: T, name: string, args: Record<string, unknown> | undefined, onCut?: (cut: PageAnswerCut) => void, clip = true, cutAt?: (raw: string, n: number) => number): T {
+export function capPageAnswer<T>(env: T, name: string, args: Record<string, unknown> | undefined, onCut?: (cut: PageAnswerCut) => void, clip = true, cutAt?: RawCut): T {
     if (!env || typeof env !== "object") return env;
     const e = env as Record<string, unknown>;
     const cuts: PageAnswerCut[] = [];
@@ -287,7 +279,7 @@ export function capPageAnswer<T>(env: T, name: string, args: Record<string, unkn
     if (raw !== undefined) {
         const cap = pageResultCap(name, args);
         const dropped = cuts.filter((c) => c.what === "text" || c.what === "image").map((c) => droppedNote(c.slot === "envelope" ? c.field : `${c.slot}.${c.field}`, c.from));
-        const clipped = clip ? clipAt(raw, cap, cutAt) : raw;
+        const clipped = clip ? clipOut(raw, cap, cutAt) : raw;
         if (clipped !== raw) cuts.push({ slot: "envelope", field: "result", what: "result", from: raw.length, to: cap });
         const text = dropped.length ? `${clipped}\n\n${dropped.join("\n")}` : clipped;
         if (text !== e.result) { out.result = text; changed = true; }

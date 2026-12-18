@@ -9,6 +9,7 @@ import { registryIsReady, registryReady, registrySubsNow } from "./sw-secret-reg
 import type { SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
 import type { SessionSummary } from "../session/session-host";
+import type { RawCut } from "../dom/dom";
 
 /** The settings `secretsOf` reads. With the legacy site list, exactly the `secret` class of
  *  setting-class.ts (tests/setting-class.test.mjs holds the two together). */
@@ -223,17 +224,17 @@ export async function clipSnapshot(): Promise<(raw: string, n: number, side: "he
 }
 
 /**
- * Where a head clip of a text the worker holds whole should cut it, with the config and the registry read ONCE: the
- * end of the raw span {@link clipForModel}'s text covers, so the cut never falls inside a value (a value straddling it is
+ * Where a clip of a text the worker holds whole should cut it, with the config and the registry read ONCE: the end (a
+ * head) or the start (a tail) of the raw span {@link clipForModel}'s text covers, so the cut never falls inside a value (a value straddling it is
  * dropped whole) and the scrub the text crosses next (the tool hook, a turn's scrub) masks what is kept, records it, and
  * gives at most `n` characters, as `scrubClip` does from the same snapshot. Only a window around the cut is read.
  * @returns the cut over that snapshot, or null when either could not be read (the scrub after the clip then fails closed)
  */
-export async function cutSnapshot(): Promise<((raw: string, n: number) => number) | null> {
+export async function cutSnapshot(): Promise<RawCut | null> {
     let secrets: SecretSub[];
     try { secrets = await configSecrets(); await registryReady(); } catch { return null; }
     const subs = registrySubsNow();
-    return (raw, n) => scrubClip(raw, n, "head", secrets, subs, true).to;
+    return (raw, n, side) => { const m = scrubClip(raw, n, side, secrets, subs, true); return side === "head" ? m.to : m.from; };
 }
 
 /**
