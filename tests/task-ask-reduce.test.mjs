@@ -118,3 +118,29 @@ test("the session index takes agent-task-ask from the worker only, and a page's 
     assert.equal(ix.ingest(taskAsk(h, ask()), { tabId: 1, trusted: true }).accepted, true, "positive control: the worker's is taken");
     assert.equal(ix.ingest(taskAsk(h, ask({ state: "allowed", answeredAt: 3000 }), 3000), { tabId: 1, trusted: true }).accepted, true, "each state is its own event, and each is kept");
 });
+
+test("the session index keeps one copy of each state of a task ask: a replay of the same id in the same state is a duplicate", () => {
+    const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
+    const h = "tarA0012", bg = { tabId: 1, trusted: true };
+    ix.ingest(agentStart(h), bg);
+    assert.equal(ix.ingest(taskAsk(h, ask()), bg).accepted, true);
+    assert.equal(ix.ingest(taskAsk(h, ask()), bg).accepted, false, "a replayed waiting state was kept twice");
+    assert.equal(ix.ingest(taskAsk(h, ask({ id: "q2" })), bg).accepted, true, "another ask's same state was taken for a duplicate");
+    assert.equal(ix.ingest(taskAsk(h, ask({ state: "allowed", answeredAt: 3000 }), 3000), bg).accepted, true, "the ask's next state was taken for a duplicate");
+    assert.equal(ix.ingest(taskAsk(h, ask({ state: "allowed", answeredAt: 3000 }), 3000), bg).accepted, false, "a replayed settled state was kept twice");
+});
+
+test("a task ask re-emitted in the same state with a changed fact is kept: the closing record past the limit counts up under one id", () => {
+    // sw-asks.ts pastLimit emits the task's ONE closing record again for each call refused past the limit, the same id and
+    // state "denied", only `refusedCount` grown: a rule keyed on id and state alone would keep the first count for good.
+    const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
+    const h = "tarA0013", bg = { tabId: 1, trusted: true };
+    ix.ingest(agentStart(h), bg);
+    const closing = (refusedCount) => ask({ id: "qL", state: "denied", refused: "limit", refusedCount, answeredAt: 2000, note: "x" });
+    assert.equal(ix.ingest(taskAsk(h, closing(1)), bg).accepted, true);
+    assert.equal(ix.ingest(taskAsk(h, closing(2)), bg).accepted, true, "the grown count was dropped as a duplicate");
+    assert.equal(ix.ingest(taskAsk(h, closing(2)), bg).accepted, false, "control: a replay of the same count is a duplicate");
+    const s = started(h);
+    onDebug(taskAsk(h, closing(1))); onDebug(taskAsk(h, closing(2)));
+    assert.equal(s().taskAsks[0].refusedCount, 2, "the fold shows the latest count");
+});
