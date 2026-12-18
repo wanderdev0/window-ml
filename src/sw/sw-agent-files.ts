@@ -12,7 +12,7 @@ const agentFiles = (): AgentFiles => files ??= new AgentFiles();
 
 defineState({
     id: "session.files", scope: "session", realm: "worker", audience: "human", lostOn: [],
-    describe: "The files this session's runs wrote under /files/agent/ (path, kind, size), and the writes discarded before they landed (path, time). Deleted with the session; kept when it is archived.",
+    describe: "The files this session's runs wrote under /files/agent/ (path, kind, size), and the writes discarded before they landed (path, time). Deleted with the session; kept when it is archived; swept once no session holds it and nothing under it changed for 7 days (FILE_ATTACHMENTS.md, \"The sweep of unheld files\").",
     read: async ({ runId }) => {
         if (!runId) return undefined;
         const [nodes, lost] = await Promise.all([agentFiles().all(runId), agentFiles().lost(runId)]);
