@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fsOver } from "./ml-fs-harness.mjs";
+import { runOn } from "./isolated-harness.mjs";
 import { isoServer, ISO_REFUSED, fsArgsOk } from "../src/sw/iso-channel.ts";
 import { FS_CALL_FAILED, fsCallFor, withNoSpace } from "../src/sw/sw-fs-call.ts";
 import { fsServer, FS_HINT_MAX, FS_CHANNELS_MAX, FS_IDLE_MS } from "../src/session/fs-serve.ts";
@@ -1813,4 +1814,40 @@ test("RED TEAM: fs-serve answers EROFS for copyFile on a channel without one, wh
     assert.deepEqual(await refused.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EACCES" });
     const odd = fsServer(() => ({ ...base, copyFile: async () => { throw new Error("rule boom"); } }), () => 0);
     assert.deepEqual(await odd.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EIO" });
+});
+
+// --- writes on (PR 4): privacy mode's gate over a write ask ---
+
+test("RED TEAM (writes on, production): privacy mode refuses a covered isolated exec's ml.fs write ask before the channel, as it refuses a read", T, async () => {
+    globalThis.chrome ??= {};
+    globalThis.chrome.tabs ??= {};
+    globalThis.chrome.tabs.get ??= async () => { throw new Error("No tab with id"); };
+    globalThis.chrome.tabs.query ??= async () => [];
+    globalThis.chrome.tabs.sendMessage ??= async () => ({});
+    const { PRIVACY_KEY, PRIVACY_REFUSAL } = await import("../src/sw/sw-privacy.ts");
+    // The raw channel: the binding's write switch is not the privacy gate's, and a covered tab must refuse the ask itself.
+    const js = "(async () => { void ml.fs; const v = await __chanAsk({ op: 'fs', call: 'begin', args: [] }); return 'GOT ' + JSON.stringify(v); })()";
+    const asks = [];
+    const covered = await runOn("userScripts", [() => js], {
+        onExecute: async (b) => {
+            b.setLocal({ [PRIVACY_KEY]: { all: false, tabs: [7], urls: {}, pending: [] } });
+            const orig = b.emitUserScriptMessage;
+            b.emitUserScriptMessage = (m, s) => orig(m, s).then((ans) => { asks.push([m?.type === "ISO_EXEC_ASK" ? m.req?.op : m?.type, ans]); return ans; });
+        },
+    });
+    const got = asks.filter(([k]) => k === "fs");
+    assert.equal(got.length, 1, `the covered world's write asked ${got.length} time(s): ${JSON.stringify(asks).slice(0, 200)}`);
+    assert.deepEqual(JSON.parse(JSON.stringify(got[0][1])), { error: PRIVACY_REFUSAL }, `the write ask was answered ${JSON.stringify(got[0][1]).slice(0, 120)}`);
+    assert.equal(covered.results[0], PRIVACY_REFUSAL, `the model read ${JSON.stringify(covered.results[0]).slice(0, 160)}`);
+    assert.equal(covered.bg.runtimeSent.filter((m) => m.type === "FS_CALL").length, 0, "a covered tab's write reached the offscreen document");
+    // Positive control: uncovered, the same write reaches the worker's relay (no privacy refusal).
+    const ctlAsks = [];
+    const ctl = await runOn("userScripts", [() => js], {
+        onExecute: async (b) => {
+            const orig = b.emitUserScriptMessage;
+            b.emitUserScriptMessage = (m, s) => orig(m, s).then((ans) => { ctlAsks.push(ans); return ans; });
+        },
+    });
+    assert.equal(ctlAsks.length, 1, "positive control: the uncovered world made no ask");
+    assert.notEqual(ctl.results[0], PRIVACY_REFUSAL, `positive control: an uncovered write was refused: ${JSON.stringify(ctl.results[0]).slice(0, 160)}`);
 });
