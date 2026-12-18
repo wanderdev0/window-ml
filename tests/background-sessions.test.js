@@ -1276,7 +1276,7 @@ test("BACKUP from a page is refused for every action: no archive op, no storage 
     }
     assert.deepEqual(worker.ops, [], "the archive worker was not asked");
     assert.equal(JSON.stringify(bg.stored), before, "no setting was written");
-    assert.ok(Object.keys(bg.localStore).every((k) => /^ml_site_/.test(k)), "only the test harness's own site approval is in local storage");
+    assert.ok(Object.keys(bg.localStore).every((k) => /^ml_site_/.test(k) || k === "ml_files_sweep_at"), "only the test harness's own site approval, and the stamp the files sweep writes at worker start, are in local storage");
 });
 
 // --- ARCHIVE_FOLDER form: the archive folder's form, for extension pages only ---
