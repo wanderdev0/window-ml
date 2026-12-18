@@ -295,10 +295,13 @@ prompt-budget item ([`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)).
   no-tab.ts), and in the resumed-with-no-tab note where tier 1 puts that clause, in both `autoApproveReadonly` settings.
   As built (P3; it supersedes the draft this section first proposed), with `ml.sh` named only when the run is offered it:
   - on: " `exec` runs with no `document`: a read-only script that reads the run's own context, its pointers and `ml.sh`
-    runs without asking; anything else runs once the person approves, in a sandbox whose `ml` has `ml.sh`, `ml.fetch` and
-    its pointers."
+    runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose `ml` has
+    `ml.sh`, `ml.fetch` and its pointers."
   - off: " `exec` runs with no `document`, once the person approves: a read-only script reads the run's own context, its
-    pointers and `ml.sh`; anything else runs in a sandbox whose `ml` has `ml.sh`, `ml.fetch` and its pointers."
+    pointers and `ml.sh`; anything else that needs no page runs in a sandbox whose `ml` has `ml.sh`, `ml.fetch` and its
+    pointers."
+  - "that needs no page" is there because a script that reaches for the page runs nowhere: it reads C2, below, approved
+    or not.
 - **C2**, for a script that needs a page (before any gate): "Error: this run has no tab, so a script here has no
   `document` or page, and `exec` runs only scripts that use neither. Use `python_exec` for anything else. The person can
   bring this session to a tab." (the `python_exec` sentence only for a run that has it). A cell that stops reads its fixed

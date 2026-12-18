@@ -486,8 +486,12 @@ same thing with the tab left open.
   `python_exec` for anything else. The person can bring this session to a tab." (the `python_exec` sentence only for a
   run that has it).
 - **What it is told up front**, in both settings, the clause JS_SANDBOX.md "The text" gives (`noTabExecClause`).
-- **`ml.current.env` with no tab**: `page` is `null`, and each `exec` route is `refused` (an approved exec has no page or
-  world to run in); a survey reading `env.page.url` gets `undefined`, as a survey reads any field of `null`.
+- **`ml.current.env` with no tab**: `page` is `null`, and each `exec` route is `refused`; a survey reading `env.page.url`
+  gets `undefined`, as a survey reads any field of `null`. Unchanged by P3: a route names a world of a PAGE (`ExecRoute`,
+  exec-routing.ts: the main world or an isolated one), and with no tab there is neither. The JS sandbox is not a page's
+  world, so it is no route and `env` does not list it; the start clause (`noTabExecClause`) is what tells the model an
+  approved exec runs there. Row: tests/detached-exec.test.mjs, "ml.current.env of a run with no tab: page is null and
+  every exec route is "refused"; page.url and page?.url read undefined without a throw".
 
 ## A run live when the browser restarted (as built, 2026-12-09)
 

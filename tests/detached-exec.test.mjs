@@ -178,8 +178,8 @@ const reach = (sh) => (sh ? "the run's own context, its pointers and `ml.sh`" : 
 const sbx = (sh) => (sh ? "`ml.sh`, `ml.fetch` and its pointers" : "`ml.fetch` and its pointers");
 /** C1: the clause a run with no tab is told, at its start and in the tab-closed note, in both settings of autoApproveReadonly. */
 const C1 = (sh, ar = true) => (ar
-    ? ` \`exec\` runs with no \`document\`: a read-only script that reads ${reach(sh)} runs without asking; anything else runs once the person approves, in a sandbox whose \`ml\` has ${sbx(sh)}.`
-    : ` \`exec\` runs with no \`document\`, once the person approves: a read-only script reads ${reach(sh)}; anything else runs in a sandbox whose \`ml\` has ${sbx(sh)}.`);
+    ? ` \`exec\` runs with no \`document\`: a read-only script that reads ${reach(sh)} runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose \`ml\` has ${sbx(sh)}.`
+    : ` \`exec\` runs with no \`document\`, once the person approves: a read-only script reads ${reach(sh)}; anything else that needs no page runs in a sandbox whose \`ml\` has ${sbx(sh)}.`);
 /** C2: a script that needs the page, names a world, is held, or throws on its way. It never names ml.sh. */
 const C2 = (py = true) => `Error: this run has no tab, so a script here has no \`document\` or page, and \`exec\` runs only scripts that use neither.${py ? " Use `python_exec` for anything else." : ""} The person can bring this session to a tab.`;
 const C2_HEAD = "Error: this run has no tab, so a script here has no `document` or page";

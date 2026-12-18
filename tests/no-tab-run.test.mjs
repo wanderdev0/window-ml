@@ -1690,7 +1690,7 @@ test("restart: a saved run, no tab holds its id: interrupted with no tab; the fi
     assert.equal(notes.length, 1, JSON.stringify(notes));
     // Byte for byte: the restart sentence in the closed tab's place, then the clauses a resume with no tab gives (its
     // read-only exec, its Python names gone with the browser, navigate).
-    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs with no \`document\`: a read-only script that reads the run's own context and its pointers runs without asking; anything else runs once the person approves, in a sandbox whose \`ml\` has \`ml.fetch\` and its pointers. Its Python namespace was not kept: names defined in earlier cells are gone. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
+    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs with no \`document\`: a read-only script that reads the run's own context and its pointers runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose \`ml\` has \`ml.fetch\` and its pointers. Its Python namespace was not kept: names defined in earlier cells are gone. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
     assert.deepEqual(r.bg.tabMessages.slice(since).filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" || m?.type === "ADOPT_RUN_NOW"), [], "no tab reached");
     const again = await send(r, "and again", 2);
     assert.equal(again.ok, true, JSON.stringify(again));

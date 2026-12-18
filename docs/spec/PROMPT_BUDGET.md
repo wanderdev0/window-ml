@@ -608,3 +608,33 @@ the shell on; the size texts never carry it.
 Paid only by a call that stops, once; nothing is added to any prompt. "Nothing it computed, printed or added was kept"
 is true of the interpreter (the answer set is restored, no value or log comes with the error); a program `ml.sh`
 started or an `ml.embed` request made before the stop is not undone, and the text does not claim it is.
+
+## 2026-12-18: a run with no tab, after P3 (JS_SANDBOX.md, "The text")
+
+Measured from the functions in `src/sw/no-tab.ts` on this branch and on main (#2427). Chars are exact; words stand in
+for tokens. No text has a run of two spaces.
+
+The start clause (`noTabExecClause`), in `NO_TAB_CONTEXT` and the resumed-with-no-tab note, once per run with `exec`.
+Tier 1 gave it only with `autoApproveReadonly` on; P3 gives it in both settings:
+
+| Clause | Tier 1 (main) | P3 |
+| --- | --- | --- |
+| on, `ml.sh` offered | 100 chars, 16 words | 261 chars, 43 words |
+| on, no `ml.sh` | 91, 15 | 243, 41 |
+| off, `ml.sh` offered | none | 236, 39 |
+| off, no `ml.sh` | none | 218, 37 |
+
+C2 (`noTabExecNoPage`), paid by each `exec` that reaches for the page, names a world, or whose survey threw or declined.
+It no longer names `ml.sh` or what the survey reads:
+
+| C2 | Tier 1 (main) | P3 |
+| --- | --- | --- |
+| `python_exec` offered | 235 (`ml.sh` offered) / 226 chars | 199 chars, 37 words |
+| no `python_exec` | 198 / 189 | 162, 32 |
+
+Removed, so no call pays them: C3 (`noTabExecOutside`, an out-of-dialect script's refusal: 151 chars with a short reason,
+up to 316 with a reason at its 200-character cap) and C4 (`noTabExecOff`, every `exec` with `autoApproveReadonly` off: 151
+chars, 132 without `python_exec`). An out-of-dialect script now asks the person, and approved, runs in the sandbox.
+
+The clause says "anything else that needs no page" because a script that reaches for the page runs nowhere, approved or
+not: it reads C2.

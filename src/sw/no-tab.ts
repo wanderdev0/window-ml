@@ -68,14 +68,15 @@ const sandboxReach = (sh: boolean): string => (sh ? "`ml.sh`, `ml.fetch` and its
 
 /**
  * The clause the no-tab context and the resumed-with-no-tab note carry for a run that has `exec` (JS_SANDBOX.md, "The
- * text"): with no `document`, a read-only script is the worker's survey, and anything else runs in the JS sandbox once
- * the person approves. With `autoApproveReadonly` off every `exec` asks first.
+ * text"): with no `document`, a read-only script is the worker's survey, and anything else that needs no page runs in the
+ * JS sandbox once the person approves; a script that reaches for the page reads C2 ({@link noTabExecNoPage}). With
+ * `autoApproveReadonly` off every `exec` asks first.
  * @param o what the run was offered
  * @returns the clause, led by a space
  */
 export const noTabExecClause = (o: NoTabExecOffer): string => o.ar
-    ? ` \`exec\` runs with no \`document\`: a read-only script that reads ${surveyReach(o.sh)} runs without asking; anything else runs once the person approves, in a sandbox whose \`ml\` has ${sandboxReach(o.sh)}.`
-    : ` \`exec\` runs with no \`document\`, once the person approves: a read-only script reads ${surveyReach(o.sh)}; anything else runs in a sandbox whose \`ml\` has ${sandboxReach(o.sh)}.`;
+    ? ` \`exec\` runs with no \`document\`: a read-only script that reads ${surveyReach(o.sh)} runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose \`ml\` has ${sandboxReach(o.sh)}.`
+    : ` \`exec\` runs with no \`document\`, once the person approves: a read-only script reads ${surveyReach(o.sh)}; anything else that needs no page runs in a sandbox whose \`ml\` has ${sandboxReach(o.sh)}.`;
 
 /**
  * An `exec` of a run with no tab that reached for a page (`needs-page`), named a world it cannot have, was held, or whose
