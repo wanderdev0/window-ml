@@ -450,6 +450,7 @@ export function configureSessionCommands(run: RunDeps): void {
             forgetBackgroundChat(hash);
             await sessionStore?.forget([hash]);
             await forgetAgentFiles(hash);   // the files its runs wrote (sw-agent-files.ts)
+            await forgetFilesLost(hash);   // and the line its discarded writes were parked for (sw-files-lost.ts)
             // A session is in the live store OR the archive; deleting it means from both. Only when the archive is on:
             // otherwise nothing was ever moved there, and asking would start SQLite for every delete.
             if (archiveOn) {

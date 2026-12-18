@@ -45,3 +45,207 @@ test("a path with a newline, ']', a quote, a line separator or a control charact
     assert.doesNotMatch(line, /[\n\r\u2028\u2029\u0000-\u001f]/u, "no character that breaks a line");
     assert.equal(line.split("'").length - 1, 2, "the only quotes are the two that delimit the path");
 });
+
+// --- the line: one per step, every path named once, bounded ---
+
+const lost = (bg, run, path, at = Date.now()) => void bg.send({ type: "FILES_LOST", session: run, path, at, reason: "channel-ended" }, { ...OFFSCREEN });
+/** The files lines in the LAST model call: what the model holds at that step, its history included. */
+const lastLines = (asked) => userTexts(asked[asked.length - 1]).filter((t) => t.includes("[files:"));
+
+test("several writes discarded in one step are one line at the next step, every path named once, and no later step reads it again", { timeout: 30000 }, async () => {
+    let cells = 0;
+    const { bg, asked } = await wireRun(async (wire, bg) => {
+        if (++cells > 1) return;
+        for (const p of ["agent/a.csv", "agent/b.csv", "agent/a.csv"]) await lost(bg, wire.run, p);
+        await settle();
+    }, { calls: [PY, PY, PY] });
+    assert.deepEqual(lastLines(asked), ["[files: 2 files were not saved: each was opened for writing and never closed. Nothing of those writes was kept: '/files/agent/b.csv', '/files/agent/a.csv'.]"], "one line, held once in the history");
+    assert.deepEqual(parked(bg), [], "the entries left storage once the step read them");
+});
+
+test("past ten paths the line counts the rest, and a run parks at most 50 discarded writes, the newest", { timeout: 30000 }, async () => {
+    const { bg, asked } = await wireRun(async (wire, bg) => {
+        for (let i = 0; i < 55; i++) await lost(bg, wire.run, `agent/f${String(i).padStart(2, "0")}.npy`, 1000 + i);
+        await settle();
+    }, { calls: [PY] });
+    const [line] = lastLines(asked);
+    const named = Array.from({ length: 10 }, (_, i) => `'/files/agent/f${String(i + 5).padStart(2, "0")}.npy'`).join(", ");
+    assert.equal(line, `[files: 50 files were not saved: each was opened for writing and never closed. Nothing of those writes was kept: ${named}, and 40 more.]`);
+    assert.deepEqual(parked(bg), []);
+});
+
+test("a long path is cut to 120 characters of quoted text, and the count it gives is the whole path's", { timeout: 30000 }, async () => {
+    const path = `agent/${"d".repeat(300)}.txt`;
+    const { bg, asked } = await wireRun(async (wire, bg) => { await lost(bg, wire.run, path); await settle(); }, { calls: [PY] });
+    const [line] = lastLines(asked);
+    const whole = [..."/files/" + path].length;
+    const quoted = line.slice("[files: ".length, line.indexOf(" was not saved"));
+    assert.equal(quoted.length, 120, quoted);
+    assert.ok(quoted.endsWith(`'... (${whole} characters)`), quoted);
+    assert.equal(whole, 317);
+    assert.ok(quoted.startsWith("'/files/agent/ddd"));
+    assert.deepEqual(parked(bg), []);
+});
+
+// --- between turns ---
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function until(done, cap = 4000) { for (let i = 0; i < cap && !(await done()); i++) await tick(); return done(); }
+
+/** A worker-built run whose first turn has ended, every model call's messages, and a way to send the person's next turn. */
+async function settled() {
+    const require = (await import("node:module")).createRequire(import.meta.url);
+    const { jsonResponse, loadBackground } = require("./helpers");
+    const SITE_URL = "https://site.example/page";
+    const asked = [];
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            asked.push(JSON.parse(JSON.stringify(call.body?.messages ?? [])));
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
+    });
+    bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
+    const { hash } = await bg.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 });
+    const turns = () => bg.tabMessages.filter(([t, m]) => t === 7 && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === hash).length;
+    const idle = (n) => () => turns() >= n && !bg.context.__mlRunStateForTest().controllers.includes(hash) && !bg.context.__mlRunStateForTest().starting.includes(hash);
+    assert.ok(await until(idle(1)), "the first turn settles");
+    const send = async (text, n) => { await bg.context.__mlUserRunActionForTest(hash, "send", { text, surface: "hud" }); assert.ok(await until(idle(n)), `turn ${n} ran`); };
+    return { bg, hash, asked, send };
+}
+
+test("a write discarded between turns starts no turn, is read at the person's next turn's first step, once, and the turn after reads no line", { timeout: 30000 }, async () => {
+    const r = await settled();
+    const calls = r.asked.length;
+    await lost(r.bg, r.hash, "agent/report.md");
+    await settle();
+    assert.equal(r.asked.length, calls, "a discarded write started a turn");
+    assert.equal(parked(r.bg).length, 1, "parked for the next turn");
+    await r.send("go on", 2);
+    assert.deepEqual(lastLines(r.asked), ["[files: '/files/agent/report.md' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]"]);
+    const firstOfTurn2 = r.asked[calls];
+    assert.equal(userTexts(firstOfTurn2).filter((t) => t.includes("[files:")).length, 1, "read at the turn's first step");
+    await until(() => parked(r.bg).length === 0);
+    assert.deepEqual(parked(r.bg), [], "the read entries left storage");
+    await r.send("and again", 3);
+    assert.equal(userTexts(r.asked[r.asked.length - 1]).filter((t) => t.includes("[files:")).length, 1, "the third turn holds the one line in its history and reads no new one");
+});
+
+test("a worker evicted between the discard and the next turn loses nothing: the parked entries are in session storage alone, and a turn's start reads them back from there", { timeout: 30000 }, async () => {
+    const session = {};
+    globalThis.chrome = { storage: { session: {
+        get: async (k) => (k in session ? { [k]: structuredClone(session[k]) } : {}),
+        set: async (o) => { Object.assign(session, structuredClone(o)); },
+        remove: async (k) => { delete session[k]; },
+    } } };
+    const { parkFilesLost, openFilesLost } = await import("../src/sw/sw-files-lost.ts");
+    const { runInboxes } = await import("../src/sw/sw-runs.ts");
+    await parkFilesLost("run-e", lostEntry("agent/model.bin", 5));
+    assert.deepEqual(Object.keys(session), ["ml_files_lost:run-e"], "parked with no turn live");
+    // A new worker holds nothing in memory: only the storage above. Its next turn opens an inbox and reads it back.
+    const stored = structuredClone(session);
+    for (const k of Object.keys(session)) delete session[k];
+    Object.assign(session, stored);
+    runInboxes.set("run-e", { tabId: 1, queue: [] });
+    await openFilesLost("run-e");
+    assert.deepEqual(runInboxes.get("run-e").queue.map((it) => [it.text, it.notice]), [["[files: '/files/agent/model.bin' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]", "files"]]);
+    runInboxes.delete("run-e");
+});
+
+test("a session deleted with a discarded write parked takes its parked entries with it", { timeout: 30000 }, async () => {
+    const r = await settled();
+    await lost(r.bg, r.hash, "agent/x.txt");
+    await settle();
+    assert.equal(parked(r.bg).length, 1);
+    const port = r.bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    port.send({ type: "sessions" });
+    port.send({ type: "cmd", id: 1, command: { type: "session.delete", session: { runtime: "local", hash: r.hash } } });
+    assert.ok(await until(() => parked(r.bg).length === 0), "the key outlived the deleted session");
+});
+
+// --- the line's text, without a worker: the cut, the bound, the cost ---
+
+const { quotedPath } = await import("../src/python/files-reader.ts");
+const { filesLostLine, lostEntry, FILES_LOST_PARKED_MAX } = await import("../src/sw/sw-files-lost.ts");
+
+test("quotedPath with no cap quotes a path exactly as errors always have: 200 characters, then the count", () => {
+    assert.equal(quotedPath("/files/agent/a\nb'c"), "'/files/agent/a\\u{A}b\\u{27}c'");
+    const long = `/files/agent/${"é".repeat(250)}\u0007`;
+    assert.equal(quotedPath(long), `'/files/agent/${"é".repeat(187)}'... (264 characters)`);
+    assert.equal(quotedPath(`/files/agent/${"\u0007".repeat(190)}x`), `'/files/agent/${"\\u{7}".repeat(187)}'... (204 characters)`);
+});
+
+test("quotedPath with a cap never splits an escape, never exceeds the cap, and counts the whole path", () => {
+    for (const max of [30, 31, 32, 33, 34, 35, 60, 120]) {
+        for (const p of [`/files/agent/${"\u{100000}".repeat(40)}`, `/files/agent/${"a".repeat(400)}`, `/files/agent/${"\n".repeat(30)}`]) {
+            const q = quotedPath(p, max);
+            assert.ok(q.length <= max, `${max}: ${q}`);
+            assert.ok(q.endsWith(`'... (${[...p].length} characters)`), q);
+            assert.doesNotMatch(q.slice(0, q.lastIndexOf("'")), /\\u\{[0-9A-F]*$/, `an escape was split: ${q}`);
+        }
+    }
+    assert.equal(quotedPath("/files/agent/x", 120), "'/files/agent/x'", "a short path is not cut");
+    assert.equal(quotedPath("/files/agent/x", 120, 300), "'/files/agent/x'... (300 characters)", "a stored cut path counts the whole");
+});
+
+test("the worst line is 1,346 characters, about 337 tokens: ten paths each at the 120-character cap, and the rest counted; a typical one is 122", () => {
+    // Every quoted path is at most FILES_LOST_PATH_MAX characters, at most ten are named, and the counts have at most two
+    // digits (50 parked, 40 more): so no line is longer than the fixed text plus ten capped paths, which these reach.
+    const worst = Array.from({ length: FILES_LOST_PARKED_MAX }, (_, i) => lostEntry(`agent/${i}${"a".repeat(5000)}`, i));
+    const line = filesLostLine(worst);
+    const fixed = "[files: 50 files were not saved: each was opened for writing and never closed. Nothing of those writes was kept: , , , , , , , , , , and 40 more.]".length;
+    assert.equal(line.length, fixed + 10 * 120, line);
+    assert.equal(line.length, 1346);
+    assert.equal(Math.ceil(line.length / 4), 337);
+    for (const f of [(i) => `agent/${i}${"\u{100000}".repeat(5000)}`, (i) => `agent/${i}${"\u0007".repeat(5000)}`]) {
+        assert.ok(filesLostLine(Array.from({ length: 50 }, (_, i) => lostEntry(f(i), i))).length <= 1346, "an escaped path is never longer than the cap");
+    }
+    const one = filesLostLine([lostEntry("agent/out.csv", 1)]);
+    assert.equal(one.length, 122);
+    const two = filesLostLine([lostEntry("agent/a.csv", 1), lostEntry("agent/b.csv", 2)]);
+    assert.equal(two.length, 156);
+    for (const l of [line, one, two]) assert.doesNotMatch(l, / {2}/, "no run of two spaces: the model pays for each");
+});
+
+test("no line, whatever its paths, holds a run of two spaces", () => {
+    for (const p of ["agent/a  b", "agent/  ", "agent/\t\t", "agent/x"]) {
+        for (const n of [1, 2, 11]) assert.doesNotMatch(filesLostLine(Array.from({ length: n }, (_, i) => lostEntry(`${p}${i}`, i))).replace(/'[^']*'/g, "''"), / {2}/);
+    }
+});
+
+// --- the loop: the line is no one's message ---
+
+test("the files line is a user message no surface and no person sent: it claims no surface or sender, names no task, and the person's latest origin stays", async () => {
+    const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
+    let snap;
+    const queued = [];
+    const LINE = "[files: '/files/agent/w.npy' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]";
+    const turns = [
+        { content: "", tool_calls: [{ id: "c1", name: "exec", arguments: { js: "1" } }] },
+        { content: "", tool_calls: [{ id: "c2", name: "exec", arguments: { js: "2" } }] },
+        { content: "done", tool_calls: [] },
+    ];
+    let i = 0, n = 0;
+    await runAgentLoop("build it", { tools: [{ name: "exec" }], runHash: "h1", origin: { surface: "hud" }, contextSink: (f) => { snap = f; } }, {
+        callModel: async () => turns[i++] || { content: "" },
+        runTool: async () => { if (n++ === 0) queued.push({ text: LINE, notice: "files" }); else queued.push("and the tests?"); return { result: "ok" }; },
+        approve: async () => true, autoApprove: () => "readonly",
+        buildMessages: (task) => [{ role: "system", content: "sys" }, { role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        pushToolResult: (m, call, result) => m.push({ role: "tool", tool_call_id: call.id, content: result }),
+        pushUser: (m, text) => m.push({ role: "user", content: text }),
+        drainInbox: () => queued.splice(0),
+    });
+    const s = snap({ model: "m" });
+    const users = s.messages.map((m, j) => [m, s.meta[j]]).filter(([m]) => m.role === "user");
+    assert.deepEqual(users.map(([m]) => m.content), ["build it", LINE, "and the tests?"]);
+    const [, line] = users[1];
+    assert.equal(line.surface, null, "the line claims a surface");
+    assert.equal(line.client, undefined, "the line claims a sender");
+    assert.equal(line.task, undefined, "the line is marked as a task's");
+    assert.equal(users[2][1].surface, "hud", "the line replaced the run's latest origin");
+});
