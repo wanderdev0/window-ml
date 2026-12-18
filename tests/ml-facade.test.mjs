@@ -229,6 +229,15 @@ test("ml.dynamicTools.<bundle>.<fn>(args) is ONE call of `dynamicTools` with the
     ]);
 });
 
+test("switch off: a cell's ml.dynamicTools call raises MlError Absent with the wire's sentence, word for word, and never AttributeError", { skip }, async () => {
+    // The worker's answer with the switch off, as tests/ml-dynamic-wire.test.mjs pins it (OFF_ANSWER).
+    const msg = "ml.dynamicTools is not available here: this code has ml.getModel, ml.config, ml.models, ml.capabilities, ml.ps, ml.serverTools, ml.range, ml.info, ml.schema, ml.settings, ml.table, ml.fetch, ml.sh.run, ml.sh.read, ml.sh.put";
+    const { out, sent } = await facadeRun(`def answer(req): return {"error": {"code": "Absent", "message": ${JSON.stringify(msg)}}}`,
+        `try:\n    await ml.dynamicTools.srv1.search({"q": "x"})\n    out["r"] = "ran"\nexcept MlError as e:\n    out["r"], out["code"], out["str"] = type(e).__name__, e.code, str(e)\nexcept AttributeError as e:\n    out["r"] = "AttributeError"`);
+    assert.deepEqual(out, { r: "MlError", code: "Absent", str: `Absent: ${msg}` });
+    assert.equal(sent.length, 1);
+});
+
 test("ml.dynamicTools keeps the facade's second-dot refusal: a deeper or private name, and a generic member two dots deep, are refused before anything crosses", { skip }, async () => {
     const cases = ["ml.dynamicTools.srv1.search.x", "ml.dynamicTools._x", "ml.dynamicTools.srv1._f", "ml.other.a.b", "ml.dynamicTools.srv1.search.__call__.x"];
     const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,

@@ -116,6 +116,9 @@ const outcome = (p) => p.then((value) => ({ value }), (e) => ({ code: e.code, me
 const topLevel = (bundle, fn) => buildServerTools(workerMl(TAB), BUNDLES, [bundle], []).find((t) => t.remote.toolId === bundle && t.remote.fn === fn);
 /** One wire call from a client, answered. */
 const wire = (client, runId, call, args) => new Promise((res) => onMlCall({ type: "ML_CALL", client: client.handle, run: runId, seq: 1, call, args }, OFFSCREEN, res));
+/** The answer a full client of a worker-built run gets for `dynamicTools` with the switch off: today's Absent sentence,
+ *  naming only the members that client has (the same text the facade row in ml-facade.test.mjs hands a real CPython cell). */
+const OFF_ANSWER = { seq: 1, error: { code: "Absent", message: "ml.dynamicTools is not available here: this code has ml.getModel, ml.config, ml.models, ml.capabilities, ml.ps, ml.serverTools, ml.range, ml.info, ml.schema, ml.settings, ml.table, ml.fetch, ml.sh.run, ml.sh.read, ml.sh.put" } };
 /** A full client of `runId` opened by step {@link SEQ}. */
 const fullClient = (runId, realm = "full") => openWireClient({ from: { kind: "offscreen" }, run: runId, realm, step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
 
@@ -128,7 +131,7 @@ test("switch off: dynamicTools over the wire is Absent, and the members an Absen
         SYNC.functionSurface = false;
         const off = await wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "x" }]);
         const other = await wire(c, r.runId, "noSuchMember", []);
-        assert.equal(off.error?.code, "Absent", JSON.stringify(off));
+        assert.deepEqual(off, OFF_ANSWER, "today's Absent sentence, word for word, naming nothing new");
         assert.equal(off.error.message.replace(/^ml\.dynamicTools /, "ml.noSuchMember "), other.error.message, "the same sentence as any unknown member");
         assert.ok(!off.error.message.includes("ml.dynamicTools,") && !/ml\.dynamicTools$/.test(off.error.message), `the list does not name it: ${off.error.message}`);
         SYNC.functionSurface = true;
@@ -164,6 +167,21 @@ test("the facade's second dot stays refused on the wire: a dotted member name is
         assert.equal(executed.length, 0);
         assert.equal(asks(r.runId).length, 0);
     } finally { delete SYNC.functionSurface; c.close(); r.close(); }
+});
+
+test("a run in flight when the switch goes off: its next call gets the off answer, with no card and nothing sent", async () => {
+    const r = run();
+    const c = fullClient(r.runId);
+    try {
+        SYNC.functionSurface = true;
+        const p = wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "x" }]);
+        await answerCard(r.runId, true);
+        assert.equal((await p).value, "R", "the call before the switch went off ran");
+        SYNC.functionSurface = false;
+        assert.deepEqual(await wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "y" }]), OFF_ANSWER);
+        assert.equal(asks(r.runId).length, 1, "no card for the call after");
+        assert.equal(executed.length, 1, "and nothing more was sent");
+    } finally { delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
 });
 
 // --- the run's own set, enforced in the worker before any card ---
