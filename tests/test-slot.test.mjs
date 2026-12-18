@@ -1840,6 +1840,35 @@ test("two signals straight to the supervisor before go: exit follows the last si
     }
 });
 
+test("a queued attached acquire aborted through its signal cancels the ticket and its supervisor exits 0", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), never = path.join(dir, "never"), marker = path.join(dir, "command-ran"), exitFile = path.join(dir, "sup-exit"), hook = path.join(dir, "exit-hook.cjs");
+    fs.writeFileSync(hook, `process.on("exit",(code)=>{try{require("node:fs").writeFileSync(${JSON.stringify(exitFile)},String(code));}catch{}});`);
+    const a = submit({ cmd: waitsFor(never), cwd: ROOT, dir });
+    const controller = new AbortController();
+    let supPid = null, pgid = null;
+    try {
+        await until(() => { const j = look(a.ticket, { dir }).job; pgid = j?.pgid; return j?.pid; }, 5000, "the occupant to run");
+        const acquiring = acquire({ cmd: [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(marker)},"ran")`], env: { ...cleanEnv(dir), NODE_OPTIONS: `--require ${hook}` }, log: () => {}, signal: controller.signal }).then(() => ({ ok: true }), (err) => ({ err }));
+        let ticket = null;
+        await until(() => { const q = look(null, { dir }).queued.find((j) => j.mode === "attached"); if (!q) return false; ticket = q.ticket; supPid = q.by?.pid; return true; }, 5000, "the attached acquire to queue behind the occupant");
+        assert.equal(look(ticket, { dir }).job.state, "queued");
+        const reason = new Error("stop waiting");
+        controller.abort(reason);
+        const got = await acquiring;
+        assert.equal(got.err, reason, "acquire throws the abort reason");
+        await until(() => { try { process.kill(supPid, 0); return false; } catch { return true; } }, 5000, "the supervisor to exit 0 after disconnect");
+        const rec = look(ticket, { dir }).job;
+        assert.deepEqual([rec.state, rec.exit], ["cancelled", null], "the queued ticket is cancelled with no exit");
+        assert.equal(fs.readFileSync(exitFile, "utf8"), "0", "the supervisor exits 0 on disconnect before go");
+        assert.equal(fs.existsSync(marker), false, "the queued command never ran");
+    } finally {
+        cancel(a.ticket, { dir });
+        await until(() => !["running", "queued"].includes(look(a.ticket, { dir }).job?.state ?? "done"), 5000, "the occupant to stop").catch(() => {});
+        killGroupIfSafe(pgid);
+        if (supPid) killIfSafe(supPid);
+    }
+});
+
 test("a leader killed with SIGKILL and its child still alive: the next reap ends the child", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), childFile = path.join(dir, "cmd.pid");
     const command = `require("fs").writeFileSync(${JSON.stringify(childFile)},String(process.pid));setInterval(()=>{},1000);`;
