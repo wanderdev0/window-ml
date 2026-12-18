@@ -307,8 +307,9 @@ defineState({
 const EXT_VERSION: string = (() => { try { return chrome.runtime?.getManifest?.().version || ""; } catch { return ""; } })();
 
 /** Snapshot a live run to storage so a worker evicted mid-run can resume it: called before the first step and
- *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. */
-export const persistRun = (runId: string, snap: BgRunSnap): void => {
+ *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. Returns the
+ *  write, for what must wait until the snapshot is stored (none with no storage). */
+export const persistRun = (runId: string, snap: BgRunSnap): Promise<void> | undefined => {
     // Stamp version + a fresh timestamp on every write so hydrate can tell a live (evicted-seconds-ago) run
     // from a zombie (bgRunResumable), and reject a cross-version snapshot outright; and the browser session's token, so a
     // tab id it names is never restored in another browser session. Taken now; written once the token is known (the same
@@ -319,9 +320,10 @@ export const persistRun = (runId: string, snap: BgRunSnap): void => {
         const storage = chrome.storage?.local;
         if (!storage) return;
         const known = sessionTokenNow();
-        if (known) void storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: known } });
-        else void sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: token } })).catch(() => { /* storage unavailable */ });
+        if (known) return storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: known } }).catch(() => { /* storage unavailable */ });
+        return sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: token } })).catch(() => { /* storage unavailable */ });
     } catch { /* storage unavailable */ }
+    return undefined;
 };
 
 /**
@@ -470,7 +472,7 @@ export const hydrationDone: Promise<void> = (typeof chrome !== "undefined" && ch
 // Per-run steering inbox (a.say() mid-run): the SW-side twin of the page loop's control.inbox. INJECT_MESSAGE
 // pushes here (only the owning tab may); the run's loop drains it at each step boundary (deps.drainInbox).
 // Present only while a run is live (set at start, deleted in finally).
-export const runInboxes = new Map<string, { tabId: number; queue: { id?: string; text: string; origin?: import("../contract/contract-run").PromptOrigin; images?: string[]; /** A detached call's result (sw-tasks.ts), not a person's message: only sw-tasks.ts sets it. */ task?: string; /** That result's stored whole, cut from its text, and its length. */ value?: string; chars?: number; /** "json" when that whole was kept as JSON (fetch_url's textKind). */ kind?: "json" }[] }>();
+export const runInboxes = new Map<string, { tabId: number; queue: { id?: string; text: string; origin?: import("../contract/contract-run").PromptOrigin; images?: string[]; /** A detached call's result (sw-tasks.ts), not a person's message: only sw-tasks.ts sets it. */ task?: string; /** That result's stored whole, cut from its text, and its length. */ value?: string; chars?: number; /** "json" when that whole was kept as JSON (fetch_url's textKind). */ kind?: "json"; /** A line the worker says, no one's message: "files" is the discarded writes' line, set only by sw-files-lost.ts. */ notice?: "files"; /** The parked entries that line names, which leave storage when a step reads it. */ lost?: import("./sw-files-lost").LostEntry[] }[] }>();
 defineState({
     id: "run.mailbox", scope: "run", realm: "worker", audience: "human", lostOn: ["worker-eviction", "turn-end"],
     describe: "Messages sent to the run that it has not read yet; it reads them at its next step.",

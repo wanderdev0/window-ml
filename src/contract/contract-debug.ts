@@ -281,6 +281,10 @@ export interface StepAsk {
      *  ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not);
      *  `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
     taskEnd?: TaskAskEnd;
+    /** Set when a policy added or changed while the ask waited answered it (`state` "allowed" or "denied"): the policy's
+     *  label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the
+     *  card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it. */
+    by?: { policy: string };
     /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
      *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
      *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
@@ -530,6 +534,15 @@ export interface DebugAgentTaskSay extends DebugBase {
     status: "running" | "done" | "failed" | "cancelled" | "orphaned"; ms: number; code: number | null;
 }
 
+/** The sources of a line the worker says to a run's model (`agent-notice-say`): a closed set. "files": files the run was
+ *  writing that were discarded unsaved (sw-files-lost.ts). A new member is a decision of its own, not a string to add. */
+export const NOTICE_SOURCES = ["files"] as const;
+
+/** A line the worker said to the run's model, as the run inbox carried it (no one's message): `text` is exactly what the
+ *  model read, already masked and quoted, and nothing else of what it names rides along. Worker-only: a page may never
+ *  write it. */
+export interface DebugAgentNoticeSay extends DebugBase { kind: "agent-notice-say"; text: string; source: (typeof NOTICE_SOURCES)[number]; }
+
 /** A run's background tasks as a list or a card marks them: `running` are detached calls still running, `waiting` are
  *  ended ones whose result no turn has read yet. `noTab` is set when the run has no open tab to start a turn on, so a
  *  result waits until the person brings the session to one; it may stand alone, with both counts 0, for a run that never
@@ -572,10 +585,11 @@ export interface DebugAgentTaskAsk extends DebugBase { kind: "agent-task-ask"; a
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
 /** The events only the worker writes about a run: a site's agent (its start card, outcome, mark, turns, wait and notes)
- *  and a detached call's result. Kept out of `MlDebugEvent`, since a page may never write one (event-admission.ts). The
- *  session index keeps `agent-site`, `agent-site-say` and `agent-task-say`, and the exports carry the two says; the
- *  rest are live notices for the surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote;
+ *  a detached call's result, a detached task's ask and a line the worker said to the model. Kept out of `MlDebugEvent`,
+ *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
+ *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
+ *  surfaces that show the run. */
+export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

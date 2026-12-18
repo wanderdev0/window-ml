@@ -65,16 +65,17 @@ export interface SessionIndexOptions {
     onPageTab?: (hash: string, tabId: number | undefined) => void;
 }
 
-const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say", "agent-task-ask"]);
+const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-task-ask"]);
 /** The worker's marks of a run a SITE started (contract-debug.ts `SiteRunEvent`) the index keeps, so every transcript,
  *  the chat page's included, names the site on its turns (Q2a). Only the worker's own source may write them. */
 const WORKER_KINDS = new Set(["agent-site", "agent-site-say"]);
 /** Kinds only the worker's own source may write, with no `site` to check: `agent-config` is its record of the prompt and
  *  tools it sent the model, and a page that could write one would put its own texts back over the wire's;
  *  `agent-task-say` is a detached call's result, and a page that could write one would put words in a task's mouth;
+ *  `agent-notice-say` is a line the worker said to the model, and a page that could write one would speak as the worker;
  *  `agent-task-ask` is a state of a detached task's ask, and a page that could write one could draw a card the worker
  *  never raised, or show an ask answered that the person never answered. */
-const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-task-ask"]);
+const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-notice-say", "agent-task-ask"]);
 /** Kinds that describe a SESSION rather than a chat or a run. They never create one: a note about a session this
  *  index does not hold is not a session, and the kind-from-prefix rule below would have to guess what it was. */
 const SESSION_KINDS = new Set(["session-resumed"]);
@@ -335,6 +336,8 @@ export class SessionIndex {
             const task = (ev as { task?: unknown }).task;
             return s.ring.some((e) => (e.event as { kind: string; task?: unknown }).kind === "agent-task-say" && (e.event as { task?: unknown }).task === task);
         }
+        // A line the worker said is written once: a replay of it (a cross-page run's buffer) is the same event.
+        if ((ev as { kind: string }).kind === "agent-notice-say") return s.ring.some((e) => (e.event as { kind: string }).kind === "agent-notice-say" && e.event.ts === ev.ts && (e.event as { text?: unknown }).text === (ev as { text?: unknown }).text);
         // A task ask's record replayed whole is the same event. Its WHOLE record is the key, not its id and state: the task's
         // closing record past its ask limit is re-emitted under one id and state with a grown `refusedCount` (sw-asks.ts
         // `pastLimit`), and a key that dropped that would keep the first count for good.
@@ -375,6 +378,8 @@ export class SessionIndex {
         // A turn a finished task started has no message of the person's to open it, and its first sign is the result it reads:
         // it is running from then on, as a turn opened by `agent-say` is. (A worker-only kind, outside the event union.)
         if ((ev as { kind: string }).kind === "agent-task-say") { s.lastResultKey = null; s.ended = false; s.interrupted = false; return; }
+        // A line the worker said is read inside a live turn's step: it changes no state of the session.
+        if ((ev as { kind: string }).kind === "agent-notice-say") return;
         switch (ev.kind) {
             case "agent":
                 s.hasStart = true;
