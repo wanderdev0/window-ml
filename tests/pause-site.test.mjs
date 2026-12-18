@@ -37,7 +37,7 @@ const { IDBFactory, IDBKeyRange } = await import("fake-indexeddb");
 globalThis.indexedDB ??= new IDBFactory();
 globalThis.IDBKeyRange ??= IDBKeyRange;
 const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
-const { openWireClient, serveWireCall } = await import("../src/sw/ml-wire-serve.ts");
+const { openWireClient, serveWireCall, wireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { askSiteOf } = await import("../src/ask-site.ts");
 const { hostAsks, stepAsks, ASK_DEADLINE_MARGIN_MS, deadlineNote } = await import("../src/sw/sw-asks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
@@ -172,7 +172,8 @@ test("askSiteOf keeps exactly the four numbers of a well-formed span and nothing
 
 test("askSiteOf refuses a span that is not 1-based lines and non-negative whole columns, ends before it starts, or is absurdly far into a file", () => {
     for (const bad of [undefined, null, 5, "x", [], { line: "1", col: 0, endLine: 1, endCol: 1 }, { line: NaN, col: 0, endLine: 1, endCol: 1 }, { line: 1, col: Infinity, endLine: 1, endCol: 1 },
-        { line: 1, col: 0, endLine: 0, endCol: 1 }, { line: 2, col: 5, endLine: 2, endCol: 4 }, { line: 1e9, col: 0, endLine: 1e9, endCol: 1 }, { line: 1, col: 0, endLine: 1, endCol: 1e9 }])
+        { line: 1, col: 0, endLine: 0, endCol: 1 }, { line: 2, col: 5, endLine: 2, endCol: 4 }, { line: 1e9, col: 0, endLine: 1e9, endCol: 1 }, { line: 1, col: 0, endLine: 1, endCol: 1e9 },
+        { line: 1.5, col: 0, endLine: 2, endCol: 1 }, { line: 1, col: 0.5, endLine: 1, endCol: 3 }, { line: 1, col: 0, endLine: 1.5, endCol: 3 }, { line: 1, col: 0, endLine: 1, endCol: 2.5 }])
         assert.equal(askSiteOf(bad), undefined, JSON.stringify(bad));
 });
 
@@ -191,9 +192,29 @@ test("serveWireCall hands a member that takes a site the checked one, and a malf
     assert.deepEqual(await serveWireCall({ seq: 1, call: "m", args: [], run: null, site: SITE }, { run: null, members: { m: plain }, later: () => {}, isOpen: () => true, scrub: async (s) => s }), { seq: 1, value: 3 }, "a member with no `at` is called as before");
 });
 
+test("a site decides nothing: a gated member refuses or asks a call that carries a valid site exactly as it does the same call without one", async () => {
+    for (const [why, verdict] of [["deny", () => ({ deny: "not here" })], ["ask, declined", () => ({ ask: "card-1", decided: Promise.resolve(false) })]]) {
+        const ran = [], gated = [], later = [];
+        const member = { run: () => { ran.push("run"); return 1; }, at: () => { ran.push("at"); return 2; }, gate: async (args) => { gated.push(args); return verdict(); } };
+        const serve = (site) => serveWireCall({ seq: 1, call: "m", args: ["x"], run: null, ...(site !== undefined ? { site } : {}) }, { run: null, members: { m: member }, later: (a) => later.push(a), isOpen: () => true, scrub: async (s) => s });
+        const plain = await serve(undefined), sited = await serve(SITE);
+        await tick(10);
+        assert.deepEqual(sited, plain, `${why}: the same answer with a valid site`);
+        assert.deepEqual(gated, [["x"], ["x"]], `${why}: the gate decided both calls`);
+        assert.deepEqual(ran, [], `${why}: the member ran neither`);
+        assert.equal(later.length, why === "deny" ? 0 : 2, why);
+        if (why !== "deny") assert.deepEqual(later[0], later[1], `${why}: and the later answer is the same`);
+        else assert.equal("error" in plain, true, "control: the call was refused");
+    }
+});
+
 // --- the worker checks the span against the code IT holds for the step, and keeps it only for a call of the member that asks ---
 
 const { raiseAsk } = await import("../src/sw/sw-asks.ts");
+const { workerRunsStarting } = await import("../src/sw/sw-runs.ts");
+const { ensureRunState, dropWorkerTools } = await import("../src/sw/worker-tools.ts");
+await (await import("../src/sw/sw-policies.ts")).policiesReady;
+const { sheetAsk } = await import("../src/sw/sw-ml-table.ts");
 const FACTS = { argv: ["git", "status"], cwd: { path: "/w", inRoot: true }, effects: "unknown", sandboxed: true, placement: "host-sandbox" };
 
 /** Raise one ask for `call` with the span of `needle` in `code`, the worker holding `held` (default: `code`) for the step. */
@@ -247,6 +268,17 @@ test("the worker holds no code for the step, or the ask names no member: no site
     assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run", held: 'r = await ml.sh.run(["a"])', span: { line: 1, col: 10, endLine: 9, endCol: 4 } })), false, "a span past the held code");
 });
 
+test("a span that is a call of the member but not a whole-number span inside the code is dropped, never kept for the text it would slice: a fractional column, an end past its line", async () => {
+    const code = 'x = 1\nr = await ml.sh.run(["a"])', needle = 'ml.sh.run(["a"])';
+    const own = spanOf(code, needle);
+    assert.deepEqual((await askWith({ code, needle, call: "ml.sh.run" })).site, own, "control: the exact span is kept");
+    for (const [why, span] of [["a fractional start column", { ...own, col: own.col + 0.5 }], ["a fractional end column", { ...own, endCol: own.endCol - 0.5 }],
+        ["an end column past its line", { ...own, endCol: own.endCol + 5 }], ["a start column past its line", { ...own, col: 99, endCol: 99 }]])
+        assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run", span })), false, why);
+    const two = 'ml.sh.run(["a"])\nz = 2';
+    assert.equal("site" in (await askWith({ code: two, needle, call: "ml.sh.run", span: { line: 1, col: 0, endLine: 1, endCol: needle.length + 4 } })), false, "an end column past the first line, which would read into the second");
+});
+
 test("the code is the worker's own: a span pointing at a comment that reads like the call gains nothing", async () => {
     native = host().onNative;
     const held = 'x = 1\nr = await ml.sh.run(["python3", "x.py"])\n# ml.sh.run(["decoy"])';
@@ -281,4 +313,38 @@ test("a site computed against a different cell's text is dropped, or lands on th
     for (const needle of ['# note: ml.sh.run(["decoy"])', '"ml.sh.run(1)"', "a = 1"]) {
         assert.equal("site" in (await askWith({ code: held, needle, call: "ml.sh.run", held })), false, needle);
     }
+});
+
+// --- each member that asks hands the site on, under its own name ---
+
+test("ml.fetch: the site of the call is on the ask it raises, when the cell's code holds an ml.fetch call at that span", async () => {
+    native = host().onNative;
+    const code = 'x = 1\nr = await ml.fetch("https://a.test/data")', site = spanOf(code, 'ml.fetch("https://a.test/data")');
+    const c = await cell(undefined, code);
+    workerRunsStarting.add(c.runId);
+    ensureRunState(c.runId, 3, () => "https://site.example/report");
+    try {
+        const p = c.call("fetch", ["https://a.test/data"], site);
+        const a = await waitCard(c.runId);
+        assert.equal(a.kind, "fetch", "control: the fetch asked");
+        assert.deepEqual(a.site, site);
+        await denyCard(c.runId);
+        await p;
+    } finally { c.close(); workerRunsStarting.delete(c.runId); dropWorkerTools(c.runId); }
+});
+
+test("ml.table: the sheet ask carries the site of the call, when the cell's code holds an ml.table call at that span", async () => {
+    const code = 'x = 1\ndf = ml.table("https://docs.google.com/spreadsheets/d/sheet-id-1/edit")', site = spanOf(code, 'ml.table("https://docs.google.com/spreadsheets/d/sheet-id-1/edit")');
+    const runId = `wire-sheet-${++n}`;
+    const ctl = new AbortController();
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000, code: () => code });
+    const w = openWireClient({ from: { kind: "offscreen" }, run: runId, realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+    try {
+        const p = sheetAsk(wireClient(w.handle), runId, "sheet-id-1", "https://docs.google.com/spreadsheets/d/sheet-id-1/edit", { ...site, call: "ml.table" });
+        const a = await waitCard(runId);
+        assert.equal(a.kind, "sheet", "control: the sheet asked");
+        assert.deepEqual(a.site, site);
+        await denyCard(runId);
+        await assert.rejects(p, (e) => e.code === "Denied");
+    } finally { w.close(); unhost(); ctl.abort(); }
 });
