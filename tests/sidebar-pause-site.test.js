@@ -235,3 +235,84 @@ test("an ask settled `ended` when its turn closed (sw-asks.ts) draws no box, arr
     assert.deepEqual(marks(w), { rows: 0, boxes: 0, arrows: 0 });
     assert.equal(badges(w, "*").length, 0);
 });
+
+// --- two steps waiting at once (concurrent rounds) ---
+// Under concurrent rounds two running cells (python_exec + exec, or two python_exec) can each have nested asks waiting at the
+// same time. Marks, numbers and hover are per STEP: a cell's boxes never appear on another cell's code, and a badge numbers the
+// asks of its own step, never the run's.
+
+const CODE_B = "x = 0\ny = 0\nr = await ml.sh.run(['two'])";
+const mkStep = (hash, n, seq, code, asks) => agentStep(hash, n, { seq, pending: true, awaitingApproval: false, approval: "user", tool: "python_exec", arguments: { code }, renderIn: { type: "python-in", mode: "script", code }, asks });
+const ID3 = "a2123456789abcdef01234567";
+/** Steps A (step 1) and B (step 2) of one run, open. `asksA`/`asksB` build each step's asks; `seqA`/`seqB` are the steps' wire seqs. */
+async function twoSteps(hash, asksA, asksB, seqA = 1, seqB = 2) {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(hash, "pause"));
+    await w.dispatch(mkStep(hash, 1, seqA, TWO, asksA));
+    await w.dispatch(mkStep(hash, 2, seqB, CODE_B, asksB));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    return w;
+}
+const blockBoxes = (w) => [...w.shadow.querySelectorAll(".r-py-in")].map((b) => [...b.querySelectorAll(".site-box")].map((e) => e.textContent).join(""));
+const blockArrows = (w) => [...w.shadow.querySelectorAll(".r-py-in")].map((b) => b.querySelectorAll(".cline-pause-arrow").length);
+const blockHot = (w) => [...w.shadow.querySelectorAll(".r-py-in")].map((b) => [...b.querySelectorAll(".site-box.is-hot")].map((e) => e.textContent).join(""));
+const oneB = (over = {}, id = ID3) => [ask({ id, site: spanOf(CODE_B, A2), ...over })];
+const oneA = (over = {}) => [ask({ site: spanOf(TWO, A1), ...over })];
+
+test("two live steps with one waiting ask each: each block draws its own arrow, tint and box, and neither shows a badge", async () => {
+    const w = await twoSteps("cr1", oneA(), oneB());
+    assert.deepEqual(blockBoxes(w), [A1, A2]);
+    assert.deepEqual(blockArrows(w), [1, 1]);
+    assert.deepEqual([...w.shadow.querySelectorAll(".r-py-in")].map((b) => b.querySelectorAll(".cline-paused").length), [1, 1]);
+    assert.equal(badges(w, "*").length, 0, "one ask per block");
+});
+
+test("step A with two waiting asks and step B with one: A's badges are 1 and 2 in A's card order, B has none", async () => {
+    const w = await twoSteps("cr2", twoAsks(), oneB());
+    const blocks = [...w.shadow.querySelectorAll(".r-py-in")];
+    assert.deepEqual([...blocks[0].querySelectorAll(".pause-badge")].map((b) => b.textContent), ["1", "2"]);
+    assert.equal(blocks[1].querySelectorAll(".pause-badge").length, 0);
+    assert.deepEqual(badges(w, ".astep-approve.ask").map((b) => b.textContent), ["1", "2"], "only A's two cards are numbered, B's card is not");
+    assert.deepEqual(blockBoxes(w), [A1 + A2, A2], "A's two boxes, B's one");
+});
+
+test("hovering or focusing B's card lights only B's box, and A's boxes are unchanged", async () => {
+    const w = await twoSteps("cr3", twoAsks(), oneB());
+    const cards = [...w.shadow.querySelectorAll(".astep-approve.ask")];
+    assert.equal(cards.length, 3);
+    fire(cards[2], "pointerenter"); await w.tick();
+    assert.deepEqual(blockHot(w), ["", A2]);
+    fire(cards[2], "pointerleave"); await w.tick();
+    assert.deepEqual(blockHot(w), ["", ""]);
+    fire(cards[2].querySelector("button"), "focusin"); await w.tick();
+    assert.deepEqual(blockHot(w), ["", A2]);
+    fire(cards[2].querySelector("button"), "focusout"); await w.tick();
+    fire(cards[1], "pointerenter"); await w.tick();
+    assert.deepEqual(blockHot(w), [A2, ""], "and A's second card lights A's second box only");
+});
+
+test("answering A's ask takes A's marks and leaves B's exactly as they were", async () => {
+    const w = await twoSteps("cr4", oneA(), oneB());
+    const codeB = () => w.shadow.querySelectorAll(".r-py-in")[1].querySelector("pre.code").outerHTML;
+    const before = codeB();
+    await w.dispatch(mkStep("cr4", 1, 1, TWO, oneA({ state: "allowed", answeredAt: 2000 })));
+    await w.tick();
+    assert.deepEqual(blockBoxes(w), ["", A2]);
+    assert.deepEqual(blockArrows(w), [0, 1]);
+    assert.equal(codeB(), before, "B's code is byte-identical");
+});
+
+test("equal seqs and equal ask ids in two steps never cross-draw: marks, hover and an answer are keyed by the step", async () => {
+    // The per-cell wire counter restarts per cell, so two steps' asks can carry the same ids and numbers; a card and its box are tied by step too.
+    const w = await twoSteps("cr5", oneA(), oneB({}, ID));
+    assert.deepEqual(blockBoxes(w), [A1, A2]);
+    assert.deepEqual(blockArrows(w), [1, 1]);
+    const cards = [...w.shadow.querySelectorAll(".astep-approve.ask")];
+    fire(cards[1], "pointerenter"); await w.tick();
+    assert.deepEqual(blockHot(w), ["", A2], "B's card lights B's box and not A's, though the ask ids are equal");
+    fire(cards[1], "pointerleave"); await w.tick();
+    await w.dispatch(mkStep("cr5", 2, 2, CODE_B, oneB({ state: "allowed", answeredAt: 2000 }, ID)));
+    await w.tick();
+    assert.deepEqual(blockBoxes(w), [A1, ""], "answering B leaves A's");
+});
