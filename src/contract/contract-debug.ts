@@ -195,7 +195,10 @@ export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: nu
 export interface DebugAgentStart extends DebugBase { kind: "agent"; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
 
 /** Where a nested ask stands. `unattended`: the run had nobody to ask, so it was refused at once; `timeout`: nobody
- *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often. */
+ *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often.
+ *  @unstable INTERNAL, and reachable from the published JSON export — a newer runtime may add a state, which a reader
+ *  shows as "Ended." with no buttons; the generated `docs/spec/export.schema.json` marks it open rather than pinning it.
+ *  Adding to it is NOT a breaking export change. */
 export type AskState = "pending" | "allowed" | "denied" | "cancelled" | "timeout" | "unattended" | "ended" | "limit";
 
 /** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for
