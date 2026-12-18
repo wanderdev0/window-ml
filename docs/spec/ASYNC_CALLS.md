@@ -1324,7 +1324,8 @@ was not read.
 
 ## Asks from a detached cell (DECIDED 2026-12-18)
 
-**Status: DECIDED; slice 1 (the worker) building in parts, slice 2 (the card) not built.** Shane decided the shape (relayed by the small-fixes lane), and the coordinator ruled
+**Status: DECIDED; slice 1 (the worker) building in parts, not wired: a detached cell's ask is still refused at once
+until the wiring PR, which lands last; slice 2 (the card) not built.** Shane decided the shape (relayed by the small-fixes lane), and the coordinator ruled
 the rest inside it. The async lane builds slice 1 (the worker); the small-fixes lane builds slice 2 (the card, its
 marks, the e2e). Every reason string and model line below is the string a row asserts (the card's lines, slice 2's e2e).
 
@@ -1593,7 +1594,10 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
 
 ### Rows owed
 
-Slice 1 lands with these live; tests first, a reviewer, and a red-team pass before merge.
+Slice 1 lands in parts, each unwired, each with its rows, tests first and a reviewer's naming. The wiring (the first
+product caller of `hostTaskAsks`) is its own PR and lands last: after the durable `rest` and ask id, the sweep, `by`, the
+run log record and rows 23, 24, 27, 29 and 30, and after slice 2's card (or with it), with the red-team rows over the
+whole surface live before it merges. No build of main makes a cell wait on a question the person cannot see.
 
 1. A detached Python cell's `ml.fetch` that asks raises a card carrying `task` (id, cumulative step, local step,
    detach time); Approve runs the call and the cell continues with its result.

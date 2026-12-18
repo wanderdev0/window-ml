@@ -2948,7 +2948,7 @@
           "const": true
         },
         "refused": {
-          "description": "A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` \"refuse\", by an earlier Deny the rest, or past the task's ask limit. `state` is `denied` and `note` the reason the cell received.",
+          "description": "A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` \"refuse\", by an earlier Deny the rest, or for a limit: past the task's own ask limit, or with the run's most task asks already waiting. `state` is `denied` and `note` the reason the cell received.",
           "type": "string",
           "enum": [
             "option",

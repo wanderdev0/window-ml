@@ -255,7 +255,8 @@ export interface StepAsk {
     /** Answered with "Deny the rest": `state` is `denied`, and the task's later calls that would ask are refused. */
     rest?: true;
     /** A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` "refuse", by an earlier
-     *  Deny the rest, or past the task's ask limit. `state` is `denied` and `note` the reason the cell received. */
+     *  Deny the rest, or for a limit: past the task's own ask limit, or with the run's most task asks already waiting.
+     *  `state` is `denied` and `note` the reason the cell received. */
     refused?: "option" | "rest" | "limit";
     /** Only on a task's ONE closing record past its ask limit: how many of its calls were refused past it, this
      *  record standing for all of them. */

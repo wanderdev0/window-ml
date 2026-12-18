@@ -725,8 +725,10 @@ allocation failure, and a guess at either would send the model after the wrong f
 
 ## 2026-12-18: a detached task's call refused without a card (`src/sw/sw-asks.ts`, ASYNC_CALLS.md, "Asks from a detached cell")
 
-A detached cell's call that needs approval now asks the person (a card) instead of being refused at once as if the run
-had ended. Four refusals are made with no card, each a constant a row asserts exactly, after the consumer's existing
+This part of slice 1 adds the worker's task-ask surface, under which a detached cell's call that needs approval asks the
+person instead of being refused at once. Nothing in the product calls it yet: until the wiring PR, a detached cell's
+ask is still refused at once, and the four texts below are paid by nobody. Once wired, they are paid by a detached
+cell's call refused with no card. Four refusals are made with no card, each a constant a row asserts exactly, after the consumer's existing
 prefix (`ml.fetch: `, for example), as an attached refusal reads today:
 
 | Constant | Text | Characters | Tokens (÷4) |
