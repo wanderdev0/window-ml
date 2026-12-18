@@ -1053,10 +1053,11 @@ preview, like any other exec value.
   `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`; "The name changes", below). What the switches waited
   on and has landed: the name changes (#2409), a folder rename that would move a hidden file (#2412), the store's own
   hide check (#2424) and the ruling on a cited file under `agent/` (#2429, "Cited under `agent/`", in "Open"). What they
-  still wait on: the red-team pass over #2299. Both come on together in one PR (the switch PR), and every text a model
-  reads about a write lands in that PR and not before: `MlFs`'s JSDoc and the `MlApi` `fs` line (so `agent_api_docs`),
-  the secrets section's "Writing one back" (`src/tools/secrets-docs-arm.ts`) and the `PROMPT_BUDGET.md` entry. A model
-  never reads of a write it cannot make: `agent_api_docs` is built from the JSDoc, which no switch filters.
+  still wait on: the red-team pass over #2299 and the name changes (#2409) together. Both come on together in one PR
+  (the switch PR), and every text a model reads about a write lands in that PR and not before: `MlFs`'s JSDoc and the
+  `MlApi` `fs` line (so `agent_api_docs`), the secrets section's "Writing one back" (`src/tools/secrets-docs-arm.ts`)
+  and the `PROMPT_BUDGET.md` entry. A model never reads of a write it cannot make: `agent_api_docs` is built from the
+  JSDoc, which no switch filters.
   (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
   discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
