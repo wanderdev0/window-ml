@@ -229,7 +229,7 @@ test("ml.current.mounts' rows, cell by cell, as a model reads them", async () =>
     assert.deepEqual(mountRows({ quota: 1024 * MiB, used: 3000 }), [
         ["/files/attached", "attachments", "r", "r", "this session", null, null],
         // exec's ml.fs reads agent/ only until both of its write switches are turned on together.
-        ["/files/agent", "files", "r", "rw", "this session", 1024 * MiB, 3000],
+        ["/files/agent", "files", "rw", "rw", "this session", 1024 * MiB, 3000],
         ["/tmp", "memory", null, "rw", "this run; gone if the sandbox dies", null, null],
         ["/home", "memory", null, "rw", "this run; gone if the sandbox dies", null, null],
     ]);
@@ -259,7 +259,7 @@ test("withMounts reads only for a script that names it, and adds a table of this
     const got = await withMounts(snap, "sess-a", true);
     assert.equal(snap.mounts, undefined, "on a copy");
     assert.deepEqual(got.mounts.columns, ["path", "kind", "exec", "python", "lifetime", "size", "used"]);
-    assert.deepEqual(got.mounts.rows[1], ["/files/agent", "files", "r", "rw", "this session", 5 * MiB, 5]);
+    assert.deepEqual(got.mounts.rows[1], ["/files/agent", "files", "rw", "rw", "this session", 5 * MiB, 5]);
     // Two sessions: the rows are the same but for `used`.
     await seedAgentFilesForTest("sess-b", { "agent/b.txt": "1234567" });
     const other = await withMounts(snap, "sess-b", true);

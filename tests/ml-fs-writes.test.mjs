@@ -95,6 +95,14 @@ const WRITE_CORPUS = {
         await h.close();
         return fs.readFile(P("t"), "utf8");
     },
+    "an a-handle truncates, then writes at the new end": async (fs, P) => {
+        await fs.writeFile(P("at"), "abcdef");
+        const h = await fs.open(P("at"), "a");
+        await h.truncate(2);
+        await h.write("Z");
+        await h.close();
+        return fs.readFile(P("at"), "utf8");
+    },
     "truncate a path, then to zero": async (fs, P) => {
         await fs.writeFile(P("tr"), "abcdef");
         await fs.truncate(P("tr"), 3);
@@ -288,6 +296,19 @@ test("the worker's switch off holds alone, with the binding's on: every write is
     assert.equal(sent.slice(before).filter((m) => m.type === "FS_CALL" && !["stat", "open", "opendir", "read", "fstat", "close"].includes(m.op)).length, 0, "no write op reached the relay");
     assert.equal(await get("s1", "agent/x.txt"), null);
     assert.deepEqual(committed, []);
+});
+
+// --- a handle's write lands at its close ---
+
+test("a handle's write lands at its close: another read sees the file as it was until then, and the write after", T, async () => {
+    const { fs } = writable();
+    await fs.writeFile("/files/agent/lc.txt", "old");
+    const h = await fs.open("/files/agent/lc.txt", "w");
+    await h.write("new text");
+    assert.equal(await fs.readFile("/files/agent/lc.txt", "utf8"), "old", "before close, another read sees the stored file");
+    assert.equal((await fs.stat("/files/agent/lc.txt")).size, 3);
+    await h.close();
+    assert.equal(await fs.readFile("/files/agent/lc.txt", "utf8"), "new text", "after close, the write has landed");
 });
 
 // --- a chunk the reader cannot decode ---
