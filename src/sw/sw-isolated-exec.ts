@@ -29,6 +29,7 @@ import { ISOLATED_KIT_SOURCE } from "../isolated-kit.gen";
 import type { IsoAnswer } from "./iso-channel";
 import { coveredNow, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { execSourceUrl } from "./sw-exec-task";
+import { EXEC_FS_WRITES } from "./sw-current-mounts";
 
 /** What the worker binds in the isolated world: the pointer reads the script names, `ml.current` (or why not), and
  *  whether `ml.sh` is there (the script names it and the worker bound it to the step; its calls ride the channel). */
@@ -144,9 +145,9 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         read(pointer, range) { return __chanAsk({ op: "sh", call: "read", args: range === undefined ? [pointer] : [pointer, range] }); },
         put(file, path) { return __chanAsk({ op: "sh", call: "put", args: [file, path] }); },
     }) : undefined;
-    // ml.fs: Node's fs/promises over the session's files (ml-fs.ts), each read sent over the call's channel to the worker,
-    // which forwards read ops only, to the reader of the run's own session.
-    const __fs = __B.members.includes("fs") && __chanAsk ? __mlIsoKit.mlFs((op, args) => __chanAsk({ op: "fs", call: op, args })) : undefined;
+    // ml.fs: Node's fs/promises over the session's files (ml-fs.ts), each call sent over the call's channel to the worker,
+    // which forwards it to the reader of the run's own session (its writes only when its own switch is on too).
+    const __fs = __B.members.includes("fs") && __chanAsk ? __mlIsoKit.mlFs((op, args) => __chanAsk({ op: "fs", call: op, args }), { writes: ${EXEC_FS_WRITES} }) : undefined;
     // ml.view: compile a view against a handle, in the worker, which reads the value under the run's own claim. Only the
     // handle crosses: a string as written, or a result object's own \`token\` data field (ShOut today); anything else
     // crosses as null and the worker says what it takes. No other field of the object is read.
