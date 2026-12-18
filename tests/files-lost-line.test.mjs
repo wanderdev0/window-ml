@@ -157,6 +157,52 @@ test("a worker evicted between the discard and the next turn loses nothing: the 
     runInboxes.delete("run-e");
 });
 
+test("a worker evicted during the model call of the step that read the line loses nothing: the resumed run's model reads it", { timeout: 30000 }, async () => {
+    // The step drains the line, then calls the model; the snapshot that holds the line is written only once the model
+    // answers. A worker evicted in between resumes from the snapshot before the line, so the parked entries must still be there.
+    const require = (await import("node:module")).createRequire(import.meta.url);
+    const { jsonResponse, loadBackground } = require("./helpers");
+    const SITE_URL = "https://site.example/page";
+    const LINE = "[files: '/files/agent/report.md' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]";
+    const worker = (asked, { hang = () => false, local, session } = {}) => loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
+        ...(local ? { local, session } : {}),
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            asked.push(JSON.parse(JSON.stringify(call.body?.messages ?? [])));
+            return hang() ? new Promise(() => { /* the worker is evicted while the model thinks */ }) : jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
+    });
+    const asked1 = [];
+    let hanging = false;
+    const bg1 = worker(asked1, { hang: () => hanging });
+    bg1.commit?.(7, { documentId: "doc-7", url: SITE_URL });
+    const { hash } = await bg1.context.__mlStartUserRunForTest(7, { task: "probe", surface: "hud", maxSteps: 5 });
+    const live = () => bg1.context.__mlRunStateForTest().controllers.includes(hash) || bg1.context.__mlRunStateForTest().starting.includes(hash);
+    assert.ok(await until(() => asked1.length >= 1 && !live()), "the first turn settles");
+    await lost(bg1, hash, "agent/report.md");
+    await settle();
+    hanging = true;
+    const before = asked1.length;
+    void bg1.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" });
+    assert.ok(await until(() => asked1.length > before), "the next turn called the model");
+    assert.deepEqual(userTexts(asked1[asked1.length - 1]).filter((t) => t.includes("[files:")), [LINE], "the step read the line");
+    await settle();
+    // The eviction: a new worker holds only what storage held.
+    const asked2 = [];
+    const bg2 = worker(asked2, { local: structuredClone(bg1.localStore), session: structuredClone(bg1.sessionStore) });
+    bg2.commit?.(7, { documentId: "doc-7b", url: SITE_URL });
+    const ready = await bg2.send({ type: "CONTENT_READY", payload: {} }, { tab: { id: 7 } });
+    assert.ok((ready.adopt || []).some((a) => a.runId === hash), "the interrupted run is offered for resume");
+    void bg2.send({ type: "RUN_READOPTED", payload: { runId: hash } }, { tab: { id: 7 } });
+    assert.ok(await until(() => asked2.length >= 1), "the resumed run called the model");
+    assert.deepEqual(filesLines(asked2).filter((t) => t === LINE).length >= 1, true, "the resumed run's model never read the line: it was removed at the drain, before any snapshot held it");
+    assert.ok(await until(() => parked(bg2).length === 0), "once a snapshot holds the line, its entries leave storage");
+});
+
 test("a session deleted with a discarded write parked takes its parked entries with it", { timeout: 30000 }, async () => {
     const r = await settled();
     await lost(r.bg, r.hash, "agent/x.txt");
