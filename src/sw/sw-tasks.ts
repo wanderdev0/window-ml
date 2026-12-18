@@ -227,6 +227,9 @@ export const TASK_TAIL_MAX_LINES = 200;
 const tasks = new Map<string, Map<string, Task>>();
 /** A run's table being read back from storage, so two callers wait on one read. */
 const hydrating = new Map<string, Promise<void>>();   // state: plumbing — one read per run, until it is done
+const unread = new Set<string>();   // state: plumbing — runs whose stored rows a read could not get: nothing is written over them until one does
+const reading = new Map<string, number>();   // state: plumbing — runs whose storage read is in flight, and how many persists waited on it
+const unmerged = new Map<string, { rows: unknown[]; from: number }>();   // state: plumbing — the rows a read got, and the first the merge has not finished: a persist meanwhile keeps those from it on
 /** Where a run's finished task is announced to its surfaces (the run host's fan), set while the run's turn is live. */
 const sinks = new Map<string, (text: string, id: string, end: TaskEnd) => void>();   // state: plumbing — the run host's fan, for the live turn
 defineState({
@@ -545,8 +548,17 @@ function announceCounts(runId: string): void {
 function persist(runId: string): void {
     const mine = tasks.get(runId);
     if (!mine) return;
-    const rows = [...mine.values()].map(rowOf);
     announceCounts(runId);
+    // Rows no read has got yet are never written over: this persist tries the read once more, and waits on it. The read
+    // writes the union when it merges, or logs that the persists waiting on it were skipped.
+    if (unread.has(runId) && !reading.has(runId)) void hydrateTasks(runId);
+    const waiting = reading.get(runId);
+    if (waiting !== undefined) { reading.set(runId, waiting + 1); return; }
+    // While a merge waits on the sandbox about one row, that row and the ones it has not reached are written back as they
+    // were read; a row it has merged is memory's, and one it has dropped stays dropped.
+    const rows: unknown[] = [...mine.values()].map(rowOf);
+    const left = unmerged.get(runId);
+    for (const r of left ? left.rows.slice(left.from) : []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
     const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e).slice(0, 120) } });
     try {
         if (rows.length) void Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rows })).catch(failed);
@@ -569,11 +581,14 @@ const ORPHAN_GRACE_MS = 60_000;
  * running row is attached to its executor again where the executor can be found (a cell in the offscreen document, by its
  * id) and is `orphaned` where it cannot (a call whose connection to the host died with the worker, a cell past its
  * cap), told to the model at the next turn. An ended row comes back as it was: a parked result stays parked, a
- * delivered one stays delivered. Safe to call on every entry; a run with nothing stored gets an empty table.
+ * delivered one stays delivered. Safe to call on every entry; a run with nothing stored gets an empty table. A read that
+ * fails leaves the run UNREAD: its table holds only what this worker made, nothing is written over the stored rows, and
+ * the next entry or persist reads again. A stored row whose id a row this worker made already holds is a different task
+ * (ids are random), and is dropped and logged: memory's row has the live executor and the id the model holds.
  * @param runId the run
  */
 export function hydrateTasks(runId: string): Promise<void> {
-    if (tasks.has(runId)) return Promise.resolve();
+    if (tasks.has(runId) && !unread.has(runId)) return Promise.resolve();
     let p = hydrating.get(runId);
     if (!p) { p = readBack(runId).finally(() => { hydrating.delete(runId); }); hydrating.set(runId, p); }
     return p;
@@ -605,26 +620,61 @@ function storedAsk(x: unknown, taskId: string): StepAsk | null {
 }
 
 async function readBack(runId: string): Promise<void> {
-    let stored: unknown;
-    try { stored = (await chrome.storage.session.get(KEY(runId)))?.[KEY(runId)]; } catch { stored = undefined; }
-    // A task detached while the read was in flight made the table: the stored rows join it.
-    let mine = tasks.get(runId);
-    if (!mine) tasks.set(runId, (mine = new Map()));
-    if (!Array.isArray(stored)) return;
+    reading.set(runId, 0);
+    let read = false;
+    let changed = false;
+    let wasUnread = false;
+    try {
+        let stored: unknown;
+        try { stored = (await chrome.storage.session.get(KEY(runId)))?.[KEY(runId)]; read = true; } catch { unread.add(runId); }
+        // A task detached while the read was in flight made the table: the stored rows join it.
+        if (!tasks.has(runId)) tasks.set(runId, new Map());
+        const waited = reading.get(runId) ?? 0;
+        reading.delete(runId);
+        if (!read) {
+            if (waited) recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "unread", detail: { persists: waited } });
+            return;
+        }
+        wasUnread = unread.delete(runId);
+        if (Array.isArray(stored)) {
+            unmerged.set(runId, { rows: stored, from: 0 });
+            changed = await mergeStored(runId, stored);
+            unmerged.delete(runId);   // merged: what a dropped row was is not written back
+        }
+        if (changed || waited || wasUnread) persist(runId);
+    } finally {
+        unmerged.delete(runId);
+    }
+}
+
+/**
+ * Merge the rows a read got into the run's table, {@link hydrateTasks}'s second half.
+ * @param runId the run
+ * @param stored the stored rows
+ * @returns whether the table now differs from what is stored
+ */
+async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
+    const mine = tasks.get(runId)!;
     let changed = false;
     const now = Date.now();
     // Imported only when a running cell is to be attached again: sw-python-task imports this module, and both are in the
     // worker's import cycle, so neither may call the other as it loads.
     const py: { attach: TaskRehydrator; probe: (cell: string) => Promise<{ outcome: TaskOutcome; lost: boolean } | null> } | undefined = (stored as { status?: unknown; ref?: { kind?: unknown } }[]).some((r) => r?.status === "running" && r.ref?.kind === "py")
         ? await import("./sw-python-task").then((m) => ({ attach: m.rehydratePyTask, probe: m.probePyCell }), () => undefined) : undefined;
-    for (const raw of stored as unknown[]) {
+    const left = unmerged.get(runId);
+    for (const [i, raw] of (stored as unknown[]).entries()) {
+        if (left) left.from = i;   // the rows before this one are merged or dropped: a persist no longer writes them as read
         const row = raw as Partial<StoredTask> | null;
         if (!row || typeof row !== "object" || row.v !== 1 || typeof row.id !== "string" || typeof row.tool !== "string") {
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none").slice(0, 20) } });
             changed = true;
             continue;
         }
-        if (mine.has(row.id)) continue;
+        if (mine.has(row.id)) {
+            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "id-collision", detail: { id: row.id } });
+            changed = true;
+            continue;
+        }
         const r = row as StoredTask;
         const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text: r.text ?? null,
             delivered: r.delivered === true, ...(r.endedMs !== undefined ? { endedMs: r.endedMs } : {}), code: r.code ?? null,
@@ -670,9 +720,12 @@ async function readBack(runId: string): Promise<void> {
         if (ended) {
             if (ended.lost) recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: "ended-unheard", ms: now - base.startedMs, detail: { id: r.id, tool: r.tool } });
             live.settle(ended.outcome);
+        } else if (t.personStopped) {
+            // The person stopped it and the worker died before the cancel left: send it now, as the Stop would have.
+            void stopClaimed(runId, t);
         }
     }
-    if (changed) persist(runId);
+    return changed;
 }
 
 /**
@@ -938,6 +991,8 @@ export interface StoredTaskAsk { taskId: string; ask: StepAsk; end: "ask-lost" |
  * @param t the task, read back
  */
 function storedAskEnd(t: Task): StoredTaskAsk["end"] {
+    // A Stop the read-back sent again ended the task `cancelled` when it was claimed, before its cancel answers.
+    if (t.status === "running" && t.claimed && t.personStopped) return "cancelled";
     const status = t.readStatus ?? t.status;
     return status === "running" ? "ask-lost" : status === "done" ? "finished" : status === "cancelled" ? "cancelled" : "restart";
 }
@@ -995,6 +1050,17 @@ export async function stopTaskByPerson(runId: string, id: string): Promise<{ con
     if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
     // Its own end, or another cancel (a page change, the turn's end), is being written: that end stands.
     if (t.ending || t.claimed) return { confirmed: true };
+    return stopClaimed(runId, t);
+}
+
+/**
+ * The person's Stop, once it is decided: claim the task, end it `cancelled`, write that at once, and send its cancel. The
+ * task list's Stop, and a read-back that finds a stored Stop whose cancel never left a dead worker, both end here, so the
+ * task's end, its record and its one inbox line are the same either way, and no turn starts.
+ * @param runId the run
+ * @param t the running task, `personStopped` set
+ */
+function stopClaimed(runId: string, t: Task): Promise<{ confirmed: boolean }> {
     t.claimed = true;
     taskEnded(runId, t.id, "cancelled");
     // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.

@@ -205,10 +205,11 @@ function endTurnTasksThenRelease(runId: string, tabId: number): void {
     releaseDebuggerAfter(tabId, endTurnTasks(runId), EXEC_CANCEL_BOUND_MS);
 }
 
-/** A thrown value as an execution-log `key`: its message, bounded; never a throw of its own (a value whose conversion
- *  throws is what made the call fail in the first place). */
+/** A thrown value as an execution-log `key`: its message with the registered values replaced, read whole before it is
+ *  bounded, so a value the bound splits leaves no fragment; never a throw of its own (a value whose conversion throws
+ *  is what made the call fail in the first place). */
 function thrownKey(e: unknown): string {
-    try { return String((e as Error)?.message ?? e).slice(0, 200); } catch { return "unprintable error"; }
+    try { return forPerson(String((e as Error)?.message ?? e)).slice(0, 200); } catch { return "unprintable error"; }
 }
 
 /** Resolve the pointer reads an approved `exec` script names, against the run's store: each one's value, or the error

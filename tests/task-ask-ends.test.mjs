@@ -430,7 +430,7 @@ test("a task the person stopped, the worker dying with its cancel in flight, ask
         await flush();
         dropAllTaskMemory();   // the worker dies with the Stop's cancel in flight
         await hydrateTasks(runId);
-        assert.equal(taskRowsOf(runId).find((r) => r.id === id)?.status, "running", "read back running: the cell still runs");
+        assert.equal(taskRowsOf(runId).find((r) => r.id === id)?.status, "cancelled", "read back with the cell still running, the stored Stop is sent again (task-readback-stop.test.mjs) and ends it");
         unhost = hostTaskAsks({ runId, routing: "ui", emit: () => {} });
         const o = await settledNow(raiseAsk(runId, 4, { kind: "fetch", consumer: "fetch", facts: FACTS, task: { id, arrivedAt: Date.now() } }));
         assert.deepEqual([o.allowed, o.state], [false, "ended"]);
