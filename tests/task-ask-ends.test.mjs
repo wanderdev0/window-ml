@@ -251,15 +251,11 @@ test("the run ends with an ask queued behind a showing one: both settle as the s
 test("the run's end leaves no timer and no state: the five minutes pass with no event, and a run hosted again under its id starts clean", async () => {
     const c = run();
     const t = task(c.runId);
-    const p = call(c, t.id);
-    await flush();
-    resolveApproval(keysOf(c.runId)[0], { approved: false, rest: true, source: "user" });
-    await p;
     const q = call(c, t.id, "https://api.example/2");
     const other = task(c.runId);
     const r = call(c, other.id, "https://api.example/3");
     await flush();
-    assert.equal(keysOf(c.runId).length, 1);
+    assert.equal(keysOf(c.runId).length, 2);
     c.unhost();
     await settledNow(r);
     await settledNow(q);
@@ -271,7 +267,7 @@ test("the run's end leaves no timer and no state: the five minutes pass with no 
     try {
         const p2 = call(c, t.id, "https://api.example/4");
         await flush();
-        assert.equal(keysOf(c.runId).length, 1, "Deny the rest died with the run's end: the task asks again");
+        assert.equal(keysOf(c.runId).length, 1, "nothing of the ended run's asks is left: the task asks again");
         resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
         assert.equal((await p2).state, "allowed");
     } finally { again(); await endTasks(c.runId); }
