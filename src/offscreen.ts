@@ -836,7 +836,6 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         if (wire?.run) (runPrincipals.get(wire.run) ?? runPrincipals.set(wire.run, new Set()).get(wire.run)!).add(principal);
         // THE `ml` WIRE: the handle stays HERE. The worker is told only that this run has a wire and which
         // run's namespace it is — never `client` (LANE_1_PR2_DESIGN.md, "Who stamps the handle").
-        if ((inside && Array.isArray(libraries?.libraries) && libraries.libraries.length) || libraries?.library) libraryPrincipals.add(principal);
         if (wire && wireByClient.get(wire.client)?.sandbox !== "js") wireByClient.set(wire.client, { sandbox: "py", post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map() });
         // A leased cell always streams to this document, which keeps its tail; the chunks go on only for a `streamId`.
         try {
@@ -855,9 +854,12 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
             if (timer) clearTimeout(timer);
             pending.delete(id);
             unbindPyWire(id, wire);
+            armReap(principal);   // ensureWorker stopped the idle clock for this cell, and only a cell's answer restarts it
             resolve({ ok: false, stdout: "", error: CELL_NOT_SENT });
             return;
         }
+        // Marked only once the worker has the library: a post that threw handed it nothing, and a removal must not restart it.
+        if ((inside && Array.isArray(libraries?.libraries) && libraries.libraries.length) || libraries?.library) libraryPrincipals.add(principal);
         // Whether THIS post set the mark: the service worker writes the run log's record of it from the result. Only a
         // run's own worker is told: no other principal has a run log.
         if (!wasMarked && outsideMarks.has(w) && principal.startsWith("run:")) pending.get(id)!.markSet = true;
