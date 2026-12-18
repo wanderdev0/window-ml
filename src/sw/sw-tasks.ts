@@ -156,7 +156,7 @@ export interface StoredTask {
      *  the task runs, so its end clears it; absent on every row stored before it, read as not denied. */
     rest?: true;
     /** Its ask showing a card now, as the `agent-task-ask` event keeps it (the stored scrub's copy, `state: "pending"`): set
-     *  when the card shows, cleared when it settles, and settled by {@link takeStoredTaskAsks}'s caller after a restart.
+     *  when the card shows, cleared when it settles, and settled by the sweep (sw-asks.ts `sweepTaskAsks`) after a restart.
      *  A queued ask is never here. */
     askWaiting?: StepAsk;
 }
@@ -911,7 +911,7 @@ export function taskRowsOf(runId: string): StoredTask[] {
 export function noteTaskAsk(runId: string, id: string, change: { askWaiting: StepAsk } | { cleared: string } | { rest: true }): void {
     const t = tasks.get(runId)?.get(id);
     if (!t) return;
-    // An ask read back from storage is the sweep's alone ({@link takeStoredTaskAsks}).
+    // An ask read back from storage is the sweep's alone ({@link takeReadTaskAsks}).
     if ("cleared" in change) { if (t.askRead || t.askWaiting?.id !== change.cleared) return; t.askWaiting = undefined; }
     else if (t.status !== "running") return;
     else if ("rest" in change) t.rest = true;
@@ -926,18 +926,6 @@ export function noteTaskAsk(runId: string, id: string, change: { askWaiting: Ste
 export function storedTaskAsksLeft(runId: string): boolean {
     for (const t of tasks.get(runId)?.values() ?? []) if (t.askRead) return true;
     return false;
-}
-
-/**
- * Take each waiting ask a run's rows held in storage when this worker read them back (ASYNC_CALLS.md, "After a worker eviction"), once:
- * each is cleared from its row as it is taken, so a second call takes nothing. Each closes with its task's end as the
- * row reads back ({@link storedAskEnd}): `ask-lost` only when the task survived and only the ask was lost. An ask whose `expiresAt` has
- * passed is taken all the same: the restart ended it, not its clock.
- * @param runId the run, read back first
- */
-export async function takeStoredTaskAsks(runId: string): Promise<StoredTaskAsk[]> {
-    await hydrateTasks(runId);
-    return takeReadTaskAsks(runId);
 }
 
 /** A waiting ask an earlier worker stored, taken for settling, with the end it closes with ({@link storedAskEnd}). */
@@ -955,8 +943,12 @@ function storedAskEnd(t: Task): StoredTaskAsk["end"] {
 }
 
 /**
- * {@link takeStoredTaskAsks} for the rows read back so far, at once: no read, no wait. A row the read-back has not reached
- * yet (it may be asking the sandbox about a cell) is left for the sweep.
+ * Take each waiting ask a run's rows held in storage when this worker read them back (ASYNC_CALLS.md, "After a worker
+ * eviction"), for the rows read back so far, at once: no read, no wait. Each is cleared from its row as it is taken, so a
+ * second call takes nothing, and closes with its task's end as the row reads back ({@link storedAskEnd}): `ask-lost` only
+ * when the task survived and only the ask was lost. An ask whose `expiresAt` has passed is taken all the same: the
+ * restart ended it, not its clock. A row the read-back has not reached yet (it may be asking the sandbox about a cell) is
+ * left for the sweep.
  * @param runId the run
  */
 export function takeReadTaskAsks(runId: string): StoredTaskAsk[] {
