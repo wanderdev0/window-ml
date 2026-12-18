@@ -132,10 +132,10 @@ const FETCH_TABLE_MAX = 64_000_000;
  *  A response that might be a binary table is read as bytes and, if the magic says it is not one after all,
  *  decoded to text here — so a mislabelled body costs a decode rather than being corrupted by a text read before
  *  anything can look at it. */
-async function rawGet(url: string, credentials: boolean, accept?: string, judge?: HopJudge): Promise<{ res: Response; text: string; bytes?: ArrayBuffer; arrow?: ArrayBuffer; whole?: Uint8Array; truncated: boolean; parquetTooLarge?: number; arrowTooLarge?: number; binary?: { kind: string; size: number }; ms: number }> {
+async function rawGet(url: string, credentials: boolean, accept?: string, judge?: HopJudge, signal?: AbortSignal): Promise<{ res: Response; text: string; bytes?: ArrayBuffer; arrow?: ArrayBuffer; whole?: Uint8Array; truncated: boolean; parquetTooLarge?: number; arrowTooLarge?: number; binary?: { kind: string; size: number }; ms: number }> {
     const t0 = Date.now();
     // A judge follows only the hops it allows (sw-redirects.ts); without one, the browser follows every hop.
-    const init: RequestInit = { method: "GET", credentials: credentials ? "include" : "omit", headers: browserFetchHeaders(accept) };
+    const init: RequestInit = { method: "GET", credentials: credentials ? "include" : "omit", headers: browserFetchHeaders(accept), ...(signal ? { signal } : {}) };
     const res = judge ? await judgedFetch(url, init, judge) : await fetch(url, { ...init, redirect: "follow" });
     if (maybeBinaryTable(res.headers?.get?.("content-type") || "", res.url || url)) {
         const { bytes, truncated } = await readCapped(res, FETCH_BINARY_MAX);
@@ -341,12 +341,12 @@ async function parquetResult(requested: string, r: { res: Response; bytes: Array
  *
  *  `onlyAsked` skips rungs 2 and 3: no URL but the one asked (and its judged hops) is requested, so the Markdown is rung 1's
  *  or the conversion of that body. A cell's `ml.fetch` sets it: a twin is another URL, which its rule does not cover. */
-export async function fetchUrlContent(url: string, credentials = false, format: FetchFormat = "markdown", keep?: KeepBody, judge?: HopJudge, onlyAsked = false): Promise<FetchResult> {
+export async function fetchUrlContent(url: string, credentials = false, format: FetchFormat = "markdown", keep?: KeepBody, judge?: HopJudge, onlyAsked = false, signal?: AbortSignal): Promise<FetchResult> {
     // A URL whose extension already names a data/code file never negotiates: there is no prose twin, and
     // sending a Markdown-first Accept to an API that honours it could change what comes back.
     const dataShape = ["json", "csv", "parquet", "arrow", "code"].includes(typeFromExtension(url)?.type || "");
     const negotiating = format === "markdown" && !dataShape;
-    const first = await rawGet(url, credentials, negotiating ? MD_ACCEPT : undefined, judge);
+    const first = await rawGet(url, credentials, negotiating ? MD_ACCEPT : undefined, judge, signal);
     // A BINARY table short-circuits everything: there is no Markdown twin of a Parquet file, and no text body
     // to classify. It is decoded HERE, in the worker, rather than shipped to the page as bytes — the page
     // wants the table, and a TableLike crosses the message channel far more cheaply than the file does.
@@ -400,7 +400,7 @@ export async function fetchUrlContent(url: string, credentials = false, format: 
                  note: declaredHref ? "declared, but cross-origin — a page-supplied URL doesn't ride this page's grant" : "the page declares none" });
     } else {
         try {
-            const r = await rawGet(declared, credentials, undefined, judge);
+            const r = await rawGet(declared, credentials, undefined, judge, signal);
             const hit = isMarkdownResponse(r.res.ok, ctOf(r), r.text);
             record({ strategy: "declared", url: declared, status: r.res.status, contentType: ctOf(r), bytes: r.text.length, ms: r.ms,
                      outcome: hit ? "hit" : "not-markdown" });
@@ -410,6 +410,7 @@ export async function fetchUrlContent(url: string, credentials = false, format: 
                 return done(r, declared, "declared");
             }
         } catch (e) {
+            if (signal?.aborted) throw e;   // a cancel ends the ladder, never one more rung
             record({ strategy: "declared", url: declared, outcome: "error", note: (e as Error)?.message || String(e) });
         }
     }
@@ -425,7 +426,7 @@ export async function fetchUrlContent(url: string, credentials = false, format: 
         record({ strategy: "sibling", url: sibling, outcome: "skipped", note: "skipped — this origin has no .md siblings (seen earlier)" });
     } else {
         try {
-            const r = await rawGet(sibling, credentials, undefined, judge);
+            const r = await rawGet(sibling, credentials, undefined, judge, signal);
             const hit = isMarkdownResponse(r.res.ok, ctOf(r), r.text);
             record({ strategy: "sibling", url: sibling, status: r.res.status, contentType: ctOf(r), bytes: r.text.length, ms: r.ms,
                      outcome: hit ? "hit" : "not-markdown" });
@@ -435,6 +436,7 @@ export async function fetchUrlContent(url: string, credentials = false, format: 
             }
             if (origin) noSiblingOrigins.add(origin);   // don't pay this request again for this origin
         } catch (e) {
+            if (signal?.aborted) throw e;   // a cancel ends the ladder, never one more rung
             record({ strategy: "sibling", url: sibling, outcome: "error", note: (e as Error)?.message || String(e) });
         }
     }
@@ -456,7 +458,7 @@ const RENDER_POLL_MS = 250;              // how often to re-measure the DOM whil
  *  viewport-lazy loads (IntersectionObserver `<include-fragment loading="lazy">` etc.), then back to the top so
  *  the snapshot reads naturally. Best-effort; a broken poll just ends the wait. Beats a fixed delay for a slow
  *  SPA (waits as long as it needs) AND a fast page (stops early once quiet). */
-async function settleRender(tabId: number): Promise<void> {
+async function settleRender(tabId: number, signal?: AbortSignal): Promise<void> {
     const measure = async (): Promise<number> => {
         try { const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: () => document.body?.innerHTML.length || 0 }); return (r?.result as number) || 0; }
         catch { return -1; }   // page gone / not scriptable → signal "stop"
@@ -466,7 +468,8 @@ async function settleRender(tabId: number): Promise<void> {
     const start = Date.now();
     let last = -1, quietSince = 0;
     while (Date.now() - start < RENDER_SETTLE_MAX_MS) {
-        await new Promise((r) => setTimeout(r, RENDER_POLL_MS));
+        await sleepOrAbort(RENDER_POLL_MS, signal);
+        if (signal?.aborted) break;
         const len = await measure();
         if (len < 0) break;                                   // page unscriptable → snapshot whatever's there
         if (len === last) { if (!quietSince) quietSince = Date.now(); if (Date.now() - quietSince >= RENDER_QUIET_MS) break; }
@@ -488,12 +491,23 @@ async function emulateForeground(tabId: number): Promise<boolean> {
     } catch { /* best-effort */ }
     return true;
 }
+/** Sleep `ms`, or less when `signal` aborts first. Never rejects: the caller checks the signal. */
+function sleepOrAbort(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+        const end = (): void => { clearTimeout(t); signal?.removeEventListener("abort", end); resolve(); };
+        const t = setTimeout(end, ms);
+        signal?.addEventListener("abort", end, { once: true });
+        if (signal?.aborted) end();
+    });
+}
 /** Resolve when tab `tabId` finishes loading (status "complete"), or after `timeoutMs` — whichever first, so a
  *  page that never fully settles still gets snapshotted. Best-effort; never rejects. */
-function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {
+function waitForTabComplete(tabId: number, timeoutMs: number, signal?: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
         let done = false;
-        const finish = (): void => { if (done) return; done = true; try { chrome.tabs.onUpdated.removeListener(onUpd); } catch { /* ignore */ } clearTimeout(timer); resolve(); };
+        const finish = (): void => { if (done) return; done = true; try { chrome.tabs.onUpdated.removeListener(onUpd); } catch { /* ignore */ } clearTimeout(timer); signal?.removeEventListener("abort", finish); resolve(); };
+        signal?.addEventListener("abort", finish, { once: true });
+        if (signal?.aborted) queueMicrotask(finish);
         const onUpd = (id: number, info: { status?: string }): void => { if (id === tabId && info.status === "complete") finish(); };
         chrome.tabs.onUpdated.addListener(onUpd);
         const timer = setTimeout(finish, timeoutMs);
@@ -581,7 +595,9 @@ function isIncognitoAllowed(): Promise<boolean> {
  *   · incognito=FALSE → a normal background tab: carries the user's session (cookies). Credentialed-weight
  *                       (one-time grant, always-prompt). The snapshot HTML flows through the same
  *                       classify + HTML→Markdown path as a raw fetch either way. */
-export async function fetchRenderedContent(url: string, incognito: boolean, cdp: boolean, judge?: HopJudge): Promise<FetchResult> {
+export async function fetchRenderedContent(url: string, incognito: boolean, cdp: boolean, judge?: HopJudge, signal?: AbortSignal): Promise<FetchResult> {
+    const aborted = (): DOMException => new DOMException("Aborted", "AbortError");
+    if (signal?.aborted) throw aborted();
     if (incognito && !(await isIncognitoAllowed())) {
         throw new Error(`A private (no-session) rendered fetch needs the extension allowed in Incognito, which is off. Retry with credentials:true to render in the user's own session instead (it asks them once). If they would rather keep it private, tell them how to allow it: ${incognitoEnableSteps(undefined, chrome.runtime.id)}`);
     }
@@ -605,6 +621,7 @@ export async function fetchRenderedContent(url: string, incognito: boolean, cdp:
     }
     if (tabId == null) { await pending?.dispose(); throw new Error(`Couldn't open a ${incognito ? "private " : ""}tab to render "${url}".`); }
     try {
+        if (signal?.aborted) throw aborted();
         // A tab the extension opened to read a page: nothing in it starts an agent (SITE_ACCESS_SLICE3.md, Q17). Inside the
         // try, so a throw here still closes the tab and releases the guard's lock.
         noteAgentTab(tabId, "");
@@ -613,8 +630,10 @@ export async function fetchRenderedContent(url: string, incognito: boolean, cdp:
         // so focus/visibility-gated loads run — only when the user enabled CDP (it attaches the debugger).
         if (cdp) { try { emulated = await emulateForeground(tabId); } catch { /* best-effort */ } }
         for (let hops = 0; ; hops++) {
-            await waitForTabComplete(tabId, RENDER_LOAD_TIMEOUT_MS);
-            await settleRender(tabId);   // scroll pass + wait for the DOM to go quiet (network-idle proxy)
+            await waitForTabComplete(tabId, RENDER_LOAD_TIMEOUT_MS, signal);
+            if (signal?.aborted) throw aborted();
+            await settleRender(tabId, signal);   // scroll pass + wait for the DOM to go quiet (network-idle proxy)
+            if (signal?.aborted) throw aborted();
             const hit = guard?.blocked();
             if (!hit) break;
             // A navigation the rule stopped, its request never sent: judged like a fetch's hop. A followed one widens the
