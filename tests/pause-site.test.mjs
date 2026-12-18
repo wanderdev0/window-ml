@@ -292,6 +292,27 @@ test("by the tokens, these are not the call and draw nothing: a span ending at a
     for (const [why, code, needle] of drops) assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run" })), false, why);
 });
 
+test("the token after the member's name must be `(`: a span from the name over an assignment or a comma, ending at a later call's `)`, is dropped", async () => {
+    const call = "ml.sh.run";
+    // The control: the same names written as a call keep the site, so the drop below is the `(` check and nothing else.
+    assert.deepEqual((await askWith({ code: "ml.sh.run(f(x))", span: { line: 1, col: 0, endLine: 1, endCol: 15 }, call })).site, { line: 1, col: 0, endLine: 1, endCol: 15 });
+    assert.equal("site" in (await askWith({ code: "ml.sh.run = f(x)", span: { line: 1, col: 0, endLine: 1, endCol: 16 }, call })), false, "the name, `=`, then a call");
+    assert.equal("site" in (await askWith({ code: "g(ml.sh.run, f(x))", span: { line: 1, col: 2, endLine: 1, endCol: 17 }, call })), false, "the name, `,`, then a call");
+});
+
+test("a span must start ON the member's name: one column early, in the indentation before the call, is dropped", async () => {
+    const code = "if x:\n    ml.sh.run(a)", call = "ml.sh.run";
+    assert.deepEqual((await askWith({ code, span: { line: 2, col: 4, endLine: 2, endCol: 16 }, call })).site, { line: 2, col: 4, endLine: 2, endCol: 16 }, "the exact span is kept");
+    assert.equal("site" in (await askWith({ code, span: { line: 2, col: 3, endLine: 2, endCol: 16 }, call })), false, "one column early");
+});
+
+test("a column past its own line's end is dropped, even where that offset lands on the call on the next line", async () => {
+    // Line 1 is five characters; column 10 on it, counted on through the newline, is where line 2's call starts.
+    const code = "x = 1\nr = ml.sh.run(a)", call = "ml.sh.run";
+    assert.deepEqual((await askWith({ code, span: { line: 2, col: 4, endLine: 2, endCol: 16 }, call })).site, { line: 2, col: 4, endLine: 2, endCol: 16 }, "the call in its own line's columns is kept");
+    assert.equal("site" in (await askWith({ code, span: { line: 1, col: 10, endLine: 1, endCol: 22 }, call })), false, "line-1 columns running onto line 2");
+});
+
 test("code the tokens cannot account for (an unterminated string anywhere in the cell) keeps no site", async () => {
     const code = 'r = await ml.sh.run(["a"])\ns = "never closed', needle = 'ml.sh.run(["a"])';
     assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run" })), false);
