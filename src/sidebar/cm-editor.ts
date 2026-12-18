@@ -238,16 +238,21 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         const status = completionStatus(view.state);
         if (status === "active") return takeRow(view);
         if (status !== "pending") return false;
+        // What the Tab saw. If the text or the caret moved before the answer, the person has gone on typing: the Tab is dropped,
+        // neither taken as a row at a caret it never saw nor turned into an indent.
+        const { doc, selection } = view.state;
         let waited = 0;
         const timer = setInterval(() => {
-            if (!view.dom.isConnected || ++waited > 40) { clearInterval(timer); return; }
+            if (!view.dom.isConnected || view.state.doc !== doc || !view.state.selection.eq(selection)) { clearInterval(timer); return; }
             const now = completionStatus(view.state);
-            if (now === "pending") return;
+            // Still asking after ~1 s: the Tab does what it would have done with no list.
+            if (now === "pending" && ++waited <= 40) return;
             clearInterval(timer);
             if (now !== "active" || !takeRow(view)) indentMore(view);
         }, 25);
         return true;
     } }] : [];
+    // JavaScript for highlighting only: its global-scope completion stays off (the console's names come from `suggest`).
     const language = options.language === "plain" ? [] : options.language === "javascript" ? javascript() : python();
     return [
         numbering.of(gutterFor(!!options.lineNumbers)),
