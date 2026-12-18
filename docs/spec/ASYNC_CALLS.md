@@ -1449,8 +1449,7 @@ A call that waits on an ask is never held apart from its message: no production 
 (the "answer `ask` first, push the answer later" path in `ml-wire-serve.ts` is unused), so every nested ask is awaited
 inside the worker's `ML_CALL` handler while the offscreen document's `chrome.runtime.sendMessage` stays pending. When
 the worker stops, that promise rejects at once (about 50 ms after `ServiceWorker.stopAllWorkers`, measured in
-`tests/e2e/ask-after-restart.spec.mjs`). An earlier draft of this section said the call hung until the cell's cap; it
-does not.
+`tests/e2e/ask-after-restart.spec.mjs`).
 
 What the cell reads. The offscreen document cannot tell a call that waited on a card from one whose effect already ran
 (an `ml.sh` program started, a fetch made), so both `ML_CALL` relays (the Python cell's and the JS sandbox's) answer a
