@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 
 const session = {};
 /** Per-test control of `session.get`: `failures` rejections left (Infinity: always), and every call counted. */
-const ctl = { failures: 0, gets: 0, sets: 0, removes: 0 };
+const ctl = { failures: 0, gets: 0, sets: 0, removes: 0, hold: null };
 const isTaskKey = (x) => String(x).startsWith("ml_tasks:");
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`, sendMessage: async () => ({}) },
@@ -22,6 +22,8 @@ globalThis.chrome = {
                 const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session);
                 if (keys.some(isTaskKey)) {
                     ctl.gets++;
+                    // A held read: the next one waits for `hold.open(fail)`, then rejects (fail) or answers from the store.
+                    if (ctl.hold) { const h = ctl.hold; ctl.hold = null; h.reached = true; if (await h.gate) throw new Error("storage unavailable"); }
                     if (ctl.failures > 0) { ctl.failures--; throw new Error("storage unavailable"); }
                 }
                 return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]])));
@@ -54,7 +56,14 @@ const three = () => [row("tparked", { status: "done", delivered: false }), row("
 function seed(runId, rows, failures) {
     session[KEY(runId)] = structuredClone(rows);
     dropAllTaskMemory();
-    ctl.failures = failures; ctl.gets = 0; ctl.sets = 0; ctl.removes = 0;
+    ctl.failures = failures; ctl.gets = 0; ctl.sets = 0; ctl.removes = 0; ctl.hold = null;
+}
+/** Holds the next task-table read until `open(true)` (it rejects) or `open(false)` (it answers from the store). */
+function holdRead() {
+    const h = { reached: false, open: null, gate: null };
+    h.gate = new Promise((r) => { h.open = r; });
+    ctl.hold = h;
+    return h;
 }
 /** One detached plain exec; `end` settles it. */
 function task(runId) {
@@ -183,4 +192,69 @@ test("f: Stop on a stored row while the read keeps failing returns null and chan
     await settle();
     assert.ok(r2 && "confirmed" in r2, "the second Stop answers");
     assert.equal(taskRowsOf(runId).find((x) => x.id === "tparked")?.personStopped, true, "the row is personStopped");
+});
+
+// --- persists that wait on one read ---
+
+test("g: three persists that waited on one read which then fails: one persist-failed/unread record with persists 3, nothing written", async () => {
+    const runId = newRun();
+    const before = three();
+    seed(runId, before, 0);
+    const h = holdRead();
+    const p = hydrateTasks(runId);
+    assert.ok(h.reached, "the read is in flight");
+    task(runId); task(runId); task(runId);   // each detach persists once, and each waits on the read
+    await settle();
+    assert.equal(ctl.sets, 0, "nothing written while the read is in flight");
+    h.open(true);
+    await p;
+    await settle();
+    const skipped = await recs(runId, "persist-failed", "unread");
+    assert.equal(skipped.length, 1, "one record for the one read");
+    assert.equal(skipped[0].detail.persists, 3, "it names the three persists that waited");
+    assert.equal(ctl.gets, 1, "no second read was started by the waiting persists");
+    assert.equal(ctl.sets + ctl.removes, 0, "nothing written after the failure either");
+    assert.deepEqual(stored(runId), before, "the stored array is what it was");
+});
+
+// --- a recovered run stops reading ---
+
+test("h: once a retry has read the run's rows, later persists and hydrates make no further read", async () => {
+    const runId = newRun();
+    seed(runId, three(), 1);
+    await hydrateTasks(runId);
+    const first = task(runId);   // the persist's retry reads and merges
+    await settle();
+    assert.ok(ctl.sets >= 1, "the retry wrote the union");
+    ctl.gets = 0;
+    const second = task(runId);
+    first.end("done");
+    await settle();
+    second.end("done");
+    task(runId);
+    await settle();
+    await hydrateTasks(runId);
+    assert.ok(ctl.sets >= 2, "the later persists did write");
+    assert.equal(ctl.gets, 0, "no read after the recovery");
+});
+
+// --- a collision on the first read ---
+
+test("i: a first read whose only difference is an id collision removes the dropped stored row from storage", async () => {
+    const runId = newRun();
+    seed(runId, [row("tabcdef", { tool: "stored-tool", status: "done" })], 0);
+    const h = holdRead();
+    const p = hydrateTasks(runId);
+    const spy = mock.method(globalThis.crypto, "randomUUID", () => "abcdef00-0000-4000-8000-000000000000");
+    let t;
+    try { t = task(runId); } finally { spy.mock.restore(); }
+    assert.equal(t.id, "tabcdef", "the new task got the stored row's id");
+    h.open(false);
+    await p;
+    await settle();
+    const rows = stored(runId);
+    assert.equal(rows.length, 1, "one row under that id");
+    assert.equal(rows[0].id, "tabcdef");
+    assert.equal(rows[0].tool, "exec", "memory's task is the one stored");
+    assert.equal((await recs(runId, "dropped", "id-collision")).length, 1, "one id-collision record");
 });
