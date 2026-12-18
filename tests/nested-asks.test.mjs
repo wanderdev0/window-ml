@@ -227,7 +227,7 @@ test("an approve that lands after the ask's step ended settles ended with the ra
     } finally { a.unhost(); }
 });
 
-test("red team (e3's R6c): an approve that lands while a LATER step runs settles ended: the run running is not the ask's step running", async () => {
+test("an approve that lands while a LATER step runs settles ended: the run running is not the ask's step running (the shape of e3's R6c)", async () => {
     let current = 7;
     const h = run({ running: (seq) => seq === current });
     try {
@@ -278,7 +278,7 @@ test("an ask raised with outlivesStep (the arrival cards) is allowed when approv
     } finally { a.unhost(); }
 });
 
-test("red team: outlivesStep counts only on the request itself: facts carrying it, a truthy non-true value, do not exempt the ask", async () => {
+test("outlivesStep counts only on the request itself: facts carrying it, a truthy non-true value, do not exempt the ask", async () => {
     for (const ask of [
         { kind: "sh", facts: { ...FACTS, outlivesStep: true } },
         { kind: "sh", facts: { ...FACTS, ask: { outlivesStep: true } } },

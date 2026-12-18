@@ -153,7 +153,7 @@ test("code with no step to ask on is refused, never asked, and nothing is reques
     } finally { r.close(); }
 });
 
-test("red team (e3's F2): a card approved after its step ended fetches nothing; the code is refused with the raise-time note", async () => {
+test("a card approved after its step ended fetches nothing; the code is refused with the raise-time note (the shape of e3's F2)", async () => {
     let live = true;
     const r = run({ running: () => live });
     try {

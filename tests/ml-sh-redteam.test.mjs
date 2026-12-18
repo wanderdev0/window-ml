@@ -777,7 +777,7 @@ test("ml.sh.put: a new top-level name asks; allowed it is written, declined noth
     }
 });
 
-test("red team (e3's F2): a put's card approved after its step ended writes nothing, and the host discards", T, async () => {
+test("a put's card approved after its step ended writes nothing, and the host discards (the shape of e3's F2)", T, async () => {
     releasePolicies();
     const host = useHost(putHost());
     let live = true;
