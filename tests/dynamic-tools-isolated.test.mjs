@@ -61,11 +61,12 @@ test("a second dot reaches nothing, arguments that are not one object are refuse
         for (const f of [() => ml.dynamicTools.srv1.search.x(), () => ml.dynamicTools.srv1.search("q"), () => ml.dynamicTools.srv1.search([1]), () => ml.dynamicTools.srv1.search(null)]) {
             try { await f(); r.push("ran"); } catch (e) { r.push(e.name); }
         }
+        try { await ml.dynamicTools.srv1.search("q"); } catch (e) { r.push(e.message); }
         ml.dynamicTools.x = 1; ml.dynamicTools.srv1.y = 1;
         r.push(typeof ml.dynamicTools.x === "object", typeof ml.dynamicTools.srv1.y);
         r.push(typeof ml.dynamicTools.then, typeof ml.dynamicTools.srv1.then);
         return r;`);
-    assert.deepEqual(valueOf(out), ["undefined", "TypeError", "TypeError", "TypeError", "TypeError", true, "function", "undefined", "undefined"]);
+    assert.deepEqual(valueOf(out), ["undefined", "TypeError", "TypeError", "TypeError", "TypeError", "ml.dynamicTools.srv1.search takes its arguments as one object", true, "function", "undefined", "undefined"]);
     assert.equal(asked.length, 0);
 });
 

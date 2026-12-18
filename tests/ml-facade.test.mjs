@@ -258,6 +258,13 @@ test("ml.dynamicTools refuses two positional arguments, a non-dict and a dict wi
     const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
         `out["errs"] = []\n${cases.map((c) => `try:\n    ${c}\nexcept TypeError as e:\n    out["errs"].append(str(e))`).join("\n")}\nfor f in (lambda: setattr(ml.dynamicTools, "x", 1), lambda: setattr(ml.dynamicTools.srv1, "x", 1), lambda: setattr(ml.dynamicTools.srv1.search, "x", 1)):\n    try:\n        f()\n    except AttributeError as e:\n        out["errs"].append(str(e))`);
     assert.equal(out.errs.length, cases.length + 3, JSON.stringify(out));
+    assert.deepEqual(out.errs.slice(0, cases.length), [
+        "ml.dynamicTools.srv1.search takes one dict of arguments, or keywords",
+        "ml.dynamicTools.srv1.search takes its arguments as a dict, got str",
+        "ml.dynamicTools.srv1.search takes one dict of arguments, or keywords",
+        "a bundle id is a string",
+        "a function name is a string",
+    ]);
     assert.deepEqual(out.errs.slice(cases.length), ["ml is read-only", "ml is read-only", "ml is read-only"]);
     assert.equal(sent.length, 0);
 });

@@ -210,6 +210,31 @@ test("a bundle and a function given by their ids, not their display names, are t
     } finally { r.close(); }
 });
 
+// --- every sentence a call can get, word for word (each read only by code that wrote ml.dynamicTools first) ---
+
+test("the sentences: a non-string bundle or function, arguments that are not one object, a tool with no card, and a tool that failed", async () => {
+    const r = run();
+    const { registerLocalTools: reg } = await import("../src/sw/sw-local-tools.ts");
+    try {
+        assert.deepEqual(await outcome(dynamicToolCall(r.ctx(), [1, "search", {}])), { code: "BadRequest", message: "ml.dynamicTools takes a bundle id and a function name, as ml.dynamicTools.<bundle>.<fn>(args)" });
+        assert.deepEqual(await outcome(dynamicToolCall(r.ctx(), ["srv1", null, {}])), { code: "BadRequest", message: "ml.dynamicTools takes a bundle id and a function name, as ml.dynamicTools.<bundle>.<fn>(args)" });
+        for (const bad of ["q", [1], 3])
+            assert.deepEqual(await outcome(dynamicToolCall(r.ctx(), ["srv1", "search", bad])), { code: "BadRequest", message: "ml.dynamicTools: a function takes its arguments as one object of named values" }, JSON.stringify(bad));
+        assert.deepEqual(await outcome(dynamicToolCall(r.ctx(), ["srv2", "send", {}])), { code: "Denied", message: 'ml.dynamicTools: "srv2.send" is not one of this run\'s tools' });
+        // A remote tool with no render: none the factory builds, so this one is made by hand.
+        reg(r.runId, [{ name: "bare__fn", description: "", parameters: {}, requiresApproval: true, capabilities: [], remote: { via: "openwebui", toolId: "bare", fn: "fn" }, run: () => "x" }], { model: null, driverSees: false, visionModel: null });
+        assert.deepEqual(await outcome(dynamicToolCall(r.ctx(), ["bare", "fn", {}])), { code: "Failed", message: 'ml.dynamicTools: "bare.fn" has no card to ask with' });
+        assert.equal(asks(r.runId).length, 0, "none of them asked");
+    } finally { r.close(); }
+    const t = run();
+    answer = () => ({ error: "quota exceeded" });
+    try {
+        const p = outcome(dynamicToolCall(t.ctx(), ["srv1", "search", { q: "x" }]));
+        await answerCard(t.runId, true);
+        assert.deepEqual(await p, { code: "Failed", message: 'ml.dynamicTools: "srv1.search": quota exceeded' });
+    } finally { answer = () => ({ result: "R" }); executed.length = 0; t.close(); }
+});
+
 // --- the card: the top-level call's own, for the arguments the worker received ---
 
 test("the card is the top-level call's render, byte for byte, over every given function and every order of its arguments", async () => {
