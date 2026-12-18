@@ -17,8 +17,9 @@ import type { FramedFile } from "../attached-files";
 import type { StartRunPayload, RebuildConfig } from "../contract/contract-messages";
 import { promptSurfaceClause, promptSurfaceOf } from "./prompt-surface";
 import { stepBudget } from "./step-budget";
-import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
-import { buildDereferenceTool, withComposeNote } from "../tools/tools";
+import { UNATTENDED_EXEC_NOTE, UNATTENDED_PY_NOTE, AGENT_SYSTEM, CALL_TITLE_CLAUSE, VISION_CLAUSE, tooltokensClause, shadowClause, SHADOW_TRIGGER_TOOLS, IFRAME_CLAUSE, SHADOW_EXEC_NOTE, SELF_CLAUSE, LINKS_CLAUSE, PIPE_CLAUSE, PYTHON_CLAUSE, lifetimesClause, EXEC_COMPUTE_CLAUSE, shellClause, UNATTENDED_CLAUSE, NAV_OFF_CLAUSE, currentClause, STEP2_TOOLS, STEP2_CODE, HUD_PROSE_QUIET, HUD_PROSE_PROGRESS, framePrompt } from "./prompts";
+import { buildDereferenceTool, withCodeSurvey, withComposeNote } from "../tools/tools";
+import { dropsFromOffer } from "../tools/tool-registry";
 import { PAGE_CONTEXT_HEAD } from "./output-clip";
 import { secretsSystemSection } from "../tools/secrets-docs-arm";
 import { DEFAULT_CONFIG } from "../contract/contract-config";
@@ -88,6 +89,9 @@ export interface AssemblyOptions {
     answer?: boolean;
     /** the person turned `ml.sh` on (the worker sets it for a run it builds): the prompt says terminal access may exist */
     shell?: boolean;
+    /** The person turned `functionSurface` on. The WORKER sets it, from the settings, for a run it builds; a page's run
+     *  never does. Tools whose registry `fn` form the run can call from code leave the offer (`dropsFromOffer`). */
+    functionSurface?: boolean;
     images?: (string | HTMLImageElement)[];
 }
 
@@ -129,7 +133,7 @@ export interface AssembledRun {
  * @param opts what the run should contain
  * @returns the assembled run
  */
-export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, model = null, vision = null, unattended = false, navigate = true, crossOrigin = false, toolTokens = false, answer = false, shell = false, images = [] }: AssemblyOptions = {}): Promise<AssembledRun> {
+export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, extraTools = [], serverTools = [], commanderTools = false, system = null, systemAppend = null, model = null, vision = null, unattended = false, navigate = true, crossOrigin = false, toolTokens = false, answer = false, shell = false, functionSurface = false, images = [] }: AssemblyOptions = {}): Promise<AssembledRun> {
     let toolset = [...(tools || ml.domTools || []), ...extraTools];
     // `answer` is for a CALLER that wants elements or a curated block back (`AgentResult.elements`), not for a person
     // reading the reply, which embeds outputs inline. So the default kit leaves it out unless asked; a `tools` list
@@ -293,7 +297,12 @@ export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, 
     // output rather than the truncated copy the model was shown. The run loop answers it (agent-loop's derefLocally);
     // this only advertises the schema.
     if (toolTokens) toolset = [...toolset, buildDereferenceTool(ml.defineTool)];
-    toolset = modelFacing(toolset, { unattended, autoRO, autoPy, toolTokens });
+    // The function surface (docs/spec/FUNCTION_SURFACE.md): a tool the run can call as a function from code leaves the
+    // offer. Which tools, and under what condition, is registry data; this reads nothing else.
+    const offered = toolset.map(t => t.name);
+    const codeSurvey = functionSurface && offered.some(n => dropsFromOffer(n, { functionSurface, names: offered, autoApproveReadonly: autoRO }));
+    if (codeSurvey) toolset = toolset.filter(t => !dropsFromOffer(t.name, { functionSurface, names: offered, autoApproveReadonly: autoRO }));
+    toolset = modelFacing(toolset, { unattended, autoRO, autoPy, toolTokens, codeSurvey });
     const byName = Object.fromEntries(toolset.map(t => [t.name, t]));
     const toolDefs = toolset.map(t => ({
         type: "function",
@@ -304,7 +313,7 @@ export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, 
     const systemPrompt = composeSystemPrompt({
         system, systemAppend, names, vision: hasCap("vision"), toolTokens, answer: !!byName.answer, pierceClosed,
         pipe: toolset.some(t => !!(t.parameters?.properties as Record<string, unknown> | undefined)?.pipe),
-        current: !!(selfIntro && autoRO), unattended, navigate, shell, ...lifetimeFigures(agentCfg),
+        current: !!(selfIntro && autoRO), unattended, navigate, shell, codeSurvey, ...lifetimeFigures(agentCfg),
     });
 
     return {
@@ -321,7 +330,7 @@ export async function assembleRun(ml: AssemblyMl, task: string, { tools = null, 
  * @param facts the run's facts the texts depend on
  * @returns the tools the model is shown
  */
-export function modelFacing(toolset: MlTool[], { unattended = false, autoRO = false, autoPy = false, toolTokens = false }: { unattended?: boolean; autoRO?: boolean; autoPy?: boolean; toolTokens?: boolean }): MlTool[] {
+export function modelFacing(toolset: MlTool[], { unattended = false, autoRO = false, autoPy = false, toolTokens = false, codeSurvey = false }: { unattended?: boolean; autoRO?: boolean; autoPy?: boolean; toolTokens?: boolean; codeSurvey?: boolean }): MlTool[] {
     // Unattended run: no human to approve, so shape the toolset for read-only autonomy. exec and
     // python_exec are kept ONLY when their read-only auto-approve path is configured on (a readonly
     // survey / the hardened sandbox run without a prompt); otherwise every call would need approval,
@@ -348,7 +357,8 @@ export function modelFacing(toolset: MlTool[], { unattended = false, autoRO = fa
     // A split tool's mechanics: a pointer into agent_api_docs, or the text itself without that tool (tool-details.ts).
     toolset = withToolDetails(toolset);
     // The compose hint: said once in `interactives`' description instead of in every findByText/interactives result.
-    toolset = withComposeNote(toolset);
+    // With the survey tools dropped (`codeSurvey`), exec carries it instead, in place of "prefer a dedicated tool".
+    toolset = codeSurvey ? withCodeSurvey(toolset) : withComposeNote(toolset);
     // THE MODEL'S OWN ACCOUNT of each call, offered on every tool. Injected into the TOOLSET and not only into
     // the model-facing `toolDefs`, which matters in three places at once: the background run's descriptors are
     // built from the toolset too (so one injection covers both loops), and both the loop's `validateArgs` and the
@@ -374,6 +384,8 @@ export interface PromptFacts {
     unattended?: boolean; navigate?: boolean;
     /** `ml.sh` is turned on: tell the model terminal access may exist (when a script tool can call it) */
     shell?: boolean;
+    /** The run surveys in code: the page-survey tools were dropped for it (`functionSurface`), so step 2 says exec. */
+    codeSurvey?: boolean;
     /** The lifetimes list's figures (`lifetimeFigures`); absent, the settings' defaults. */
     idleMin?: number; capMin?: number;
 }
@@ -400,7 +412,7 @@ export function lifetimeFigures(cfg: Partial<Pick<MlPublicConfig, "pythonIdleMin
  */
 export function composeSystemPrompt(f: PromptFacts): string {
     const has = (n: string): boolean => f.names.includes(n);
-    let systemPrompt = f.system || AGENT_SYSTEM;
+    let systemPrompt = f.system || (f.codeSurvey ? AGENT_SYSTEM.replace(STEP2_TOOLS, STEP2_CODE) : AGENT_SYSTEM);
     if (!f.system) {
         // Adapt the default prompt to what the toolset can actually do.
         systemPrompt += CALL_TITLE_CLAUSE;   // every tool with parameters carries it, so the instruction is unconditional

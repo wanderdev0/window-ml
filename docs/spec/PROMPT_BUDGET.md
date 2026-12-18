@@ -331,6 +331,27 @@ detached text is one exec call answered with it, against the same call answered 
   drives.
 - The panel interview on the detached text (as `python-detach`) is still owed.
 
+## fetch_url's lease: `expect_ms`, a sentence, and a fetch task in the lifetimes list (2026-12-16)
+
+A worker-built run's `fetch_url` now detaches past its lease (ASYNC_CALLS.md, mode 1), as `exec` did above. Not measured
+on a backend: the figures are characters and an estimate of tokens at four characters each. No run of two spaces in any
+of them (`tests/fetch-lease.test.mjs`).
+
+| Where | Who pays | Characters | ~Tokens |
+| --- | --- | --- | --- |
+| fetch_url's description gains `FETCH_DETACH_DESC` | every call of a run the worker builds with fetch_url | 128 (127 and a space) | 32 |
+| fetch_url's `expect_ms` parameter (`FETCH_EXPECT_PARAM`) | the same | 175, plus the key and its type | 44 |
+| the lifetimes list's "A fetch: this turn." becomes "A fetch task: until you answer, or 5 min." | every run with the default prompt | +22 (19 to 41) | 6 |
+| `fetchDetachedText` | once, when a fetch detaches | 354 (no `expect_ms`) | 89 |
+| `fetchCancelText` | once, when a cancel aborts it | 77 | 19 |
+| `FETCH_TAIL_ABSENT` | a `task` tail on a running fetch | 36 | 9 |
+
+- A page-built run pays none of the first two: `withFetchLease` is applied only in `leasedFetchTool`, the fetch_url a
+  worker-built run is given.
+- Every stage of the worker fetch path takes the call's abort (the request and its judged hops, the Markdown ladder, a
+  rendered tab, the `ask` reader's model call), so the cancel has one text, and it claims only the stop it made.
+- The late result is fetch_url's own text through its own formatter: nothing new for the model to read there.
+
 ## `task` reaches every run with `python_exec` (2026-11-12)
 
 A `python_exec` cell of a worker-hosted run now detaches past its lease (ASYNC_CALLS.md mode 1), so `task` is offered
@@ -608,3 +629,96 @@ the shell on; the size texts never carry it.
 Paid only by a call that stops, once; nothing is added to any prompt. "Nothing it computed, printed or added was kept"
 is true of the interpreter (the answer set is restored, no value or log comes with the error); a program `ml.sh`
 started or an `ml.embed` request made before the stop is not undone, and the text does not claim it is.
+
+## 2026-12-18: a run with no tab, after P3 (JS_SANDBOX.md, "The text")
+
+Measured from the functions in `src/sw/no-tab.ts` on this branch and on main (#2427). Chars are exact; words stand in
+for tokens. No text has a run of two spaces.
+
+The start clause (`noTabExecClause`), in `NO_TAB_CONTEXT` and the resumed-with-no-tab note, once per run with `exec`.
+Tier 1 gave it only with `autoApproveReadonly` on; P3 gives it in both settings:
+
+| Clause | Tier 1 (main) | P3 |
+| --- | --- | --- |
+| on, `ml.sh` offered | 100 chars, 16 words | 261 chars, 43 words |
+| on, no `ml.sh` | 91, 15 | 243, 41 |
+| off, `ml.sh` offered | none | 236, 39 |
+| off, no `ml.sh` | none | 218, 37 |
+
+C2 (`noTabExecNoPage`), paid by each `exec` that reaches for the page, names a world, or whose survey threw or declined.
+It no longer names `ml.sh` or what the survey reads:
+
+| C2 | Tier 1 (main) | P3 |
+| --- | --- | --- |
+| `python_exec` offered | 235 (`ml.sh` offered) / 226 chars | 199 chars, 37 words |
+| no `python_exec` | 198 / 189 | 162, 32 |
+
+Removed, so no call pays them: C3 (`noTabExecOutside`, an out-of-dialect script's refusal: 151 chars with a short reason,
+up to 316 with a reason at its 200-character cap) and C4 (`noTabExecOff`, every `exec` with `autoApproveReadonly` off: 151
+chars, 132 without `python_exec`). An out-of-dialect script now asks the person, and approved, runs in the sandbox.
+
+The clause says "anything else that needs no page" because a script that reaches for the page runs nowhere, approved or
+not: it reads C2.
+
+## 2026-12-16: the function surface switch (`functionSurface`, docs/spec/FUNCTION_SURFACE.md)
+
+With the switch on, and read-only `exec` auto-approved, a run the worker builds is not offered the seven page-survey
+tools, and four texts say to survey in `exec` instead. With the switch off (the default) nothing changes: zero
+characters, byte-identical text (`tests/function-surface.test.mjs`). Measured on the first request of a worker-built
+run (the worker's real tools, tool tokens on, no vision model); characters, and tokens at four characters each.
+
+| Part | Switch off | Switch on | Change |
+| --- | --- | --- | --- |
+| Tool definitions (19 → 12 tools) | 28,008 | 23,032 | −4,976 chars, ~−1,244 tok |
+| System prompt (step 2 replaced) | 7,629 | 7,470 | −159 chars, ~−40 tok |
+| Per request | | | ~−1,280 tok |
+
+The texts added with the switch on: step 2 (`STEP2_CODE`), `exec`'s last sentence (`EXEC_SURVEY_NOTE`, which carries
+the compose hint `interactives` carried) and the `scroll` and `click` rewordings (`CODE_SURVEY_REWORDS`). They are
+included in the figures above.
+
+**Slice 1b: the result hints.** These are not in a request's fixed cost: each is appended to a tool result when that
+result is produced, and is paid once, on the turn that reads it. With every tool offered (the switch off), each reads
+as before: zero change. With the survey tools missing and `exec` offered (measured on the helper's output,
+`survey-hints.ts`):
+
+| Hint | Off (chars) | On (chars) | Change |
+| --- | ---: | ---: | ---: |
+| `resee` ("the result") | 41 | 54 | +13 |
+| `resee` (after a scroll) | 68 | 68 | 0 |
+| `readNext` | 36 | 43 | +7 |
+| `where` | 44 | 58 | +14 |
+| `afterNav` | 43 | 52 | +9 |
+| `legend` | 48 | 49 | +1 |
+
+At most +14 characters (~4 tokens) per result that carries one.
+
+## 2026-12-18: a call the worker never answered (`restartedCallText`, `src/offscreen.ts`)
+
+When the service worker stops while a cell's `ml` call is in flight (an eviction, a reload), the offscreen document's
+message to it is rejected, and the cell's call fails with one text, code `Failed`, from both relays (the Python cell's
+and the JS sandbox's). Before, the cell read Chrome's own transport message there, which named the extension's
+messaging, not what happened to the call.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `ml.<name>: the extension restarted before this call answered. It may not have run.` | 78 (`sh`) to 81 (`fetch`, `table`) | ~20 |
+
+Paid only by a call a stopped worker never answered, once, in the cell's error (the model reads it only through the
+cell's output); nothing is added to any prompt. "It may not have run" is the true claim: the document cannot tell a
+call that waited on a card from one whose effect already happened.
+
+## 2026-12-18: a cell that could not be sent to its sandbox (`CELL_NOT_SENT`, `src/js-sandbox/js-host.ts`)
+
+When the post that hands a cell's code to its sandbox worker throws (a structured-clone or an allocation failure), the
+cell is answered with one sentence, from both sandboxes: the `python_exec` result's error and the JS cell's message.
+Before, the Python cell read the browser's own error text (a `DataCloneError` naming `postMessage`), and the JS cell
+read nothing, or was answered only by its kill.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `Not run: this cell could not be sent to the sandbox. Nothing of it ran; the next cell runs as usual.` | 100 | ~25 |
+
+Paid only by a cell whose entry post threw, once, in the cell's result (the model reads it only there); nothing is added
+to any prompt. By ruling it names no cause and gives no size advice: the document cannot tell a clone failure from an
+allocation failure, and a guess at either would send the model after the wrong fix.

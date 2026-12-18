@@ -30,6 +30,7 @@ import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
 import { notesByLine } from "../code/annotate";
 import { followDrag } from "../drag";
+import { TabStrip } from "../tab-strip";
 import {
     openCtxMenu, ClickableImg, Code, panelCodeLinks, CopyBtn, SheetChip, inlineText, stepKey, cursorTipOn, cursorTipPlain, PointerChip, TipText,
     highlightToken, highlightEl, clearHighlight, tokenHover, pickedHover,
@@ -1638,14 +1639,8 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
                 RESHAPED at the moment the result landed: a bare label became a tab row, everything under it
                 moved, and the surface you had been watching for the last ten seconds turned into a different
                 one. The header of a pane should not depend on what happens to be in it. */}
-            <div class="bench-tabs" role="tablist">
-                {sections.map((x) => (
-                    <button key={x.id} role="tab" aria-selected={!onVars && x.id === active?.id}
-                        class={`bench-tab${!onVars && x.id === active?.id ? " on" : ""}${x.id === "error" ? " err" : ""}`}
-                        onClick={() => setPinned(x.id)}>{x.label}</button>
-                ))}
-                {vars ? <button role="tab" aria-selected={onVars} class={`bench-tab${onVars ? " on" : ""}`}
-                    onClick={() => setPinned("variables")}>variables</button> : null}
+            <TabStrip tabs={[...sections.map((x) => ({ id: x.id, label: x.label, err: x.id === "error" })), ...(vars ? [{ id: "variables", label: "variables" }] : [])]}
+                active={onVars ? "variables" : active?.id} onPick={(id) => setPinned(id as PyOutSectionId | "variables")}>
                 {/* While it runs and nothing has printed yet there is no section to name — but the strip
                     still has to be the same height, or it appears from nowhere with the first line. */}
                 {!sections.length && !vars ? <span class="bench-tab dim" aria-hidden="true">output</span> : null}
@@ -1663,7 +1658,7 @@ export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescr
                             : "Timestamps are **hidden** in the bench. Click to show when each line was printed. Settings → Appearance turns them off everywhere."} /></span>
                     </button>
                 ) : null}
-            </div>
+            </TabStrip>
             <div class="bench-outbody">
                 {/* The states that are not a section, each said out loud — an empty pane is
                     indistinguishable from a bench that did not run. There is no "nothing yet" case: until

@@ -3703,11 +3703,18 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
    is what pins the page's code to that variable in the first place. */
 .runlog { font-size: calc(1em * var(--runlog-zoom, 1)); }
 .runlog pre.code { font-size: calc(var(--code-fs, 0.92em) * var(--runlog-zoom, 1)); }
-/* The RUN STATE panel (run-state-view.tsx): the members of the open run's state, grouped by the first part of their
-   id, scrolling as one column. */
-.rstate { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 8px 8px; font-size: 0.92em; }
-.rstate > .hint { padding: 4px 0; margin: 0; }
+/* The RUN STATE panel (run-state-view.tsx), laid out as the Python bench is: the console's editor on top, the bench's
+   divider, then the bench's tab strip over the selected tab (the entries, or the members of the open run's state grouped by
+   the first part of their id). The panes are `.bench-split`'s, so the tab body scrolls and the panel does not.
+   Its text is the bench's: this panel's size is the base the bench's editor takes its 0.88em of (chat.css gives both the
+   one `--code-fs` base), and a row, which is 0.86em of what holds it, is set to that same 0.88em. */
+.rstate { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; font-size: 1em; }
+.rstate > .hint { padding: 4px 8px; margin: 0; }
+.rstate .jt-row { font-size: 0.88em; }
+.rstate-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px 8px 8px; }
 /* When the panel's snapshot was read, in the dock's bar. */
+/* The header row: `as of` and the console's ▶ Run, the time pushed to the right beside the button. */
+.rstate-head { display: flex; align-items: center; justify-content: flex-end; flex: none; gap: 2px; }
 .rstate-asof { color: var(--fg-faint); font-size: 0.85em; font-variant-numeric: tabular-nums; margin-left: auto; padding-right: 4px; }
 /* A group of members (`run`, `grants`), headed by its name, which folds it. */
 .rstate-group { margin-top: 4px; }
@@ -3771,10 +3778,10 @@ html[data-lane-focus="answer"] .msg.asst { opacity: 1; }
 .rstate-note-input:focus { border-bottom-color: var(--border); color: var(--fg); font-style: normal; }
 /* The line that adds a watch, at the end of the group, and the console's line: an input that looks like the next row
    until it is used. */
-.rstate-watch-input, .rstate-console-input { flex: 1 1 auto; min-width: 0; font: inherit; color: var(--fg); background: none; border: 0;
+.rstate-watch-input { flex: 1 1 auto; min-width: 0; font: inherit; color: var(--fg); background: none; border: 0;
     border-bottom: 1px dashed transparent; padding: 0; outline: none; }
-.rstate-watch-input::placeholder, .rstate-console-input::placeholder { color: var(--fg-faint); font-style: italic; }
-.rstate-watch-input:focus, .rstate-console-input:focus { border-bottom-color: var(--border); }
+.rstate-watch-input::placeholder { color: var(--fg-faint); font-style: italic; }
+.rstate-watch-input:focus { border-bottom-color: var(--border); }
 /* A watch's COMPLETION LIST: hung under the input row, over the members below it, one name per line with what it
    holds (`[12]`, `{4}`, `()`) dimmed at the end. */
 .rstate-watch-add { position: relative; }
