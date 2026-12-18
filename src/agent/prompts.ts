@@ -124,6 +124,7 @@ export const CALL_TITLE_CLAUSE =
     "not a sentence, and never an explanation of the tool itself.";
 import { PIPE_SYNTAX } from "../pointers/text-pipe";
 import { EXEC_DETACHED_MAX_MS } from "./exec-lease";
+import { FETCH_DETACHED_MAX_MS } from "./fetch-lease";
 
 /** The tool-tokens section. `answer`: the run has the `answer` tool, so an output can also go in the block under the
  *  reply; without it, an output is embedded inline only, and the prompt never names a tool the run lacks.
@@ -244,7 +245,7 @@ export const lifetimesClause = (idleMin: number, capMin: number, tokens = true, 
     (idleMin > 0 ? `, or after ${idleMin} min idle between turns` : "") + ". `/files/`: this session. " +
     (tokens ? "`@tool:` values: this session; gone if the extension's worker restarts. " : "") +
     `A detached ${shell ? "\`ml.sh\` call or cell" : "cell"}: runs on after your answer, to its end or ${capMin} min. ` +
-    `An exec task: until you answer, the page changes, or ${EXEC_DETACHED_MAX_MS / 60_000} min. A fetch: this turn. A page-bound task: this page.`;
+    `An exec task: until you answer, the page changes, or ${EXEC_DETACHED_MAX_MS / 60_000} min. A fetch task: until you answer, or ${FETCH_DETACHED_MAX_MS / 60_000} min. A page-bound task: this page.`;
 
 /** A pattern matching {@link lifetimesClause} with any figures, for `siteInstructions` to recognise it as the extension's. */
 export const LIFETIMES_RE: RegExp = new RegExp([7, 0].flatMap((i) => [true, false].flatMap((t) => [true, false].map((sh) => lifetimesClause(i, 8, t, sh))))

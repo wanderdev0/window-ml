@@ -17,7 +17,8 @@ import { VIEWS_PARAM, DOC_PARAMS, docPagesNote, targetRender, lookViews, BOX_OVE
 import type { MlApi } from "../contract";
 import type { MlPublicConfig } from "../contract/contract-config";
 import { visionAnswer, type VisionAnswer } from "../image-gate";
-import type { MlTool, ToolResult } from "../contract/contract-agent";
+import type { MlTool, ToolContext, ToolResult } from "../contract/contract-agent";
+import { offerOf } from "../tools/survey-hints";
 import type { ShotBox, VisionMemory } from "../contract/contract-render";
 import { queryAll, isElement, viewportRect, errText } from "../dom/dom";
 import { pickAccentColorForTarget, annotate } from "../dom/locate";
@@ -483,7 +484,7 @@ export function buildNativeLookTool(ml: Pick<MlApi, "defineTool"> & Partial<MlAp
         },
         // In: the target as a hoverable ref (hover → outline it on the page). No selector → raw args.
         render: (_input, args) => targetRender(args),
-        run: async ({ selector, scope, index, margin, views, _image, _imageLabel, _imageDrawn, _images, _imagesFailed }: { selector?: string; scope?: "viewport" | "page"; index?: number; margin?: number; views?: string[]; _image?: string; _imageLabel?: string; _imageDrawn?: boolean; _images?: { image: string; label: string }[]; _imagesFailed?: string } = {}): Promise<string | ToolResult> => {
+        run: async ({ selector, scope, index, margin, views, _image, _imageLabel, _imageDrawn, _images, _imagesFailed }: { selector?: string; scope?: "viewport" | "page"; index?: number; margin?: number; views?: string[]; _image?: string; _imageLabel?: string; _imageDrawn?: boolean; _images?: { image: string; label: string }[]; _imagesFailed?: string } = {}, ctx?: ToolContext): Promise<string | ToolResult> => {
             // Pages of an attached document the LOOP drew (resolveLookDoc): shown to the driver, one image a page.
             if (_images?.length) return { content: `${docPagesNote(_imageLabel, _imagesFailed)} Shown to you in the next message.`, images: _images };
             // An `@tool:` image pointer the LOOP resolved (it owns the store): show the driver those pixels. Without this
@@ -518,7 +519,7 @@ export function buildNativeLookTool(ml: Pick<MlApi, "defineTool"> & Partial<MlAp
             const multi = shots.length > 1 ? ` (${shots.length} crops: ${shots.map(s => s.label).join(" · ")})` : "";
             // DOM legend of what's IN this crop — actionable selectors beside the pixels. Skip for a
             // downscaled full-page overview (the model shouldn't act on tiny elements from it).
-            const legend = fullPage ? "" : await legendFor(host, selector || null, typeof margin === "number" ? margin : 0);
+            const legend = fullPage ? "" : await legendFor(host, selector || null, typeof margin === "number" ? margin : 0, undefined, offerOf(ctx));
             // Hand the screenshotted element back on the elements side-channel
             // so it's hoverable in `logDebug`/`onStep` (never sent to the model).
             // Guarded: a bad/stub-DOM selector just yields no node.
