@@ -1624,8 +1624,9 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 6. Deny the rest: this call and a later would-ask call of the same task are refused, the later one with "refused: the
    person denied this task's remaining calls that need approval", no card, `cause: "rest"`; another task's call still
    asks.
-7. Deny the rest, then an `allow` policy added: the next call the policy covers runs, with `by`; a call it does not
-   cover is still refused.
+7. Deny the rest, then an `allow` policy added: the next call the policy covers runs (an `ml.sh` call's unasked line
+   names the policy; an `ml.fetch` call's run names it nowhere, a stated limit); a call it does not cover is still
+   refused.
 8. An `always reject` added while a task ask waits: the card settles with `by`, `state: "denied"`, and the code reads
    the attached reason for the same call and policy, byte-identical.
 9. An `allow` added while a task ask waits: the call runs, the card settles with `by`, `state: "allowed"`.

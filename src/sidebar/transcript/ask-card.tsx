@@ -10,6 +10,7 @@ import { rev, focusMode } from "../store";
 import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
 import { askSiteOf } from "../../ask-site";
+import { answeredByPolicy } from "../../task-asks";
 import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { services } from "../services";
 import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
@@ -247,7 +248,10 @@ function AskDone({ a }: { a: StepAsk }) {
     }
     const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : a.kind;
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
-    const outcome = a.state === "pending" ? "answered, waiting for the run" : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
+    const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
+    // The label is the person's text: a text node, never markup.
+    const outcome = policy !== undefined ? <>allowed by the policy "{policy}"</>
+        : a.state === "pending" ? "answered, waiting for the run" : Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
     return (
         <div class={`astep-ask-done ${a.state === "allowed" ? "ok" : "no"}`}>
             Asked to {a.kind === "put" ? "write" : "run"} <code>{argv}</code>: {outcome}{waited}{a.note ? <> — “{a.note}”</> : null}

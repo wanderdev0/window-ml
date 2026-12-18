@@ -281,6 +281,10 @@ export interface StepAsk {
      *  ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not);
      *  `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
     taskEnd?: TaskAskEnd;
+    /** Set when a policy added or changed while the ask waited answered it (`state` "allowed" or "denied"): the policy's
+     *  label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the
+     *  card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it. */
+    by?: { policy: string };
     /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
      *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
      *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
