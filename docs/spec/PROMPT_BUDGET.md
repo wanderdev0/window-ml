@@ -626,3 +626,18 @@ The texts added with the switch on: step 2 (`STEP2_CODE`), `exec`'s last sentenc
 the compose hint `interactives` carried) and the `scroll` and `click` rewordings (`CODE_SURVEY_REWORDS`). They are
 included in the figures above.
 
+
+## 2026-12-18: a call the worker never answered (`restartedCallText`, `src/offscreen.ts`)
+
+When the service worker stops while a cell's `ml` call is in flight (an eviction, a reload), the offscreen document's
+message to it is rejected, and the cell's call fails with one text, code `Failed`, from both relays (the Python cell's
+and the JS sandbox's). Before, the cell read Chrome's own transport message there, which named the extension's
+messaging, not what happened to the call.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `ml.<name>: the extension restarted before this call answered. It may not have run.` | 78 (`sh`) to 81 (`fetch`, `table`) | ~20 |
+
+Paid only by a call a stopped worker never answered, once, in the cell's error (the model reads it only through the
+cell's output); nothing is added to any prompt. "It may not have run" is the true claim: the document cannot tell a
+call that waited on a card from one whose effect already happened.

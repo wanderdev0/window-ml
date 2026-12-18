@@ -242,6 +242,15 @@ type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 const wireByClient = new Map<string, { sandbox: "py" | "js"; post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string> }>();   // state: plumbing — one in-flight cell each
 
 /**
+ * What a cell reads when the service worker never answered its `ml` call: the relay's message was rejected because the
+ * worker stopped (an eviction, a reload) while the call was in flight, whether it waited on a card or was running. This
+ * document cannot tell which, nor whether the call's effect already happened, so the text says only that, and never
+ * Chrome's own transport message (ASYNC_CALLS.md, "After a worker eviction").
+ * @param call the member the cell called (`fetch`, `sh`, …)
+ */
+export const restartedCallText = (call: string): string => `ml.${call}: the extension restarted before this call answered. It may not have run.`;
+
+/**
  * Unbind a Python cell's wire handle at its end, whichever end it is (a result, a kill, a timeout): the entry is the
  * cell's own only while it is Python's and names this cell's run id, so a later bind of the same handle is left alone.
  * @param id the cell's `PY_RUN` id
@@ -597,8 +606,9 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                     if (answer && typeof answer === "object" && "ask" in answer) return;
                     return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
                 })
-                .catch((err: unknown) => {
-                    w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: String((err as Error)?.message || err) } } } });
+                // Rejected: the worker stopped before it answered. Chrome's transport text never reaches the cell.
+                .catch(() => {
+                    w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: restartedCallText(String(call)) } } } });
                 });
             return;
         }
@@ -912,7 +922,7 @@ const jsHost = new JsHost({   // state: plumbing — its workers die with this d
                 if (answer && typeof answer === "object" && "ask" in answer) return;   // the later ML_ANSWER resolves it
                 return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
             })
-            .catch((err: unknown) => failed(String((err as Error)?.message || err)));
+            .catch(() => failed(restartedCallText(call)));   // the worker stopped before it answered (restartedCallText)
     },
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),

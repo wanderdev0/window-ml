@@ -28,7 +28,7 @@ globalThis.chrome = {
         id: "test",
         getURL: (p) => `chrome-extension://test/${p}`,
         onMessage: { addListener: (fn) => listeners.push(fn) },
-        sendMessage: (m) => { sentToWorker.push(m); return Promise.resolve(sendReply(m)); },
+        sendMessage: (m) => { sentToWorker.push(m); const r = sendReply(m); return r instanceof Error ? Promise.reject(r) : Promise.resolve(r); },
     },
 };
 await import("../src/offscreen.ts");
@@ -305,6 +305,63 @@ test("a JS cell's ml.table answer of rows passes as it is", async () => {
         js.w.reply({ id: js.post.id, mlCall: { seq: 1, call: "table", args: ["current"] } });
         await tick(); await tick();
         assert.deepEqual(js.w.posts.at(-1).mlAnswer, { seq: 1, answer: { seq: 1, value: { rows: [[1, 2]] } } });
+        js.w.reply(done(js.post.id));
+        await js.answer;
+    } finally { sendReply = () => undefined; }
+});
+
+// --- a relay the worker never answered (the worker stopped) ---
+
+const CHROME_TEXT = "A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received";
+const restarted = (call) => `ml.${call}: the extension restarted before this call answered. It may not have run.`;
+const rejectWithChrome = (m) => m.type === "ML_CALL" ? new Error(CHROME_TEXT) : undefined;
+/** The error a cell's worker was posted for `seq`, once the relay settled. */
+const answerError = (w, seq) => w.posts.findLast((p) => p.mlAnswer?.seq === seq)?.mlAnswer.answer.error;
+
+for (const call of ["fetch", "sh"]) {
+    test(`a Python cell's ml.${call} the worker never answered reads that the extension restarted, never Chrome's transport text`, async () => {
+        sendReply = rejectWithChrome;
+        try {
+            const py = await pyCell(`rej-py-${call}`, `mlw-rej-py-${call}`);
+            py.w.reply({ id: py.post.id, mlCall: { seq: 1, call, args: [] } });
+            await tick();
+            const err = answerError(py.w, 1);
+            assert.equal(err.code, "Failed");
+            assert.equal(err.message, restarted(call));
+            assert.ok(!/message channel|listener/.test(err.message), "no Chrome text");
+            py.w.reply({ id: py.post.id, ok: true, stdout: "" });
+            await py.answer;
+        } finally { sendReply = () => undefined; }
+    });
+}
+
+test("a JS cell's ml call the worker never answered reads that the extension restarted, never Chrome's transport text", async () => {
+    sendReply = rejectWithChrome;
+    try {
+        const { answer, w, post } = await jsCell("rej-js", "mlw-rej-js");
+        w.reply({ id: post.id, mlCall: { seq: 1, call: "fetch", args: [] } });
+        await tick();
+        const err = answerError(w, 1);
+        assert.equal(err.code, "Failed");
+        assert.equal(err.message, restarted("fetch"));
+        assert.ok(!/message channel|listener/.test(err.message), "no Chrome text");
+        w.reply(done(post.id));
+        await answer;
+    } finally { sendReply = () => undefined; }
+});
+
+test("control: a relay that resolves with an answer is passed to the cell unchanged, in Python and in JS", async () => {
+    sendReply = (m) => m.type === "ML_CALL" ? { seq: m.seq, value: "plain" } : undefined;
+    try {
+        const py = await pyCell("ok-py", "mlw-ok-py");
+        py.w.reply({ id: py.post.id, mlCall: { seq: 1, call: "fetch", args: [] } });
+        const js = await jsCell("ok-js", "mlw-ok-js");
+        js.w.reply({ id: js.post.id, mlCall: { seq: 1, call: "fetch", args: [] } });
+        await tick();
+        assert.deepEqual(py.w.posts.findLast((p) => p.mlAnswer).mlAnswer, { seq: 1, answer: { seq: 1, value: "plain" } });
+        assert.deepEqual(js.w.posts.findLast((p) => p.mlAnswer).mlAnswer, { seq: 1, answer: { seq: 1, value: "plain" } });
+        py.w.reply({ id: py.post.id, ok: true, stdout: "" });
+        await py.answer;
         js.w.reply(done(js.post.id));
         await js.answer;
     } finally { sendReply = () => undefined; }

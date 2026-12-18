@@ -27,10 +27,7 @@ const BOUND_MS = 5_000;
 
 // --- a waiting ask after the worker restarts ---
 
-// The fix turns this row: it deletes the `test.fail` line. Marked so the suite is green while the cell reads Chrome's text;
-// `SHOW_PENDING=1` runs it as a plain test, to read the real failure (the pointer-values.spec.mjs convention).
 test("a Python cell waiting on a nested ask reads that the extension restarted, within 5 s of the worker stopping, never Chrome's transport text, and ends", async () => {
-    test.fail(!process.env.SHOW_PENDING, "the relay passes Chrome's rejection text to the cell");
     test.skip(!HAS_PYODIDE, "needs the bundled Pyodide (npm run fetch-pyodide) — self-skips without it");
     test.setTimeout(150_000);
     // The ask: ml.fetch of a URL the cell was not approved for raises a nested `fetch` ask in an approved cell
