@@ -5,9 +5,9 @@ PR) and any sync between devices. Per device only: see "Out of scope".
 
 ## What it is
 
-Browser tab groups, for the sessions in the chat page's list. A group has a name, one of the browser's nine colours (drawn as the small rounded square a browser tab
-group uses, never a circle, which reads as a row's status dot), a folded or open state and an ordered list of
-sessions. Sessions from different runtimes may share a group, as they
+Browser tab groups, for the sessions in the chat page's list. A group has a name, one of the browser's nine colours
+(drawn as the small rounded square a browser tab group uses, never a circle, which reads as a row's status dot), a
+folded or open state and an ordered list of sessions. Sessions from different runtimes may share a group, as they
 share Pinned. A grouped session leaves its runtime's section and is drawn under its group's header, between Pinned and
 the runtimes.
 
@@ -26,8 +26,8 @@ SessionGroup { id, name, color, folded, keys }
 collapsed, empty allowed (drawn as "Unnamed group", the picker's word). `keys` are full session keys, `runtime:hash`,
 in the order they are drawn; a key is split on the LAST colon when its runtime is wanted (`runtimeOfKey`). A key is in
 at most one group. The groups themselves are an ordered array, drawn in the order they were made. The rules are
-`src/chat/session-groups.ts`, which is pure and imports only `src/chat/pin-order.ts` (itself import-free, and already shared with the phone), so the
-phone's bundle can take it.
+`src/chat/session-groups.ts`, which is pure and imports only `src/chat/pin-order.ts` (itself import-free, and already
+shared with the phone), so the phone's bundle can take it.
 
 Bounds, on read as well as on write: 30 groups, 300 members each. A stored value of another shape reads as no
 groups (see "The upgrade").
@@ -37,7 +37,8 @@ groups (see "The upgrade").
 This device's preferences, key `view.sessionGroups` (`{ v: 1, groups }`), through the same `PlatformPrefs` the pins
 and the runtime folds use (`view-mode.tsx`, `sessionGroups` and `editGroups`). Declared in the state registry
 (`chat.sessionGroups`, scope `browser`, realm `page`, audience `never`, no `read`): the declaration is the statement
-that nothing reads it for a model or the inspector.
+that nothing reads it for a model or the inspector. The stored value holds session keys (`runtime:hash`) in the clear,
+as the pins do.
 
 A group's name, colour, fold and membership never reach a runtime, the hub, another device, a backup or sync, an
 export, or anything a model reads. There is no contract command, no runtime change and no hub change. The backup
