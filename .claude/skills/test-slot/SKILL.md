@@ -77,14 +77,28 @@ Every job, of every kind, is stopped once it has run past its cap (rule of 2026-
 50 minutes (test.mjs's own 45-minute watchdog plus five, so a stuck suite fails there first, with its diagnostic) and 5×
 the p90 duration of that kind's footprints. `--max-time <minutes>` on `submit` or `run` (1 to 1440), or
 `TEST_SLOT_MAX_TIME=<minutes>` for `npm test` and Playwright, replaces it; two sessions sharing one queued job get the
-longer ask. Past the cap, the job's process group gets SIGTERM (an attached runner gets it itself and stops its children),
-then SIGKILL 30 s later for anything still alive. The record ends `timedout` (`wait` exits 124), the log says why, and
-no footprint is written. The check runs on every read of the queue, like reclaiming a dead holder. A running job granted
-before the cap existed gets the default on the next read. `status` shows each running job's cap and marks it SLOW once
-it has run 3× its kind's usual. Why: on 2026-11-11 a detached loop of direct `node --test` runs with
-`--test-timeout=0` spun in a file's `before()` for 19.6 hours. It held three workers and a 5.4 GB plan, so every queued
-suite waited and every bench sweep found no room. A multi-run repro either declares `--max-time` or goes in as one job
-per run.
+longer ask. Every job owns a RECORDED process group: a detached job's `__job` leads its own group, and an attached job
+runs its command under a detached supervisor that leads the group (`pgid` = supervisor pid) with stdio and the exit
+status forwarded to the waiting runner. Past the cap, the recorded group gets SIGTERM once, then SIGKILL 30 s later for
+anything still alive; the slot is freed once the group is gone (or the final SIGKILL has been sent). The record ends
+`timedout` (`wait` exits 124), the log says why, and no footprint is written. The check runs on every read of the queue,
+like reclaiming a dead holder. A running job granted before the cap existed gets the default on the next read. `status`
+shows each running job's cap and marks it SLOW once it has run 3× its kind's usual. Why: on 2026-11-11 a detached loop of
+direct `node --test` runs with `--test-timeout=0` spun in a file's `before()` for 19.6 hours. It held three workers and a
+5.4 GB plan, so every queued suite waited and every bench sweep found no room. A multi-run repro either declares
+`--max-time` or goes in as one job per run.
+
+Attached runners keep their terminal: while queued, a terminal signal ends the waiting process and its ticket is
+abandoned on the next read; once granted, the waiting parent forwards SIGINT/SIGTERM/SIGHUP to the supervisor's group,
+and the supervisor ends the group if the waiting parent dies (SIGKILL included), detected when the IPC channel to the
+parent closes. A command that exits leaves no child alive in
+its group: the leader of the group stops surviving members before the ticket ends. Only the RECORDED `pgid` is ever
+signalled, never a pattern and never pid 0, 1 or the caller's own group; a reused pid (leader alive at a different start
+identity) is skipped, while a dead leader whose group still has members stops those original members. An ended record is
+never signalled again: the first read that finds its group empty records `groupGoneAt`, and `finish` sets it once the
+group is stopped. Old records with no `pgid` are read as `pgid = pid` for a detached job while live (the base code
+spawned `__job` detached), under the same guards as any `pgid`; an old attached record with no `pgid` is signalled by
+its recorded leader pid alone.
 
 ## Opt-outs
 
@@ -151,7 +165,10 @@ it on the command: `sh -c 'TEST_SLOT_DIR=… node --test tests/test-slot.test.mj
 
 ## The limit
 
-It covers only the runners above, in clones that have pulled it. A direct `node --import tsx --test <file>` does not
+The process group stops everything that stays in the job's group. A descendant that starts its own process group or
+session (setsid, a detached child — Playwright launches its Chromium detached) is outside the recorded group and is not
+reached, yet a cancel still ends Playwright's browsers because Playwright closes them on SIGTERM, measured gone at
+1.5 s and 4.5 s after the cancel. It covers only the runners above, in clones that have pulled it. A direct `node --import tsx --test <file>` does not
 queue, and a runner in a clone whose copy predates 2026-11-22 does worse than ignore the queue: it reaps this machine's
 queue under its own locale, reads live jobs as a reused pid and frees their slots (2026-11-29 14:07:28Z: two running
 suites `lost`, three waiting tickets `abandoned`, a run granted while both suites still ran). Before either, check
