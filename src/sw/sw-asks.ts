@@ -18,7 +18,7 @@
 // the live fans (sw-run-host.ts `emitStep`), and are dropped when it settles. A policy judges the raw facts.
 
 import type { EffectsData, Placement } from "../effects";
-import type { AskState, StepAsk } from "../contract";
+import type { ApprovalDecision, AskState, StepAsk } from "../contract";
 export type { AskState, StepAsk };
 import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
@@ -107,6 +107,9 @@ async function scrubbed<T>(keep: (v: T) => Promise<T>, v: T, withheld: T): Promi
     try { return await keep(v); } catch { return withheld; }
 }
 
+/** What a note or a label on an ask becomes when the scrub that keeps it throws. */
+const WITHHELD = "[withheld: the registered secrets could not be read]";
+
 /**
  * Do `then` with a value as the step's event keeps it: at once when the run keeps values as given, or once the scrub
  * answers.
@@ -118,6 +121,16 @@ async function scrubbed<T>(keep: (v: T) => Promise<T>, v: T, withheld: T): Promi
 function withKept<T, R>(run: Pick<AskRun, "keep"> | undefined, v: T, withheld: T, then: (kept: T) => R): R | Promise<R> {
     const keep = run?.keep;
     return keep ? scrubbed((x: T) => keep(x), v, withheld).then(then) : then(v);
+}
+
+/**
+ * Which policy answered an ask, from the answer: only a policy's own (`source` "policy"), which only the worker's re-judge
+ * gives, and only with a label it read from the store.
+ * @param o the answer
+ * @returns the label, or undefined
+ */
+function answeringPolicy(o: Exclude<ApprovalDecision, boolean>): string | undefined {
+    return o.source === "policy" && typeof o.policy === "string" ? o.policy : undefined;
 }
 
 /**
@@ -209,8 +222,9 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const site = askSiteIn(run.code?.(seq), ask.site);
     const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(run.routing === "external" ? { external: true as const } : {}) };
-    const settle = (e: StepAsk, state: AskOutcome["state"], note?: string, instant = false): AskOutcome => {
+    const settle = (e: StepAsk, state: AskOutcome["state"], note?: string, instant = false, by?: string): AskOutcome => {
         e.state = state;
+        if (by !== undefined) e.by = { policy: by };
         // An instant refusal answers at the raise time, as `ended()` does: there was no wait to measure, and a
         // second `Date.now()` is not simultaneous with the first, so measuring one would report a phantom millisecond.
         e.answeredAt = instant ? raisedAt : Date.now();
@@ -237,15 +251,16 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
     const key = `${stepKey}#${id}`;
     return new Promise<AskOutcome>((resolve) => {
         let done = false;
-        const finish = (state: AskOutcome["state"], note?: string): void => {
+        const finish = (state: AskOutcome["state"], note?: string, by?: string): void => {
             if (done) return;
             done = true;
             clearTimeout(timer);
             run.signal.removeEventListener("abort", onAbort);
             enders.delete(key);
             if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
-            // The note is the person's words or ours; the event keeps it through the same scrub as the facts.
-            void withKept(run, note, note && "[withheld: the registered secrets could not be read]", (n) => resolve(settle(entry, state, n)));
+            // The note is the person's words or ours, the policy's label the person's: the event keeps both through the
+            // same scrub as the facts.
+            void withKept(run, { note, by }, { note: note && WITHHELD, by: by && WITHHELD }, (k) => resolve(settle(entry, state, k.note, false, k.by)));
         };
         const onAbort = (): void => finish("cancelled", "the run was cancelled");
         const wait = run.waitMs ?? ASK_WAIT_MS;
@@ -268,7 +283,7 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
             resolve: (d) => {
                 const o = typeof d === "object" && d ? d : { approved: !!d };
                 if (o.cancelled) return finish("cancelled", o.feedback || "the run was cancelled");
-                finish(o.approved ? "allowed" : "denied", o.approved ? undefined : o.feedback);
+                finish(o.approved ? "allowed" : "denied", o.approved ? undefined : o.feedback, answeringPolicy(o));
             },
         });
         // Shown only once it can be answered: an approver that answers at once (an external one, a surface on the same
@@ -414,9 +429,10 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
         ...(run.routing === "external" ? { external: true as const } : {}),
         task: { id: task.id, step, localStep: step, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
     const emit = (): void => { const copy = { ...entry }; const raw = entry.state === "pending" ? rawFacts.get(entry) : undefined; run.emit({ kind: "agent-task-ask", ask: copy }, raw ? { ...copy, facts: raw } : { ...copy }); };
-    const settle = (state: AskOutcome["state"], note?: string, instant = false, taskEnd?: TaskEndKind): AskOutcome => {
+    const settle = (state: AskOutcome["state"], note?: string, instant = false, taskEnd?: TaskEndKind, by?: string): AskOutcome => {
         entry.state = state;
         if (taskEnd) entry.taskEnd = taskEnd;
+        if (by !== undefined) entry.by = { policy: by };
         entry.answeredAt = instant ? raisedAt : Date.now();
         if (note) entry.note = note.slice(0, 2000);
         rawFacts.delete(entry);
@@ -458,7 +474,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
             rawFacts.set(entry, facts);
             const key = `${runId}:${seq}#${id}`;
             let done = false;
-            const finish = (state: AskOutcome["state"], note?: string, rest = false, taskEnd?: TaskEndKind): void => {
+            const finish = (state: AskOutcome["state"], note?: string, rest = false, taskEnd?: TaskEndKind, by?: string): void => {
                 if (done) return;
                 done = true;
                 clearTimeout(timer);
@@ -467,7 +483,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                 if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
                 noteTaskAsk(runId, task.id, { cleared: id });
                 if (rest) { entry.rest = true; st.rest = true; noteTaskAsk(runId, task.id, { rest: true }); }
-                void withKept(run, note, note && "[withheld: the registered secrets could not be read]", (n) => { resolve(settle(state, n, false, taskEnd)); advance(); });
+                void withKept(run, { note, by }, { note: note && WITHHELD, by: by && WITHHELD }, (k) => { resolve(settle(state, k.note, false, taskEnd, k.by)); advance(); });
             };
             const ender = (end: TaskEndKind): void => finish("ended", "the run is not running here", false, end);
             st.ender = ender;
@@ -485,9 +501,9 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                 resolve: (d) => {
                     const o = typeof d === "object" && d ? d : { approved: !!d };
                     if (o.cancelled) return finish("cancelled", o.feedback || "the run was cancelled");
-                    if (o.approved) return finish("allowed");
+                    if (o.approved) return finish("allowed", undefined, false, undefined, answeringPolicy(o));
                     // Only the person's answer denies the rest: a policy's, the worker's or an external one denies this call.
-                    finish("denied", o.feedback, o.rest === true && o.source === "user");
+                    finish("denied", o.feedback, o.rest === true && o.source === "user", undefined, answeringPolicy(o));
                 },
             });
             emit();

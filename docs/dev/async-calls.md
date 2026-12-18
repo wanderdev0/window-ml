@@ -65,6 +65,9 @@ result reaches the model through the run inbox at the next step boundary, or thr
   words. A result an `await` took between the queue and the drain is dropped from the inbox, so the model never reads
   it twice and the transcript never shows a result the model did not read. A task message has no surface or client,
   and leaves `ml.current.client` the latest person's.
+- **The inbox also carries a files notice.** When a file a run was writing is discarded unsaved, `sw-files-lost.ts` puts
+  one line naming it in the run's inbox (shown as `agent-notice-say`, source `files`). It starts no turn: a live turn
+  reads it at its next step, and otherwise it waits for the start of the next turn the person starts.
 - **A task outlives its turn (rule 4b, slice A).** The run host's `settle` calls `closeTurnTasks`: it drops the turn's
   sink and any await and leaves the tasks running. A result that lands with no turn live stays in the task table,
   undelivered, and is logged `task`/`parked`; no inbox is kept between turns (`runInboxes` means "the turn is live").

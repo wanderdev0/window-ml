@@ -711,7 +711,11 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
         }
         // A cell that ended while no worker listened: its end message reached nobody, so settle it from what the sandbox holds.
         const ended = r.ref?.kind === "py" && py ? await py.probe(r.ref.cell) : null;
-        if (mine.has(r.id)) continue;
+        // A task detached during the probe's wait took this row's id: memory's task is kept, as at the merge above.
+        if (mine.has(r.id)) {
+            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "id-collision", detail: { id: r.id } });
+            continue;
+        }
         const live = r.ref?.kind === "py" ? py?.attach(runId, r) : null;
         if (!live) { orphan("worker-restart", "the service worker restarted and this task could not be attached again, so its outcome is not known."); continue; }
         const t: Task = { ...base, exec: live.exec, settle: live.settle, ...(ended ? { readStatus: ended.outcome.status } : {}) };

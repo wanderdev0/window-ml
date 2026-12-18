@@ -300,6 +300,9 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
+    /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
+     *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
+    notice?: string;
     /** Assistant only: the model that actually produced this, after server-side
      *  resolution. May differ from {@link ExportSession.model}. */
     model?: string;

@@ -158,7 +158,7 @@ test("the index's key reaches a device the same way a session's does, and the li
 const { FrameTooLarge } = await import("../src/hub/client.ts");
 const { hubEventBudget, jsonBytes } = await import("../src/session/fit-event.ts");
 
-const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
+const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-notice-say", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
 const LIMIT = 64 * 1024;
 
 /** The world's transport with a smaller limit, recording each frame's size and refusing the ones `refuse` picks. */

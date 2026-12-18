@@ -14,7 +14,7 @@ const LIFECYCLE = new Set(["agent", "agent-result"]);
 /** The kinds only the worker writes about a site's agent (the start card, its outcome, the site's turns, its wait), and a
  *  detached call's result (`agent-task-say`, ASYNC_CALLS.md mode 1), which a page that could write would put words in, and
  *  a detached task's ask (`agent-task-ask`), which a page that could write would draw a card the worker never raised with. */
-const WORKER_ONLY = new Set(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-tasks", "agent-note", "agent-task-ask"]);
+const WORKER_ONLY = new Set(["agent-start-ask", "agent-start-decided", "agent-site", "agent-person", "agent-wait", "agent-site-say", "agent-task-say", "agent-notice-say", "agent-tasks", "agent-note", "agent-task-ask"]);
 
 // --- what a page may add ---
 
