@@ -227,6 +227,22 @@ test("an approve that lands after the ask's step ended settles ended with the ra
     } finally { a.unhost(); }
 });
 
+test("red team (e3's R6c): an approve that lands while a LATER step runs settles ended: the run running is not the ask's step running", async () => {
+    let current = 7;
+    const h = run({ running: (seq) => seq === current });
+    try {
+        const p = raiseAsk(h.r.runId, 7, { kind: "sh", facts: FACTS });
+        const [key] = keysOf(h.r.runId);
+        assert.ok(key, "positive control: raised while step 7 ran, so a card waits");
+        current = 8;
+        assert.ok(h.r.running(8), "positive control: step 8 of the same run is running");
+        assert.deepEqual(h.emitted.at(-1).asks.map((x) => x.state), [h.emitted[0].asks[0].state], "the card stays shown as it was raised until it is answered");
+        assert.equal(resolveApproval(key, { approved: true, source: "user" }), true);
+        const o = await p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", STEP_ENDED]);
+    } finally { h.unhost(); }
+});
+
 test("against it: the same approve while the ask's step still runs is allowed", async () => {
     const a = lateAsk();
     try {
