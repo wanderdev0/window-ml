@@ -277,7 +277,11 @@ test("the Sheet's ref presents through presentSheet(id, …) with its host's sta
     const { readFileSync } = await import("node:fs");
     const src = readFileSync("mobile/src/ui.tsx", "utf8");
     assert.match(src, /useImperativeHandle\(ref,/, "the Sheet hands its callers its own handle, not the library's");
-    assert.match(src, /presentSheet\(id, hostOpen\(\),/, "present() goes through presentSheet with the host layer's state");
+    // The whole call: with either library call replaced by a no-op every behaviour row above still passes, yet Back
+    // would close nothing (dismiss) or no sheet would ever show (present).
+    assert.match(src, /presentSheet\(id, hostOpen\(\), \(\) => inner\.current\?\.present\(\), \(\) => inner\.current\?\.dismiss\(\)\)/,
+        "present() goes through presentSheet with the host layer's state and the library's own present and dismiss");
+    assert.match(src, /<BottomSheetModal ref=\{inner\}/, "the library's sheet is the inner ref the handle calls, not the caller's ref");
     assert.match(src, /const hostOpen = useContext\(SheetHost\)/);
 });
 
@@ -293,4 +297,5 @@ test("Android's Back: the sheet handler is registered once at mount and decides 
         "the layer's handler, asked first, passes Back on while a sheet is on screen");
     assert.match(layer, /<SheetHost\.Provider value=\{layer\.isOpen\}>/, "the layer's sheets know when it has closed");
     assert.match(layer, /close: \(\) => \{ open\.current = null;/, "close() marks the layer shut before React re-renders");
+    assert.match(layer, /open: \(k, approval\) => \{ open\.current = k;/, "open() marks the layer open, or every sheet in it refuses to present");
 });
