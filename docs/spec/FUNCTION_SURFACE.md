@@ -5,7 +5,7 @@ switch-on wording of the system prompt and of the `exec`, `scroll` and `click` d
 Slice 1b BUILT by its PR: the result hints worded from the run's offer. NOT built: `dereference` leaving the offer
 (its own plan, with the file-read and 12,000-character losses stated; it stays offered); the bench (DECIDED, Shane,
 2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED); page and
-server tools as `ml.dynamicTools` (PLANNED, its section below).
+server tools as `ml.dynamicTools` (server tools from code built in step 1; the rest PLANNED, its section below).
 
 **The setting.** `functionSurface` is GUARDED (coordinator, 2026-12-16): the model may propose it through
 `change_setting` and the person is always asked. A change takes effect at the next run the worker builds; it never
@@ -258,7 +258,7 @@ none is written twice. For now values pass between the languages; one language d
   and it is not part of 1b. A second gap only for survey results past 12,000 characters: `exec` keeps no stored whole of
   its value. This route is the proposed answer to the stated loss "no Python form for the survey tools".
 
-## Page and server tools as `ml.dynamicTools` (PLANNED, ruled 2026-12-18; not built)
+## Page and server tools as `ml.dynamicTools` (ruled 2026-12-18; step 1 built for server tools, the rest PLANNED)
 
 **Direction (Shane, through the coordinator).** "I think that tools a page can register should go onto dynamicTools in
 the new mode", and, widened: "Everything legacy-tool-shaped goes to dynamictools with the same approval mechanism".
@@ -313,8 +313,9 @@ Each limit goes to Shane with the coordinator's recommendation: no change to tod
 | Result with a registered value | crosses the loop's scrub into the model as `[REDACTED:<NAME>]` (`forModel`, `src/sw/sw-scrub.ts`) | the wire's answer carries the session's fake (`src/sw/ml-wire-serve.ts`, `fake`); what the cell prints crosses the output scrub |
 | Covered tab, no tab | runs (a remote tool needs no page) | runs, as the top-level call; a handed-over site tool is refused where `needsPage` refuses it, with the same text |
 
-The two result rows differ in form: a redaction marker against a fake. Neither carries the value. The difference goes to
-the coordinator before step 1 is built.
+The two result rows differ in form: a redaction marker against a fake. Neither carries the value. Ruled 2026-12-18: each
+keeps its form. The top-level result reaches the model as `[REDACTED:<NAME>]`, and a call from code gets the session's
+fake (ruling 133). `tests/dynamic-tools-run.test.mjs` pins both in one run.
 
 ### The plan, in order (one open PR at a time)
 
