@@ -229,7 +229,7 @@ const tasks = new Map<string, Map<string, Task>>();
 const hydrating = new Map<string, Promise<void>>();   // state: plumbing — one read per run, until it is done
 const unread = new Set<string>();   // state: plumbing — runs whose stored rows a read could not get: nothing is written over them until one does
 const reading = new Map<string, number>();   // state: plumbing — runs whose storage read is in flight, and how many persists waited on it
-const unmerged = new Map<string, unknown[]>();   // state: plumbing — the rows a read got that the merge has not reached yet: a persist meanwhile keeps them
+const unmerged = new Map<string, { rows: unknown[]; from: number }>();   // state: plumbing — the rows a read got, and the first the merge has not finished: a persist meanwhile keeps those from it on
 /** Where a run's finished task is announced to its surfaces (the run host's fan), set while the run's turn is live. */
 const sinks = new Map<string, (text: string, id: string, end: TaskEnd) => void>();   // state: plumbing — the run host's fan, for the live turn
 defineState({
@@ -554,9 +554,11 @@ function persist(runId: string): void {
     if (unread.has(runId) && !reading.has(runId)) void hydrateTasks(runId);
     const waiting = reading.get(runId);
     if (waiting !== undefined) { reading.set(runId, waiting + 1); return; }
-    // While a merge waits on the sandbox about one row, the rows it has not reached are written back as they were read.
+    // While a merge waits on the sandbox about one row, that row and the ones it has not reached are written back as they
+    // were read; a row it has merged is memory's, and one it has dropped stays dropped.
     const rows: unknown[] = [...mine.values()].map(rowOf);
-    for (const r of unmerged.get(runId) ?? []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
+    const left = unmerged.get(runId);
+    for (const r of left ? left.rows.slice(left.from) : []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
     const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e).slice(0, 120) } });
     try {
         if (rows.length) void Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rows })).catch(failed);
@@ -635,7 +637,7 @@ async function readBack(runId: string): Promise<void> {
         }
         wasUnread = unread.delete(runId);
         if (Array.isArray(stored)) {
-            unmerged.set(runId, stored);
+            unmerged.set(runId, { rows: stored, from: 0 });
             changed = await mergeStored(runId, stored);
             unmerged.delete(runId);   // merged: what a dropped row was is not written back
         }
@@ -660,7 +662,9 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
     // worker's import cycle, so neither may call the other as it loads.
     const py: { attach: TaskRehydrator; probe: (cell: string) => Promise<{ outcome: TaskOutcome; lost: boolean } | null> } | undefined = (stored as { status?: unknown; ref?: { kind?: unknown } }[]).some((r) => r?.status === "running" && r.ref?.kind === "py")
         ? await import("./sw-python-task").then((m) => ({ attach: m.rehydratePyTask, probe: m.probePyCell }), () => undefined) : undefined;
-    for (const raw of stored as unknown[]) {
+    const left = unmerged.get(runId);
+    for (const [i, raw] of (stored as unknown[]).entries()) {
+        if (left) left.from = i;   // the rows before this one are merged or dropped: a persist no longer writes them as read
         const row = raw as Partial<StoredTask> | null;
         if (!row || typeof row !== "object" || row.v !== 1 || typeof row.id !== "string" || typeof row.tool !== "string") {
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none").slice(0, 20) } });
