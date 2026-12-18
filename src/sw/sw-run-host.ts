@@ -111,6 +111,7 @@ import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
 import { fetchKey } from "../fetch-canon";
+import { cellCodeOf } from "../ask-site";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
@@ -1133,6 +1134,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             emit: (seq, asks, live) => { const base = lastStepEv.get(seq - seqBase); if (base) emitStep({ ...base, asks }, live); },
             stepOf: (seq) => stepBase + (Number(lastStepEv.get(seq - seqBase)?.step) || 0),
             running: (seq) => !!lastStepEv.get(seq - seqBase)?.pending,
+            // The cell's own code, as the run recorded the step's arguments: what a call's site is checked against.
+            code: (seq) => cellCodeOf(lastStepEv.get(seq - seqBase)),
         });
         // Arrivals (nav-arrival.ts, docs/spec/POLICIES.md "judged on arrival"): every page the tab commits while this turn
         // runs is judged as the `fetch` consumer in its interactive mode, before the run re-adopts there. A hold is answered

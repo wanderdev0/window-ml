@@ -113,7 +113,7 @@ test("P1-ml: a function a cell defines inside cannot reach `ml` when later code 
     assert.deepStrictEqual(call.wire, [], "an inside-defined function does not reach ml when ordinary code calls it");
     // positive control: the facade works when the full path calls it directly
     const direct = await cell(ns, "return await ml.config()", false);
-    assert.deepStrictEqual(direct.wire, ['{"seq": 1, "call": "config", "args": []}'], "positive control: the full path's own ml call sends");
+    assert.deepStrictEqual(direct.wire, ['{"seq": 1, "call": "config", "args": [], "site": {"line": 1, "col": 13, "endLine": 1, "endCol": 24}}'], "positive control: the full path's own ml call sends");
 });
 
 // --- property 2: an inside run's bindings never shadow what the wrapper calls; a cell-defined function runs ungated later ---

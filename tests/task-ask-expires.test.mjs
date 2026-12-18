@@ -116,7 +116,7 @@ test("an ordinary step ask carries no expiresAt", async () => {
 
 test("upgrade: an ask as main saves it today (no expiresAt) still validates, and the schema declares expiresAt optional", () => {
     const schema = buildSchema();
-    const def = schema.$defs.StepAsk;
+    const def = schema.$defs.ExportedAsk;
     const today = { id: "a0123456789abcdef01234567", kind: "fetch", facts: { url: "https://api.example/data" }, state: "allowed", raisedAt: T0, answeredAt: T0 + 4_000 };
     assert.deepEqual(validate(today, def, schema), [], "today's saved ask");
     assert.equal(def.properties.expiresAt?.type, "number", "declared, for the card and the export");

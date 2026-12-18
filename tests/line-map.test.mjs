@@ -7,7 +7,7 @@
 // could at least distrust.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lineMapBetween } from "../src/line-map.ts";
+import { lineMapBetween, siteInFormatted } from "../src/line-map.ts";
 
 test("a line that moved down maps to where it went", () => {
     const before = "a = 1\nb = f(x, y)\nc = 3";
@@ -66,4 +66,46 @@ test("what it CANNOT see: whitespace inside a string literal", () => {
 test("every line has an answer, so a lookup can never return undefined", () => {
     const map = lineMapBetween("\n\na = 1\n\nb = 2\n\n", "a = 1\nb = 2\n");
     for (let n = 1; n <= 7; n++) assert.equal(typeof map[n], "number", `line ${n}`);
+});
+
+// --- a span in the original, drawn on the reformatted text (an approval site, src/ask-site.ts) ---
+
+/** The text a span covers in `text`: 1-based lines, 0-based columns, the end exclusive. */
+function sliceOf(text, s) {
+    const lines = text.split("\n");
+    const at = (l, c) => lines.slice(0, l - 1).reduce((n, x) => n + x.length + 1, 0) + c;
+    return text.slice(at(s.line, s.col), at(s.endLine, s.endCol));
+}
+const squash = (t) => t.replace(/[ \t\r\n]/g, "");
+const ORIGINAL = "a = 1\nr = await ml.sh.run(['echo', 'aaaaaaaaaa', 'bbbbbbbbbb'])\nz = 2";
+const REFLOWED = "a = 1\nr = await ml.sh.run([\n    'echo',\n    'aaaaaaaaaa',\n    'bbbbbbbbbb'\n])\nz = 2";
+const CALL = { line: 2, col: 10, endLine: 2, endCol: 57 };
+
+test("a span on text that was not reflowed maps to itself", () => {
+    assert.deepEqual(siteInFormatted(ORIGINAL, ORIGINAL, CALL), CALL);
+    assert.equal(sliceOf(ORIGINAL, CALL), "ml.sh.run(['echo', 'aaaaaaaaaa', 'bbbbbbbbbb'])");
+});
+
+test("a span on a line the formatter broke up covers the same tokens, now over several lines", () => {
+    const s = siteInFormatted(ORIGINAL, REFLOWED, CALL);
+    assert.ok(s);
+    assert.equal(squash(sliceOf(REFLOWED, s)), squash(sliceOf(ORIGINAL, CALL)));
+    assert.deepEqual([s.line, s.col, s.endLine, s.endCol], [2, 10, 6, 2]);
+});
+
+test("a span that starts in range and ends past the code is clamped to the code's end", () => {
+    const s = siteInFormatted(ORIGINAL, ORIGINAL, { line: 3, col: 0, endLine: 9, endCol: 40 });
+    assert.deepEqual(s, { line: 3, col: 0, endLine: 3, endCol: 5 });
+    const t = siteInFormatted(ORIGINAL, ORIGINAL, { line: 3, col: 2, endLine: 3, endCol: 99 });
+    assert.deepEqual(t, { line: 3, col: 2, endLine: 3, endCol: 5 }, "a column past the line's end stops at it");
+});
+
+test("a span that starts outside the code, or covers nothing, draws nothing", () => {
+    for (const s of [{ line: 9, col: 0, endLine: 9, endCol: 3 }, { line: 3, col: 40, endLine: 3, endCol: 45 }, { line: 0, col: 0, endLine: 1, endCol: 2 },
+        { line: 2, col: 4, endLine: 2, endCol: 4 }, { line: 2, col: 9, endLine: 1, endCol: 0 }, { line: 1.5, col: 0, endLine: 2, endCol: 1 }])
+        assert.equal(siteInFormatted(ORIGINAL, ORIGINAL, s), null, JSON.stringify(s));
+});
+
+test("two texts that are not the same code give no span", () => {
+    assert.equal(siteInFormatted(ORIGINAL, ORIGINAL.replace("echo", "ecko"), CALL), null);
 });
