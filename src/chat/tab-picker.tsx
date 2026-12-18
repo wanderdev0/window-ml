@@ -9,6 +9,7 @@ import { IconCheck, IconPlus, IconTab, IconWarn } from "../sidebar/icons";
 import { truncate } from "../sidebar/format";
 import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import { cutTip } from "./cut-tip";
+import { GroupBox } from "./group-box";
 import { useRef, useState } from "preact/hooks";
 import { usePickerPop } from "./pop-picker";
 import { groupFolds, setGroupFold } from "./view-mode";
@@ -30,12 +31,6 @@ export function noTabTipDetach(graceMin?: number): string {
     return NO_TAB_TIP_DETACH_OPENING + ` If no one talks to it for ${graceMin} ${graceMin === 1 ? "minute" : "minutes"}, its Python names and saved values are let go; its transcript is kept.`;
 }
 export const NO_TAB_TIP = "The run starts with no page. It can run Python, fetch URLs, read this session's files from Python at /files, look at attached files, and start tasks. ml.sh works only from a Python cell, and asks you on every call. It cannot read or act on a page (exec, click, type, look at a tab, ml.fs) until you bring the session to a tab.";
-
-/** Chromium's group colours, as the page draws them (the browser's own palette, dimmed a little for the dark ground). */
-const GROUP_COLOR: Record<string, string> = {
-    grey: "#9aa0a6", blue: "#8ab4f8", red: "#f28b82", yellow: "#fdd663", green: "#81c995",
-    pink: "#ff8bcb", purple: "#c58af9", cyan: "#78d9ec", orange: "#fcad70",
-};
 
 /** The list as drawn: window headings, loose tabs, and each group with its tabs gathered under it. */
 type Segment =
@@ -198,27 +193,11 @@ export function TabPicker({ tabs, groups, value, onChange, onOpen, groupsHint, g
                                     ) : seg.kind === "tab" ? tabRow(seg.tab, false) : (
                                         // A group: its heading and its tabs in one box, so the arm in the group's colour
                                         // runs from the heading's dot down beside the tabs and stops at the last one.
-                                        <div key={`g${seg.group.id}`} class={`tp-grp${seg.described ? "" : " plain"}${isFolded(seg.group) ? " folded" : ""}`}
-                                            style={{ "--gc": seg.described ? GROUP_COLOR[seg.group.color ?? ""] ?? "var(--fg-faint)" : "var(--border)" }}>
-                                            {seg.described ? (
-                                                <button type="button" class="tp-group" aria-expanded={!isFolded(seg.group)}
-                                                    aria-label={`${seg.group.title || "Unnamed group"}, ${seg.tabs.length} tab${seg.tabs.length === 1 ? "" : "s"}`}
-                                                    onClick={() => fold(seg.group)}>
-                                                    <span class="tp-group-dot" aria-hidden="true" />
-                                                    <span class="tp-group-title" {...cutTip(seg.group.title || "Unnamed group")}>{seg.group.title || "Unnamed group"}</span>
-                                                    <span class="tp-group-n">{seg.tabs.length}</span>
-                                                    <svg class="tp-group-caret" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-                                                </button>
-                                            ) : (
-                                                // Only known to be together: the runtime has no grant to name groups.
-                                                <div class="tp-group-rule" role="separator" />
-                                            )}
-                                            {/* Always drawn, so folding can animate: the rows collapse to nothing, and a folded
-                                                group's tabs are inert (no pointer, no Tab key) as well as skipped by the arrows. */}
-                                            <div class="tp-grp-body" {...(isFolded(seg.group) ? { inert: true, "aria-hidden": true } : {})}>
-                                                <div class="tp-grp-rows">{seg.tabs.map((t) => tabRow(t, true))}</div>
-                                            </div>
-                                        </div>
+                                        <GroupBox key={`g${seg.group.id}`} described={seg.described} color={seg.group.color} title={seg.group.title || "Unnamed group"}
+                                            titleProps={cutTip(seg.group.title || "Unnamed group")} count={seg.tabs.length} folded={isFolded(seg.group)} onToggle={() => fold(seg.group)}
+                                            label={`${seg.group.title || "Unnamed group"}, ${seg.tabs.length} tab${seg.tabs.length === 1 ? "" : "s"}`}>
+                                            {seg.tabs.map((t) => tabRow(t, true))}
+                                        </GroupBox>
                                     ))}
                     </div>
                     {unnamed && groupsGrant ? (

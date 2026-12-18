@@ -16,6 +16,7 @@ import { Dialog } from "../sidebar/dialog";
 import { mayCommand } from "./grants";
 import { MenuItem } from "./menu";
 import { addPin, dropPin, pinned } from "./view-mode";
+import { forgetInGroups, GroupPage, GroupRows } from "./session-groups-ui";
 import { services } from "../sidebar/services";
 import { useDismissAt } from "../sidebar/use-dismiss";
 
@@ -74,21 +75,26 @@ async function setPin(store: ChatStore, s: SessionSummary, rt: RuntimeInfo, on: 
  * `onExport` is the one honest difference and the phone draws the same one: a chat is written out of the transcript
  * the page is holding, so it can only be offered where the session is OPEN. Everything else works from either place.
  */
-export function SessionActions({ store, s, rt, title, onExport, onPicked }: {
+export function SessionActions({ store, s, rt, title, onExport, onPicked, withGroups }: {
     store: ChatStore; s: SessionSummary; rt: RuntimeInfo; title: string;
     /** present only on the open session, where there is a transcript to write out */
     onExport?: () => void;
     /** close the menu this is drawn in; each surface owns its own */
     onPicked: () => void;
+    /** offer "Add to group…" and "Remove from group": only where the page mounts the group dialog (the chat page) */
+    withGroups?: boolean;
 }) {
     const key: SessionKey = `${s.id.runtime}:${s.id.hash}`;
     const peek = usePeek(store, s.id, rt, key, s);
+    const [page, setPage] = useState<"main" | "groups">("main");
+    if (page === "groups") return <GroupPage store={store} sessionKey={key} onBack={() => setPage("main")} onPicked={onPicked} />;
     const pinnedNow = isPinned(s);
     const act = (run: () => void) => () => { onPicked(); run(); };
     return (
         <>
             <MenuItem icon={<IconInfo />} label="Summary" onPick={act(() => { summaryTab.value = "summary"; summaryFor.value = key; })} />
             <MenuItem icon={<IconPin />} label={pinnedNow ? "Unpin" : "Pin to the top"} onPick={act(() => void setPin(store, s, rt, !pinnedNow))} />
+            {withGroups ? <GroupRows sessionKey={key} onOpen={() => setPage("groups")} onPicked={onPicked} /> : null}
             {mayRename(rt) ? <MenuItem icon={<IconCompose />} label="Rename…" onPick={act(() => { renaming.value = { s, rt, title }; })} /> : null}
             {/* KEPT AND GREYED rather than dropped. A row that disappears teaches nothing and makes the menu a
                 different shape every time; one that stays says what is in the way, which is usually something the
@@ -121,12 +127,14 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
         document.addEventListener("keydown", onKey);
         window.addEventListener("resize", close);
         // The list scrolling under an open menu would leave it pointing at a different row.
-        document.addEventListener("scroll", close, true);
+        // The menu's own scrolling (a long list of groups) is not the list scrolling away from under it.
+        const onScroll = (e: Event) => { if (!menu.current?.contains(e.target as Node)) close(); };
+        document.addEventListener("scroll", onScroll, true);
         return () => {
             document.removeEventListener("pointerdown", onDown);
             document.removeEventListener("keydown", onKey);
             window.removeEventListener("resize", close);
-            document.removeEventListener("scroll", close, true);
+            document.removeEventListener("scroll", onScroll, true);
         };
     }, [!!at]);
     const open = () => {
@@ -144,7 +152,7 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
             </button>
             {shown ? (
                 <div ref={menu} class={`chat-menu chat-row-menu${shown.up ? " up" : ""}${closing ? " leaving" : ""}`} role="menu" style={`top:${shown.top}px;left:${shown.left}px`}>
-                    <SessionActions store={store} s={s} rt={rt} title={title} onPicked={() => setAt(null)} />
+                    <SessionActions store={store} s={s} rt={rt} title={title} onPicked={() => setAt(null)} withGroups />
                 </div>
             ) : null}
         </>
@@ -174,7 +182,7 @@ export function DeleteConfirm({ store }: { store: ChatStore }) {
         setBusy(true);
         const r = await store.send({ type: "session.delete", session: c.s.id });
         // A failure is already a notice (ChatStore.send); the dialog closes either way rather than sitting on an error.
-        if (r.ok) dropPin(key);
+        if (r.ok) { dropPin(key); forgetInGroups(key); }
         confirming.value = null;
     };
     return (
