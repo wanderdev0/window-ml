@@ -1,0 +1,330 @@
+// ml-dynamic-wire.test.mjs — `ml.dynamicTools` from code (src/sw/sw-ml-dynamic.ts; docs/spec/FUNCTION_SURFACE.md, "Page
+// and server tools as `ml.dynamicTools`"): who has the member, the run's own set before any card, the card the top-level
+// call shows, what is sent and what comes back, and where the ask is refused.
+//
+// The worker's modules under a mocked `chrome` and a mocked `fetch`. The run's server tools are built as a run the worker
+// starts builds them (`buildServerTools` on the worker's own `ml`) and registered as its local tools, so a call performs
+// through the real `executeServerTool`. What a hostile page or value must not get from it is the red-team session's file.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+/** The stored settings `chrome.storage.sync` answers over the defaults: the server, and the switch a row sets. */
+const SYNC = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test" };
+/** A value the person registered as a secret (sw-secret-registry.ts). */
+const SECRET = "hunter2-correct-horse";
+const LOCAL = { ml_secret_registry: [{ name: "DB_PASS", value: SECRET }] };
+globalThis.chrome = {
+    runtime: { id: "test", lastError: undefined, onMessage: { addListener() {} }, getURL: (p = "") => `chrome-extension://test/${p}`, sendMessage: async () => undefined },
+    offscreen: { hasDocument: async () => true, createDocument: async () => {}, Reason: { WORKERS: "WORKERS" } },
+    webRequest: { onHeadersReceived: { addListener() {} } },
+    storage: {
+        local: {
+            get: async (k) => {
+                if (typeof k === "string") return k in LOCAL ? { [k]: LOCAL[k] } : {};
+                if (Array.isArray(k)) return Object.fromEntries(k.filter((x) => x in LOCAL).map((x) => [x, LOCAL[x]]));
+                return Object.fromEntries(Object.entries(k ?? {}).map(([x, d]) => [x, x in LOCAL ? LOCAL[x] : d]));
+            },
+            set: async () => {}, remove: async () => {},
+        },
+        sync: { get: async (d) => ({ ...(d ?? {}), ...SYNC }), set: async () => {} },
+        session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        onChanged: { addListener() {} },
+    },
+};
+
+/** The bundles the server lists: `srv1` the run is given, `srv2` the key reaches but the run is not given. */
+const BUNDLES = [
+    { id: "srv1", name: "Search", description: "", functions: [
+        { name: "search", description: "Search.", parameters: { type: "object", properties: { q: { type: "string" }, n: { type: "number" } } } },
+        { name: "lookup", description: "Look up.", parameters: { type: "object", properties: { id: { type: "string" } } } },
+    ] },
+    { id: "web.tools", name: "Web tools", description: "", functions: [
+        { name: "get-page", description: "Get.", parameters: { type: "object", properties: { url: { type: "string" } } } },
+    ] },
+    { id: "srv2", name: "Mail", description: "", functions: [
+        { name: "send", description: "Send.", parameters: { type: "object", properties: { to: { type: "string" } } } },
+    ] },
+];
+/** Every execute request the worker made: its URL and its parsed body. */
+const executed = [];
+/** What the server's function answers, by bundle id; a function returns `{ result }`. */
+let answer = () => ({ result: "R" });
+globalThis.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.url;
+    const m = /\/api\/v1\/tools\/id\/([^/]+)\/execute$/.exec(url);
+    if (m) {
+        const body = JSON.parse(String(init?.body ?? "null"));
+        executed.push({ bundle: decodeURIComponent(m[1]), body });
+        return new Response(JSON.stringify({ tool_id: decodeURIComponent(m[1]), name: body.name, ...answer(body) }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("not here", { status: 404, headers: { "content-type": "text/plain" } });
+};
+
+const { dynamicToolCall, dynamicMemberFor, DYNAMIC_MEMBER, SERVER_ASK_KIND } = await import("../src/sw/sw-ml-dynamic.ts");
+const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
+const { openWireClient } = await import("../src/sw/ml-wire-serve.ts");
+const { hostAsks, stepAsks, MAX_ASKS_PER_STEP, LIMIT_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { pendingApprovals, resolveApproval, pendingGrants } = await import("../src/sw/sw-consent.ts");
+const { runControllers, turnByRun, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
+const { registerLocalTools, dropLocalTools } = await import("../src/sw/sw-local-tools.ts");
+const { buildServerTools } = await import("../src/tools/builtin-tools.ts");
+const { workerMl } = await import("../src/sw/worker-ml.ts");
+const { serverCardLines } = await import("../src/sidebar/transcript/ask-card.tsx");
+const { sessionFakeForms } = await import("../src/sw/sw-fake-key.ts");
+const { fakeValue } = await import("../src/secret-fake.ts");
+
+const SEQ = 4;
+const TAB = "https://site.example/report";
+const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html" };
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+let n = 0;
+
+/**
+ * A run the worker built, given `given` of {@link BUNDLES}' ids, its server tools registered as the worker registers
+ * them, with asks hosted. `running` false plays a step that is no longer running (detached code). `ctx(over)` is a caller
+ * as the wire member builds it.
+ */
+function run({ given = ["srv1", "web.tools"], running = true } = {}) {
+    const runId = `dyn-run-${++n}`;
+    const ctl = new AbortController();
+    runControllers.set(runId, ctl);
+    turnByRun.set(runId, () => ({ origin: {} }));
+    workerRunsStarting.add(runId);
+    registerLocalTools(runId, buildServerTools(workerMl(TAB), BUNDLES, given, []), { model: null, driverSees: false, visionModel: null });
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => running, waitMs: 5000 });
+    const charged = [];
+    const ctx = (over = {}) => ({ runId, step: { seq: SEQ }, charge: (c) => charged.push(c), ...over });
+    const close = () => { unhost(); ctl.abort(); runControllers.delete(runId); turnByRun.delete(runId); workerRunsStarting.delete(runId); dropLocalTools(runId); };
+    return { runId, ctx, charged, close };
+}
+
+/** Answer the next card this run raises: `approved`, or declined. Throws when none comes. */
+async function answerCard(runId, approved) {
+    for (let i = 0; i < 400; i++) {
+        const [k] = [...pendingApprovals.keys()].filter((x) => x.startsWith(`${runId}:`));
+        if (k) return resolveApproval(k, { approved, source: "user" });
+        await tick(5);
+    }
+    throw new Error("no card was raised");
+}
+/** The asks this run has raised on its step. */
+const asks = (runId) => stepAsks(runId, SEQ) ?? [];
+/** Call and capture the WireError as `{ code, message }`. */
+const outcome = (p) => p.then((value) => ({ value }), (e) => ({ code: e.code, message: e.message }));
+/** The top-level tool a run given `bundles` is offered for `bundle`/`fn`, built afresh: the card the model's own call shows. */
+const topLevel = (bundle, fn) => buildServerTools(workerMl(TAB), BUNDLES, [bundle], []).find((t) => t.remote.toolId === bundle && t.remote.fn === fn);
+/** One wire call from a client, answered. */
+const wire = (client, runId, call, args) => new Promise((res) => onMlCall({ type: "ML_CALL", client: client.handle, run: runId, seq: 1, call, args }, OFFSCREEN, res));
+/** A full client of `runId` opened by step {@link SEQ}. */
+const fullClient = (runId, realm = "full") => openWireClient({ from: { kind: "offscreen" }, run: runId, realm, step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+
+// --- who has the member: the switch, the realm, and a run the worker built ---
+
+test("switch off: dynamicTools over the wire is Absent, and the members an Absent names are exactly those of a client with no such member", async () => {
+    const r = run();
+    const c = fullClient(r.runId);
+    try {
+        SYNC.functionSurface = false;
+        const off = await wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "x" }]);
+        const other = await wire(c, r.runId, "noSuchMember", []);
+        assert.equal(off.error?.code, "Absent", JSON.stringify(off));
+        assert.equal(off.error.message.replace(/^ml\.dynamicTools /, "ml.noSuchMember "), other.error.message, "the same sentence as any unknown member");
+        assert.ok(!off.error.message.includes("ml.dynamicTools,") && !/ml\.dynamicTools$/.test(off.error.message), `the list does not name it: ${off.error.message}`);
+        SYNC.functionSurface = true;
+        const on = await wire(c, r.runId, "noSuchMember", []);
+        assert.match(on.error.message, /ml\.dynamicTools\b/, "with the switch on, the same client has it");
+        assert.equal(executed.length, 0);
+        assert.equal(asks(r.runId).length, 0, "no card either way");
+    } finally { delete SYNC.functionSurface; c.close(); r.close(); }
+});
+
+test("switch on: a read-only client, a client of a run the worker did not build and a client with no run have no dynamicTools", async () => {
+    SYNC.functionSurface = true;
+    const r = run();
+    const ro = fullClient(r.runId, "readonly");
+    const other = openWireClient({ from: { kind: "offscreen" }, run: "not-a-worker-run", realm: "full", step: { seq: SEQ, local: { step: 1, seq: SEQ } } });
+    try {
+        assert.equal((await wire(ro, r.runId, DYNAMIC_MEMBER, ["srv1", "search", {}])).error?.code, "Absent");
+        assert.equal((await wire(other, "not-a-worker-run", DYNAMIC_MEMBER, ["srv1", "search", {}])).error?.code, "Absent");
+        assert.equal(dynamicMemberFor({ run: null, realm: "full", budget: { left: 1 } }, () => {}), undefined);
+        assert.equal(asks(r.runId).length, 0);
+    } finally { delete SYNC.functionSurface; ro.close(); other.close(); r.close(); }
+});
+
+test("the facade's second dot stays refused on the wire: a dotted member name is Absent, never a call of the bundle's function", async () => {
+    SYNC.functionSurface = true;
+    const r = run();
+    const c = fullClient(r.runId);
+    try {
+        for (const call of ["dynamicTools.srv1", "dynamicTools.srv1.search", "dynamicTools.srv1__search"]) {
+            const a = await wire(c, r.runId, call, [{ q: "x" }]);
+            assert.equal(a.error?.code, "Absent", `${call}: ${JSON.stringify(a)}`);
+        }
+        assert.equal(executed.length, 0);
+        assert.equal(asks(r.runId).length, 0);
+    } finally { delete SYNC.functionSurface; c.close(); r.close(); }
+});
+
+// --- the run's own set, enforced in the worker before any card ---
+
+test("a bundle the key reaches but the run was not given, an unlisted function, `load` and a display name are refused with no card and no request", async () => {
+    const r = run();
+    try {
+        const shapes = [["srv2", "send"], ["srv1", "delete"], ["nope", "search"], ["load", "srv1"], ["srv1", "load"], ["dynamicTools", "load"], ["srv1", "srv1__search"], ["Search", "search"], ["web_tools", "get-page"]];
+        for (const [b, f] of shapes) {
+            const a = await outcome(dynamicToolCall(r.ctx(), [b, f, { to: "x" }]));
+            assert.equal(a.code, "Denied", `${b}.${f}: ${JSON.stringify(a)}`);
+            assert.ok(a.message.includes("is not one of this run's tools"), a.message);
+        }
+        assert.equal(asks(r.runId).length, 0, "no card for any of them");
+        assert.equal(executed.length, 0, "and nothing was sent");
+    } finally { r.close(); }
+});
+
+test("a bundle and a function given by their ids, not their display names, are the run's: an id with a dot and a dash reaches its card", async () => {
+    const r = run();
+    try {
+        const p = outcome(dynamicToolCall(r.ctx(), ["web.tools", "get-page", { url: "https://a.example/" }]));
+        await answerCard(r.runId, false);
+        assert.equal((await p).code, "Denied");
+        assert.deepEqual(asks(r.runId).map((a) => [a.kind, a.facts.bundle, a.facts.fn]), [[SERVER_ASK_KIND, "web.tools", "get-page"]]);
+    } finally { r.close(); }
+});
+
+// --- the card: the top-level call's own, for the arguments the worker received ---
+
+test("the card is the top-level call's render, byte for byte, over every given function and every order of its arguments", async () => {
+    const shapes = [
+        ["srv1", "search", [{ q: "cats", n: 3 }, { n: 3, q: "cats" }, {}, { q: "" }, { q: "a, b=c" }]],
+        ["srv1", "lookup", [{ id: "42" }, { id: { nested: [1, "x"] } }]],
+        ["web.tools", "get-page", [{ url: "https://a.example/?q=1&r=2" }]],
+    ];
+    for (const [bundle, fn, argSets] of shapes) {
+        for (const args of argSets) {
+            const r = run();
+            try {
+                const p = outcome(dynamicToolCall(r.ctx(), [bundle, fn, args]));
+                await answerCard(r.runId, false);
+                await p;
+                const [ask] = asks(r.runId);
+                const top = topLevel(bundle, fn).render({}, args);
+                assert.deepEqual(ask.facts.card, top, `${bundle}.${fn}(${JSON.stringify(args)})`);
+                assert.deepEqual(ask.facts.args, args, "the arguments as the worker received them, in their order");
+                const lines = serverCardLines(ask.facts);
+                assert.equal(lines[0].value, [top.verb, top.input, top.target].join(" "), "the card says the top-level sentence");
+                assert.equal(lines[1].value, top.note);
+            } finally { r.close(); }
+        }
+    }
+});
+
+test("allowed, exactly the arguments the card showed are sent, to the bundle and function it named, and the answer is the tool's text", async () => {
+    const r = run();
+    try {
+        const args = { n: 2, q: "dogs" };
+        const p = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", args]));
+        await answerCard(r.runId, true);
+        const a = await p;
+        assert.equal(a.value, "R", JSON.stringify(a));
+        assert.equal(executed.length, 1);
+        assert.deepEqual(executed[0], { bundle: "srv1", body: { name: "search", arguments: asks(r.runId)[0].facts.args, stream: true } });
+        assert.deepEqual(Object.keys(executed[0].body.arguments), ["n", "q"], "in the order the card showed");
+        assert.deepEqual(r.charged, [1], "the answer is charged to the code's budget");
+    } finally { executed.length = 0; r.close(); }
+});
+
+test("declined, nothing is sent; and every call asks again: an allowed call leaves no grant behind, on the run or on any tab", async () => {
+    const r = run();
+    const grantsBefore = JSON.stringify([...pendingGrants.entries()].map(([t, m]) => [t, [...m.values()].map((g) => [...g.serverTools])]));
+    try {
+        const d = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: "x" }]));
+        await answerCard(r.runId, false);
+        assert.equal((await d).code, "Denied");
+        assert.match((await d).message, /was declined$/);
+        assert.equal(executed.length, 0, "a declined call sends nothing");
+        for (let i = 0; i < 2; i++) {
+            const p = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: "x" }]));
+            await answerCard(r.runId, true);
+            assert.equal((await p).value, "R");
+        }
+        assert.equal(asks(r.runId).length, 3, "the same call asked each time");
+        assert.equal(executed.length, 2);
+        const grantsAfter = JSON.stringify([...pendingGrants.entries()].map(([t, m]) => [t, [...m.values()].map((g) => [...g.serverTools])]));
+        assert.equal(grantsAfter, grantsBefore, "no tab grant was minted");
+    } finally { executed.length = 0; r.close(); }
+});
+
+test("a call's asks count toward the step's limit: past it the call is refused with the limit's sentence, with no card and nothing sent", async () => {
+    const r = run();
+    try {
+        for (let i = 0; i < MAX_ASKS_PER_STEP; i++) {
+            const p = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: String(i) }]));
+            await answerCard(r.runId, false);
+            await p;
+        }
+        assert.equal(asks(r.runId).length, MAX_ASKS_PER_STEP);
+        const a = await outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: "one more" }]));
+        assert.equal(a.code, "Denied", JSON.stringify(a));
+        assert.ok(a.message.endsWith(`not approved (${LIMIT_REFUSED})`), a.message);
+        assert.equal(asks(r.runId).length, MAX_ASKS_PER_STEP, "no card past the limit");
+        assert.equal(executed.length, 0);
+    } finally { r.close(); }
+});
+
+// --- where no ask can be raised: no step, and a step no longer running (detached code) ---
+
+test("code with no step to ask on is refused, never asked, and nothing is sent", async () => {
+    const r = run();
+    try {
+        const a = await outcome(dynamicToolCall(r.ctx({ step: undefined }), ["srv1", "search", { q: "x" }]));
+        assert.equal(a.code, "Denied", JSON.stringify(a));
+        assert.match(a.message, /no step to ask on/);
+        assert.equal(asks(r.runId).length, 0);
+        assert.equal(executed.length, 0);
+    } finally { r.close(); }
+});
+
+test("detached code (its step no longer running) is refused with the ask path's own sentence, with no card and nothing sent", async () => {
+    const r = run({ running: false });
+    try {
+        const a = await outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: "x" }]));
+        assert.equal(a.code, "Denied", JSON.stringify(a));
+        assert.ok(a.message.endsWith("not approved (no step of this run is running under that seq)"), a.message);
+        assert.equal(asks(r.runId).length, 0);
+        assert.equal(executed.length, 0);
+    } finally { r.close(); }
+});
+
+// --- secrets: a fake goes out as the code holds it; the answer comes back faked ---
+
+test("arguments holding the session's fake are sent as the fake, never swapped back for the value", async () => {
+    SYNC.functionSurface = true;
+    const r = run();
+    const c = fullClient(r.runId);
+    try {
+        const forms = await sessionFakeForms(r.runId);
+        const fake = fakeValue(SECRET, forms, true);
+        assert.notEqual(fake, SECRET);
+        const p = wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: `pass=${fake}` }]);
+        await answerCard(r.runId, true);
+        const a = await p;
+        assert.equal(a.value, "R", JSON.stringify(a));
+        assert.equal(executed[0].body.arguments.q, `pass=${fake}`);
+        assert.ok(!JSON.stringify(executed).includes(SECRET), "the value never left");
+    } finally { delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
+});
+
+test("an answer holding a registered value reaches code as the session's fake through the wire member", async () => {
+    SYNC.functionSurface = true;
+    const r = run();
+    const c = fullClient(r.runId);
+    answer = () => ({ result: `user=admin pass=${SECRET}` });
+    try {
+        const p = wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "creds" }]);
+        await answerCard(r.runId, true);
+        const a = await p;
+        assert.ok(!JSON.stringify(a).includes(SECRET), `the registered value does not cross: ${JSON.stringify(a)}`);
+        assert.match(a.value, new RegExp(`^user=admin pass=RDCT[A-Za-z0-9]{${SECRET.length - 4}}$`), "the session's fake, its length, in its place");
+    } finally { answer = () => ({ result: "R" }); delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
+});

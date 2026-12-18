@@ -24,6 +24,7 @@ import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
 const ASK_TITLE: Readonly<Record<string, string>> = {
     sh: "While it runs, this step wants to start a program:",
     put: "While it runs, this step wants to write a file you attached to this machine:",
+    server: "While it runs, this step wants to send data off this machine:",
 };
 
 /** How an answered ask reads on its line, by state. */
@@ -95,7 +96,23 @@ export function askLines(a: StepAsk): ShCardLine[] {
     if (a.kind === "put") {
         try { return putCardLines(a.facts as unknown as PutFacts); } catch { /* facts of another shape: drawn as they are */ }
     }
+    if (a.kind === "server") {
+        const lines = serverCardLines(a.facts);
+        if (lines) return lines;
+    }
     return Object.entries(a.facts ?? {}).map(([label, v]) => ({ label, value: typeof v === "string" ? v : JSON.stringify(v) }));
+}
+
+/**
+ * A server call's ask (sw-ml-dynamic.ts) as the top-level call's card says it: the run's own tool's `render`, carried in
+ * the facts as `card`, read word for word. Undefined for facts of another shape, which are drawn as they are.
+ * @param facts the ask's facts
+ */
+export function serverCardLines(facts: Record<string, unknown> | undefined): ShCardLine[] | undefined {
+    const c = facts?.card as { type?: unknown; verb?: unknown; input?: unknown; target?: unknown; note?: unknown } | undefined;
+    if (!c || c.type !== "action" || typeof c.verb !== "string") return undefined;
+    const said = [c.verb, c.input, c.target].filter((x): x is string => typeof x === "string" && x !== "").join(" ");
+    return [{ label: "call", value: said }, ...(typeof c.note === "string" ? [{ label: "where", value: c.note, warn: true }] : [])];
 }
 
 /** An ask's lines as the card's definition list. The COMMAND line is not a fact: it is drawn above them as the code it is
