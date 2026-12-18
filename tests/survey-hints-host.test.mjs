@@ -44,10 +44,11 @@ function geometry(g) {
 
 /**
  * A run the worker builds on tab 7 with a driver that sees, `functionSurface` as given, its model making `calls` in turn.
- * `page(payload, bg)` answers each tool call the page is sent (undefined: "ran <name>"); `tab` adds to the tab's fields.
+ * `page(payload, bg)` answers each tool call the page is sent (undefined: "ran <name>"); `tab` adds to the tab's fields;
+ * `geo` answers the worker's geometry questions.
  * @returns the tools the model was first offered, and the text of every tool result it was sent
  */
-async function hostRun({ functionSurface, calls, page = () => undefined, tab = {} }) {
+async function hostRun({ functionSurface, calls, page = () => undefined, tab = {}, geo = geometry }) {
     const bodies = [];
     let bg;
     bg = loadBackground({
@@ -70,7 +71,7 @@ async function hostRun({ functionSurface, calls, page = () => undefined, tab = {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
             if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
             const p = plain(msg.payload);
-            if (p.geometry) return { result: "", geometry: { seq: p.geometry.seq, reply: geometry(p.geometry) } };
+            if (p.geometry) return { result: "", geometry: { seq: p.geometry.seq, reply: geo(p.geometry) } };
             if (p.finish || p.renderOnly || p.precheck || p.readonlyTry) return { result: "" };
             const r = await page(p, bg);
             return r !== undefined ? r : { result: `ran ${p.name}` };
@@ -97,6 +98,17 @@ test("the worker's verify after a click: its legend names findByText only when t
         assert.equal(offered.includes("findByText"), !functionSurface, `the offer, switch ${functionSurface}: ${offered}`);
         const r = results.find((t) => t.startsWith("Clicked button#save.")) ?? "";
         assert.ok(r.includes(functionSurface ? "DOM in view (use these selectors with click/type, or in exec):" : "DOM in view (use these selectors with click/type/findByText):"), `switch ${functionSurface}: ${JSON.stringify(results)}`);
+    }
+});
+
+test("the worker's verify of a field it cannot shoot, with no area to fall back on: the note names findByText only when the run is offered it", T, async () => {
+    // The page asks for the field it typed into and gives no center; the field has no box when the worker looks for it.
+    const page = (p) => (p.name === "type" ? { result: "Typed into input#name.", verifyRequest: { kind: "element", selector: "#name" } } : undefined);
+    const geo = (g) => (g.op === "target" ? { err: "nomatch", count: 0 } : geometry(g));
+    for (const functionSurface of [true, false]) {
+        const { results } = await hostRun({ functionSurface, geo, calls: [{ name: "type", args: { selector: "#name", text: "Ada", verify: true } }], page });
+        const r = results.find((t) => t.startsWith("Typed into input#name.")) ?? "";
+        assert.equal(r, functionSurface ? "Typed into input#name. Re-run look or survey again in exec to see the result." : "Typed into input#name. Re-run look/findByText to see the result.", `switch ${functionSurface}: ${JSON.stringify(results)}`);
     }
 });
 
