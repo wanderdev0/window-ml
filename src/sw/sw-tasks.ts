@@ -643,7 +643,6 @@ async function readBack(runId: string): Promise<void> {
         }
         if (changed || waited || wasUnread) persist(runId);
     } finally {
-        reading.delete(runId);
         unmerged.delete(runId);
     }
 }
