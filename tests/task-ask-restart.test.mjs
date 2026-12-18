@@ -16,7 +16,7 @@ const session = {};
 let tailAnswer = { running: true, text: "" };
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`,
-        sendMessage: async (m) => (m.type === "PY_TAIL" ? tailAnswer : m.type === "PY_RESULT" ? { result: null } : {}) },
+        sendMessage: async (m) => (m.type === "PY_TAIL" ? (typeof tailAnswer === "function" ? tailAnswer(m) : tailAnswer) : m.type === "PY_RESULT" ? { result: null } : {}) },
     offscreen: { hasDocument: async () => true },
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
@@ -390,6 +390,88 @@ test("hosting starts the sweep, and the task's call made before it finishes wait
         resolveApproval(keysOf(c2.runId)[0], { approved: true, source: "user" });
         assert.equal((await p).state, "allowed");
     } finally { c2.unhost(); await endTasks(c2.runId); }
+});
+
+// --- the call's wait is bounded: it settles what is read, and waits for no sandbox, no storage and no throw ---
+
+/** Collects the unhandled rejections while `f` runs, after letting queued work settle. */
+async function rejectionsDuring(f) {
+    const seen = [];
+    const on = (e) => { seen.push(e); };
+    process.on("unhandledRejection", on);
+    try { await f(); for (let i = 0; i < 4; i++) { await flush(); await new Promise((r) => setImmediate(r)); } } finally { process.off("unhandledRejection", on); }
+    return seen;
+}
+
+test("a task's call waits for no sandbox: while the read-back still asks the sandbox about another cell, a read task's call settles its stored ask and shows its card at once", async () => {
+    tailAnswer = { running: true, text: "" };
+    const c = run();
+    const a = await waiting(c);
+    const b = task(c.runId);
+    const pb = call(c, b.id, { url: "https://api.example/b" });
+    await flush();
+    const oldA = storedRow(c.runId, a.id).askWaiting.id;
+    const cellB = storedRow(c.runId, b.id).ref.cell;
+    let answerB;
+    tailAnswer = (m) => (m.cell === cellB ? new Promise((r) => { answerB = r; }) : { running: true, text: "" });
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
+    try {
+        await flush();
+        assert.ok(answerB, "the read-back is waiting on the sandbox about the other cell");
+        assert.equal(taskRowsOf(c2.runId).find((r) => r.id === a.id)?.status, "running", "this task is read");
+        const p = call(c2, a.id, { url: "https://api.example/after" });
+        await flush(); await flush();
+        assert.deepEqual(taskEvents(c2.events).filter((e) => e.ask.task.id === a.id).map((e) => [e.ask.id === oldA, e.ask.state, e.ask.taskEnd]), [[true, "ended", "ask-lost"], [false, "pending", undefined]], "its stored ask settled, then its card showed, with the sandbox still silent");
+        answerB({ running: true, text: "" });
+        await flush(); await flush();
+        assert.deepEqual(taskEvents(c2.events).filter((e) => e.ask.task.id === b.id).map((e) => [e.ask.state, e.ask.taskEnd]), [["ended", "ask-lost"]], "the other task's stored ask settles once its row is read");
+        resolveApproval(keysOf(c2.runId)[0], { approved: true, source: "user" });
+        assert.equal((await p).state, "allowed");
+    } finally { answerB?.({ running: true, text: "" }); tailAnswer = { running: true, text: "" }; c2.unhost(); await endTasks(c2.runId); }
+    await pb.catch(() => {});
+});
+
+test("a sweep that throws while it settles releases the task's call, and hosting's own sweep leaves no unhandled rejection", async () => {
+    tailAnswer = { running: true, text: "" };
+    const c = run();
+    const t = await waiting(c);
+    const W = await restart(c);
+    await hydrateTasks(c.runId);
+    const events = [];
+    let unhost, p;
+    const seen = await rejectionsDuring(async () => {
+        unhost = W.hostTaskAsks({ runId: c.runId, routing: "ui", emit: (ev) => { if (ev.ask?.state === "ended") throw new Error("the surface failed"); events.push(structuredClone(ev)); } });
+        p = call({ runId: c.runId, seq: 4, asks: W }, t.id, { url: "https://api.example/after" });
+        await flush(); await flush();
+    });
+    try {
+        assert.deepEqual(seen, [], "no unhandled rejection");
+        assert.equal(keysOf(c.runId).length, 1, "the call went on to its card");
+        assert.deepEqual(events.filter((e) => e.kind === "agent-task-ask").map((e) => e.ask.state), ["pending"]);
+        assert.equal(storedRow(c.runId, t.id).askWaiting.state, "pending", "the row holds the new one: the stored one was taken, once");
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        assert.equal((await p).state, "allowed");
+    } finally { unhost(); await endTasks(c.runId); }
+});
+
+test("a sweep whose storage read rejects releases the task's call at once, with no unhandled rejection", async () => {
+    tailAnswer = { running: true, text: "" };
+    const c = run();
+    const t = await waiting(c);
+    const W = await restart(c);
+    const get = chrome.storage.session.get;
+    chrome.storage.session.get = async () => { throw new Error("storage unavailable"); };
+    let c2, o;
+    try {
+        const seen = await rejectionsDuring(async () => {
+            c2 = run({ runId: c.runId, asks: W });
+            o = await atOnce(call(c2, t.id, { url: "https://api.example/after" }));
+        });
+        assert.deepEqual(seen, [], "no unhandled rejection");
+        assert.deepEqual([o.allowed, o.state], [false, "ended"], "an unreadable table holds no task: the call is not asked");
+        assert.deepEqual(keysOf(c.runId), []);
+    } finally { chrome.storage.session.get = get; c2?.unhost(); await endTasks(c.runId); }
 });
 
 test("a live ask this worker shows is not the sweep's: only an ask read back from storage is taken", async () => {
