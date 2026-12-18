@@ -417,7 +417,7 @@ test("a task's call waits for no sandbox: while the read-back still asks the san
     const W = await restart(c);
     const c2 = run({ runId: c.runId, asks: W });
     try {
-        await flush();
+        for (let i = 0; i < 200 && !answerB; i++) await new Promise((r) => setImmediate(r));   // the read-back imports the sandbox's module first
         assert.ok(answerB, "the read-back is waiting on the sandbox about the other cell");
         assert.equal(taskRowsOf(c2.runId).find((r) => r.id === a.id)?.status, "running", "this task is read");
         const p = call(c2, a.id, { url: "https://api.example/after" });
