@@ -1837,6 +1837,27 @@ test("finish records the group as gone after stopOwnGroup, so its record is neve
     const job = await waitFor(ticket, { dir, log: () => {} });
     assert.equal(job.state, "done");
     assert.ok(job.groupGoneAt, "finish sets groupGoneAt");
+    assert.equal(job.groupGoneAt, job.endedAt, "finish records the group gone at the record's own end");
+});
+
+test("a misread lost put back running clears groupGoneAt, so the record is signalled and cancelled again", () => {
+    const dir = tmpDir(), started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "held", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: 55555, pgid: 55555, started, startedKey: startKey(started), startedUtcKey: startKey(started), grantedAt: new Date().toISOString(), jobs: 1 };
+    writeQueue(dir, [rec]);
+    const wrong = { alive: (pid) => pid === 55555, startTime: () => "Tue Jan  2 00:00:00 2001", startTimeLocal: () => "Tue Jan  2 00:00:00 2001", groupAlive: () => true };
+    const right = { alive: (pid) => pid === 55555, startTime: () => started, startTimeLocal: () => started, groupAlive: () => true };
+    const q1 = look("held", { dir, deps: { probe: wrong, selfPgid: 999, kill: () => true } });
+    assert.equal(q1.job.state, "lost");
+    assert.ok(q1.job.groupGoneAt, "the mismatch read marks the group gone");
+    const q2 = look("held", { dir, deps: { probe: right, selfPgid: 999, kill: () => true } });
+    assert.equal(q2.job.state, "running", "a matching read restores it");
+    const sent = [];
+    const signal = (t, s) => sent.push([t, s]);
+    assert.equal(signalJob(q2.job, "SIGTERM", { signal, probe: right, selfPgid: 999 }), true, "a restored record is signalled again");
+    assert.deepEqual(sent, [[-55555, "SIGTERM"]]);
+    const sig2 = (t, s) => sent.push([t, s]);
+    assert.equal(cancel("held", { dir, deps: { probe: right, selfPgid: 999, kill: (j, sig) => signalJob(j, sig, { signal: sig2, probe: right, selfPgid: 999 }) } }), "running", "cancel signals the restored record");
+    assert.deepEqual(sent, [[-55555, "SIGTERM"], [-55555, "SIGTERM"]]);
 });
 
 test("upgrade: an old detached record with no pgid is read as pgid = pid while live, under the pgid guards", () => {
