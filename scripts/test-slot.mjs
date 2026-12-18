@@ -1076,6 +1076,8 @@ async function runSupervise() {
             started = true;
             go = { ticket: m.ticket, dir: m.dir };
             peak = samplePeak();
+            // A signal that arrived before go is remembered: never start a command already cancelled.
+            if (goSignal) { finishAndExit(null, goSignal); return; }
             let child;
             try { child = spawn(m.cmd[0], m.cmd.slice(1), { cwd: m.cwd, env: { ...process.env, TEST_SLOT_TICKET: m.ticket, TEST_SLOT_JOBS: String(m.jobs) }, stdio: "inherit" }); }
             catch (e) { console.error(`test-slot: could not start: ${e.message}`); finishAndExit(127, null); return; }
