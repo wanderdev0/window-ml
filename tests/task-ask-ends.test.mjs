@@ -290,9 +290,11 @@ for (const [what, start] of [
             const ending = start(c, t);
             await flush();
             assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "running", "the cancel has not answered");
+            const before = c.events.length;
             const o = await settledNow(call(c, t.id));
-            assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+            assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", "the run is not running here"]);
             assert.deepEqual(keysOf(c.runId), [], "no card");
+            assert.equal(c.events.length, before, "as a call from a task already ended: no record");
             t.release();
             await ending;
         } finally { t.release(); c.unhost(); await endTasks(c.runId); }

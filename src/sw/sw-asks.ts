@@ -292,8 +292,9 @@ export interface TaskAskRun {
 
 /** One task's asks: whether one is showing, the ones queued behind it, whether the person denied the rest, how many it
  *  has recorded (toward {@link MAX_ASKS_PER_STEP}), the one closing record past them, how the task ended, and what
- *  settles the showing one when it does. */
-interface TaskAskState { showing: boolean; queue: (() => void)[]; rest: boolean; count: number; closing?: StepAsk; ended?: TaskEndKind; ender?: (end: TaskEndKind) => void }
+ *  settles the showing one when it does. `closed`: its run's task asks ended (the run is not hosted here any more), so a
+ *  queued ask settles as the showing one did, `ended` with no `taskEnd`, and none shows. */
+interface TaskAskState { showing: boolean; queue: (() => void)[]; rest: boolean; count: number; closing?: StepAsk; ended?: TaskEndKind; closed?: true; ender?: (end: TaskEndKind) => void }
 
 /** The most task asks one run may have waiting for the person at once, across its tasks: a refused one is not waiting. */
 export const MAX_WAITING_TASK_ASKS = 8;
@@ -321,7 +322,10 @@ function hearTaskEnds(): void {
     if (hearingEnds) return;
     hearingEnds = true;
     onTaskEnd((runId, id, end) => {
-        const st = taskStates.get(`${runId}:${id}`);
+        // A task that ends before its first ask is recorded too, so a call it makes while its end is being written (a
+        // cancel in flight, a result being scrubbed) is not asked. Only for a hosted run: an unhosted one raises nothing.
+        const key = `${runId}:${id}`;
+        const st = taskStates.get(key) ?? (taskRuns.has(runId) ? taskStates.set(key, { showing: false, queue: [], rest: false, count: 0 }).get(key) : undefined);
         if (!st || st.ended) return;
         st.ended = end;
         st.ender?.(end);
@@ -344,6 +348,8 @@ export function hostTaskAsks(run: TaskAskRun): () => void {
     taskRuns.set(run.runId, run);
     return () => {
         if (taskRuns.get(run.runId) === run) taskRuns.delete(run.runId);
+        // Closed first: a showing ask's end promotes the next queued one, which must settle as it did, never show.
+        for (const [k, st] of taskStates) if (k.startsWith(`${run.runId}:`)) st.closed = true;
         for (const [key, end] of [...taskEnders]) if (key.startsWith(`${run.runId}:`)) end("ended", "the run is not running here");
         for (const k of [...taskStates.keys()]) if (k.startsWith(`${run.runId}:`)) taskStates.delete(k);
     };
@@ -423,6 +429,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     return new Promise<AskOutcome>((resolve) => {
         const turn = (): void => {
             st.showing = true;
+            if (st.closed) { resolve(bornSettled("ended", "the run is not running here")); advance(); return; }
             if (st.ended) { resolve(bornSettled("ended", "the run is not running here", undefined, st.ended)); advance(); return; }
             if (st.rest) { resolve(bornSettled("denied", REST_REFUSED, "rest")); advance(); return; }
             const left = expiresAt - Date.now();
