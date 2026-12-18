@@ -108,3 +108,19 @@ test("a Tab pressed while the list is re-asking is dropped if the person types o
     await act(async () => { await wait(400); });
     assert.equal(view.state.doc.toString(), "ml.current.mesx", "the Tab inserted no completion and no indent");
 });
+
+test("Tab the instant the list has opened takes the row: CodeMirror refuses an accept in its first 75 ms, which must not become an indent", async () => {
+    const host = win.document.getElementById("root");
+    await act(async () => { render(null, host); });
+    await act(async () => { render(h(V.RunStateView, { run: "r1" }), host); });
+    await act(async () => { await wait(30); });
+    const view = EditorView.findFromDOM(host.querySelector(".rstate-code .cm-editor"));
+    view.focus();
+    view.dispatch({ changes: { from: 0, insert: "ml.current.mes" }, selection: { anchor: 14 }, userEvent: "input.type" });
+    // The first moment the list is open, as a test that waits for its tooltip and presses at once does.
+    for (let i = 0; i < 200 && completionStatus(view.state) !== "active"; i++) await act(async () => { await wait(2); });
+    assert.equal(completionStatus(view.state), "active");
+    view.contentDOM.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    await act(async () => { await wait(400); });
+    assert.equal(view.state.doc.toString(), "ml.current.messages", "taken once the accept guard has passed, not indented");
+});
