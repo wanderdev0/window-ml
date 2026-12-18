@@ -403,6 +403,20 @@ function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: s
         (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)) as Promise<AskOutcome>;
 }
 
+/** The `refused` causes a no-card task-ask refusal records, each the StepAsk's own `refused` value, verbatim. */
+const REFUSED_CAUSES: ReadonlySet<string> = new Set<NonNullable<StepAsk["refused"]>>(["option", "rest", "limit"]);
+
+/**
+ * The run-log kind and reason of a settled task ask (ASYNC_CALLS.md, "The run log"): a refusal made with no card is
+ * `task-ask-refused` with its cause, anything else `task-ask` with its state. A cause that is not one of the three
+ * falls back to `task-ask`, so a free-text cause never reaches the log (which keeps only slugs) or the model.
+ * @param state the ask's settled state
+ * @param refused the StepAsk's `refused`, when it was refused with no card
+ */
+export function taskAskLogOf(state: string, refused: unknown): { kind: "task-ask-refused"; reason: string; cause: string } | { kind: "task-ask"; reason: string } {
+    return typeof refused === "string" && REFUSED_CAUSES.has(refused) ? { kind: "task-ask-refused", reason: refused, cause: refused } : { kind: "task-ask", reason: state };
+}
+
 /**
  * {@link raiseTaskAsk}, once the facts are kept.
  * @param runId the run
@@ -447,7 +461,9 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
         if (note) entry.note = note.slice(0, 2000);
         rawFacts.delete(entry);
         emit();
-        recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: "task-ask", reason: state, ms: entry.answeredAt - raisedAt, detail: { kind: entry.kind, seq } });
+        const log = taskAskLogOf(state, entry.refused);
+        recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: log.kind, reason: log.reason, ms: entry.answeredAt - raisedAt,
+            detail: log.kind === "task-ask-refused" ? { kind: entry.kind, seq, cause: log.cause } : { kind: entry.kind, seq } });
         return { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id };
     };
     /** Settled with no card: one event, never pending. */
