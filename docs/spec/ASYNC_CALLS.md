@@ -1397,8 +1397,10 @@ After the consumer's existing prefix (`ml.sh: `, for example), as an attached re
 - nobody answered: the existing "nobody answered in time" (`sw-asks.ts:237`), after the existing five minutes
   (`ASK_WAIT_MS`).
 - the person's Deny: the existing note, unchanged.
+- the worker restarted while the ask waited and the task survived: "refused: the extension restarted before anyone
+  answered" ("After a worker eviction", below).
 
-The three refusals made without the person (Deny the rest, `on_ask`, a policy) read three different strings.
+The four refusals made without the person (Deny the rest, `on_ask`, a policy, a restart) read four different strings.
 
 ### Same judge, exact call
 
@@ -1434,11 +1436,50 @@ can make two calls at once) waits behind it, and its own five minutes start when
 | A turn-bound task's turn ends (a detached `exec`) | cancelled by `endTurnTasks` | settles `ended`, `taskEnd: "run-ended"` |
 | Hold | runs on ("A hold holds delivery, not work") | keeps waiting; an answer resumes the cell, not the session |
 | Archive, delete, release | cancelled by `endTasks` | settles `ended`, `taskEnd: "run-ended"` |
-| The worker is evicted | the cell's wire call fails as a wire call whose worker went away fails today | lost with the worker; at rehydration a step event still `pending` settles `ended`, `taskEnd: "restart"` |
-| The task row is orphaned at rehydration | `orphaned` | settles `ended`, `taskEnd: "restart"` |
+| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | lost with the worker; at rehydration the worker refuses the call and the ask settles `ended`, `taskEnd: "ask-lost"` (below) |
+| The worker is evicted, the task is gone (orphaned at rehydration) | `orphaned` | settles `ended`, `taskEnd: "restart"` |
 
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
 and changes nothing.
+
+### After a worker eviction
+
+Today (read from main, not pinned by a row) a waiting call is never answered after an eviction. Once the call answered
+`ask`, the offscreen document holds it with no timer of its own and waits for an `ML_ANSWER` push
+(`src/offscreen.ts`, the `ML_CALL` relay and the `ML_ANSWER` listener); the kernel's `pendingWire`
+(`src/python/python-worker.ts`) has no timeout; both ask timers (`ASK_TIMEOUT_MS` in `ml-wire-serve.ts`, the wait in
+`sw-asks.ts`) live in the worker and die with it. So the call waits until the cell's cap kills the whole cell:
+`detachedTaskMaxMin`, 60 min by default.
+
+Slice 1, for a task ask:
+- **The durable task row gains the waiting ask's wire client id and its seq, nothing else.** Both are cleared when the
+  ask settles. The offscreen document keeps its client map (`wireByClient`) across the worker's eviction, so a push to
+  that client still reaches the cell.
+- **What wakes the worker.** At raise, slice 1 sets a `chrome.alarms` alarm for the ask's deadline (raise plus
+  `ASK_WAIT_MS`), named for the run, and clears it when the ask settles. An alarm survives an eviction and wakes the
+  worker. On any wake (that alarm, or anything earlier: a message from the cell, the panel opening), the worker
+  hydrates each run named by a pending alarm, and for each row holding a waiting ask's client and seq it pushes the
+  refusal "refused: the extension restarted before anyone answered" to that client, and settles the step's ask
+  `ended`, `taskEnd: "ask-lost"`. So the cell waits at most the ask's own five minutes, never the cell's cap.
+- The cell reads that refusal as it reads any refusal and carries on.
+
+An attached cell has the same hang today. Its repair is a separate fix PR, failing row first, with the same reason
+string; it is not part of slice 1.
+
+### Rules the card keeps
+
+- **Only a person answers.** Only a person's click on an extension surface answers a task ask. Nothing a page posts
+  reaches the card or its answer: `SET_APPROVAL` stays origin-authenticated, as for every ask. An answer from the hub
+  or a phone follows the existing approval rules, unchanged.
+- **It never displaces another card.** The task card's slide-in never moves, covers or takes focus from another
+  card's buttons. Slice 2 owes the row.
+- **Privacy mode.** For a covered tab, the task card shows what an attached ask card shows there, and nothing new is
+  stored. Notifications carry nothing beyond what NOTIFICATIONS.md allows.
+- **`site` is display only.** The `site` field on a task ask is display only, as item I of the card's plan rules it:
+  no decision reads it.
+- **Upgrade.** A task row and saved step events written before slice 1 (no `task`, `by`, `rest` or `taskEnd`; no
+  wire client or seq in the row) read under slice 1 as they read today: a running task with no waiting ask, and asks
+  drawn as attached asks.
 
 ### The contract
 
@@ -1452,8 +1493,9 @@ Optional fields on `StepAsk` (`src/contract/contract-debug.ts`); no new `AskStat
   attached ask of that step is).
 - `by?: { policy: string }`: a policy answered the ask; `state` says which way (`allowed` or `denied`). Attached asks too.
 - `rest?: true`: the person answered with Deny the rest; `state` is `denied`.
-- `taskEnd?: "finished" | "cancelled" | "run-ended" | "restart"`: only with `state: "ended"` on a task ask. `note`
-  stays free text.
+- `taskEnd?: "finished" | "cancelled" | "run-ended" | "restart" | "ask-lost"`: only with `state: "ended"` on a task
+  ask. `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost.
+  `note` stays free text.
 
 The answer for Deny the rest is `{ approved: false, rest: true }`, on the existing `SET_APPROVAL` decision object.
 
@@ -1490,6 +1532,8 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
   - A policy: "Answered by a policy: the policy \"{label}\" {allows | refuses} it." These are the re-judge's words today;
     if the attached card's change, this line changes with them.
   - `taskEnd` `restart`: "The extension restarted, and this cell's task did not survive it."
+  - `taskEnd` `ask-lost`: "The extension restarted while this waited, and the question was lost. The cell kept running;
+    this call was refused."
 
 ### Rows owed
 
@@ -1512,7 +1556,7 @@ Slice 1 lands with these live; tests first, a reviewer, and a red-team pass befo
 9. An `allow` added while a task ask waits: the call runs, the card settles with `by`, `state: "allowed"`.
 10. An attached nested ask answered by a policy carries `by` too.
 11. A `sheet` task ask is not re-judged when a matching policy is added.
-12. The three no-person reasons (rows 5, 6, 8) are three different strings.
+12. The four no-person reasons (rows 5, 6, 8, 23) are four different strings.
 13. A task ask and the turn's own card show at once, each answered on its own.
 14. Two asks from one task at once: the second shows only after the first settles, and its five minutes start then.
 15. Each row of the table above: the task's end and the ask's `taskEnd`, and Stop and Hold leaving it waiting.
@@ -1523,17 +1567,23 @@ Slice 1 lands with these live; tests first, a reviewer, and a red-team pass befo
 20. The `on_ask` parameter is offered only where `expect_ms` is; elsewhere the tool definitions are byte-identical.
 21. The detach texts carry the one sentence for each value, and nothing else changes.
 22. The run log holds `task-ask` and `task-ask-answered` for rows 1 and 2.
+23. Evict the worker while a task ask waits: first as a failing row (today the cell stays blocked to its cap); with
+    slice 1, the cell reads "refused: the extension restarted before anyone answered" within the ask's five minutes
+    and carries on, and the ask settles `ended`, `taskEnd: "ask-lost"`.
+24. Evict the worker while a task ask waits and the task is gone at rehydration: the ask settles `taskEnd: "restart"`.
+25. A message a page posts never answers a task ask (with the red-team pass).
+26. Privacy mode: a task ask from a covered tab's run shows what an attached ask shows, and stores nothing new.
+27. Upgrade: a task row and step events saved by the code before slice 1, read by slice 1, show a running task and
+    attached-style asks, and nothing breaks.
+28. (Slice 2.) The task card's slide-in does not move, cover or take focus from another card's buttons.
 
 The red-team pass asks, among others: can a page or the cell's code answer its own card, clear Deny the rest, raise an
 ask under another task's id, or make the card render its text as ours.
 
 ### Open points
 
-- **Eviction while the task survives.** A Python task can outlive a worker eviction (the kernel lives in the offscreen
-  document), while its waiting ask cannot. "The extension restarted, and this cell's task did not survive it." is then
-  false. The small-fixes lane words a second line for that case before slice 2; the field value stays `restart`.
 - **The budget.** The parameter costs 512 characters (about 128 tokens) per request where it is offered (two tools),
-  the detach sentence 77 or 80 once per detach, and a refusal 67 to 73 once; nothing is added to the system prompt. The
+  the detach sentence 77 or 80 once per detach, and a refusal 59 to 73 once; nothing is added to the system prompt. The
   PROMPT_BUDGET.md entry lands with slice 1, which ships the text.
 - **Background Python tasks (form T).** Its binding condition applies here unchanged: a task's call is judged and
   carded under its originating step, or refused, never under another step.
