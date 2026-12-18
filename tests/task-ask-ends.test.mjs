@@ -16,7 +16,7 @@ globalThis.chrome = {
     tabs: {},
 };
 const { hostTaskAsks, raiseAsk, ASK_WAIT_MS } = await import("../src/sw/sw-asks.ts");
-const { detachTask, stopTaskByPerson, endTurnTasks, endTasks, taskAction, cancelPageTasks, onTaskEnd, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
+const { detachTask, stopTaskByPerson, endTurnTasks, endTasks, taskAction, cancelPageTasks, onTaskEnd, taskRowsOf, dropAllTaskMemory, hydrateTasks } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
@@ -340,6 +340,102 @@ test("the first end wins: a queued ask settles with the first end's taskEnd when
         t.release();
         await stopping; await ending;
     } finally { c.unhost(); }
+});
+
+test("the task's own end wins over the run's end: a task stopped while its showing ask's note is being kept, then the run ends, leaves both asks with taskEnd \"cancelled\"", async () => {
+    let hold = null;
+    const c = run({ keep: async (v) => { if (hold) await hold; return v; } });
+    const t = stuckTask(c.runId);
+    try {
+        const p1 = call(c, t.id);
+        await flush();
+        const p2 = call(c, t.id, "https://api.example/2");
+        await flush();
+        assert.equal(keysOf(c.runId).length, 1);
+        let open;
+        hold = new Promise((r) => { open = r; });
+        const stopping = stopTaskByPerson(c.runId, t.id);
+        await flush();
+        c.unhost();
+        hold = null; open();
+        const o1 = await settledNow(p1), o2 = await settledNow(p2);
+        assert.deepEqual([o1.askId, o2.askId].map((id) => eventsFor(c.events, id).at(-1).ask.taskEnd), ["cancelled", "cancelled"], "the task ended before its run did");
+        assert.deepEqual(keysOf(c.runId), []);
+        t.release();
+        await stopping;
+    } finally { t.release(); await endTasks(c.runId); }
+});
+
+test("a task whose end is decided while its run is not hosted, its cancel still in flight, asks nothing once the run is hosted again", async () => {
+    const c = run();
+    const t = stuckTask(c.runId);
+    c.unhost();
+    const stopping = stopTaskByPerson(c.runId, t.id);
+    await flush();
+    const again = hostTaskAsks({ runId: c.runId, routing: "ui", emit: (ev) => c.events.push(structuredClone(ev)) });
+    try {
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "running", "the cancel has not answered");
+        const o = await settledNow(call(c, t.id));
+        assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+        assert.deepEqual(keysOf(c.runId), [], "no card");
+    } finally { t.release(); await stopping; again(); await endTasks(c.runId); }
+});
+
+test("a task stopped while its run is hosted, its cancel still in flight, asks nothing after the run is unhosted and hosted again", async () => {
+    const c = run();
+    const t = stuckTask(c.runId);
+    const stopping = stopTaskByPerson(c.runId, t.id);
+    await flush();
+    c.unhost();
+    const again = hostTaskAsks({ runId: c.runId, routing: "ui", emit: (ev) => c.events.push(structuredClone(ev)) });
+    try {
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "running", "the cancel has not answered");
+        const o = await settledNow(call(c, t.id));
+        assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+        assert.deepEqual(keysOf(c.runId), [], "no card");
+    } finally { t.release(); await stopping; again(); await endTasks(c.runId); }
+});
+
+test("a task whose run's tasks were ended, its cancel still in flight, asks nothing: its row is gone from the table", async () => {
+    const c = run();
+    const t = stuckTask(c.runId);
+    const ending = endTasks(c.runId);
+    await flush();
+    try {
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id), undefined, "the row is gone");
+        const o = await settledNow(call(c, t.id));
+        assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+        assert.deepEqual(keysOf(c.runId), [], "no card");
+    } finally { t.release(); await ending; c.unhost(); }
+});
+
+test("a task the person stopped, the worker dying with its cancel in flight, asks nothing when its row is read back with the cell still running", async () => {
+    const store = {};
+    const session = chrome.storage.session, send = chrome.runtime.sendMessage;
+    chrome.storage.session = {
+        get: async (k) => { const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(store); return structuredClone(Object.fromEntries(keys.filter((x) => x in store).map((x) => [x, store[x]]))); },
+        set: async (o) => { Object.assign(store, structuredClone(o)); },
+        remove: async (k) => { for (const x of [k].flat()) delete store[x]; },
+    };
+    chrome.runtime.sendMessage = async (m) => (m.type === "PY_TAIL" ? { running: true, text: "" } : m.type === "PY_RESULT" ? { result: null } : {});
+    const runId = `run-e-${++n}`;
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let unhost = () => {};
+    try {
+        const id = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, ref: { kind: "py", cell: `cell-e-${n}`, capMs: 3_600_000 },
+            exec: { pageBound: false, cancel: async () => { await gate; return { confirmed: false, text: "" }; }, tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+        await flush();
+        void stopTaskByPerson(runId, id);
+        await flush();
+        dropAllTaskMemory();   // the worker dies with the Stop's cancel in flight
+        await hydrateTasks(runId);
+        assert.equal(taskRowsOf(runId).find((r) => r.id === id)?.status, "running", "read back running: the cell still runs");
+        unhost = hostTaskAsks({ runId, routing: "ui", emit: () => {} });
+        const o = await settledNow(raiseAsk(runId, 4, { kind: "fetch", consumer: "fetch", facts: FACTS, task: { id, arrivedAt: Date.now() } }));
+        assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+        assert.deepEqual(keysOf(runId), [], "no card");
+    } finally { release(); unhost(); chrome.storage.session = session; chrome.runtime.sendMessage = send; await endTasks(runId); }
 });
 
 test("a throwing task-end listener does not stop the end: the ask still settles and the task's end is written", async () => {

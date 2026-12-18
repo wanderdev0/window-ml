@@ -24,7 +24,7 @@ import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
-import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, takeStoredTaskAsks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
+import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, takeStoredTaskAsks, taskEndDecided, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -324,10 +324,8 @@ function hearTaskEnds(): void {
     if (hearingEnds) return;
     hearingEnds = true;
     onTaskEnd((runId, id, end) => {
-        // A task that ends before its first ask is recorded too, so a call it makes while its end is being written (a
-        // cancel in flight, a result being scrubbed) is not asked. Only for a hosted run: an unhosted one raises nothing.
-        const key = `${runId}:${id}`;
-        const st = taskStates.get(key) ?? (taskRuns.has(runId) ? taskStates.set(key, { showing: false, queue: [], rest: false, count: 0 }).get(key) : undefined);
+        // Only a task with asks: whether any task's end is decided is sw-tasks' table's to say ({@link taskEndDecided}).
+        const st = taskStates.get(`${runId}:${id}`);
         if (!st || st.ended) return;
         st.ended = end;
         st.ender?.(end);
@@ -400,7 +398,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     // An earlier worker's Deny the rest comes back from the row.
     const st = taskStates.get(stateKey) ?? taskStates.set(stateKey, { showing: false, queue: [], rest: row.rest === true, count: 0 }).get(stateKey)!;
     // Its end was decided before the table says so (a result being scrubbed, a cancel in flight): it is not running.
-    if (st.ended) return Promise.resolve(ended("ended", "the run is not running here"));
+    if (st.ended || taskEndDecided(runId, task.id)) return Promise.resolve(ended("ended", "the run is not running here"));
     if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) return Promise.resolve(pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt));
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const step = row.step ?? seq;
@@ -438,8 +436,9 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     return new Promise<AskOutcome>((resolve) => {
         const turn = (): void => {
             st.showing = true;
-            if (st.closed) { resolve(bornSettled("ended", "the run is not running here")); advance(); return; }
+            // The task's own end first: it ended before its run did, so its asks carry how it ended.
             if (st.ended) { resolve(bornSettled("ended", "the run is not running here", undefined, st.ended)); advance(); return; }
+            if (st.closed) { resolve(bornSettled("ended", "the run is not running here")); advance(); return; }
             if (st.rest) { resolve(bornSettled("denied", REST_REFUSED, "rest")); advance(); return; }
             const left = expiresAt - Date.now();
             if (left <= 0) { resolve(bornSettled("timeout", NOBODY_ANSWERED)); advance(); return; }
