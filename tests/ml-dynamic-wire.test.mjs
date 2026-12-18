@@ -21,6 +21,7 @@ globalThis.chrome = {
     storage: {
         local: {
             get: async (k) => {
+                if (k == null) return { ...LOCAL };
                 if (typeof k === "string") return k in LOCAL ? { [k]: LOCAL[k] } : {};
                 if (Array.isArray(k)) return Object.fromEntries(k.filter((x) => x in LOCAL).map((x) => [x, LOCAL[x]]));
                 return Object.fromEntries(Object.entries(k ?? {}).map(([x, d]) => [x, x in LOCAL ? LOCAL[x] : d]));
@@ -66,7 +67,7 @@ const { onMlCall } = await import("../src/sw/sw-ml-wire.ts");
 const { openWireClient } = await import("../src/sw/ml-wire-serve.ts");
 const { hostAsks, stepAsks, MAX_ASKS_PER_STEP, LIMIT_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { pendingApprovals, resolveApproval, pendingGrants } = await import("../src/sw/sw-consent.ts");
-const { runControllers, turnByRun, workerRunsStarting } = await import("../src/sw/sw-runs.ts");
+const { runControllers, turnByRun, workerRunsStarting, bgRuns, hydratePersistedRuns } = await import("../src/sw/sw-runs.ts");
 const { registerLocalTools, dropLocalTools } = await import("../src/sw/sw-local-tools.ts");
 const { buildServerTools } = await import("../src/tools/builtin-tools.ts");
 const { workerMl } = await import("../src/sw/worker-ml.ts");
@@ -82,20 +83,22 @@ let n = 0;
 
 /**
  * A run the worker built, given `given` of {@link BUNDLES}' ids, its server tools registered as the worker registers
- * them, with asks hosted. `running` false plays a step that is no longer running (detached code). `ctx(over)` is a caller
- * as the wire member builds it.
+ * them, with asks hosted. `running` false plays a step that is no longer running (detached code). `built`: whether the
+ * worker assembled it with the function surface on, as its first turn's payload holds it; null, a turn whose payload
+ * this worker never saw (a restart: the run's record is the restored snapshot). `ctx(over)` is a caller as the wire
+ * member builds it.
  */
-function run({ given = ["srv1", "web.tools"], running = true } = {}) {
+function run({ given = ["srv1", "web.tools"], running = true, built = true } = {}) {
     const runId = `dyn-run-${++n}`;
     const ctl = new AbortController();
     runControllers.set(runId, ctl);
-    turnByRun.set(runId, () => ({ origin: {} }));
+    turnByRun.set(runId, () => ({ origin: {}, ...(built === null ? {} : { payload: { runId, tools: [], builtBy: "worker", ...(built ? { functionSurface: true } : {}) } }) }));
     workerRunsStarting.add(runId);
     registerLocalTools(runId, buildServerTools(workerMl(TAB), BUNDLES, given, []), { model: null, driverSees: false, visionModel: null });
     const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => running, waitMs: 5000 });
     const charged = [];
     const ctx = (over = {}) => ({ runId, step: { seq: SEQ }, charge: (c) => charged.push(c), ...over });
-    const close = () => { unhost(); ctl.abort(); runControllers.delete(runId); turnByRun.delete(runId); workerRunsStarting.delete(runId); dropLocalTools(runId); };
+    const close = () => { unhost(); ctl.abort(); runControllers.delete(runId); turnByRun.delete(runId); workerRunsStarting.delete(runId); bgRuns.delete(runId); delete LOCAL[`ml_bgrun_${runId}`]; dropLocalTools(runId); };
     return { runId, ctx, charged, close };
 }
 
@@ -182,6 +185,69 @@ test("a run in flight when the switch goes off: its next call gets the off answe
         assert.equal(asks(r.runId).length, 1, "no card for the call after");
         assert.equal(executed.length, 1, "and nothing more was sent");
     } finally { delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
+});
+
+// --- the switch as the run was assembled: turning it on never adds the member to a run already built (coordinator, 2026-12-18) ---
+
+test("a run built with the switch off, then switched on (the person approved change_setting): still the off answer, with no card and nothing sent", async () => {
+    const r = run({ built: false });
+    const c = fullClient(r.runId);
+    try {
+        SYNC.functionSurface = true;
+        assert.deepEqual(await wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "x" }]), OFF_ANSWER);
+        assert.equal(asks(r.runId).length, 0);
+        assert.equal(executed.length, 0);
+    } finally { delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
+});
+
+test("a run built with the switch on, switched off and on again: present again, since it was assembled on and is on at the call", async () => {
+    const r = run();
+    const c = fullClient(r.runId);
+    try {
+        SYNC.functionSurface = false;
+        assert.deepEqual(await wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "x" }]), OFF_ANSWER);
+        SYNC.functionSurface = true;
+        const p = wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "y" }]);
+        await answerCard(r.runId, true);
+        assert.equal((await p).value, "R");
+        assert.deepEqual(executed.map((e) => e.body.arguments), [{ q: "y" }]);
+    } finally { delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
+});
+
+/** A run restored by a worker restart from a stored snapshot whose payload carries `fields`, with the switch on now; its
+ *  card, if one is raised, approved. */
+async function restoredCall(fields) {
+    const r = run({ built: null });
+    const c = fullClient(r.runId);
+    LOCAL[`ml_bgrun_${r.runId}`] = { p: { runId: r.runId, task: "t", tools: [], builtBy: "worker", ...fields }, tabId: -1, messages: [], version: "", ts: Date.now() };
+    try {
+        await hydratePersistedRuns();
+        assert.ok(bgRuns.has(r.runId), "the snapshot was restored");
+        SYNC.functionSurface = true;
+        let done = false;
+        const p = wire(c, r.runId, DYNAMIC_MEMBER, ["srv1", "search", { q: "x" }]).finally(() => { done = true; });
+        while (!done) {
+            const [k] = [...pendingApprovals.keys()].filter((x) => x.startsWith(`${r.runId}:`));
+            if (k) resolveApproval(k, { approved: true, source: "user" });
+            await tick(5);
+        }
+        return { out: await p, asked: asks(r.runId).length, sent: executed.length };
+    } finally { delete SYNC.functionSurface; executed.length = 0; c.close(); r.close(); }
+}
+
+test("after a worker restart the restored record decides: assembled on, the member answers; the live setting alone never gives it", async () => {
+    const on = await restoredCall({ functionSurface: true });
+    assert.equal(on.out.value, "R");
+    assert.equal(on.sent, 1);
+});
+
+test("UPGRADE: a record stored before the field existed, and one whose field is not true, read as off after a restart", async () => {
+    for (const fields of [{}, { functionSurface: "true" }, { functionSurface: 1 }]) {
+        const got = await restoredCall(fields);
+        assert.deepEqual(got.out, OFF_ANSWER, JSON.stringify(fields));
+        assert.equal(got.asked, 0, JSON.stringify(fields));
+        assert.equal(got.sent, 0, JSON.stringify(fields));
+    }
 });
 
 // --- the run's own set, enforced in the worker before any card ---

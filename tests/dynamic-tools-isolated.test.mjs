@@ -107,12 +107,15 @@ const answerOf = (text) => parsed(String(text).split("\n\n(Ran in an isolated wo
 
 /**
  * A run given srv1, whose model calls exec with `js` in an isolated world, with the person answering each nested ask
- * `decide(ask)` (true, false, or null to leave it).
- * @returns the exec's result text, the asks seen, and every execute request's body
+ * `decide(ask)` (true, false, or null to leave it). `js` a list: one exec each, in the default world (isolated), with the
+ * switch set to `flips[i]` just before the i-th, as the person's approved `change_setting` would set it.
+ * @returns the exec's result text (a list for a list), the asks seen, and every execute request's body
  */
-async function isoRun(js, { functionSurface = true, decide = () => true, result = "R", onBg } = {}) {
+async function isoRun(js, { functionSurface = true, decide = () => true, result = "R", onBg, flips = [] } = {}) {
     const asked = [];
-    const r = await runOn("userScripts", [{ name: "exec", args: { js, world: "isolated" } }], {
+    const scripts = Array.isArray(js) ? js.map((x) => () => x) : [{ name: "exec", args: { js, world: "isolated" } }];
+    const r = await runOn("userScripts", scripts, {
+        between: (i, { bg }) => { if (typeof flips[i] === "boolean") bg.setSync({ functionSurface: flips[i] }); },
         fetches: [],
         bodies: { [TOOLS_URL]: JSON.stringify(SPECS), [EXEC_URL]: JSON.stringify({ tool_id: "srv1", name: "search", result }) },
         types: { [TOOLS_URL]: "application/json", [EXEC_URL]: "application/json" },
@@ -128,7 +131,7 @@ async function isoRun(js, { functionSurface = true, decide = () => true, result 
         },
     });
     const sent = r.bg.calls.filter((c) => c.url === EXEC_URL).map((c) => c.body);
-    return { text: r.results[0], asked, sent };
+    return { text: Array.isArray(js) ? r.results : r.results[0], asked, sent };
 }
 
 test("HOST: switch on, an isolated exec's call asks once with the top-level card, sends exactly its arguments, and gets the tool's text", HT, async () => {
@@ -155,6 +158,27 @@ test("HOST: switch off, the same exec gets today's sentence for a member it lack
     assert.doesNotMatch(text, /dynamicTools,|dynamicTools\)/, "the note lists only what it has");
     assert.equal(asked.length, 0);
     assert.equal(sent.length, 0);
+});
+
+// --- the switch as the run was assembled: turning it on never adds the member to a run already built (coordinator, 2026-12-18) ---
+
+const TRY = `try { await ml.dynamicTools.srv1.search({ q: "x" }); return "ran"; } catch (e) { return e.message; }`;
+/** The off sentence an isolated exec gets for the member. */
+const ISO_OFF = () => `ml.dynamicTools is not available in this exec, which runs in an isolated world: it has ml.${isolatedMembers({ reads: [] }).join(", ml.")}. Do the rest in another call.`;
+
+test("HOST: a run built with the switch off, then switched on (the person approved change_setting): the exec still gets the off sentence, with no card and nothing sent", HT, async () => {
+    const { text, asked, sent } = await isoRun([TRY], { functionSurface: false, flips: [true] });
+    assert.equal(answerOf(text[0]), ISO_OFF(), text[0]);
+    assert.equal(asked.length, 0);
+    assert.equal(sent.length, 0);
+});
+
+test("HOST: a run built with the switch on: off, its next exec gets the off sentence with no card; on again, the exec after asks and runs", HT, async () => {
+    const { text, asked, sent } = await isoRun([TRY, TRY], { flips: [false, true] });
+    assert.equal(answerOf(text[0]), ISO_OFF(), text[0]);
+    assert.equal(answerOf(text[1]), "ran", text[1]);
+    assert.equal(asked.length, 1, "one card, for the exec after the switch came back on");
+    assert.equal(sent.length, 1);
 });
 
 test("HOST: a registered value in the tool's answer reaches the script as the session's fake", HT, async () => {
