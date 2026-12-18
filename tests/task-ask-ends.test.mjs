@@ -366,6 +366,36 @@ test("the task's own end wins over the run's end: a task stopped while its showi
     } finally { t.release(); await endTasks(c.runId); }
 });
 
+test("a task whose end is decided while its run is not hosted, its cancel still in flight, asks nothing once the run is hosted again", async () => {
+    const c = run();
+    const t = stuckTask(c.runId);
+    c.unhost();
+    const stopping = stopTaskByPerson(c.runId, t.id);
+    await flush();
+    const again = hostTaskAsks({ runId: c.runId, routing: "ui", emit: (ev) => c.events.push(structuredClone(ev)) });
+    try {
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "running", "the cancel has not answered");
+        const o = await settledNow(call(c, t.id));
+        assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+        assert.deepEqual(keysOf(c.runId), [], "no card");
+    } finally { t.release(); await stopping; again(); await endTasks(c.runId); }
+});
+
+test("a task stopped while its run is hosted, its cancel still in flight, asks nothing after the run is unhosted and hosted again", async () => {
+    const c = run();
+    const t = stuckTask(c.runId);
+    const stopping = stopTaskByPerson(c.runId, t.id);
+    await flush();
+    c.unhost();
+    const again = hostTaskAsks({ runId: c.runId, routing: "ui", emit: (ev) => c.events.push(structuredClone(ev)) });
+    try {
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "running", "the cancel has not answered");
+        const o = await settledNow(call(c, t.id));
+        assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+        assert.deepEqual(keysOf(c.runId), [], "no card");
+    } finally { t.release(); await stopping; again(); await endTasks(c.runId); }
+});
+
 test("a throwing task-end listener does not stop the end: the ask still settles and the task's end is written", async () => {
     const c = run();
     const t = task(c.runId);
