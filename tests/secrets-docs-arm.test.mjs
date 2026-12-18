@@ -134,7 +134,7 @@ test("shipped build, define off: a tool result and the person's turn end as they
     const reader = fs.readFileSync(path.join(ROOT, "src/session/ranged-reader.ts"), "utf8");
     // The path is quoted by quotedPath (files-reader.ts) since #2316; the BUILT text of a plain path is unchanged (the row below).
     assert.ok(reader.includes("`EACCES: ${quotedPath(p)} is hidden`"), "the refusal's text is built where it was, and nothing in the arms edits it");
-    for (const f of ["src/python/files-mount.ts", "src/python/table-answer.ts", "src/files-hide.ts", "src/session/ranged-reader.ts", "src/ml/ml-fs.ts"]) {
+    for (const f of ["src/python/files-mount.ts", "src/python/table-answer.ts", "src/files-hide.ts", "src/session/ranged-reader.ts", "src/session/files-volume.ts", "src/session/files-txn.ts", "src/ml/ml-fs.ts"]) {
         assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), "utf8"), /secrets-docs-arm|SECRETS_ATMARK/, `${f} is not touched by an arm: the line is added where the result crosses into the model`);
     }
 });
