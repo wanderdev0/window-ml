@@ -5,7 +5,8 @@ switch-on wording of the system prompt and of the `exec`, `scroll` and `click` d
 Slice 1b BUILT by its PR: the result hints worded from the run's offer. NOT built: `dereference` leaving the offer
 (its own plan, with the file-read and 12,000-character losses stated; it stays offered); the bench (DECIDED, Shane,
 2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED); page and
-server tools as `ml.dynamicTools` (server tools from code built in step 1; the rest PLANNED, its section below).
+server tools as `ml.dynamicTools` (server tools from code built in step 1, behind `functionSurface`, which is off by
+default; the rest PLANNED, its section below).
 
 **The setting.** `functionSurface` is GUARDED (coordinator, 2026-12-16): the model may propose it through
 `change_setting` and the person is always asked. A change takes effect at the next run the worker builds; it never
