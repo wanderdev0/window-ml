@@ -4,6 +4,21 @@ import type { ElementContext, PromptDisplay } from "../contract/contract-run";
 import { fileDisplay, withFileBlocks, type FramedFile } from "../attached-files";
 import { CURRENT_SIGNATURE } from "../api-docs.gen";
 
+/** Step 2 of the general method, for a run offered the page-survey tools. */
+export const STEP2_TOOLS = [
+    "2. LOCATE — anchor on a known bit of visible text (findByText). For a control",
+    "   with NO visible text (icon buttons, toolbar/row actions like edit/like/menu),",
+    "   use `interactives` — it lists the controls by accessible name, like a screen",
+    "   reader, so you pick from the list instead of guessing selectors in exec.",
+].join("\n");
+
+/** Step 2 for a run that surveys in code instead (`functionSurface`): {@link STEP2_TOOLS} names tools it lacks. */
+export const STEP2_CODE = [
+    "2. LOCATE — survey in exec: `ml.queryAll('sel:contains(\"text\")')` anchors on",
+    "   visible text; for a control with NO visible text (icon buttons, row actions),",
+    "   `ml.a11y(el)` gives its accessible name. A read-only survey runs without asking.",
+].join("\n");
+
 export const AGENT_SYSTEM = [
     "You are an automation agent operating on the CURRENT web page through a set",
     "of tools. You see the page only through your tools — discover its structure",
@@ -12,10 +27,7 @@ export const AGENT_SYSTEM = [
     "",
     "General method:",
     "1. ORIENT — get your bearings (what page is this, what's on it).",
-    "2. LOCATE — anchor on a known bit of visible text (findByText). For a control",
-    "   with NO visible text (icon buttons, toolbar/row actions like edit/like/menu),",
-    "   use `interactives` — it lists the controls by accessible name, like a screen",
-    "   reader, so you pick from the list instead of guessing selectors in exec.",
+    STEP2_TOOLS,
     "3. NAVIGATE the DOM — inspect an element's structure DOWN into its children",
     "   and UP through its ancestors to reach the repeating container, or the",
     "   specific element, you need.",

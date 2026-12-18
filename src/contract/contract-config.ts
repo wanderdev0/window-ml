@@ -252,6 +252,9 @@ export interface MlConfig {
      *  its execution log, the watches you shared) inside a read-only `exec` of a run the extension hosts, and its system
      *  prompt says so, with `ml.current`'s shape. Off: no `ml.current` at all, and no word of it in the prompt. */
     selfIntrospection: boolean;
+    /** Default OFF; an experiment (docs/spec/FUNCTION_SURFACE.md). On, a run the extension builds does not offer the
+     *  page-survey tools while read-only surveys run without asking: the model surveys the page from `exec` instead. */
+    functionSurface: boolean;
     /** Default ON. The worker replaces every registered secret value, and the extension's own saved API key, in what the
      *  PERSON sends (a typed message, a paste, an attached file's text) with `[REDACTED:<NAME>]` before the model reads it
      *  or the session stores it. Off: what you send reaches the model as typed. A run cannot change it, a page cannot read it. */
@@ -392,6 +395,7 @@ export const DEFAULT_CONFIG: MlConfig = {
     autoApproveSelfSource: true,        // default on: an uncredentialed read of the agent's OWN repo source is free
     agentSeesFocus: true,               // default on: chat_metadata says where the user is, when it is not the agent's tab
     selfIntrospection: true,            // default on: the agent reads its own run as `ml.current`, and is told so
+    functionSurface: false,             // default off: an experiment, the survey tools leave the offer for code in exec
     scrubPersonInput: true,             // default on: registered secrets in what the person sends become [REDACTED:<NAME>]
     valueStoreBudgetMB: 1024,           // capped at half the browser's quota for the extension
     shellEnabled: false,                // default off: no program runs until the person turns ml.sh on and names a folder
@@ -467,6 +471,7 @@ export const SETTING_PLACES: Readonly<Partial<Record<keyof MlConfig, SettingPlac
     commanderServerTools: { tab: "advanced", section: "servertools" },
     serverToolsOff: { tab: "advanced", section: "servertools" },
     autoApproveReadonly: { tab: "advanced", section: "javascript" },
+    functionSurface: { tab: "advanced", section: "javascript" },
     labelMatch: { tab: "advanced", section: "pointers" },
     valueStoreBudgetMB: { tab: "advanced", section: "pointers" },
     autoApprovePython: { tab: "advanced", section: "python" },
