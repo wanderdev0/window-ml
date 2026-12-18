@@ -57,6 +57,7 @@ import { workerLocate } from "./worker-locate";
 import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
 import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
+import { filesLostRead, openFilesLost } from "./sw-files-lost";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
@@ -1612,7 +1613,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const note = redactedNote(counts);
             return { result: note ? `${shaped.result}${note}` : shaped.result, renderIn: execCodeIn(js), ...(shaped.render ? { renderOut: shaped.render } : {}), ...(shaped.redactions.length ? { redactions: shaped.redactions } : {}), ...(changed ? { scrubbed: { counts, key: key() } } : {}) };
         };
-        hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }).then(() => { openTaskTable(); return runBackgroundAgent(
+        // The discarded writes parked while no turn ran (sw-files-lost.ts) are queued beside the parked task results.
+        Promise.all([hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }), openFilesLost(runId).catch(() => { /* none parked */ })]).then(() => { openTaskTable(); return runBackgroundAgent(
             { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
               // A resumed turn follows a PERSON (a follow-up, Continue, Retry) — except a run resurrected after the
               // worker was evicted, where nobody was waited on.
@@ -2633,9 +2635,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // already answered is dropped, so the model never reads it twice.
                     const items = (runInboxes.get(runId)?.queue || []).splice(0).filter((it) => !it.task || taskDrained(runId, it.task, it.text));
                     for (const it of items) if (it.id) fanEvent({ kind: "agent-say-seen", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, sayId: it.id });
+                    // The discarded writes' line is drawn as the model reads it, as the worker's, and its entries leave storage.
+                    for (const it of items) if (it.notice === "files") { fanEvent({ kind: "agent-notice-say", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, text: it.text, source: "files" }); void filesLostRead(runId, it.lost ?? []); }
                     // Each says where it was typed, so a run steered from another surface reports THAT one.
                     // A task's result is no one's typing: it carries its id and leaves the run's latest origin standing.
-                    return items.map(it => (it.task ? { text: it.text, task: it.task, ...(it.value ? { value: it.value, chars: it.chars, ...(it.kind ? { kind: it.kind } : {}) } : {}), ...(it.images ? { images: it.images } : {}) } : it.origin || it.images ? { text: it.text, ...(it.origin ? { origin: it.origin } : {}), ...(it.images ? { images: it.images } : {}) } : it.text));
+                    return items.map(it => (it.notice ? { text: it.text, notice: it.notice } : it.task ? { text: it.text, task: it.task, ...(it.value ? { value: it.value, chars: it.chars, ...(it.kind ? { kind: it.kind } : {}) } : {}), ...(it.images ? { images: it.images } : {}) } : it.origin || it.images ? { text: it.text, ...(it.origin ? { origin: it.origin } : {}), ...(it.images ? { images: it.images } : {}) } : it.text));
                 },
                 signal: abortCtl.signal,
                 // chat_metadata: the run's model FACTS from the SW's caches (the loop supplies the live

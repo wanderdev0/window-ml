@@ -143,7 +143,7 @@ export interface AgentLoopDeps {
     // Mid-run STEERING (a.say()): drained at each step boundary (before the model call) — returns any user
     // messages queued since the last step, injected via pushUser so the model sees them on its next turn.
     // Omit → no steering. The queue lives in the caller's world (page handle / SW inbox).
-    drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number; kind?: "json" })[];
+    drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number; kind?: "json"; notice?: "files" })[];
     pushUser?(messages: unknown[], text: string, images?: string[]): void;
     // Self-introspection (ml.chatMetaTool): resolve the run's model facts for the metadata summary.
     // World-specific (page: ml.capabilities/ml.ps/config; background: the SW's caches). The token/message
@@ -1009,6 +1009,11 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // A detached call's result (ASYNC_CALLS.md, mode 1) arrives here too: no one typed it, so it has no surface or
             // client, and says which task it is.
             // A cut one carries its stored whole, which gets the pointer the call's own step would have minted, named on it.
+            // A line the worker says (a write that was discarded unsaved) is no one's typing either: no surface, no client.
+            if (typeof queued !== "string" && queued.notice) {
+                pushed(() => deps.pushUser?.(messages, text), { surface: null, client: null });
+                continue;
+            }
             if (typeof queued !== "string" && queued.task) {
                 const said = queued.value ? `${text}${taskPointer(queued.task, queued.value, queued.chars ?? 0, text, step, queued.kind)}` : text;
                 pushed(() => deps.pushUser?.(messages, said, queued.images), { surface: null, client: null, task: queued.task });

@@ -175,6 +175,11 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // A detached call's result, as the model read it: on the turn's list of says so it is drawn in order, as the
         // task's. It starts nothing: the run was already running when the inbox carried it.
         s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null } }];
+    } else if (ev.kind === "agent-notice-say") {
+        // A line the worker said to the model, as the model read it: drawn in order with the says, as the worker's. Its replay
+        // (a cross-page run's buffer) is the same line, drawn once.
+        if ((s.says || []).some((x) => x.notice !== undefined && x.ts === ev.ts && x.text === ev.text)) return;
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, notice: typeof ev.source === "string" ? ev.source : "" }];
     } else if (ev.kind === "agent-tasks") {
         // A live notice of the run's task counts: replaces what was held, and null clears it. Not part of the history.
         const b = ev.background;
