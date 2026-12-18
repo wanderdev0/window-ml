@@ -426,6 +426,8 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
                 python: r.python ? pythonResumeText(r.python) : undefined,
             }))
             : undefined,
+        // A detached task's asks: on the session, as held (one per id, the latest), the mark at the detach step left to the reader.
+        taskAsks: s.taskAsks?.length ? exportedAsks(s.taskAsks) : undefined,
     });
 
     const build = buildOf(p);

@@ -236,6 +236,12 @@ export const ARRIVAL_DENIED = "arrival-denied";
  *  it, and neither export carries it. Checked by `askSiteOf` (src/ask-site.ts) wherever it crosses, and the worker keeps it only when its span, in the code it holds for the step, is a call of the member that asks by its written name (`askSiteIn`); an alias, a comment, a string or another call drops it. RESIDUAL: with two calls of the same member in one cell, the cell can still point at the other one; the card's arguments are what the person approves, the marks only show where. LIMIT: lines are split on `\n`, so a cell whose text contains `\r` or `\x0c` (which Python also counts as line ends) may have its marks placed wrong. */
 export interface AskSite { line: number; col: number; endLine: number; endCol: number }
 
+/** What ended a task ask first, as its `ended` record says ({@link StepAsk.taskEnd}).
+ *  @unstable INTERNAL, and reachable from the published JSON export — a newer runtime may add a value, which a reader
+ *  shows as "Ended."; the generated `docs/spec/export.schema.json` marks it open rather than pinning it. Adding to it is
+ *  NOT a breaking export change. */
+export type TaskAskEnd = "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost";
+
 /** One nested ask as a step event carries it (docs/spec/ML_WIRE.md, "Per-call asking"). Plain data: every surface draws
  *  it, both exports record it, and its `facts` are the policy's `c` for the call. */
 export interface StepAsk {
@@ -274,7 +280,7 @@ export interface StepAsk {
     /** Only with `state` "ended" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task
      *  ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not);
      *  `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
-    taskEnd?: "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost";
+    taskEnd?: TaskAskEnd;
     /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
      *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
      *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the

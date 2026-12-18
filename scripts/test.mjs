@@ -103,7 +103,7 @@ const GENRES = {
     // shows it, a finished task starting the run's next turn, and a session's task counts on its index row.
     task: {
         about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease, a detached cell's asks",
-        files: ["exec-lease.test.mjs", "task-ask-queue.test.mjs", "task-ask-expires.test.mjs", "task-ask-refusals.test.mjs", "task-ask-ends.test.mjs", "task-ask-restart.test.mjs", "task-readback-unread.test.mjs", "task-readback-stop.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-feed.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
+        files: ["exec-lease.test.mjs", "task-ask-queue.test.mjs", "task-ask-expires.test.mjs", "task-ask-refusals.test.mjs", "task-ask-ends.test.mjs", "task-ask-restart.test.mjs", "task-ask-reader.test.mjs", "task-ask-export.test.mjs", "task-ask-reduce.test.mjs", "task-readback-unread.test.mjs", "task-readback-stop.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-feed.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
     },
     // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
@@ -228,7 +228,7 @@ const GENRES = {
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "handover-offer.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
     bench: {
         about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",
-        files: ["bench-descriptor.test.mjs", "bench-metrics.test.mjs", "bench-serve.test.mjs",
+        files: ["bench-policies.test.mjs", "bench-descriptor.test.mjs", "bench-metrics.test.mjs", "bench-serve.test.mjs",
             "bench-specs.test.mjs", "bench-viewer.test.mjs", "bench-files.test.mjs", "bench-page.test.mjs",
             "bench-scores.test.mjs", "bench-sweeps.test.mjs", "bench-memory.test.mjs", "bench-box.test.mjs", "bench-lanes.test.mjs", "bench-sync.test.mjs", "bench-stream.test.mjs", "bench-regress.test.mjs", "bench-spend.test.mjs", "bench-cost.test.mjs", "bench-live-spend.test.mjs", "bench-memory-budget.test.mjs", "bench-memory-card.test.mjs", "bench-status.test.mjs", "bench-memory-limit.test.mjs", "bench-spend-predict.test.mjs", "bench-cli-help.test.mjs", "bench-electricity.test.mjs", "bench-crash.test.mjs", "bench-no-tab.test.mjs"],
     },

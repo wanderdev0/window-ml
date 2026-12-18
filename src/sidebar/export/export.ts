@@ -18,6 +18,8 @@ import katexCss from "katex/dist/katex.min.css";
 import { sessionMap, turnsRun, config } from "../store";
 import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, serializeSessionJson } from "./export-json";
+import { taskAskLine, taskAskLook } from "../../task-asks";
+import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
@@ -360,6 +362,12 @@ function writeAgent(s: Session, d: Sink): void {
         // ordering answer-before-say by fiat mis-sorted a chat-style reply whose say arrived before it. Fall
         // back to answer-before-say only if the timestamps are identical.
         || (a.ts - b.ts) || ((("say" in a) ? 1 : 0) - (("say" in b) ? 1 : 0)));
+    // A detached task's asks, drawn at the step each task was detached from; the ones whose step is not drawn, at the end.
+    const taskAsks = s.taskAsks ?? [];
+    const taskAsksDrawn = new Set<string>();
+    const drawTaskAsks = (asks: readonly HeldTaskAsk[]): void => {
+        for (const a of asks) { taskAsksDrawn.add(a.id); writeTaskAsk(a, d); }
+    };
     let ii = 0;
     const emitInter = (x: typeof inter[number]) => {
         // "User Asked" (not "you") — the export is shared with the DevTools panel; "you" is HUD-only.
@@ -426,6 +434,7 @@ function writeAgent(s: Session, d: Sink): void {
             for (const l of askOutcomeLines(a)) d.note(`${l.label}: ${l.value}`);
             d.details(`Asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(a.facts, null, 2), "json"));
         }
+        drawTaskAsks(taskAsks.filter((a) => a.task.step === st.step));
         // Each ml.sh call that ran without asking: the argv the host got, as it is, and the card's words for it.
         for (const u of unaskedCalls(st.shCalls)) {
             d.note(`ran without asking (sh): ${JSON.stringify(u.argv)}`);
@@ -613,6 +622,25 @@ function writeAgent(s: Session, d: Sink): void {
         writeAnswer(s.summary || "(no answer — run did not complete)", s, d, !s.summary);
         writeResult(s, d);
     }
+    const unplaced = taskAsks.filter((a) => !taskAsksDrawn.has(a.id));
+    if (unplaced.length) { d.head("Task asks at steps not in this export"); drawTaskAsks(unplaced); }
+}
+
+/**
+ * One task ask in the Markdown export: its task, what it would run, how it ended, and its facts (withheld while it
+ * waits). An export is read with no live run, so a waiting ask reads lost (docs/spec/ASYNC_CALLS.md, "Readers without
+ * the sweep"); a call refused without a card reads as refused, with the reason the cell received.
+ * @param a the held ask
+ * @param d the sink
+ */
+function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
+    const [shown] = exportedAsks([a]);
+    const line = taskAskLine(a, taskAskLook(a, { live: false, now: Date.now() }));
+    const outcome = a.refused ? "refused without a card" : line ?? (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
+    const n = a.refusedCount;
+    const count = typeof n === "number" && n > 0 ? ` · stands for ${n} refused ${n === 1 ? "call" : "calls"}` : "";
+    d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${askNoteTail(a)}${count}`);
+    d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
 function writeChat(s: Session, d: Sink): void {
@@ -693,10 +721,24 @@ export const ASK_NOTE: Record<import("../../contract").AskState, string> = {
  * @param a the ask
  */
 export function askNote(a: import("../../contract").StepAsk): string {
-    const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
     const outcome = (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
-    return `asked (${a.kind}${argv ? `: ${argv}` : ""}): ${outcome}${waited}${a.note ? ` — “${a.note}”` : ""}`;
+    return `asked ${askSubject(a)}: ${outcome}${waited}${askNoteTail(a)}`;
+}
+
+/**
+ * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, a put naming its
+ * file, any other kind its argv. Reads the facts it is given, which an export has already withheld while the ask waits.
+ * @param a the ask, as exported
+ */
+function askSubject(a: Pick<import("../../contract").StepAsk, "kind" | "facts">): string {
+    const what = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
+    return `(${a.kind}${what ? `: ${what}` : ""})`;
+}
+
+/** An ask's note at the end of its export line, quoted: the person's words or the worker's sentence, verbatim. */
+function askNoteTail(a: Pick<import("../../contract").StepAsk, "note">): string {
+    return a.note ? ` — “${a.note}”` : "";
 }
 
 export function serializeSession(s: Session): { md: string; images: Sidecar[] } {

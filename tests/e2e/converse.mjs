@@ -99,6 +99,8 @@ const r = await runOnce({
     python: !!process.env.PYTHON,
     toolTokens: !!process.env.TOOLTOKENS,
     sharedWatches: process.env.SHARED_WATCHES ? JSON.parse(process.env.SHARED_WATCHES) : [],
+    // POLICIES: a JSON list of global rules, as observe reads it (runOnce `policies`).
+    ...(process.env.POLICIES ? { policies: { global: JSON.parse(process.env.POLICIES) } } : {}),
     // WATCH_NOTES='{\"ml.current.run.step\":\"is it moving?\"}' → the person's note on a shared watch, by expression.
     watchNotes: process.env.WATCH_NOTES ? JSON.parse(process.env.WATCH_NOTES) : {},
     // SURFACE=hud|overlay|chat → a run started as a person does from that UI (click, type, python_exec), not a console ml.agent.

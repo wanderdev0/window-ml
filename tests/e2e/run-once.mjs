@@ -34,7 +34,7 @@ const MANIFEST_VERSION = await import("node:fs/promises")
     .then((fs) => fs.readFile(new URL("../../manifest.json", import.meta.url), "utf8"))
     .then((t) => JSON.parse(t).version).catch(() => undefined);
 
-import { launchExtension, configureExtension, waitForMl, watchRunEvents, watchSessionEvents, tapPageChannel, setWindow, screencast, inShell, waitInShell } from "./harness.mjs";
+import { launchExtension, configureExtension, waitForMl, watchRunEvents, seedGlobalPolicies, watchSessionEvents, tapPageChannel, setWindow, screencast, inShell, waitInShell } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { wmlhostBinary, registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
 import { shellGate, SH_OWN_TOOLS, SH_APPROVABLE } from "./bench/sh-lease-approver.mjs";
@@ -434,6 +434,20 @@ export const FAKE_MODEL = "fake-model";
 export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"], ["type", "typeTool"]];
 
 /**
+ * Why runOnce refuses a `policies` option, or null. Only `global` is seeded; any other key (a scope the harness does not
+ * seed, a typo) is refused by name rather than ignored, since a bench that believes it seeded a policy and did not reports
+ * a figure for a run it did not make.
+ * @param {unknown} policies `cfg.policies`
+ * @returns {string | null}
+ */
+export function policiesRefusal(policies) {
+    if (policies == null) return null;
+    if (typeof policies !== "object" || Array.isArray(policies)) return `\`policies\` is an object with \`global\`, got ${JSON.stringify(policies)?.slice(0, 60)}`;
+    const other = Object.keys(policies).find((k) => k !== "global");
+    return other === undefined ? null : `\`policies.${other}\`: only \`global\` policies are seeded, and an unseeded one is not ignored`;
+}
+
+/**
  * Why {@link runOnce} refuses `cfg` before it starts anything: a `shell.approve` the bench cannot honour, or a run with
  * no tab that could not be one. Pure, so a cell's config (bench/cells.mjs `runConfig`) can be checked without a browser.
  * @param {any} cfg the runOnce options
@@ -526,6 +540,13 @@ export function shellNoTabRefusal(cfg = {}) {
  *   from `agentOptions`. Needs a UI `surface`.
  * @param {Record<string, string> | null} [cfg.agentFiles] files at rest in the run's `/files/agent/` before its first model
  *   call (`__mlStartUserRunForTest`'s TEST-ONLY `agentFiles`, keys `agent/<path>`). Needs a UI `surface`.
+ * @param {{ global?: { consumer: string, effect: string, source: string, label: string }[] } | null} [cfg.policies] GLOBAL
+ *   policies in place before the run (`seedGlobalPolicies`, harness.mjs): written to `ml_policies_global`, then the worker is
+ *   restarted so its own read of storage judges them. Each rule is logged KEPT or DROPPED, by index and label (a dropped
+ *   rule's source is never printed); a worker that does not come back throws `PolicySeedWorkerTimeout` before the run starts.
+ *   Absent: no write, no restart. The harness makes the profile itself (there is no `userDataDir` option), so it never
+ *   writes policies into a person's. Seeded BEFORE `secrets` and `sharedWatches`, which are then written to the new worker.
+ * @param {((ext: any) => Promise<void>) | null} [cfg.afterSeed] called once every seed is written, before the run starts (a spec's look at the extension)
  * @returns {Promise<{events, session, runMd, runJson, images, result, error, runMs, stepCount, approvals, transcript, finalUrl, startUrl, backendLabel, models, seedBoundaryStep, seedMs, captured, stream}>}
  *   `stream` is whether the run asked to stream; its `agent-stream` events say whether it did. `seedMs` is how long a
  *   seeded run's scripted first turn took (0 unseeded); `runMs` includes it.
@@ -538,11 +559,11 @@ export async function runOnce(cfg = {}) {
         dist = null, artDir = null, approve = "auto", capture = "failure",
         focusSidebar = true, hold = false, synthetic = true, sharedWatches = [], watchNotes = {}, nextTurn = null, decide = null, surface = null, keep = null, window: windowMode = null, havePrice = null,
         timeoutMs = followup ? 240000 : 120000, shell = null, files = null, secrets = null, agentFiles = null, display = null, noTab = false,
-        crashAt = null, crashHint = null, maxSteps = null,
+        crashAt = null, crashHint = null, maxSteps = null, policies = null,
         log = () => {}, onEvent = null,
     } = cfg;
     // Refused before anything starts (the fake model, the page server, a browser), and before the crash arm's checks.
-    const refused = shellNoTabRefusal(cfg);
+    const refused = shellNoTabRefusal(cfg) ?? policiesRefusal(policies);
     if (refused) throw new Error(`runOnce: ${refused}`);
     // Refused before anything starts, never run without: a cell measured with no crash, or as the wrong arm, would be
     // scored as if it had been.
@@ -603,6 +624,8 @@ export async function runOnce(cfg = {}) {
         // before reaching the browser. It went unnoticed because the seed feature was only ever exercised
         // against the fake, which is exactly the configuration that hides it.
         const seedCfg = seed && fake ? { chatUrl: fake.url, apiKey: "", model: FAKE_MODEL } : null;
+        // Global policies in place BEFORE any other seed: seeding restarts the worker, and what follows is written to the new one.
+        await seedGlobalPolicies(ext, policies?.global, { log });
         // GENERATED TRAFFIC, said so on every request (`hint.synthetic`): a patched ollama serves it exactly like
         // real traffic but keeps it out of what it learns keep-alive and placement from. Observe and the bench
         // both drive this profile, and neither is a person using the box.
@@ -626,6 +649,8 @@ export async function runOnce(cfg = {}) {
             // is surveyed in the page realm under it, reported 2026-11-07), and the approver below then rules every exec.
             ...(shell ? { shellEnabled: true, shellRoots: [workspace], shellSandbox: true, autoApproveReadonly: false } : {}),
         });
+        // For a test of the seeding itself: look at the extension once every seed is written, before the run.
+        if (cfg.afterSeed) await cfg.afterSeed(ext);
         if (shell) {
             registerNativeHost(profile, ext.extensionId, /** @type {string} */ (wmlhost));
             const settings = await ext.context.newPage();

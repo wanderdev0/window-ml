@@ -1497,8 +1497,10 @@ Slice 1, for a task ask:
   the stored asks already read back, so a new card never takes a stored ask's place, and leaves to the sweep a row not
   read yet. An Approve that reaches a fresh worker before the sweep finds no gate and runs nothing.
 - **Readers without the sweep** (the archive, a restored backup, an export opened later) draw a task ask whose run is
-  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data. A reader that meets a `taskEnd`
-  value it does not know (an older reader, a newer value) shows the ask as ended, with no invented wording.
+  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data: "This question can no longer
+  be answered." A waiting ask past its `expiresAt` reads the same in every reader, the live sidebar included. An export
+  is read with no live run, so a waiting ask reads lost there too. A reader that meets a `taskEnd` value it does not
+  know (an older reader, a newer value) shows the ask as ended, "Ended.", with no invented wording.
 
 **The wall, a bound and not a guarantee.** Chrome stops a worker whose message event has been pending about six minutes:
 measured with no debugger attached, a pending `sendResponse` was stopped at about 360 s and the late answer lost (A0,
@@ -1596,8 +1598,8 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
   - Nobody answered: "No one answered in time: denied."
   - `taskEnd` `finished`, `cancelled`, `run-ended`: "The cell ended before you answered: it {finished | was cancelled |
     stopped with the run}."
-  - `taskEnd` `page-left` (a placeholder, which slice 2 finalises and brings to the coordinator): "The cell ended before
-    you answered: the page this run used changed."
+  - `taskEnd` `page-left`: "The cell ended before you answered: it was stopped when the run left the page it was
+    using."
   - A policy: "Answered by a policy: the policy \"{label}\" {allows | refuses} it." These are the re-judge's words today;
     if the attached card's change, this line changes with them.
   - `taskEnd` `restart`: "The extension restarted, and this cell's task did not survive it."

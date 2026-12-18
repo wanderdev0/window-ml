@@ -7,6 +7,7 @@ import { sessionMap, rev, config, sidebarOpen, backendError, unreachableIfNothin
 import type { Session, Status, Turn, AgentStep } from "./store";
 import { backgroundOf, type MlDebugEvent, type SiteRunEvent } from "../contract/contract-debug";
 import { WORKER_ONLY_KINDS } from "../event-admission";
+import { foldTaskAsk } from "../task-asks";
 import { isBackendUnreachable } from "../contract/contract-server";
 import { services } from "./services";
 import { truncate, lastUser, rollupStatus } from "./format";
@@ -180,6 +181,11 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // (a cross-page run's buffer) is the same line, drawn once.
         if ((s.says || []).some((x) => x.notice !== undefined && x.ts === ev.ts && x.text === ev.text)) return;
         s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, notice: typeof ev.source === "string" ? ev.source : "" }];
+    } else if (ev.kind === "agent-task-ask") {
+        // One state of a detached task's ask: held on the session, one per ask id, through the fold every reader shares
+        // (task-asks.ts). Never on a step: the mark at the detach step is derived when drawn.
+        const held = new Map((s.taskAsks ?? []).map((a) => [a.id, a]));
+        if (foldTaskAsk(held, ev.ask)) s.taskAsks = [...held.values()];
     } else if (ev.kind === "agent-tasks") {
         // A live notice of the run's task counts: replaces what was held, and null clears it. Not part of the history.
         const b = ev.background;
