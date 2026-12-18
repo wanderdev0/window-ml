@@ -197,7 +197,7 @@ test("a folder holding a marker takes no new name under it, at any depth; a file
     // How such a folder exists: a put added to the forms after it was named, a file stored before the reservation, a restore.
     // Stored straight into the store, as a restore would: the reader itself no longer makes it.
     const { fs, store, get } = writable({ agent: true, forms: [PUT_FORM] });
-    await store.commit("s1", [{ op: "mkdir", path: "[REDACTED]d" }, { op: "put", path: "[REDACTED]d/old.txt", data: new Blob(["kept"]) }, { op: "mkdir", path: `${PUT_FORM.put}d` }]);
+    await store.commit("s1", [{ op: "mkdir", path: "[REDACTED]d" }, { op: "put", path: "[REDACTED]d/old.txt", data: new Blob(["kept"]) }, { op: "mkdir", path: `${PUT_FORM.put}d` }], { hidden: () => false });
     for (const p of ["/files/agent/[REDACTED]d/new.txt", "/files/agent/[REDACTED]d/sub/new.txt", "/files/agent/x[REDACTED:TOK]/new.txt", `/files/agent/${PUT_FORM.put}d/new.txt`]) {
         assert.deepEqual(await fails(fs.writeFile(p, "y")), { code: "EACCES", syscall: "open", path: p }, p);
         assert.equal(await get("s1", p.slice("/files/".length)), null, p);
@@ -262,7 +262,7 @@ test("the binding's switch off holds alone for every name member, enumerated fro
     const { fs, sent, put, store } = fsOver({ workerWrites: true, bindingWrites: false, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
     // Each call would land with the binding's switch on: only the switch refuses it.
     await put("s1", "agent/f.txt", "f");
-    await store.commit("s1", [{ op: "mkdir", path: "empty" }]);
+    await store.commit("s1", [{ op: "mkdir", path: "empty" }], { hidden: () => false });
     const A = "/files/agent", att = "/files/attached/h1/notes.txt";
     const calls = {
         mkdir: () => fs.mkdir(`${A}/new`), rmdir: () => fs.rmdir(`${A}/empty`), rm: () => fs.rm(`${A}/f.txt`), unlink: () => fs.unlink(`${A}/f.txt`),

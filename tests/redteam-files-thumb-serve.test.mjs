@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import { SessionIndex } from "../src/session/session-index.ts";
 import { createCommandHandler } from "../src/session/session-commands.ts";
 import { RangedReader } from "../src/session/ranged-reader.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 import { filesListServer } from "../src/session/files-list-serve.ts";
 
 const T = { timeout: 10000 };
@@ -162,7 +163,7 @@ function fixture({ attached = {}, agentSpec = null, forms = [], hidden = () => f
             commit: async () => ({}),
         };
     }
-    const reader = new RangedReader({ source, hidden, now: () => 123, ...(agent ? { agent } : {}) });
+    const reader = new RangedReader({ source, hidden, now: () => 123, ...(agent ? { agent, hiddenAt: snapshotOf(hidden) } : {}) });
     const open = () => {
         const ch = reader.openChannel("files", { formsOnce: true });
         stats.opened++;
