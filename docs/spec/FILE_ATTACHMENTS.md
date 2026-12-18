@@ -767,8 +767,8 @@ narrower, the error names the form that works.** Written by the session-store la
 `docs/spec/SESSION_HISTORY_STORE.md` §6a, with the coordinator's rulings of the same day. It amends items 1, 4 and 6 of
 "The mount", the restart in "A kernel death", slice 3's "Python" paragraph, "The files API" (whose `ml.files` it
 replaces) and the quota's open question. BUILT (2026-11-22): the reader's read side (slice 1 below, #2048), its
-wiring and scrub (#2058), and the Python mount (#2026). Not built: `ml.fs` (session-store's next PR, ruling 54), the
-write side and the quota, and the file browser.
+wiring and scrub (#2058), and the Python mount (#2026). BUILT later: `ml.fs`'s reads, the write side and the quota;
+`ml.fs`'s writes are built and switched off ("Deferred", under "Writes"). Not built: the file browser.
 
 **Why it changes.** The mount above is eager: every file's bytes reach the worker at interpreter start, one times the
 directory, up to three times once cells read it (item 6), against a worker that dies at a 2.6 GB JS heap. A
@@ -1047,10 +1047,16 @@ preview, like any other exec value.
 - **Deferred** (the coordinator's call, 2026-11-23, to free reviewers for the `ml.fs` dialect entry; not built and not
   scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07 and SWITCHED OFF:
   the file writes (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`,
-  `writeFile` and `truncate`), each a transaction of one on the reader. Two switches hold them off until the red-team
-  pass over #2299 and the name-change PR together, the worker's (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`,
-  `src/ml/ml-fs.ts`); with either off, `ml.fs` only reads. BUILT 2026-12-16 and SWITCHED OFF by the same two switches: the name
-  changes (`mkdir`, `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`; "The name changes", below).
+  `writeFile` and `truncate`), each a transaction of one on the reader. Two switches hold them off, the worker's
+  (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`, `src/ml/ml-fs.ts`); with either
+  off, `ml.fs` only reads. BUILT 2026-12-16 and SWITCHED OFF by the same two switches: the name changes (`mkdir`,
+  `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`; "The name changes", below). What the switches waited
+  on and has landed: the name changes (#2409), a folder rename that would move a hidden file (#2412), the store's own
+  hide check (#2424) and the ruling on a cited file under `agent/` (#2429, "Cited under `agent/`", in "Open"). What they
+  still wait on: the red-team pass over #2299. Both come on together in one PR (the switch PR), and every text a model
+  reads about a write lands in that PR and not before: `MlFs`'s JSDoc and the `MlApi` `fs` line (so `agent_api_docs`),
+  the secrets section's "Writing one back" (`src/tools/secrets-docs-arm.ts`) and the `PROMPT_BUDGET.md` entry. A model
+  never reads of a write it cannot make: `agent_api_docs` is built from the JSDoc, which no switch filters.
   (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
   discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
@@ -1066,7 +1072,8 @@ preview, like any other exec value.
   does. A source that holds the fake as literal text is copied as that text, also onto a file that holds the value.
   The source's hide is rechecked at commit. Departures from Node: `cp` from a `@tool:` value stays deferred (ruling
   119), and `cp` with `filter` or a non-string source is `ERR_ML_FS_UNSUPPORTED`. The members are not in
-  `MlFs`'s JSDoc or `agent_api_docs` until the switches come on (the next PR); `tests/ml-fs-names.test.mjs` pins that text to main's.
+  `MlFs`'s JSDoc or `agent_api_docs` until the switches come on (the switch PR, under "Deferred");
+  `tests/ml-fs-names.test.mjs` pins that text to main's.
 - **A failed raw `commitTx` keeps its transaction** (a stated limit, the coordinator's ruling on the #2299 red-team
   pass, 2026-12-15). A channel caller's `commitTx` that fails leaves the transaction and its writers open, and their
   pending bytes count in the session's room (`statfs`'s `used` includes them) until `abortTx`, the exec's end
