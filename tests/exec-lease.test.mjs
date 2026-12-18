@@ -576,4 +576,40 @@ test("a Stop on an exec whose turn-end cancel is still pending answers at once, 
     assert.ok(!(await runLog.forRun(runId)).some((e) => e.reason === "person"), "the person's Stop wrote its own end over the turn's");
 });
 
+// --- concurrent rounds: today's order (tests only, before the change) ---
+
+test("a round whose first exec outruns its lease: the second call starts only once the first has detached, while the exec still runs (flips under concurrent rounds)", T, async () => {
+    // docs/spec/ASYNC_CALLS.md, "Concurrent rounds", "Today": a call that can detach holds the round for its lease. The loop
+    // is the real one, its runTool the real lease around an exec the test never settles until the end.
+    const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
+    const { runId, tabId } = fresh();
+    const stamps = {};
+    let exec;
+    const turns = [{ content: "", tool_calls: [{ id: "c1", name: "exec", arguments: { n: 1 } }, { id: "c2", name: "safe", arguments: { n: 2 } }] }, { content: "done", tool_calls: [] }];
+    let i = 0;
+    const msgs = [];
+    const deps = {
+        callModel: async () => turns[i++],
+        runTool: async (name, args) => {
+            stamps[`start:${args.n}`] = Date.now();
+            if (name !== "exec") return { result: "ran:safe" };
+            const r = await leaseExec({ runId, tabId, how: "cdp", canDebug: true, expectMs: 80, run: () => new Promise((res) => { exec = res; }), late: (x) => ({ status: "done", text: x.result, result: null }) });
+            stamps.detached = Date.now();
+            return { result: r.detached ? r.detached.text : r.result };
+        },
+        approve: async () => true, autoApprove: () => null,
+        buildMessages: (task) => [{ role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        pushToolResult: (m, call, result) => { msgs.push(call.id); m.push({ role: "tool", tool_call_id: call.id, content: result }); },
+        emit: () => {},
+    };
+    await runAgentLoop("x", { tools: [{ name: "exec" }, { name: "safe" }] }, deps);
+    assert.ok(stamps.detached - stamps["start:1"] >= 70, `the first call held the round for its lease (${stamps.detached - stamps["start:1"]} ms)`);
+    assert.ok(stamps["start:2"] >= stamps.detached, "the second call started only after the first had detached");
+    assert.ok(turnTasksRunning(runId), "the exec was still running when the round went on: it detached, it did not end");
+    assert.deepEqual(msgs, ["c1", "c2"]);
+    exec({ result: "late" });
+    await wait(30);
+});
+
 test.after(() => dropAllTaskMemory());
