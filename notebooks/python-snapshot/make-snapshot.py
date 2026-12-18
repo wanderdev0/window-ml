@@ -507,42 +507,59 @@ if CHR is None:
     print("not pinned yet: data/chrome-restricted.json does not exist")
 else:
     RR = CHR["runs"]
-    print(pd.DataFrame([{"kind": r["kind"], "stage": r["stage"], "verdicts": " / ".join(r["verdict"])} for r in RR]).to_string(index=False))
+    print(pd.DataFrame([{"kind": r["kind"], "stage": r["stage"], "verdicts": " / ".join(v.replace("PythonError: Error in sys.excepthook:", "PythonError (excepthook)").replace("\\n", " ")[:50] for v in r["verdict"])} for r in RR]).to_string(index=False))
+    print()
+    # What the take cost where it was taken inside a call: the steps run so far, the copy, the heap copied.
+    print(pd.DataFrame([{"kind": r["kind"], "steps at the take": r["make"]["takeInHook"]["steps"], "copy ms": r["make"]["takeInHook"]["copyMs"],
+                         "heap MiB": round(r["make"]["takeInHook"]["heap"] / MiB, 1), "take cell": r["make"].get("takeCell", {}).get("value")}
+                        for r in RR if r["make"].get("takeInHook")]).to_string(index=False))
 """)
 
 code("""
+def errline(o):
+    \"\"\"The first meaningful line of a restore's error: the one after 'Original exception was', else the first line.\"\"\"
+    t = str(o.get("error") or o.get("workerError") or o.get("fatal") or "?")
+    if "Original exception was" in t:
+        lines = [l for l in t.split("Original exception was:", 1)[1].splitlines() if l.strip() and not l.startswith((" ", "Traceback"))]
+        if lines: return lines[0][:110]
+    return t.splitlines()[0][:110]
 if CHR is None:
     print("not pinned yet")
 else:
-    sh = lambda v: ("-" if v is None else json.dumps(v) if not isinstance(v, str) else v).replace("\\n", "⏎")[:60]
     take = [r for r in RR if r["kind"].startswith("restricted-")]
-    names = list(dict.fromkeys(p for r in take for p in (r["make"].get("checks", {}).get("probes") or {})))
+    mk_probes = [r["make"]["checks"]["probes"] for r in take]
+    same = all(p == mk_probes[0] for p in mk_probes)
+    print("maker's probes identical across the three takes:", same)
+    sh = lambda v: ("-" if v is None else v).replace("\\n", "⏎")[:60]
     rows = []
-    for p in names:
-        row = {"probe": p}
+    for p in mk_probes[0]:
+        row = {"probe": p, "maker": sh(mk_probes[0][p])}
         for r in take:
             k = r["kind"].removeprefix("restricted-")
-            row[f"{k}: maker"] = sh((r["make"].get("checks", {}).get("probes") or {}).get(p))
             for i, x in enumerate(r["restores"], 1):
-                row[f"{k}: restore {i}"] = sh(((x["out"].get("checks") or {}).get("probes") or {}).get(p))
+                pr = (x["out"].get("checks") or {}).get("probes")
+                row[f"{k} restore {i}"] = sh(pr.get(p)) if pr else f"(no checks: {errline(x['out'])})"[:60]
         rows.append(row)
     print(pd.DataFrame(rows).to_string(index=False))
     print()
+    # The stage check of each restore (the same expression the maker ran), where the probes could not run.
+    for r in take:
+        for i, x in enumerate(r["restores"], 1):
+            st = (x["out"].get("checks") or {}).get("stage")
+            print(f"{r['kind']} restore {i}: stage check", "not run: " + errline(x["out"]) if st is None else ("ok" if st.get("ok") else ("FATAL " if st.get("fatal") else "") + str(st.get("error"))))
+    print()
     co = next((r for r in RR if r["kind"] == "coro-suspended"), None)
     if co:
-        c = lambda o: sh(((o.get("checks") or {}).get("coro") or {}).get("value") or ((o.get("checks") or {}).get("coro") or {}).get("error"))
-        print("coroutine result, maker:", c(co["make"]))
+        c = lambda o: ((o.get("checks") or {}).get("coro") or {}).get("value")
+        print("coroutine result, maker:   ", c(co["make"]))
         for i, x in enumerate(co["restores"], 1):
-            print(f"coroutine result, restore {i}:", c(x["out"]))
+            print(f"coroutine result, restore {i}:", c(x["out"]), "(same as maker)" if c(x["out"]) == c(co["make"]) else "(DIFFERENT)")
     print()
     bt = next((r for r in take if r["kind"] == "restricted-between"), None)
     st = bt["make"].get("restrictedState") if bt else None
     if st:
-        keys = ["changedBytes", "changedPages4k", "heapBase", "changedBelowHeapBase", "growth", "hiwireAdded", "build"]
-        print(pd.DataFrame([{k: st.get(k) if not isinstance(st.get(k), (dict, list)) else json.dumps(st.get(k))[:100] for k in keys}]).to_string(index=False))
-        print("other restrictedState fields:", [k for k in st if k not in keys])
-    else:
-        print("no restrictedState on the between maker")
+        keys = ["changedBytes", "changedPages4k", "heapBase", "changedBelowHeapBase", "growth", "hiwireAdded"]
+        print(pd.DataFrame([{k: st.get(k) for k in keys}]).to_string(index=False))
 """)
 
 nb = nbf.v4.new_notebook()
