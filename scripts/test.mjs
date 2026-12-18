@@ -48,14 +48,14 @@ const ALL = readdirSync(path.join(ROOT, "tests"))
 const GENRES = {
     panel: {
         about: "the sidebar UI, against a real jsdom document",
-        files: ["sidebar-agent-run.test.js", "sidebar-agent-step.test.js", "sidebar-live-call.test.js", "sidebar-answer.test.js",
+        files: ["sidebar-agent-run.test.js", "bench-vars-reach.test.mjs", "sidebar-agent-step.test.js", "sidebar-live-call.test.js", "sidebar-answer.test.js",
             "sidebar-approval.test.js", "sidebar-card.test.js", "sidebar-event-lane.test.js",
             "sidebar-export.test.js", "sidebar-output.test.js", "sidebar-resource.test.js",
             "sidebar-session.test.js", "sidebar-settings.test.js", "sidebar-vram.test.js",
             "sidebar-asks.test.js", "sidebar-render-kinds.test.js", "sidebar-start-card.test.js",
             "output-cell.test.mjs", "pointer-gone.test.mjs", "code-tools.test.mjs", "legend.test.mjs",
             "context-container.test.mjs", "sidebar-prompt-display.test.js", "fold-badges.test.mjs", "tooltip-layer.test.mjs", "tip.test.mjs", "code-diff.test.mjs", "views.test.mjs",
-            "json-tree.test.mjs", "json-tree-strings.test.mjs", "json-tree-theme.test.mjs", "live-hold.test.mjs", "step-settle.test.mjs", "raw-view.test.mjs", "run-state-view.test.mjs", "run-log-view.test.mjs", "chart-gestures.test.mjs", "stacked-area.test.mjs", "sidebar-bench-stop.test.js"],
+            "json-tree.test.mjs", "json-tree-strings.test.mjs", "json-tree-theme.test.mjs", "live-hold.test.mjs", "step-settle.test.mjs", "raw-view.test.mjs", "run-state-view.test.mjs", "run-state-console-editor.test.mjs", "run-state-console-live.test.mjs", "run-log-view.test.mjs", "chart-gestures.test.mjs", "stacked-area.test.mjs", "sidebar-bench-stop.test.js"],
     },
     // The repo's own checks (scripts/check-*.mjs): broken doc links, JSDoc that contradicts its code, the prompt
     // review's age, and notebooks committed without the evidence they were run.
@@ -90,8 +90,8 @@ const GENRES = {
     // `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and `ml.fs`"): the ranged reader over the shelf, the
     // offscreen document's source for it, the synchronous channel Python's mount is served over, and the mount itself.
     files: {
-        about: "/files: the ranged reader and its write side, the store of run-made files, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, and a session's own folder on the host",
-        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs"],
+        about: "/files: the ranged reader and its write side, the store of run-made files and its own hide check, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, and a session's own folder on the host",
+        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs", "agent-files-hide.test.mjs", "ranged-reader-names.test.mjs", "ranged-reader-rename-hidden.test.mjs", "ranged-reader-splice.test.mjs", "ranged-reader-store-hide.test.mjs", "hide-snapshot.test.mjs"],
     },
     // Backup and restore (docs/dev/backup.md): the file format and the keys, the storage-key inventory held to the sources,
     // the settings collect/preview/apply, the backup file over the archive's SQLite, and the sequence that drives them.
@@ -110,6 +110,13 @@ const GENRES = {
     table: {
         about: "tables: the parsers and the one table type, summaries, ml.table's literal scan and its answer's bytes",
         files: ["table-data.test.mjs", "table-summary.test.mjs", "table-literals.test.mjs", "table-answer.test.mjs", "table-file-names.test.mjs"],
+    },
+    // The function surface (docs/spec/FUNCTION_SURFACE.md): the switch that offers the survey tools as exec functions,
+    // and the result hints worded from a run's offer (survey-hints.ts) at every site that words one.
+    "function-surface": {
+        about: "the function surface switch and the survey hints worded from a run's offer",
+        files: ["function-surface.test.mjs", "function-surface-dialect.test.mjs", "function-surface-runs.test.mjs",
+            "survey-hints.test.mjs", "survey-hints-sites.test.mjs", "survey-hints-worker.test.mjs", "survey-hints-host.test.mjs"],
     },
     // The read-only exec dialect: the parser and mediated evaluator, and each member a survey may call for free
     // (`ml.pipe`, `ml.jsonPath`, `ml.current`). Four files, so a change to the dialect has its own suite; its rule
@@ -148,7 +155,7 @@ const GENRES = {
     // with (fetch-hub's retry and fallback, fetch-host's pin).
     fetch: {
         about: "the fetch surface: the page's cache and the ladder's presentation, a relative URL resolved against its page, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
-        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
+        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs", "fetch-canon.test.mjs", "fetch-canon-host.test.mjs", "fetch-lease.test.mjs", "fetch-lease-host.test.mjs"],
     },
     ext: {
         about: "the extension's own worlds — background, relay, CDP, the page loop",
@@ -217,6 +224,7 @@ const GENRES = {
     },
     thumb: { about: "files.thumbnail's offscreen side: the image header and its EXIF orientation, the server's bounds and read cap, the image workers' slots and their wiring, the drawing host's queue, and what may reach it", files: ["thumb-host.test.mjs", "thumb-image-header.test.mjs", "thumb-image-workers.test.mjs", "thumb-orientation.test.mjs", "thumb-reach.test.mjs", "thumb-worker-slot.test.mjs"] },
     electricity: { about: "the price of a box's electricity: flat, two-rate and dynamic (hourly spot) prices, a stretch's energy split by hour, the guard, and old records read by new code", files: ["electricity-price.test.mjs", "electricity-dynamic.test.mjs", "electricity-guard.test.mjs", "electricity-upgrade.test.mjs", "energy-stretch.test.mjs"] },
+    privacy: { about: "privacy mode: the switch and its restart match, every worker choke point, the order a run's start and end take under it, and the session rows that never name a covered page", files: ["privacy-mode.test.mjs", "privacy-mode-gates.test.mjs", "privacy-run-order.test.mjs", "privacy-session-rows.test.mjs", "privacy-session-rows-sw.test.mjs"] },
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "handover-offer.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
     bench: {
         about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",
@@ -226,8 +234,8 @@ const GENRES = {
     },
     // The Python sandbox's host side with no Pyodide: the offscreen document's routing and the idle reap through fake
     // Workers, the prelude's environment and the table sources. Fast; `python` below is the real interpreter.
-    "python-host": { about: "the Python sandbox's host side without Pyodide: offscreen routing, the idle reap, the env, table sources, the install verdict and its candidate, the platform scan's note, a cell's lease and detach, the outside mark", files: ["python-outside-mark.test.mjs", "redteam-python-outside-mark.test.mjs", "pkg-verdict.test.mjs", "pkg-card.test.mjs", "pkg-index.test.mjs", "pkg-mirror.test.mjs", "pkg-archive.test.mjs", "pkg-pep.test.mjs", "pkg-scan-note.test.mjs", "redteam-pkg-scan-note.test.mjs", "pkg-install-offscreen.test.mjs", "python-env.test.mjs", "python-reap.test.mjs", "python-ns-dropped.test.mjs", "python-run-namespace.test.mjs", "python-table-sources.test.mjs", "redteam-python-keep.test.mjs", "python-keep-fixes.test.mjs", "python-lease.test.mjs", "python-lease-offscreen.test.mjs", "redteam-python-lease.test.mjs"] },
-    python: { about: "real CPython in Pyodide (self-skips without dist/pyodide)", files: ["python.test.mjs", "python-outside-plant.test.mjs", "pkg-install-py.test.mjs", "pkg-scan-py.test.mjs", "pkg-install-fatal-worker.test.mjs", "pyodide-no-cdn.test.mjs", "redteam-python-sandbox.test.mjs", "redteam-python-regex-backtrack.test.mjs", "python-lockdown.test.mjs", "python-run-namespace-py.test.mjs", "python-dialect-vectors-wasm.test.mjs", "regex-corpus-core.test.mjs", "regex-cost-core.test.mjs", "python-matplotlib.test.mjs", "python-dialect-inside.test.mjs", "python-os-inside.test.mjs", "redteam-python-os-subset.test.mjs", "python-table-charge.test.mjs", "python-dialect-buffer-args.test.mjs", "python-dialect-out-args.test.mjs", "python-dialect-str-kind.test.mjs", "redteam-python-dialect-buffer-args.test.mjs", "python-dialect-vocab.test.mjs", "redteam-python-dialect-vocab.test.mjs", "redteam-python-inside.test.mjs", "python-dialect-library.test.mjs", "python-dialect-library-redteam.test.mjs", "redteam-python-lockdown.test.mjs", "redteam-hard-python-lockdown.test.mjs", "redteam-hard-python-realm.test.mjs", "redteam-hard-python-cancel.test.mjs", "python-spend-queue.test.mjs", "python-worker-bridges.test.mjs", "python-bench-stop.test.mjs", "python-kernel-death.test.mjs", "redteam-python-kernel-death.test.mjs", "redteam-python-table.test.mjs", "redteam-python-hold.test.mjs", "python-read-csv-inside.test.mjs", "python-read-csv-worker.test.mjs", "redteam-python-read-csv.test.mjs", "redteam-python-dialect-coverage.test.mjs", "local-address-py.test.mjs", "shared-packages-py.test.mjs", "shared-packages-full-py.test.mjs", "redteam-shared-packages.test.mjs", "redteam-shared-packages-window.test.mjs", "redteam-shared-packages-realm.test.mjs"] },
+    "python-host": { about: "the Python sandbox's host side without Pyodide: offscreen routing, the idle reap, the env, table sources, the install verdict and its candidate, the platform scan's note, a cell's lease and detach, the outside mark, what the bench's variables tab reaches", files: ["python-outside-mark.test.mjs", "redteam-python-outside-mark.test.mjs", "pkg-verdict.test.mjs", "pkg-card.test.mjs", "pkg-index.test.mjs", "pkg-mirror.test.mjs", "pkg-archive.test.mjs", "pkg-pep.test.mjs", "pkg-scan-note.test.mjs", "redteam-pkg-scan-note.test.mjs", "pkg-install-offscreen.test.mjs", "python-env.test.mjs", "python-reap.test.mjs", "python-ns-dropped.test.mjs", "python-run-namespace.test.mjs", "python-table-sources.test.mjs", "redteam-python-keep.test.mjs", "python-keep-fixes.test.mjs", "python-lease.test.mjs", "python-lease-offscreen.test.mjs", "redteam-python-lease.test.mjs", "bench-vars-reach.test.mjs"] },
+    python: { about: "real CPython in Pyodide (self-skips without dist/pyodide)", files: ["python.test.mjs", "python-outside-plant.test.mjs", "pkg-install-py.test.mjs", "pkg-scan-py.test.mjs", "pkg-install-fatal-worker.test.mjs", "pyodide-no-cdn.test.mjs", "redteam-python-sandbox.test.mjs", "redteam-python-regex-backtrack.test.mjs", "python-lockdown.test.mjs", "python-run-namespace-py.test.mjs", "python-dialect-vectors-wasm.test.mjs", "regex-corpus-core.test.mjs", "regex-cost-core.test.mjs", "python-matplotlib.test.mjs", "python-dialect-inside.test.mjs", "python-os-inside.test.mjs", "redteam-python-os-subset.test.mjs", "python-table-charge.test.mjs", "python-dialect-buffer-args.test.mjs", "python-dialect-out-args.test.mjs", "python-dialect-str-kind.test.mjs", "redteam-python-dialect-buffer-args.test.mjs", "python-dialect-vocab.test.mjs", "redteam-python-dialect-vocab.test.mjs", "redteam-python-inside.test.mjs", "python-dialect-library.test.mjs", "python-dialect-library-redteam.test.mjs", "redteam-python-lockdown.test.mjs", "redteam-hard-python-lockdown.test.mjs", "redteam-hard-python-realm.test.mjs", "redteam-hard-python-cancel.test.mjs", "python-spend-queue.test.mjs", "python-worker-bridges.test.mjs", "python-bench-stop.test.mjs", "python-bench-values.test.mjs", "python-bench-vars-monitoring.test.mjs", "python-kernel-death.test.mjs", "redteam-python-kernel-death.test.mjs", "redteam-python-table.test.mjs", "redteam-python-hold.test.mjs", "python-read-csv-inside.test.mjs", "python-read-csv-worker.test.mjs", "redteam-python-read-csv.test.mjs", "redteam-python-dialect-coverage.test.mjs", "local-address-py.test.mjs", "shared-packages-py.test.mjs", "shared-packages-full-py.test.mjs", "redteam-shared-packages.test.mjs", "redteam-shared-packages-window.test.mjs", "redteam-shared-packages-realm.test.mjs"] },
     // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
     // subject, five files by name prefix.
     runner: {

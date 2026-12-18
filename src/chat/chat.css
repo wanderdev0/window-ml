@@ -1203,7 +1203,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat .jt-args .jt-row { font-size: 1em; }
 /* The bench was built for the panel, where its editor is 0.88em of the base: give it the base that makes its code
    `--code-fs`, and its toolbar and tabs scale with it instead of with the page's reading size. */
-.chat-dock .bench, .dock-slot > .bench-top { font-size: calc(var(--code-fs) / .88); }
+.chat-dock .bench, .chat-dock .rstate, .dock-slot > .bench-top { font-size: calc(var(--code-fs) / .88); }
 .chat-dock .bench .code, .chat-dock .bench .md pre.code { font-size: var(--code-fs); }
 
 /* The same rule for a CODE block's own tools (explain, copy, bench): they belong to the block, so they arrive when
@@ -1466,8 +1466,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-menu-page.closing { position: absolute; inset: 6px; animation: chat-page-out .16s cubic-bezier(.4, 0, 1, 1) both; pointer-events: none; }
 /* The back row is a row like any other, set apart from the choices by a hairline. */
 .chat-menu-back { margin-bottom: 4px; border-bottom: 1px solid var(--border); border-radius: 9px 9px 0 0; font-weight: 600; }
-/* The page's rows are the group's `MenuItem`s, which carry the `--i` the flyout's stagger reads; here the page's
-   own slide is the motion, so they sit at normal padding. */
+/* The page's rows are the group's `MenuItem`s; the page's own slide is the motion, so they sit at normal padding. */
 .chat-menu-page .chat-menu-item.chat-menu-sub { padding-left: 10px; opacity: 1; transform: none; transition: background-color .1s; }
 /* A device's rows under its name (menu.tsx `MenuSection`): the name is a small quiet header, not a row. */
 .chat-menu-section-head { padding: 8px 10px 3px; font-size: .82em; color: var(--fg-faint); cursor: default; user-select: none; }
@@ -1480,23 +1479,20 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 /* THE FLYOUT (menu.tsx `MenuGroup`, wide layouts): a second `.chat-menu` sheet beside the first, `fixed` and placed by
    script from the parent row's rectangle. It is drawn into `.chat` (or the body), NOT inside the gear's menu, because
    `.chat-list` clips and the gear's menu is capped to the list's width: a sheet hung off its right side would be cut
-   off. It fades in and slides 6px from the side it opens on (`--fly-dx`, set with the position), on the page's cubic. */
+   off. It fades in and slides 14px from the side it opens on (`--fly-dx`, set with the position), on the page's cubic. */
 @keyframes chat-fly { from { opacity: 0; transform: translateX(var(--fly-dx, -6px)); } }
 @keyframes chat-fly-out { to { opacity: 0; transform: translateX(var(--fly-dx, -6px)); } }
-@keyframes chat-fly-item { from { opacity: 0; transform: translateX(-8px); } }
-.chat-menu.chat-menu-flyout { position: fixed; z-index: 60; min-width: 200px; animation: chat-fly .16s cubic-bezier(.2, .7, .3, 1) both; }
+.chat-menu.chat-menu-flyout { position: fixed; z-index: 60; min-width: 200px; animation: chat-fly .14s cubic-bezier(.2, .7, .3, 1) both; }
 .chat-menu.chat-menu-flyout.leaving { animation: chat-fly-out .11s ease-in both; }
-/* Its rows are the group's own `MenuItem`s, arriving a beat apart at their normal padding; their glyphs sit where any menu row's do. */
-.chat-menu-flyout .chat-menu-item.chat-menu-sub {
-    padding-left: 10px; opacity: 1; transform: none; transition: background-color .1s;
-    animation: chat-fly-item .22s cubic-bezier(.2, .7, .3, 1) calc(40ms + var(--i, 0) * 35ms) both;
-}
+/* Its rows are the group's own `MenuItem`s, already in place when the sheet arrives: the sheet is the only thing that
+   moves (no row has an animation of its own, so a quick sweep across several submenus is not a show). */
+.chat-menu-flyout .chat-menu-item.chat-menu-sub { padding-left: 10px; opacity: 1; transform: none; transition: background-color .1s; }
 /* The parent row stays lit while its flyout is open, and its caret stays a right-pointing chevron (a caret that turned
    down would say "expands below"). */
 .chat-menu-item.fly-open { background: var(--panel-2); }
 .chat-menu-caret.fly, .chat-menu-caret.fly.open { transform: none; }
 @media (prefers-reduced-motion: reduce) {
-    .chat-menu.chat-menu-flyout, .chat-menu.chat-menu-flyout.leaving, .chat-menu-flyout .chat-menu-item.chat-menu-sub { animation: none; }
+    .chat-menu.chat-menu-flyout, .chat-menu.chat-menu-flyout.leaving { animation: none; }
 }
 
 /* The gear's menu rises from the gear, with room for its longer rows. */

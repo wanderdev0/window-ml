@@ -200,6 +200,19 @@ for (const { exec, sees } of CASES) {
             else {
                 const { builtinTexts } = await import("../src/sw/builtin-texts.ts");
                 want = builtinTexts(UNAPPROVED, { crossOrigin: true, toolTokens: true, docs: true, exec: false, driverSees: sees }).get(name);
+                // A run the worker drives runs fetch_url in the worker, under its lease (sw-fetch-task.ts): its text is
+                // builtinTexts' with the lease's sentence and `expect_ms`, which `withFetchLease` adds and nothing else.
+                // The sentence goes before the docs pointer, which is added after the lease.
+                if (name === "fetch_url" && want) {
+                    const leased = (await import("../src/agent/fetch-lease.ts")).withFetchLease([{ name, ...want }])[0];
+                    const { FETCH_DETACH_DESC } = await import("../src/agent/fetch-lease.ts");
+                    const [body, docs] = want.description.split(/ (?=Details: `agent_api_docs)/);
+                    // And `expect_ms` goes before `token` and `title`, which are added after it too.
+                    const props = Object.entries(want.parameters.properties);
+                    const at = props.findIndex(([k]) => k === "token" || k === "title");
+                    props.splice(at < 0 ? props.length : at, 0, ["expect_ms", leased.parameters.properties.expect_ms]);
+                    want = { ...leased, description: docs ? `${body} ${FETCH_DETACH_DESC} ${docs}` : leased.description, parameters: { ...want.parameters, properties: Object.fromEntries(props) } };
+                }
             }
             assert.ok(want, `${name} is offered after the hand-over but ${exec ? "not to a run the worker built for the person with the same facts" : "builtinTexts has no text for it"}`);
             assert.equal(JSON.stringify(after[name].description), JSON.stringify(want.description), `${name}: description differs`);

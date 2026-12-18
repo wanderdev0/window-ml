@@ -137,6 +137,12 @@ export interface FilesChannel {
     /** Seal the file inside its txn; it lands only with `commitTx`. */
     closeWrite(wfd: number): Promise<void>;
     rename(from: string, to: string, txn: Txn): Promise<void>;
+    /**
+     * Copy the file at `from` (in `agent/` or `attached/`) to `to` in `txn`, `x` refusing an existing one: the source's
+     * stored bytes land as they are and never reach the caller, so a copy of a file holding a secret's value holds the
+     * value. `ml.fs`'s copies only; Python copies through code, as its own reads and writes.
+     */
+    copyFile?(from: string, to: string, flags: "w" | "x", txn: Txn): Promise<void>;
     unlink(path: string, txn: Txn): Promise<void>;
     mkdir(path: string, txn: Txn): Promise<void>;
     rmdir(path: string, txn: Txn): Promise<void>;

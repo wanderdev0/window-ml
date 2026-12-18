@@ -44,6 +44,12 @@ export interface TaskOutcome {
     /** The fuller output `text` was cut from, unscrubbed: scrubbed and stored here, so the step that reads the result
      *  can mint the pointer to it (rule 6: the full capped output is a value the model can point at). */
     whole?: string;
+    /** A whole the executor already stored (fetch_url's kept body, `ToolResult.textValue`): its key and length, used when
+     *  there is no `whole` to store, and `kind` "json" when it was kept as JSON, so its pointer is the one the attached call
+     *  would have minted. */
+    value?: string;
+    chars?: number;
+    kind?: "json";
     /** A figure the result drew (a data URL): it reaches the model with the result, as the call's own return would. */
     image?: string;
     /** Where the executor's own scrub already cut in `text` (an `ml.sh` task's streams, `taskOutcomeOf`); after the end
@@ -123,6 +129,8 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
+    /** The stored whole was kept as JSON (TaskOutcome.kind). Absent on a row stored before it: its pointer is text. */
+    kind?: "json";
     /** Where the scrubs cut in `text` (Task.cuts). Absent on a row stored before they were kept: its text draws no pill. */
     cuts?: RedactionCut[];
     /** Set when a release (the closed tab's deadline, the person's Stop) kept this ended row and cleared its `result` pointer. */
@@ -161,6 +169,8 @@ interface Task extends Omit<TaskSpec, "exec" | "what"> {
     /** The stored whole of a cut result and its length, and the figure it drew: carried with its text to the model. */
     value?: string;
     chars?: number;
+    /** The stored whole was kept as JSON. */
+    kind?: "json";
     image?: string;
     /** Where the scrubs cut a registered value out of `text`, offsets in it: what the `task` tool's answer carries for the
      *  step's pills (SECRET_HANDLES.md, "Cuts made inside a tool"). */
@@ -351,7 +361,7 @@ export function openTasks(runId: string, fan: (text: string, id: string, end: Ta
  * The inbox item for an ended task: its text with the true time it ran, and what the result carries.
  * @param t the ended task
  */
-function inboxItem(t: Task): { text: string; task: string; value?: string; chars?: number; images?: string[] } {
+function inboxItem(t: Task): { text: string; task: string; value?: string; chars?: number; kind?: "json"; images?: string[] } {
     return { text: `[task ${t.id} ${t.status} after ${secs(t.endedMs! - t.startedMs)}: ${t.text}${releasedNote(t)}]`, task: t.id, ...carried(t) };
 }
 
@@ -442,7 +452,7 @@ function rowOf(t: Task): StoredTask {
     return {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
-        ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.image ? { image: t.image } : {}),
+        ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
         ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
@@ -556,7 +566,7 @@ async function readBack(runId: string): Promise<void> {
         const r = row as StoredTask;
         const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text: r.text ?? null,
             delivered: r.delivered === true, ...(r.endedMs !== undefined ? { endedMs: r.endedMs } : {}), code: r.code ?? null,
-            ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.image ? { image: r.image } : {}), ...(r.ref ? { ref: r.ref } : {}),
+            ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.kind === "json" ? { kind: "json" as const } : {}), ...(r.image ? { image: r.image } : {}), ...(r.ref ? { ref: r.ref } : {}),
             ...(typeof r.releasedAt === "number" ? { releasedAt: r.releasedAt } : {}), ...(storedCuts(r.cuts).length ? { cuts: storedCuts(r.cuts) } : {}),
             // The task list's fields (absent on a row stored before it): each kept only in the shape it was written in.
             ...(typeof r.summary === "string" && r.summary ? { summary: r.summary.slice(0, SUMMARY_MAX) } : {}),
@@ -650,6 +660,7 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     t.text = text;
     if (cuts.length) t.cuts = cuts;
     if (value) { t.value = value; t.chars = whole!.length; }
+    else if (o.value) { t.value = o.value; t.chars = o.chars; if (o.kind === "json") t.kind = "json"; }
     if (o.image) t.image = o.image;
     // An orphan is recorded as the page change's and the run's end record theirs: the cancel was not confirmed.
     if (o.status === "orphaned") recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: "cancel", ms: Date.now() - t.startedMs, detail: { id: t.id, tool: t.tool } });
@@ -678,13 +689,13 @@ function releasedNote(t: Task): string {
  * What a finished task's result carries beside its text: the key and length of its stored whole, and its figure.
  * @param t the task
  */
-function carried(t: Task): { value?: string; chars?: number; images?: string[] } {
-    return { ...(t.value ? { value: t.value, chars: t.chars } : {}), ...(t.image ? { images: [t.image] } : {}) };
+function carried(t: Task): { value?: string; chars?: number; kind?: "json"; images?: string[] } {
+    return { ...(t.value ? { value: t.value, chars: t.chars, ...(t.kind ? { kind: t.kind } : {}) } : {}), ...(t.image ? { images: [t.image] } : {}) };
 }
 
 /** An await's answer: the result's text, with its stored whole (the step mints the pointer), its figure and where the
  *  scrubs cut in it (ToolResult.redactions). */
-export interface TaskAnswer { content: string; textValue?: string; textChars?: number; image?: string; redactions?: RedactionCut[]; cite?: string }
+export interface TaskAnswer { content: string; textValue?: string; textChars?: number; textKind?: "json"; image?: string; redactions?: RedactionCut[]; cite?: string }
 
 /**
  * An await's answer for a task that ended: its text alone, or with what the result carries beside it.
@@ -698,7 +709,7 @@ function answered(t: Task, head: string, tail = "", text = t.text ?? "", cuts = 
     const content = head + text + tail;
     const redactions = shiftCuts(cuts, head.length);
     if (!t.value && !t.image && !redactions.length) return content;
-    return { content, ...(t.value ? { textValue: t.value, textChars: t.chars } : {}), ...(t.image ? { image: t.image } : {}), ...(redactions.length ? { redactions } : {}) };
+    return { content, ...(t.value ? { textValue: t.value, textChars: t.chars, ...(t.kind ? { textKind: t.kind } : {}) } : {}), ...(t.image ? { image: t.image } : {}), ...(redactions.length ? { redactions } : {}) };
 }
 
 /**
