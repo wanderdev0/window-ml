@@ -839,3 +839,184 @@ test("toolMs: a refused read-only try leaves no time on a step that never ran (d
     assert.equal(done.approval, "denied");
     assert.equal(done.toolMs, undefined);
 });
+
+// --- concurrent rounds: today's order (tests only, before the change) ---
+// docs/spec/ASYNC_CALLS.md, "Concurrent rounds". A ROUND is one model reply with several tool calls. Today the loop awaits each
+// call's gate and run before it starts the next; each row pins what that looks like from outside. A row marked "flips under
+// concurrent rounds" is the one the overlap change is expected to turn.
+
+/** A promise held open from outside: `.resolve(v)` lets it go. */
+function held() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
+/** Let every already-queued continuation (and the loop's own awaits) run. */
+const settle = async () => { for (let k = 0; k < 8; k++) await new Promise((r) => setImmediate(r)); };
+/** A reply that carries one call per name, ids `c1`, `c2`, … */
+const round = (...names) => ({ content: "", tool_calls: names.map((name, k) => ({ id: `c${k + 1}`, name, arguments: { n: k + 1 } })) });
+/** The model-facing tool messages a loop run appended, in order. */
+function recordToolMessages(deps) {
+    const msgs = [];
+    deps.pushToolResult = (m, call, result) => { msgs.push({ id: call.id, content: result }); m.push({ role: "tool", tool_call_id: call.id, content: result }); };
+    return msgs;
+}
+
+test("round order: a held first call keeps the second from starting, and the second the third (flips under concurrent rounds)", async () => {
+    const gates = [held(), held(), held()];
+    const log = [];
+    const { deps } = makeDeps({ turns: [round("safe", "safe", "safe"), reply("done")] });
+    deps.runTool = async (name, args) => { log.push(`start:${args.n}`); await gates[args.n - 1].promise; log.push(`finish:${args.n}`); return { result: `ran:${args.n}` }; };
+    const run = runAgentLoop("x", { tools: [{ name: "safe" }] }, deps);
+    await settle();
+    assert.deepEqual(log, ["start:1"], "only the first call has started while it is held");
+    gates[0].resolve(); await settle();
+    assert.deepEqual(log, ["start:1", "finish:1", "start:2"], "the second starts only once the first has finished");
+    gates[1].resolve(); await settle();
+    assert.deepEqual(log, ["start:1", "finish:1", "start:2", "finish:2", "start:3"]);
+    gates[2].resolve(); await run;
+    assert.deepEqual(log, ["start:1", "finish:1", "start:2", "finish:2", "start:3", "finish:3"], "strictly start/finish pairs: no overlap");
+});
+
+test("round results: the tool messages are in call order with each call's id and seq, though a later call's run is instant (the seq numbers stay under concurrent rounds)", async () => {
+    const first = held();
+    const { deps, calls } = makeDeps({ turns: [round("safe", "safe", "safe"), reply("done")] });
+    deps.runTool = async (name, args) => { if (args.n === 1) await first.promise; return { result: `ran:${args.n}` }; };
+    const msgs = recordToolMessages(deps);
+    const run = runAgentLoop("x", { tools: [{ name: "safe" }] }, deps);
+    await settle();
+    assert.deepEqual(msgs, [], "nothing is appended while the first call is held, though the others could finish at once");
+    first.resolve(); await run;
+    assert.deepEqual(msgs.map((m) => [m.id, m.content]), [["c1", "ran:1"], ["c2", "ran:2"], ["c3", "ran:3"]], "call order, each under its call id");
+    const done = calls.emits.filter((e) => e.tool === "safe" && !e.pending);
+    assert.deepEqual(done.map((e) => e.seq), [1, 2, 3], "seq counts calls in order, from 1");
+    assert.deepEqual(done.map((e) => e.result), ["ran:1", "ran:2", "ran:3"]);
+});
+
+test("round judging: a gated call is judged only after the call before it has finished running (no judging ahead) (flips under concurrent rounds)", async () => {
+    const first = held();
+    const order = [];
+    const { deps } = makeDeps({ turns: [round("safe", "danger"), reply("done")], approve: () => true });
+    deps.runTool = async (name) => { order.push(`run:${name}`); if (name === "safe") { await first.promise; order.push("finish:safe"); } return { result: `ran:${name}` }; };
+    deps.approve = async (req) => { order.push(`approve:${req.tool}`); return true; };
+    deps.autoApprove = (name) => { order.push(`auto:${name}`); return null; };
+    const run = runAgentLoop("x", { tools: [{ name: "safe" }, danger] }, deps);
+    await settle();
+    assert.deepEqual(order, ["run:safe"], "neither the auto-approve check nor the card of the gated call has run yet");
+    first.resolve(); await run;
+    assert.deepEqual(order, ["run:safe", "finish:safe", "auto:danger", "approve:danger", "run:danger"]);
+});
+
+test("round cards: with two asking calls the second card is not raised until the first is answered (flips under concurrent rounds)", async () => {
+    const cards = [held(), held()];
+    const raised = [];
+    const { deps, calls } = makeDeps({ turns: [round("danger", "danger"), reply("done")] });
+    deps.approve = async (req) => { raised.push(req.seq); return cards[raised.length - 1].promise; };
+    const run = runAgentLoop("x", { tools: [danger] }, deps);
+    await settle();
+    assert.deepEqual(raised, [1], "one card pending");
+    assert.equal(calls.runTool.length, 0);
+    cards[0].resolve(true); await settle();
+    assert.deepEqual(raised, [1, 2], "the second card follows the first's answer");
+    assert.equal(calls.runTool.length, 1, "the first call ran before the second was asked about");
+    cards[1].resolve(true); await run;
+    assert.equal(calls.runTool.length, 2);
+});
+
+test("round outcomes: an error result at call k leaves the later calls to run as if it had not", async () => {
+    const { deps, calls } = makeDeps({ turns: [round("safe", "safe", "safe"), reply("done")] });
+    deps.runTool = async (name, args) => { calls.runTool.push(args.n); return { result: args.n === 2 ? "Error: boom" : `ran:${args.n}` }; };
+    const msgs = recordToolMessages(deps);
+    await runAgentLoop("x", { tools: [{ name: "safe" }] }, deps);
+    assert.deepEqual(calls.runTool, [1, 2, 3]);
+    assert.deepEqual(msgs.map((m) => m.content), ["ran:1", "Error: boom", "ran:3"]);
+});
+
+test("round outcomes: a call that THROWS is an error result in its own slot and the later calls still run", async () => {
+    const { deps, calls } = makeDeps({ turns: [round("safe", "safe"), reply("done")] });
+    deps.runTool = async (name, args) => { calls.runTool.push(args.n); if (args.n === 1) throw new Error("kaboom"); return { result: "ran:2" }; };
+    const msgs = recordToolMessages(deps);
+    await runAgentLoop("x", { tools: [{ name: "safe" }] }, deps);
+    assert.deepEqual(calls.runTool, [1, 2]);
+    assert.match(msgs[0].content, /kaboom/);
+    assert.equal(msgs[1].content, "ran:2");
+});
+
+test("round outcomes: a call denied at its card leaves the later calls to run, and they are asked about in turn", async () => {
+    const { deps, calls } = makeDeps({ turns: [round("danger", "danger", "safe"), reply("done")] });
+    deps.approve = async (req) => { calls.approve.push(req.seq); return req.seq !== 1; };
+    const msgs = recordToolMessages(deps);
+    await runAgentLoop("x", { tools: [danger, { name: "safe" }] }, deps);
+    assert.deepEqual(calls.approve, [1, 2], "the second call is still asked about");
+    assert.deepEqual(calls.runTool.map((c) => c.args.n), [2, 3], "the denied call never ran; the later two did");
+    assert.match(msgs[0].content, /^Denied by the user/);
+});
+
+test("round outcomes: a card answered cancelled at call k answers every later call CANCELLED and never starts it (the executors' Stop is what flips under concurrent rounds)", async () => {
+    const { deps, calls } = makeDeps({ turns: [round("safe", "danger", "safe", "danger"), reply("SHOULD-NOT-REACH")] });
+    deps.approve = async (req) => { calls.approve.push(req.seq); return { approved: false, cancelled: true }; };
+    const msgs = recordToolMessages(deps);
+    const res = await runAgentLoop("x", { tools: [{ name: "safe" }, danger] }, deps);
+    assert.deepEqual(calls.runTool.map((c) => c.args.n), [1], "only the call before the cancelled card ran");
+    assert.deepEqual(calls.approve, [2], "no card for the calls after it");
+    assert.equal(msgs.length, 4, "every call has a result");
+    assert.match(msgs[1].content, /cancelled the run/i);
+    assert.equal(msgs[2].content, msgs[1].content, "the later calls get the same CANCELLED_RESULT");
+    assert.equal(msgs[3].content, msgs[1].content);
+    const done = calls.emits.filter((e) => e.tool && !e.pending);
+    assert.deepEqual(done.map((e) => e.approval), ["undefined", "cancelled", "cancelled", "cancelled"].map((a) => a === "undefined" ? undefined : a));
+    assert.ok(res.cancelled, "the run ends cancelled after the round");
+});
+
+test("round outcomes: Stop pressed while call k runs answers the later calls CANCELLED without starting them", async () => {
+    const ctrl = new AbortController();
+    const { deps, calls } = makeDeps({ turns: [round("safe", "safe", "safe"), reply("SHOULD-NOT-REACH")] });
+    deps.runTool = async (name, args) => { calls.runTool.push(args.n); if (args.n === 1) ctrl.abort(); return { result: `ran:${args.n}` }; };
+    const msgs = recordToolMessages(deps);
+    const res = await runAgentLoop("x", { tools: [{ name: "safe" }], signal: ctrl.signal }, deps);
+    assert.deepEqual(calls.runTool, [1], "calls 2 and 3 never started");
+    assert.equal(msgs.length, 3);
+    assert.match(msgs[1].content, /cancelled the run/i);
+    assert.match(msgs[2].content, /cancelled the run/i);
+    assert.ok(res.cancelled);
+});
+
+test("round outcomes: there is no card answer 'skip'; the one 'skipped' is the doomed-action precheck, and later calls still run", async () => {
+    // ApprovalDecision has approved / feedback / arguments / cancelled / source, nothing that skips. "skipped" is only the
+    // provenance of a call the precheck found doomed: no card, no run, and the round goes on.
+    const { deps, calls } = makeDeps({ turns: [round("click", "safe"), reply("done")] });
+    deps.precheck = async (name) => name === "click" ? "No element matches." : null;
+    const msgs = recordToolMessages(deps);
+    await runAgentLoop("x", { tools: [{ name: "click", requiresApproval: true }, { name: "safe" }] }, deps);
+    assert.equal(calls.approve.length, 0);
+    assert.deepEqual(calls.runTool.map((c) => c.name), ["safe"]);
+    assert.deepEqual(calls.emits.filter((e) => e.tool && !e.pending).map((e) => e.approval), ["skipped", undefined]);
+    assert.equal(msgs[0].content, "No element matches.");
+});
+
+test("round answer: `answer` is an ordinary ungated call to the loop: it runs in its place and the siblings after it still run", async () => {
+    // The loop has no rule for it (the spec's "answer stays last" is a proposal); the model is called again after the round.
+    let modelCalls = 0;
+    const { deps, calls } = makeDeps({ turns: [round("safe", "answer", "safe"), reply("done")] });
+    const callModel = deps.callModel; deps.callModel = async (...a) => { modelCalls++; return callModel(...a); };
+    const msgs = recordToolMessages(deps);
+    const res = await runAgentLoop("x", { tools: [{ name: "safe" }, { name: "answer", capabilities: ["answer"] }] }, deps);
+    assert.deepEqual(calls.runTool.map((c) => c.name), ["safe", "answer", "safe"], "the call after `answer` ran");
+    assert.deepEqual(msgs.map((m) => m.id), ["c1", "c2", "c3"]);
+    assert.equal(modelCalls, 2, "the turn went on to another model call; the loop did not end at `answer`");
+    assert.equal(res.summary, "done");
+});
+
+test("round events: each DONE is emitted when its call ends, in call order, after its own START; no explicit start stamp (flips under concurrent rounds: STARTs come together, a start stamp is added)", async () => {
+    const first = held();
+    const { deps, calls } = makeDeps({ turns: [round("safe", "safe"), reply("done")] });
+    deps.runTool = async (name, args) => { if (args.n === 1) await first.promise; return { result: `ran:${args.n}` }; };
+    const run = runAgentLoop("x", { tools: [{ name: "safe" }] }, deps);
+    await settle();
+    const shape = () => calls.emits.filter((e) => e.tool).map((e) => `${e.pending ? "start" : "done"}:${e.seq}`);
+    assert.deepEqual(shape(), ["start:1"], "the second call has no pending row while the first runs");
+    first.resolve(); await run;
+    assert.deepEqual(shape(), ["start:1", "done:1", "start:2", "done:2"]);
+    // The finish stamp (`ts`) is added by the worker host's emitStep, not the loop; the loop's DONE carries toolMs (a duration)
+    // and no start stamp. Fields checked, each absent on every tool event: startedAt, startTs, start, startMs, t0.
+    for (const e of calls.emits.filter((e) => e.tool)) {
+        for (const f of ["startedAt", "startTs", "start", "startMs", "t0"]) assert.equal(f in e, false, `no ${f} on the ${e.pending ? "START" : "DONE"} of seq ${e.seq}`);
+    }
+    assert.equal(typeof calls.emits.find((e) => e.tool && !e.pending && e.seq === 1).toolMs, "number", "a duration, not a start");
+});
