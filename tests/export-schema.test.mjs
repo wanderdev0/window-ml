@@ -110,6 +110,24 @@ test("an unstable ENUM still accepts a value added later — the case tagging al
     assert.deepEqual(validate(doc, schema), [], "an unknown event kind must validate");
 });
 
+// --- a field's own JSDoc survives an @unstable type ---
+
+test("a field typed by an @unstable alias keeps its OWN description beside the unstable note", () => {
+    // The inlined alias's node carries the note as `description`, and spreading it after the field's JSDoc
+    // overwrote that JSDoc: these three fields published only the note, losing what the field means.
+    const schema = buildSchema();
+    const cases = [
+        ["ExportStep", "renderIn", "rich render for the In slot"],
+        ["ExportStep", "renderOut", "rich render for the Out slot"],
+        ["ExportEvent", "kind", "What kind of thing happened"],
+    ];
+    for (const [def, field, own] of cases) {
+        const d = schema.$defs[def].properties[field].description ?? "";
+        assert.ok(d.startsWith(own), `${def}.${field}: the field's JSDoc comes first, got ${JSON.stringify(d.slice(0, 80))}`);
+        assert.ok(/UNSTABLE/.test(d), `${def}.${field}: the unstable note is still there`);
+    }
+});
+
 test("the borrowed types INSIDE the promise are resolved, not left as anything", () => {
     const schema = buildSchema();
     // TokenUsage is imported from contract.ts; a consumer needs its real shape, not an opaque object.
