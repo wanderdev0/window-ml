@@ -276,3 +276,15 @@ test("j: a merge that throws leaves no persist held and no read row kept: the ne
     assert.deepEqual(ids(stored(runId)), [t.id], "memory's row only: the row the failed merge kept is not written back");
     assert.equal(ctl.gets, 0, "and it started no read");
 });
+
+// --- the last stored row dropped ---
+
+test("k: the read-back's own write leaves out a dropped row that was the last stored one", async () => {
+    const runId = newRun();
+    // The merge's cursor ends on the last row; one it dropped must not ride the write the read-back makes for it.
+    seed(runId, [row("tkept", { status: "done" }), { v: 2, id: "tlater", tool: "later-tool", status: "done" }], 0);
+    await hydrateTasks(runId);
+    await settle();
+    assert.deepEqual(ids(stored(runId)), ["tkept"], "the dropped row is gone from storage");
+    assert.equal((await recs(runId, "dropped", "unknown-version")).length, 1, "one unknown-version record");
+});
