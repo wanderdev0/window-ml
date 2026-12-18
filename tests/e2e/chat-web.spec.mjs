@@ -4550,3 +4550,121 @@ test("what was typed, and a send still unanswered, come back after the tab's ren
     await expect(third.locator(".composer .cinput")).toHaveValue("a message whose send never got an answer");
     await ctx.close();
 });
+
+// --- WHERE A python_exec CELL PAUSED (AskSite): marks only while the ask really waits ---
+// The arrow, the tinted row and the box are for an ask the runtime still holds. The card beside the code says "This run ended
+// before anyone answered" when it does not, and the code must not claim the opposite.
+const PAUSE_CODE = "import asyncio\nfor i in range(3):\n    r = await ml.sh.run([\"ls\", \"-la\"])\n    print(r)";
+async function pausedCell(page, key) {
+    await page.evaluate(([k, code]) => {
+        const hash = k.split(":")[1], now = Date.now();
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause`, ts: now, save: true, session: { hash, turn: 0 }, step: 90, seq: 900, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 3, col: 14, endLine: 3, endCol: 38 },
+                facts: { argv: ["ls", "-la"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
+    }, [key, PAUSE_CODE]);
+}
+test("pause marks: drawn while the run is live and the ask waits", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedCell(page, WAITING);
+    await expect(page.locator(".cline-paused")).toHaveCount(1);
+    await expect(page.locator(".cline-pause-arrow")).toHaveCount(1);
+    await expect(page.locator(".site-box").first()).toBeVisible();
+    await expect(page.locator(".appr-dead")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+/** A second ask of the same cell, waiting beside the first (`asyncio.gather` of two calls), on the chat page. */
+const TWO_CODE = "import asyncio\na = ml.sh.run(['one'])\nb = ml.sh.run(['two'])\nawait asyncio.gather(a, b)";
+async function pausedTwo(page, key) {
+    await page.evaluate(([k, code]) => {
+        const hash = k.split(":")[1], now = Date.now();
+        const facts = (argv) => ({ argv, program: { path: "/bin/" + argv[0], inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" });
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause2`, ts: now, save: true, session: { hash, turn: 0 }, step: 92, seq: 902, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 2, col: 4, endLine: 2, endCol: 22 }, facts: facts(["one"]) },
+                { id: "a1123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 1, site: { line: 3, col: 4, endLine: 3, endCol: 22 }, facts: facts(["two"]) }] });
+    }, [key, TWO_CODE]);
+}
+test("pause marks: two waiting asks of one cell are both boxed, numbered like their cards, and a card's hover marks its own box", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await expect(page.locator(".cline-paused")).toHaveCount(2);
+    await expect(page.locator(".cline-pause-arrow")).toHaveCount(2);
+    await expect(page.locator(".r-py-in .site-box-first")).toHaveCount(2);   // a box is several adjacent pieces; one of them starts it
+    await expect(page.locator(".r-py-in .pause-badge")).toHaveText(["1", "2"]);
+    await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
+    await page.locator(".astep-approve.ask").nth(1).hover();
+    const second = `[data-ask$=":a1123456789abcdef01234567"]`;
+    await expect(page.locator(`.site-box.is-hot${second}`)).toHaveCount(await page.locator(`.site-box${second}`).count());
+    await expect(page.locator(`.site-box.is-hot${second}`).first()).toBeVisible();
+    await expect(page.locator(".site-box.is-hot:not(" + second + ")")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+// --- two steps waiting at once (concurrent rounds), on the chat page ---
+test("pause marks: two steps of a run waiting at once each draw their own marks, numbered per step, and a card lights only its own step's box", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await page.evaluate(([k]) => {
+        const hash = k.split(":")[1], now = Date.now(), code = "x = 0\ny = 0\nr = await ml.sh.run(['three'])";
+        const facts = { argv: ["three"], program: { path: "/bin/three", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" };
+        // the SAME ask id as the first step's first ask: the wire counter restarts per cell, so equal ids are expected
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause3`, ts: now, save: true, session: { hash, turn: 0 }, step: 93, seq: 903, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 2, site: { line: 3, col: 14, endLine: 3, endCol: 38 }, facts }] });
+    }, [WAITING]);
+    await expect(page.locator(".r-py-in")).toHaveCount(2);
+    const blocks = page.locator(".r-py-in");
+    await expect(blocks.nth(0).locator(".pause-badge")).toHaveText(["1", "2"]);
+    await expect(blocks.nth(1).locator(".pause-badge")).toHaveCount(0);
+    await expect(blocks.nth(1).locator(".site-box-first")).toHaveCount(1);
+    await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
+    await page.locator(".astep-approve.ask").nth(2).hover();
+    await expect(blocks.nth(1).locator(".site-box.is-hot").first()).toBeVisible();
+    await expect(blocks.nth(0).locator(".site-box.is-hot")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+test("pause marks: a run that ended with two asks pending draws no box, arrow or badge for either", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await expect(page.locator(".site-box-first")).toHaveCount(2);
+    await page.evaluate(([k]) => globalThis.__chatFake.updateSummary(k, { status: "interrupted", pendingApprovals: 0 }), [WAITING]);
+    await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
+    for (const sel of [".cline-paused", ".cline-pause-arrow", ".site-box", ".pause-badge"]) await expect(page.locator(sel)).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+for (const [why, status] of [["ended", "interrupted"], ["stopped", "cancelled"]]) {
+    test(`pause marks: an ask left pending on a run that ${why} draws nothing, as the card says nothing is left to approve`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+        await pausedCell(page, WAITING);
+        await expect(page.locator(".cline-paused")).toHaveCount(1);
+        await page.evaluate(([k, st]) => globalThis.__chatFake.updateSummary(k, { status: st, pendingApprovals: 0 }), [WAITING, status]);
+        await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
+        await expect(page.locator(".cline-paused")).toHaveCount(0);
+        await expect(page.locator(".cline-pause-arrow")).toHaveCount(0);
+        await expect(page.locator(".site-box")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
+test("pause marks, upgrade: an ask stored with no site, or with a field this build does not know, shows its card and draws no marks on the chat page", async () => {
+    for (const extra of [{}, { futureField: { nested: [1] } }, { site: "not a site" }]) {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+        await page.evaluate(([k, code, extra]) => {
+            const hash = k.split(":")[1], now = Date.now();
+            globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-old`, ts: now, save: true, session: { hash, turn: 0 }, step: 91, seq: 901, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+                renderIn: { type: "python-in", mode: "script", code },
+                asks: [{ id: "b0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, ...extra,
+                    facts: { argv: ["ls"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
+        }, [WAITING, PAUSE_CODE, extra]);
+        await expect(page.locator(".astep-approve.ask")).toContainText("ls");
+        await expect(page.locator(".cline-paused")).toHaveCount(0);
+        await expect(page.locator(".site-box")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    }
+});

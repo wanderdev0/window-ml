@@ -5,7 +5,8 @@
 // crosses back. An answer is rebuilt from own data properties into fresh plain objects, so nothing the member returned
 // (a function, a proxy, a class instance, a getter) reaches the client: only its data does.
 
-import type { MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
+import type { AskSite, MlWireAnswer, MlWireErrorCode, MlWirePointer, MlWireRequest, WireRealm } from "../contract";
+import { askSiteOf } from "../ask-site";
 import { STEP_BUDGET } from "../readonly-exec/limits";
 import { bytesToB64 } from "../contract/bytes-b64";
 
@@ -15,6 +16,9 @@ export type WireGateDecision = { allow: true } | { deny: string } | { ask: strin
 /** One member a client may call: its function over the copied arguments, and, for a gated member, the gate. */
 export interface WireMember {
     run: (...args: unknown[]) => unknown;
+    /** `run` for a call that came with the site it was made at (display only, `AskSite`): a member that can raise an ask
+     *  puts it on the ask. The site is checked here, and a call with none (or a bad one) uses `run`. */
+    at?: (site: AskSite, ...args: unknown[]) => unknown;
     gate?: (args: readonly unknown[]) => Promise<WireGateDecision>;
 }
 
@@ -177,10 +181,10 @@ async function fail(seq: number, code: MlWireErrorCode, message: string, scrub: 
 
 /** Run a member and turn its result, or its throw, into the answer: its value or pointer through `fake` (ruling 133),
  *  whose throw fails the call, so nothing it could not mask crosses. */
-async function answerOf(seq: number, name: string, member: WireMember, args: unknown[], scrub: (s: string) => Promise<string>, fake: WireServeContext["fake"]): Promise<MlWireAnswer> {
+async function answerOf(seq: number, name: string, member: WireMember, args: unknown[], scrub: (s: string) => Promise<string>, fake: WireServeContext["fake"], site?: AskSite): Promise<MlWireAnswer> {
     let result: unknown;
     try {
-        result = await member.run(...args);
+        result = await (site && member.at ? member.at(site, ...args) : member.run(...args));
     } catch (e) {
         if (e instanceof WireError) return fail(seq, e.code, e.message, scrub, e.task);
         return fail(seq, "Failed", `ml.${name}: ${(e as Error)?.message || String(e)}`, scrub);
@@ -283,10 +287,11 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
     }
     ctx.onCall?.(name);
     const member = ctx.members[name];
-    if (!member.gate) return answerOf(seq, name, member, args, ctx.scrub, ctx.fake);
+    const site = askSiteOf(req.site);
+    if (!member.gate) return answerOf(seq, name, member, args, ctx.scrub, ctx.fake, site);
     let decision: WireGateDecision;
     try { decision = await member.gate(args); } catch (e) { return fail(seq, "Denied", `ml.${name}: ${(e as Error)?.message || String(e)}`, ctx.scrub); }
-    if ("allow" in decision) return answerOf(seq, name, member, args, ctx.scrub, ctx.fake);
+    if ("allow" in decision) return answerOf(seq, name, member, args, ctx.scrub, ctx.fake, site);
     if ("deny" in decision) return fail(seq, "Denied", `ml.${name}: ${decision.deny}`, ctx.scrub);
     // The call waits on the person; the client suspends on it, and the answer follows when they decide. A card unanswered
     // past the cap fails the call, and an approval that lands after the client closed (the cell ended, the worker
@@ -296,7 +301,7 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
     void Promise.race([decision.decided, timedOut]).then(
         (ok) => ok === "timeout" ? fail(seq, "Denied", `ml.${name}: the card went unanswered`, ctx.scrub)
             : !ctx.isOpen() ? null
-            : ok ? answerOf(seq, name, member, args, ctx.scrub, ctx.fake) : fail(seq, "Denied", `ml.${name}: the person declined`, ctx.scrub),
+            : ok ? answerOf(seq, name, member, args, ctx.scrub, ctx.fake, site) : fail(seq, "Denied", `ml.${name}: the person declined`, ctx.scrub),
         (e) => fail(seq, "Denied", `ml.${name}: ${(e as Error)?.message || String(e)}`, ctx.scrub),
     ).then((a) => { clearTimeout(timer); if (a && ctx.isOpen()) ctx.later(a); });
     return { seq, ask: { card: decision.ask } };
