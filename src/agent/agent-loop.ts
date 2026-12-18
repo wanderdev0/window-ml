@@ -143,7 +143,7 @@ export interface AgentLoopDeps {
     // Mid-run STEERING (a.say()): drained at each step boundary (before the model call) — returns any user
     // messages queued since the last step, injected via pushUser so the model sees them on its next turn.
     // Omit → no steering. The queue lives in the caller's world (page handle / SW inbox).
-    drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number; kind?: "json" })[];
+    drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number; kind?: "json"; notice?: "files" })[];
     pushUser?(messages: unknown[], text: string, images?: string[]): void;
     // Self-introspection (ml.chatMetaTool): resolve the run's model facts for the metadata summary.
     // World-specific (page: ml.capabilities/ml.ps/config; background: the SW's caches). The token/message
@@ -183,10 +183,37 @@ export type ToolThrowPhase = "readonly" | "auto-approve" | "precheck" | "approve
 
 /** What the model is told when a tool call threw inside the extension instead of answering: the call ended with this
  *  error and nothing else, so it can retry or try another way. */
-export function toolThrewResult(name: string, error: unknown): string {
+export function toolThrewResult(name: string, error: unknown, clip = true): string {
     let msg: string;
     try { msg = error instanceof Error ? error.message || error.name : String(error); } catch { msg = "unknown error"; }
-    return `Error: the "${name}" call failed inside the extension (${msg.slice(0, 300)}). It did not complete; check its arguments, then call it again or try another way.`;
+    return `Error: the "${name}"${THREW_MID}${clip ? msg.slice(0, THREW_MSG_MAX) : msg}${THREW_ADVICE}`;
+}
+
+/** What {@link toolThrewResult} keeps of a thrown message, in characters. */
+const THREW_MSG_MAX = 300;
+/** The text between the tool's name and the thrown message in {@link toolThrewResult}. */
+const THREW_MID = " call failed inside the extension (";
+/** The advice that closes {@link toolThrewResult}'s text: it survives every clip. */
+const THREW_ADVICE = "). It did not complete; check its arguments, then call it again or try another way.";
+
+/**
+ * A {@link toolThrewResult} built whole (`clip` false), after the scrub read it whole: its message cut to
+ * {@link THREW_MSG_MAX} characters, never inside a redaction marker, with the advice and whatever the scrub appended
+ * kept. The cut runs after the scrub, so a value the cut splits was already replaced whole and leaves no fragment.
+ * @param text the result as the scrub returned it
+ * @param cuts where the scrub cut, offsets in `text`
+ * @returns the clipped text and its cuts, offsets in it; `text` unchanged when its message is short or cannot be found
+ */
+export function clipThrownAfterScrub(text: string, cuts: readonly RedactionCut[] | undefined): { text: string; cuts: RedactionCut[] | undefined } {
+    const at = text.indexOf(THREW_MID), end = text.lastIndexOf(THREW_ADVICE);
+    const start = at + THREW_MID.length;
+    if (at < 0 || end < start || end - start <= THREW_MSG_MAX) return { text, cuts: cuts ? [...cuts] : cuts };
+    let cut = start + THREW_MSG_MAX;
+    const open = text.lastIndexOf("[REDACTED:", cut - 1);
+    if (open >= start) { const close = text.indexOf("]", open); if (close >= cut) cut = open; }
+    const removed = end - cut;
+    const kept = cuts?.filter(([s]) => s < cut || s >= end).map(([s, n]): RedactionCut => [s >= end ? s - removed : s, n]);
+    return { text: text.slice(0, cut) + text.slice(end), cuts: kept };
 }
 
 /** A tool result whose `result` is the text the model reads. The host's answer can carry anything (a page's
@@ -929,6 +956,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
     /** Set when Stop landed while the current call was running: its answer was not waited for, and the run ends after
      *  this step. One holder for the same reason as `lastToolMs`. */
     let stoppedMidCall = false;
+    /** Set when the current call's result is a {@link toolThrewResult} built whole, for the scrub to read before its
+     *  message is cut. One holder for the same reason as `lastToolMs`. */
+    let threwWhole = false;
     /** `p`, or {@link STOPPED} the moment the run's signal aborts. A delegated tool has no abort of its own (a page
      *  survey, an exec, a click all answer when they answer), so without this a Stop waited for the call to end on its
      *  own: 50 s for a survey printing through `ml.ps()`. What the call still does is its host's to stop. */
@@ -962,7 +992,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             return withText(r);
         } catch (e) {
             threw(name, "run", e);
-            return { result: toolThrewResult(name, e) };
+            // With a scrub to cross, the message goes to it whole and is cut after (`clipThrownAfterScrub`).
+            if (deps.forModel) threwWhole = true;
+            return { result: toolThrewResult(name, e, !deps.forModel) };
         } finally { lastToolMs = Date.now() - t0; if (waited !== "human") waited = "tool"; }
     };
     /** The doomed-action precheck's verdict as text, or "" to go on to the gate. A throw, synchronous or not, and a
@@ -1009,6 +1041,11 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // A detached call's result (ASYNC_CALLS.md, mode 1) arrives here too: no one typed it, so it has no surface or
             // client, and says which task it is.
             // A cut one carries its stored whole, which gets the pointer the call's own step would have minted, named on it.
+            // A line the worker says (a write that was discarded unsaved) is no one's typing either: no surface, no client.
+            if (typeof queued !== "string" && queued.notice) {
+                pushed(() => deps.pushUser?.(messages, text), { surface: null, client: null });
+                continue;
+            }
             if (typeof queued !== "string" && queued.task) {
                 const said = queued.value ? `${text}${taskPointer(queued.task, queued.value, queued.chars ?? 0, text, step, queued.kind)}` : text;
                 pushed(() => deps.pushUser?.(messages, said, queued.images), { surface: null, client: null, task: queued.task });
@@ -1085,6 +1122,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             const fan = makeStreamFan(opts.stream, (out, marks) => deps.emit?.({ step, seq: s, streamOutput: deps.scrubText ? deps.scrubText(out, true) : out, streamMarks: marks }), panelHead(cut));
             let result: string, approval: Approval | undefined;
             let tr: ToolRunResult | undefined;   // the full result — its render slots ride the DONE emit
+            threwWhole = false;
             if (stopRun || signal?.aborted) {
                 // Stopped by an earlier call of this same message: the rest are answered, since every call needs a
                 // result, and none of them runs.
@@ -1167,7 +1205,8 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     catch (e) { threw(call.name, "approve", e); gateErr = { e }; }
                     lastApproveMs = Date.now() - gateT0;
                     if (gateErr) {
-                        result = toolThrewResult(call.name, gateErr.e);
+                        if (deps.forModel) threwWhole = true;
+                        result = toolThrewResult(call.name, gateErr.e, !deps.forModel);
                     } else {
                         gateWhy = askWhy?.detail;   // read by the model after the call (below)
                         // A PERSON decided at the gate, so the gap before the next call is theirs — unless the decision
@@ -1222,6 +1261,10 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     const r = await deps.forModel(call.name, result, tr?.redactions, tr?.scrubbed);
                     if (typeof r === "string") result = r;
                     else { result = String(r.text); if (r.redactions?.length) redactions = r.redactions; }
+                    if (threwWhole) {
+                        const c = clipThrownAfterScrub(result, redactions);
+                        result = c.text; redactions = c.cuts?.length ? c.cuts : undefined;
+                    }
                 }
                 catch { result = `Error: the "${call.name}" call's result could not be checked before you read it, so it is withheld.`; }
             }

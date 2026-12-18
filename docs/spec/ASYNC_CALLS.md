@@ -1454,7 +1454,7 @@ that one, and Deny the rest on one task leaves the other task's waiting ask aski
 | Hold | runs on ("A hold holds delivery, not work") | keeps waiting; an answer resumes the cell, not the session |
 | Archive, delete, release | cancelled by `endTasks` | settles `ended`, `taskEnd: "run-ended"` |
 | The run's page changes | cancelled by `cancelPageTasks` (or `orphaned`, its cancel not confirmed) | settles `ended`, `taskEnd: "page-left"`, in both |
-| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below) |
+| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below); `cancelled` when the row says the person stopped it (the read-back sends the cancel again) |
 | The worker is evicted, the task ended or is gone (as its row reads back, the probe's answer first) | as read back | settles `ended` with the task's end as the row reads back: `finished` for done, `cancelled` for cancelled (a cancel the page's change or the run's end made included), `restart` for anything else (failed, orphaned at rehydration, a cell that ended unheard) |
 
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
@@ -1497,8 +1497,10 @@ Slice 1, for a task ask:
   the stored asks already read back, so a new card never takes a stored ask's place, and leaves to the sweep a row not
   read yet. An Approve that reaches a fresh worker before the sweep finds no gate and runs nothing.
 - **Readers without the sweep** (the archive, a restored backup, an export opened later) draw a task ask whose run is
-  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data. A reader that meets a `taskEnd`
-  value it does not know (an older reader, a newer value) shows the ask as ended, with no invented wording.
+  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data: "This question can no longer
+  be answered." A waiting ask past its `expiresAt` reads the same in every reader, the live sidebar included. An export
+  is read with no live run, so a waiting ask reads lost there too. A reader that meets a `taskEnd` value it does not
+  know (an older reader, a newer value) shows the ask as ended, "Ended.", with no invented wording.
 
 **The wall, a bound and not a guarantee.** Chrome stops a worker whose message event has been pending about six minutes:
 measured with no debugger attached, a pending `sendResponse` was stopped at about 360 s and the late answer lost (A0,
@@ -1596,8 +1598,8 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
   - Nobody answered: "No one answered in time: denied."
   - `taskEnd` `finished`, `cancelled`, `run-ended`: "The cell ended before you answered: it {finished | was cancelled |
     stopped with the run}."
-  - `taskEnd` `page-left` (a placeholder, which slice 2 finalises and brings to the coordinator): "The cell ended before
-    you answered: the page this run used changed."
+  - `taskEnd` `page-left`: "The cell ended before you answered: it was stopped when the run left the page it was
+    using."
   - A policy: "Answered by a policy: the policy \"{label}\" {allows | refuses} it." These are the re-judge's words today;
     if the attached card's change, this line changes with them.
   - `taskEnd` `restart`: "The extension restarted, and this cell's task did not survive it."
@@ -1622,8 +1624,9 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 6. Deny the rest: this call and a later would-ask call of the same task are refused, the later one with "refused: the
    person denied this task's remaining calls that need approval", no card, `cause: "rest"`; another task's call still
    asks.
-7. Deny the rest, then an `allow` policy added: the next call the policy covers runs, with `by`; a call it does not
-   cover is still refused.
+7. Deny the rest, then an `allow` policy added: the next call the policy covers runs (an `ml.sh` call's unasked line
+   names the policy; an `ml.fetch` call's run names it nowhere, a stated limit); a call it does not cover is still
+   refused.
 8. An `always reject` added while a task ask waits: the card settles with `by`, `state: "denied"`, and the code reads
    the attached reason for the same call and policy, byte-identical.
 9. An `allow` added while a task ask waits: the call runs, the card settles with `by`, `state: "allowed"`.

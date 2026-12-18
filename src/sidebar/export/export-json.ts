@@ -214,7 +214,7 @@ function agentMessages(s: Session): ExportMessage[] {
         pos: x.atStep || 0, ts: x.ts, isSay: true,
         msg: compact<ExportMessage>({
             role: "user" as const, text: x.text, at: iso(x.ts) || new Date(0).toISOString(),
-            atStep: x.atStep, images: x.images?.length ? x.images : undefined, display: x.display, task: x.task,
+            atStep: x.atStep, images: x.images?.length ? x.images : undefined, display: x.display, task: x.task, notice: x.notice,
         }),
     }));
     const answers = (s.answers || []).map(a => ({
@@ -426,6 +426,8 @@ export function sessionToJson(s: Session, prov?: ExportProvenance | string): Exp
                 python: r.python ? pythonResumeText(r.python) : undefined,
             }))
             : undefined,
+        // A detached task's asks: on the session, as held (one per id, the latest), the mark at the detach step left to the reader.
+        taskAsks: s.taskAsks?.length ? exportedAsks(s.taskAsks) : undefined,
     });
 
     const build = buildOf(p);

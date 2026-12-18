@@ -196,6 +196,13 @@
           "items": {
             "$ref": "#/$defs/ExportResume"
           }
+        },
+        "taskAsks": {
+          "description": "A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written (ExportedAsk), with `task` naming its task and the step it was detached from. On the session, never on a step. A waiting one (`state` \"pending\") has its facts withheld; whether it can still be answered is the reader's to decide, from `expiresAt` and whether the run is live, and an export is read with no live run.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportedAsk"
+          }
         }
       },
       "required": [
@@ -792,6 +799,10 @@
           "description": "User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run inbox carried to the model. No person typed it.",
           "type": "string"
         },
+        "notice": {
+          "description": "User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: \"files\" for files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it.",
+          "type": "string"
+        },
         "model": {
           "description": "Assistant only: the model that actually produced this, after server-side resolution. May differ from model.",
           "type": "string"
@@ -1233,7 +1244,7 @@
           "type": "number"
         },
         "renderIn": {
-          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "description": "Visualisation of the CALL, as the sidebar rendered it. Data, never code. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
           "anyOf": [
             {
               "type": "object",
@@ -1997,7 +2008,7 @@
           ]
         },
         "renderOut": {
-          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "description": "Visualisation of the RESULT. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
           "anyOf": [
             {
               "type": "object",
@@ -2965,16 +2976,37 @@
           "type": "number"
         },
         "taskEnd": {
-          "description": "Only with `state` \"ended\" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not); `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost.",
-          "type": "string",
-          "enum": [
-            "finished",
-            "cancelled",
-            "run-ended",
-            "page-left",
-            "restart",
-            "ask-lost"
+          "description": "Only with `state` \"ended\" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not); `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "finished",
+                "cancelled",
+                "run-ended",
+                "page-left",
+                "restart",
+                "ask-lost"
+              ]
+            },
+            {
+              "type": "string",
+              "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others."
+            }
           ]
+        },
+        "by": {
+          "description": "Set when a policy added or changed while the ask waited answered it (`state` \"allowed\" or \"denied\"): the policy's label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it.",
+          "type": "object",
+          "properties": {
+            "policy": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "policy"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [
@@ -3698,7 +3730,7 @@
       "type": "object",
       "properties": {
         "kind": {
-          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "description": "What kind of thing happened — see ExportEventKind, which GROWS. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
           "anyOf": [
             {
               "type": "string",

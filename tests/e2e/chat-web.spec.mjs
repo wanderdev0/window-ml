@@ -1586,13 +1586,13 @@ test("one session, one menu: the list's dots and the chat's offer the same thing
         .evaluateAll((els) => els.map((e) => e.firstChild?.textContent?.trim()));
 
     await page.locator(".chat-row-more").first().click();
-    expect(await labels(".chat-row-menu")).toEqual(["Summary", "Pin to the top", "Rename…", "Look at the page", "Copy session id", "Delete…"]);
+    expect(await labels(".chat-row-menu")).toEqual(["Summary", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Copy session id", "Delete…"]);
     await page.keyboard.press("Escape");
 
     // The open session's menu: the same list, plus the one thing that can only be done where a transcript is held.
     await row(page, WAITING).click();
     await page.locator(".chat-head-more").first().click();
-    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Pin to the top", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
+    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
     // CALM VIEW IS NOT AMONG THEM. It is how the page reads, not something done to this session, and it lives in the
     // gear with the other page-wide choices — it used to be here too, behind a condition on the window's width.
     await expect(page.locator(".chat-head-menu")).not.toContainText("Calm view");
@@ -1853,6 +1853,131 @@ test("the start row fits one line at the start box's full width, however long th
     await expect(page.getByRole("button", { name: /^Where it runs/ })).toContainText("Verify TLS");
     const tops = await page.locator(".chat-start-row > *").evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).position !== "fixed").map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
     expect(Math.max(...tops) - Math.min(...tops), `row items' centres: ${tops.join(", ")}`).toBeLessThanOrEqual(4);
+    await page.close();
+});
+
+// --- a picker's scrollbar never moves its text, and takes no room beside the rows ---
+//
+// A list long enough to scroll draws a scrollbar, and filtering it short takes the scrollbar away. The bar lives in the
+// popup's right-hand padding (`.tp-list`), so the rows are the popup's inner width with a bar or without one: nothing
+// shifts, the rows above the list end where its rows end, and no empty strip sits beside the rows. Every picker that
+// uses `.tp-list` is measured: Model and Where it runs (rows above the list, filtered short), Kind and Device (short
+// lists that must keep their width).
+
+/** A page in a browser that draws CLASSIC scrollbars: headless Chromium hides them (`--hide-scrollbars`), and a hidden
+ *  scrollbar takes no room, so it cannot show a shift. The list's bar is a styled `::-webkit-scrollbar`, which is never
+ *  an overlay bar, so it has width on macOS too; `scrolls` asserts that before anything is compared. */
+async function openWithScrollbars(viewport) {
+    const own = await chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-features=OverlayScrollbar"] });
+    const page = await own.newPage({ viewport });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    const close = page.close.bind(page);
+    page.close = async () => { await close(); await own.close(); };
+    return { page, errors };
+}
+
+/** Make the start page ask its runtime for models and tabs again, by moving to the other device and back. */
+async function askAgain(page) {
+    const devicePill = page.getByRole("button", { name: /^Device:/ });
+    await devicePill.click();
+    await page.getByRole("listbox", { name: "Device" }).getByRole("option", { name: /^Desk PC/ }).click();
+    await devicePill.click();
+    await page.getByRole("listbox", { name: "Device" }).getByRole("option", { name: /^Work laptop/ }).click();
+    await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
+}
+
+/** The popup's geometry: its box, the right edge of its CONTENT (inside its padding), the list's bar width, and the
+ *  right edge of every row inside the list and of every row above it. */
+function measurePop(pop) {
+    return pop.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const list = el.querySelector(".tp-list");
+        const rowRight = (row) => (row.closest(".tp-rowwrap") ?? row).getBoundingClientRect().right;
+        const inList = [...list.querySelectorAll(".tp-row")].filter((x) => x.getBoundingClientRect().height > 0);
+        const above = [...el.querySelectorAll(".tp-row")].filter((x) => !list.contains(x));
+        return {
+            left: r.left, width: r.width, contentRight: r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth),
+            bar: list.offsetWidth - list.clientWidth, over: list.scrollHeight > list.clientHeight,
+            listRights: inList.map(rowRight), aboveRights: above.map(rowRight),
+            texts: Object.fromEntries([...el.querySelectorAll(".tp-title")].map((t) => [t.textContent, t.getBoundingClientRect().left])),
+        };
+    });
+}
+
+/** Every row, in the list or above it, ends at the popup's content edge: no strip reserved beside the rows. */
+function expectFlush(m, state) {
+    expect(m.listRights.length, `${state}: the list has rows`).toBeGreaterThan(0);
+    for (const right of [...m.listRights, ...m.aboveRights]) {
+        expect(Math.abs(right - m.contentRight), `${state}: a row ends at ${right}, the popup's content at ${m.contentRight}`).toBeLessThanOrEqual(0.5);
+    }
+}
+
+/** Open a picker with a LONG list, measure, filter it short, measure again: the bar is real, then gone, and nothing moved. */
+async function gutterProbe(page, { pill, listName, filterName, query, rowText }) {
+    await pill.click();
+    const pop = page.getByRole("listbox", { name: listName });
+    await expect(pop).toBeVisible();
+    await page.waitForTimeout(400);
+    const long = await measurePop(pop);
+    // The precondition: a bar that takes no room cannot show a shift, so a 0 here is a failure, never a pass.
+    expect(long.bar, "the long list draws a scrollbar that takes room").toBeGreaterThan(0);
+    expect(long.over, "the long list scrolls").toBe(true);
+    expect(long.aboveRights.length, "there is a row above the list").toBeGreaterThan(0);
+    await pop.getByRole("searchbox", { name: filterName }).fill(query);
+    await page.waitForTimeout(400);
+    const short = await measurePop(pop);
+    expect(short.over, "the filtered list does not scroll").toBe(false);
+    expectFlush(long, "long");
+    expectFlush(short, "short");
+    expect(Math.abs(short.left - long.left), `popup left ${long.left} -> ${short.left}`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(short.width - long.width), `popup width ${long.width} -> ${short.width}`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(short.texts[rowText] - long.texts[rowText]), `row text left ${long.texts[rowText]} -> ${short.texts[rowText]}`).toBeLessThanOrEqual(0.5);
+}
+
+test("the model picker's rows stay put when filtering takes its scrollbar away, and fill the popup's width", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    await page.evaluate(() => {
+        const f = globalThis.__chatFake;
+        for (let i = 0; i < 40; i++) f.models.push({ id: `bulk-model-${String(i).padStart(2, "0")}:7b`, where: "local" });
+        f.models.push({ id: "qwen-short:1b", where: "local" });
+    });
+    await askAgain(page);
+    await gutterProbe(page, { pill: page.getByRole("button", { name: /^Model:/ }), listName: "Model", filterName: "Filter models", query: "qwen", rowText: "qwen-short:1b" });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the tab picker's rows stay put when filtering takes its scrollbar away, and fill the popup's width", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    await page.evaluate(() => {
+        const f = globalThis.__chatFake;
+        for (let i = 0; i < 40; i++) f.tabs.push({ tabId: 100 + i, url: `https://bulk.example/${i}`, title: `Bulk tab ${i}`, active: false, windowId: 1, index: 10 + i, groupId: 5 });
+        f.tabs.push({ tabId: 200, url: "https://zeta.example/", title: "Zeta short tab", active: false, windowId: 1, index: 60 });
+    });
+    await askAgain(page);
+    await gutterProbe(page, { pill: page.getByRole("button", { name: /^Where it runs/ }), listName: "Where it runs", filterName: "Filter tabs", query: "Zeta", rowText: "Zeta short tab" });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the kind and device pickers' short lists keep the popup's full width", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    for (const [pill, name] of [[/^Kind:/, "Kind"], [/^Device:/, "Device"]]) {
+        await page.getByRole("button", { name: pill }).click();
+        const pop = page.getByRole("listbox", { name });
+        await expect(pop).toBeVisible();
+        await page.waitForTimeout(300);
+        const m = await measurePop(pop);
+        expect(m.over, `${name}: the list does not scroll`).toBe(false);
+        expectFlush(m, name);
+        await page.keyboard.press("Escape");
+        await expect(pop).toBeHidden();
+    }
+    expect(errors).toEqual([]);
     await page.close();
 });
 
@@ -4549,6 +4674,311 @@ test("what was typed, and a send still unanswered, come back after the tab's ren
     const third = await reopen();
     await expect(third.locator(".composer .cinput")).toHaveValue("a message whose send never got an answer");
     await ctx.close();
+});
+
+// --- session groups: made from a row's menu, filled and ordered by dragging, folded, left by dragging out ---
+
+/** Groups seeded into this device's stored view state (`view.sessionGroups`), as `groupsToStore` writes them. */
+const seeded = (...groups) => ({ "view.sessionGroups": { v: 1, groups: groups.map((g) => ({ name: "", color: "blue", folded: false, ...g })) } });
+const groupKeys = (page, id) => page.locator(`.tp-grp[data-group="${id}"] .chat-row`).evaluateAll((els) => els.map((e) => e.dataset.session));
+const storedGroups = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.sessionGroups") ?? "null")?.groups ?? []);
+/** A mouse drag of one element's middle to a point, in steps, released there. */
+async function dragTo(page, from, x, y) {
+    const b = await from.boundingBox();
+    await page.mouse.move(b.x + 40, b.y + b.height / 2);
+    await page.mouse.down();
+    const x0 = b.x + 40, y0 = b.y + b.height / 2;
+    for (let i = 1; i <= 10; i++) await page.mouse.move(x0 + (x - x0) * i / 10, y0 + (y - y0) * i / 10);
+}
+
+test("desktop: a group is made from a row's menu, joined and left by dragging, reordered inside, folded, and kept across a reload", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+
+    // NEW GROUP from the menu: the session leaves its runtime's section and a header carrying the name appears.
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await page.getByLabel("Group name").fill("Reading");
+    await page.getByRole("radio", { name: "green" }).click();
+    await page.getByRole("button", { name: "Create" }).click();
+    const head = page.locator(".tp-group", { hasText: "Reading" });
+    await expect(head).toBeVisible();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+    const id = await page.locator(".tp-grp[data-group]").first().getAttribute("data-group");
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(0);
+
+    // DRAG A ROW ONTO THE GROUP, above its first row: it joins there, and leaves its runtime's section.
+    await page.waitForTimeout(300);   // the rows are still gliding into the new group
+    const target = await rowOf(CHAT).boundingBox();
+    await dragTo(page, rowOf(POINTERS), target.x + 60, target.y + 4);
+    await expect(page.locator(`.tp-grp[data-group="${id}"]`)).toHaveClass(/drop-over/);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([POINTERS, CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${POINTERS}"]`)).toHaveCount(0);
+    expect((await storedGroups(page))[0].keys).toEqual([POINTERS, CHAT]);
+
+    // DRAG WITHIN THE GROUP reorders it, as in Pinned.
+    await page.waitForTimeout(250);
+    const low = await rowOf(CHAT).boundingBox();
+    await dragTo(page, rowOf(POINTERS), low.x + 60, low.y + low.height - 2);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT, POINTERS]);
+
+    // COLLAPSE and expand: the rows are shut away (inert) and the stored state follows.
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(`.tp-grp[data-group="${id}"] .tp-grp-body`)).toHaveAttribute("inert", "");
+    expect((await storedGroups(page))[0].folded).toBe(true);
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+
+    // A reload keeps the group, its order and its colour.
+    await page.reload();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT, POINTERS]);
+    await expect(page.locator(`.tp-grp[data-group="${id}"]`)).toHaveCSS("--gc", "#81c995");
+
+    // DRAG OUT: onto the runtime's section, the session leaves the group and goes back to it.
+    await page.waitForTimeout(250);
+    const home = await page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first().boundingBox();
+    await dragTo(page, rowOf(POINTERS), home.x + 60, home.y + home.height / 2);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${POINTERS}"]`)).toHaveCount(1);
+
+    // The last member leaving removes the group (Alt+ArrowDown on the last row of a group: out).
+    await rowOf(CHAT).focus();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);
+    await expect.poll(() => storedGroups(page)).toEqual([]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a group's menu renames, recolours and ungroups it, and ungrouping keeps its sessions", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", color: "blue", keys: [CHAT, POINTERS] }));
+    const grp = page.locator('.tp-grp[data-group="gA"]');
+    await expect(grp.locator(".tp-group-title")).toHaveText("Fares");
+    // The colour marker is a rounded SQUARE, not a circle: a circle reads as a row's status dot.
+    const radius = (loc) => loc.evaluate((e) => { const c = getComputedStyle(e), w = parseFloat(c.width); return { r: parseFloat(c.borderTopLeftRadius), w, raw: c.borderTopLeftRadius }; });
+    const marker = await radius(grp.locator(".tp-group-dot")), status = await radius(page.locator(".chat-row .dot").first());
+    expect(marker.r).toBeGreaterThan(0);
+    expect(marker.r).toBeLessThan(marker.w / 2);
+    expect(status.r).toBeGreaterThanOrEqual(status.w / 2);
+    expect(marker.raw).not.toBe(status.raw);
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    await page.getByLabel("Group name").fill("Prices");
+    await page.getByRole("button", { name: "Rename" }).click();
+    await expect(grp.locator(".tp-group-title")).toHaveText("Prices");
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Colour…" }).click();
+    await page.getByRole("menuitemradio", { name: "Red" }).click();
+    expect((await storedGroups(page))[0]).toMatchObject({ name: "Prices", color: "red" });
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Ungroup" }).click();
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);
+    for (const k of [CHAT, POINTERS]) await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${k}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: the row menu joins and leaves a group with no drag, and a pinned member shows once, in Pinned", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT] }));
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+    await menuOf(POINTERS).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Fares" }).click();
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS]);
+    // Pinned wins: pinning a member moves its row to Pinned and out of the group's drawing, and the group still holds it.
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Pin to the top" }).click();
+    await expect(page.locator(`.chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    await expect(page.locator(`.chat-pinned .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([POINTERS]);
+    expect((await storedGroups(page))[0].keys).toEqual([CHAT, POINTERS]);
+    await menuOf(POINTERS).click();
+    await page.getByRole("menuitem", { name: "Remove from group" }).click();
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);   // CHAT is pinned: nothing is left to draw
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a FOLDED group says on its header that something inside is running", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gB", name: "Boxes", folded: true, keys: [WATCHED, CHAT] }));
+    const head = page.locator('.tp-grp[data-group="gB"] .tp-group');
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(head.locator(".sg-attn")).toHaveCount(1);
+    await expect(head).toHaveAttribute("aria-label", /1 running/);
+    await head.click();
+    await expect(head.locator(".sg-attn")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- session groups: bounds, ghosts, search, and the keys at the refused edges ---
+
+test("desktop: a grouped session found by search is drawn ungrouped, once, and opens; the list still shows it in its group", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT] }));
+    await page.locator(".chat-list").getByRole("button", { name: "Search sessions" }).click();
+    const search = page.locator(".chat-search");
+    await search.locator("input").fill("KV cache");
+    const hit = search.locator(`.chat-search-row[data-session="${CHAT}"]`);
+    await expect(hit).toHaveCount(1);
+    await expect(search.locator(".tp-grp, .tp-group")).toHaveCount(0);
+    await hit.click();
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(CHAT)));
+    await expect(page.locator(`.tp-grp[data-group="gA"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: 30 groups that draw nothing fill the bound; New group says so, and Manage groups removes a ghost", async () => {
+    const ghosts = Array.from({ length: 30 }, (_, i) => ({ id: `ghost${i}`, name: `Ghost ${i}`, keys: [`gone:${i}`] }));
+    const { page, errors } = await open(DESKTOP, "", seeded(...ghosts));
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);   // nothing to see on the list
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await expect(page.getByRole("menuitemcheckbox", { name: /Ghost 0/ })).toContainText("not in the list");
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await expect(page.locator(".chat-notice.error")).toContainText("at most 30 groups");
+    await expect(page.getByLabel("Group name")).toHaveCount(0);
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "Manage groups…" }).click();
+    await page.getByRole("menuitem", { name: /Remove Ghost 7/ }).click();
+    expect((await storedGroups(page)).length).toBe(29);
+    await page.keyboard.press("Escape");
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await expect(page.getByLabel("Group name")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: Alt+ArrowUp from the first group row, with Pinned above, leaves the group and never pins; other refused edges do nothing", async () => {
+    const { page, errors } = await open(DESKTOP, "", { ...seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }), "view.pinned": [CAPPED] });
+    const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+    const pinnedKeys = () => page.locator(".chat-pinned .chat-row").evaluateAll((els) => els.map((e) => e.dataset.session));
+    await expect.poll(pinnedKeys).toEqual([CAPPED]);
+    await rowOf(CHAT).focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([POINTERS]);
+    expect(await pinnedKeys()).toEqual([CAPPED]);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.pinned") ?? "[]"))).toEqual([CAPPED]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    // A runtime's first row with Pinned above it and no group: nothing moves, nothing is pinned.
+    await page.close();
+    const two = await open(DESKTOP, "", { "view.pinned": [CAPPED] });
+    const first = two.page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first();
+    const key = await first.getAttribute("data-session");
+    await first.focus();
+    await two.page.keyboard.press("Alt+ArrowUp");
+    expect(await two.page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first().getAttribute("data-session")).toBe(key);
+    expect(await two.page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.pinned") ?? "[]"))).toEqual([CAPPED]);
+    expect(two.errors).toEqual([]);
+    await two.page.close();
+    expect(errors).toEqual([]);
+});
+
+// --- session groups: a gap opens under a carried row, rows glide when a section changes, the header's context menu ---
+
+/** A row wrapper's vertical offset from its place, as the page draws it now (a transform in flight counts). */
+const offsetOf = (page, key) => page.locator(`.chat-row[data-session="${key}"]`).last().evaluate((e) => new DOMMatrix(getComputedStyle(e.closest(".chat-row-wrap")).transform).m42);
+const settled = (page) => page.locator(".chat-list-scroll [style*=transform]").count();
+
+for (const reduced of [false, true]) {
+    test(`desktop: a row carried over another group opens a gap there${reduced ? " at once (reduced motion)" : ""}, and leaves no transform after the drop`, async () => {
+        const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT, CAPPED, CAPPED_HERE] }));
+        if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+        const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+        const h = await page.locator(`.chat-row-wrap:has(.chat-row[data-session="${POINTERS}"])`).last().evaluate((e) => e.offsetHeight);
+        const mid = await rowOf(CAPPED).boundingBox();
+        // Over the top half of the second row: the gap opens between the first and the second.
+        await dragTo(page, rowOf(POINTERS), mid.x + 60, mid.y + 4);
+        await expect(page.locator('.tp-grp[data-group="gA"]')).toHaveClass(/drop-over/);
+        await expect.poll(() => offsetOf(page, CAPPED)).toBeGreaterThan(h - 4);
+        expect(Math.abs(await offsetOf(page, CAPPED) - h)).toBeLessThan(4);
+        expect(Math.abs(await offsetOf(page, CAPPED_HERE) - h)).toBeLessThan(4);
+        expect(await offsetOf(page, CHAT)).toBe(0);
+        if (reduced) {
+            // No sliding: nothing in the list is animating or transitioning.
+            expect(await page.evaluate(() => document.querySelector(".chat-list-scroll").getAnimations({ subtree: true }).filter((a) => a.transitionProperty === "transform" || (!("animationName" in a) && !("transitionProperty" in a))).length)).toBe(0);
+            expect(await page.locator(".chat-list-scroll [style*=transform]").first().evaluate((e) => getComputedStyle(e).transitionDuration)).toMatch(/^0s/);
+        }
+        await page.mouse.up();
+        await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS, CAPPED, CAPPED_HERE]);
+        await expect.poll(() => settled(page)).toBe(0);
+        // Over Pinned: nothing moves at all.
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("desktop: a row carried over Pinned moves nothing and the drop is refused", async () => {
+    const { page, errors } = await open(DESKTOP, "", { ...seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }), "view.pinned": [CAPPED] });
+    const pin = await page.locator(`.chat-pinned .chat-row[data-session="${CAPPED}"]`).boundingBox();
+    const row = page.locator(`.chat-row[data-session="${CHAT}"]`).last();
+    await dragTo(page, row, pin.x + 60, pin.y + pin.height / 2);
+    await expect.poll(() => offsetOf(page, POINTERS)).toBe(0);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS]);
+    await expect.poll(() => settled(page)).toBe(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+for (const reduced of [false, true]) {
+    test(`desktop: ungrouping glides the former members to their runtime${reduced ? "; with reduced motion nothing animates" : ""}`, async () => {
+        const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }));
+        if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.evaluate((key) => {
+            window.__saw = { row: false, ghost: false };
+            const t0 = performance.now();
+            const tick = () => {
+                const el = document.querySelector(`.chat-group[data-rt="laptop"] .chat-row[data-session="${key}"]`)?.closest(".chat-row-wrap");
+                if (el && el.getAnimations().length) window.__saw.row = true;
+                if (document.querySelector(".chat-list-scroll > .tp-group-wrap[aria-hidden]")) window.__saw.ghost = true;
+                if (performance.now() - t0 < 900) requestAnimationFrame(tick);
+            };
+            tick();
+        }, CHAT);
+        const grp = page.locator('.tp-grp[data-group="gA"]');
+        await grp.getByRole("button", { name: /Options for group/ }).click();
+        await page.getByRole("menuitem", { name: "Ungroup" }).click();
+        await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+        await page.waitForTimeout(900);
+        const saw = await page.evaluate(() => window.__saw);
+        expect(saw).toEqual({ row: !reduced, ghost: !reduced });
+        await expect.poll(() => page.evaluate(() => document.querySelector(".chat-list-scroll").getAnimations({ subtree: true }).filter((a) => a.transitionProperty === "transform" || (!("animationName" in a) && !("transitionProperty" in a))).length)).toBe(0);
+        await expect(page.locator(".chat-list-scroll > .tp-group-wrap")).toHaveCount(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("desktop: right-clicking a group's header opens its menu at the pointer, and so does Shift+F10; picking a colour changes it", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", color: "blue", keys: [CHAT, POINTERS] }));
+    const head = page.locator('.tp-grp[data-group="gA"] .tp-group');
+    await head.click({ button: "right", position: { x: 60, y: 10 } });
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Ungroup" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Colour…" }).click();
+    await page.getByRole("menuitemradio", { name: "Pink" }).click();
+    expect((await storedGroups(page))[0].color).toBe("pink");
+    await expect(head).toHaveAttribute("aria-expanded", "true");   // a right-click does not fold it
+    await head.focus();
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    expect(errors).toEqual([]);
+    await page.close();
 });
 
 // --- WHERE A python_exec CELL PAUSED (AskSite): marks only while the ask really waits ---

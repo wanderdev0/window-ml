@@ -9,7 +9,7 @@ import { sessionMap } from "../src/sidebar/store.ts";
 import { ownGateWaiting, gateOnComputer } from "../src/sidebar/step-needs-person.ts";
 import { fitEvent } from "../src/session/fit-event.ts";
 
-const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
+const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-notice-say", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
 const ident = (hash, kind) => ({ kind, id: hash, ts: 2000, save: true, session: { hash, turn: 0 }, step: 1, seq: 1 });
 const pad = "x".repeat(50_000);
 /** The stub fitEvent itself makes of a kind, from an event with every field it could carry, far over the budget. */

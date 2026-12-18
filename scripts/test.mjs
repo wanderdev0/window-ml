@@ -91,7 +91,7 @@ const GENRES = {
     // offscreen document's source for it, the synchronous channel Python's mount is served over, and the mount itself.
     files: {
         about: "/files: the ranged reader and its write side, the store of run-made files and its own hide check, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, and a session's own folder on the host",
-        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs", "agent-files-hide.test.mjs", "ranged-reader-names.test.mjs", "ranged-reader-rename-hidden.test.mjs", "ranged-reader-splice.test.mjs", "ranged-reader-store-hide.test.mjs", "hide-snapshot.test.mjs"],
+        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs", "agent-files-hide.test.mjs", "ranged-reader-names.test.mjs", "ranged-reader-rename-hidden.test.mjs", "ranged-reader-splice.test.mjs", "ranged-reader-store-hide.test.mjs", "hide-snapshot.test.mjs", "files-lost-line.test.mjs"],
     },
     // Backup and restore (docs/dev/backup.md): the file format and the keys, the storage-key inventory held to the sources,
     // the settings collect/preview/apply, the backup file over the archive's SQLite, and the sequence that drives them.
@@ -103,7 +103,7 @@ const GENRES = {
     // shows it, a finished task starting the run's next turn, and a session's task counts on its index row.
     task: {
         about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease, a detached cell's asks",
-        files: ["exec-lease.test.mjs", "task-ask-queue.test.mjs", "task-ask-expires.test.mjs", "task-ask-refusals.test.mjs", "task-ask-ends.test.mjs", "task-ask-restart.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-feed.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
+        files: ["exec-lease.test.mjs", "task-ask-queue.test.mjs", "task-ask-expires.test.mjs", "task-ask-refusals.test.mjs", "task-ask-ends.test.mjs", "task-ask-restart.test.mjs", "task-ask-reader.test.mjs", "task-ask-export.test.mjs", "task-ask-reduce.test.mjs", "task-readback-unread.test.mjs", "task-readback-stop.test.mjs", "ask-by.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-feed.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
     },
     // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
@@ -183,7 +183,7 @@ const GENRES = {
     // never reaches `chrome`. Its browser half is Playwright: `npm run test:chat` runs both.
     chat: {
         about: "the chat page (src/chat/): store, hosts, view prefs, and the web bundle's no-chrome check",
-        files: ["chat-core.test.mjs", "chat-restyle.test.mjs", "chat-web-bundle.test.mjs", "task-rows.test.mjs", "dock-layout.test.mjs", "local-host.test.mjs", "drafts.test.mjs", "native-bridge.test.mjs"],
+        files: ["chat-core.test.mjs", "chat-restyle.test.mjs", "chat-web-bundle.test.mjs", "task-rows.test.mjs", "dock-layout.test.mjs", "local-host.test.mjs", "drafts.test.mjs", "session-groups.test.mjs", "native-bridge.test.mjs"],
     },
     // The hub is its own world — HPKE, certificates, sealed commands, the replay window — and thirteen files of it
     // sat in `core`, where "run the hub tests" meant running a hundred and twenty-three. Named for the same reason
@@ -228,7 +228,7 @@ const GENRES = {
     nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "handover-offer.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
     bench: {
         about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",
-        files: ["bench-descriptor.test.mjs", "bench-metrics.test.mjs", "bench-serve.test.mjs",
+        files: ["bench-policies.test.mjs", "bench-descriptor.test.mjs", "bench-metrics.test.mjs", "bench-serve.test.mjs",
             "bench-specs.test.mjs", "bench-viewer.test.mjs", "bench-files.test.mjs", "bench-page.test.mjs",
             "bench-scores.test.mjs", "bench-sweeps.test.mjs", "bench-memory.test.mjs", "bench-box.test.mjs", "bench-lanes.test.mjs", "bench-sync.test.mjs", "bench-stream.test.mjs", "bench-regress.test.mjs", "bench-spend.test.mjs", "bench-cost.test.mjs", "bench-live-spend.test.mjs", "bench-memory-budget.test.mjs", "bench-memory-card.test.mjs", "bench-status.test.mjs", "bench-memory-limit.test.mjs", "bench-spend-predict.test.mjs", "bench-cli-help.test.mjs", "bench-electricity.test.mjs", "bench-crash.test.mjs", "bench-no-tab.test.mjs"],
     },

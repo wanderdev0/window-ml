@@ -1672,6 +1672,7 @@ test("a detached job that exits leaving a child in its group does not end its ti
         assert.ok(fs.existsSync(childFile), "the runner spawned its child");
         child = Number(fs.readFileSync(childFile, "utf8"));
         assert.throws(() => process.kill(child, 0), "the ticket ends only after the child is gone");
+        await until(() => !groupAlive(pgid), 5000, "the group to be gone");
         assert.equal(groupAlive(pgid), false, "the group is gone");
     } finally {
         killGroupIfSafe(pgid); killIfSafe(child);
