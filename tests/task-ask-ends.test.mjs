@@ -16,7 +16,8 @@ globalThis.chrome = {
     tabs: {},
 };
 const { hostTaskAsks, raiseAsk } = await import("../src/sw/sw-asks.ts");
-const { detachTask, stopTaskByPerson, endTurnTasks, endTasks, taskAction } = await import("../src/sw/sw-tasks.ts");
+const { detachTask, stopTaskByPerson, endTurnTasks, endTasks, taskAction, cancelPageTasks } = await import("../src/sw/sw-tasks.ts");
+const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
 // No real timer: an ask left waiting fails its row instead of holding the run for minutes.
@@ -128,6 +129,33 @@ test("the run is released while a task's ask waits: taskEnd \"run-ended\", never
         assert.ok(eventsFor(c.events, o.askId).every((e) => e.ask.taskEnd !== "cancelled"));
     } finally { c.unhost(); }
 });
+
+// --- the run's page changes ---
+
+/** A page-bound task of the run with one ask showing, whose cancel is confirmed or not. */
+async function pageTask(c, confirmed) {
+    let end;
+    const settled = new Promise((r) => { end = r; });
+    const id = detachTask(c.runId, { tool: "exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4,
+        exec: { pageBound: true, turnBound: false, cancel: async () => ({ confirmed, text: "" }), tail: () => "", tailAbsent: "", settled } });
+    const p = call(c, id);
+    await flush();
+    assert.equal(keysOf(c.runId).length, 1, "its card shows");
+    return { id, p, end };
+}
+
+for (const [confirmed, status, line] of [[true, "cancelled", "it ran in the page this run left"], [false, "orphaned", "it ran in the page this run left, and its cancel was not confirmed"]]) {
+    test(`the run's page changes while a page-bound task's ask waits, its cancel ${confirmed ? "confirmed" : "not confirmed"}: taskEnd "page-left", and the model reads today's line byte for byte`, async () => {
+        const c = run();
+        runInboxes.set(c.runId, { tabId: 1, queue: [] });
+        try {
+            const t = await pageTask(c, confirmed);
+            await cancelPageTasks(c.runId);
+            endedWith(c, await settledNow(t.p), "page-left");
+            assert.deepEqual(runInboxes.get(c.runId).queue.map((q) => q.text), [`[task ${t.id} ${status}: ${line}]`], "the model's text is today's, no new string");
+        } finally { c.unhost(); runInboxes.delete(c.runId); }
+    });
+}
 
 // --- what else the end touches ---
 
