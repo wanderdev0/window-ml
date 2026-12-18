@@ -275,3 +275,22 @@ test("the raw-argv toggle sits in the command block's toolbar beside copy, and s
     assert.match(block().textContent, /\["find","build","-name","a b"\]/, "the block now shows the argv as the model sent it");
     assert.equal(toggle().textContent, "command");
 });
+
+// --- `by`: a call a policy allowed while it waited ---
+
+test("by: a call a policy allowed while it waited names the policy on its row, as text; a malformed by reads as before", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("askby", "check the repo"));
+    const label = "<img src=x id=by-img> **git** is fine";
+    await w.dispatch(running("askby", [
+        ask({ state: "allowed", answeredAt: 4000, by: { policy: label } }),
+        ask({ id: "a1123456789abcdef01234567", state: "allowed", answeredAt: 4000, by: { policy: 7 } }),
+    ]));
+    await open(w);
+    await openStep(w);
+    const [named, odd] = [...w.shadow.querySelectorAll(".shc-entry .shc-row")];
+    assert.ok(named.textContent.includes(`allowed by the policy "${label}" after 3 s`), named.textContent);
+    assert.equal(w.shadow.querySelector("#by-img"), null, "the label is text, never markup");
+    assert.match(odd.textContent, /git.*allowed after 3 s/);
+    assert.doesNotMatch(odd.textContent, /policy/);
+});
