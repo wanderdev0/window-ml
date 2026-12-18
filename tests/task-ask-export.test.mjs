@@ -91,11 +91,12 @@ test("a waiting task ask reads lost in an export, whatever its deadline: no one 
     }
 });
 
-test("a task ask whose step is not in the export is drawn at the end, never dropped", () => {
+test("a task ask whose step is not in the export appears under the closing heading once, and nowhere else", () => {
     const { md } = serializeSession(session([ask({ id: "q9", task: task("t9", 7) })]));
-    const at = md.indexOf("Task t9 asked");
-    assert.ok(at > md.indexOf("Step 2"), md);
-    assert.match(md, /Task asks at steps not in this export/);
+    const head = md.indexOf("## Task asks at steps not in this export");
+    assert.ok(head > md.indexOf("Step 2"), md);
+    assert.equal(md.split("Task t9 asked (").length - 1, 1);
+    assert.ok(md.indexOf("Task t9 asked (") > head);
 });
 
 test("a task ask at a drawn step is not drawn again at the end", () => {
@@ -144,9 +145,75 @@ test("a call refused without a card reads as refused, with the reason the cell r
     assert.match(md, /Task t1 asked \(sh: git status\): refused without a card — “refused without asking: this task was detached with on_ask "refuse"”/);
 });
 
-test("a closing record past the task's limit says how many calls it stands for", () => {
-    const { md } = serializeSession(session([ask({ state: "denied", refused: "limit", refusedCount: 12, note: "x" })]));
-    assert.match(md, /Task t1 asked \(sh: git status\): refused without a card — “x” · stands for 12 refused calls/);
+test("a closing record past the task's limit says how many calls it stands for, from refusedCount only: none for 0 or absent, its own form for 1", () => {
+    const md = (refusedCount) => serializeSession(session([ask({ state: "denied", refused: "limit", refusedCount, note: "x" })])).md;
+    assert.match(md(2), /refused without a card — “x” · stands for 2 refused calls\n/);
+    assert.match(md(1), /refused without a card — “x” · stands for 1 refused call\n/);
+    for (const n of [0, undefined]) assert.doesNotMatch(md(n), /stands for/, String(n));
+});
+
+test("the refusal's note is written in the form the nested-ask note uses, the worker's sentence verbatim", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    const note = "refused: the person denied this task's remaining calls that need approval";
+    const nested = askNote({ id: "n", kind: "sh", facts: { argv: ["git", "status"] }, state: "denied", raisedAt: 1, note });
+    const tail = nested.slice(nested.indexOf(" — "));
+    assert.equal(tail, ` — “${note}”`);
+    assert.ok(serializeSession(session([ask({ state: "denied", refused: "rest", note })])).md.includes(`refused without a card${tail}`));
+});
+
+// --- what is masked or left out: as for a nested ask, by the same code ---
+
+test("a registered value in a waiting task ask's argv is in neither export", () => {
+    const held = [ask({ state: "pending", answeredAt: undefined, facts: { argv: ["curl", "-H", `Authorization: Bearer ${SECRET}`] } })];
+    assert.doesNotMatch(JSON.stringify(sessionToJson(session(held))), new RegExp(SECRET));
+    assert.doesNotMatch(serializeSession(session(held)).md, new RegExp(SECRET));
+});
+
+test("a task ask's subject is the nested-ask note's, by the same code: a put names its file, not an argv", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    for (const a of [ask(), ask({ kind: "put", facts: { put: { file: "notes.txt", path: "/w/notes.txt" } } }), ask({ kind: "sheet", facts: { url: "https://x.example/" } })]) {
+        const nested = askNote({ ...a, task: undefined });
+        const subject = nested.slice("asked ".length, nested.indexOf("): ") + 1);
+        if (a.kind === "put") assert.equal(subject, "(put: notes.txt to /w/notes.txt)", "control: the fixture is the shape putSubject reads");
+        assert.ok(serializeSession(session([a])).md.includes(`Task t1 asked ${subject}: `), `${a.kind}: ${subject}`);
+    }
+});
+
+test("a task ask's site is handled as a nested ask's in each export: in neither, waiting or settled", async () => {
+    const { exportedAsks } = await import("../src/sidebar/export/export-json.ts");
+    const SITE = { line: 41, col: 7, marker: "SITE-MARK-41" };
+    for (const state of ["pending", "allowed"]) {
+        const a = ask({ state, site: SITE });
+        const out = sessionToJson(session([a])).session.taskAsks[0];
+        assert.deepEqual(out, exportedAsks([a])[0], state);
+        assert.equal("site" in out, false, state);
+        assert.doesNotMatch(serializeSession(session([a])).md, /SITE-MARK-41|"site"/, state);
+    }
+});
+
+// --- the upgrade: an export from before the field, and one with it, both validate ---
+
+test("an export without taskAsks (as every export before the field) still validates and reads; one with them validates", async () => {
+    const { buildSchema } = await import("../scripts/gen-export-schema.mjs");
+    const { validate } = await import("./helpers-validate.mjs");
+    const schema = buildSchema();
+    const before = sessionToJson(session(undefined));
+    assert.deepEqual(validate(before, schema), []);
+    assert.equal("taskAsks" in before.session, false);
+    assert.match(serializeSession(session(undefined)).md, /## Step 1 · python_exec/);
+    // As a file holds it: a key whose value is undefined is not written.
+    const held = [ask(), ask({ id: "q2", state: "pending", answeredAt: undefined, expiresAt: 5 }), ask({ id: "q3", state: "ended", taskEnd: "ask-lost" }), ask({ id: "q4", state: "denied", refused: "limit", refusedCount: 3 })];
+    assert.deepEqual(validate(JSON.parse(JSON.stringify(sessionToJson(session(held)))), schema), []);
+});
+
+// StepAsk.taskEnd is an inline closed union in contract-debug.ts, so the schema's enum rejects a value a newer runtime
+// adds, which the spec says a reader shows as "Ended.". The fix is a named @unstable type there (the generator's open
+// enum); that file is the async lane's, so this row stays todo until it is ruled.
+test("an export carrying a taskEnd this schema does not know still validates", { todo: "taskEnd needs a named @unstable type in contract-debug.ts (async lane)" }, async () => {
+    const { buildSchema } = await import("../scripts/gen-export-schema.mjs");
+    const { validate } = await import("./helpers-validate.mjs");
+    const doc = JSON.parse(JSON.stringify(sessionToJson(session([ask({ state: "ended", taskEnd: "from-the-future" })]))));
+    assert.deepEqual(validate(doc, buildSchema()), []);
 });
 
 test("the states the spec gives a task ask no line for have none, and the Markdown export falls back to the nested ask's words", () => {
