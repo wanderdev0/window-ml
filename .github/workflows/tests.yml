@@ -839,6 +839,28 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: ""
+      # THE TWO NDKS GRADLE DOWNLOADS ON EVERY RUN. The runner image does not ship either version, and on 2026-12-18
+      # the ~664 MB download from Google's SDK repository arrived truncated for ~35 min, reddening three main runs with
+      # a ZipException before any build started. Kept separately from Gradle's cache: the SDK installs them under
+      # /usr/local/lib/android/sdk/ndk, outside ~/.gradle. Same key in android-flows.yml, which builds the same two.
+      # Retire a bad entry by bumping the `-v1` suffix.
+      - name: Cache the NDKs Gradle installs
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/ndk/27.0.12077973
+          key: ndk-Linux-27.1.12297006-27.0.12077973-v1
+      # A cached tree missing source.properties is not an NDK: remove it so Gradle installs it as it does on a miss.
+      - name: Drop an incomplete restored NDK
+        run: |
+          for v in 27.1.12297006 27.0.12077973; do
+            d="/usr/local/lib/android/sdk/ndk/$v"
+            if [ -d "$d" ] && [ ! -f "$d/source.properties" ]; then
+              echo "removing incomplete restored NDK $v"
+              sudo rm -rf "$d"
+            fi
+          done
       - run: npm ci
       - run: npm ci
         working-directory: mobile
