@@ -1385,8 +1385,9 @@ Each step has its own row.
 3. **The option.** `refuse` refuses the call with no card; `ask` raises the card.
 
 Deny the rest is the person's standing answer "deny" to every call of that task that would ask. It never approves
-anything and never refuses a call a policy allows. It is held in the worker per task id; no cell and no model call
-clears it; its scope is that task only. Cancelling every task is the task list's job, not this button's.
+anything and never refuses a call a policy allows. It is held in the worker per task id and on the task's durable row;
+only the person's answer sets it (a policy's, the worker's or an external answer denies that call alone), no cell and no
+model call sets or clears it, and the task's end clears it; its scope is that task only. Cancelling every task is the task list's job, not this button's.
 
 ### The reasons the code reads
 
@@ -1454,7 +1455,7 @@ that one, and Deny the rest on one task leaves the other task's waiting ask aski
 | Archive, delete, release | cancelled by `endTasks` | settles `ended`, `taskEnd: "run-ended"` |
 | The run's page changes | cancelled by `cancelPageTasks` (or `orphaned`, its cancel not confirmed) | settles `ended`, `taskEnd: "page-left"`, in both |
 | The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below) |
-| The worker is evicted, the task is gone (orphaned at rehydration) | `orphaned` | settles `ended`, `taskEnd: "restart"` |
+| The worker is evicted, the task ended or is gone (as its row reads back, the probe's answer first) | as read back | settles `ended` with the task's end as the row reads back: `finished` for done, `cancelled` for cancelled (a cancel the page's change or the run's end made included), `restart` for anything else (failed, orphaned at rehydration, a cell that ended unheard) |
 
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
 and changes nothing.
@@ -1478,12 +1479,23 @@ After the eviction the cell's wire client is gone (worker memory; nothing reopen
 refused with "this sender cannot call ml over the wire" (`sw-ml-wire.ts`).
 
 Slice 1, for a task ask:
-- **The durable task row gains `onAsk`, `rest` and the waiting ask's id.** Absent `onAsk` reads as `ask`, absent
-  `rest` as not denied; only the person's click sets `rest`, and only the task's end clears it. No alarm and no wire
+- **The durable task row gains `onAsk`, `rest` and the waiting ask (`askWaiting`).** `askWaiting` is the ask whose card
+  shows, as its `agent-task-ask` event keeps it (the stored scrub's copy, `state: "pending"`, no other field): set when
+  the card shows, cleared at every settle, never a queued ask. A value of another shape, or naming another task, is
+  dropped at read-back. Absent `onAsk` reads as `ask`, absent `rest` as not denied; only the person's click sets `rest`,
+  and only the task's end clears it. No alarm and no wire
   client fields: the cell is already answered by the relay.
-- **The sweep.** A worker start by any cause settles each stored waiting task ask `ended`, `taskEnd: "ask-lost"`,
-  before the worker serves stored events or an answer: an Approve on a card whose worker died wakes the worker, the
-  sweep runs first, the ask settles `ask-lost`, and nothing is performed.
+- **The sweep.** A worker start by any cause settles each stored waiting task ask `ended`, with the task's end as the
+  row reads back (the table above), before the worker serves stored events or an answer: an Approve on a card whose
+  worker died wakes the worker, the sweep runs first, the ask settles `ask-lost` while its task runs on, and nothing is
+  performed. A cell that ended in the gap is read through the probe first, so it never reads as running. The sweep
+  closes only asks whose row this worker can read: a row dropped at read-back (a version it does not know) leaves its
+  ask unclosed, a stated limit. A stored ask whose five minutes ran out during the outage settles the same way, once, never
+  `timeout`: the restart ended it. Only an ask read back from storage is swept, never one the worker shows itself.
+  Hosting a run's task asks starts the sweep, and a run unhosted before its read-back is done keeps its stored asks
+  on their rows for the next host. A task's call made before it finishes waits for nothing: it settles at once
+  the stored asks already read back, so a new card never takes a stored ask's place, and leaves to the sweep a row not
+  read yet. An Approve that reaches a fresh worker before the sweep finds no gate and runs nothing.
 - **Readers without the sweep** (the archive, a restored backup, an export opened later) draw a task ask whose run is
   not live as lost, never with live buttons, and invent no `taskEnd` in the stored data. A reader that meets a `taskEnd`
   value it does not know (an older reader, a newer value) shows the ask as ended, with no invented wording.
@@ -1595,7 +1607,7 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
 ### Rows owed
 
 Slice 1 lands in parts, each unwired, each with its rows, tests first and a reviewer's naming. The wiring (the first
-product caller of `hostTaskAsks`) is its own PR and lands last: after the durable `rest` and ask id, the sweep, `by`, the
+product caller of `hostTaskAsks`) is its own PR and lands last: after the durable `rest` and waiting ask, the sweep, `by`, the
 run log record and rows 23, 24, 27, 29 and 30, and after slice 2's card (or with it), with the red-team rows over the
 whole surface live before it merges. No build of main makes a cell wait on a question the person cannot see.
 

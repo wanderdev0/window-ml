@@ -15,6 +15,7 @@ import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
+import type { StepAsk } from "../contract";
 import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers } from "./sw-runs";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
@@ -151,11 +152,27 @@ export interface StoredTask {
     personStopped?: true;
     /** The task was detached with `on_ask: "refuse"`; absent asks (the default, and every row stored before it). */
     onAsk?: "refuse";
+    /** The person answered one of its asks with Deny the rest: its later calls that would ask are refused. Stored only while
+     *  the task runs, so its end clears it; absent on every row stored before it, read as not denied. */
+    rest?: true;
+    /** Its ask showing a card now, as the `agent-task-ask` event keeps it (the stored scrub's copy, `state: "pending"`): set
+     *  when the card shows, cleared when it settles, and settled by the sweep (sw-asks.ts `sweepTaskAsks`) after a restart.
+     *  A queued ask is never here. */
+    askWaiting?: StepAsk;
 }
 
 interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     /** {@link StoredTask.onAsk} */
     onAsk?: "refuse";
+    /** {@link StoredTask.rest} */
+    rest?: true;
+    /** {@link StoredTask.askWaiting} */
+    askWaiting?: StepAsk;
+    /** How the read-back's probe found a cell that ended while no worker listened, before its end settles the task: what a
+     *  waiting ask stored on it closes with, so the take never reads such a cell as still running. Never stored. */
+    readStatus?: TaskStatus;
+    /** Its `askWaiting` came from storage (an earlier worker's), not from an ask this worker shows. Never stored. */
+    askRead?: true;
     /** {@link StoredTask.summary} */
     summary?: string;
     /** {@link StoredTask.title} */
@@ -464,6 +481,7 @@ function rowOf(t: Task): StoredTask {
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
         ...(t.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
+        ...(t.rest && t.status === "running" ? { rest: true as const } : {}), ...(t.askWaiting ? { askWaiting: t.askWaiting } : {}),
     };
 }
 
@@ -571,6 +589,21 @@ function storedCuts(x: unknown): RedactionCut[] {
     return x.filter((c): c is RedactionCut => Array.isArray(c) && c.length === 2 && Number.isInteger(c[0]) && c[0] >= 0 && typeof c[1] === "string" && REGISTRY_NAME.test(c[1]));
 }
 
+/**
+ * A stored row's waiting ask, when it has the shape this code writes and names this task: anything else is dropped, so a
+ * forged or stale value settles nothing and shows nothing.
+ * @param x the row's `askWaiting`
+ * @param taskId the row's task
+ */
+function storedAsk(x: unknown, taskId: string): StepAsk | null {
+    const a = x as Partial<StepAsk> | null;
+    if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+    if (typeof a.id !== "string" || !/^a[0-9a-f]{24}$/.test(a.id) || typeof a.kind !== "string" || a.state !== "pending") return null;
+    if (!a.facts || typeof a.facts !== "object" || typeof a.raisedAt !== "number" || typeof a.expiresAt !== "number") return null;
+    if (!a.task || typeof a.task !== "object" || a.task.id !== taskId) return null;
+    return a as StepAsk;
+}
+
 async function readBack(runId: string): Promise<void> {
     let stored: unknown;
     try { stored = (await chrome.storage.session.get(KEY(runId)))?.[KEY(runId)]; } catch { stored = undefined; }
@@ -603,7 +636,9 @@ async function readBack(runId: string): Promise<void> {
             ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
             ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}),
             ...(r.personStopped === true ? { personStopped: true } : {}),
-            ...(r.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}) };
+            ...(r.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
+            ...(r.rest === true && r.status === "running" ? { rest: true as const } : {}),
+            ...(storedAsk(r.askWaiting, r.id) ? { askWaiting: storedAsk(r.askWaiting, r.id)!, askRead: true as const } : {}) };
         if (r.status !== "running") {
             // Ended: as it was. Its executor has nothing left to do.
             mine.set(r.id, { ...base, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended: never settles */ }) } });
@@ -629,7 +664,7 @@ async function readBack(runId: string): Promise<void> {
         if (mine.has(r.id)) continue;
         const live = r.ref?.kind === "py" ? py?.attach(runId, r) : null;
         if (!live) { orphan("worker-restart", "the service worker restarted and this task could not be attached again, so its outcome is not known."); continue; }
-        const t: Task = { ...base, exec: live.exec, settle: live.settle };
+        const t: Task = { ...base, exec: live.exec, settle: live.settle, ...(ended ? { readStatus: ended.outcome.status } : {}) };
         mine.set(r.id, t);
         watch(runId, t);
         if (ended) {
@@ -863,6 +898,69 @@ export async function taskRunIds(): Promise<string[]> {
  */
 export function taskRowsOf(runId: string): StoredTask[] {
     return [...(tasks.get(runId)?.values() ?? [])].map(rowOf);
+}
+
+/**
+ * Record a running task's ask state on its row (sw-asks.ts, the only caller): `askWaiting` set when a card shows and
+ * cleared (null) when that ask settles, `rest` when the person denied the rest. A clear names the ask it clears, so it
+ * never clears another's. An ended or unknown task is left alone, except that a clear always clears.
+ * @param runId the run
+ * @param id the task
+ * @param change what changed
+ */
+export function noteTaskAsk(runId: string, id: string, change: { askWaiting: StepAsk } | { cleared: string } | { rest: true }): void {
+    const t = tasks.get(runId)?.get(id);
+    if (!t) return;
+    // An ask read back from storage is the sweep's alone ({@link takeReadTaskAsks}).
+    if ("cleared" in change) { if (t.askRead || t.askWaiting?.id !== change.cleared) return; t.askWaiting = undefined; }
+    else if (t.status !== "running") return;
+    else if ("rest" in change) t.rest = true;
+    else { t.askWaiting = { ...change.askWaiting }; t.askRead = undefined; }
+    persist(runId);
+}
+
+/**
+ * Whether a run's table holds a waiting ask read back from storage that no sweep has taken yet.
+ * @param runId the run
+ */
+export function storedTaskAsksLeft(runId: string): boolean {
+    for (const t of tasks.get(runId)?.values() ?? []) if (t.askRead) return true;
+    return false;
+}
+
+/** A waiting ask an earlier worker stored, taken for settling, with the end it closes with ({@link storedAskEnd}). */
+export interface StoredTaskAsk { taskId: string; ask: StepAsk; end: "ask-lost" | "restart" | "finished" | "cancelled" }
+
+/**
+ * The end a stored waiting ask closes with: its task's end as the row reads back, the probe's answer first (ASYNC_CALLS.md,
+ * "After a worker eviction"). `ask-lost` while the task runs on; `finished` for done and `cancelled` for cancelled (a
+ * cancel the page's change or the run's end made reads `cancelled` too); `restart` for anything else.
+ * @param t the task, read back
+ */
+function storedAskEnd(t: Task): StoredTaskAsk["end"] {
+    const status = t.readStatus ?? t.status;
+    return status === "running" ? "ask-lost" : status === "done" ? "finished" : status === "cancelled" ? "cancelled" : "restart";
+}
+
+/**
+ * Take each waiting ask a run's rows held in storage when this worker read them back (ASYNC_CALLS.md, "After a worker
+ * eviction"), for the rows read back so far, at once: no read, no wait. Each is cleared from its row as it is taken, so a
+ * second call takes nothing, and closes with its task's end as the row reads back ({@link storedAskEnd}): `ask-lost` only
+ * when the task survived and only the ask was lost. An ask whose `expiresAt` has passed is taken all the same: the
+ * restart ended it, not its clock. A row the read-back has not reached yet (it may be asking the sandbox about a cell) is
+ * left for the sweep.
+ * @param runId the run
+ */
+export function takeReadTaskAsks(runId: string): StoredTaskAsk[] {
+    const out: StoredTaskAsk[] = [];
+    for (const t of tasks.get(runId)?.values() ?? []) {
+        if (!t.askWaiting || !t.askRead) continue;
+        out.push({ taskId: t.id, ask: t.askWaiting, end: storedAskEnd(t) });
+        t.askWaiting = undefined;
+        t.askRead = undefined;
+    }
+    if (out.length) persist(runId);
+    return out;
 }
 
 /**
