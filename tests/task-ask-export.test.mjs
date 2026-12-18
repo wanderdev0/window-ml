@@ -1,0 +1,156 @@
+// Both exports of a detached task's asks (docs/spec/ASYNC_CALLS.md, "Where a task ask is stored" and "Readers without
+// the sweep"): one entry per ask id, the latest, on the session and never on a step; in Markdown, drawn at the step the
+// cell was detached from and named by its task, a waiting one drawn lost (an export is read later, with no sweep).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import "./stub-css.mjs";   // export.ts imports a bundled .css: stub it before the import below
+
+const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+const { serializeSession } = await import("../src/sidebar/export/export.ts");
+const { taskAskLine, TASK_ASK_LOST, KNOWN_TASK_ENDS } = await import("../src/task-asks.ts");
+
+const SECRET = "tok-9f8e7d6c5b4a3210";
+const task = (id, step = 1) => ({ id, step, localStep: step, detachedAt: 1_700_000_000_000 });
+const ask = (over = {}) => ({ id: "q1", kind: "sh", facts: { argv: ["git", "status"] }, state: "allowed", raisedAt: 1_700_000_001_000, answeredAt: 1_700_000_004_000, task: task("t1"), ...over });
+
+/** A finished agent session with one tool step (1) and a thought step (2), holding `taskAsks`. */
+function session(taskAsks, over = {}) {
+    return {
+        hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1_700_000_000_000, lastTs: 1_700_000_009_000, status: "ok", turns: [], task: "t", answers: [],
+        steps: [
+            { step: 1, seq: 1, ts: 1_700_000_000_500, tool: "python_exec", arguments: { code: "x" }, result: "detached", approval: "readonly" },
+            { step: 2, seq: 2, ts: 1_700_000_008_000, thought: "done" },
+        ],
+        ...(taskAsks ? { taskAsks } : {}),
+        ...over,
+    };
+}
+
+// --- the JSON export: one entry per ask id, on the session, never on a step ---
+
+test("a session's task asks export on the session, as held, in first-arrival order; no step carries them", () => {
+    const held = [ask({ id: "q1" }), ask({ id: "q2", state: "denied", note: "no", task: task("t2", 1) })];
+    const doc = sessionToJson(session(held));
+    assert.deepEqual(doc.session.taskAsks, held);
+    for (const st of doc.session.steps) {
+        assert.equal("taskAsks" in st, false);
+        assert.equal("asks" in st, false, "a task ask is never written on the step it is marked at");
+    }
+});
+
+test("a session with no task asks carries no field", () => {
+    assert.equal("taskAsks" in sessionToJson(session(undefined)).session, false);
+    assert.equal("taskAsks" in sessionToJson(session([])).session, false);
+});
+
+test("a waiting task ask exports without its facts, and without its site, as a nested ask does; the session is not changed", () => {
+    const raw = { argv: ["curl", "-H", `Authorization: Bearer ${SECRET}`] };
+    const held = [ask({ state: "pending", answeredAt: undefined, facts: raw, expiresAt: 1_700_000_301_000, site: { line: 3 } })];
+    const out = sessionToJson(session(held)).session.taskAsks;
+    assert.doesNotMatch(JSON.stringify(out), new RegExp(SECRET));
+    assert.deepEqual(out[0].facts, { withheld: "the ask is waiting for the person; its facts are exported once it is answered" });
+    assert.equal("site" in out[0], false);
+    assert.equal(out[0].expiresAt, 1_700_000_301_000, "the deadline stays: a reader derives lost from it");
+    assert.equal(held[0].facts, raw);
+});
+
+test("the task-ask fields export verbatim, an unknown taskEnd included: nothing is invented or normalised", () => {
+    const held = [
+        ask({ id: "q1", state: "ended", answeredAt: 5, taskEnd: "from-the-future" }),
+        ask({ id: "q2", state: "denied", refused: "limit", refusedCount: 12, note: "refused: the task asked too often" }),
+        ask({ id: "q3", state: "denied", rest: true }),
+        ask({ id: "q4", state: "ended", taskEnd: "ask-lost" }),
+    ];
+    assert.deepEqual(sessionToJson(session(held)).session.taskAsks, held);
+});
+
+// --- the Markdown export: at the detach step, named by its task ---
+
+test("a task ask is drawn under the step it was detached from, after that step's own asks, named by its task", () => {
+    const nested = { id: "n1", kind: "sh", facts: { argv: ["ls"] }, state: "allowed", raisedAt: 1, answeredAt: 2 };
+    const s = session([ask()]);
+    s.steps[0] = { ...s.steps[0], asks: [nested] };
+    const { md } = serializeSession(s);
+    const step1 = md.indexOf("Step 1"), nestedAt = md.indexOf("asked (sh: ls)"), taskAt = md.indexOf("Task t1 asked (sh: git status): Approved.");
+    assert.ok(step1 >= 0 && nestedAt > step1 && taskAt > nestedAt, md);
+    assert.ok(taskAt < md.indexOf("Step 2"), "drawn at step 1, before step 2");
+    assert.match(md, /"argv": \[\s*"git",\s*"status"\s*\]/, "its facts are beside it");
+});
+
+test("two task asks at one step keep their first-arrival order", () => {
+    const { md } = serializeSession(session([ask({ id: "q1", task: task("tB") }), ask({ id: "q2", task: task("tA") })]));
+    assert.ok(md.indexOf("Task tB asked") < md.indexOf("Task tA asked"));
+});
+
+test("a waiting task ask reads lost in an export, whatever its deadline: no one can answer a file; its facts are withheld", () => {
+    for (const expiresAt of [undefined, 1_700_000_301_000, Date.now() + 3_600_000]) {
+        const { md } = serializeSession(session([ask({ state: "pending", answeredAt: undefined, expiresAt, facts: { argv: ["curl", SECRET] } })]));
+        assert.match(md, new RegExp(`Task t1 asked \\(sh[^\\n]*\\): ${TASK_ASK_LOST.replace(/\./g, "\\.")}`));
+        assert.doesNotMatch(md, new RegExp(SECRET));
+        assert.doesNotMatch(md, /waiting for the person/, "an export never says a question is still open");
+    }
+});
+
+test("a task ask whose step is not in the export is drawn at the end, never dropped", () => {
+    const { md } = serializeSession(session([ask({ id: "q9", task: task("t9", 7) })]));
+    const at = md.indexOf("Task t9 asked");
+    assert.ok(at > md.indexOf("Step 2"), md);
+    assert.match(md, /Task asks at steps not in this export/);
+});
+
+test("a task ask at a drawn step is not drawn again at the end", () => {
+    const { md } = serializeSession(session([ask()]));
+    assert.equal(md.split("Task t1 asked").length - 1, 1);
+    assert.doesNotMatch(md, /Task asks at steps not in this export/);
+});
+
+// --- the settled lines: the spec's card lines, shared by the card and the Markdown export ---
+
+test("each settled task ask has its line, verbatim from the spec", () => {
+    const line = (over) => taskAskLine(ask(over), "settled");
+    assert.equal(line({ state: "allowed" }), "Approved.");
+    assert.equal(line({ state: "denied" }), "Denied.");
+    assert.equal(line({ state: "denied", rest: true }), "You denied this cell's remaining asks. Calls your policies allow were not affected.");
+    assert.equal(line({ state: "timeout" }), "No one answered in time: denied.");
+    assert.equal(line({ state: "ended", taskEnd: "finished" }), "The cell ended before you answered: it finished.");
+    assert.equal(line({ state: "ended", taskEnd: "cancelled" }), "The cell ended before you answered: it was cancelled.");
+    assert.equal(line({ state: "ended", taskEnd: "run-ended" }), "The cell ended before you answered: it stopped with the run.");
+    assert.equal(line({ state: "ended", taskEnd: "page-left" }), "The cell ended before you answered: it was stopped when the run left the page it was using.");
+    assert.equal(line({ state: "ended", taskEnd: "restart" }), "The extension restarted, and this cell's task did not survive it.");
+    assert.equal(line({ state: "ended", taskEnd: "ask-lost" }), "The extension restarted while this waited, and the question was lost. The cell kept running; this call was refused.");
+});
+
+test("every known taskEnd has its own line, and none is the bare Ended.", () => {
+    const lines = [...KNOWN_TASK_ENDS].map((taskEnd) => taskAskLine(ask({ state: "ended", taskEnd }), "settled"));
+    assert.equal(new Set(lines).size, KNOWN_TASK_ENDS.size);
+    for (const l of lines) assert.notEqual(l, "Ended.");
+});
+
+test("an ended task ask whose taskEnd this reader does not know, or that has none, reads Ended., with nothing invented", () => {
+    for (const taskEnd of [undefined, "from-the-future", "toString", ""]) assert.equal(taskAskLine(ask({ state: "ended", taskEnd }), "ended"), "Ended.");
+});
+
+test("a lost task ask reads the lost line, whatever its state says", () => {
+    assert.equal(taskAskLine(ask({ state: "pending" }), "lost"), "This question can no longer be answered.");
+    assert.equal(TASK_ASK_LOST, "This question can no longer be answered.");
+});
+
+test("a waiting task ask has no settled line: its card draws the buttons", () => {
+    assert.equal(taskAskLine(ask({ state: "pending" }), "waiting"), null);
+});
+
+test("a call refused without a card reads as refused, with the reason the cell received, in the Markdown export", () => {
+    const { md } = serializeSession(session([ask({ state: "denied", refused: "option", answeredAt: undefined, note: "refused without asking: this task was detached with on_ask \"refuse\"" })]));
+    assert.match(md, /Task t1 asked \(sh: git status\): refused without a card — “refused without asking: this task was detached with on_ask "refuse"”/);
+});
+
+test("a closing record past the task's limit says how many calls it stands for", () => {
+    const { md } = serializeSession(session([ask({ state: "denied", refused: "limit", refusedCount: 12, note: "x" })]));
+    assert.match(md, /Task t1 asked \(sh: git status\): refused without a card — “x” · stands for 12 refused calls/);
+});
+
+test("the states the spec gives a task ask no line for have none, and the Markdown export falls back to the nested ask's words", () => {
+    for (const state of ["unattended", "cancelled", "limit"]) assert.equal(taskAskLine(ask({ state }), "settled"), null, state);
+    const { md } = serializeSession(session([ask({ state: "unattended", answeredAt: undefined })]));
+    assert.match(md, /Task t1 asked \(sh: git status\): refused: nobody to ask in this run \(never ran\)/);
+});

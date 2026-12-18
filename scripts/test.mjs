@@ -103,7 +103,7 @@ const GENRES = {
     // shows it, a finished task starting the run's next turn, and a session's task counts on its index row.
     task: {
         about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease, a detached cell's asks",
-        files: ["exec-lease.test.mjs", "task-ask-queue.test.mjs", "task-ask-expires.test.mjs", "task-ask-refusals.test.mjs", "task-ask-ends.test.mjs", "task-ask-reader.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-feed.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
+        files: ["exec-lease.test.mjs", "task-ask-queue.test.mjs", "task-ask-expires.test.mjs", "task-ask-refusals.test.mjs", "task-ask-ends.test.mjs", "task-ask-reader.test.mjs", "task-ask-export.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-feed.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
     },
     // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
     // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
