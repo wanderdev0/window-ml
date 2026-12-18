@@ -151,6 +151,25 @@ test("Back goes to the newest sheet when one was presented over another", () => 
     clearAll(a, b);
 });
 
+test("tap, Back, tap inside one presenting gap: the Back still closes the sheet when it starts to show", () => {
+    // A second present() while the first has not mounted is the same request, not a new one: the queued dismiss is
+    // kept, so the sheet closes for the Back between the taps. Only a present() from closed (the fallback, or a
+    // dismissed sheet) starts a new request and drops it.
+    const id = fresh();
+    const ev = S.sheetEvents(id);
+    let dismissed = 0;
+    let presented = 0;
+    const tap = () => S.presentSheet(id, true, () => { presented++; }, () => { dismissed++; });
+    tap();
+    assert.equal(S.backToSheet(), true);
+    tap();
+    assert.equal(S.sheetPhase(id), "presenting");
+    assert.equal(presented, 2, "both taps reach the library, which shows the sheet once");
+    ev.onAnimate(-1, 0);
+    assert.equal(dismissed, 1, "dismissed as it starts to show");
+    clearAll(id);
+});
+
 test("present() on a sheet whose host is closed is refused: a tap that lands after Back closed the session opens nothing", () => {
     // The order seen once in 4 trials at 0 ms: Back reached JS 6 ms BEFORE the tap's onPress, closed the layer, and the
     // menu's present() then slid a sheet in over the list.
