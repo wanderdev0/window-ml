@@ -24,7 +24,7 @@ import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
-import { onTaskEnd, taskRowsOf, type TaskEndKind } from "./sw-tasks";
+import { onTaskEnd, taskEndDecided, taskRowsOf, type TaskEndKind } from "./sw-tasks";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -322,10 +322,8 @@ function hearTaskEnds(): void {
     if (hearingEnds) return;
     hearingEnds = true;
     onTaskEnd((runId, id, end) => {
-        // A task that ends before its first ask is recorded too, so a call it makes while its end is being written (a
-        // cancel in flight, a result being scrubbed) is not asked. Only for a hosted run: an unhosted one raises nothing.
-        const key = `${runId}:${id}`;
-        const st = taskStates.get(key) ?? (taskRuns.has(runId) ? taskStates.set(key, { showing: false, queue: [], rest: false, count: 0 }).get(key) : undefined);
+        // Only a task with asks: whether any task's end is decided is sw-tasks' table's to say ({@link taskEndDecided}).
+        const st = taskStates.get(`${runId}:${id}`);
         if (!st || st.ended) return;
         st.ended = end;
         st.ender?.(end);
@@ -391,7 +389,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     const stateKey = `${runId}:${task.id}`;
     const st = taskStates.get(stateKey) ?? taskStates.set(stateKey, { showing: false, queue: [], rest: false, count: 0 }).get(stateKey)!;
     // Its end was decided before the table says so (a result being scrubbed, a cancel in flight): it is not running.
-    if (st.ended) return Promise.resolve(ended("ended", "the run is not running here"));
+    if (st.ended || taskEndDecided(runId, task.id)) return Promise.resolve(ended("ended", "the run is not running here"));
     if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) return Promise.resolve(pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt));
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const step = row.step ?? seq;

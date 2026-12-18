@@ -866,6 +866,19 @@ export function taskRowsOf(runId: string): StoredTask[] {
 }
 
 /**
+ * Whether a running task's end is decided before its row says so: its own end is being written (`ending`), another end
+ * claimed it (`claimed`: a Stop, a page change, the turn's end), or the person stopped it (`personStopped`, the one of
+ * these a row keeps across a worker's death). A task's call that needs approval then asks nothing. A task gone from the
+ * table or not running is its row's to say.
+ * @param runId the run
+ * @param id the task
+ */
+export function taskEndDecided(runId: string, id: string): boolean {
+    const t = tasks.get(runId)?.get(id);
+    return !!t && (t.ending === true || t.claimed === true || t.personStopped === true);
+}
+
+/**
  * The person pressed Stop on one task in the task list. Its executor's cancel runs, as `task cancel` does, and the task is
  * CLAIMED, so the executor's own end is dropped; it ends `cancelled`, or `orphaned` when the cancel was not confirmed. It
  * starts no turn: the model reads {@link PERSON_STOPPED} at its next one (or at the next step of the turn running now, or
@@ -886,6 +899,8 @@ export async function stopTaskByPerson(runId: string, id: string): Promise<{ con
     if (t.ending || t.claimed) return { confirmed: true };
     t.claimed = true;
     taskEnded(runId, t.id, "cancelled");
+    // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.
+    persist(runId);
     t.stopping = (async () => {
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
