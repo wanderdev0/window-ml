@@ -72,6 +72,9 @@ for (const [name, bad] of [
     ["a task step as a string", ask({ task: { ...task(), step: "4" } })],
     ["a state that is not a string", ask({ state: 7 })],
     ["no state", ask({ state: undefined })],
+    ["an empty state", ask({ state: "" })],
+    ["a state named like a prototype member (hasOwnProperty)", ask({ state: "hasOwnProperty" })],
+    ["a state named like a prototype member (valueOf)", ask({ state: "valueOf" })],
 ]) {
     test(`not held: ${name}`, () => {
         const held = new Map();

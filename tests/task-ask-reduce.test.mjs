@@ -158,7 +158,9 @@ test("the reducer holds a task ask in a state it does not know, as the worker se
     assert.deepEqual(s().taskAsks, [unknown()]);
 });
 
-test("the session index keeps the worker's task ask in a state it does not know", () => {
+// Pins unchanged behaviour: the index takes agent-task-ask by kind and never reads the state, so this row held before
+// the ruling too.
+test("the session index keeps the worker's task ask in a state it does not know (unchanged: the index never reads the state)", () => {
     const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
     const h = "tarA0021", bg = { tabId: 1, trusted: true };
     ix.ingest(agentStart(h), bg);
