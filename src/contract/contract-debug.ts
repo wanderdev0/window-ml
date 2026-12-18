@@ -256,6 +256,25 @@ export interface StepAsk {
     /** What an allowed call reported once it ran, as its consumer recorded it (`sh`: the sandbox applied and the
      *  protected names that changed during it, `ShOutcome`); absent until it ran, or when it reported nothing. */
     outcome?: Record<string, unknown>;
+    /** Only on an ask a DETACHED task raised: which task, the step it was detached from (`step` the cumulative one, the
+     *  reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms). */
+    task?: { id: string; step: number; localStep: number; detachedAt: number };
+    /** Answered with "Deny the rest": `state` is `denied`, and the task's later calls that would ask are refused. */
+    rest?: true;
+    /** A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` "refuse", by an earlier
+     *  Deny the rest, or for a limit: past the task's own ask limit, or with the run's most task asks already waiting.
+     *  `state` is `denied` and `note` the reason the cell received. */
+    refused?: "option" | "rest" | "limit";
+    /** Only on a task's ONE closing record past its ask limit: how many of its calls were refused past it, this
+     *  record standing for all of them. */
+    refusedCount?: number;
+    /** Only on a task ask: when it settles "nobody answered in time" (epoch ms), the call's arrival plus the wait. Set
+     *  once by the worker, for the card and the export; the model never reads it. */
+    expiresAt?: number;
+    /** Only with `state` "ended" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task
+     *  ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not);
+     *  `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
+    taskEnd?: "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost";
     /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
      *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
      *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
@@ -549,14 +568,18 @@ export function backgroundOf(b: TaskBackground | null | undefined): TaskBackgrou
  *  write one would put a task on a run that has none. A live notice: not kept in the session index or the exports. */
 export interface DebugAgentTasks extends DebugBase { kind: "agent-tasks"; background: TaskBackground | null; }
 
+/** One state of a detached task's ask (ASYNC_CALLS.md, "Where a task ask is stored"): each state is its own event, and the latest for an `ask.id` stands. Worker-only: a page that could write one could draw a card the worker never raised, or show a task's ask answered when the person never answered it. */
+export interface DebugAgentTaskAsk extends DebugBase { kind: "agent-task-ask"; ask: StepAsk & { task: NonNullable<StepAsk["task"]> } }
+
 /** One quiet line in a run's step list, written by the worker: a start a page this run opened asked for (Q17). */
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
 /** The events only the worker writes about a run: a site's agent (its start card, outcome, mark, turns, wait and notes)
- *  a detached call's result and a line the worker said to the model. Kept out of `MlDebugEvent`, since a page may never
- *  write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`, `agent-task-say` and
- *  `agent-notice-say`, and the exports carry the three says; the rest are live notices for the surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentNote;
+ *  a detached call's result, a detached task's ask and a line the worker said to the model. Kept out of `MlDebugEvent`,
+ *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
+ *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
+ *  surfaces that show the run. */
+export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }
