@@ -324,7 +324,7 @@ fake (ruling 133). `tests/dynamic-tools-run.test.mjs` pins both in one run.
 
 1. **This spec.**
 2. **Step 1: the same card from code** (tests first).
-   - **One wire member taking `(bundle, fn, args)` as data.** The JavaScript and Python proxies make the dotted form, so the facade's refusal of a second dot (`src/python/ml-facade.ts`) stays on the wire. An arbitrary server id needs no identifier rule.
+   - **One wire member taking `(bundle, fn, args)` as data.** The JavaScript and Python proxies make the dotted form, so the facade's refusal of a second dot (`src/python/ml-facade.ts`) stays on the wire. An arbitrary server id needs no identifier rule. A missing or `null` `args` means no arguments: carded and sent as `{}`. Anything else that is not one object is refused before any card.
    - **Guarded by the switch.** With `functionSurface` off, the member is refused from Python and from an isolated exec, and a default build behaves byte for byte as today. There is one row for the off case on each route.
    - **The run's own set, enforced in the worker before any card.** A bundle or site tool the run was not given is refused, and the narrowing is never advisory on this path. Rows cover:
      - a bundle the key reaches but the run was not given;
