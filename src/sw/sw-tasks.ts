@@ -110,6 +110,9 @@ export interface TaskSpec {
     /** What the person's Stop does to it, when the executor's kind alone does not say (an `exec` in the userScripts world
      *  only stops waiting; through the debugger it ends the script). Absent: read from the tool ({@link stopCostOf}). */
     stopCost?: TaskStopCost;
+    /** What a call of the task that needs approval does (the detaching call's `on_ask`): `refuse` refuses it without a
+     *  card; anything else asks. Kept only as `refuse`. */
+    onAsk?: unknown;
     exec: TaskExecutor;
 }
 
@@ -146,9 +149,13 @@ export interface StoredTask {
     /** The person pressed Stop on it from the task list. Kept so a fresh worker still leaves it out of the count a
      *  notification reads (`TaskBackground.stopped`); absent on a row stored before it, read as not stopped. */
     personStopped?: true;
+    /** The task was detached with `on_ask: "refuse"`; absent asks (the default, and every row stored before it). */
+    onAsk?: "refuse";
 }
 
-interface Task extends Omit<TaskSpec, "exec" | "what"> {
+interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
+    /** {@link StoredTask.onAsk} */
+    onAsk?: "refuse";
     /** {@link StoredTask.summary} */
     summary?: string;
     /** {@link StoredTask.title} */
@@ -384,8 +391,8 @@ export function closeTurnTasks(runId: string): void {
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
     const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
-    const { what, ...rest } = spec;
-    const t: Task = { ...rest, id, status: "running", result: null, text: null, delivered: false, code: null };
+    const { what, onAsk, ...rest } = spec;
+    const t: Task = { ...rest, ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), id, status: "running", result: null, text: null, delivered: false, code: null };
     let mine = tasks.get(runId);
     if (!mine) tasks.set(runId, (mine = new Map()));
     mine.set(id, t);
@@ -456,6 +463,7 @@ function rowOf(t: Task): StoredTask {
         ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
+        ...(t.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
     };
 }
 
@@ -483,6 +491,27 @@ export function taskCounts(runId: string): TaskCounts {
  * @param f the listener; one that throws does not stop the others
  */
 export function onTaskCounts(f: (runId: string, c: TaskCounts) => void): void { countListeners.push(f); }
+
+/** How a task ended, as a waiting ask of it records it: its own end, a cancel, its turn's or run's end, or the run's page changing. */
+export type TaskEndKind = "finished" | "cancelled" | "run-ended" | "page-left";
+
+const endListeners: ((runId: string, id: string, end: TaskEndKind) => void)[] = [];   // state: plumbing — who hears that a task's end was decided; the end itself is the table's
+
+/**
+ * Hear each task's end at the moment it is decided, before any cancel is awaited, so the first end decided is the one heard.
+ * @param f called with the run, the task id and how it ended
+ */
+export function onTaskEnd(f: (runId: string, id: string, end: TaskEndKind) => void): void { endListeners.push(f); }
+
+/**
+ * Tell each listener a task's end was decided.
+ * @param runId the run
+ * @param id the task
+ * @param end how it ended
+ */
+function taskEnded(runId: string, id: string, end: TaskEndKind): void {
+    for (const f of endListeners) { try { f(runId, id, end); } catch { /* one listener's failure is not the rest's */ } }
+}
 
 function announceCounts(runId: string): void {
     const c = taskCounts(runId);
@@ -573,7 +602,8 @@ async function readBack(runId: string): Promise<void> {
             ...(Number.isInteger(r.step) ? { step: r.step } : {}),
             ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
             ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}),
-            ...(r.personStopped === true ? { personStopped: true } : {}) };
+            ...(r.personStopped === true ? { personStopped: true } : {}),
+            ...(r.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}) };
         if (r.status !== "running") {
             // Ended: as it was. Its executor has nothing left to do.
             mine.set(r.id, { ...base, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended: never settles */ }) } });
@@ -642,6 +672,7 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     // Ended already (its run's end, a page change's cancel): a result that comes late is dropped, and nothing starts.
     if (t.status !== "running") { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "late-result", detail: { id: t.id, tool: t.tool } }); return; }
     t.ending = true;
+    taskEnded(runId, t.id, o.status === "cancelled" || o.status === "orphaned" ? "cancelled" : "finished");
     const endedMs = Date.now();
     const scrubbed = await forModel(o.text);
     const text = scrubbed.text;
@@ -764,7 +795,9 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
         try { void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ }); } catch { /* no storage */ }
     }
     if (!mine) return;
-    await Promise.all([...mine.values()].filter((t) => t.status === "running").map(async (t) => {
+    const running = [...mine.values()].filter((t) => t.status === "running");
+    for (const t of running) taskEnded(runId, t.id, "run-ended");
+    await Promise.all(running.map(async (t) => {
         t.waiter = undefined;
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         t.status = c.confirmed ? "cancelled" : "orphaned";
@@ -786,6 +819,8 @@ export async function cancelPageTasks(runId: string): Promise<void> {
     if (!mine) return;
     await Promise.all([...mine.values()].filter((t) => t.status === "running" && !t.ending && !t.claimed && t.exec.pageBound === true).map(async (t) => {
         t.claimed = true;
+        // "page-left" whether or not the cancel is confirmed: the ask's end is the page change, not the cancel's outcome.
+        taskEnded(runId, t.id, "page-left");
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         // Ended or cancelled while the cancel was in flight: that end's status stands.
         if (t.status !== "running") return;
@@ -831,6 +866,19 @@ export function taskRowsOf(runId: string): StoredTask[] {
 }
 
 /**
+ * Whether a running task's end is decided before its row says so: its own end is being written (`ending`), another end
+ * claimed it (`claimed`: a Stop, a page change, the turn's end), or the person stopped it (`personStopped`, the one of
+ * these a row keeps across a worker's death). A task's call that needs approval then asks nothing. A task gone from the
+ * table or not running is its row's to say.
+ * @param runId the run
+ * @param id the task
+ */
+export function taskEndDecided(runId: string, id: string): boolean {
+    const t = tasks.get(runId)?.get(id);
+    return !!t && (t.ending === true || t.claimed === true || t.personStopped === true);
+}
+
+/**
  * The person pressed Stop on one task in the task list. Its executor's cancel runs, as `task cancel` does, and the task is
  * CLAIMED, so the executor's own end is dropped; it ends `cancelled`, or `orphaned` when the cancel was not confirmed. It
  * starts no turn: the model reads {@link PERSON_STOPPED} at its next one (or at the next step of the turn running now, or
@@ -850,6 +898,9 @@ export async function stopTaskByPerson(runId: string, id: string): Promise<{ con
     // Its own end, or another cancel (a page change, the turn's end), is being written: that end stands.
     if (t.ending || t.claimed) return { confirmed: true };
     t.claimed = true;
+    taskEnded(runId, t.id, "cancelled");
+    // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.
+    persist(runId);
     t.stopping = (async () => {
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
@@ -886,6 +937,7 @@ export async function endTurnTasks(runId: string, text: (cancel: string) => stri
     if (!mine) return;
     await Promise.all([...mine.values()].filter((t) => t.status === "running" && !t.ending && !t.claimed && t.exec.turnBound === true).map(async (t) => {
         t.claimed = true;
+        taskEnded(runId, t.id, "run-ended");
         t.waiter = undefined;
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return;
