@@ -35,7 +35,7 @@ const EXT = { url: "chrome-extension://test/chat.html", origin: "chrome-extensio
 const OFFSCREEN = { id: "test", url: "chrome-extension://test/offscreen.html", origin: "chrome-extension://test" };
 const SITE_LISTS = { ml_site_schema: 2, ml_site_always: ["https://vault.test"], ml_site_agents: { "https://vault.test": "always" } };
 const CONFIG = { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: true };
-const NO_PAGE_RE = /^Error: this run has no tab, so a script here has no `document` or page\./;
+const NO_PAGE_RE = /^Error: this run has no tab, so a script here has no `document` or page/;
 const key = (hash) => `ml_bgrun_${hash}`;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 async function until(done, cap = 4000) { for (let i = 0; i < cap && !(await done()); i++) await tick(); return done(); }

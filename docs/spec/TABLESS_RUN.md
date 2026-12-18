@@ -476,24 +476,30 @@ same thing with the tab left open.
   survey (`evalReadonlyInWorker`, sw-readonly.ts) and by nothing else: the run's own context (`ml.current`), its
   pointers, and `ml.sh` for a run offered it, with no `document`. The survey's `ml.fetch` reads the run's fetch cache
   only; a URL it has not fetched is the `fetch_url` tool until tier 2.
-- **What it never reaches.** No `exec` of a run with no tab goes to the approval gate, a card or a page. The run host's
-  `unrunnable` answers before the gate when `autoApproveReadonly` is off; with it on, the read-only try
-  (`noTabExecOnly`, no-tab.ts) answers every outcome. `needsPage("exec")` stays true, so the delegate's own no-tab
-  check refuses a stray one as a page tool (`noPageText`); no path reaches it today.
-- **What the model reads**, by the try's outcome (`noTabExecAnswer`, no-tab.ts, a pure function): an answered survey's
-  own result; a script outside the dialect, "Error: with no tab, `exec` runs only a read-only script, and this one is
-  not: <the dialect's reason>. Use `python_exec` for anything else." (the reason through the turn's scrub, one line,
-  at most 200 characters); a script that reaches for the page, names a world, whose try threw or declined (or a run
-  held on a page, not reachable with no tab today), "Error: this run has no tab, so a script here has no `document` or
-  page. `exec` runs a read-only script of the run's own context, its pointers and `ml.sh`; use `python_exec` for
-  anything else. The person can bring this session to a tab."; with `autoApproveReadonly` off, "Error: with no tab,
-  `exec` runs only read-only scripts, and "Auto-approve read-only exec calls" is off in Settings, so none can run. Use
-  `python_exec`." Each names `ml.sh` only for a run offered it, and `python_exec` only for a run that has it.
-- **What it is told up front.** With `autoApproveReadonly` on, the no-tab context at the start and the resumed-with-no-tab
-  note add " `exec` runs a read-only script with no `document`: the run's own context, its pointers and `ml.sh`."
-  (without `ml.sh` for a run not offered it).
-- **`ml.current.env` with no tab**: `page` is `null`, and each `exec` route is `refused` (an approved exec has no page or
-  world to run in); a survey reading `env.page.url` gets `undefined`, as a survey reads any field of `null`.
+- **What it never reaches.** No `exec` of a run with no tab reaches a tab or a page. Tier 2 (JS_SANDBOX.md, P3) changed
+  where the rest goes: a script outside the dialect, and every `exec` with `autoApproveReadonly` off, goes to the
+  approval gate; approved, it runs in the JS sandbox (`noTabExec`, sw-run-host.ts), never in a tab. Tier 1's refusals of
+  those (C3, C4) are retired.
+- **What the model reads** before any gate, for a script that reaches for the page, names a world, whose try threw or
+  declined (or a run held on a page, not reachable with no tab today): C2 (`noTabExecNoPage`, no-tab.ts), "Error: this run
+  has no tab, so a script here has no `document` or page, and `exec` runs only scripts that use neither. Use
+  `python_exec` for anything else. The person can bring this session to a tab." (the `python_exec` sentence only for a
+  run that has it).
+- **What it is told up front**, in both settings, the clause JS_SANDBOX.md "The text" gives (`noTabExecClause`).
+- **`ml.current.env` with no tab**: `page` is `null`, and each `exec` route is `refused`; a survey reading `env.page.url`
+  gets `undefined`, as a survey reads any field of `null`. Unchanged by P3: a route names a world of a PAGE (`ExecRoute`,
+  exec-routing.ts: the main world or an isolated one), and with no tab there is neither. The JS sandbox is not a page's
+  world, so it is no route and `env` does not list it; the start clause (`noTabExecClause`) is what tells the model an
+  approved exec runs there. Row: tests/detached-exec.test.mjs, "ml.current.env of a run with no tab: page is null and
+  every exec route is "refused"; page.url and page?.url read undefined without a throw".
+- **The card waits, as every step card does.** A no-tab `exec` card has no timer: it waits for the person, and a run
+  nobody watches is `unattended`'s to answer, as for any tool. Only an ask from inside a running cell is bounded (its
+  deadline is the cell's, sw-js-run.ts).
+- **A limit, with read-only auto-approval off.** A no-tab script that needs a page shows its card first, and is declined
+  (C2) only after the person approves it. Telling a page script from one that needs no page means running the script, and
+  with the setting off nothing runs before the card: no survey, no `ml.sh` program, no sandbox. Row:
+  tests/js-sandbox-p3.test.mjs, "no tab, autoApproveReadonly off: a script that needs a page, its card unanswered, is
+  surveyed by nothing and starts nothing; cancelled, it never ran".
 
 ## A run live when the browser restarted (as built, 2026-12-09)
 
