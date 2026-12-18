@@ -294,3 +294,15 @@ test("by: a call a policy allowed while it waited names the policy on its row, a
     assert.match(odd.textContent, /git.*allowed after 3 s/);
     assert.doesNotMatch(odd.textContent, /policy/);
 });
+
+test("by: an answered non-call ask a policy allowed names it on its line under the step, as text, never markup", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("askbyf", "read the page"));
+    const label = "<img id=x> p";
+    await w.dispatch(running("askbyf", [ask({ kind: "fetch", facts: { url: "https://site.example/a" }, state: "allowed", answeredAt: 4000, by: { policy: label } })]));
+    await open(w);
+    const done = w.shadow.querySelector(".astep-ask-done");
+    assert.ok(done, "positive control: the answered ask draws its line");
+    assert.ok(done.textContent.includes(`allowed by the policy "${label}"`), done.textContent);
+    assert.equal(w.shadow.querySelector("#x"), null, "the label is text, never markup");
+});
