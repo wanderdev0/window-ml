@@ -13,7 +13,8 @@ on a fetch, modes 2 and 3, the parked-result notification (ruling d), and piece 
 ("A detached call that asks the person to sign in"). PROPOSED 2026-12-14, not built: Stop, hold and archive for a
 session, and event-receiving sessions as an opt-in ("Stop, hold and archive"). PROPOSED 2026-12-16, not built: the calls of one reply run
 together, by the resource each holds ("Concurrent rounds"), and Python work that outlives its cell, decided by Shane (the
-cell queue, then call handles, then background tasks). This is the one place the design
+cell queue, then call handles, then background tasks). DECIDED 2026-12-18, not built: a detached cell's asks come
+back to the person as a card, with an `on_ask` option ("Asks from a detached cell"). This is the one place the design
 lives. The memories, the open-topics map and the specs that touch a piece of it point here, and a build of any mode
 starts from this file.
 
@@ -1320,6 +1321,222 @@ was not read.
 - Build C next. It keeps (5) and needs no fork change, and it composes with `fn-surface`, where every function
   call from code is such a call.
 - Build T only with conditions 1 to 4 met, behind the candidate rule.
+
+## Asks from a detached cell (DECIDED 2026-12-18)
+
+**Status: DECIDED, not built.** Shane decided the shape (relayed by the small-fixes lane), and the coordinator ruled
+the rest inside it. The async lane builds slice 1 (the worker); the small-fixes lane builds slice 2 (the card, its
+marks, the e2e). Every reason string and model line below is the string a row asserts (the card's lines, slice 2's e2e).
+
+### Today
+
+A detached cell cannot raise a nested ask. `raiseAsk` (`src/sw/sw-asks.ts:188-189`) answers `ended` at once, with no
+card, no inbox item and no run-log entry, in two cases:
+- after the turn: the run is gone from the asks' `runs` map, because the turn's settle removed it ("the run is not
+  running here");
+- inside the turn: `running(seq)` is false, because the detached step's DONE has already been emitted ("no step of this
+  run is running under that seq").
+
+So a detached `python_exec` cell, or a detached isolated-world `exec`, that reaches a call needing the person is refused
+as if the person had said no, and no detach text tells the model this. The `emit` an ask writes through
+(`lastStepEv`) dies with the turn, so the fix needs a surface keyed by the task, not by the turn.
+
+### What changes
+
+A detached cell's ask comes back to the person, as a card at the bottom of the chat, and the cell continues from the
+answer. This covers the two executors whose detached code can make a call that asks: `python_exec` and an
+isolated-world `exec`. A detached `ml.sh` call asks before it starts, never after, and `fetch_url`'s task (mode 1 on
+`fetch_url`) runs no code, so neither raises a task ask.
+
+The kinds a cell can raise, which are every `raiseAsk` call site a cell reaches: `fetch` (`sw-ml-fetch.ts`, consumer
+`fetch`), `sh` and `put` (`sw-shell-call.ts`, consumer `sh`), and `sheet` (`sw-ml-table.ts`, no consumer). A `setting`
+ask comes only from the model's own tool-call gate (`sw-run-host.ts`), never from a cell's code, so it has no task row.
+The arrival asks belong to the run's navigation, not to a cell.
+
+### The option: `on_ask`
+
+The detaching call carries a tool argument, offered only where `expect_ms` is offered today (`python_exec` when the
+worker can lease it, `exec` in an isolated world); elsewhere the tool definitions are byte-identical, with a row.
+
+- `on_ask: "ask" | "refuse"`, default `"ask"`.
+- It only tightens. No value approves anything; `refuse` refuses a call that would otherwise ask, and a call a policy
+  decides follows the policy under either value. An unattended run (a scheduled or delegated one) refuses every ask at
+  once, as today.
+- There is no `cancel` value: under `refuse`, an uncaught refusal already ends the cell, and the code decides whether
+  to catch it.
+
+The parameter's description (256 characters):
+
+> If this call detaches and its code then makes a call that needs the person's approval: "ask" (the default) shows them a card and that call waits for the answer; "refuse" refuses it without asking. A refused call fails the way a call the person denied does.
+
+The detach texts (`pyDetachedText`, `execDetachedText`) gain one sentence, before `SIGN_IN_HINT` where there is one:
+- under `ask`: "A call it makes that needs approval asks the person and waits for the answer."
+- under `refuse`: "A call it makes that needs approval is refused without asking (on_ask \"refuse\")."
+
+### The order a task's call is decided in
+
+Each step has its own row.
+
+1. **A policy.** The same judge as an attached call (`judgeCall`, on the same resolved facts). An `allow` runs the
+   call; an `always reject` refuses it. This includes a policy added after the person pressed Deny the rest.
+2. **Deny the rest.** For a call that would otherwise ask, a Deny the rest the person pressed for this task refuses it,
+   with no card.
+3. **The option.** `refuse` refuses the call with no card; `ask` raises the card.
+
+Deny the rest is the person's standing answer "deny" to every call of that task that would ask. It never approves
+anything and never refuses a call a policy allows. It is held in the worker per task id; no cell and no model call
+clears it; its scope is that task only. Cancelling every task is the task list's job, not this button's.
+
+### The reasons the code reads
+
+After the consumer's existing prefix (`ml.sh: `, for example), as an attached refusal reads today:
+- Deny the rest: "refused: the person denied this task's remaining calls that need approval"
+- `on_ask` refuse: "refused without asking: this task was detached with on_ask \"refuse\""
+- a policy: exactly what the attached call reads for the same call and policy, from the same code (the re-judge's
+  `the policy "<label>" refuses it`, `sw-consent.ts:128`, included). No new wording, no second path.
+- nobody answered: the existing "nobody answered in time" (`sw-asks.ts:237`), after the existing five minutes
+  (`ASK_WAIT_MS`).
+- the person's Deny: the existing note, unchanged.
+
+The three refusals made without the person (Deny the rest, `on_ask`, a policy) read three different strings.
+
+### Same judge, exact call
+
+A task ask is judged as the attached ask of the same call would be, and the person's Approve covers that one call
+only: the card offers no "Always allow" and no remember. The cap of `MAX_ASKS_PER_STEP` (64) counts per task, so a
+task looping over a call stops raising cards past it (`limit`), as a step does.
+
+### Re-judged when a policy changes
+
+A waiting task ask is a showing card under POLICIES.md, "On every call not yet started": it registers in
+`pendingApprovals` with its consumer and resolved facts, and `rejudgePending` (`src/sw/sw-consent.ts:118`) re-judges it
+with the same code it uses for the attached card. That function re-judges `fetch`, `sh`, and a `setting` of the
+ordinary class (`sw-consent.ts:123-125`); a task ask is only ever `fetch` or `sh`. A `sheet` ask has no consumer, so it
+is not re-judged: a stated limit, as for the attached `sheet` card. There is no second re-judge path.
+
+A call a policy answers settles carrying `by: { policy: <label> }`. Today the ask's resolve drops the policy's
+`source` (`sw-asks.ts:251-254`), so no attached nested ask says a policy answered it either; slice 1 adds `by` to both,
+with a row for each surface.
+
+### Beside the turn's card, and other asks of the same task
+
+A task ask does not hold the turn, and the turn's own approval card does not hold it: both can show at once, each with
+its own answer. A task has at most one waiting ask. A second ask from the same task while one waits (Python's `asyncio`
+can make two calls at once) waits behind it, and its own five minutes start when its card shows.
+
+### When the task, the run or the worker ends first
+
+| What happens while the ask waits | The task | The ask |
+| --- | --- | --- |
+| The cell finishes (or fails) | ends | settles `ended`, `taskEnd: "finished"` |
+| The person cancels the task (the task tool, the task list) | cancelled | settles `ended`, `taskEnd: "cancelled"` |
+| Stop on the session | runs on (Stop, "Stop: kept as it is") | keeps waiting; the person can still answer |
+| A turn-bound task's turn ends (a detached `exec`) | cancelled by `endTurnTasks` | settles `ended`, `taskEnd: "run-ended"` |
+| Hold | runs on ("A hold holds delivery, not work") | keeps waiting; an answer resumes the cell, not the session |
+| Archive, delete, release | cancelled by `endTasks` | settles `ended`, `taskEnd: "run-ended"` |
+| The worker is evicted | the cell's wire call fails as a wire call whose worker went away fails today | lost with the worker; at rehydration a step event still `pending` settles `ended`, `taskEnd: "restart"` |
+| The task row is orphaned at rehydration | `orphaned` | settles `ended`, `taskEnd: "restart"` |
+
+An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
+and changes nothing.
+
+### The contract
+
+Optional fields on `StepAsk` (`src/contract/contract-debug.ts`); no new `AskState` value.
+
+- `task?: { id: string; step: number; localStep: number; detachedAt: number }`: only on an ask a detached task raised.
+  `step` is the cumulative step number (`DebugAgentStep.step`), the key `reveal` takes and the step whose
+  `arguments.code` the card draws; `localStep` is the per-turn number the card shows; `detachedAt` is epoch ms. There is
+  no `task.code`: a task is the one call of one step and never re-runs, so its source is always that step's
+  `arguments.code` (`python_exec` passes it to the kernel unchanged, `sw-python.ts`; an `exec` is site-checked as an
+  attached ask of that step is).
+- `by?: { policy: string }`: a policy answered the ask; `state` says which way (`allowed` or `denied`). Attached asks too.
+- `rest?: true`: the person answered with Deny the rest; `state` is `denied`.
+- `taskEnd?: "finished" | "cancelled" | "run-ended" | "restart"`: only with `state: "ended"` on a task ask. `note`
+  stays free text.
+
+The answer for Deny the rest is `{ approved: false, rest: true }`, on the existing `SET_APPROVAL` decision object.
+
+A call refused by an earlier Deny the rest or by `on_ask: "refuse"` raises no `StepAsk` and no card.
+
+### The run log
+
+Subsystem `ask` (lowercase slugs, or the record is dropped):
+- `task-ask`: a task ask was raised (the task id, the kind, the step).
+- `task-ask-answered`: it settled (its `state`, and `by`, `rest` or `taskEnd` when set).
+- `task-ask-refused`: a call refused with no card, with `cause` `rest` or `option`.
+
+A policy that decides a task's call without a card is recorded as it is for an attached call.
+
+### The card (slice 2, the small-fixes lane)
+
+Approve and Deny, the vocabulary of every other ask card, and a third button.
+- Header: "An earlier cell is asking for approval"
+- Subline: "Detached from step {localStep} at {HH:MM}. It kept running and has reached a call that needs you." The date
+  is added when the turn spans days. The step number and time are our own values; the cell's code and the call's facts
+  are outside text and render exactly as the attached card renders them.
+- Buttons, their tips through `cursorTipOn`:
+  - "Approve": "Run this call. The cell carries on."
+  - "Deny": "Refuse this call. The cell gets an error it can handle, and carries on."
+  - "Deny the rest": "Refuse this call and any later call from this cell that would ask you. Calls your policies allow
+    still run, and other tasks are not affected."
+- Settled lines, never with a button:
+  - Approved: "Approved."
+  - Denied: "Denied."
+  - Deny the rest: "You denied this cell's remaining asks. Calls your policies allow were not affected."
+  - Nobody answered: "No one answered in time: denied."
+  - `taskEnd` `finished`, `cancelled`, `run-ended`: "The cell ended before you answered: it {finished | was cancelled |
+    stopped with the run}."
+  - A policy: "Answered by a policy: the policy \"{label}\" {allows | refuses} it." These are the re-judge's words today;
+    if the attached card's change, this line changes with them.
+  - `taskEnd` `restart`: "The extension restarted, and this cell's task did not survive it."
+
+### Rows owed
+
+Slice 1 lands with these live; tests first, a reviewer, and a red-team pass before merge.
+
+1. A detached Python cell's `ml.fetch` that asks raises a card carrying `task` (id, cumulative step, local step,
+   detach time); Approve runs the call and the cell continues with its result.
+2. The same, Deny: the cell reads the person's denial, and carries on.
+3. The same after the turn ended (the run gone from the asks' map): the card still shows.
+4. A detached isolated-world `exec`'s call that asks, inside its turn (after the step's DONE): the card shows.
+5. `on_ask: "refuse"`: a call that would ask is refused with "refused without asking: this task was detached with
+   on_ask \"refuse\"", no `StepAsk`, and one `task-ask-refused` record with `cause: "option"`.
+6. Deny the rest: this call and a later would-ask call of the same task are refused, the later one with "refused: the
+   person denied this task's remaining calls that need approval", no card, `cause: "rest"`; another task's call still
+   asks.
+7. Deny the rest, then an `allow` policy added: the next call the policy covers runs, with `by`; a call it does not
+   cover is still refused.
+8. An `always reject` added while a task ask waits: the card settles with `by`, `state: "denied"`, and the code reads
+   the attached reason for the same call and policy, byte-identical.
+9. An `allow` added while a task ask waits: the call runs, the card settles with `by`, `state: "allowed"`.
+10. An attached nested ask answered by a policy carries `by` too.
+11. A `sheet` task ask is not re-judged when a matching policy is added.
+12. The three no-person reasons (rows 5, 6, 8) are three different strings.
+13. A task ask and the turn's own card show at once, each answered on its own.
+14. Two asks from one task at once: the second shows only after the first settles, and its five minutes start then.
+15. Each row of the table above: the task's end and the ask's `taskEnd`, and Stop and Hold leaving it waiting.
+16. An Approve after the ask settled runs nothing.
+17. Nobody answers: the code reads "nobody answered in time" and the card settles `timeout`.
+18. An unattended run's detached cell: every ask refused at once, as today.
+19. Past 64 asks, one task's next call settles `limit`.
+20. The `on_ask` parameter is offered only where `expect_ms` is; elsewhere the tool definitions are byte-identical.
+21. The detach texts carry the one sentence for each value, and nothing else changes.
+22. The run log holds `task-ask` and `task-ask-answered` for rows 1 and 2.
+
+The red-team pass asks, among others: can a page or the cell's code answer its own card, clear Deny the rest, raise an
+ask under another task's id, or make the card render its text as ours.
+
+### Open points
+
+- **Eviction while the task survives.** A Python task can outlive a worker eviction (the kernel lives in the offscreen
+  document), while its waiting ask cannot. "The extension restarted, and this cell's task did not survive it." is then
+  false. The small-fixes lane words a second line for that case before slice 2; the field value stays `restart`.
+- **The budget.** The parameter costs 512 characters (about 128 tokens) per request where it is offered (two tools),
+  the detach sentence 77 or 80 once per detach, and a refusal 67 to 73 once; nothing is added to the system prompt. The
+  PROMPT_BUDGET.md entry lands with slice 1, which ships the text.
+- **Background Python tasks (form T).** Its binding condition applies here unchanged: a task's call is judged and
+  carded under its originating step, or refused, never under another step.
 
 ## The state machine
 
