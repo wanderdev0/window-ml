@@ -261,6 +261,30 @@ test("a span that is anything else draws nothing: an alias, a comment, a string,
     for (const [why, code, needle, call] of drops) assert.equal("site" in (await askWith({ code, needle, call })), false, why);
 });
 
+test("the call is found by the code's own tokens: a call over several lines, with `)` in a string, a comment and nested brackets, keeps its site", async () => {
+    const code = 'r = await ml.sh.run(\n    ["a", ")"],  # a ) here\n    cwd=str((1, 2)),\n)\nz = 1';
+    const needle = 'ml.sh.run(\n    ["a", ")"],  # a ) here\n    cwd=str((1, 2)),\n)';
+    assert.deepEqual((await askWith({ code, needle, call: "ml.sh.run" })).site, spanOf(code, needle));
+});
+
+test("by the tokens, these are not the call and draw nothing: a span ending at a bracket inside the call, a call inside an f-string, spaces around the dots, a name continued over a line", async () => {
+    const drops = [
+        ["a span ending at a `)` inside the call", 'r = await ml.sh.run(f(x))', 'ml.sh.run(f(x)'],
+        // DECIDED: an f-string is one token, so a real call inside its braces is dropped. A false drop is the safe side
+        // for a display hint: the card still shows and is still answered; only the marks are missing.
+        ["a call inside an f-string's braces", "r = f\"{await ml.sh.run(['a'])}\"", "ml.sh.run(['a'])"],
+        // Python allows both; the tokens read neither as the member's written name, so both are dropped, pinned here.
+        ["spaces around the dots", 'r = await ml . sh . run(["a"])', 'ml . sh . run(["a"])'],
+        ["a name continued over a line", 'r = await ml.sh.\\\nrun(["a"])', 'ml.sh.\\\nrun(["a"])'],
+    ];
+    for (const [why, code, needle] of drops) assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run" })), false, why);
+});
+
+test("code the tokens cannot account for (an unterminated string anywhere in the cell) keeps no site", async () => {
+    const code = 'r = await ml.sh.run(["a"])\ns = "never closed', needle = 'ml.sh.run(["a"])';
+    assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run" })), false);
+});
+
 test("the worker holds no code for the step, or the ask names no member: no site", async () => {
     const code = 'r = await ml.sh.run(["a"])', needle = 'ml.sh.run(["a"])';
     assert.equal("site" in (await askWith({ code, needle, call: "ml.sh.run", held: undefined })), false, "no code held");
