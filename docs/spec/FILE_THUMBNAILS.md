@@ -360,7 +360,7 @@ The mounts slice (FILE_ATTACHMENTS.md item 8) extends `mount` when it lists `ml.
   certificate chain; a batch of up to eight paths with a 256 KiB answer would cut round trips by eight. One per command
   is simpler and is what this draft proposes; measure a 40-tile folder over the real hub before deciding.
 - **(open) A cache on the runtime.** Each request decodes again. An attachment's version is its SHA-256
-  (`ranged-reader.ts:19`), so a runtime-side cache keyed by version is cheap to key; it would be state, with an
+  (`files-volume.ts:17`), so a runtime-side cache keyed by version is cheap to key; it would be state, with an
   eviction, under the state registry. Not in slice 1.
 - **(open) Per-session grants.** `Grant.sessions` (`started` or a list) narrows a grant to some sessions
   (`session-host.ts:76-83`), but nothing on the wire carries it yet: a certificate holds `scopes` and no session

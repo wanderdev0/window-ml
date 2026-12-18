@@ -25,6 +25,7 @@ import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
 import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, takeStoredTaskAsks, taskEndDecided, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
+import { askSiteIn } from "../ask-site";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -74,6 +75,9 @@ export interface AskRun {
     /** Whether `seq` is a step of this turn that is running now, which a surface has drawn: an ask anywhere else would
      *  wait where nobody can see it. */
     running: (seq: number) => boolean;
+    /** The code of step `seq` as the run recorded it (the OFFSET seq), which a call's site is checked against; undefined when
+     *  the step has none or it is not held. */
+    code?: (seq: number) => string | undefined;
     /** The run's step counter for `seq`, for the descriptor. */
     stepOf: (seq: number) => number;
     /** Aborted when the run is cancelled. */
@@ -155,6 +159,9 @@ export const canAsk = (runId: string): boolean => runs.has(runId);
 /** What a consumer asks: the kind of call and its facts. A call a policy store judges names its consumer, and then its
  *  facts must carry `effects` (sw-consent.ts, PendingApprovalDescriptor). */
 export type AskRequest = { kind: string; placement?: Placement; why?: import("../contract").AskWhy;
+    /** Where in the cell's code the call was made, and the member's written name (`call`): display only. Kept only when its
+     *  span, in the code the run holds for the step, is a call of that member (`askSiteIn`). */
+    site?: import("../ask-site").SiteOfCall;
     /** When the code making the call will be killed (epoch ms), and that code's whole limit: the wait ends
      *  {@link ASK_DEADLINE_MARGIN_MS} before it, so the call is refused before the kill. Absent: no kill to beat. */
     deadline?: { at: number; limitMs: number };
@@ -200,7 +207,8 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
     const list = asksByStep.get(stepKey) ?? [];
     asksByStep.set(stepKey, list);
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(run.routing === "external" ? { external: true as const } : {}) };
+    const site = askSiteIn(run.code?.(seq), ask.site);
+    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(run.routing === "external" ? { external: true as const } : {}) };
     const settle = (e: StepAsk, state: AskOutcome["state"], note?: string, instant = false): AskOutcome => {
         e.state = state;
         // An instant refusal answers at the raise time, as `ended()` does: there was no wait to measure, and a
