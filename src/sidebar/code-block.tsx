@@ -201,7 +201,7 @@ export const CodeBlock = ({ text, lang, format, marks, lineIds, markLine, markTi
                 <span class={`cline${markLine === i + 1 ? " cline-fail" : ""}${pause.some((p) => i + 1 >= p.line && i + 1 <= p.endLine) ? " cline-paused" : ""}`} key={i}
                     {...(markLine === i + 1 && markTitle && markTip ? markTip(markTitle) : {})}
                     {...(lineIds ? { "data-line": String(i + 1) } : {})}>
-                    <span class="lno">{pause.some((p) => p.line === i + 1) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL}>▶</span> : null}{i + 1}</span>
+                    <span class="lno">{pause.some((p) => p.line === i + 1) ? <span class="cline-pause-arrow" role="img" aria-label={PAUSED_AT_LABEL} /> : null}{i + 1}</span>
                     <span class="lcode" dangerouslySetInnerHTML={{ __html: ln || " " }} />
                     {/* The marked line's explanation FOLLOWS THE CURSOR (see cursorTip): a code line is as
                         wide as the block, so an anchored tip can sit half a panel from the pointer that

@@ -4498,7 +4498,7 @@ async function pausedTwo(page, key) {
         globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause2`, ts: now, save: true, session: { hash, turn: 0 }, step: 92, seq: 902, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
             renderIn: { type: "python-in", mode: "script", code },
             asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 2, col: 4, endLine: 2, endCol: 22 }, facts: facts(["one"]) },
-                { id: "b0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 1, site: { line: 3, col: 4, endLine: 3, endCol: 22 }, facts: facts(["two"]) }] });
+                { id: "a1123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 1, site: { line: 3, col: 4, endLine: 3, endCol: 22 }, facts: facts(["two"]) }] });
     }, [key, TWO_CODE]);
 }
 test("pause marks: two waiting asks of one cell are both boxed, numbered like their cards, and a card's hover marks its own box", async () => {
@@ -4510,7 +4510,7 @@ test("pause marks: two waiting asks of one cell are both boxed, numbered like th
     await expect(page.locator(".r-py-in .pause-badge")).toHaveText(["1", "2"]);
     await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
     await page.locator(".astep-approve.ask").nth(1).hover();
-    const second = `[data-ask="b0123456789abcdef01234567"]`;
+    const second = `[data-ask="a1123456789abcdef01234567"]`;
     await expect(page.locator(`.site-box.is-hot${second}`)).toHaveCount(await page.locator(`.site-box${second}`).count());
     await expect(page.locator(`.site-box.is-hot${second}`).first()).toBeVisible();
     await expect(page.locator(".site-box.is-hot:not(" + second + ")")).toHaveCount(0);

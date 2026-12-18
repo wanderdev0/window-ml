@@ -34,11 +34,11 @@ import { pausedSites } from "../src/sidebar/transcript/ask-card.tsx";
 const SITE2 = { line: 4, col: 0, endLine: 4, endCol: 10 };
 const two = (s1 = "pending", s2 = "pending") => ({ step: 1, seq: 7, tool: "python_exec", pending: true, asks: [
     { id: "a0123456789abcdef01234567", kind: "sh", facts: {}, state: s1, raisedAt: 1, site: SITE },
-    { id: "b0123456789abcdef01234567", kind: "sh", facts: {}, state: s2, raisedAt: 2, site: SITE2 }] });
+    { id: "a1123456789abcdef01234567", kind: "sh", facts: {}, state: s2, raisedAt: 2, site: SITE2 }] });
 
 test("two waiting asks give both sites, numbered 1 and 2 of 2, each carrying its ask's id", () => {
     assert.deepEqual(pausedSites(two(), "h1", true).map(({ ask, n, of, ...s }) => [ask, n, of, s]),
-        [["a0123456789abcdef01234567", 1, 2, SITE], ["b0123456789abcdef01234567", 2, 2, SITE2]]);
+        [["a0123456789abcdef01234567", 1, 2, SITE], ["a1123456789abcdef01234567", 2, 2, SITE2]]);
 });
 
 test("one waiting ask gives its site with no number", () => {
