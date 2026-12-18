@@ -88,7 +88,7 @@ const TASK_END_LINE: Record<NonNullable<StepAsk["taskEnd"]>, string> = {
 export function answeredByPolicy(ask: Pick<StepAsk, "state" | "by">): string | undefined {
     if (ask.state !== "allowed" && ask.state !== "denied") return undefined;
     const by = ask.by as unknown;
-    if (!by || typeof by !== "object" || Array.isArray(by)) return undefined;
+    if (!by || typeof by !== "object") return undefined;
     const policy = (by as { policy?: unknown }).policy;
     return typeof policy === "string" ? policy : undefined;
 }
