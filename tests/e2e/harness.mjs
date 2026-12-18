@@ -245,6 +245,8 @@ export async function seedGlobalPolicies(ext, rules, { log = () => {} } = {}) {
         ext.sw = fresh;
         // The worker's own read, awaited by the op: what it kept is what it lists.
         const view = await page.evaluate(() => chrome.runtime.sendMessage({ type: "POLICIES", payload: { op: "list" } }));
+        // A read that failed says nothing about what was kept: never log every rule DROPPED on it.
+        if (!Array.isArray(view?.data?.global)) throw new Error(`PolicySeedReadBack: the restarted worker's policy list did not answer (${JSON.stringify(view)?.slice(0, 120)}); the run does not start`);
         const held = new Set((view?.data?.global ?? []).map((/** @type {{ id: string }} */ p) => p.id));
         const rows = records.map((r, index) => ({ index, label: String(rules[index]?.label ?? "").slice(0, 80), kept: held.has(r.id), id: r.id }));
         for (const row of rows) log(`  seeded global policy [${row.index}] ${row.kept ? `KEPT ${records[row.index].effect} ${records[row.index].consumer}` : "DROPPED"} "${row.label}"`);
