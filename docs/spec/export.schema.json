@@ -196,6 +196,13 @@
           "items": {
             "$ref": "#/$defs/ExportResume"
           }
+        },
+        "taskAsks": {
+          "description": "A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written (ExportedAsk), with `task` naming its task and the step it was detached from. On the session, never on a step. A waiting one (`state` \"pending\") has its facts withheld; whether it can still be answered is the reader's to decide, from `expiresAt` and whether the run is live, and an export is read with no live run.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportedAsk"
+          }
         }
       },
       "required": [

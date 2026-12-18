@@ -87,7 +87,7 @@ test("a waiting task ask reads lost in an export, whatever its deadline: no one 
         const { md } = serializeSession(session([ask({ state: "pending", answeredAt: undefined, expiresAt, facts: { argv: ["curl", SECRET] } })]));
         assert.match(md, new RegExp(`Task t1 asked \\(sh[^\\n]*\\): ${TASK_ASK_LOST.replace(/\./g, "\\.")}`));
         assert.doesNotMatch(md, new RegExp(SECRET));
-        assert.doesNotMatch(md, /waiting for the person/, "an export never says a question is still open");
+        assert.doesNotMatch(md, /: waiting for the person/, "an export never says a question is still open (the withheld facts' placeholder may)");
     }
 });
 
@@ -100,7 +100,7 @@ test("a task ask whose step is not in the export is drawn at the end, never drop
 
 test("a task ask at a drawn step is not drawn again at the end", () => {
     const { md } = serializeSession(session([ask()]));
-    assert.equal(md.split("Task t1 asked").length - 1, 1);
+    assert.equal(md.split("Task t1 asked (").length - 1, 1);
     assert.doesNotMatch(md, /Task asks at steps not in this export/);
 });
 

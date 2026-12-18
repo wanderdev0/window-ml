@@ -17,6 +17,8 @@ import katexCss from "katex/dist/katex.min.css";
 import { sessionMap, turnsRun, config } from "../store";
 import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, serializeSessionJson } from "./export-json";
+import { taskAskLine, taskAskLook } from "../../task-asks";
+import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
@@ -359,6 +361,12 @@ function writeAgent(s: Session, d: Sink): void {
         // ordering answer-before-say by fiat mis-sorted a chat-style reply whose say arrived before it. Fall
         // back to answer-before-say only if the timestamps are identical.
         || (a.ts - b.ts) || ((("say" in a) ? 1 : 0) - (("say" in b) ? 1 : 0)));
+    // A detached task's asks, drawn at the step each task was detached from; the ones whose step is not drawn, at the end.
+    const taskAsks = s.taskAsks ?? [];
+    const taskAsksDrawn = new Set<string>();
+    const drawTaskAsks = (asks: readonly HeldTaskAsk[]): void => {
+        for (const a of asks) { taskAsksDrawn.add(a.id); writeTaskAsk(a, d); }
+    };
     let ii = 0;
     const emitInter = (x: typeof inter[number]) => {
         // "User Asked" (not "you") — the export is shared with the DevTools panel; "you" is HUD-only.
@@ -422,6 +430,7 @@ function writeAgent(s: Session, d: Sink): void {
             for (const l of askOutcomeLines(a)) d.note(`${l.label}: ${l.value}`);
             d.details(`Asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(a.facts, null, 2), "json"));
         }
+        drawTaskAsks(taskAsks.filter((a) => a.task.step === st.step));
         // Each ml.sh call that ran without asking: the argv the host got, as it is, and the card's words for it.
         for (const u of unaskedCalls(st.shCalls)) {
             d.note(`ran without asking (sh): ${JSON.stringify(u.argv)}`);
@@ -609,6 +618,25 @@ function writeAgent(s: Session, d: Sink): void {
         writeAnswer(s.summary || "(no answer — run did not complete)", s, d, !s.summary);
         writeResult(s, d);
     }
+    const unplaced = taskAsks.filter((a) => !taskAsksDrawn.has(a.id));
+    if (unplaced.length) { d.head("Task asks at steps not in this export"); drawTaskAsks(unplaced); }
+}
+
+/**
+ * One task ask in the Markdown export: its task, what it would run, how it ended, and its facts (withheld while it
+ * waits). An export is read with no live run, so a waiting ask reads lost (docs/spec/ASYNC_CALLS.md, "Readers without
+ * the sweep"); a call refused without a card reads as refused, with the reason the cell received.
+ * @param a the held ask
+ * @param d the sink
+ */
+function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
+    const [shown] = exportedAsks([a]);
+    const line = taskAskLine(a, taskAskLook(a, { live: false, now: Date.now() }));
+    const outcome = a.refused ? "refused without a card" : line ?? (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
+    const argv = Array.isArray(shown.facts?.argv) ? (shown.facts.argv as unknown[]).map(String).join(" ") : "";
+    const count = a.refusedCount != null ? ` · stands for ${a.refusedCount} refused calls` : "";
+    d.note(`Task ${a.task.id} asked (${a.kind}${argv ? `: ${argv}` : ""}): ${outcome}${a.note ? ` — “${a.note}”` : ""}${count}`);
+    d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
 function writeChat(s: Session, d: Sink): void {
