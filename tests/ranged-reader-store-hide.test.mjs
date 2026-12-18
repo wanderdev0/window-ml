@@ -192,6 +192,51 @@ test("mid-commit flip: a folder rename whose file turns hidden after the recheck
     assert.deepEqual(await dump(store), before, "the other rename of the transaction does not land either");
 });
 
+// --- a snapshot that cannot be had: the reader's check passed, the store hides every node ---
+
+const NONE = () => false;
+const UNREADABLE = [
+    { name: "a new file", seed: { dirs: ["d"] }, queue: (ch, t) => write(ch, t, "agent/d/new.txt", "new"), path: "agent/d/new.txt" },
+    { name: "a write over a stored file", seed: { files: { "a.txt": "old" } }, queue: (ch, t) => write(ch, t, "agent/a.txt", "new"), path: "agent/a.txt" },
+    { name: "a mkdir", seed: {}, queue: (ch, t) => ch.mkdir("agent/made", t), path: "agent/made" },
+    { name: "an unlink", seed: { files: { "a.txt": "old" } }, queue: (ch, t) => ch.unlink("agent/a.txt", t), path: "agent/a.txt" },
+    { name: "a rename", seed: { files: { "a.txt": "old" } }, queue: (ch, t) => ch.rename("agent/a.txt", "agent/b.txt", t), path: "agent/a.txt" },
+    { name: "a copy", seed: { files: { "a.txt": "old" } }, queue: (ch, t) => ch.copyFile("agent/a.txt", "agent/b.txt", "w", t), path: "agent/b.txt" },
+];
+for (const row of UNREADABLE) {
+    test(`a snapshot that rejects, ${row.name}: EACCES at commit and nothing lands, though the reader's own check passed`, T, async () => {
+        let asked = 0;
+        const { store, ch } = await setup(row.seed, NONE, { readerOn: true, snapshot: async () => { asked++; throw new Error("the hiding rules could not be read"); } });
+        const before = await dump(store);
+        const e = await attempt(ch, row.queue);
+        assert.equal(asked, 1, "the commit asked for the snapshot once");
+        assert.equal(e?.code, "EACCES");
+        assert.equal(e.syscall, "commit");
+        assert.match(e.message, /^EACCES: '.+' (is hidden|holds a hidden file)$/);
+        assert.deepEqual(await dump(store), before);
+    });
+}
+
+test("the shipped rule: the list read at the recheck, then a hide change and a worker that cannot answer before the snapshot: EACCES, nothing lands", T, async () => {
+    const { makeHideRule } = await import("../src/session/files-hide-rule.ts");
+    let answer = [];
+    const hide = makeHideRule(async () => answer);
+    const store = new AgentFiles({ idb: new IDBFactory(), dbName: "t", now: () => 1000 });
+    await store.commit(S, [{ op: "put", path: "a.txt", data: new Blob(["old"]) }], PASS);
+    const source = { attached: async () => [], blob: async () => { throw new Error("none"); }, secretForms: async () => [] };
+    // FILES_HIDE_CHANGED (forget) arrives between the reader's recheck and the store's snapshot, and the worker's re-ask fails.
+    const hiddenAt = async (s) => { hide.forget(); answer = null; return hide.at(s); };
+    const reader = new RangedReader({ source, agent: store, now: () => 123, hidden: hide.rule, hiddenAt });
+    const ch = reader.openChannel("files");
+    ch.setSession(S);
+    const before = await dump(store);
+    const e = await attempt(ch, (c, t) => write(c, t, "agent/a.txt", "new"));
+    assert.equal(e?.code, "EACCES");
+    assert.equal(e.syscall, "commit");
+    assert.equal(e.message, isHiddenText("agent/a.txt"));
+    assert.deepEqual(await dump(store), before);
+});
+
 // --- the stated limit: a copy from attached/ is the reader's alone ---
 
 test("a copy from attached/ lands with the reader's check off and the snapshot hiding the source: the store never sees attached/ paths", T, async () => {

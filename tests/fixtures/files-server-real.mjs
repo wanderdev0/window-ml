@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 const { serveFiles } = await import("../../src/python/files-wire.ts");
 const { RangedReader } = await import("../../src/session/ranged-reader.ts");
 const { AgentFiles } = await import("../../src/session/agent-files.ts");
-const { resolveHidden } = await import("../../src/files-hide.ts");
+const { makeHideRule } = await import("../../src/session/files-hide-rule.ts");
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 
 const session = workerData?.session ?? "s1";
@@ -22,10 +22,13 @@ let churn = null;
 let refuseW = null;
 /** The session's hide entries, as files-hide-rule.ts resolves them; null (the default) hides nothing, built-ins included. */
 let hideEntries = null;
+/** The product's rule over those entries (files-hide-rule.ts), as offscreen.ts gives it to the reader: `rule` for the reader's
+ *  own check, `at` for the store's snapshot. */
+const hideRule = makeHideRule(async () => hideEntries ?? []);
 const store = {
     node: (...a) => agent.node(...a), children: (...a) => agent.children(...a), blob: (...a) => agent.blob(...a), usage: (...a) => agent.usage(...a),
     async commit(s, ops, opts) {
-        if (churn) await agent.commit(s, [{ op: "put", path: churn.path, data: new Blob([churn.text]) }]);
+        if (churn) await agent.commit(s, [{ op: "put", path: churn.path, data: new Blob([churn.text]) }], { hidden: () => false });
         return agent.commit(s, ops, opts);
     },
 };
@@ -34,8 +37,8 @@ const reader = new RangedReader({
     agent: store,
     quotaBytes: async () => workerData?.quotaBytes ?? 1 << 30,
     onLost: (rec) => lost.push(rec),
-    hidden: (s, p) => (hideEntries ? resolveHidden(p === "" ? "/files" : `/files/${p}`, hideEntries).hidden : false),
-    hiddenAt: async () => (p) => (hideEntries ? resolveHidden(p === "" ? "/files" : `/files/${p}`, hideEntries).hidden : false),
+    hidden: async (s, p) => (hideEntries ? hideRule.rule(s, p) : false),
+    hiddenAt: async (s) => (hideEntries ? hideRule.at(s) : () => false),
 });
 let channel = null;
 let handle = null;
@@ -47,11 +50,11 @@ const ops = {
         const n = await agent.node(s, path.replace(/^agent\//, ""));
         return n?.kind === "file" ? new Uint8Array(await (await agent.blob(n.blob)).arrayBuffer()) : undefined;
     },
-    async seed(s, path, text) { await agent.commit(s, [{ op: "put", path: path.replace(/^agent\//, ""), data: new Blob([text]) }]); return true; },
+    async seed(s, path, text) { await agent.commit(s, [{ op: "put", path: path.replace(/^agent\//, ""), data: new Blob([text]) }], { hidden: () => false }); return true; },
     async usage(s) { return agent.usage(s); },
     lost() { return lost; },
     refuseNextW(path) { refuseW = path; return true; },
-    hide(entries) { hideEntries = entries; return true; },
+    hide(entries) { hideEntries = entries; hideRule.forget(); return true; },
     churn(path, text) { churn = path ? { path: path.replace(/^agent\//, ""), text } : null; return true; },
     dispose() { channel.dispose(); return true; },
 };
