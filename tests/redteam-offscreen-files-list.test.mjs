@@ -49,6 +49,7 @@ globalThis.chrome = {
 };
 await import("../src/offscreen.ts");
 const { RangedReader } = await import("../src/session/ranged-reader.ts");
+const { snapshotOf } = await import("./hide-snapshot.mjs");
 const { filesListServer } = await import("../src/session/files-list-serve.ts");
 const { resolveHidden } = await import("../src/files-hide.ts");
 
@@ -130,6 +131,7 @@ function setup(entries, { rule, forms, spec: given, formsFail } = {}) {
             blob: async () => { throw new Error("no attachment is read"); },
         },
         agent,
+        hiddenAt: snapshotOf(() => true),
         hidden: rule ?? ((s, p) => Promise.resolve().then(() => resolveHidden(p === "" ? "/files" : `/files/${p}`, entries).hidden)),
         now: () => 123,
     });

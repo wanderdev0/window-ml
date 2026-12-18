@@ -28,6 +28,7 @@ import { createCommandHandler, THIS_BROWSER } from "../src/session/session-comma
 import { listSessionFiles } from "../src/sw/sw-files-list.ts";
 import { RangedReader } from "../src/session/ranged-reader.ts";
 import { AgentFiles } from "../src/session/agent-files.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 import { decodeStreamFrame, encodeStreamFrame } from "../src/hub/runtime/session-relay.ts";
 
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
@@ -154,7 +155,7 @@ function readerWorld() {
     const forms = [];
     const source = { forms, attached: async () => [], blob: async () => new Blob([new Uint8Array()]), secretForms: async () => source.forms };
     const open = (hidden) => {
-        const reader = new RangedReader({ source, hidden, hiddenWhy: async () => ({ by: RULE, unhide: "remove" }), now: () => 123, onLost: () => {}, agent });
+        const reader = new RangedReader({ source, hidden, hiddenWhy: async () => ({ by: RULE, unhide: "remove" }), now: () => 123, onLost: () => {}, agent, hiddenAt: snapshotOf(hidden) });
         const ch = reader.openChannel("files");
         ch.setSession("s1");
         return ch;
