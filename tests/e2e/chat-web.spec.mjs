@@ -4506,19 +4506,21 @@ test("pause marks: two waiting asks of one cell are both boxed, numbered like th
     await pausedTwo(page, WAITING);
     await expect(page.locator(".cline-paused")).toHaveCount(2);
     await expect(page.locator(".cline-pause-arrow")).toHaveCount(2);
-    await expect(page.locator(".r-py-in .site-box")).toHaveCount(2);
+    await expect(page.locator(".r-py-in .site-box-first")).toHaveCount(2);   // a box is several adjacent pieces; one of them starts it
     await expect(page.locator(".r-py-in .pause-badge")).toHaveText(["1", "2"]);
     await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
     await page.locator(".astep-approve.ask").nth(1).hover();
-    await expect(page.locator(".site-box.is-hot")).toHaveCount(1);
-    await expect(page.locator(".site-box.is-hot")).toHaveText("ml.sh.run(['two'])");
+    const second = `[data-ask="b0123456789abcdef01234567"]`;
+    await expect(page.locator(`.site-box.is-hot${second}`)).toHaveCount(await page.locator(`.site-box${second}`).count());
+    await expect(page.locator(`.site-box.is-hot${second}`).first()).toBeVisible();
+    await expect(page.locator(".site-box.is-hot:not(" + second + ")")).toHaveCount(0);
     await page.close();
     expect(errors).toEqual([]);
 });
 test("pause marks: a run that ended with two asks pending draws no box, arrow or badge for either", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
     await pausedTwo(page, WAITING);
-    await expect(page.locator(".site-box")).toHaveCount(2);
+    await expect(page.locator(".site-box-first")).toHaveCount(2);
     await page.evaluate(([k]) => globalThis.__chatFake.updateSummary(k, { status: "interrupted", pendingApprovals: 0 }), [WAITING]);
     await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
     for (const sel of [".cline-paused", ".cline-pause-arrow", ".site-box", ".pause-badge"]) await expect(page.locator(sel)).toHaveCount(0);

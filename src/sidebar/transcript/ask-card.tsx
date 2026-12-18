@@ -187,7 +187,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} />;
                 return (
                     <div key={a.id} class="astep-approve ask" {...hotOn(a.id)}>
-                        {waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
+                        {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.
                             ? <span class="appr-ask">{a.why?.line ?? String(a.facts?.url ?? "")}</span>
