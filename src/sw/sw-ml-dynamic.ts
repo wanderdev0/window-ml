@@ -16,7 +16,8 @@
 
 import { WireError, type WireClient, type WireMember } from "./ml-wire-serve";
 import { isWorkerRun } from "./sw-runs";
-import { raiseAsk } from "./sw-asks";
+import { raiseAsk, noteAskOutcome } from "./sw-asks";
+import type { ServerOutcome } from "../tools/server-ask";
 import { localRemoteTool } from "./sw-local-tools";
 import { recordRunLog } from "./sw-run-log";
 import type { RenderDescriptor, ToolRenderInput } from "../contract";
@@ -99,10 +100,19 @@ export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]
     const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: SERVER_ASK_KIND, facts: facts as unknown as Record<string, unknown>, ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}) });
     if (!o.allowed) throw new WireError("Denied", `ml.dynamicTools: ${label} was ${o.state === "denied" ? "declined" : `not approved (${o.note ?? o.state})`}`);
     const t0 = Date.now();
-    const r = await tool.run({ ...args });
+    let r: Awaited<ReturnType<typeof tool.run>>;
+    try { r = await tool.run({ ...args }); } catch (e) { r = `Error: ${(e as Error)?.message || String(e)}`; }
     const text = typeof r === "string" ? r : String(r?.content ?? "");
-    recordRunLog(ctx.runId, { subsystem: "wire", kind: "server", reason: "a cell's ml.dynamicTools", ms: Date.now() - t0, detail: { bundle, fn, seq: ctx.step.seq } });
-    if (typeof r === "string" && r.startsWith("Error: ")) throw new WireError("Failed", `ml.dynamicTools: ${label}: ${r.slice(7)}`);
+    const ms = Date.now() - t0;
+    const failed = typeof r === "string" && r.startsWith("Error: ") ? r.slice(7) : undefined;
+    recordRunLog(ctx.runId, { subsystem: "wire", kind: "server", reason: "a cell's ml.dynamicTools", ms, detail: { bundle, fn, seq: ctx.step.seq, ...(failed !== undefined ? { failed: true } : {}) } });
+    // THE SPAN (the `ml.sh` precedent: an asked call's report rides its ask): the step's card and both exports say what
+    // happened as well as what was approved. Awaited, so a step that ends next still carries it.
+    if (o.askId) {
+        const outcome: ServerOutcome = { server: { ms, ...(failed !== undefined ? { error: failed.slice(0, 500) } : { chars: text.length }) } };
+        await noteAskOutcome(ctx.runId, ctx.step.seq, o.askId, outcome as unknown as Record<string, unknown>);
+    }
+    if (failed !== undefined) throw new WireError("Failed", `ml.dynamicTools: ${label}: ${failed}`);
     ctx.charge(text.length);
     return text;
 }

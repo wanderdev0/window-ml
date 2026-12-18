@@ -70,7 +70,7 @@ const { runControllers, turnByRun, workerRunsStarting } = await import("../src/s
 const { registerLocalTools, dropLocalTools } = await import("../src/sw/sw-local-tools.ts");
 const { buildServerTools } = await import("../src/tools/builtin-tools.ts");
 const { workerMl } = await import("../src/sw/worker-ml.ts");
-const { serverCardLines } = await import("../src/sidebar/transcript/ask-card.tsx");
+const { serverCardLines } = await import("../src/tools/server-ask.ts");
 const { sessionFakeForms } = await import("../src/sw/sw-fake-key.ts");
 const { fakeValue } = await import("../src/secret-fake.ts");
 
@@ -314,6 +314,32 @@ test("a call's asks count toward the step's limit: past it the call is refused w
         assert.equal(asks(r.runId).length, MAX_ASKS_PER_STEP, "no card past the limit");
         assert.equal(executed.length, 0);
     } finally { r.close(); }
+});
+
+// --- the span: what an allowed call did, on its ask, for the step's card and both exports (the ml.sh precedent) ---
+
+test("an allowed call's ask carries its span once it ran: its time and its answer's length, or the tool's error; a declined call's carries none", async () => {
+    const r = run();
+    try {
+        const ok = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: "x" }]));
+        await answerCard(r.runId, true);
+        await ok;
+        answer = () => ({ error: "quota exceeded" });
+        const bad = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: "y" }]));
+        await answerCard(r.runId, true);
+        await bad;
+        const no = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: "z" }]));
+        await answerCard(r.runId, false);
+        await no;
+        const [a, b, c] = asks(r.runId);
+        assert.deepEqual(Object.keys(a.outcome.server).sort(), ["chars", "ms"]);
+        assert.equal(a.outcome.server.chars, 1);
+        assert.ok(Number.isInteger(a.outcome.server.ms) && a.outcome.server.ms >= 0);
+        assert.deepEqual(Object.keys(b.outcome.server).sort(), ["error", "ms"]);
+        assert.equal(b.outcome.server.error, "quota exceeded");
+        assert.equal(c.state, "denied");
+        assert.equal(c.outcome, undefined, "a call that never ran has no span");
+    } finally { answer = () => ({ result: "R" }); executed.length = 0; r.close(); }
 });
 
 // --- where no ask can be raised: no step, and a step no longer running (detached code) ---
