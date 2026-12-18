@@ -43,14 +43,16 @@ export interface LocateVision {
  * @param tabId the run's tab
  * @param documentId the tab's top-frame document the call is about (null: none known, nothing is located)
  * @param args the model's arguments
- * @param vision the run's reader, grounding model and whether the driver sees ({@link LocateVision})
+ * @param vision the run's reader, grounding model and whether the driver sees ({@link LocateVision}); `hasTool`, the run's
+ *   offer, words the legend's hint
  * @param tabUrl the tab's URL, for the run's worker state
  * @param opts the host's test seams
  * @returns the envelope the page would have answered, with the call's spend as its `subUsage`
  */
 export async function workerLocate(runId: string, tabId: number, documentId: string | null | undefined, args: Record<string, unknown>,
-    vision: LocateVision, tabUrl: () => string, opts: WorkerVisionHostOpts = {}): Promise<PageToolEnvelope> {
+    vision: LocateVision & { hasTool?: (name: string) => boolean }, tabUrl: () => string, opts: WorkerVisionHostOpts = {}): Promise<PageToolEnvelope> {
     if (!documentId) return { result: LOCATE_NO_DOCUMENT };
+    const hasTool = vision.hasTool;
     // A page-built run handed to the worker carries the facts its page wrote: only a model name is a model, and only a
     // whole range a range (it is printed into the grounding model's prompt).
     vision = { driverSees: vision.driverSees === true, visionModel: modelName(vision.visionModel), groundingModel: modelName(vision.groundingModel), groundingRange: rangeOf(vision.groundingRange) };
@@ -63,6 +65,6 @@ export async function workerLocate(runId: string, tabId: number, documentId: str
     const groundCache = groundCacheFor(runId, documentId);
     const build = (host: VisionHost) =>
         buildLocateTool(ml, { model: vision.visionModel, groundingModel: vision.groundingModel, groundingRange: vision.groundingRange, host, groundCache });
-    return runOnWorkerVision(runId, tabId, documentId, args, build, tabUrl, opts, { driverSees: vision.driverSees, visionModel: vision.visionModel },
+    return runOnWorkerVision(runId, tabId, documentId, args, build, tabUrl, opts, { driverSees: vision.driverSees, visionModel: vision.visionModel, ...(hasTool ? { hasTool } : {}) },
         (refused) => { if (!refused) keepGroundCache(runId, documentId, groundCache, tabId); });
 }

@@ -72,13 +72,14 @@ export async function runOnWorkerVision(runId: string, tabId: number, documentId
  *   is at an attached document's pages)
  * @param args the model's arguments (an `@tool:` image pointer already resolved to `_image`, a document's pages drawn as
  *   `_images`, by the loop)
- * @param vision whether the driver sees (native look) and the run's reader (delegated look)
+ * @param vision whether the driver sees (native look) and the run's reader (delegated look); `hasTool`, the run's offer,
+ *   words the legend's hint
  * @param tabUrl the tab's URL, for the run's worker state
  * @param opts the host's test seams
  * @returns the envelope the page would have answered, with the call's spend as its `subUsage`
  */
 export async function workerLook(runId: string, tabId: number, documentId: string | null | undefined, args: Record<string, unknown>,
-    vision: { driverSees: boolean; visionModel: string | null }, tabUrl: () => string, opts: WorkerVisionHostOpts = {}): Promise<PageToolEnvelope> {
+    vision: { driverSees: boolean; visionModel: string | null; hasTool?: (name: string) => boolean }, tabUrl: () => string, opts: WorkerVisionHostOpts = {}): Promise<PageToolEnvelope> {
     // Pages of an attached document the loop drew (`_images`) are not on the tab, so no document pins them.
     const pages = Array.isArray(args._images);
     if (!documentId && !pages) return { result: LOOK_NO_DOCUMENT };
@@ -86,5 +87,6 @@ export async function workerLook(runId: string, tabId: number, documentId: strin
     if (!vision.driverSees && !vision.visionModel) return { result: LOOK_NO_VISION };
     const ml = { defineTool } as unknown as MlApi;
     return runOnWorkerVision(runId, tabId, documentId ?? "", args,
-        (host) => (vision.driverSees ? buildNativeLookTool(ml, { host }) : buildLookTool(ml, { model: vision.visionModel, host })), tabUrl, opts);
+        (host) => (vision.driverSees ? buildNativeLookTool(ml, { host }) : buildLookTool(ml, { model: vision.visionModel, host })), tabUrl, opts,
+        vision.hasTool ? { hasTool: vision.hasTool } : undefined);
 }

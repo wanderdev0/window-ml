@@ -158,8 +158,8 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     let adopted: Awaited<ReturnType<typeof adoptOnTab>>;
     try {
         // No tab: no page to adopt, and the model is told it has none (`NO_TAB_CONTEXT`).
-        // Its `exec` is the worker's read-only survey, said only when that answers it (`autoApproveReadonly` on).
-        const execClause = names.includes("exec") && asm.autoRO ? noTabExecClause({ sh: shellOn, python: names.includes("python_exec") }) : "";
+        // Its `exec` is the worker's read-only survey, or the JS sandbox once the person approves (JS_SANDBOX.md, "The text").
+        const execClause = names.includes("exec") ? noTabExecClause({ sh: shellOn, python: names.includes("python_exec"), ar: !!asm.autoRO }) : "";
         adopted = isNoTab(tabId) ? { pageInfo: NO_TAB_CONTEXT + execClause + (names.includes("navigate") ? NO_TAB_NAV_CLAUSE : "") } : await adoptOnTab(tabId, runId, rebuild);
         if (adopted.error) throw new Error(`The run could not start on this page: ${adopted.error}.`);
         cfg = await getConfig();

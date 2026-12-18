@@ -291,14 +291,25 @@ A new execution surface: a separate agent writes these as tests that fail first.
 The model's and the person's words come to the coordinator before the PR that carries them; the model's are a
 prompt-budget item ([`PROMPT_BUDGET.md`](PROMPT_BUDGET.md)).
 
-- **The model, a run with no tab** (`NO_TAB_CONTEXT`, sw-run-start.ts), replacing tier 1's clause (`noTabExecClause`, no-tab.ts), and in the resumed-with-no-tab note where tier 1 puts that clause. As tier 1's, it names `ml.sh` only when the run is offered it. Proposed: "`exec`
-  runs here with no page: a read-only survey answers without asking; anything else asks, then runs in a sandbox with no
-  `document`, where `ml` has `ml.sh`, `ml.fetch` and the pointer members." It comes to the coordinator again, counted,
-  before the PR that carries it.
+- **The model, a run with no tab** (`NO_TAB_CONTEXT`, sw-run-start.ts), replacing tier 1's clause (`noTabExecClause`,
+  no-tab.ts), and in the resumed-with-no-tab note where tier 1 puts that clause, in both `autoApproveReadonly` settings.
+  As built (P3; it supersedes the draft this section first proposed), with `ml.sh` named only when the run is offered it:
+  - on: " `exec` runs with no `document`: a read-only script that reads the run's own context, its pointers and `ml.sh`
+    runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose `ml` has
+    `ml.sh`, `ml.fetch` and its pointers."
+  - off: " `exec` runs with no `document`, once the person approves: a read-only script reads the run's own context, its
+    pointers and `ml.sh`; anything else that needs no page runs in a sandbox whose `ml` has `ml.sh`, `ml.fetch` and its
+    pointers."
+  - "that needs no page" is there because a script that reaches for the page runs nowhere: it reads C2, below, approved
+    or not.
+- **C2**, for a script that needs a page (before any gate): "Error: this run has no tab, so a script here has no
+  `document` or page, and `exec` runs only scripts that use neither. Use `python_exec` for anything else. The person can
+  bring this session to a tab." (the `python_exec` sentence only for a run that has it). A cell that stops reads its fixed
+  sentence (`JS_BOUND_TEXT`), its printed lines first under `console:`.
 - **exec's description** is unchanged. It speaks of the page; the start line above is what tells a run with no page.
-- **The person's card** for an exec in a run with no page. Proposed line: "Run code with no page (sandbox)",
-  in place of "Run code on this page" (tool-registry.ts `cardLine`). The card shows the script, as today. The chat page
-  and the phone render it; Chat Page reads the words.
+- **The person's card** for an exec in a run with no page is the exec card as today, showing the script. The start
+  card's line "Run code on this page" (tool-registry.ts `cardLine`) is not changed: only a page-started run's start card
+  draws it, and such a run always has a tab, so a no-page line would never be shown (dropped in P3, ruled 2026-12-15).
 
 ## What happens to tier 1's refusal
 

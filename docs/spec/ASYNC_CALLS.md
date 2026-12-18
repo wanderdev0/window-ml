@@ -1397,10 +1397,11 @@ After the consumer's existing prefix (`ml.sh: `, for example), as an attached re
 - nobody answered: the existing "nobody answered in time" (`sw-asks.ts:237`), after the existing five minutes
   (`ASK_WAIT_MS`).
 - the person's Deny: the existing note, unchanged.
-- the worker restarted while the ask waited and the task survived: "refused: the extension restarted before anyone
-  answered" ("After a worker eviction", below).
+- the worker stopped while the call was in flight, an ask waiting or not: "ml.<name>: the extension restarted before
+  this call answered. It may not have run.", code `Failed`, not a refusal ("After a worker eviction", below).
 
-The four refusals made without the person (Deny the rest, `on_ask`, a policy, a restart) read four different strings.
+The three refusals made without the person (Deny the rest, `on_ask`, a policy) read three different strings, and the
+restart's failure a fourth.
 
 ### Same judge, exact call
 
@@ -1436,7 +1437,7 @@ can make two calls at once) waits behind it, and its own five minutes start when
 | A turn-bound task's turn ends (a detached `exec`) | cancelled by `endTurnTasks` | settles `ended`, `taskEnd: "run-ended"` |
 | Hold | runs on ("A hold holds delivery, not work") | keeps waiting; an answer resumes the cell, not the session |
 | Archive, delete, release | cancelled by `endTasks` | settles `ended`, `taskEnd: "run-ended"` |
-| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | lost with the worker; at rehydration the worker refuses the call and the ask settles `ended`, `taskEnd: "ask-lost"` (below) |
+| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below) |
 | The worker is evicted, the task is gone (orphaned at rehydration) | `orphaned` | settles `ended`, `taskEnd: "restart"` |
 
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
@@ -1444,27 +1445,36 @@ and changes nothing.
 
 ### After a worker eviction
 
-Today (read from main, not pinned by a row) a waiting call is never answered after an eviction. Once the call answered
-`ask`, the offscreen document holds it with no timer of its own and waits for an `ML_ANSWER` push
-(`src/offscreen.ts`, the `ML_CALL` relay and the `ML_ANSWER` listener); the kernel's `pendingWire`
-(`src/python/python-worker.ts`) has no timeout; both ask timers (`ASK_TIMEOUT_MS` in `ml-wire-serve.ts`, the wait in
-`sw-asks.ts`) live in the worker and die with it. So the call waits until the cell's cap kills the whole cell:
-`detachedTaskMaxMin`, 60 min by default.
+A call that waits on an ask is never held apart from its message: no production `ml` member defines a wire `gate`
+(the "answer `ask` first, push the answer later" path in `ml-wire-serve.ts` is unused), so every nested ask is awaited
+inside the worker's `ML_CALL` handler while the offscreen document's `chrome.runtime.sendMessage` stays pending. When
+the worker stops, that promise rejects at once (about 50 ms after `ServiceWorker.stopAllWorkers`, measured in
+`tests/e2e/ask-after-restart.spec.mjs`).
+
+What the cell reads. The offscreen document cannot tell a call that waited on a card from one whose effect already ran
+(an `ml.sh` program started, a fetch made), so both `ML_CALL` relays (the Python cell's and the JS sandbox's) answer a
+rejected message with one text, code `Failed`: "ml.<name>: the extension restarted before this call answered. It may
+not have run." (`restartedCallText`, `src/offscreen.ts`). Chrome's own transport message never reaches a cell. This
+holds for attached and detached cells alike, and it is not a refusal: "refused: the extension restarted before anyone
+answered" is no text a cell reads; it is only the meaning of the `ask-lost` settle and its card line.
+
+After the eviction the cell's wire client is gone (worker memory; nothing reopens it), so its later `ml` calls are
+refused with "this sender cannot call ml over the wire" (`sw-ml-wire.ts`).
 
 Slice 1, for a task ask:
-- **The durable task row gains the waiting ask's wire client id and its seq, nothing else.** Both are cleared when the
-  ask settles. The offscreen document keeps its client map (`wireByClient`) across the worker's eviction, so a push to
-  that client still reaches the cell.
-- **What wakes the worker.** At raise, slice 1 sets a `chrome.alarms` alarm for the ask's deadline (raise plus
-  `ASK_WAIT_MS`), named for the run, and clears it when the ask settles. An alarm survives an eviction and wakes the
-  worker. On any wake (that alarm, or anything earlier: a message from the cell, the panel opening), the worker
-  hydrates each run named by a pending alarm, and for each row holding a waiting ask's client and seq it pushes the
-  refusal "refused: the extension restarted before anyone answered" to that client, and settles the step's ask
-  `ended`, `taskEnd: "ask-lost"`. So the cell waits at most the ask's own five minutes, never the cell's cap.
-- The cell reads that refusal as it reads any refusal and carries on.
+- **The durable task row gains `onAsk`, `rest` and the waiting ask's id.** Absent `onAsk` reads as `ask`, absent
+  `rest` as not denied; only the person's click sets `rest`, and only the task's end clears it. No alarm and no wire
+  client fields: the cell is already answered by the relay.
+- **The sweep.** A worker start by any cause settles each stored waiting task ask `ended`, `taskEnd: "ask-lost"`,
+  before the worker serves stored events or an answer: an Approve on a card whose worker died wakes the worker, the
+  sweep runs first, the ask settles `ask-lost`, and nothing is performed.
+- **Readers without the sweep** (the archive, a restored backup, an export opened later) draw a task ask whose run is
+  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data.
 
-An attached cell has the same hang today. Its repair is a separate fix PR, failing row first, with the same reason
-string; it is not part of slice 1.
+Open, measured before slice 1's code: a queued task ask can keep one `ML_CALL` message pending past five minutes.
+Whether Chrome stops a worker whose message event has been pending past its per-event limit while a card waits is to
+be measured in the built extension; if it does, a queued ask loses its question by design, and that is ruled before
+slice 1 is built.
 
 ### Rules the card keeps
 
@@ -1556,7 +1566,7 @@ Slice 1 lands with these live; tests first, a reviewer, and a red-team pass befo
 9. An `allow` added while a task ask waits: the call runs, the card settles with `by`, `state: "allowed"`.
 10. An attached nested ask answered by a policy carries `by` too.
 11. A `sheet` task ask is not re-judged when a matching policy is added.
-12. The four no-person reasons (rows 5, 6, 8, 23) are four different strings.
+12. The three no-person reasons (rows 5, 6, 8) are three different strings, and the restart text (row 23) a fourth.
 13. A task ask and the turn's own card show at once, each answered on its own.
 14. Two asks from one task at once: the second shows only after the first settles, and its five minutes start then.
 15. Each row of the table above: the task's end and the ask's `taskEnd`, and Stop and Hold leaving it waiting.
@@ -1567,9 +1577,9 @@ Slice 1 lands with these live; tests first, a reviewer, and a red-team pass befo
 20. The `on_ask` parameter is offered only where `expect_ms` is; elsewhere the tool definitions are byte-identical.
 21. The detach texts carry the one sentence for each value, and nothing else changes.
 22. The run log holds `task-ask` and `task-ask-answered` for rows 1 and 2.
-23. Evict the worker while a task ask waits: first as a failing row (today the cell stays blocked to its cap); with
-    slice 1, the cell reads "refused: the extension restarted before anyone answered" within the ask's five minutes
-    and carries on, and the ask settles `ended`, `taskEnd: "ask-lost"`.
+23. Evict the worker while a task ask waits: the cell reads "ml.<name>: the extension restarted before this call
+    answered. It may not have run." within 5 s and carries on (the relay's text, the fix PR's row for an attached
+    cell), and the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start.
 24. Evict the worker while a task ask waits and the task is gone at rehydration: the ask settles `taskEnd: "restart"`.
 25. A message a page posts never answers a task ask (with the red-team pass).
 26. Privacy mode: a task ask from a covered tab's run shows what an attached ask shows, and stores nothing new.
@@ -1583,7 +1593,7 @@ ask under another task's id, or make the card render its text as ours.
 ### Open points
 
 - **The budget.** The parameter costs 512 characters (about 128 tokens) per request where it is offered (two tools),
-  the detach sentence 77 or 80 once per detach, and a refusal 59 to 73 once; nothing is added to the system prompt. The
+  the detach sentence 77 or 80 once per detach, a refusal 67 to 73 once, and the restart text 78 to 81 (by the member name) once per call a stopped worker never answered; nothing is added to the system prompt. The
   PROMPT_BUDGET.md entry lands with slice 1, which ships the text.
 - **Background Python tasks (form T).** Its binding condition applies here unchanged: a task's call is judged and
   carded under its originating step, or refused, never under another step.

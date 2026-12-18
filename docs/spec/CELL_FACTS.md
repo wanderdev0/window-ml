@@ -37,12 +37,12 @@ lifted calls are computed or thrown and then dropped; no wire-call count exists.
 | `lang` | `"js"` or `"python"` | which evaluator |
 | `ran` | `"inside"`, `"outside"`, `"not-run"` | inside the dialect; outside it (asked or policy-allowed); refused before any code ran |
 | `class` | `"A"`, `"B"` | Python only: the ladder's class of the worker when the cell started (the plan's ruling 102); absent for `not-run` |
-| `realm` | `"worker"`, `"page"` | JS only: where the evaluator ran, set by the worker before it dispatches |
+| `realm` | `"worker"`, `"page"`, `"sandbox"` | JS only: where the cell ran, set by the worker before it dispatches: the dialect's evaluator in the worker or the page, or the JS sandbox for an approved `exec` of a run with no tab (JS_SANDBOX.md). A stored record with any other value is dropped, never coerced |
 | `why` | `{ kind, name? }` | for `outside` and `not-run`: why it was not inside. `kind` is a slug from the table below; `name` is the first refused name as the evaluator reports it (`pandas.read_csv`, `for`, `tables`) |
 | `steps` | `{ used, budget }` | the step meter at the cell's end; for `inside` cells, a JS cell that tripped included; in records before #2136, also an `outside` cell whose `why.kind` is `budget` |
 | `stopped` | `{ kind: "budget", name }` | JS `inside` worker cells only (since #2136): the bound that stopped the cell, named as the same bound was named as a refusal before (`STEP_BUDGET`, `MAX_STRING`, `MAX_COLLECTION`, `MAX_EXPANDED`, `MAX_EXPANDED_CHARS`, `MAX_STORED_CELLS`, `MAX_CALL_DEPTH`), or `LOOP_WITHOUT_EXIT` for a loop refused before it ran because it can never end; absent for a cell that ran to its end. A page-realm cell keeps only what the worker decides, so it carries none |
 | `lifted` | `[{ name, calls, charged }]` | each lifted or host function the cell called, with the steps charged for it, not counting the steps of a callback it runs (`map`, `filter`, `sort`), which are the cell's own; at most 32 rows, largest charge first, then `liftedMore: n` |
-| `wire` | `[{ member, calls }]` | each `ml` wire member the cell called; at most 32 rows. For every Python cell and for a JS `inside` cell; absent for a JS `outside` cell, whose calls arrive as page messages nothing ties to the cell |
+| `wire` | `[{ member, calls }]` | each `ml` wire member the cell called; at most 32 rows. For every Python cell, for a JS `inside` cell, and for a JS `sandbox` cell, whose calls come over a wire client the worker opened for it; absent for any other JS `outside` cell, whose calls arrive as page messages nothing ties to the cell |
 | `marked` | `true` | this cell set the outside mark (Python); absent otherwise |
 
 | `why.kind` | When |

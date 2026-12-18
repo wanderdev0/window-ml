@@ -3165,7 +3165,8 @@
           "type": "string",
           "enum": [
             "worker",
-            "page"
+            "page",
+            "sandbox"
           ]
         },
         "class": {

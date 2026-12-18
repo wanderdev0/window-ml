@@ -574,8 +574,8 @@ export function configureSessionCommands(run: RunDeps): void {
             // A stored loss the run was not told is named in the note, and then it is told (`nsToldAt`): its next cell does not say it again.
             const nsLoss = py && "reset" in py && py.reset.at !== p.nsToldAt ? { at: py.reset.at, reason: py.reset.reason } : undefined;
             const snap = bgRuns.get(hash);
-            // `exec` is answered by the worker's read-only survey only with `autoApproveReadonly` on (sw-run-host.ts `unrunnable`).
-            const exec = offers("exec") && p.autoApproveReadonly ? { sh: !!p.shell, python: offers("python_exec") } : undefined;
+            // `exec` with no tab is the worker's read-only survey, or the JS sandbox once the person approves, in either setting.
+            const exec = offers("exec") ? { sh: !!p.shell, python: offers("python_exec"), ar: !!p.autoApproveReadonly } : undefined;
             // A page privacy mode covers reads as no page (gate 6): with no tab to key on, by its URL's hash (`urlCovered`).
             const lastUrl = fromUrl ?? p.pageUrl;
             const shownLast = lastUrl && !(await urlCovered(lastUrl)) ? lastUrl : undefined;
