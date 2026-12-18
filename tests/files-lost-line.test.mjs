@@ -215,7 +215,7 @@ test("a worker evicted during the model call of the step that read the line lose
     assert.ok((ready.adopt || []).some((a) => a.runId === hash), "the interrupted run is offered for resume");
     void bg2.send({ type: "RUN_READOPTED", payload: { runId: hash } }, { tab: { id: 7 } });
     assert.ok(await until(() => asked2.length >= 1), "the resumed run called the model");
-    assert.deepEqual(filesLines(asked2).filter((t) => t === LINE).length >= 1, true, "the resumed run's model never read the line: it was removed at the drain, before any snapshot held it");
+    assert.equal(lastLines(asked2).filter((t) => t === LINE).length, 1, "the resumed run's model must hold the line exactly once: 0 means it was removed at the drain, before any snapshot held it");
     assert.ok(await until(() => parked(bg2).length === 0), "once a snapshot holds the line, its entries leave storage");
 });
 
@@ -445,4 +445,277 @@ test("a session the store evicts as deleted or archived takes its parked discard
         await until(() => !(`ml_files_lost:${hash}` in store), 200);
         assert.equal(`ml_files_lost:${hash}` in store, !gone, gone ? `an ${outcome} session left its parked writes in storage` : "a session the store kept lost its parked writes");
     }
+});
+
+
+// --- when the entries leave storage: held writes, a failed turn, an eviction mid-step ---
+
+// A worker-built run the person started (tab SITE), whose model and python cell play scripts, with hooks the rows below need:
+// `replies[i]` is the i-th model call's answer ({ content } or { tool, args, content? }; past the list: "done"), `onReply(i, bg)`
+// runs as that call is answered (before the loop reads the answer), `cell(msg, bg, n)` is the n-th python cell (return a promise
+// that never settles to hang the tool call), `idb` an IDBFactory for the session store (the run is then a saved session,
+// `keep`, so its history is written there), `local`/`session` seed a worker that
+// replaces an evicted one (`start: false`: no run is started).
+async function rig({ replies = [], onReply, cell, idb, local, session, start = true } = {}) {
+    const require = (await import("node:module")).createRequire(import.meta.url);
+    const { jsonResponse, loadBackground } = require("./helpers");
+    const asked = [];
+    let n = 0, cells = 0;
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApprovePython: true, cdp: true },
+        openTabs: [SITE],
+        ...(local ? { local, session } : {}),
+        ...(idb ? { indexedDB: idb } : {}),
+        onFetch: (c) => {
+            if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            asked.push(JSON.parse(JSON.stringify(c.body?.messages ?? [])));
+            const i = n++;
+            const r = replies[i] ?? { content: "done" };
+            onReply?.(i, bg);
+            return jsonResponse({ choices: [{ message: r.tool
+                ? { content: r.content ?? null, tool_calls: [{ id: `c${i}`, type: "function", function: { name: r.tool, arguments: JSON.stringify(r.args ?? {}) } }] }
+                : { content: r.content ?? "done" } }] });
+        },
+        onPyRun: async (msg) => {
+            if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
+            return (await cell?.(JSON.parse(JSON.stringify(msg)), bg, ++cells)) ?? { ok: true, value: "cell ran", stdout: "" };
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type === "RUN_TOOL_IN_PAGE") return { result: "" };
+            return undefined;
+        },
+    });
+    bg.commit?.(SITE.id, { documentId: "doc-3", url: SITE.url });
+    let hash = null;
+    if (start) ({ hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "probe", surface: "hud", maxSteps: 5 }, idb ? { keep: true } : undefined));
+    const turns = () => bg.tabMessages.filter(([t, m]) => t === SITE.id && m?.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === hash).length;
+    const idle = (k) => () => turns() >= k && !bg.context.__mlRunStateForTest().controllers.includes(hash) && !bg.context.__mlRunStateForTest().starting.includes(hash);
+    /** The person's next turn: started, not waited for. */
+    const sendNow = (text) => void bg.context.__mlUserRunActionForTest(hash, "send", { text, surface: "hud" });
+    const send = async (text, k) => { sendNow(text); assert.ok(await until(idle(k)), `turn ${k} ended`); };
+    return { bg, hash, asked, turns, idle, send, sendNow };
+}
+
+/** The line one discarded path makes. */
+const lineOf = (path) => `[files: '/files/${path}' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]`;
+/** The paths parked for a run, as session storage holds them. */
+const parkedPaths = (bg, run) => (bg.sessionStore[`ml_files_lost:${run}`] ?? []).map((e) => e.path);
+/** The files lines in ONE model call's messages. */
+const linesIn = (messages) => userTexts(messages).filter((t) => t.includes("[files:"));
+const hangs = () => new Promise(() => { /* the tool never answers: the worker is evicted while it runs */ });
+
+/**
+ * Hold every write of a run's snapshot (`ml_bgrun_*` in chrome.storage.local) from now on, until `release()`: the write is
+ * accepted and never lands, as a worker stopped between the call and the write leaves it.
+ */
+function holdSnapshots(bg) {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    const local = bg.context.chrome.storage.local;
+    const real = local.set;
+    let on = true;
+    local.set = (obj) => (on && Object.keys(obj).some((k) => k.startsWith("ml_bgrun_")) ? gate.then(() => real(obj)) : real(obj));
+    return { release: () => { on = false; open(); } };
+}
+
+/**
+ * A fake-indexeddb factory whose READWRITE transactions complete only when no hold is on: the session store's writes
+ * (`SessionStore.flush`, what `historiesWritten` awaits) wait for `release()`. Reads and upgrades pass straight through.
+ */
+function holdableIdb() {
+    const require = (async () => (await import("node:module")).createRequire(import.meta.url))();
+    let gate = null, open = null;
+    const bind = (t, v) => (typeof v === "function" ? v.bind(t) : v);
+    const wrapTx = (tx) => new Proxy(tx, {
+        get: (t, p) => bind(t, t[p]),
+        set: (t, p, v) => { t[p] = p === "oncomplete" && typeof v === "function" ? (e) => { const g = gate; if (g) void g.then(() => v(e)); else v(e); } : v; return true; },
+    });
+    const wrapDb = (db) => new Proxy(db, {
+        get: (t, p) => (p === "transaction" ? (names, mode, ...rest) => { const tx = t.transaction(names, mode, ...rest); return mode === "readwrite" ? wrapTx(tx) : tx; } : bind(t, t[p])),
+        set: (t, p, v) => { t[p] = v; return true; },
+    });
+    const wrapReq = (req) => new Proxy(req, {
+        // the database is wrapped once it is opened; during an upgrade (`req.transaction` is set) it is the raw one
+        get: (t, p) => (p === "result" ? (t.readyState === "done" && t.result && !t.transaction && typeof t.result.transaction === "function" ? wrapDb(t.result) : t.result) : bind(t, t[p])),
+        set: (t, p, v) => { t[p] = v; return true; },
+    });
+    let real = null;
+    const factory = {
+        open: (...a) => wrapReq(real.open(...a)),
+        deleteDatabase: (...a) => real.deleteDatabase(...a),
+        cmp: (...a) => real.cmp(...a),
+    };
+    const ready = require.then((req) => { real = new (req("fake-indexeddb").IDBFactory)(); });
+    return {
+        factory, ready,
+        hold: () => { gate = new Promise((r) => { open = r; }); },
+        release: () => { const o = open; gate = null; open = null; o?.(); },
+    };
+}
+
+/**
+ * A new worker in place of the one that was evicted: it holds only what storage held, is offered the interrupted run when
+ * the tab's content script announces itself, and resumes it; returns once its model has been called.
+ */
+async function resumedAfterEviction(bg1, hash) {
+    const w = await rig({ local: structuredClone(bg1.localStore), session: structuredClone(bg1.sessionStore), start: false });
+    const ready = await w.bg.send({ type: "CONTENT_READY", payload: {} }, { tab: { id: SITE.id } });
+    assert.ok((ready.adopt || []).some((a) => a.runId === hash), "the interrupted run is offered for resume");
+    void w.bg.send({ type: "RUN_READOPTED", payload: { runId: hash } }, { tab: { id: SITE.id } });
+    assert.ok(await until(() => w.asked.length >= 1), "the resumed run called the model");
+    return w;
+}
+
+// Mutation: in the .catch path of the turn's promise (sw-run-host.ts), the no-history branch calls `filesLostHeld(runId, historiesWritten)`
+// (or `filesLostHeld(runId)`) instead of `filesLostKept(runId)`. A turn whose step drained the line and whose chat_metadata call
+// throws out of the loop (the loop awaits `deps.chatMeta()` unguarded; it reads the config, and the config read fails) ends
+// with a history that stops on a call with no result, which `resumableHistory` refuses, so nothing stores the line.
+test("a turn that throws while a tool runs keeps no history: the entries stay parked and the next turn reads the line", { timeout: 30000 }, async () => {
+    let realGet;
+    const r = await rig({
+        replies: [{ content: "done" }, { tool: "chat_metadata", args: {} }],
+        onReply: (i, bg) => {
+            if (i !== 1) return;
+            realGet = bg.context.chrome.storage.sync.get;
+            bg.context.chrome.storage.sync.get = async () => { throw new Error("storage is gone"); };   // read by chatMeta, after the reply was pushed
+        },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/a.csv");
+    await settle();
+    assert.deepEqual(parkedPaths(r.bg, r.hash), ["agent/a.csv"]);
+    const before = r.asked.length;
+    r.sendNow("go on");
+    assert.ok(await until(() => r.turns() >= 2), "the second turn ended");
+    r.bg.context.chrome.storage.sync.get = realGet;
+    assert.ok(await until(r.idle(2)));
+    assert.equal(r.asked.length, before + 1, "one model call: the step that read the line, then the tool threw");
+    assert.deepEqual(linesIn(r.asked[before]), [lineOf("agent/a.csv")], "the failed turn's step drained the line");
+    const result = r.bg.tabMessages.map(([, m]) => m?.event).filter((e) => e?.kind === "agent-result" && e.id === r.hash).pop();
+    assert.ok(result?.error, "the turn failed");
+    await settle();
+    assert.deepEqual(parkedPaths(r.bg, r.hash), ["agent/a.csv"], "no history kept the line, so its entries stay parked");
+    await r.send("again", 3);
+    assert.deepEqual(linesIn(r.asked[r.asked.length - 1]), [lineOf("agent/a.csv")], "the next turn reads the line, once");
+    assert.ok(await until(() => parkedPaths(r.bg, r.hash).length === 0), "and the entries leave once that turn's history holds it");
+});
+
+// Shared by the two rows that hold the snapshot's write open: the step that drained the line is answered (with `reply`), its
+// checkpoint's snapshot write is held and never lands, the tool call hangs, the worker is evicted. Storage holds the snapshot
+// from before the drain, so the entries must still be parked and the resumed run's model must read the line exactly once.
+async function evictedWithSnapshotHeld(reply) {
+    let ran = false, held;
+    const r = await rig({
+        replies: [{ content: "done" }, reply],
+        onReply: (i, bg) => { if (i === 1) held = holdSnapshots(bg); },
+        cell: () => { ran = true; return hangs(); },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/report.md");
+    await settle();
+    r.sendNow("go on");
+    assert.ok(await until(() => ran), "the step's tool call is running");
+    await settle();
+    assert.deepEqual(linesIn(r.asked[r.asked.length - 1]), [lineOf("agent/report.md")], "the step read the line");
+    assert.ok(!JSON.stringify(r.bg.localStore).includes("was not saved"), "the held write never landed: no stored snapshot holds the line");
+    assert.deepEqual(parkedPaths(r.bg, r.hash), ["agent/report.md"], "the entries are still parked at the eviction: a snapshot that is not stored holds nothing");
+    const w = await resumedAfterEviction(r.bg, r.hash);
+    assert.equal(linesIn(w.asked[0]).filter((t) => t === lineOf("agent/report.md")).length, 1, "the resumed run's model reads the line exactly once: 0 means the entries left storage before any snapshot held the line");
+    assert.ok(await until(() => parkedPaths(w.bg, r.hash).length === 0), "once a snapshot holds the line, its entries leave");
+}
+
+// Mutation: `filesLostHeld` does not wait for `written` (its body ends `.then(() => undefined)` or drops the `.then(() => written…)`), so the
+// entries leave storage at the checkpoint instead of once the snapshot is stored. The reply has prose, so the step's
+// first checkpoint is the thought's (the non-in-flight branch, `persistRun` passed as `written`).
+test("a snapshot write held open while the worker is evicted leaves the entries parked, and the resumed run's model reads the line", { timeout: 30000 }, async () => {
+    await evictedWithSnapshotHeld({ content: "checking", tool: "python_exec", args: PY.args });
+});
+
+// Mutation: the in-flight branch of `checkpoint` (sw-run-host.ts) calls `void persistRun(...); void filesLostHeld(runId)`, dropping
+// the write from its arguments. A reply with no prose and no usage has no thought checkpoint, so the in-flight one is the
+// step's first: it is the only one that can hold the entries for the snapshot it writes.
+test("evicted during the tool call of the step that drained the line, with the in-flight snapshot's write held, the resumed run's model reads the line", { timeout: 30000 }, async () => {
+    await evictedWithSnapshotHeld({ tool: "python_exec", args: PY.args });
+});
+
+// Mutation: the in-flight branch of `checkpoint` does not call `filesLostHeld` at all (a branch that only persists and returns), or
+// calls it with a write that is not the snapshot's. Same step, nothing held: the in-flight snapshot lands holding the line,
+// so the entries must leave storage and the resumed run must not read the line a second time from them.
+test("evicted during the tool call of the step that drained the line, the resumed run's model holds the line exactly once", { timeout: 30000 }, async () => {
+    let ran = false;
+    const r = await rig({
+        replies: [{ content: "done" }, { tool: "python_exec", args: PY.args }],
+        cell: () => { ran = true; return hangs(); },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/report.md");
+    await settle();
+    r.sendNow("go on");
+    assert.ok(await until(() => ran), "the step's tool call is running");
+    assert.ok(await until(() => parkedPaths(r.bg, r.hash).length === 0), "the in-flight snapshot holds the line, so the entries left storage");
+    assert.ok(JSON.stringify(r.bg.localStore).includes("was not saved"), "and the stored snapshot does hold it");
+    const w = await resumedAfterEviction(r.bg, r.hash);
+    assert.equal(linesIn(w.asked[0]).filter((t) => t === lineOf("agent/report.md")).length, 1, "exactly once: the snapshot's copy, and no second read from the entries");
+    await settle();
+    assert.deepEqual(parkedPaths(w.bg, r.hash), []);
+});
+
+// Mutation: the settle path (the turn's `.then`) calls `filesLostHeld(runId)` with no `historiesWritten`. The turn's last step is a
+// final answer, which has no checkpoint, so its line is in no snapshot: only the history written when the turn settles holds it.
+// The session store's write is held open, so the entries must stay parked until it lands.
+test("a turn whose last step read the line keeps the entries parked until the history that holds it is written", { timeout: 30000 }, async () => {
+    const idb = holdableIdb();
+    await idb.ready;
+    const r = await rig({
+        replies: [{ content: "done" }, { content: "done" }],
+        idb: idb.factory,
+        onReply: (i) => { if (i === 1) idb.hold(); },   // the second turn's model call: the line is drained, the answer has no checkpoint
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/report.md");
+    await settle();
+    r.sendNow("go on");
+    assert.ok(await until(() => r.asked.length >= 2), "the second turn called the model");
+    assert.deepEqual(linesIn(r.asked[1]), [lineOf("agent/report.md")], "its only step read the line");
+    await settle();
+    await settle();
+    assert.deepEqual(parkedPaths(r.bg, r.hash), ["agent/report.md"], "the history is not written yet, so the entries stay");
+    idb.release();
+    assert.ok(await until(r.idle(2)), "the turn ends once the write lands");
+    assert.ok(await until(() => parkedPaths(r.bg, r.hash).length === 0), "and the entries leave with it");
+});
+
+// Mutation: `filesLostHeld` removes every parked entry instead of only the ones the drained line named (`write(runId, [])`, or no
+// filter on `read`). The snapshot write of the step's checkpoint is held while the tool call runs; during it a second write is
+// discarded and parked. The held write then lands: the first entry leaves, the second must stay for the next step.
+// (The line queued when the second one parks lists what storage holds then, the first included, since its removal waits for the
+// snapshot; the row does not pin that wording.)
+test("a write discarded during the drained step's tool call stays parked after that step's checkpoint and is read at the next step", { timeout: 30000 }, async () => {
+    let held, afterRelease;
+    const r = await rig({
+        replies: [{ content: "done" }, { tool: "python_exec", args: PY.args }],
+        onReply: (i, bg) => { if (i === 1) held = holdSnapshots(bg); },
+        cell: async (msg, bg) => {
+            await lost(bg, msg.wire.run, "agent/b.csv");
+            await settle();
+            assert.deepEqual(parkedPaths(bg, msg.wire.run), ["agent/a.csv", "agent/b.csv"], "both parked while the snapshot that holds the first one's line is still being written");
+            held.release();
+            await settle();
+            afterRelease = parkedPaths(bg, msg.wire.run);
+            return undefined;
+        },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/a.csv");
+    await settle();
+    await r.send("go on", 2);
+    assert.deepEqual(afterRelease, ["agent/b.csv"], "the checkpoint removed the entry its line named, and only that one");
+    const lines = linesIn(r.asked[r.asked.length - 1]);
+    assert.equal(lines.length, 2, "the line of the first step, and the next step's line");
+    assert.equal(lines[0], lineOf("agent/a.csv"));
+    assert.ok(lines[1].includes("'/files/agent/b.csv'"), lines[1]);
+    assert.ok(await until(() => parkedPaths(r.bg, r.hash).length === 0), "the next step's line is held by the turn's history, and its entries leave");
 });
