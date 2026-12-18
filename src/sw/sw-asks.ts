@@ -59,7 +59,7 @@ export function deadlineNote(limitMs: number, raised: boolean): string {
  *  stack cards without end; past it the call is refused without one. */
 export const MAX_ASKS_PER_STEP = 64;
 
-/** The reason a call is refused past {@link MAX_ASKS_PER_STEP}, or past a run's {@link MAX_WAITING_TASK_ASKS}. */
+/** The reason a step's call is refused past {@link MAX_ASKS_PER_STEP}. */
 export const LIMIT_REFUSED = `this step already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one step`;
 
 /** What the run hosting a step offers its asks: who to tell, whether anyone is there, and when the run ends. */
@@ -297,6 +297,12 @@ interface TaskAskState { showing: boolean; queue: (() => void)[]; rest: boolean;
 /** The most task asks one run may have waiting for the person at once, across its tasks: a refused one is not waiting. */
 export const MAX_WAITING_TASK_ASKS = 8;
 
+/** The reason a detached task's call is refused past its own {@link MAX_ASKS_PER_STEP}. */
+export const TASK_LIMIT_REFUSED = `this task already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one task`;
+
+/** The reason a task's call is refused while its run has {@link MAX_WAITING_TASK_ASKS} asks waiting. */
+export const WAITING_REFUSED = `this run already has ${MAX_WAITING_TASK_ASKS} asks waiting for the person; wait for an answer before another call that needs approval`;
+
 /** The reason a call is refused when its task was detached with `on_ask: "refuse"`. */
 export const OPTION_REFUSED = "refused without asking: this task was detached with on_ask \"refuse\"";
 
@@ -391,7 +397,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     if (st.rest) return Promise.resolve(bornSettled("denied", REST_REFUSED, "rest"));
     if (row.onAsk === "refuse") return Promise.resolve(bornSettled("denied", OPTION_REFUSED, "option"));
     // A call that would show a card while the run already has its most waiting: refused, never queued for a place.
-    if (!st.showing && waitingOf(runId) >= MAX_WAITING_TASK_ASKS) return Promise.resolve(bornSettled("denied", LIMIT_REFUSED, "limit"));
+    if (!st.showing && waitingOf(runId) >= MAX_WAITING_TASK_ASKS) return Promise.resolve(bornSettled("denied", WAITING_REFUSED, "limit"));
     return new Promise<AskOutcome>((resolve) => {
         const turn = (): void => {
             st.showing = true;
@@ -464,13 +470,13 @@ function pastLimit(run: TaskAskRun, st: TaskAskState, runId: string, seq: number
     const row = taskRowsOf(runId).find((r) => r.id === taskId);
     const step = row?.step ?? seq;
     const closing = st.closing ?? (st.closing = { id: `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`, kind: String(kind), facts: {}, state: "denied", raisedAt,
-        answeredAt: raisedAt, note: LIMIT_REFUSED, refused: "limit", refusedCount: 0, ...(run.routing === "external" ? { external: true as const } : {}),
+        answeredAt: raisedAt, note: TASK_LIMIT_REFUSED, refused: "limit", refusedCount: 0, ...(run.routing === "external" ? { external: true as const } : {}),
         task: { id: taskId, step, localStep: step, detachedAt: row ? row.startedMs + row.leaseMs : raisedAt } });
     closing.refusedCount = (closing.refusedCount ?? 0) + 1;
     const copy = { ...closing };
     run.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
     recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "limit", detail: { kind: closing.kind, seq } });
-    return { allowed: false, state: "denied", note: LIMIT_REFUSED, raisedAt, answeredAt: raisedAt, waitedMs: 0, askId: closing.id };
+    return { allowed: false, state: "denied", note: TASK_LIMIT_REFUSED, raisedAt, answeredAt: raisedAt, waitedMs: 0, askId: closing.id };
 }
 
 /**
