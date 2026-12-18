@@ -163,6 +163,18 @@ for (const [member, argsOf] of [["sh.run", () => [["python3", "x.py"]]], ["sh.pu
     });
 }
 
+// --- which code a site is checked against: a python_exec step's, and no other kind's ---
+// Only Python cells have a site rule (the tokens are Python's). A JS sandbox step carries `arguments.js`, and a JS site
+// would need a JS rule first, so any other step's code is not handed to the check at all, even one that has a `code`.
+
+test("cellCodeOf hands the check a python_exec step's code, and nothing for any other step, even one carrying a `code` argument", async () => {
+    const { cellCodeOf } = await import("../src/ask-site.ts");
+    const code = 'r = await ml.sh.run(["a"])';
+    assert.equal(cellCodeOf({ tool: "python_exec", arguments: { code } }), code);
+    for (const ev of [{ tool: "exec", arguments: { code } }, { tool: "exec", arguments: { js: code } }, { tool: "run_js", arguments: { code } }, { tool: "python_exec", arguments: { code: 5 } }, { tool: "python_exec" }, undefined])
+        assert.equal(cellCodeOf(ev), undefined, JSON.stringify(ev));
+});
+
 // --- what the worker accepts as a site ---
 
 test("askSiteOf keeps exactly the four numbers of a well-formed span and nothing a sender added", () => {
