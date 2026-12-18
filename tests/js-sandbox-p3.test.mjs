@@ -519,3 +519,19 @@ test("noTabExec's cuts: a cell with no secret in it gets no redactions and no to
     assert.ok(log?.data, `control: the log was read: ${JSON.stringify(log).slice(0, 200)}`);
     assert.deepEqual((log.data.events ?? []).filter((e) => e.kind === "scrubbed"), [], "no scrubbed record");
 }));
+
+test("a registered value split by the model's clip leaves no prefix in the record's key", T, () => withBoot({ ...REGISTERED, gates: ALWAYS, sandbox: () => ({ ok: true, value: `${"a".repeat(490)}${CELL_SECRET}`, logs: [], droppedLogChars: 0, broken: false }) }, async (env) => { const { r } = await cutRun(env, "probe"); const log = await runLog(env, r.hash); const recs = (log?.data?.events ?? []).filter((e) => e.subsystem === "tool" && e.kind === "scrubbed"); assert.equal(recs.length, 1); assert.ok(!String(recs[0].key).includes(CELL_SECRET.slice(0, 10))); }));
+
+// A registered value that spans two log lines: noTabExec scrubs each line alone, so only the loop's hook cuts it. Both
+// scrubs changed something, and the execution log still gets one record naming both.
+const SPLIT_PAIR = "first-half-q8x7\nsecond-half-z3k9";
+
+test("noTabExec's cuts: its scrub and the loop's hook both cut (a registered value spanning two log lines): ONE tool/scrubbed record, names ACME_TOKEN,SPLIT_PAIR", T, () => withBoot({ local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: CELL_SECRET }, { name: "SPLIT_PAIR", value: SPLIT_PAIR }] }, gates: ALWAYS, sandbox: () => ({ ok: true, value: CELL_SECRET, logs: [{ text: "first-half-q8x7" }, { text: "second-half-z3k9" }], droppedLogChars: 0, broken: false }) }, async (env) => {
+    const { r, out } = await cutRun(env, "probe");
+    assert.ok(out.includes("[REDACTED:SPLIT_PAIR]") && out.includes(MARK), `control: both values were cut in the model's text: ${out}`);
+    const log = await runLog(env, r.hash);
+    const recs = (log?.data?.events ?? []).filter((e) => e.subsystem === "tool" && e.kind === "scrubbed");
+    assert.deepEqual(recs.map((e) => plain(e.detail)), [{ tool: "exec", names: "ACME_TOKEN,SPLIT_PAIR" }], `one record: ${JSON.stringify(recs)}`);
+    assert.equal(recs[0].reason, "registered-secret");
+    assert.ok(!String(recs[0].key).includes(CELL_SECRET) && !String(recs[0].key).includes("first-half-q8x7\nsecond-half-z3k9"), `the key carries neither registered value: ${recs[0].key}`);
+}));
