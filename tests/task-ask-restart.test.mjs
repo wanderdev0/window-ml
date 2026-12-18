@@ -432,6 +432,60 @@ test("a task's call waits for no sandbox: while the read-back still asks the san
     await pb.catch(() => {});
 });
 
+/** A run with two tasks each with an ask stored, restarted with the sandbox silent about both cells until answered. */
+async function twoStoredThenRestart({ keep } = {}) {
+    tailAnswer = { running: true, text: "" };
+    const c = run();
+    const a = await waiting(c);
+    const b = task(c.runId);
+    const pb = call(c, b.id, { url: "https://api.example/b" });
+    await flush();
+    const oldA = storedRow(c.runId, a.id).askWaiting.id;
+    const cells = { [storedRow(c.runId, a.id).ref.cell]: "a", [storedRow(c.runId, b.id).ref.cell]: "b" };
+    const answer = {};
+    tailAnswer = (m) => (cells[m.cell] ? new Promise((r) => { answer[cells[m.cell]] = r; }) : { running: true, text: "" });
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W, keep });
+    for (let i = 0; i < 200 && !answer.a; i++) await new Promise((r) => setImmediate(r));
+    assert.ok(answer.a, "the read-back is asking the sandbox about the first cell");
+    const done = async () => { answer.a?.({ running: true, text: "" }); answer.b?.({ running: true, text: "" }); tailAnswer = { running: true, text: "" }; for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); c2.unhost(); await endTasks(c2.runId); await pb.catch(() => {}); };
+    return { a, oldA, answer, c2, done };
+}
+
+test("a task's call that arrives before its own row is read settles ended at once with no card, and its stored ask stays for the sweep", async () => {
+    const { a, oldA, answer, c2, done } = await twoStoredThenRestart();
+    try {
+        const o = await atOnce(call(c2, a.id, { url: "https://api.example/after" }));
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", "the run is not running here"]);
+        assert.deepEqual(keysOf(c2.runId), [], "no card");
+        answer.a({ running: true, text: "" });
+        for (let i = 0; i < 20 && !answer.b; i++) await new Promise((r) => setImmediate(r));
+        answer.b({ running: true, text: "" });
+        for (let i = 0; i < 20; i++) { await flush(); await new Promise((r) => setImmediate(r)); }
+        assert.deepEqual(taskEvents(c2.events).filter((e) => e.ask.task.id === a.id).map((e) => [e.ask.id === oldA, e.ask.state, e.ask.taskEnd]), [[true, "ended", "ask-lost"]], "the sweep settled the stored one, once");
+    } finally { await done(); }
+});
+
+test("a task's call whose own row is read while its facts are being kept settles the stored ask before its card shows: a new card never takes a stored ask's place", async () => {
+    let hold = null;
+    const { a, oldA, answer, c2, done } = await twoStoredThenRestart({ keep: async (v) => { if (hold) await hold; return v; } });
+    try {
+        let open;
+        hold = new Promise((r) => { open = r; });
+        const p = call(c2, a.id, { url: "https://api.example/after" });
+        await flush();
+        answer.a({ running: true, text: "" });   // its row is read now, while the call's facts are still being kept
+        for (let i = 0; i < 20 && !answer.b; i++) await new Promise((r) => setImmediate(r));
+        assert.ok(answer.b, "the read-back moved on to the other cell and waits there: the sweep has not run");
+        hold = null; open();
+        await flush(); await flush();
+        assert.deepEqual(taskEvents(c2.events).filter((e) => e.ask.task.id === a.id).map((e) => [e.ask.id === oldA, e.ask.state, e.ask.taskEnd]), [[true, "ended", "ask-lost"], [false, "pending", undefined]], "the stored one settled before the new card showed");
+        assert.notEqual(storedRow(c2.runId, a.id).askWaiting.id, oldA);
+        resolveApproval(keysOf(c2.runId)[0], { approved: true, source: "user" });
+        assert.equal((await p).state, "allowed");
+    } finally { await done(); }
+});
+
 test("a sweep that throws while it settles releases the task's call, and hosting's own sweep leaves no unhandled rejection", async () => {
     tailAnswer = { running: true, text: "" };
     const c = run();
