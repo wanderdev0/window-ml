@@ -24,7 +24,7 @@ import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
-import { onTaskEnd, taskRowsOf, type TaskEndKind } from "./sw-tasks";
+import { noteTaskAsk, onTaskEnd, takeStoredTaskAsks, taskRowsOf, type TaskEndKind } from "./sw-tasks";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -308,7 +308,7 @@ export const WAITING_REFUSED = `this run already has ${MAX_WAITING_TASK_ASKS} as
 export const OPTION_REFUSED = "refused without asking: this task was detached with on_ask \"refuse\"";
 
 const taskRuns = new Map<string, TaskAskRun>();   // state: plumbing — the runs hosting their tasks' asks; an evicted worker has none, so a task ask then cannot be raised (fails closed)
-const taskStates = new Map<string, TaskAskState>();   // state: plumbing — each task's asks by `${runId}:${taskId}`: the showing one, the queue, Deny the rest; dies with the worker (the durable copy is slice 1's later rows)
+const taskStates = new Map<string, TaskAskState>();   // state: plumbing — each task's asks by `${runId}:${taskId}`: the showing one, the queue, Deny the rest; dies with the worker (the durable copy is the task row's `rest` and `askWaiting`, sw-tasks.ts)
 const taskEnders = new Map<string, (state: "ended", note: string) => void>();   // state: plumbing — how each waiting task ask is ended without the person, by its key; apart from `enders`, which a turn's end sweeps
 
 let hearingEnds = false;   // state: plumbing — whether this module listens for task ends yet (from the first hosted run)
@@ -383,7 +383,8 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     const arrivedAt = Number.isFinite(task.arrivedAt) && task.arrivedAt <= raisedAt ? task.arrivedAt : raisedAt;
     const expiresAt = arrivedAt + (run.waitMs ?? ASK_WAIT_MS);
     const stateKey = `${runId}:${task.id}`;
-    const st = taskStates.get(stateKey) ?? taskStates.set(stateKey, { showing: false, queue: [], rest: false, count: 0 }).get(stateKey)!;
+    // An earlier worker's Deny the rest comes back from the row.
+    const st = taskStates.get(stateKey) ?? taskStates.set(stateKey, { showing: false, queue: [], rest: row.rest === true, count: 0 }).get(stateKey)!;
     // Its end was decided before the table says so (a result being scrubbed, a cancel in flight): it is not running.
     if (st.ended) return Promise.resolve(ended("ended", "the run is not running here"));
     if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) return Promise.resolve(pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt));
@@ -442,7 +443,8 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                 taskEnders.delete(key);
                 if (st.ender === ender) st.ender = undefined;
                 if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
-                if (rest) { entry.rest = true; st.rest = true; }
+                noteTaskAsk(runId, task.id, { cleared: id });
+                if (rest) { entry.rest = true; st.rest = true; noteTaskAsk(runId, task.id, { rest: true }); }
                 void withKept(run, note, note && "[withheld: the registered secrets could not be read]", (n) => { resolve(settle(state, n, false, taskEnd)); advance(); });
             };
             const ender = (end: TaskEndKind): void => finish("ended", "the run is not running here", false, end);
@@ -462,14 +464,40 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                     const o = typeof d === "object" && d ? d : { approved: !!d };
                     if (o.cancelled) return finish("cancelled", o.feedback || "the run was cancelled");
                     if (o.approved) return finish("allowed");
-                    finish("denied", o.feedback, o.rest === true);
+                    // Only the person's answer denies the rest: a policy's, the worker's or an external one denies this call.
+                    finish("denied", o.feedback, o.rest === true && o.source === "user");
                 },
             });
             emit();
+            // The row keeps what the event keeps of it, so a worker that dies before it settles leaves it to the sweep.
+            noteTaskAsk(runId, task.id, { askWaiting: { ...entry } });
         };
         if (st.showing) st.queue.push(turn); else turn();
     });
 }
+
+/**
+ * Settle each task ask an earlier worker left waiting (ASYNC_CALLS.md, "After a worker eviction"): `ended`, with `taskEnd`
+ * `ask-lost` when its task survived and `restart` when it did not, each once, one event each, and nothing performed. The
+ * run must be hosted ({@link hostTaskAsks}): one that is not keeps its stored asks for when it is.
+ * @param runId the run
+ * @returns how many it settled
+ */
+export async function sweepTaskAsks(runId: string): Promise<number> {
+    if (!taskRuns.has(runId)) return 0;
+    const taken = await takeStoredTaskAsks(runId);
+    const run = taskRuns.get(runId);
+    for (const { ask, end } of taken) {
+        const answeredAt = Date.now();
+        const copy: StepAsk = { ...ask, state: "ended", taskEnd: end, answeredAt };
+        run?.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
+        recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end } });
+    }
+    return taken.length;
+}
+
+/** Forget every task ask this worker holds, as an evicted worker does (the stored rows stay): for tests. */
+export function dropAllTaskAskMemory(): void { taskRuns.clear(); taskStates.clear(); taskEnders.clear(); }
 
 /**
  * How many of a run's task asks are waiting for the person now: one at most per task.
