@@ -15,7 +15,7 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostTaskAsks, raiseAsk, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { hostTaskAsks, raiseAsk, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { detachTask, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
@@ -67,6 +67,18 @@ test("the refusal reasons are the ruled strings", () => {
     assert.equal(LIMIT_REFUSED, `this step already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one step`);
     assert.equal(MAX_ASKS_PER_STEP, 64);
     assert.equal(MAX_WAITING_TASK_ASKS, 8);
+});
+
+test("a task's own 64 names the task, not the step, and its figure is the constant", () => {
+    assert.equal(TASK_LIMIT_REFUSED, "this task already asked 64 times; make fewer calls that need approval in one task");
+    assert.ok(TASK_LIMIT_REFUSED.includes(` ${MAX_ASKS_PER_STEP} `));
+    assert.notEqual(TASK_LIMIT_REFUSED, LIMIT_REFUSED, "the step path keeps its own sentence");
+});
+
+test("a run's 8 waiting names the waiting asks, not 64, and its figure is the constant", () => {
+    assert.equal(WAITING_REFUSED, "this run already has 8 asks waiting for the person; wait for an answer before another call that needs approval");
+    assert.ok(WAITING_REFUSED.includes(` ${MAX_WAITING_TASK_ASKS} `));
+    assert.ok(!WAITING_REFUSED.includes(String(MAX_ASKS_PER_STEP)), "no figure that is false here");
 });
 
 // --- on_ask ---
@@ -141,7 +153,7 @@ test("past a task's 64 asks the next call is refused for the limit, with no card
             await o;
         }
         const o = await settledNow(call(c));
-        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", LIMIT_REFUSED]);
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", TASK_LIMIT_REFUSED]);
         await flush();
         assert.deepEqual(keysOf(c.runId), []);
         bornSettled(c, o, "limit");
@@ -155,7 +167,7 @@ test("born-settled refusals count toward the 64, and past it later refusals stor
         assert.equal(askIds(c.events).size, MAX_ASKS_PER_STEP, "each of the 64 is its own record");
         const past = [];
         for (let i = 0; i < 3; i++) past.push(await settledNow(call(c)));
-        for (const o of past) assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", LIMIT_REFUSED], "the cell gets its reason every time");
+        for (const o of past) assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", TASK_LIMIT_REFUSED], "the cell gets its reason every time");
         assert.equal(askIds(c.events).size, MAX_ASKS_PER_STEP + 1, "one closing entry, not three");
         const closing = c.events.filter((e) => e.kind === "agent-task-ask" && e.ask.refused === "limit");
         assert.equal(new Set(closing.map((e) => e.ask.id)).size, 1);
@@ -175,7 +187,7 @@ test("a run with 8 task asks waiting refuses a 9th task's call for the limit, wi
         assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS);
         const ninth = task(c.runId);
         const o = await settledNow(call(c, ninth));
-        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", LIMIT_REFUSED]);
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", WAITING_REFUSED]);
         await flush();
         assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS, "no ninth card");
         const mine = eventsFor(c.events, o.askId);
