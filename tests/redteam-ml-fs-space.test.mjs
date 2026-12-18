@@ -1956,7 +1956,7 @@ test("RED TEAM (no-tab, writes on): an exec naming ml.fs in a run with no tab is
         fetches: [],
         between: (i, { bg }) => { if (i === 0) bg.closeTab(7); },
     });
-    assert.match(r.results[0] ?? "", /^Error: this run has no tab, so a script here has no `document` or page\./, `the model read ${JSON.stringify(r.results[0])}`);
+    assert.match(r.results[0] ?? "", /^Error: this run has no tab, so a script here has no `document` or page, and `exec` runs only scripts that use neither\./, `the model read ${JSON.stringify(r.results[0])}`);
     assert.deepEqual(r.bg.runtimeSent.filter((m) => m.type === "FS_CALL" || m.type === "FS_END"), [], "a no-tab run's ml.fs script opened a channel to a session's files");
     const toPage = r.bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "exec" && !m.payload.renderOnly && !m.payload.precheck && !m.payload.readonlyTry);
     assert.deepEqual(toPage, [], "a no-tab run's exec reached a page");
