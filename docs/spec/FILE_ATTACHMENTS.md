@@ -1030,7 +1030,8 @@ preview, like any other exec value.
 - **A worker evicted mid-file.** A commit is atomic: an uncommitted file's pending part is discarded when its writer
   goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the model is told which file was not
   written: it reads a line naming the file at its next step when a turn is live, else at the start of the next turn
-  (BUILT 2026-12-18; `src/sw/sw-files-lost.ts`). Nothing is half-written. An open that truncates (Python's `w`, `w+`)
+  (BUILT 2026-12-18; `src/sw/sw-files-lost.ts`). The line can be read twice if the worker dies between the drain
+  and the removal, and a parked line not yet read is lost with a browser restart. Nothing is half-written. An open that truncates (Python's `w`, `w+`)
   replaces the file at its writer's close too, never at the open: a cell that dies between the two leaves the file as it
   was (BUILT; the mount holds the open's truncate for the writer, `src/python/files-mount.ts`). BUILT: each discard is a
   run log record (`files` `discarded`, its path) and a stored note of the path and the time, the newest 50 per session,

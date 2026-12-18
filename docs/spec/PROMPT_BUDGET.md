@@ -753,6 +753,6 @@ characters. Before, the discard reached only the run log and a stored note, and 
 | `[files: 2 files were not saved: each was opened for writing and never closed. Nothing of those writes was kept: '/files/agent/a.csv', '/files/agent/b.csv'.]` (two paths, typical) | 156 | ~39 |
 | the same line with 10 paths of 120 characters named (fixed text 146 + 10 × 120) | 1,346 | ~337 |
 
-Paid only by a run that had a write discarded, once, as the line the model reads at its next step or at the start of
-the next turn; nothing is added to the system prompt or the tool definitions. `tests/files-lost-line.test.mjs` pins the
+Paid only by a run that had a write discarded, as the line the model reads at its next step or at the start of the
+next turn (twice if the worker dies between the drain and the removal); nothing is added to the system prompt or the tool definitions. `tests/files-lost-line.test.mjs` pins the
 rows.
