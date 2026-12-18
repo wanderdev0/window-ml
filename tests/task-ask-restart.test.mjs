@@ -463,6 +463,8 @@ test("a task's call that arrives before its own row is read settles ended at onc
         answer.b({ running: true, text: "" });
         for (let i = 0; i < 20; i++) { await flush(); await new Promise((r) => setImmediate(r)); }
         assert.deepEqual(taskEvents(c2.events).filter((e) => e.ask.task.id === a.id).map((e) => [e.ask.id === oldA, e.ask.state, e.ask.taskEnd]), [[true, "ended", "ask-lost"]], "the sweep settled the stored one, once");
+        assert.equal(await c2.asks.sweepTaskAsks(c2.runId), 0, "a second sweep settles nothing");
+        assert.equal(taskEvents(c2.events).filter((e) => e.ask.id === oldA).length, 1, "run.json closes the old ask exactly once: its one ended event, and no other");
     } finally { await done(); }
 });
 
