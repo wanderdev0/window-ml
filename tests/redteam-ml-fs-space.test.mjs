@@ -13,6 +13,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { snapshotOf } from "./hide-snapshot.mjs";
+import { runOn } from "./isolated-harness.mjs";
 import { isoServer, ISO_REFUSED, fsArgsOk } from "../src/sw/iso-channel.ts";
 import { FS_CALL_FAILED, fsCallFor, withNoSpace } from "../src/sw/sw-fs-call.ts";
 import { fsServer, FS_HINT_MAX, FS_CHANNELS_MAX, FS_IDLE_MS } from "../src/session/fs-serve.ts";
@@ -1814,4 +1815,33 @@ test("RED TEAM: fs-serve answers EROFS for copyFile on a channel without one, wh
     assert.deepEqual(await refused.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EACCES" });
     const odd = fsServer(() => ({ ...base, copyFile: async () => { throw new Error("rule boom"); } }), () => 0);
     assert.deepEqual(await odd.call("k1", "s1", "copyFile", ["agent/a", "agent/b", "w", 1]), { code: "EIO" });
+});
+
+// --- writes on (the switch branch): the two production switches, and the mounts table ---
+
+test("RED TEAM (writes on, production): the worker's exec of a worker-built run carries ml.fs's write ops to the offscreen document over the run's own channel", T, async () => {
+    const js = "const out = {}; try { await ml.fs.writeFile('/files/agent/p.txt', 'x'); out.w = 'ok'; } catch (e) { out.w = e.code ?? e.message; } return JSON.stringify(out);";
+    const r = await runOn("userScripts", [() => js], {});
+    const calls = r.bg.runtimeSent.filter((m) => m.type === "FS_CALL");
+    const ops = calls.map((m) => m.op);
+    assert.ok(ops.includes("begin"), `a production exec's write reached no channel (ops ${JSON.stringify(ops)}; result ${JSON.stringify(r.results[0])}) — a production write switch is off`);
+    for (const m of calls) {
+        assert.equal(m.session, r.hash, "a write op named a session other than the run's");
+        assert.deepEqual(Object.keys(m).sort(), ["args", "key", "op", "session", "type"], `a write FS_CALL carries a field of the script's: ${JSON.stringify(m)}`);
+    }
+    assert.equal(/EROFS/.test(r.results[0] ?? ""), false, `the production worker refused a write EROFS: ${JSON.stringify(r.results[0])}`);
+});
+
+test("RED TEAM (writes on, production): ml.current.mounts promises exec a write on /files/agent only when the write switches are on, and never on /files/attached", T, async () => {
+    await import("fake-indexeddb/auto");
+    globalThis.chrome ??= {};
+    globalThis.chrome.storage ??= {};
+    globalThis.chrome.storage.sync = { get: async (d) => ({ ...d, filesQuotaMB: 4 }) };
+    const { mountRows } = await import("../src/sw/sw-current-mounts.ts");
+    const rows = mountRows({ quota: 4 * MiB, used: 0 });
+    const agent = rows.find((r) => r[0] === "/files/agent");
+    const attached = rows.find((r) => r[0] === "/files/attached");
+    assert.deepEqual(attached, ["/files/attached", "attachments", "r", "r", "this session", null, null]);
+    assert.equal(agent[2], "rw", `the mounts table tells exec /files/agent is ${agent[2]}`);
+    assert.equal(agent[3], "rw", "python's /files/agent is rw");
 });
