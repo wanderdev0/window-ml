@@ -737,4 +737,42 @@ test("a page-built run's fetch_url is not leased: its factory has no expect_ms, 
     assert.match(textOf(await p), /page body/);
 });
 
+// --- rows the review's surviving mutants asked for ---
+
+test("a task cancel aborts a fetch that is still waiting behind another fetch of the same URL: its request is never made", T, async () => {
+    const r = run();
+    const u = r.url("dup");
+    const h = hold(u);
+    r.approve(u);
+    const first = idOf(await r.tool.run({ url: u }));
+    const second = idOf(await r.tool.run({ url: u }));
+    assert.match(first, TASK_ID);
+    assert.match(second, TASK_ID, "positive control: the second detached too, behind the first");
+    assert.equal(requests.filter((q) => q.url === u).length, 1, "positive control: only the first is on the wire");
+    assert.match(String(await taskAction(r.runId, { op: "cancel", id: second })), new RegExp(`^task ${second}: ${FL.fetchCancelText()}`));
+    h.release("first body");
+    await wait(60);
+    assert.equal(requests.filter((q) => q.url === u).length, 1, "FAILS without the abort reaching the hop's wait: the cancelled fetch goes on the wire when the first finishes");
+    await r.close();
+});
+
+test("a task cancel while the ask reader's model call runs aborts that call's request", T, async () => {
+    SYNC.model = "reader-model";   // the reader needs a model configured; removed below so no other row sees it
+    try {
+        const r = run();
+        const u = r.url("ask-page");
+        sites.set(u, () => reply(u, "the page says forty-two"));
+        r.approve(u);
+        const chat = hold(SYNC.chatUrl);
+        const out = await r.tool.run({ url: u, ask: "what does it say?" });
+        const id = idOf(out);
+        assert.match(id, TASK_ID, `positive control: the call detached while the reader's model call is held: ${textOf(out)}`);
+        assert.ok(chat.signal, "positive control: the reader's request is on the wire");
+        assert.equal(chat.aborted, false);
+        await taskAction(r.runId, { op: "cancel", id });
+        assert.equal(chat.aborted, true, "FAILS without the signal handed to the model call: the reader keeps running after a cancel");
+        await r.close();
+    } finally { delete SYNC.model; }
+});
+
 test.after(() => dropAllTaskMemory());
