@@ -11,6 +11,7 @@ import { OUTPUT_CAP, resolveOutputCap } from "../contract/contract-pointers";
 import { NotInDialect, Denied, describeSwaps, type PrintSwap } from "../readonly-exec";
 import { clipOut, clipValue, elPath } from "../dom/dom";
 import { suspiciousArgsWarning } from "./security";
+import type { RedactionCut } from "../secret-registry";
 
 // In an approval prompt the DATA SOURCE (which sheet/table/image/url this call touches) is what
 // the human most needs to see — but a long `code`/`js` blob renders first by insertion order and
@@ -127,7 +128,11 @@ export function formatReadonlyExec(result: unknown, logs: string[],
     dropped = 0,
     /** The call's own `maxChars`. A SMALLER cap is honoured here as the approved path honours it; a larger one never
      *  reaches this path (a raise is refused the read-only try, so it goes to the human), and is held at the default. */
-    maxChars?: unknown): { result: string; elements?: Node[]; render?: RenderDescriptor } {
+    maxChars?: unknown,
+    /** Where a scrub before this call cut (SECRET_HANDLES.md, "Cuts made inside a tool"): each log line's, offsets in that
+     *  line, and the value's, offsets in its text. Placed HERE, where each part is placed and cut: a cut moves to where its
+     *  part lands in `result`, and one whose marker the model's clip does not keep whole is dropped. */
+    cuts?: { console?: readonly (readonly RedactionCut[] | undefined)[]; value?: readonly RedactionCut[] }): { result: string; elements?: Node[]; render?: RenderDescriptor; redactions?: RedactionCut[] } {
     const after = (lines?: string[]) => lines?.length ? `\n${lines.join("\n")}` : "";
     /** The notes for the substitutions that START inside the first `cut` characters of `text`: each is found by its own
      *  JSON, in print order, so the same view printed twice is two places, not one. */
@@ -150,6 +155,16 @@ export function formatReadonlyExec(result: unknown, logs: string[],
     const joined = overNote ? `${kept}\n${overNote}` : kept;
     const logged = logs.length ? `console:\n${clipOut(kept, MODEL_CAP)}${after(notesWithin(kept, prints?.console, MODEL_CAP))}${overNote ? `\n${overNote}` : ""}` : "";
     const withLogs = (value: string) => logged ? `${logged}\n\nvalue: ${value}` : value;
+    /** `cs` (offsets in a text of which the first `shown` characters reach the result) moved `by`, each kept whole. */
+    const fit = (cs: readonly RedactionCut[] | undefined, by: number, shown: number): RedactionCut[] =>
+        (cs ?? []).filter(([at, name]) => at + `[REDACTED:${name}]`.length <= shown).map(([at, name]) => [at + by, name]);
+    let lineAt = 0;
+    const consoleCuts = logged ? logs.flatMap((line, k) => { const c = fit(cuts?.console?.[k], "console:\n".length + lineAt, Math.min(kept.length, MODEL_CAP) - lineAt); lineAt += line.length + 1; return c; }) : [];
+    /** The cuts of the console and of the value (`value` long, `valueCuts` in it), as offsets in `withLogs(…)`. */
+    const marks = (value?: { length: number; cuts?: readonly RedactionCut[] }): { redactions?: RedactionCut[] } => {
+        const all = [...consoleCuts, ...(value ? fit(value.cuts, logged ? logged.length + "\n\nvalue: ".length : 0, Math.min(value.length, MODEL_CAP)) : [])];
+        return all.length ? { redactions: all } : {};
+    };
     // The PANEL's notes cover what the panel shows, which is more than the model was sent.
     const consoleNotes = notesWithin(joined, prints?.console, UI_OUT_CAP);
     // The panel keeps more of the value than the model's 500 characters, and marks where the model's copy ended.
@@ -163,7 +178,7 @@ export function formatReadonlyExec(result: unknown, logs: string[],
         ...(v.notes.length ? { valueNotes: v.notes } : {}),
     });
     if (typeof Element !== "undefined" && result instanceof Element) {
-        return { result: withLogs(elPath(result)), elements: [result] };
+        return { result: withLogs(elPath(result)), elements: [result], ...marks() };
     }
     const isNodes = !!result && (
         (typeof NodeList !== "undefined" && result instanceof NodeList) ||
@@ -172,12 +187,12 @@ export function formatReadonlyExec(result: unknown, logs: string[],
     );
     if (isNodes) {
         const nodes = Array.from(result as ArrayLike<Node>);
-        return { result: withLogs(`${nodes.length} element(s)`), elements: nodes.slice(0, 50) };
+        return { result: withLogs(`${nodes.length} element(s)`), elements: nodes.slice(0, 50), ...marks() };
     }
     let full: string;
     if (result === undefined) full = "(undefined)";
     else if (typeof result === "object") { try { full = JSON.stringify(result); } catch { full = String(result); } }
     else full = String(result);
     const v = clipValue(full, MODEL_CAP, UI_OUT_CAP);
-    return { result: withLogs(v.model + after(notesWithin(full, prints?.value, MODEL_CAP))), render: render({ ...v, notes: notesWithin(full, prints?.value, UI_OUT_CAP) }) };
+    return { result: withLogs(v.model + after(notesWithin(full, prints?.value, MODEL_CAP))), render: render({ ...v, notes: notesWithin(full, prints?.value, UI_OUT_CAP) }), ...marks({ length: full.length, cuts: typeof result === "string" ? cuts?.value : undefined }) };
 }
