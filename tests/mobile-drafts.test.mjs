@@ -398,6 +398,7 @@ test("a second press is refused from drafts.ts state, so a remounted composer ca
     await settle(); await settle();
     assert.equal(D.draftOf("rt:a"), "hello", "the held write failed, so the box kept the text");
     assert.equal(D.sendInFlightFromBox("rt:a", "hello"), true, "and the same text cannot be sent again until the answer");
+    assert.equal(D.sendInFlightFromBox("rt:a", " hello \n"), true, "the composer asks with the box's raw text, the held entry is trimmed: still refused");
     assert.equal(D.sendInFlightFromBox("rt:a", "other"), false, "other text can");
     assert.equal(D.sendInFlightFromBox("rt:b", "hello"), false, "another session can");
     release({ ok: true });
@@ -413,6 +414,43 @@ test("a second press is refused from drafts.ts state, so a remounted composer ca
     assert.equal(D.sendInFlightFromBox("rt:a", "again"), false, "the box no longer holds it, so a new press is a new message");
     release2({ ok: true });
     await p2;
+});
+
+test("an image-only send never blocks the next image-only send: the box's empty text is never taken as in flight", async () => {
+    // A photo sent with no words calls sendHeld(key, ""). The attachments were already taken from the box (att.take()),
+    // so the same images cannot go twice; refusing "" would silently drop a second photo sent during a long answer.
+    const D = await start();
+    let release;
+    const p = D.sendHeld("rt:a", "", () => new Promise((r) => { release = r; }));
+    assert.equal(D.sendInFlightFromBox("rt:a", ""), false, "while the held write runs");
+    await D.draftsSettled("rt:a"); await settle();
+    assert.equal(D.sendInFlightFromBox("rt:a", ""), false, "after the held write landed, the answer still pending");
+    assert.equal(D.sendInFlightFromBox("rt:a", "  "), false, "whitespace is empty too");
+    release({ ok: true });
+    await p;
+});
+
+test("a reason listener that throws does not jam the key or raise an unhandled rejection: the next save still lands", async () => {
+    const stray = [];
+    const onStray = (e) => stray.push(e);
+    process.on("unhandledRejection", onStray);
+    try {
+        const D = await start();
+        const off = D.onDraftsNotSaved(() => { throw new Error("listener broke"); });
+        let broken = true;
+        faults((op) => broken && op === "setItem");
+        D.saveDraft("rt:a", "lost write");
+        await D.draftsSettled("rt:a");
+        await settle(); await settle();
+        assert.match(D.draftsNotSaved(), /disk says no to setItem/);
+        broken = false;
+        D.saveDraft("rt:a", "kept");
+        await D.draftsSettled("rt:a");
+        assert.equal(store.get("wml-draft:rt:a"), "kept");
+        await settle(); await settle();
+        assert.deepEqual(stray, []);
+        off();
+    } finally { process.off("unhandledRejection", onStray); }
 });
 
 // --- upgrade ---

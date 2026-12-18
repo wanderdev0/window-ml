@@ -168,9 +168,12 @@ function emptyIfSame(key: string, text: string): boolean {
 /** Whether pressing send for `key` with `text` would send what is already on its way: a send of that text is in
  *  flight and its box was NOT emptied (its held write is still running, or failed so the box kept the text). The
  *  composer asks this, not a ref of its own, so a composer remounted mid-send cannot send the same text twice. Once the
- *  box was emptied, the same words typed again are a new message. */
+ *  box was emptied, the same words typed again are a new message. Empty text is never in flight: an image-only send
+ *  took its images from the box already, so refusing "" would only drop the next photo sent during a long answer. */
 export function sendInFlightFromBox(key: string, text: string): boolean {
-    return (held.get(key) ?? []).some((h) => !h.emptied && h.text.trim() === text.trim());
+    const t = text.trim();
+    if (!t) return false;
+    return (held.get(key) ?? []).some((h) => !h.emptied && h.text.trim() === t);
 }
 
 /** Send, holding the text until `send` resolves. The held record is written FIRST and the box is emptied only when
