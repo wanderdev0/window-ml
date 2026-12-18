@@ -66,12 +66,12 @@ test("a Python cell waiting on a nested ask reads that the extension restarted, 
                 return undefined;
             });
         });
-        // Approves the run's own python_exec gate only; the nested `sheet` ask is another tool and stays unanswered.
+        // Approves the run's own python_exec gate only; the nested `fetch` ask is another tool and stays unanswered.
         stopApprover = approveGates(ext);
         const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url?.startsWith(u))?.id, site.url);
-        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "read the sheet", hud: "quiet", surface: "hud" }, { approvalRouting: "both" }), tabId);
+        await ext.sw.evaluate((id) => globalThis.__mlStartUserRunForTest(id, { task: "read the page", hud: "quiet", surface: "hud" }, { approvalRouting: "both" }), tabId);
 
-        // The nested ask is up and unanswered: a gate with an askId for the sheet.
+        // The nested ask is up and unanswered: a gate with an askId for the fetch.
         await expect.poll(
             () => ext.sw.evaluate(() => (/** @type {any} */ (globalThis).__mlApprovals?.list?.() ?? []).filter((/** @type {any} */ g) => g.askId).map((/** @type {any} */ g) => g.tool)),
             { timeout: 60_000, message: "the cell's ml.fetch call raised a nested ask" },
