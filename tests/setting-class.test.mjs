@@ -49,7 +49,7 @@ test("the model may change a setting only with a row in DevTools Settings, and n
     const everywhere = Object.fromEntries(KEYS.map((k) => [k, { tab: "advanced" }]));
     for (const k of [...ofClass("secret"), ...ofClass("gate")]) assert.equal(modelWritable(k, everywhere), false, k);
     assert.equal(modelWritable("notASetting", { notASetting: { tab: "advanced" } }), false);
-    assert.equal(KEYS.filter((k) => modelWritable(k)).length, 58);
+    assert.equal(KEYS.filter((k) => modelWritable(k)).length, 59);
 });
 
 test("the secrets and the gate keys are exactly the ruled ones", async () => {
@@ -60,7 +60,7 @@ test("the secrets and the gate keys are exactly the ruled ones", async () => {
     assert.deepEqual([...SECRET_KEYS, "pageApprovalDomains"].sort(), RULED);
     assert.deepEqual(ofClass("secret"), RULED);
     assert.deepEqual(ofClass("gate"), ["autoApprovePython", "autoApproveReadonly", "autoApproveSelfSource", "scrubPersonInput", "shellRevealsAllow"]);
-    assert.equal(ofClass("guarded").length, 25);
+    assert.equal(ofClass("guarded").length, 26);
 });
 
 test("no shell key and not agentStartPage is ever ordinary, so no setting allow frees one", () => {
@@ -120,9 +120,9 @@ test("a backup an older version wrote, changing every setting, lists the 30 guar
     const plan = planRestore(payload, { sync: { ...DEFAULT_CONFIG, apiKey: "sk-mine" }, local: { ml_site_schema: SITE_SCHEMA } });
     const sync = plan.changes.filter((c) => c.area === "sync");
     const risky = sync.filter((c) => c.group === "risky").map((c) => c.key).sort();
-    // Written before shellRevealsAllow, taskNotifyOnly, taskTurnChainMax, filesQuotaMB and scrubPersonInput existed, so it changes every
+    // Written before shellRevealsAllow, taskNotifyOnly, taskTurnChainMax, filesQuotaMB, scrubPersonInput and functionSurface existed, so it changes every
     // key but those, which the restore leaves as they are.
-    const LATER = ["shellRevealsAllow", "taskNotifyOnly", "taskTurnChainMax", "filesQuotaMB", "scrubPersonInput"];
+    const LATER = ["shellRevealsAllow", "taskNotifyOnly", "taskTurnChainMax", "filesQuotaMB", "scrubPersonInput", "functionSurface"];
     assert.deepEqual(risky, KEYS.filter((k) => SETTING_CLASSES[k].class !== "ordinary" && !LATER.includes(k)).sort());
     assert.equal(risky.length, 30);
     for (const k of LATER) assert.equal(sync.some((c) => c.key === k), false, `a backup without ${k} changes nothing of it`);
