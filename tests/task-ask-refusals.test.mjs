@@ -19,7 +19,7 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostTaskAsks, raiseAsk, taskAskLogOf, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { hostAsks, hostTaskAsks, raiseAsk, taskAskLogOf, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { detachTask, taskRowsOf, hydrateTasks } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const { currentLogRecords } = await import("../src/agent/current-context.ts");
@@ -418,4 +418,73 @@ test("run log, as the model reads it (ml.current.log): the whole task-ask-refuse
         assert.deepEqual(seen, [{ ts: raw.t, level: "warn", subsystem: "consent", kind: "task-ask-refused", reason: "option", detail: { kind: "fetch", seq: c.seq, cause: "option" } }]);
         for (const k of ["key", "tab", "origin", "run"]) assert.equal(k in seen[0], false, `no ${k}`);
     } finally { c.unhost(); }
+});
+
+// --- the run log past the 64: one record for a task, one for a step, however many calls are refused ---
+
+const limitLog = async (runId, kind) => (await consentLog(runId)).filter((e) => e.kind === kind && e.reason === "limit");
+
+test("run log: 66 calls from one task write one task-ask limit record, and calls 65 and 66 still read TASK_LIMIT_REFUSED", async () => {
+    const c = run("refuse");
+    try {
+        const outcomes = [];
+        for (let i = 0; i < MAX_ASKS_PER_STEP + 2; i++) outcomes.push(await settledNow(call(c)));
+        for (const o of outcomes.slice(MAX_ASKS_PER_STEP)) assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", TASK_LIMIT_REFUSED], "calls 65 and 66: the cell reads the limit's words byte for byte");
+        assert.deepEqual((await limitLog(c.runId, "task-ask")).map((e) => e.detail), [{ kind: "fetch", seq: c.seq }], "one record, written when the closing ask is made");
+        const closing = c.events.filter((e) => e.kind === "agent-task-ask" && e.ask.refused === "limit").at(-1);
+        assert.equal(closing.ask.refusedCount, 2, "the second refusal is counted on the closing ask, not logged again");
+    } finally { c.unhost(); }
+});
+
+test("run log: two tasks of one run past their 64 each write their own one task-ask limit record", async () => {
+    const c = run("refuse");
+    try {
+        const other = task(c.runId, 4, "refuse");
+        for (const id of [c.id, other]) for (let i = 0; i < MAX_ASKS_PER_STEP + 3; i++) await settledNow(call(c, id));
+        assert.equal((await limitLog(c.runId, "task-ask")).length, 2, "one per task, not one per run and not one per call");
+    } finally { c.unhost(); }
+});
+
+/** A run hosting attached step asks (the step's own calls, not a task's), with the log mocked above. */
+function stepRun(runId = `run-s-${++n}`) {
+    const ctl = new AbortController();
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 4, running: () => true });
+    return { runId, unhost };
+}
+/** Fill step `seq` to its 64 with asks left waiting, then make `extra` more calls; their outcomes. */
+async function pastStepCap(runId, seq, extra) {
+    for (let i = 0; i < MAX_ASKS_PER_STEP; i++) void raiseAsk(runId, seq, { kind: "sh", facts: FACTS });
+    const past = [];
+    for (let i = 0; i < extra; i++) past.push(await settledNow(raiseAsk(runId, seq, { kind: "sh", facts: FACTS })));
+    return past;
+}
+
+test("run log: 66 asks in one attached step write one consent ask limit record, and calls 65 and 66 still read LIMIT_REFUSED", async () => {
+    const s = stepRun();
+    try {
+        const past = await pastStepCap(s.runId, 3, 2);
+        for (const o of past) assert.deepEqual([o.allowed, o.state, o.note], [false, "limit", LIMIT_REFUSED], "calls 65 and 66: the cell reads the limit's words byte for byte");
+        assert.deepEqual((await limitLog(s.runId, "ask")).map((e) => e.detail), [{ kind: "sh", seq: 3 }]);
+    } finally { s.unhost(); }
+});
+
+test("run log: two attached steps past their 64 each write one consent ask limit record", async () => {
+    const s = stepRun();
+    try {
+        await pastStepCap(s.runId, 3, 3);
+        await pastStepCap(s.runId, 5, 3);
+        assert.deepEqual((await limitLog(s.runId, "ask")).map((e) => e.detail.seq), [3, 5]);
+    } finally { s.unhost(); }
+});
+
+test("run log: the step's one-record mark goes with its turn: the same run and seq hosted again writes its limit record again", async () => {
+    const runId = `run-s-${++n}`;
+    const first = stepRun(runId);
+    await pastStepCap(runId, 3, 2);
+    first.unhost();
+    const again = stepRun(runId);
+    try {
+        await pastStepCap(runId, 3, 2);
+        assert.equal((await limitLog(runId, "ask")).length, 2, "one per hosting: the mark was cleared with the step's asks, so it does not grow across turns");
+    } finally { again.unhost(); }
 });
