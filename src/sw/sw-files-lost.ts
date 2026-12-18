@@ -95,12 +95,15 @@ export function filesLostLine(entries: Pick<LostEntry, "path" | "chars">[]): str
 
 /**
  * Put the run's parked entries before its model as one inbox item, replacing the item an earlier park queued this turn.
+ * An entry a drained line already named is left out: storage holds it until the write that stores the line lands.
  * Nothing happens with no live turn: the next turn's {@link openFilesLost} queues them.
  * @param runId the run
- * @param list every parked entry
+ * @param parkedNow every parked entry
  */
-function queueLine(runId: string, list: LostEntry[]): void {
+function queueLine(runId: string, parkedNow: LostEntry[]): void {
     const inbox = runInboxes.get(runId);
+    const read = new Set([...(drained.get(runId) ?? []), ...(leaving.get(runId) ?? [])].map(entryKey));
+    const list = parkedNow.filter((e) => !read.has(entryKey(e)));
     if (!inbox || !list.length) return;
     const item = { text: filesLostLine(list), notice: "files" as const, lost: list };
     const at = inbox.queue.findIndex((it) => it.notice === "files");
@@ -131,6 +134,12 @@ export function openFilesLost(runId: string): Promise<void> {
 /** The entries each run's drained line named, not yet held by a snapshot: removed from storage at the next checkpoint. */
 const drained = new Map<string, LostEntry[]>();   // state: plumbing — lost with the worker, which leaves the entries parked
 
+/** The entries each run's stored line named, whose removal from storage is waiting on that write: named by no new line. */
+const leaving = new Map<string, LostEntry[]>();   // state: plumbing — lost with the worker, which leaves the entries parked
+
+/** One entry's identity: a path parked again later is another entry. */
+const entryKey = (e: LostEntry): string => `${e.at}\u0000${e.path}`;
+
 /**
  * A step drained the line: the entries it named leave storage at the step's checkpoint ({@link filesLostHeld}), not now.
  * @param runId the run
@@ -150,6 +159,7 @@ export function filesLostHeld(runId: string, written?: Promise<unknown> | (() =>
     const read = drained.get(runId);
     if (!read?.length) return Promise.resolve();
     drained.delete(runId);
+    leaving.set(runId, [...(leaving.get(runId) ?? []), ...read]);
     return Promise.resolve().then(() => (typeof written === "function" ? written() : written)).catch(() => undefined).then(() => filesLostRead(runId, read));
 }
 
@@ -168,8 +178,10 @@ export function filesLostKept(runId: string): void {
  */
 function filesLostRead(runId: string, read: LostEntry[]): Promise<void> {
     return serial(runId, async () => {
-        const gone = new Set(read.map((e) => `${e.at}\u0000${e.path}`));
-        await write(runId, (await stored(runId)).filter((e) => !gone.has(`${e.at}\u0000${e.path}`)));
+        const gone = new Set(read.map(entryKey));
+        await write(runId, (await stored(runId)).filter((e) => !gone.has(entryKey(e))));
+        const still = (leaving.get(runId) ?? []).filter((e) => !gone.has(entryKey(e)));
+        if (still.length) leaving.set(runId, still); else leaving.delete(runId);
     });
 }
 
@@ -179,5 +191,6 @@ function filesLostRead(runId: string, read: LostEntry[]): Promise<void> {
  */
 export function forgetFilesLost(runId: string): Promise<void> {
     drained.delete(runId);
+    leaving.delete(runId);
     return serial(runId, () => write(runId, []));
 }
