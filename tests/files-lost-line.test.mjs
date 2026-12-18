@@ -691,8 +691,6 @@ test("a turn whose last step read the line keeps the entries parked until the hi
 // Mutation: `filesLostHeld` removes every parked entry instead of only the ones the drained line named (`write(runId, [])`, or no
 // filter on `read`). The snapshot write of the step's checkpoint is held while the tool call runs; during it a second write is
 // discarded and parked. The held write then lands: the first entry leaves, the second must stay for the next step.
-// (The line queued when the second one parks lists what storage holds then, the first included, since its removal waits for the
-// snapshot; the row does not pin that wording.)
 test("a write discarded during the drained step's tool call stays parked after that step's checkpoint and is read at the next step", { timeout: 30000 }, async () => {
     let held, afterRelease;
     const r = await rig({
@@ -713,9 +711,6 @@ test("a write discarded during the drained step's tool call stays parked after t
     await settle();
     await r.send("go on", 2);
     assert.deepEqual(afterRelease, ["agent/b.csv"], "the checkpoint removed the entry its line named, and only that one");
-    const lines = linesIn(r.asked[r.asked.length - 1]);
-    assert.equal(lines.length, 2, "the line of the first step, and the next step's line");
-    assert.equal(lines[0], lineOf("agent/a.csv"));
-    assert.ok(lines[1].includes("'/files/agent/b.csv'"), lines[1]);
+    assert.deepEqual(linesIn(r.asked[r.asked.length - 1]), [lineOf("agent/a.csv"), lineOf("agent/b.csv")], "the next step's line names only the write discarded since: one the model already read is never named again, though its removal is still being written");
     assert.ok(await until(() => parkedPaths(r.bg, r.hash).length === 0), "the next step's line is held by the turn's history, and its entries leave");
 });
