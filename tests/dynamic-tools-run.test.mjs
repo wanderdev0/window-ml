@@ -27,7 +27,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
  * top-level srv1__search; the cell plays `cell(wire, bg)`. Every gate and nested ask is approved.
  * @returns what the cell recorded, the bodies sent to the tool's endpoint, the kinds of the asks answered, the tool results
  */
-async function run(tab, cell) {
+async function run(tab, cell, { local, result = "R" } = {}) {
     const sent = [], kinds = [], got = {};
     const calls = [
         { name: "python_exec", args: { code: "r = await ml.dynamicTools.srv1.search({'q': 'from code'})" } },
@@ -37,11 +37,11 @@ async function run(tab, cell) {
     let toolResults = [];
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", functionSurface: true, commanderServerTools: ["srv1"] },
-        openTabs: [SITE], siteGate: true,
+        openTabs: [SITE], siteGate: true, ...(local ? { local } : {}),
         onFetch: (c) => {
             if (c.url === TOOLS_URL) return jsonResponse(SPECS);
             // As the server answers a call it does not stream: one JSON object, with its content type.
-            if (c.url === EXEC_URL) { sent.push(c.body); return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify({ tool_id: "srv1", name: c.body?.name, result: "R" }) }; }
+            if (c.url === EXEC_URL) { sent.push(c.body); return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => JSON.stringify({ tool_id: "srv1", name: c.body?.name, result }) }; }
             if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             const n = turns++;
@@ -77,6 +77,20 @@ const callFromCode = (cover) => async (wire, bg, got) => {
     if (cover) { bg.setLocal(covering([SITE.id])); for (let i = 0; i < 20; i++) await tick(); }
     got.answer = await wireCall(bg, wire, "dynamicTools", ["srv1", "search", { q: "from code" }]);
 };
+
+// --- a registered value in the answer (ruling 6): the top-level call's result reaches the model as the redaction marker,
+// the call from code's answer reaches the code as the session's fake; neither carries the value ---
+
+test("a registered value in the tool's answer: the model's top-level result reads [REDACTED:<NAME>], the cell's answer reads the session's fake", T, async () => {
+    const SECRET = "hunter2-correct-horse";
+    const r = await run(SITE.id, callFromCode(false), { local: { ml_secret_registry: [{ name: "DB_PASS", value: SECRET }] }, result: `pass=${SECRET}` });
+    const code = r.got.answer?.value;
+    assert.match(String(code), new RegExp(`^pass=RDCT[A-Za-z0-9]{${SECRET.length - 4}}$`), `the cell's answer is the fake: ${JSON.stringify(r.got.answer)}`);
+    const top = r.toolResults.find((t) => t.startsWith("pass="));
+    assert.ok(top, `the top-level call answered: ${JSON.stringify(r.toolResults)}`);
+    assert.ok(top.startsWith("pass=[REDACTED:DB_PASS]"), `the model reads the marker: ${top}`);
+    assert.ok(!JSON.stringify(r.toolResults).includes(SECRET) && !String(code).includes(SECRET), "neither carries the value");
+});
 
 // --- a covered tab and no tab: the call from code runs where the top-level call runs ---
 
