@@ -10,7 +10,7 @@ import { noteRunMechanic } from "./sw-runs";
 import { coveredBy, onPrivacyChange, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { cdpClickPlan, cdpTypePlan } from "../input-dispatch";
 import { topFrame } from "./top-frame";
-import { cutSnapshot, forPerson, forRegistry, redactedNote } from "./sw-scrub";
+import { cutSnapshot, forModel, forPerson, redactedNote } from "./sw-scrub";
 import type { RedactionCut } from "../secret-registry";
 
 /** Is the `debugger` permission held? It's declared at INSTALL time (in `permissions`, not optional) —
@@ -366,12 +366,13 @@ ${inner}
         const dropped = out && typeof out.dropped === "number" ? out.dropped : 0;
         // Prefix captured console output onto the value, exactly like the main-world path's `withLogs`; past the ceiling
         // the model is told after its clip.
-        // The clip is cut where it splits no secret (`cutSnapshot`; none read, the plain clip), and the registered values are
-        // masked here, since `text` is read before the loop's hook; the hook masks the config's, kept whole by the cut.
+        // The clip is cut where it splits no secret (`cutSnapshot`; none read, the plain clip), and `text` is masked here,
+        // since it is read before the loop's hook: in ONE pass over the config's secrets and the registry (`forModel`), so a
+        // registered value inside the API key or the server's URL cannot split it into pieces a later pass would not match.
         // What this scrub cut rides to the hook (`redactions`, `scrubbed`), so the run log keeps one record for the call.
         const cut = await cutSnapshot();
         const combined = pageWorldResult(logs.length ? `console:\n${clipOut(logs.join("\n"), CAP, cut ?? undefined)}${dropped ? `\n${ceilingNote(dropped)}` : ""}\n\nvalue: ${value}` : value);
-        const s = await forRegistry(combined);
+        const s = await forModel(combined);
         // `logs`/`value` come back structurally too, so the caller can build the same rendered Out cell the
         // main-world exec produces (console / value sections) instead of leaving the CSP-blocked error render.
         return { ok: true, value, logs, dropped, text: s.text + redactedNote(s.counts), ...(s.cuts.length ? { redactions: s.cuts } : {}), ...(s.changed ? { scrubbed: { counts: s.counts, key: forPerson(combined) } } : {}) };
