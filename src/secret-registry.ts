@@ -17,9 +17,21 @@ export const REGISTRY_MIN_VALUE = 8;
 /** The most characters a value may have: the margins and the base64 forms grow with it. */
 export const REGISTRY_MAX_VALUE = 512;
 
-/** The longest form {@link valueForms} builds from a value of {@link REGISTRY_MAX_VALUE} characters: its percent-encoding,
- *  nine characters for each character three UTF-8 bytes long. The registered part of a clip's window ({@link scrubClip}). */
-export const REGISTRY_FORM_MAX = 9 * REGISTRY_MAX_VALUE;
+/** The longest form {@link valueForms} builds from a value {@link entryRefusal} admits ({@link REGISTRY_MAX_VALUE} code
+ *  points): its percent-encoding, twelve characters for each code point four UTF-8 bytes long. The floor of a clip's
+ *  window ({@link scrubClip}), so the window does not depend on what is registered. */
+export const REGISTRY_FORM_MAX = 12 * REGISTRY_MAX_VALUE;
+
+/**
+ * W for a clip: one less than the floor or, when longer, the longest thing any matcher matches now ({@link margin}: a
+ * config field, or a stored entry over the cap, which {@link registrySubs} does not recheck).
+ * @param subs the registered forms
+ * @param secrets the config fields' forms
+ * @returns W
+ */
+function clipW(subs: readonly RegistrySub[], secrets: readonly SecretSub[]): number {
+    return Math.max(REGISTRY_FORM_MAX, margin(subs, secrets)) - 1;
+}
 
 /** What a name looks like: it is written into model-facing text, so it is held to a plain slug. */
 export const REGISTRY_NAME = /^[A-Z0-9_]{1,40}$/;
@@ -520,8 +532,9 @@ export interface ScrubClip {
  * A head or tail clip of `n` characters, scrubbed, that never leaves a fragment of a secret and never reads past a
  * window around its cut, however long the text (the clip-before-scrub plan, slice A).
  *
- * W is one less than the longest thing any matcher matches ({@link margin}: a registered form, at most
- * {@link REGISTRY_FORM_MAX}; a config field's form, known only now; a GitHub token, {@link GITHUB_TOKEN_MAX}). Whether
+ * W is one less than {@link REGISTRY_FORM_MAX}, or than the longest thing any matcher matches when that is longer
+ * ({@link margin}: a config field's form, known only now; a stored entry over the cap): never less than any match, and
+ * the same whatever an admitted value is (`clipW`). Whether
  * a character is in a hit is decided by at most W characters after it, and, for a token, the 265 before it: so hits are
  * found on a window W past the cut (a head) or W before it (a tail, which reads the lookbehind too), and are the hits the
  * whole text has wherever they could reach the cut.
@@ -539,7 +552,7 @@ export interface ScrubClip {
  * @returns the kept text and its raw span
  */
 export function scrubClip(raw: string, n: number, side: "head" | "tail", secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens = true): ScrubClip {
-    const M = raw.length, W = margin(subs, secrets) - 1, cap = Math.max(0, Math.floor(n));
+    const M = raw.length, W = clipW(subs, secrets), cap = Math.max(0, Math.floor(n));
     const lo = side === "head" ? 0 : Math.max(0, M - cap - W), hi = side === "head" ? Math.min(M, cap + W) : M;
     const groups = mergeHits(shapeHits(raw.slice(lo, hi), secrets, subs, tokens)).map((g) => ({ ...g, start: g.start + lo, end: g.end + lo }));
     // The raw span to scrub, moved off any group that holds its cut: dropped whole, never shown in part.
@@ -591,7 +604,7 @@ export function scrubClip(raw: string, n: number, side: "head" | "tail", secrets
  * @returns both ends, or the whole text scrubbed
  */
 export function scrubClipEnds(raw: string, head: number, tail: number, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): { head: ScrubClip; tail: ScrubClip } | { whole: ScrubClip } {
-    const W = margin(subs, secrets) - 1;
+    const W = clipW(subs, secrets);
     if (raw.length <= head + tail + 2 * W) {
         const r = scrubAll(raw, secrets, subs);
         return { whole: { text: r.text, from: 0, to: raw.length, whole: raw.length, read: [0, raw.length], counts: r.counts, tokens: r.tokens, cuts: r.cuts } };
