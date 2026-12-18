@@ -215,6 +215,37 @@ test("ml.fetch where the sandbox cannot wait in place is an Absent MlError, and 
     assert.equal(sent.length, 0);
 });
 
+// --- ml.dynamicTools: the dotted form made here, one wire call with the bundle and function as data (docs/spec/FUNCTION_SURFACE.md) ---
+
+test("ml.dynamicTools.<bundle>.<fn>(args) is ONE call of `dynamicTools` with the bundle, the function and the args as data; keywords and an id that is not a Python name too", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": "R"}`,
+        `out["a"] = await ml.dynamicTools.srv1.search({"q": "x", "n": 2})\nawait ml.dynamicTools.srv1.search(q="y")\nawait ml.dynamicTools["web.tools"]["get-page"](url="https://a.example/")\nawait ml.dynamicTools.srv1.lookup()`);
+    assert.equal(out.a, "R");
+    assert.deepEqual(sent.map((s) => [s.call, s.args]), [
+        ["dynamicTools", ["srv1", "search", { q: "x", n: 2 }]],
+        ["dynamicTools", ["srv1", "search", { q: "y" }]],
+        ["dynamicTools", ["web.tools", "get-page", { url: "https://a.example/" }]],
+        ["dynamicTools", ["srv1", "lookup", {}]],
+    ]);
+});
+
+test("ml.dynamicTools keeps the facade's second-dot refusal: a deeper or private name, and a generic member two dots deep, are refused before anything crosses", { skip }, async () => {
+    const cases = ["ml.dynamicTools.srv1.search.x", "ml.dynamicTools._x", "ml.dynamicTools.srv1._f", "ml.other.a.b", "ml.dynamicTools.srv1.search.__call__.x"];
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `out["r"] = []\n${cases.map((c) => `try:\n    ${c}\n    out["r"].append("allowed")\nexcept AttributeError:\n    out["r"].append("refused")`).join("\n")}`);
+    assert.deepEqual(out.r, cases.map(() => "refused"), JSON.stringify(out));
+    assert.equal(sent.length, 0);
+});
+
+test("ml.dynamicTools refuses two positional arguments, a non-dict and a dict with keywords, before anything crosses; it is read-only", { skip }, async () => {
+    const cases = ['ml.dynamicTools.srv1.search({"q": 1}, {"n": 2})', 'ml.dynamicTools.srv1.search("q")', 'ml.dynamicTools.srv1.search({"q": 1}, n=2)', 'ml.dynamicTools[3]', 'ml.dynamicTools.srv1[3]'];
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `out["errs"] = []\n${cases.map((c) => `try:\n    ${c}\nexcept TypeError as e:\n    out["errs"].append(str(e))`).join("\n")}\nfor f in (lambda: setattr(ml.dynamicTools, "x", 1), lambda: setattr(ml.dynamicTools.srv1, "x", 1), lambda: setattr(ml.dynamicTools.srv1.search, "x", 1)):\n    try:\n        f()\n    except AttributeError as e:\n        out["errs"].append(str(e))`);
+    assert.equal(out.errs.length, cases.length + 3, JSON.stringify(out));
+    assert.deepEqual(out.errs.slice(cases.length), ["ml is read-only", "ml is read-only", "ml is read-only"]);
+    assert.equal(sent.length, 0);
+});
+
 test("the names the facade defines are the ones it says it defines", () => {
     assert.deepEqual([...ML_FACADE_NAMES], ["ml", "MlError"]);
     assert.match(ML_FACADE, /return _Ml\(\), MlError\n/);
