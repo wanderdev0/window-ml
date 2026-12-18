@@ -397,6 +397,18 @@ test("a held send written by the old code (a JSON array of {id, text}) still com
     assert.equal(store.has("wml-sending:rt:a"), false);
 });
 
+test("a held record that is valid JSON but not a list (a string) is dropped on start, and the start goes on", async () => {
+    store.set("wml-draft:rt:a", "typed before");
+    store.set("wml-sending:rt:a", JSON.stringify("just a string"));
+    store.set("wml-draft:rt:b", "other session");
+    const D = await start();
+    await D.draftsSettled();
+    assert.equal(D.draftOf("rt:a"), "typed before", "nothing is made up from the bad record");
+    assert.equal(D.draftOf("rt:b"), "other session", "the rest of the start still ran");
+    assert.equal(store.has("wml-sending:rt:a"), false, "the unreadable record is not kept to fail again");
+    assert.equal(D.draftsNotSaved(), null);
+});
+
 test("a held send whose restore cannot be written stays in storage for the next start", async () => {
     store.set("wml-sending:rt:a", JSON.stringify([{ id: "1", text: "keep me" }]));
     faults((op, k) => op === "setItem" && k === "wml-draft:rt:a");
