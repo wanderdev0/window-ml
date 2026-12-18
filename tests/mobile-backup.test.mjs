@@ -59,6 +59,13 @@ test("data-extraction rules: both cloud-backup and device-transfer are checked, 
     assert.match(checkDataExtractionRules(EXTRACT("", TRANSFER)).join("\n"), /no <cloud-backup>/);
 });
 
+test("a second cloud-backup, device-transfer or full-backup-content element is read too, not only the first", () => {
+    const bad = (t) => t.replace("</", '<include domain="database" path="."/></');
+    assert.match(checkDataExtractionRules(EXTRACT(CLOUD + bad(CLOUD), TRANSFER)).join("\n"), /cloud-backup.*database/);
+    assert.match(checkDataExtractionRules(EXTRACT(CLOUD, TRANSFER + bad(TRANSFER))).join("\n"), /device-transfer.*database/);
+    assert.match(checkBackupRules(BACKUP + bad(BACKUP)).join("\n"), /database/);
+});
+
 // --- the shipped files ---
 
 const installed = existsSync(rel(XML + "secure_store_backup_rules.xml"));

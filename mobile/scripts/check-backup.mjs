@@ -22,10 +22,10 @@ export function checkAppJson(text) {
     return problems;
 }
 
-/** The element's inner text, or null when it is not there. */
+/** The inner text of EVERY such element, joined, or null when there is none: a second element must not hide an include. */
 function section(xml, tag) {
-    const m = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`).exec(xml);
-    return m ? m[1] : null;
+    const all = [...xml.matchAll(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => m[1]);
+    return all.length ? all.join("\n") : null;
 }
 
 /** Every `<include>` in `body` that does not name domain="sharedpref" (an include with no domain counts as one). */
