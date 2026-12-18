@@ -55,9 +55,9 @@ Read from the code:
 
 | Part | Store | Code |
 | --- | --- | --- |
-| `/files/attached/<handle>/<name>`, the person's attachments | value-store rows | `filesVolume` in `src/session/ranged-reader.ts`, through `FilesSource.attached` |
+| `/files/attached/<handle>/<name>`, the person's attachments | value-store rows | `filesVolume` in `src/session/files-volume.ts`, through `FilesSource.attached` |
 | `/files/agent/…`, what the session's runs made | the `ml-agent-files` IndexedDB database: a `nodes` store keyed by session and path, a `blobs` store | `AgentFiles`, `AGENT_FILES_DB` in `src/session/agent-files.ts` |
-| the root | nothing stored; `filesVolume` answers `["agent", "attached"]` | `src/session/ranged-reader.ts` |
+| the root | nothing stored; `filesVolume` answers `["agent", "attached"]` | `src/session/files-volume.ts` |
 
 Every reader of the tree goes through ONE `RangedReader` in the offscreen document (`filesReader` in `src/offscreen.ts`),
 and each front end opens its own channel on the `files` volume with `filesReader.openChannel("files", opts)`. There are
