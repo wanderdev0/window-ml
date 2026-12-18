@@ -227,28 +227,29 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         },
     });
     const recallKeys = recall ? [recallKey("ArrowUp"), recallKey("ArrowDown")] : [];
-    // Tab takes the highlighted row, the first when the arrows were not used. Straight after a keystroke the list is "pending"
-    // (CodeMirror waits `activateOnTypingDelay` before it asks again) while its old rows are still drawn, so a Tab then is
-    // held until the answer is in: taken if the list opens, an indent if it has nothing to offer. Not an indent at once.
+    // Tab takes the highlighted row, the first when the arrows were not used. Two moments a Tab would otherwise fall through to
+    // an indent: straight after a keystroke the list is "pending" (CodeMirror waits `activateOnTypingDelay` before it asks
+    // again) with its old rows still drawn, and for the first 75 ms after a list opens or updates `acceptCompletion` refuses
+    // (`interactionDelay`, so a stray key cannot take a row). In both the Tab is HELD until the list can answer: taken if
+    // it can, an indent if it has nothing to offer or is still unanswered after ~1 s. If the text or the caret moved while
+    // it was held, the person went on typing and the Tab is dropped.
     const takeRow = (view: EditorView) => {
         if (!selectedCompletion(view.state)) moveCompletionSelection(true)(view);
         return acceptCompletion(view);
     };
     const tabKeys = options.suggest ? [{ key: "Tab", run: (view: EditorView) => {
         const status = completionStatus(view.state);
-        if (status === "active") return takeRow(view);
-        if (status !== "pending") return false;
-        // What the Tab saw. If the text or the caret moved before the answer, the person has gone on typing: the Tab is dropped,
-        // neither taken as a row at a caret it never saw nor turned into an indent.
+        if (status === "active" && takeRow(view)) return true;
+        if (status !== "active" && status !== "pending") return false;
         const { doc, selection } = view.state;
         let waited = 0;
         const timer = setInterval(() => {
             if (!view.dom.isConnected || view.state.doc !== doc || !view.state.selection.eq(selection)) { clearInterval(timer); return; }
             const now = completionStatus(view.state);
-            // Still asking after ~1 s: the Tab does what it would have done with no list.
-            if (now === "pending" && ++waited <= 40) return;
+            if (now === "active" && takeRow(view)) { clearInterval(timer); return; }
+            if ((now === "pending" || now === "active") && ++waited <= 40) return;
             clearInterval(timer);
-            if (now !== "active" || !takeRow(view)) indentMore(view);
+            indentMore(view);
         }, 25);
         return true;
     } }] : [];
