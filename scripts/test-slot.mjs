@@ -897,16 +897,17 @@ export function exitOf(code, signal) { return code ?? (signal ? null : 1); }
 /** Mark a job ended with `exit` and start the next one. One its cap stopped ends `timedout`, with no footprint: its
  *  duration is the cap's, and would raise the next cap. One that ends with no exit code (a signal, not a result) ends
  *  `lost` inside its first second and `done` after, with no footprint either way: a run killed part-way measured what
- *  it held when it died, not what it costs. */
-export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null } = {}) {
+ *  it held when it died, not what it costs. `state` names an end state an explicit stop passes (a signal before go
+ *  ends `cancelled`), below a recorded `stopState` and above the derived one. */
+export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, state = null } = {}) {
     let rec = null;
-    withQueue(dir, (state) => {
-        const j = state.jobs.find((x) => x.ticket === ticket);
+    withQueue(dir, (q) => {
+        const j = q.jobs.find((x) => x.ticket === ticket);
         if (!j || j.state !== "running") return;
         const endedAt = new Date(), ranMs = endedAt - new Date(j.grantedAt);
         const signalled = exit == null && ranMs < SHORT_RUN_MS;
         const at = endedAt.toISOString();
-        Object.assign(j, { state: j.stopState ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}) });
+        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}) });
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
@@ -1049,11 +1050,11 @@ async function runSupervise() {
     const members = () => groupMembers(process.pid);
     const sendMembers = (sig) => { for (const pid of members()) { try { process.kill(pid, sig); } catch { /* gone */ } } };
     const stopped = () => { stopping ??= stopOwnGroup({ pgid: process.pid }); return stopping; };
-    const finishAndExit = async (code, signal) => {
+    const finishAndExit = async (code, signal, state = null) => {
         if (ended) return;
         ended = true;
         await stopped();
-        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: peak ? peak() : null }) : null;
+        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: peak ? peak() : null, state }) : null;
         if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
@@ -1076,6 +1077,8 @@ async function runSupervise() {
             started = true;
             go = { ticket: m.ticket, dir: m.dir };
             peak = samplePeak();
+            // A signal that arrived before go is remembered: never start a command already cancelled.
+            if (goSignal) { finishAndExit(null, seenSignal, "cancelled"); return; }
             let child;
             try { child = spawn(m.cmd[0], m.cmd.slice(1), { cwd: m.cwd, env: { ...process.env, TEST_SLOT_TICKET: m.ticket, TEST_SLOT_JOBS: String(m.jobs) }, stdio: "inherit" }); }
             catch (e) { console.error(`test-slot: could not start: ${e.message}`); finishAndExit(127, null); return; }

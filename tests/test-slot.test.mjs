@@ -1736,6 +1736,140 @@ test("cancel: an attached run's record ends cancelled", { timeout: 15_000 }, asy
     }
 });
 
+/** Start an attached supervisor with a --require hook that records every spawn() call, signal receipt, the 25 ms
+ *  post-signal timer firing, and disconnect-handler installation; submit its attached ticket and return it granted. */
+async function startAttachedSupervisor(dir, cmd) {
+    const hook = path.join(dir, "sup-hook.cjs"), ready = path.join(dir, "ready"), seenBase = path.join(dir, "seen-"), fired = path.join(dir, "sig-timer-fired"), spawnLog = path.join(dir, "spawns");
+    fs.writeFileSync(hook, `const fs=require("node:fs");const cp=require("node:child_process"),sp=cp.ChildProcess.prototype.spawn;cp.ChildProcess.prototype.spawn=function(...a){try{fs.appendFileSync(${JSON.stringify(spawnLog)},"spawn\\n");}catch{}return sp.apply(this,a);};const on=process.on.bind(process);const st=globalThis.setTimeout;globalThis.setTimeout=function(fn,ms,...a){if(ms===25)return st(()=>{const r=fn();try{fs.writeFileSync(${JSON.stringify(fired)},"");}catch{}return r;},ms,...a);return st(fn,ms,...a);};for(const s of ["SIGINT","SIGTERM","SIGHUP"])on(s,()=>{try{fs.writeFileSync(${JSON.stringify(seenBase)}+s,"");}catch{}});process.on=function(ev,fn){const r=on(ev,fn);if(ev==="disconnect"){try{fs.writeFileSync(${JSON.stringify(ready)},"");}catch{}}return r;};`);
+    const child = spawn(process.execPath, ["--require", hook, SLOT, "__supervise"], { cwd: ROOT, env: cleanEnv(dir), detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+    const pgid = child.pid;
+    const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+    let err = "";
+    child.stderr.on("data", (d) => (err += d));
+    await until(() => fs.existsSync(ready), 5000, "the supervisor to install its handlers");
+    const started = startTimeLocal(child.pid);
+    const identity = { pid: child.pid, pgid: child.pid, started, startedKey: startKey(started), startedUtcKey: startKey(startTime(child.pid)) };
+    const ticket = submit({ cmd, cwd: ROOT, mode: "attached", env: cleanEnv(dir), dir, runner: identity }).ticket;
+    const granted = look(ticket, { dir }).job;
+    return { child, pgid, exited, err: () => err, ticket, granted, ready, seenBase, fired, spawnLog };
+}
+
+test("a signal before go is remembered: go spawns nothing and the record ends cancelled", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), hook = path.join(dir, "sup-hook.cjs"), ready = path.join(dir, "ready"), seenBase = path.join(dir, "seen-"), fired = path.join(dir, "sig-timer-fired");
+    const startedFile = path.join(dir, "command-started"), spawnLog = path.join(dir, "spawns");
+    const cmd = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(startedFile)},String(process.pid));setInterval(()=>{},1000);`];
+    fs.writeFileSync(hook, `const fs=require("node:fs");const cp=require("node:child_process"),sp=cp.ChildProcess.prototype.spawn;cp.ChildProcess.prototype.spawn=function(...a){try{fs.appendFileSync(${JSON.stringify(spawnLog)},"spawn\\n");}catch{}return sp.apply(this,a);};const on=process.on.bind(process);const st=globalThis.setTimeout;globalThis.setTimeout=function(fn,ms,...a){if(ms===25)return st(()=>{const r=fn();try{fs.writeFileSync(${JSON.stringify(fired)},"");}catch{}return r;},ms,...a);return st(fn,ms,...a);};for(const s of ["SIGINT","SIGTERM","SIGHUP"])on(s,()=>{try{fs.writeFileSync(${JSON.stringify(seenBase)}+s,"");}catch{}});process.on=function(ev,fn){const r=on(ev,fn);if(ev==="disconnect"){try{fs.writeFileSync(${JSON.stringify(ready)},"");}catch{}}return r;};`);
+    let child = null, pgid = null, ticket = null;
+    try {
+        child = spawn(process.execPath, ["--require", hook, SLOT, "__supervise"], { cwd: ROOT, env: cleanEnv(dir), detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+        pgid = child.pid;
+        const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+        let err = "";
+        child.stderr.on("data", (d) => (err += d));
+        await until(() => fs.existsSync(ready), 5000, "the supervisor to install its handlers");
+        const started = startTimeLocal(child.pid);
+        const identity = { pid: child.pid, pgid: child.pid, started, startedKey: startKey(started), startedUtcKey: startKey(startTime(child.pid)) };
+        ticket = submit({ cmd, cwd: ROOT, mode: "attached", env: cleanEnv(dir), dir, runner: identity }).ticket;
+        const granted = look(ticket, { dir }).job;
+        assert.equal(granted?.state, "running", "the attached ticket is granted to the supervisor");
+        assert.equal(cancel(ticket, { dir }), "running");
+        await until(() => fs.existsSync(seenBase + "SIGTERM"), 5000, "the supervisor to handle SIGTERM before go");
+        await until(() => fs.existsSync(fired), 5000, "the supervisor's post-signal timer to fire before go");
+        child.send({ type: "go", ticket, dir, cmd, cwd: ROOT, jobs: granted.jobs });
+        await until(() => fs.existsSync(startedFile) || !["running", "queued"].includes(look(ticket, { dir }).job?.state ?? "queued"), 5000, "the ticket to end, or a command to start");
+        const spawns = fs.existsSync(spawnLog) ? fs.readFileSync(spawnLog, "utf8").split("\n").filter(Boolean).length : 0;
+        assert.equal(spawns, 0, "the supervisor called spawn() no times");
+        assert.equal(fs.existsSync(startedFile), false, "no command process ever existed");
+        assert.equal(look(ticket, { dir }).job.state, "cancelled");
+        const end = await exited;
+        assert.equal(end.code, 143, `${JSON.stringify(end)} ${err}`);
+    } finally {
+        killGroupIfSafe(pgid);
+        if (child?.pid) try { process.kill(child.pid, "SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+for (const [sig, want] of [["SIGTERM", 143], ["SIGINT", 130], ["SIGHUP", 129]]) {
+    test(`a ${sig} straight to the supervisor before go: go spawns nothing, the record ends cancelled and it exits ${want}`, { timeout: 15_000 }, async () => {
+        const dir = tmpDir(), startedFile = path.join(dir, "command-started");
+        const cmd = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(startedFile)},String(process.pid));setInterval(()=>{},1000);`];
+        let sup = null;
+        try {
+            sup = await startAttachedSupervisor(dir, cmd);
+            assert.equal(sup.granted?.state, "running", "the attached ticket is granted to the supervisor");
+            process.kill(sup.child.pid, sig);
+            await until(() => fs.existsSync(sup.seenBase + sig), 5000, `the supervisor's hook to see ${sig} before go`);
+            await until(() => fs.existsSync(sup.fired), 5000, "the supervisor's post-signal timer to fire before go");
+            sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
+            await until(() => fs.existsSync(sup.spawnLog) || fs.existsSync(startedFile) || !["running", "queued"].includes(look(sup.ticket, { dir }).job?.state ?? "queued"), 5000, "the ticket to end, or a command to start");
+            const spawns = fs.existsSync(sup.spawnLog) ? fs.readFileSync(sup.spawnLog, "utf8").split("\n").filter(Boolean).length : 0;
+            assert.equal(spawns, 0, "the supervisor called spawn() no times");
+            assert.equal(fs.existsSync(startedFile), false, "no command process ever existed");
+            const end = await sup.exited;
+            assert.deepEqual([look(sup.ticket, { dir }).job.state, end.code], ["cancelled", want], `${JSON.stringify(end)} ${sup.err()}`);
+        } finally {
+            killGroupIfSafe(sup?.pgid);
+            if (sup?.child?.pid) try { process.kill(sup.child.pid, "SIGKILL"); } catch { /* gone */ }
+        }
+    });
+}
+
+test("two signals straight to the supervisor before go: exit follows the last signal", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), startedFile = path.join(dir, "command-started");
+    const cmd = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(startedFile)},String(process.pid));setInterval(()=>{},1000);`];
+    let sup = null;
+    try {
+        sup = await startAttachedSupervisor(dir, cmd);
+        assert.equal(sup.granted?.state, "running", "the attached ticket is granted to the supervisor");
+        process.kill(sup.child.pid, "SIGINT");
+        await until(() => fs.existsSync(sup.seenBase + "SIGINT"), 5000, "the supervisor's hook to see SIGINT before go");
+        await until(() => fs.existsSync(sup.fired), 5000, "the supervisor's post-signal timer to fire after SIGINT");
+        fs.rmSync(sup.fired, { force: true });
+        process.kill(sup.child.pid, "SIGTERM");
+        await until(() => fs.existsSync(sup.seenBase + "SIGTERM"), 5000, "the supervisor's hook to see SIGTERM before go");
+        await until(() => fs.existsSync(sup.fired), 5000, "the supervisor's post-signal timer to fire after SIGTERM");
+        sup.child.send({ type: "go", ticket: sup.ticket, dir, cmd, cwd: ROOT, jobs: sup.granted.jobs });
+        await until(() => fs.existsSync(sup.spawnLog) || fs.existsSync(startedFile) || !["running", "queued"].includes(look(sup.ticket, { dir }).job?.state ?? "queued"), 5000, "the ticket to end, or a command to start");
+        const spawns = fs.existsSync(sup.spawnLog) ? fs.readFileSync(sup.spawnLog, "utf8").split("\n").filter(Boolean).length : 0;
+        assert.equal(spawns, 0, "the supervisor called spawn() no times");
+        assert.equal(fs.existsSync(startedFile), false, "no command process ever existed");
+        const end = await sup.exited;
+        assert.deepEqual([look(sup.ticket, { dir }).job.state, end.code], ["cancelled", 143], `${JSON.stringify(end)} ${sup.err()}`);
+    } finally {
+        killGroupIfSafe(sup?.pgid);
+        if (sup?.child?.pid) try { process.kill(sup.child.pid, "SIGKILL"); } catch { /* gone */ }
+    }
+});
+
+test("a queued attached acquire aborted through its signal cancels the ticket and its supervisor exits 0", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), never = path.join(dir, "never"), marker = path.join(dir, "command-ran"), exitFile = path.join(dir, "sup-exit"), hook = path.join(dir, "exit-hook.cjs");
+    fs.writeFileSync(hook, `process.on("exit",(code)=>{try{require("node:fs").writeFileSync(${JSON.stringify(exitFile)},String(code));}catch{}});`);
+    const a = submit({ cmd: waitsFor(never), cwd: ROOT, dir });
+    const controller = new AbortController();
+    let supPid = null, pgid = null;
+    try {
+        await until(() => { const j = look(a.ticket, { dir }).job; pgid = j?.pgid; return j?.pid; }, 5000, "the occupant to run");
+        const acquiring = acquire({ cmd: [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(marker)},"ran")`], env: { ...cleanEnv(dir), NODE_OPTIONS: `--require ${hook}` }, log: () => {}, signal: controller.signal }).then(() => ({ ok: true }), (err) => ({ err }));
+        let ticket = null;
+        await until(() => { const q = look(null, { dir }).queued.find((j) => j.mode === "attached"); if (!q) return false; ticket = q.ticket; supPid = q.by?.pid; return true; }, 5000, "the attached acquire to queue behind the occupant");
+        assert.equal(look(ticket, { dir }).job.state, "queued");
+        const reason = new Error("stop waiting");
+        controller.abort(reason);
+        const got = await acquiring;
+        assert.equal(got.err, reason, "acquire throws the abort reason");
+        await until(() => { try { process.kill(supPid, 0); return false; } catch { return true; } }, 5000, "the supervisor to exit 0 after disconnect");
+        const rec = look(ticket, { dir }).job;
+        assert.deepEqual([rec.state, rec.exit], ["cancelled", null], "the queued ticket is cancelled with no exit");
+        assert.equal(fs.readFileSync(exitFile, "utf8"), "0", "the supervisor exits 0 on disconnect before go");
+        assert.equal(fs.existsSync(marker), false, "the queued command never ran");
+    } finally {
+        cancel(a.ticket, { dir });
+        await until(() => !["running", "queued"].includes(look(a.ticket, { dir }).job?.state ?? "done"), 5000, "the occupant to stop").catch(() => {});
+        killGroupIfSafe(pgid);
+        if (supPid) killIfSafe(supPid);
+    }
+});
+
 test("a leader killed with SIGKILL and its child still alive: the next reap ends the child", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), childFile = path.join(dir, "cmd.pid");
     const command = `require("fs").writeFileSync(${JSON.stringify(childFile)},String(process.pid));setInterval(()=>{},1000);`;

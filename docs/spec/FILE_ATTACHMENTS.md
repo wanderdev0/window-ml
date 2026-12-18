@@ -1028,8 +1028,11 @@ preview, like any other exec value.
   The reader's write side stays a transaction that commits atomically over all of
   its files, so committing every write of a cell together when it succeeds stays one switch away.
 - **A worker evicted mid-file.** A commit is atomic: an uncommitted file's pending part is discarded when its writer
-  goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the next turn's start message
-  says which file was not written (NOT BUILT). Nothing is half-written. An open that truncates (Python's `w`, `w+`)
+  goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the model is told which file was not
+  written: it reads a line naming the file at its next step when a turn is live, else at the start of the next turn
+  (BUILT 2026-12-18; `src/sw/sw-files-lost.ts`). Its parked entries leave storage only once the line is stored (the
+  step's snapshot, or the history a turn saves when it ends or fails), so the line can be read twice if the worker dies between the
+  step that reads it and that write, and is lost only with a browser restart. Nothing is half-written. An open that truncates (Python's `w`, `w+`)
   replaces the file at its writer's close too, never at the open: a cell that dies between the two leaves the file as it
   was (BUILT; the mount holds the open's truncate for the writer, `src/python/files-mount.ts`). BUILT: each discard is a
   run log record (`files` `discarded`, its path) and a stored note of the path and the time, the newest 50 per session,
@@ -1058,8 +1061,8 @@ preview, like any other exec value.
   (`src/tools/secrets-docs-arm.ts`) and the `PROMPT_BUDGET.md` entry. A model never reads of a write it cannot make:
   `agent_api_docs` is built from the JSDoc, which no switch filters, so the text and the value change together
   (`tests/ml-fs-names.test.mjs`).
-  (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
-  discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
+  (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: BUILT 2026-12-18, a line
+  in the run's inbox (see "A worker evicted mid-file", above). (4) A sweep of files no session holds. It is not built
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
   files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
   when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).

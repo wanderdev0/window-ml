@@ -9,6 +9,7 @@
 // (markdown ⇄ HTML). Adding a third format means adding a sink, not a walker.
 // Includes a tiny dependency-free store-method ZIP writer (PNGs are already
 // deflated). Extracted from app.tsx.
+import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
 import atomOneLight from "highlight.js/styles/atom-one-light.css";
 import { ladderLines } from "./fetch-ladder";
@@ -17,7 +18,7 @@ import katexCss from "katex/dist/katex.min.css";
 import { sessionMap, turnsRun, config } from "../store";
 import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, serializeSessionJson } from "./export-json";
-import { taskAskLine, taskAskLook } from "../../task-asks";
+import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
@@ -346,7 +347,7 @@ function writeAgent(s: Session, d: Sink): void {
     // before the next turn's prompt at the same step). The LAST answer is the final one (Answer/Stopped).
     const answers = s.answers || [];
     const inter = [
-        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayDisplay: x.display, sayIdx: j, sayTask: x.task })),
+        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayDisplay: x.display, sayIdx: j, sayTask: x.task, sayNotice: x.notice })),
         ...answers.map((a, i) => ({ pos: a.atStep || 0, ts: a.ts, answer: a, last: i === answers.length - 1 })),
         // The session picked up again on ANOTHER page, drawn as the same seam the sidebar draws. Positioned at the
         // newest step that had already happened when it did, so the timestamp tie-break puts it after that turn's
@@ -373,6 +374,9 @@ function writeAgent(s: Session, d: Sink): void {
         if ("say" in x) {
             // A detached call's result: what the model read, under the task's name, never as the person's words.
             if (x.sayTask) { d.head(`Task ${x.sayTask} Result`); d.code(x.say || ""); return; }
+            // A line the worker said to the model: what the model read, under its source's heading; a source this build does
+            // not know has no heading, and its text is still never markup.
+            if (x.sayNotice !== undefined) { const h = Object.hasOwn(NOTICE_HEADINGS, x.sayNotice) ? NOTICE_HEADINGS[x.sayNotice] : undefined; if (h) d.head(h); d.code(x.say || ""); return; }
             d.head("User Asked");
             (x.sayImages || []).forEach((img, k) => d.image(img, `say-${x.sayIdx}-img-${k + 1}`, `follow-up image ${k + 1}`));
             if (!x.sayDisplay) { d.prose(x.say || ""); return; }
@@ -635,7 +639,9 @@ function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
     const outcome = a.refused ? "refused without a card" : line ?? (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
     const n = a.refusedCount;
     const count = typeof n === "number" && n > 0 ? ` · stands for ${n} refused ${n === 1 ? "call" : "calls"}` : "";
-    d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${askNoteTail(a)}${count}`);
+    // A policy's answer is the line itself: its note (a denial's) would only say it again.
+    const tail = !a.refused && answeredByPolicy(a) !== undefined ? "" : askNoteTail(a);
+    d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${tail}${count}`);
     d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
@@ -718,7 +724,8 @@ export const ASK_NOTE: Record<import("../../contract").AskState, string> = {
  */
 export function askNote(a: import("../../contract").StepAsk): string {
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
-    const outcome = (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
+    const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
+    const outcome = policy !== undefined ? `allowed by the policy "${policy}"` : (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
     return `asked ${askSubject(a)}: ${outcome}${waited}${askNoteTail(a)}`;
 }
 
