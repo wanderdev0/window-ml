@@ -66,7 +66,7 @@ import { answerFor, answerShapeFor, applyAnswerOps, resetAnswer, setAnswerSelect
 import { finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
 import { withEnv } from "./sw-current-env";
 import { withRuntime } from "./sw-current-runtime";
-import { namesMounts, withMounts } from "./sw-current-mounts";
+import { EXEC_FS_WRITES, namesMounts, withMounts } from "./sw-current-mounts";
 import { isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
@@ -111,6 +111,7 @@ import { pageUrlShown } from "./page-url-shown";
 import { inTabOrder, WORKER_RUN_REFUSED } from "./page-session-map";
 import { tabNow, topFrame } from "./top-frame";
 import { fetchKey } from "../fetch-canon";
+import { cellCodeOf } from "../ask-site";
 
 // The model-facing cap cdpEval clips its console to (exec's default per-slot cap) — the UI keeps far more, so
 // `seen` marks where the model's copy stopped, exactly like the main-world exec path.
@@ -204,10 +205,11 @@ function endTurnTasksThenRelease(runId: string, tabId: number): void {
     releaseDebuggerAfter(tabId, endTurnTasks(runId), EXEC_CANCEL_BOUND_MS);
 }
 
-/** A thrown value as an execution-log `key`: its message, bounded; never a throw of its own (a value whose conversion
- *  throws is what made the call fail in the first place). */
+/** A thrown value as an execution-log `key`: its message with the registered values replaced, read whole before it is
+ *  bounded, so a value the bound splits leaves no fragment; never a throw of its own (a value whose conversion throws
+ *  is what made the call fail in the first place). */
 function thrownKey(e: unknown): string {
-    try { return String((e as Error)?.message ?? e).slice(0, 200); } catch { return "unprintable error"; }
+    try { return forPerson(String((e as Error)?.message ?? e)).slice(0, 200); } catch { return "unprintable error"; }
 }
 
 /** Resolve the pointer reads an approved `exec` script names, against the run's store: each one's value, or the error
@@ -1133,6 +1135,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             emit: (seq, asks, live) => { const base = lastStepEv.get(seq - seqBase); if (base) emitStep({ ...base, asks }, live); },
             stepOf: (seq) => stepBase + (Number(lastStepEv.get(seq - seqBase)?.step) || 0),
             running: (seq) => !!lastStepEv.get(seq - seqBase)?.pending,
+            // The cell's own code, as the run recorded the step's arguments: what a call's site is checked against.
+            code: (seq) => cellCodeOf(lastStepEv.get(seq - seqBase)),
         });
         // Arrivals (nav-arrival.ts, docs/spec/POLICIES.md "judged on arrival"): every page the tab commits while this turn
         // runs is judged as the `fetch` consumer in its interactive mode, before the run re-adopts there. A hold is answered
@@ -1781,7 +1785,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const out = await runIsolatedExec({
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
-                                serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs } : {}), ...(view ? { view } : {}) })),
+                                serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}) })),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),

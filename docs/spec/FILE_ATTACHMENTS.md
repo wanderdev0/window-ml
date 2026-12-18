@@ -768,7 +768,7 @@ narrower, the error names the form that works.** Written by the session-store la
 "The mount", the restart in "A kernel death", slice 3's "Python" paragraph, "The files API" (whose `ml.files` it
 replaces) and the quota's open question. BUILT (2026-11-22): the reader's read side (slice 1 below, #2048), its
 wiring and scrub (#2058), and the Python mount (#2026). BUILT later: `ml.fs`'s reads, the write side and the quota;
-`ml.fs`'s writes are built and switched off ("Deferred", under "Writes"). Not built: the file browser.
+`ml.fs`'s writes, built and switched on ("Deferred", under "Writes"). Not built: the file browser.
 
 **Why it changes.** The mount above is eager: every file's bytes reach the worker at interpreter start, one times the
 directory, up to three times once cells read it (item 6), against a worker that dies at a 2.6 GB JS heap. A
@@ -937,7 +937,7 @@ builder tests each:
   `createReadStream` left this list; it is a member, as "`ml.fs`" under rulings 22 and 23 has it;
 - `watch`, `watchFile`, `unwatchFile`;
 - `fchmod`, which `fs/promises` does not have;
-- `mkdtemp` left this list on 2026-12-16: it is a member over `mkdir` (the coordinator's ruling on B.4), switched off
+- `mkdtemp` left this list on 2026-12-16: it is a member over `mkdir` (the coordinator's ruling on B.4), switched on
   with the other writes ("The name changes", under "Writes"). `statfs` left
   this list on 2026-12-08: it is a member ("Space and mounts", below). AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
   dump and ML_TABLE.md's byte-exact copy are `ml.fs.cp`. `opendir` left it too (the coordinator's ruling): it is a
@@ -1045,25 +1045,25 @@ preview, like any other exec value.
   lands at that path when it commits, recreating it, while the renamed file keeps the bytes it had. A commit whose
   folder another transaction removed first fails whole (`ENOENT`).
 - **Deferred** (the coordinator's call, 2026-11-23, to free reviewers for the `ml.fs` dialect entry; not built and not
-  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07 and SWITCHED OFF:
-  the file writes (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`,
-  `writeFile` and `truncate`), each a transaction of one on the reader. Two switches hold them off, the worker's
+  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07: the file writes
+  (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`, `writeFile` and
+  `truncate`), each a transaction of one on the reader. BUILT 2026-12-16: the name changes (`mkdir`, `rmdir`, `rm`,
+  `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`; "The name changes", below). Two switches gate them, the worker's
   (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`, `src/ml/ml-fs.ts`); with either
-  off, `ml.fs` only reads. BUILT 2026-12-16 and SWITCHED OFF by the same two switches: the name changes (`mkdir`,
-  `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`; "The name changes", below). What the switches waited
-  on and has landed: the name changes (#2409), a folder rename that would move a hidden file (#2412), the store's own
-  hide check (#2424) and the ruling on a cited file under `agent/` (#2429, "Cited under `agent/`", in "Open"). What they
-  still wait on: the red-team pass over #2299 and the name changes (#2409) together. Both come on together in one PR
-  (the switch PR), and every text a model reads about a write lands in that PR and not before: `MlFs`'s JSDoc and the
-  `MlApi` `fs` line (so `agent_api_docs`), the secrets section's "Writing one back" (`src/tools/secrets-docs-arm.ts`)
-  and the `PROMPT_BUDGET.md` entry. A model never reads of a write it cannot make: `agent_api_docs` is built from the
-  JSDoc, which no switch filters.
+  off, `ml.fs` only reads. SWITCHED ON together, from one value (`EXEC_FS_WRITES`, `src/sw/sw-current-mounts.ts`), after
+  the name changes (#2409), a folder rename that would move a hidden file (#2412), the store's own hide check (#2424),
+  the ruling on a cited file under `agent/` (#2429, "Cited under `agent/`", in "Open") and the red-team pass over
+  #2299 and the name changes together. Every text a model reads about a write came on with them and not before:
+  `MlFs`'s JSDoc and the `MlApi` `fs` line (so `agent_api_docs`), the secrets section's "Writing one back"
+  (`src/tools/secrets-docs-arm.ts`) and the `PROMPT_BUDGET.md` entry. A model never reads of a write it cannot make:
+  `agent_api_docs` is built from the JSDoc, which no switch filters, so the text and the value change together
+  (`tests/ml-fs-names.test.mjs`).
   (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
   discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
   files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
   when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).
-- **The name changes** (BUILT 2026-12-16, switched off with the file writes; `src/ml/ml-fs-names.ts`). `mkdir`,
+- **The name changes** (BUILT 2026-12-16, switched on with the file writes; `src/ml/ml-fs-names.ts`). `mkdir`,
   `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp` and `mkdtemp` are members with Node's signatures, options and
   error codes (`tests/ml-fs-names.test.mjs` runs one corpus on Node and on `ml.fs`). Each call is ONE transaction on
   the reader: it commits whole or, on any error, is aborted and changes nothing, so a `cp -r` that fails part-way
@@ -1072,9 +1072,8 @@ preview, like any other exec value.
   passes through code; a read of the copy from code shows the fake of each registered secret, as a read of the source
   does. A source that holds the fake as literal text is copied as that text, also onto a file that holds the value.
   The source's hide is rechecked at commit. Departures from Node: `cp` from a `@tool:` value stays deferred (ruling
-  119), and `cp` with `filter` or a non-string source is `ERR_ML_FS_UNSUPPORTED`. The members are not in
-  `MlFs`'s JSDoc or `agent_api_docs` until the switches come on (the switch PR, under "Deferred");
-  `tests/ml-fs-names.test.mjs` pins that text to main's.
+  119), and `cp` with `filter` or a non-string source is `ERR_ML_FS_UNSUPPORTED`. `MlFs`'s JSDoc names them
+  (`rename`, with the others in its text), and `tests/ml-fs-names.test.mjs` pins that text.
 - **A failed raw `commitTx` keeps its transaction** (a stated limit, the coordinator's ruling on the #2299 red-team
   pass, 2026-12-15). A channel caller's `commitTx` that fails leaves the transaction and its writers open, and their
   pending bytes count in the session's room (`statfs`'s `used` includes them) until `abortTx`, the exec's end
@@ -1128,7 +1127,7 @@ ask-only: nothing is added to the system prompt.
   | path | kind | exec | python | lifetime | size | used |
   | --- | --- | --- | --- | --- | --- | --- |
   | `/files/attached` | `attachments` | `r` | `r` | `this session` | null | null |
-  | `/files/agent` | `files` | `r` (`rw` once both of `ml.fs`'s write switches are on) | `rw` | `this session` | the quota | this session's files |
+  | `/files/agent` | `files` | `rw` (`r` with either of `ml.fs`'s write switches off) | `rw` | `this session` | the quota | this session's files |
   | `/tmp` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
   | `/home` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
 
@@ -1276,8 +1275,8 @@ are what the model reads.
    rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), but for
    the dialect entry.
 3. `ml.fs` write members, the quota setting, and the parity corpus extended to them. BUILT: the reader's write side,
-   the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched off: the
-   `ml.fs` file writes and their parity rows ("Writes", "Deferred"). BUILT 2026-12-16, switched off: the name
+   the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched on with the
+   name changes: the `ml.fs` file writes and their parity rows ("Writes", "Deferred"). BUILT 2026-12-16: the name
    changes ("The name changes"). Not built: `cp("@tool:…")`.
 4. The Python mount on route A's type over the reader, slice 3's `files` as paths, the restart's remount. Must not
    break: route A's Stop rows, rerun on this server. BUILT (#2026, the async lane): the mount, remounted at every
@@ -2540,8 +2539,8 @@ Fetched values stay out.
 Shane's rulings 22, 23, 35 and 36 (2026-11-17 and 2026-11-18, in the coordinator's session), with the coordinator's
 calls under 22 to 25 (docs/plan/repl/README.md). BUILT (2026-11-24): Python's mount (#2026), the reader's read side
 (#2048, #2058), `ml.fs`'s read members (#2083) and Python's writes under `agent/` (#2121). Since then: `ml.fs`'s
-write members and name changes, built and switched off (2026-12-07 and 2026-12-16, "Writes"). Not built: listing them
-to the model and switching them on (ruling 119), the dump (deferred, ruling 119), and backup and the archive carrying files.
+write members and name changes, built (2026-12-07 and 2026-12-16, "Writes"), switched on and listed to the model
+(ruling 119, "Deferred"). Not built: the dump (deferred, ruling 119), and backup and the archive carrying files.
 This section SUPERSEDES three things in "A session's files as a directory" above: its layout (`/files/` itself
 writable), its mount
 (an eager MEMFS that loads the whole directory into the worker) and its quota multiplier (the three times measured for
