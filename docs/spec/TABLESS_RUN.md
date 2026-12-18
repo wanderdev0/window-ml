@@ -492,6 +492,14 @@ same thing with the tab left open.
   world, so it is no route and `env` does not list it; the start clause (`noTabExecClause`) is what tells the model an
   approved exec runs there. Row: tests/detached-exec.test.mjs, "ml.current.env of a run with no tab: page is null and
   every exec route is "refused"; page.url and page?.url read undefined without a throw".
+- **The card waits, as every step card does.** A no-tab `exec` card has no timer: it waits for the person, and a run
+  nobody watches is `unattended`'s to answer, as for any tool. Only an ask from inside a running cell is bounded (its
+  deadline is the cell's, sw-js-run.ts).
+- **A limit, with read-only auto-approval off.** A no-tab script that needs a page shows its card first, and is declined
+  (C2) only after the person approves it. Telling a page script from one that needs no page means running the script, and
+  with the setting off nothing runs before the card: no survey, no `ml.sh` program, no sandbox. Row:
+  tests/js-sandbox-p3.test.mjs, "no tab, autoApproveReadonly off: a script that needs a page, its card unanswered, is
+  surveyed by nothing and starts nothing; cancelled, it never ran".
 
 ## A run live when the browser restarted (as built, 2026-12-09)
 
