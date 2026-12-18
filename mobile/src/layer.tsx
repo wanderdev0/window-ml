@@ -22,14 +22,19 @@ import { byPinned } from "./format";
 import { togglePinnedModel, usePinnedModels } from "./pinned-models";
 import { EmbedWebView, useEmbed } from "./embed";
 import { SIZE, usePalette } from "./theme";
-import { IconButton, Sheet, SheetFilter, SheetRow } from "./ui";
+import { IconButton, Sheet, SheetFilter, SheetHost, SheetRow } from "./ui";
+import { anySheetOpen } from "./sheet-open";
 import { SessionActions, type SessionActionsHandle } from "./session-actions";
 import { ResumeSheet, type ResumeHandle } from "./resume";
 import { AttachButton, AttachedStrip, AttachSheet, useAttachments } from "./attach-ui";
 
 /** Opening and closing the session layer, from any screen. */
-interface LayerApi { key: string | null; open(key: string, approval?: boolean): void; close(): void }
-const LayerContext = createContext<LayerApi>({ key: null, open: () => {}, close: () => {} });
+interface LayerApi {
+    key: string | null; open(key: string, approval?: boolean): void; close(): void;
+    /** Whether the layer is open NOW, before React has re-rendered: a tap's handler can run just after a Back closed it. */
+    isOpen(): boolean;
+}
+const LayerContext = createContext<LayerApi>({ key: null, open: () => {}, close: () => {}, isOpen: () => false });
 
 /** The layer's controls, for a screen that opens a session. */
 export const useSessionLayer = (): LayerApi => useContext(LayerContext);
@@ -37,12 +42,16 @@ export const useSessionLayer = (): LayerApi => useContext(LayerContext);
 /** Provides the layer's state; render `<SessionLayer />` once inside it, above the navigation stack. */
 export function SessionLayerProvider({ children }: { children: ReactNode }) {
     const [key, setKey] = useState<string | null>(null);
+    // state: ui (the open session's key as of the last open/close call, ahead of the render that `key` waits for)
+    const open = useRef<string | null>(null);
+    const isOpen = useCallback(() => open.current != null, []);
     const e = useEmbed();
     const api = useMemo<LayerApi>(() => ({
         key,
-        open: (k, approval) => { setKey(k); e.open(k, approval); },
-        close: () => { setKey(null); Keyboard.dismiss(); },
-    }), [key, e]);
+        open: (k, approval) => { open.current = k; setKey(k); e.open(k, approval); },
+        close: () => { open.current = null; setKey(null); Keyboard.dismiss(); },
+        isOpen,
+    }), [key, e, isOpen]);
     return <LayerContext.Provider value={api}>{children}</LayerContext.Provider>;
 }
 
@@ -67,7 +76,8 @@ export function SessionLayer() {
     }, [open, width]);
     useEffect(() => {
         if (!open) return;
-        const sub = BackHandler.addEventListener("hardwareBackPress", () => { layer.close(); return true; });
+        // Asked before the app's sheet handler (added later): a sheet on screen, even one only presenting, takes the Back.
+        const sub = BackHandler.addEventListener("hardwareBackPress", () => { if (anySheetOpen()) return false; layer.close(); return true; });
         return () => sub.remove();
     }, [open, layer]);
 
@@ -86,7 +96,7 @@ export function SessionLayer() {
 
     const chrome = e.chrome && e.chrome.key === layer.key ? e.chrome : null;
     return (
-        <>
+        <SheetHost.Provider value={layer.isOpen}>
             <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: "#000" }, shade]} />
             <GestureDetector gesture={pan}>
                 <Animated.View pointerEvents={open ? "auto" : "none"} style={[StyleSheet.absoluteFill, { backgroundColor: p.bg }, slide]}>
@@ -116,7 +126,7 @@ export function SessionLayer() {
                     </KeyboardAvoidingView>
                 </Animated.View>
             </GestureDetector>
-        </>
+        </SheetHost.Provider>
     );
 }
 

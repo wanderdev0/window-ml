@@ -1,7 +1,7 @@
 // mobile-sheet-open.test.mjs — the phone app's bottom sheets (mobile/src/sheet-open.ts): a sheet owns the screen, and so
 // Android's Back, from the moment its open animation STARTS until it has gone. Back went to the session layer behind a
 // sheet still sliding in, which closed the session and left an empty sheet and its backdrop stuck over the list.
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
 const S = await import("../mobile/src/sheet-open.ts");
@@ -14,6 +14,7 @@ const fresh = () => `sheet-${++n}`;
 function sheetIn(phase) {
     const id = fresh();
     const ev = S.sheetEvents(id);
+    if (phase === "presenting") S.presentSheet(id, true, () => {}, () => {});
     if (phase === "opening" || phase === "open" || phase === "closing") ev.onAnimate(-1, 0);
     if (phase === "open" || phase === "closing") ev.onChange(0);
     if (phase === "closing") ev.onAnimate(0, -1);
@@ -55,17 +56,17 @@ test("closing: a sheet still sliding out owns the screen until it has gone, so a
 
 // --- every transition, from every phase ---
 
-const PHASES = ["closed", "opening", "open", "closing"];
+const PHASES = ["closed", "presenting", "opening", "open", "closing"];
 /** What each callback does from each phase. A snap between two open indices is `open`; an animation to -1 from a
  *  sheet that was never shown leaves it closed. */
 const EVENTS = {
-    "onAnimate(-1→0)": [(ev) => ev.onAnimate(-1, 0), { closed: "opening", opening: "opening", open: "opening", closing: "opening" }],
-    "onAnimate(0→1)": [(ev) => ev.onAnimate(0, 1), { closed: "open", opening: "open", open: "open", closing: "open" }],
-    "onAnimate(0→-1)": [(ev) => ev.onAnimate(0, -1), { closed: "closed", opening: "closing", open: "closing", closing: "closing" }],
-    "onAnimate(-1→-1)": [(ev) => ev.onAnimate(-1, -1), { closed: "closed", opening: "closing", open: "closing", closing: "closing" }],
-    "onChange(0)": [(ev) => ev.onChange(0), { closed: "open", opening: "open", open: "open", closing: "open" }],
-    "onChange(-1)": [(ev) => ev.onChange(-1), { closed: "closed", opening: "closed", open: "closed", closing: "closed" }],
-    "onDismiss": [(ev) => ev.onDismiss(), { closed: "closed", opening: "closed", open: "closed", closing: "closed" }],
+    "onAnimate(-1→0)": [(ev) => ev.onAnimate(-1, 0), { closed: "opening", presenting: "opening", opening: "opening", open: "opening", closing: "opening" }],
+    "onAnimate(0→1)": [(ev) => ev.onAnimate(0, 1), { closed: "open", presenting: "open", opening: "open", open: "open", closing: "open" }],
+    "onAnimate(0→-1)": [(ev) => ev.onAnimate(0, -1), { closed: "closed", presenting: "closing", opening: "closing", open: "closing", closing: "closing" }],
+    "onAnimate(-1→-1)": [(ev) => ev.onAnimate(-1, -1), { closed: "closed", presenting: "closing", opening: "closing", open: "closing", closing: "closing" }],
+    "onChange(0)": [(ev) => ev.onChange(0), { closed: "open", presenting: "open", opening: "open", open: "open", closing: "open" }],
+    "onChange(-1)": [(ev) => ev.onChange(-1), { closed: "closed", presenting: "closed", opening: "closed", open: "closed", closing: "closed" }],
+    "onDismiss": [(ev) => ev.onDismiss(), { closed: "closed", presenting: "closed", opening: "closed", open: "closed", closing: "closed" }],
 };
 
 for (const [name, [fire, next]] of Object.entries(EVENTS)) {
@@ -87,6 +88,140 @@ test("an unmounted sheet is forgotten in whatever phase it was, so it cannot kee
         assert.equal(S.sheetPhase(id), "closed", from);
         assert.equal(S.anySheetOpen(), false, from);
     }
+});
+
+// --- present() and Back, before the open animation has started ---
+// Measured on the emulator at 9f60284b (10 trials, seq Back 0 and 50 ms after the tap): the library's present() waits a
+// frame before it mounts the sheet, and its first onAnimate came 50 to 100 ms after present() returned. A Back in that gap
+// went to the session layer, which closed under a sheet that then slid in over the list (5 of 8 trials at 0 and 50 ms).
+
+test("present() owns the screen at once: the sheet is `presenting` before the library has mounted it", () => {
+    const id = fresh();
+    let presented = 0;
+    assert.equal(S.presentSheet(id, true, () => { presented++; }, () => {}), true);
+    assert.equal(presented, 1, "the library's present() ran");
+    assert.equal(S.sheetPhase(id), "presenting");
+    assert.equal(S.anySheetOpen(), true, "a Back now must reach the sheet, not the session layer");
+    clearAll(id);
+});
+
+test("Back while a sheet is `presenting` is the sheet's: it is taken, and the dismiss runs once the open animation starts", () => {
+    const id = fresh();
+    const ev = S.sheetEvents(id);
+    let dismissed = 0;
+    S.presentSheet(id, true, () => {}, () => { dismissed++; });
+    assert.equal(S.backToSheet(), true, "Back is taken, so the session layer never sees it");
+    assert.equal(dismissed, 0, "not yet: the library cannot dismiss a sheet it has not mounted");
+    ev.onAnimate(-1, 0);
+    assert.equal(dismissed, 1, "dismissed as soon as the library starts showing it");
+    ev.onAnimate(0, -1);
+    ev.onDismiss();
+    assert.equal(S.anySheetOpen(), false);
+    ev.onAnimate(-1, 0);
+    assert.equal(dismissed, 1, "the queued dismiss ran once; a later open is not dismissed again");
+    clearAll(id);
+});
+
+test("Back while a sheet is open or closing dismisses the newest sheet at once; with no sheet Back is not taken", () => {
+    assert.equal(S.backToSheet(), false, "no sheet: Back goes on to the session layer");
+    for (const phase of ["opening", "open", "closing"]) {
+        const id = fresh();
+        const ev = S.sheetEvents(id);
+        let dismissed = 0;
+        S.presentSheet(id, true, () => {}, () => { dismissed++; });
+        ev.onAnimate(-1, 0);
+        if (phase !== "opening") ev.onChange(0);
+        if (phase === "closing") ev.onAnimate(0, -1);
+        assert.equal(S.sheetPhase(id), phase);
+        assert.equal(S.backToSheet(), true, phase);
+        assert.equal(dismissed, 1, phase);
+        clearAll(id);
+    }
+});
+
+test("Back goes to the newest sheet when one was presented over another", () => {
+    const a = fresh(), b = fresh();
+    const hits = [];
+    S.presentSheet(a, true, () => {}, () => hits.push("a"));
+    S.sheetEvents(a).onAnimate(-1, 0);
+    S.presentSheet(b, true, () => {}, () => hits.push("b"));
+    S.sheetEvents(b).onAnimate(-1, 0);
+    S.backToSheet();
+    assert.deepEqual(hits, ["b"]);
+    clearAll(a, b);
+});
+
+test("present() on a sheet whose host is closed is refused: a tap that lands after Back closed the session opens nothing", () => {
+    // The order seen once in 4 trials at 0 ms: Back reached JS 6 ms BEFORE the tap's onPress, closed the layer, and the
+    // menu's present() then slid a sheet in over the list.
+    const id = fresh();
+    let presented = 0;
+    assert.equal(S.presentSheet(id, false, () => { presented++; }, () => {}), false);
+    assert.equal(presented, 0);
+    assert.equal(S.sheetPhase(id), "closed");
+    assert.equal(S.anySheetOpen(), false);
+});
+
+test("present() on a sheet already on screen leaves its phase alone", () => {
+    const { id } = sheetIn("open");
+    S.presentSheet(id, true, () => {}, () => {});
+    assert.equal(S.sheetPhase(id), "open");
+    clearAll(id);
+});
+
+test("a sheet that never starts animating gives the screen back after PRESENT_TIMEOUT_MS: Back and the screen reader are released", () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+        const id = fresh();
+        S.presentSheet(id, true, () => {}, () => {});
+        S.backToSheet();
+        mock.timers.tick(S.PRESENT_TIMEOUT_MS - 1);
+        assert.equal(S.anySheetOpen(), true, "still waiting for the library");
+        mock.timers.tick(1);
+        assert.equal(S.sheetPhase(id), "closed");
+        assert.equal(S.anySheetOpen(), false, "Back reaches the session layer again, and the screen behind is readable");
+        assert.equal(S.backToSheet(), false);
+
+        const late = fresh();
+        let dismissed = 0;
+        S.presentSheet(late, true, () => {}, () => { dismissed++; });
+        S.sheetEvents(late).onAnimate(-1, 0);
+        mock.timers.tick(S.PRESENT_TIMEOUT_MS);
+        assert.equal(S.sheetPhase(late), "opening", "a sheet that did start animating is left alone by the fallback");
+        assert.equal(dismissed, 0);
+        clearAll(late);
+    } finally {
+        mock.timers.reset();
+    }
+});
+
+test("a sheet unmounted and presented again is timed from its new present, not the old one", () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+        const id = fresh();
+        S.presentSheet(id, true, () => {}, () => {});
+        mock.timers.tick(S.PRESENT_TIMEOUT_MS - 10);
+        S.dropSheet(id);
+        S.presentSheet(id, true, () => {}, () => {});
+        mock.timers.tick(10);
+        assert.equal(S.sheetPhase(id), "presenting", "the first present's timer is gone with the unmount");
+        mock.timers.tick(S.PRESENT_TIMEOUT_MS);
+        assert.equal(S.sheetPhase(id), "closed");
+    } finally {
+        mock.timers.reset();
+    }
+});
+
+test("an unmounted sheet forgets a queued dismiss", () => {
+    const id = fresh();
+    let dismissed = 0;
+    S.presentSheet(id, true, () => {}, () => { dismissed++; });
+    S.backToSheet();
+    S.dropSheet(id);
+    S.presentSheet(id, true, () => {}, () => { dismissed++; });
+    S.sheetEvents(id).onAnimate(-1, 0);
+    assert.equal(dismissed, 0, "the dismiss was for the sheet that unmounted");
+    clearAll(id);
 });
 
 // --- several sheets, and who is told ---
@@ -136,4 +271,26 @@ test("the Sheet passes all three phase handlers from sheetEvents(id) to its Bott
     const open = elements[0];
     for (const h of ["onAnimate", "onChange", "onDismiss"]) assert.match(open[0], new RegExp(`\\b${h}=\\{${events}\\.${h}\\}`), `<BottomSheetModal> takes ${h} from sheetEvents(id)`);
     assert.match(src, /useEffect\(\(\) => \(\) => dropSheet\(id\), \[id\]\)/, "the Sheet drops its phase on unmount");
+});
+
+test("the Sheet's ref presents through presentSheet(id, …) with its host's state, so every caller's present() is seen at once", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync("mobile/src/ui.tsx", "utf8");
+    assert.match(src, /useImperativeHandle\(ref,/, "the Sheet hands its callers its own handle, not the library's");
+    assert.match(src, /presentSheet\(id, hostOpen\(\),/, "present() goes through presentSheet with the host layer's state");
+    assert.match(src, /const hostOpen = useContext\(SheetHost\)/);
+});
+
+test("Android's Back: the sheet handler is registered once at mount and decides at press time; the layer yields while a sheet is on screen", async () => {
+    const { readFileSync } = await import("node:fs");
+    const app = readFileSync("mobile/App.tsx", "utf8");
+    // Registered when a sheet opened, it came after React re-rendered: 3 to 10 ms after `opening` on the emulator, which
+    // a Back could fall into. Registered at mount and deciding with the phases, it is never late.
+    assert.match(app, /useEffect\(\(\) => \{\s*const sub = BackHandler\.addEventListener\("hardwareBackPress", backToSheet\);\s*return \(\) => sub\.remove\(\);\s*\}, \[\]\)/);
+    assert.doesNotMatch(app, /useBottomSheetModal/, "no second way to dismiss: the provider cannot see a sheet that is only presenting");
+    const layer = readFileSync("mobile/src/layer.tsx", "utf8");
+    assert.match(layer, /addEventListener\("hardwareBackPress", \(\) => \{ if \(anySheetOpen\(\)\) return false; layer\.close\(\); return true; \}\)/,
+        "the layer's handler, asked first, passes Back on while a sheet is on screen");
+    assert.match(layer, /<SheetHost\.Provider value=\{layer\.isOpen\}>/, "the layer's sheets know when it has closed");
+    assert.match(layer, /close: \(\) => \{ open\.current = null;/, "close() marks the layer shut before React re-renders");
 });

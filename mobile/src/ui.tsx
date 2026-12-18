@@ -2,14 +2,14 @@
 // pill (`.tp-pill`), a count badge (`.chat-appr-badge`), a status dot, a toast, and the bottom sheet every picker and
 // menu opens in. Each takes the palette, so light and dark come from one place (theme.ts).
 
-import { forwardRef, useEffect, useId, useMemo, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
+import { createContext, forwardRef, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Text, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { BottomSheetBackdrop, BottomSheetModal, BottomSheetScrollView, BottomSheetTextInput, type BottomSheetBackdropProps } from "@gorhom/bottom-sheet";
 import { Check, ChevronDown, ChevronRight, Pin, Search, X } from "lucide-react-native";
 import { SIZE, usePalette, type Palette } from "./theme";
-import { anySheetOpen, dropSheet, sheetEvents, sheetListeners } from "./sheet-open";
+import { anySheetOpen, dropSheet, presentSheet, sheetEvents, sheetListeners } from "./sheet-open";
 
 /** A round icon-only button, 44pt: the page's header buttons. `label` is its accessible name. */
 export function IconButton({ icon, label, onPress, tint, filled, disabled, style }: {
@@ -92,7 +92,12 @@ export function useSheetOpen(): boolean {
     return useSyncExternalStore((cb) => { sheetListeners.add(cb); return () => { sheetListeners.delete(cb); }; }, anySheetOpen, anySheetOpen);
 }
 
-/** A bottom sheet: the page's picker lists, as a phone opens them. Present it with `ref.current?.present()`. */
+/** Whether the screen that holds a sheet is still open, read at the moment of a present(): the session layer provides
+ *  its own (layer.tsx), so a tap that reaches JS after a Back closed it opens nothing over the list. Elsewhere, always. */
+export const SheetHost = createContext<() => boolean>(() => true);
+
+/** A bottom sheet: the page's picker lists, as a phone opens them. Present it with `ref.current?.present()`, which
+ *  marks it on screen at once (sheet-open.ts, `presentSheet`): the library waits a frame before it mounts the sheet. */
 export const Sheet = forwardRef<BottomSheetModal, { title?: string; children: ReactNode; note?: string; header?: ReactNode; tall?: boolean }>(function Sheet({ title, children, note, header, tall }, ref) {
     const p = usePalette();
     const insets = useSafeAreaInsets();
@@ -100,12 +105,24 @@ export const Sheet = forwardRef<BottomSheetModal, { title?: string; children: Re
     const id = useId();
     useEffect(() => () => dropSheet(id), [id]);
     const events = useMemo(() => sheetEvents(id), [id]);
+    const inner = useRef<BottomSheetModal>(null);
+    const hostOpen = useContext(SheetHost);
+    useImperativeHandle(ref, () => ({
+        present: () => { presentSheet(id, hostOpen(), () => inner.current?.present(), () => inner.current?.dismiss()); },
+        dismiss: (c) => inner.current?.dismiss(c),
+        snapToIndex: (i, c) => inner.current?.snapToIndex(i, c),
+        snapToPosition: (pos, c) => inner.current?.snapToPosition(pos, c),
+        expand: (c) => inner.current?.expand(c),
+        collapse: (c) => inner.current?.collapse(c),
+        close: (c) => inner.current?.close(c),
+        forceClose: (c) => inner.current?.forceClose(c),
+    }), [id, hostOpen]);
     return (
         // `accessible={false}`: the library makes the sheet ONE accessibility element ("Bottom Sheet") by default,
         // which hides every row inside it from VoiceOver, TalkBack and anything that drives the app by name.
         // `tall`: a sheet with a filter takes a fixed, tall height instead of hugging its content, so the results stay
         // on screen while the keyboard is up and the list does not resize under the thumb on every keystroke.
-        <BottomSheetModal ref={ref} accessible={false} enableDynamicSizing={!tall} maxDynamicContentSize={560}
+        <BottomSheetModal ref={inner} accessible={false} enableDynamicSizing={!tall} maxDynamicContentSize={560}
             snapPoints={tall ? ["88%"] : undefined} topInset={insets.top + 8} keyboardBehavior="interactive" keyboardBlurBehavior="restore" backdropComponent={backdrop}
             onAnimate={events.onAnimate} onChange={events.onChange} onDismiss={events.onDismiss}
             backgroundStyle={{ backgroundColor: p.bg }} handleIndicatorStyle={{ backgroundColor: p.panel2, width: 40 }}>
