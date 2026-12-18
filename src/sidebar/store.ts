@@ -146,7 +146,7 @@ export interface Session {
     // answer is an `answer`. `atStep` is the cumulative step count when it arrived, so the render interleaves
     // them with the turn step-groups in order. (`summary` still holds the LATEST answer for the title/status.)
     /** A message in the conversation after the task. `site`: a turn the SITE sent, shown with its name (Q2a). */
-    says?: { text: string; ts: number; atStep: number; images?: string[]; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; id?: string; seen?: boolean; display?: import("../contract/contract-run").PromptDisplay; site?: string; /** a detached call's result (its task id), not the person's words */ task?: string; /** how that task ended, for the calm line */ taskEnd?: { status: string; ms: number; code: number | null } }[];
+    says?: { text: string; ts: number; atStep: number; images?: string[]; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; id?: string; seen?: boolean; display?: import("../contract/contract-run").PromptDisplay; site?: string; /** a detached call's result (its task id), not the person's words */ task?: string; /** how that task ended, for the calm line */ taskEnd?: { status: string; ms: number; code: number | null }; /** a line the worker said to the model (`agent-notice-say`), and which: "files", or a source this build does not know */ notice?: string }[];
     /** A detached task's asks, one per ask id, the latest, in first-arrival order (`foldTaskAsk`, task-asks.ts). Held on the
      *  session and never on a step: the mark at the detach step is derived when read (`task.step`). */
     taskAsks?: import("../task-asks").HeldTaskAsk[];

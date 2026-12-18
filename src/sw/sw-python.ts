@@ -20,6 +20,7 @@ import { anchorDeadline, fakeKeyOf, openWireClient } from "./ml-wire-serve";
 import { hoistKey, tableOpts } from "../python/table-answer";
 import type { HoistedAnswer, TableAnswer, TableReadOpts } from "../python/table-answer";
 import { recordRunLog } from "./sw-run-log";
+import { lostEntry, parkFilesLost } from "./sw-files-lost";
 import { hydrateTasks, rehydratedCellTask } from "./sw-tasks";
 import { plainPyOutcome } from "./sw-python-late";
 import { dialectLibraries } from "./sw-libraries";
@@ -558,7 +559,8 @@ export async function filesQuota(sender: chrome.runtime.MessageSender): Promise<
  * FILES_LOST: the offscreen document discarded a file a run was writing, because the channel it came over ended with
  * the file still open (FILE_ATTACHMENTS.md, "A worker evicted mid-file"). Recorded in the session's run log; the
  * document keeps the readable note itself (agent-files.ts). Only from the offscreen document. The path is recorded
- * with its secrets masked, as `/files` lists it.
+ * with its secrets masked, as `/files` lists it, and parked for the run's model, which reads a line naming it at its
+ * next step (sw-files-lost.ts).
  * @param message `{ session, path, at, reason }`
  * @param sender who sent it
  */
@@ -569,6 +571,7 @@ export async function filesLost(message: any, sender: chrome.runtime.MessageSend
     let path: string;
     try { path = maskName(message.path, await secretFormsNow()); } catch { path = "agent/…"; }
     recordRunLog(message.session, { subsystem: "files", kind: "discarded", level: "error", reason: "channel-ended", detail: { path: path.slice(0, 512) } });
+    await parkFilesLost(message.session, lostEntry(path, Number.isFinite(message.at) ? message.at : Date.now()));
 }
 
 /** The leased cells this worker sent and is still waiting on, and the last ones it settled: a `PY_DONE` naming neither
