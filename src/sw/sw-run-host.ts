@@ -841,8 +841,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 const doc = pages ? null : await topDocument(tabId);
                 const vision = await visionFacts();
                 return payload.name === "look"
-                    ? workerLook(runId, tabId, doc, payload.args, vision, tabUrl)
-                    : workerLocate(runId, tabId, doc, payload.args, vision, tabUrl);
+                    ? workerLook(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl)
+                    : workerLocate(runId, tabId, doc, payload.args, { ...vision, hasTool: offered }, tabUrl);
             }
         }
         // An attached document's drawn pages never go to the page: its run's `look` is the worker's (files are on worker-built runs only).

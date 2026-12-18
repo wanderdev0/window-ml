@@ -15,13 +15,13 @@ export type HasTool = (name: string) => boolean;
 export const OFFERS_ALL: HasTool = () => true;
 
 /**
- * The offer a tool context carries: the run's whole offer (`offers`, a worker-run tool's context) or its toolset
- * (`hasTool`), or every tool when it carries neither (a context built for one call, a test).
+ * The offer a tool context carries (`hasTool`), or every tool when it carries none (a context built for one call, a
+ * test).
  * @param ctx the tool's context
  * @returns whether the run offers a tool
  */
-export const offerOf = (ctx?: { hasTool?: (name: string) => boolean; offers?: (name: string) => boolean } | null): HasTool =>
-    ctx?.offers ?? (ctx?.hasTool ? (n) => ctx.hasTool!(n) : OFFERS_ALL);
+export const offerOf = (ctx?: { hasTool?: (name: string) => boolean } | null): HasTool =>
+    ctx?.hasTool ? (n) => ctx.hasTool!(n) : OFFERS_ALL;
 
 /**
  * A hint as the tail of a sentence before it: a space and the hint, or nothing when it is empty.

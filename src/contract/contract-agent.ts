@@ -120,9 +120,6 @@ export interface ToolContext {
      *  This is ALSO the right "can the agent SEE?" signal: `hasTool("look")` reflects the effective vision
      *  (native probe, a delegated reader, OR the defaultModelVision override for a cloud model). */
     hasTool(name: string): boolean;
-    /** Whether the run's model is offered a tool, where `hasTool` knows only the tools run in this realm (a
-     *  worker-run tool's context): the hints that name a tool read it first (survey-hints.ts `offerOf`). */
-    offers?: (name: string) => boolean;
     /** The resolved driver model (or null when unset). */
     model: string | null;
     /** The driver model's RAW Ollama capabilities (["completion","tools","vision","thinking"]), or null when

@@ -46,7 +46,6 @@ test("a context with no offer words every hint as if everything were offered", (
     assert.equal(offerOf(undefined), OFFERS_ALL);
     assert.equal(offerOf({}), OFFERS_ALL);
     assert.equal(offerOf({ hasTool: () => false })("findByText"), false);
-    assert.equal(offerOf({ hasTool: () => false, offers: () => true })("findByText"), true, "the run's whole offer wins over the realm's toolset");
 });
 
 // --- enumerated: each kind over the has-states of the droppable tools it names, with exec offered or not ---
@@ -115,15 +114,6 @@ test("the delegated page leg words its hints from the filtered toolset", async (
         const text = SURVEY_HINTS.resee("the result", offerOf(ctx));
         assert.equal(text, functionSurface ? "Re-run look or survey again in exec to see the result." : "Re-run look/findByText to see the result.");
     }
-});
-
-test("a worker-run tool's context carries the run's whole offer, not only the tools the worker runs", () => {
-    const local = src("src/sw/sw-local-tools.ts");
-    assert.match(local, /offered: p\.tools\.map\(\(t\) => t\.name\)/, "a resumed run registers its whole offer");
-    assert.match(local, /offers: \(n: string\) => offered\.includes\(n\)/, "the worker's context answers from it");
-    assert.match(src("src/sw/sw-run-start.ts"), /visionModel: asm\.runVisionModel, offered: names \}/, "a fresh run registers its whole offer");
-    assert.match(src("src/sw/sw-run-host.ts"), /const offered = \(name: string\): boolean => p\.tools\.some/, "the run host reads the run's tools");
-    assert.match(src("src/sw/sw-run-host.ts"), /hasTool: offered \}, tabUrlNow\)/, "the worker's verify gets them");
 });
 
 test("every site that words a hint asks the run's offer", () => {

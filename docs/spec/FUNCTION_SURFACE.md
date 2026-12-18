@@ -105,9 +105,9 @@ the switch drops a tool only when `exec` is offered).
 | `afterNav` | "Verify the CURRENT page (look / findByText)" | "Verify the CURRENT page (look, or survey it in exec)" | a call the page navigated away from |
 | `legend` | "(use these selectors with click/type/findByText)" | "(use these selectors with click/type, or in exec)" | the DOM legend of look, locate and a verify |
 
-The offer reaches each site from the tool's context (`hasTool`, the delegated page leg's filtered toolset), the run
-host's tool list, or, for a tool the worker runs, the run's whole offer (`ToolContext.offers`: the worker's own
-`hasTool` knows only the tools run there, and stays as it is).
+The offer reaches each site from the tool's context (`hasTool`, the delegated page leg's filtered toolset) or the run
+host's tool list. A `look` or `locate` the worker runs (worker-look.ts, worker-locate.ts) gets the run host's tool
+list as its context's `hasTool`, and so does the worker's verify. No other tool the worker runs words a hint.
 
 **Stated cases, accepted (coordinator, 2026-12-16).** Each keeps a standing reason in the ratchet:
 - Text inside a dropped tool's own result (`describeElement`'s skeleton, its sealed-host note, the "matched N
