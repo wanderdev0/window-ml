@@ -42,7 +42,9 @@ Stated as a rule, with the coordinator's default:
 - The idempotency key added below is random, carries nothing from the text, and travels only inside the sealed
   command the person sent. It is in no export, no run log and no model-read value, on the device or at the runtime.
 - Our backup: `backup-inventory.ts` lists neither `wml-draft:*`/`wml-sending:*` nor `ml-drafts`, and this spec keeps it
-  that way. A test asserts that no backup payload contains a stored draft.
+  that way. `tests/backup-run.test.mjs` builds a plain backup while a draft, a held send and an `ml-drafts` entry
+  exist (in the page's storage, and under the same names in the storage areas the backup reads) and asserts none of
+  them is in the file, with a control that a carried setting is.
 - The OS's backup: see "OS backups" below; each store has a row and a check.
 
 ## OS backups
