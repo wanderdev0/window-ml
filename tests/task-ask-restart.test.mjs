@@ -356,6 +356,32 @@ test("the sweep does nothing for a run not hosted yet, and keeps the stored ask 
     } finally { c2.unhost(); await endTasks(c2.runId); }
 });
 
+test("an unhost while hosting's sweep is still reading back takes nothing: the stored ask stays on its row, and the next host closes it once", async () => {
+    tailAnswer = { running: true, text: "" };
+    const c = run();
+    const t = await waiting(c);
+    const asked = storedRow(c.runId, t.id).askWaiting;
+    const cell = storedRow(c.runId, t.id).ref.cell;
+    let answer;
+    tailAnswer = (m) => (m.cell === cell ? new Promise((r) => { answer = r; }) : { running: true, text: "" });
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
+    let c3;
+    try {
+        for (let i = 0; i < 200 && !answer; i++) await new Promise((r) => setImmediate(r));   // the read-back imports the sandbox's module first
+        assert.ok(answer, "hosting's sweep is reading back, held on the sandbox");
+        c2.unhost();
+        answer({ running: true, text: "" });
+        for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+        assert.deepEqual(taskEvents(c2.events), [], "no event: the run is not hosted");
+        assert.deepEqual(storedRow(c.runId, t.id).askWaiting, asked, "the stored ask stays on its row for when the run is hosted");
+        tailAnswer = { running: true, text: "" };
+        c3 = run({ runId: c.runId, asks: W });
+        await W.sweepTaskAsks(c3.runId);
+        assert.deepEqual(taskEvents(c3.events).map((e) => [e.ask.id, e.ask.state, e.ask.taskEnd]), [[asked.id, "ended", "ask-lost"]], "the next host closes it, once");
+    } finally { answer?.({ running: true, text: "" }); tailAnswer = { running: true, text: "" }; c3?.unhost(); await endTasks(c.runId); }
+});
+
 test("an Approve BEFORE the sweep, on a fresh worker, runs nothing: no gate answers it, and the stored ask settles ask-lost once when the run is hosted", async () => {
     tailAnswer = { running: true, text: "" };
     const c = run();
