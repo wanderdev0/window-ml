@@ -559,6 +559,9 @@ export function backgroundOf(b: TaskBackground | null | undefined): TaskBackgrou
  *  write one would put a task on a run that has none. A live notice: not kept in the session index or the exports. */
 export interface DebugAgentTasks extends DebugBase { kind: "agent-tasks"; background: TaskBackground | null; }
 
+/** One state of a detached task's ask (ASYNC_CALLS.md, "Where a task ask is stored"): each state is its own event, and the latest for an `ask.id` stands. Worker-only: a page that could write one could draw a card the worker never raised, or show a task's ask answered when the person never answered it. */
+export interface DebugAgentTaskAsk extends DebugBase { kind: "agent-task-ask"; ask: StepAsk & { task: NonNullable<StepAsk["task"]> } }
+
 /** One quiet line in a run's step list, written by the worker: a start a page this run opened asked for (Q17). */
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
@@ -566,7 +569,7 @@ export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: st
  *  and a detached call's result. Kept out of `MlDebugEvent`, since a page may never write one (event-admission.ts). The
  *  session index keeps `agent-site`, `agent-site-say` and `agent-task-say`, and the exports carry the two says; the
  *  rest are live notices for the surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentTasks | DebugAgentNote;
+export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

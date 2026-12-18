@@ -104,7 +104,7 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                 }
             } catch (e) {
                 const code = (e as { code?: unknown })?.code;
-                // ENOSPC's own line (ranged-reader.ts `noSpace`, `browserFull`), for the worker to append once to the
+                // ENOSPC's own line (files-txn.ts `noSpace`, `browserFull`), for the worker to append once to the
                 // exec's result: the one text that leaves here, never sent on into the world (sw-fs-call.ts).
                 const msg = (e as { message?: unknown })?.message;
                 if (code === "ENOSPC" && typeof msg === "string" && msg.startsWith("ENOSPC: ") && msg.length <= FS_HINT_MAX) return { code, hint: msg };
