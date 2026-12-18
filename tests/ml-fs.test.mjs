@@ -649,6 +649,31 @@ test("a script naming ml.fs is read lexically, and runs only in an isolated worl
     assert.equal(surveyMayEnterPage(js), false, "a survey naming ml.fs never goes to the page's interpreter");
 });
 
+test("with ml.fs's writes on, a write script still runs only in an isolated world: with none it is refused, approved page or not, and never runs in the page's", async () => {
+    const { EXEC_FS_WRITES } = await import("../src/sw/sw-current-mounts.ts");
+    assert.equal(EXEC_FS_WRITES, true, "the switches are on");
+    const writes = {
+        writeFile: "await ml.fs.writeFile('/files/agent/a.txt', 'x')",
+        rename: "await ml.fs.rename('/files/agent/a.txt', '/files/agent/b.txt')",
+        mkdir: "await ml.fs.mkdir('/files/agent/d')",
+        rm: "await ml.fs.rm('/files/agent/a.txt')",
+        copyFile: "await ml.fs.copyFile('/files/attached/h1/a.txt', '/files/agent/a.txt')",
+    };
+    for (const [k, js] of Object.entries(writes)) {
+        for (const approved of [true, false]) {
+            const none = routeExec(js, approved, { userScripts: false, cdp: false });
+            assert.equal(none.where, "refused", `${k}, approved=${approved}, no isolated world`);
+            assert.equal(routeExec(js, approved, { userScripts: true, cdp: true }, { world: "page" }).where, "refused", `${k}, approved=${approved}, world page`);
+            // With an isolated world the run's exec runs there, on an approved page for ml.fs and on an unapproved one
+            // because the page is not approved: either way not in the page's world.
+            const iso = routeExec(js, approved, { userScripts: true, cdp: true });
+            assert.equal(iso.where, "isolated", `${k}, approved=${approved}`);
+            assert.equal(iso.reason, approved ? "fs" : "unapproved-page");
+        }
+        assert.equal(surveyMayEnterPage(js), false, `${k}: a survey naming ml.fs never goes to the page's interpreter`);
+    }
+});
+
 test("the read-only dialect has no ml.fs, even when one is handed to it: no read member is free before the hide rule", T, async () => {
     // The dialect's facade copies functions only (policy.ts mlFacade), so an object member never reaches a survey. In the
     // worker's realm the missing member is NeedsPage, and the page leg is closed to a script whose route reason is "fs"
