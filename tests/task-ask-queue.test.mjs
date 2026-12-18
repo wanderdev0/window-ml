@@ -49,8 +49,9 @@ const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve();
 
 test("two gated calls from one detached cell: the first shows, the second waits behind it unseen", async () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
-    const c = detachedCell();
+    let c;
     try {
+        c = detachedCell();
         const first = call(c, "https://api.example/1");
         const second = call(c, "https://api.example/2");
         await flush();
@@ -66,15 +67,16 @@ test("two gated calls from one detached cell: the first shows, the second waits 
         assert.equal(keysOf(c.runId).length, 1, "the second shows once the first settled");
         resolveApproval(keysOf(c.runId)[0], { approved: false, source: "user" });
         assert.deepEqual([(await second).allowed, (await second).state], [false, "denied"]);
-    } finally { c.unhost(); mock.timers.reset(); }
+    } finally { c?.unhost(); mock.timers.reset(); }
 });
 
 // --- a queued ask's five minutes count from its call's arrival ---
 
 test("the second shows after the first settles with the time that is left, and times out at its call's arrival plus ASK_WAIT_MS", async () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
-    const c = detachedCell();
+    let c;
     try {
+        c = detachedCell();
         const arrived = Date.now();
         const first = call(c, "https://api.example/1");
         const second = call(c, "https://api.example/2");
@@ -92,13 +94,14 @@ test("the second shows after the first settles with the time that is left, and t
         assert.deepEqual([o.allowed, o.state, o.note], [false, "timeout", "nobody answered in time"]);
         assert.equal(Date.now() - arrived, ASK_WAIT_MS, "the wait counted from the call's arrival, not from when it showed");
         assert.equal(keysOf(c.runId).length, 0);
-    } finally { c.unhost(); mock.timers.reset(); }
+    } finally { c?.unhost(); mock.timers.reset(); }
 });
 
 test("a queued ask with no time left settles once, \"nobody answered in time\", with no card and no second event", async () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
-    const c = detachedCell();
+    let c;
     try {
+        c = detachedCell();
         const first = call(c, "https://api.example/1");
         const second = call(c, "https://api.example/2");
         await flush();
@@ -115,15 +118,16 @@ test("a queued ask with no time left settles once, \"nobody answered in time\", 
         assert.equal(mine[0].ask.state, "timeout");
         assert.equal(mine[0].ask.note, "nobody answered in time");
         assert.equal(mine[0].ask.task.id, c.id);
-    } finally { c.unhost(); mock.timers.reset(); }
+    } finally { c?.unhost(); mock.timers.reset(); }
 });
 
 // --- Deny the rest reaches the queue ---
 
 test("Deny the rest on the showing ask settles the queued one at once, refused for the rest, never shown", async () => {
     mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
-    const c = detachedCell();
+    let c;
     try {
+        c = detachedCell();
         const first = call(c, "https://api.example/1");
         const second = call(c, "https://api.example/2");
         await flush();
@@ -139,5 +143,5 @@ test("Deny the rest on the showing ask settles the queued one at once, refused f
         assert.equal(mine.length, 1, "one born-settled record");
         assert.equal(mine[0].ask.state, "denied");
         assert.equal(mine[0].ask.refused, "rest");
-    } finally { c.unhost(); mock.timers.reset(); }
+    } finally { c?.unhost(); mock.timers.reset(); }
 });
