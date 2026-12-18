@@ -14,9 +14,10 @@ import { readFileSync } from "node:fs";
 
 const session = {};
 let tailAnswer = { running: true, text: "" };
+let heldAnswer = null;   // what PY_RESULT holds for a cell that ended unheard
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`,
-        sendMessage: async (m) => (m.type === "PY_TAIL" ? (typeof tailAnswer === "function" ? tailAnswer(m) : tailAnswer) : m.type === "PY_RESULT" ? { result: null } : {}) },
+        sendMessage: async (m) => (m.type === "PY_TAIL" ? (typeof tailAnswer === "function" ? tailAnswer(m) : tailAnswer) : m.type === "PY_RESULT" ? { result: heldAnswer } : {}) },
     offscreen: { hasDocument: async () => true },
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
@@ -297,7 +298,7 @@ test("row 23 (the worker's side): the worker dies while a task ask waits and the
     } finally { c2.unhost(); await endTasks(c2.runId); }
 });
 
-test("row 24: the worker dies while a task ask waits and the task is gone at read-back: the sweep settles it taskEnd \"restart\"", async () => {
+test("row 24: the worker dies while a task ask waits and its task cannot be attached again at read-back, so it is orphaned: the sweep settles it taskEnd \"restart\"", async () => {
     const c = run();
     const t = await waiting(c, { py: false });
     const W = await restart(c);
@@ -572,6 +573,60 @@ test("a forged or stale askWaiting settles nothing and shows nothing; a forged r
         resolveApproval(keysOf(runId)[0], { approved: false, source: "user" });
         await p;
     } finally { c.unhost(); await endTasks(runId); }
+});
+
+// --- the end the sweep reads: the task's end as its row reads back, after the probe ---
+// ASYNC_CALLS.md, "After a worker eviction": a task still running gives `ask-lost`; one that ended gives `finished` for
+// done and `cancelled` for cancelled; anything else (failed, orphaned, a cell that ended unheard) gives `restart`. The
+// probe's answer is read before the take, so a cell that ended in the gap never reads as surviving.
+
+/** How the task stands when the new worker reads it back, and the taskEnd its stored ask must close with. */
+const SWEEP_ENDS = [
+    { name: "still running", end: "ask-lost", tail: { running: true, text: "" } },
+    { name: "a cell that ended in the gap, its result held", end: "finished", tail: { running: false }, held: { ok: true, value: "1" } },
+    { name: "a cell that ended in the gap with an error, its result held", end: "restart", tail: { running: false }, held: { ok: false, error: "boom" } },
+    { name: "a cell that ended unheard, its result lost", end: "restart", tail: { running: false }, held: null },
+    { name: "a row stored done with its ask still on it", end: "finished", stored: "done" },
+    { name: "a row stored cancelled with its ask still on it", end: "cancelled", stored: "cancelled" },
+    { name: "a row stored failed with its ask still on it", end: "restart", stored: "failed" },
+];
+for (const k of SWEEP_ENDS) {
+    test(`the sweep closes a stored ask with the task's end as its row reads back: ${k.name} gives "${k.end}", one event, no card`, async () => {
+        tailAnswer = { running: true, text: "" };
+        const c = run();
+        const t = await waiting(c);
+        const asked = storedRow(c.runId, t.id).askWaiting;
+        // The worker died after the row's end was written and before its ask was cleared.
+        if (k.stored) Object.assign(storedRow(c.runId, t.id), { status: k.stored, endedMs: Date.now(), text: k.stored });
+        const W = await restart(c);
+        if (k.tail) tailAnswer = k.tail;
+        heldAnswer = k.held ?? null;
+        const c2 = run({ runId: c.runId, asks: W });
+        try {
+            await W.sweepTaskAsks(c2.runId);
+            await flush();
+            assert.deepEqual(taskEvents(c2.events).map((e) => ({ ...e.ask, answeredAt: 0 })), [{ ...asked, state: "ended", taskEnd: k.end, answeredAt: 0 }], "one closing event, the stored record settled");
+            assert.equal(keysOf(c2.runId).length, 0, "no card");
+            assert.equal(await W.sweepTaskAsks(c2.runId), 0, "a second sweep settles nothing");
+            assert.equal(taskEvents(c2.events).length, 1);
+        } finally { tailAnswer = { running: true, text: "" }; heldAnswer = null; c2.unhost(); await endTasks(c2.runId); }
+    });
+}
+
+test("a row this worker cannot read (a version it does not know) closes nothing, and an Approve on its old card finds no gate and runs nothing", async () => {
+    tailAnswer = { running: true, text: "" };
+    const c = run();
+    const t = await waiting(c);
+    storedRow(c.runId, t.id).v = 2;
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
+    try {
+        assert.equal(await W.sweepTaskAsks(c2.runId), 0, "the sweep closes only asks whose row it can read: a stated limit");
+        assert.equal(resolveApproval(t.key, { approved: true, source: "user" }), false, "no gate");
+        await flush();
+        assert.equal(taskEvents(c2.events).length, 0, "no event: nothing settled, nothing allowed");
+        assert.equal(keysOf(c2.runId).length, 0, "no card");
+    } finally { c2.unhost(); await endTasks(c2.runId); }
 });
 
 // --- the upgrade: what main wrote before this part, read by it (row 27, the worker's side) ---
