@@ -125,7 +125,7 @@ test("hydrateTasks retries the read itself while the run is unread", async () =>
 
 test("d: Stop on a memory row while unread, then the read succeeds: the union carries personStopped for it and every stored row", async () => {
     const runId = newRun();
-    seed(runId, three(), 2);
+    seed(runId, three(), Infinity);   // every read fails until the row lets one succeed: the Stop's own retry must not be the good read
     await hydrateTasks(runId);
     const t = task(runId);
     await settle();
