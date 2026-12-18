@@ -1454,7 +1454,7 @@ that one, and Deny the rest on one task leaves the other task's waiting ask aski
 | Hold | runs on ("A hold holds delivery, not work") | keeps waiting; an answer resumes the cell, not the session |
 | Archive, delete, release | cancelled by `endTasks` | settles `ended`, `taskEnd: "run-ended"` |
 | The run's page changes | cancelled by `cancelPageTasks` (or `orphaned`, its cancel not confirmed) | settles `ended`, `taskEnd: "page-left"`, in both |
-| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below) |
+| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below); `cancelled` when the row says the person stopped it (the read-back sends the cancel again) |
 | The worker is evicted, the task ended or is gone (as its row reads back, the probe's answer first) | as read back | settles `ended` with the task's end as the row reads back: `finished` for done, `cancelled` for cancelled (a cancel the page's change or the run's end made included), `restart` for anything else (failed, orphaned at rehydration, a cell that ended unheard) |
 
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
