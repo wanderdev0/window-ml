@@ -342,6 +342,30 @@ test("the first end wins: a queued ask settles with the first end's taskEnd when
     } finally { c.unhost(); }
 });
 
+test("the task's own end wins over the run's end: a task stopped while its showing ask's note is being kept, then the run ends, leaves both asks with taskEnd \"cancelled\"", async () => {
+    let hold = null;
+    const c = run({ keep: async (v) => { if (hold) await hold; return v; } });
+    const t = stuckTask(c.runId);
+    try {
+        const p1 = call(c, t.id);
+        await flush();
+        const p2 = call(c, t.id, "https://api.example/2");
+        await flush();
+        assert.equal(keysOf(c.runId).length, 1);
+        let open;
+        hold = new Promise((r) => { open = r; });
+        const stopping = stopTaskByPerson(c.runId, t.id);
+        await flush();
+        c.unhost();
+        hold = null; open();
+        const o1 = await settledNow(p1), o2 = await settledNow(p2);
+        assert.deepEqual([o1.askId, o2.askId].map((id) => eventsFor(c.events, id).at(-1).ask.taskEnd), ["cancelled", "cancelled"], "the task ended before its run did");
+        assert.deepEqual(keysOf(c.runId), []);
+        t.release();
+        await stopping;
+    } finally { t.release(); await endTasks(c.runId); }
+});
+
 test("a throwing task-end listener does not stop the end: the ask still settles and the task's end is written", async () => {
     const c = run();
     const t = task(c.runId);
