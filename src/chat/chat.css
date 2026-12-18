@@ -1372,6 +1372,51 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .chat-pinned .chat-row-wrap.settling .chat-row { background: var(--panel); box-shadow: none; transition: box-shadow .18s ease; }
 @media (prefers-reduced-motion: reduce) { .chat-pinned.reordering .chat-row-wrap, .chat-pinned .chat-row-wrap .chat-row { transition: none; } }
 
+/* SESSION GROUPS (session-groups.ts, session-groups-ui.tsx): a group is the tab picker's group box (`.tp-grp`, group-box.tsx)
+   drawn in the session list, so its colour arm, dot, count and chevron are that one's. What is added is the header's `⋮`,
+   the badge a FOLDED group wears for what is running or unread inside it, and the dragging look the Pinned section has.
+   The rows of a group, and of a runtime's section, move the way Pinned's do; a row carried out of its box must not be
+   clipped by it, so a box being dragged in lets its rows overflow. */
+.tp-group-wrap { position: relative; }
+.chat-list .tp-grp { margin-bottom: 14px; }
+.chat-list .tp-group { padding-right: 36px; color: var(--fg); }
+/* A session group header's `⋮` button, which opens its rename, colour and ungroup menu. */
+.sg-more { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .15s ease; }
+.tp-group-wrap:hover .sg-more, .tp-group-wrap:focus-within .sg-more, .sg-more.on { opacity: 1; }
+@media (hover: none), (pointer: coarse) { .sg-more { opacity: .7; } }
+.chat.narrow .sg-more { opacity: .7; }
+/* The badge a FOLDED session group wears on its header for a running or unread session inside. */
+.sg-attn { display: inline-flex; align-items: center; gap: 4px; margin-left: -2px; font-size: 11px; color: var(--fg-dim); }
+.sg-attn i { width: 7px; height: 7px; border-radius: 50%; background: var(--gc); animation: sg-pulse 1.6s ease-in-out infinite; }
+.sg-attn.unread i { animation: none; box-shadow: 0 0 0 2px var(--panel); }
+@keyframes sg-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .sg-attn i { animation: none; } }
+.chat-group .chat-row-wrap, .tp-grp .chat-row-wrap { -webkit-touch-callout: none; }
+/* A section whose row is being dragged (pin-reorder.ts): no text is selected while it moves. */
+.reordering { user-select: none; -webkit-user-select: none; }
+.tp-grp.reordering .tp-grp-rows, .chat-group.reordering .chat-group-rows { overflow: visible; }
+.tp-grp.reordering .chat-row-wrap, .chat-group.reordering .chat-row-wrap { transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+.tp-grp.reordering .chat-row-wrap.dragging, .chat-group.reordering .chat-row-wrap.dragging { transition: none; z-index: 2; cursor: grabbing; pointer-events: none; }
+.chat-pinned.reordering .chat-row-wrap.dragging { pointer-events: none; }
+.tp-grp .chat-row-wrap.dragging .chat-row, .chat-group .chat-row-wrap.dragging .chat-row { background: var(--panel); box-shadow: 0 6px 18px rgb(0 0 0 / .18); }
+/* Where a carried row would land: the box it is over is outlined in its colour, and the rows below the place slide down to open a gap (pin-reorder.ts). */
+.tp-grp.drop-over .tp-grp-rows { overflow: visible; }
+.tp-grp.drop-over::after { content: ""; position: absolute; z-index: 1; left: -4px; right: -4px; top: -3px; bottom: calc(-3px - var(--gap, 0px)); border: 2px dashed var(--gc); border-radius: 10px; pointer-events: none; transition: bottom .18s cubic-bezier(.2, .8, .2, 1); }
+@media (prefers-reduced-motion: reduce) { .tp-grp.drop-over::after { transition: none; } }
+.tp-grp .chat-row-wrap.settling, .chat-group .chat-row-wrap.settling { z-index: 2; }
+.tp-grp .chat-row-wrap.settling .chat-row, .chat-group .chat-row-wrap.settling .chat-row { background: var(--panel); }
+.chat-list-scroll { position: relative; }
+@media (prefers-reduced-motion: reduce) { .tp-grp.reordering .chat-row-wrap, .chat-group.reordering .chat-row-wrap { transition: none; } }
+/* The group dialog's colours: nine round swatches in the browser's own palette (`GROUP_COLOR`). */
+/* The row of colour choices in the new-group dialog. */
+.sg-swatches { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 2px; }
+/* One colour choice in the new-group dialog, a round button in the browser group colour. */
+.sg-swatch { width: 24px; height: 24px; border-radius: 6px; border: 2px solid transparent; background: var(--gc); cursor: pointer; padding: 0; }
+.sg-swatch[aria-checked="true"] { border-color: var(--fg); box-shadow: 0 0 0 2px var(--panel) inset; }
+.sg-swatch:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+/* A small rounded square in a browser group colour, beside a group name in a menu: not a circle, which reads as a status dot. */
+.sg-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--gc); }
+
 /* A row's `⋮`. It arrives with the pointer, in the corner the timestamp was using — the time is what you read on a
    row you are scanning, the menu is what you want from the one you are on, and they never need to be seen together.
    Keyboard focus shows it too; a touch screen cannot hover, so there it is always shown and the row makes room. */
@@ -1395,7 +1440,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 
 /** The row menu, placed fixed from its button (row-menu.tsx), so a scrolling, clipping list cannot cut it off. Its
  *  look is `.chat-menu`, shared with the gear's. */
-.chat-row-menu { position: fixed; z-index: 60; }
+.chat-row-menu { position: fixed; z-index: 60; max-height: min(70vh, 460px); overflow-y: auto; }
 .chat-row-menu.up { transform: translateY(-100%); }
 
 /* THE EXPORT PICKER'S FORMAT ROWS (export-dialog.tsx). A whole row is the target, not the 12px circle beside it, and
@@ -1969,7 +2014,7 @@ html[data-calm]:not([data-theme="light"]), html[data-calm]:not([data-theme="ligh
 .tp-grp-rows { min-height: 0; overflow: hidden; }
 /* A group the runtime knows only as "together" (no name, no colour): a rule over its indented tabs. */
 .tp-group-rule { height: 1px; margin: 6px 10px 3px 30px; background: var(--border); }
-.tp-group-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: var(--gc); }
+.tp-group-dot { width: 10px; height: 10px; border-radius: 3px; flex: 0 0 auto; background: var(--gc); }
 .tp-group-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .tp-group-n { color: var(--fg-faint); font-variant-numeric: tabular-nums; }
 /* A window's heading, when the runtime has more than one. */
