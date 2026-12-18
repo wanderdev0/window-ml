@@ -94,7 +94,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 async function until(done, cap = 4000) { for (let i = 0; i < cap && !(await done()); i++) await tick(); return done(); }
 
 /** A worker-built run whose first turn has ended, every model call's messages, and a way to send the person's next turn. */
-async function settled() {
+async function settled({ fail = () => false } = {}) {
     const require = (await import("node:module")).createRequire(import.meta.url);
     const { jsonResponse, loadBackground } = require("./helpers");
     const SITE_URL = "https://site.example/page";
@@ -106,7 +106,7 @@ async function settled() {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             asked.push(JSON.parse(JSON.stringify(call.body?.messages ?? [])));
-            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            return fail() ? jsonResponse({ error: { message: "bad request" } }, 400) : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : undefined),
     });
@@ -134,6 +134,22 @@ test("a write discarded between turns starts no turn, is read at the person's ne
     assert.deepEqual(parked(r.bg), [], "the read entries left storage");
     await r.send("and again", 3);
     assert.equal(userTexts(r.asked[r.asked.length - 1]).filter((t) => t.includes("[files:")).length, 1, "the third turn holds the one line in its history and reads no new one");
+});
+
+test("a turn whose model call fails after reading the files line stores it in the history it reached: the person's next turn holds the line exactly once", { timeout: 30000 }, async () => {
+    let failing = false;
+    const r = await settled({ fail: () => failing });
+    await lost(r.bg, r.hash, "agent/report.md");
+    await settle();
+    failing = true;
+    const before = r.asked.length;
+    await r.send("go on", 2);
+    assert.ok(r.asked.length > before, "the failed turn called the model");
+    assert.equal(userTexts(r.asked[r.asked.length - 1]).filter((t) => t.includes("[files:")).length, 1, "the failed turn's step read the line");
+    failing = false;
+    await r.send("again", 3);
+    assert.deepEqual(lastLines(r.asked), ["[files: '/files/agent/report.md' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]"], "the next turn holds the line once: the failed turn's history already holds it, and its entries were left parked to be read again");
+    assert.ok(await until(() => parked(r.bg).length === 0), "the entries leave storage once the history that holds the line is stored");
 });
 
 test("a worker evicted between the discard and the next turn loses nothing: the parked entries are in session storage alone, and a turn's start reads them back from there", { timeout: 30000 }, async () => {
