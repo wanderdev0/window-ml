@@ -355,3 +355,31 @@ test("a stopped task with a stored waiting ask, its resent cancel still unanswer
         assert.equal(ev[0].ask.taskEnd, "cancelled", "closed with the stop's end, not ask-lost");
     } finally { release(); unhost1(); unhost2(); await endTasks(runId); }
 });
+
+// --- a detach during the probe's wait that reuses a stored row's id ---
+
+test("a detach during the probe's wait that takes a stored running row's id: memory keeps the new task, and the dropped row has its one id-collision record", async () => {
+    reset();
+    const s = setup();
+    try {
+        died(s);
+        let made;
+        tailAnswer = () => {
+            // The new worker detaches a task while the read-back waits on the sandbox, and the random id is the stored row's.
+            const spy = mock.method(globalThis.crypto, "randomUUID", () => `${s.id.slice(1)}00-0000-4000-8000-000000000000`);
+            try {
+                made = detachTask(s.runId, { tool: "exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 6,
+                    exec: { pageBound: false, turnBound: false, cancel: () => new Promise(() => {}), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+            } finally { spy.mock.restore(); }
+            return { running: true, text: "" };
+        };
+        await reads(s);
+        assert.equal(made, s.id, "the detach got the stored row's id");
+        const kept = taskRowsOf(s.runId).filter((r) => r.id === s.id);
+        assert.deepEqual(kept.map((r) => r.tool), ["exec"], "one task under that id: the new one");
+        const dropped = (await runLog.forRun(s.runId)).filter((e) => e.subsystem === "task" && e.kind === "dropped" && e.reason === "id-collision");
+        assert.equal(dropped.length, 1, "one id-collision record");
+        assert.deepEqual(dropped[0].detail, { id: s.id }, "the same record the merge's first collision writes");
+        assert.equal(dropped[0].level, "warn");
+    } finally { reset(); }
+});
