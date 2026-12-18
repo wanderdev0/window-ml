@@ -498,3 +498,31 @@ test("a session whose agent/ files earlier runs wrote (Python's route, the only 
     assert.deepEqual(await fs.readdir("/files/agent"), ["cfg.txt"]);
     assert.equal(await usage("s1"), `key=${VALUE}\nmore=1\n`.length);
 });
+
+// --- what ml.fs writes is what Python's route reads: one store behind both ---
+
+// Text A's "Python sees the same files at `/files`" is a chain of two rows: this one, which reads what ml.fs wrote
+// through the files channel, and files-mount-real.test.mjs's "real reader: a file another front end committed between
+// cells is seen by the next cell", where Python's mount reads through that same channel. A value written back is
+// stored as the value, not its fake: the upgrade row above.
+test("what ml.fs writes, makes and renames under agent/ is what the files channel (Python's mount's route) reads: the same bytes and the same listing", T, async () => {
+    const { fs, get, reader } = writable();
+    await fs.mkdir("/files/agent/out/deep", { recursive: true });
+    await fs.writeFile("/files/agent/out/a.csv", "a,b\n1,2\n");
+    await fs.writeFile("/files/agent/out/deep/b.bin", Uint8Array.from([0, 255, 7]));
+    await fs.writeFile("/files/agent/tmp.txt", "moved");
+    await fs.rename("/files/agent/tmp.txt", "/files/agent/out/c.txt");
+    assert.equal(dec(await get("s1", "agent/out/a.csv")), "a,b\n1,2\n");
+    assert.deepEqual(Array.from(await get("s1", "agent/out/deep/b.bin")), [0, 255, 7]);
+    assert.equal(dec(await get("s1", "agent/out/c.txt")), "moved");
+    assert.equal(await get("s1", "agent/tmp.txt"), null);
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    try {
+        const list = async (p) => (await ch.opendir(p, { limit: 100 })).entries.map((e) => [e.name, e.kind, e.size]);
+        assert.deepEqual(await list("agent"), [["out", "dir", 0]]);
+        assert.deepEqual(await list("agent/out"), [["a.csv", "file", 8], ["c.txt", "file", 5], ["deep", "dir", 0]]);
+        assert.deepEqual(await list("agent/out/deep"), [["b.bin", "file", 3]]);
+        for (const p of ["agent", "agent/out", "agent/out/deep"]) assert.deepEqual((await list(p)).map((e) => e[0]), await fs.readdir(`/files/${p}`), p);
+    } finally { ch.dispose(); }
+});
