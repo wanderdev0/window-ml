@@ -261,3 +261,31 @@ test("a persist made while the read-back waits on the sandbox about one cell wri
         assert.deepEqual(ids(), [a, b, c].sort(), "and after the merge, the union");
     } finally { answerA?.({ running: true, text: "" }); reset(); await p.catch(() => {}); await endTasks(runId); }
 });
+
+test("a persist made while the read-back waits on the sandbox never writes back a stored row the merge has already dropped", async () => {
+    reset();
+    const runId = `run-rb-${++n}`;
+    const mk = (cell) => detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, ref: { kind: "py", cell, capMs: 3_600_000 },
+        exec: { pageBound: false, turnBound: false, cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+    const cellA = `cell-rb-a${n}`;
+    const a = mk(cellA);
+    await flush();
+    // A row of a version this code does not know, stored before the running cell: the merge reaches it first and drops it.
+    session[`ml_tasks:${runId}`] = [{ v: 2, id: "tfuture", tool: "later-tool", status: "done" }, ...session[`ml_tasks:${runId}`]];
+    const ids = () => (session[`ml_tasks:${runId}`] ?? []).map((r) => r.id).sort();
+    let answerA;
+    tailAnswer = (m) => (m.cell === cellA ? new Promise((r) => { answerA = r; }) : { running: true, text: "" });
+    dropAllTaskMemory();
+    const p = hydrateTasks(runId);
+    try {
+        for (let i = 0; i < 200 && !answerA; i++) await new Promise((r) => setImmediate(r));
+        assert.ok(answerA, "the read-back waits on the sandbox about the cell, past the dropped row");
+        const c = mk(`cell-rb-c${n}`);
+        await flush();
+        assert.deepEqual(ids(), [a, c].sort(), "the dropped row is not written back; the row the merge has not reached is kept");
+        answerA({ running: true, text: "" });
+        await p;
+        await flush();
+        assert.deepEqual(ids(), [a, c].sort(), "and after the merge");
+    } finally { answerA?.({ running: true, text: "" }); reset(); await p.catch(() => {}); await endTasks(runId); }
+});
