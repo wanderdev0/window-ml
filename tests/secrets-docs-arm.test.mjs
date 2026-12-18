@@ -26,7 +26,7 @@ test("the section, its gloss and the pointer are the accepted file's text, byte 
     const today = MD.match(/ Today:\n\n {4}([^\n]+)\n/)[1], pointed = MD.match(/\nPointer arm:\n\n {4}([^\n]+)\n/)[1];
     assert.equal(arm.withSecretsPointer(`\n${today}`, WITH_DOCS, "pointer"), `\n${pointed}`);
     assert.equal(arm.SECRETS_GLOSS.length, 65);
-    assert.equal(body.length, 2277, "the length the file states");
+    assert.equal(body.length, 2299, "the length the file states");
 });
 
 test("the two edits the coordinator asked for are in, and the text is model-facing: no run of two spaces", () => {
@@ -134,7 +134,7 @@ test("shipped build, define off: a tool result and the person's turn end as they
     const reader = fs.readFileSync(path.join(ROOT, "src/session/ranged-reader.ts"), "utf8");
     // The path is quoted by quotedPath (files-reader.ts) since #2316; the BUILT text of a plain path is unchanged (the row below).
     assert.ok(reader.includes("`EACCES: ${quotedPath(p)} is hidden`"), "the refusal's text is built where it was, and nothing in the arms edits it");
-    for (const f of ["src/python/files-mount.ts", "src/python/table-answer.ts", "src/files-hide.ts", "src/session/ranged-reader.ts", "src/ml/ml-fs.ts"]) {
+    for (const f of ["src/python/files-mount.ts", "src/python/table-answer.ts", "src/files-hide.ts", "src/session/ranged-reader.ts", "src/session/files-volume.ts", "src/session/files-txn.ts", "src/ml/ml-fs.ts"]) {
         assert.doesNotMatch(fs.readFileSync(path.join(ROOT, f), "utf8"), /secrets-docs-arm|SECRETS_ATMARK/, `${f} is not touched by an arm: the line is added where the result crosses into the model`);
     }
 });
@@ -142,7 +142,13 @@ test("shipped build, define off: a tool result and the person's turn end as they
 test("`system` appends the section's own bytes as its own section, to every composition; the other arms leave the prompt alone", () => {
     assert.equal(arm.secretsSystemSection("system"), `\n\n${arm.secretsSection()}`);
     for (const a of ["none", "search", "pointer", "atmark"]) assert.equal(arm.secretsSystemSection(a), "", a);
-    assert.equal(sha(arm.secretsSection()), "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc", "sweep 1's section, byte for byte");
+    // Sweep 1's section plus text (a), the two edits to "Writing one back" that came with ml.fs's writes (Shane,
+    // 2026-12-18): undoing exactly those two gives sweep 1's bytes back, so nothing else in the section moved.
+    const textA = ["by a Python cell or `ml.fs` (at the file's close; `ml.fs.writeFile` closes it at once) or by renaming a file onto it.", "by a Python cell (at the file's close) or by renaming a file onto it."];
+    const textA2 = [" Written anywhere else, it stays text. A program", " Written anywhere else, it stays text. `ml.fs` cannot write yet. A program"];
+    const sweep1 = arm.secretsSection().replace(textA[0], textA[1]).replace(textA2[0], textA2[1]);
+    assert.equal(sha(sweep1), "5353d1bce6d88f27713f1c8b0e518f988b8ba03de4489802586fd864227022cc", "sweep 1's section, byte for byte, once text (a) is undone");
+    assert.notEqual(sweep1, arm.secretsSection(), "text (a) is in");
 });
 
 test("the hidden-file refusal as BUILT is byte for byte main's before #2316 for a plain path, and the atmark arm still sees it", async () => {

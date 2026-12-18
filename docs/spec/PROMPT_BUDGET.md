@@ -722,3 +722,46 @@ read nothing, or was answered only by its kill.
 Paid only by a cell whose entry post threw, once, in the cell's result (the model reads it only there); nothing is added
 to any prompt. By ruling it names no cause and gives no size advice: the document cannot tell a clone failure from an
 allocation failure, and a guess at either would send the model after the wrong fix.
+
+## 2026-12-18: a detached task's call refused without a card (`src/sw/sw-asks.ts`, ASYNC_CALLS.md, "Asks from a detached cell")
+
+This part of slice 1 adds the worker's task-ask surface, under which a detached cell's call that needs approval asks the
+person instead of being refused at once. Nothing in the product calls it yet: until the wiring PR, a detached cell's
+ask is still refused at once, and the four texts below are paid by nobody. Once wired, they are paid by a detached
+cell's call refused with no card. Four refusals are made with no card, each a constant a row asserts exactly, after the consumer's existing
+prefix (`ml.fetch: `, for example), as an attached refusal reads today:
+
+| Constant | Text | Characters | Tokens (÷4) |
+| --- | --- | --- | --- |
+| `TASK_LIMIT_REFUSED` | `this task already asked 64 times; make fewer calls that need approval in one task` | 81 | ~20 |
+| `WAITING_REFUSED` | `this run already has 8 asks waiting for the person; wait for an answer before another call that needs approval` | 110 | ~28 |
+| `REST_REFUSED` | `refused: the person denied this task's remaining calls that need approval` | 73 | ~18 |
+| `OPTION_REFUSED` | `refused without asking: this task was detached with on_ask "refuse"` | 67 | ~17 |
+
+The figures are the constants (`MAX_ASKS_PER_STEP`, counted per task; `MAX_WAITING_TASK_ASKS`), read into the text, so
+the text cannot name a figure that is false. The step's own `LIMIT_REFUSED` is unchanged; the task's says "task", since
+a task's 64 is counted apart from its step's. Each is paid only by a call refused that way, once, in the cell's error
+(the model reads it only through the cell's output); nothing is added to any prompt or tool definition. Past a task's 64,
+every later call still reads `TASK_LIMIT_REFUSED`, and only one record of them is stored.
+
+`OPTION_REFUSED` is reachable only once `on_ask` is offered on the detaching call, which is not in this PR; the
+parameter's description and the detach sentence (256, and 77 or 80, characters, the spec's "The budget") get their own
+entry with the PR that offers them. What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
+reaches no model: rows pin each away from the cell's outcome, `run.approvals` and the page-hosted step event.
+
+## 2026-12-18: `ml.fs`'s writes come on (docs/spec/FILE_ATTACHMENTS.md, "Deferred")
+
+Both write switches come on together (`EXEC_FS_WRITES`, `src/sw/sw-current-mounts.ts`), and with them the text that
+names the writes, accepted by the coordinator (texts A to E) and Shane (text (a)). A model never reads of a write it
+cannot make, so none of it landed before the switches. Nothing changes in the system prompt or the tool definitions:
+the text is in `agent_api_docs`, paid only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `MlApi` `fs` line (A) | 521 | 607 | +86 chars, ~+22 tok |
+| `MlFs` page (B `open`, C `access`, D `writeFile`, E `rename`, and two signatures) | 2,158 | 3,026 | +868 chars, ~+217 tok |
+| `agent_api_docs`, whole | 96,074 | 97,028 | +954 chars, ~+239 tok |
+| Secrets section, "Writing one back" (text (a)); the bench arms only, the shipped `none` build has none | 2,277 | 2,299 | +22 chars, ~+6 tok |
+
+`tests/ml-fs-names.test.mjs` pins the `ml.fs` text by hash, and `tests/secrets-docs-arm.test.mjs` pins the section
+as sweep 1's with exactly text (a)'s two edits.

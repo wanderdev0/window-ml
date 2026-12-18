@@ -1214,7 +1214,7 @@
           "description": "Nested asks: calls made from inside this step while it ran that needed the person, each with the facts it was judged on, how it was answered and when (docs/spec/ML_WIRE.md, \"Per-call asking\").",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/StepAsk"
+            "$ref": "#/$defs/ExportedAsk"
           }
         },
         "shCalls": {
@@ -2864,9 +2864,9 @@
       ],
       "additionalProperties": true
     },
-    "StepAsk": {
+    "ExportedAsk": {
       "type": "object",
-      "description": "One nested ask as a step event carries it (docs/spec/ML_WIRE.md, \"Per-call asking\"). Plain data: every surface draws it, both exports record it, and its `facts` are the policy's `c` for the call.",
+      "description": "One nested ask as an export records it: a StepAsk without its `site`, which only the sidebar's step card and the chat page draw.",
       "properties": {
         "id": {
           "type": "string"
@@ -2916,6 +2916,65 @@
           "description": "What an allowed call reported once it ran, as its consumer recorded it (`sh`: the sandbox applied and the protected names that changed during it, `ShOutcome`); absent until it ran, or when it reported nothing.",
           "type": "object",
           "additionalProperties": true
+        },
+        "task": {
+          "description": "Only on an ask a DETACHED task raised: which task, the step it was detached from (`step` the cumulative one, the reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms).",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "step": {
+              "type": "number"
+            },
+            "localStep": {
+              "type": "number"
+            },
+            "detachedAt": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id",
+            "step",
+            "localStep",
+            "detachedAt"
+          ],
+          "additionalProperties": true
+        },
+        "rest": {
+          "description": "Answered with \"Deny the rest\": `state` is `denied`, and the task's later calls that would ask are refused.",
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "description": "A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` \"refuse\", by an earlier Deny the rest, or for a limit: past the task's own ask limit, or with the run's most task asks already waiting. `state` is `denied` and `note` the reason the cell received.",
+          "type": "string",
+          "enum": [
+            "option",
+            "rest",
+            "limit"
+          ]
+        },
+        "refusedCount": {
+          "description": "Only on a task's ONE closing record past its ask limit: how many of its calls were refused past it, this record standing for all of them.",
+          "type": "number"
+        },
+        "expiresAt": {
+          "description": "Only on a task ask: when it settles \"nobody answered in time\" (epoch ms), the call's arrival plus the wait. Set once by the worker, for the card and the export; the model never reads it.",
+          "type": "number"
+        },
+        "taskEnd": {
+          "description": "Only with `state` \"ended\" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not); `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost.",
+          "type": "string",
+          "enum": [
+            "finished",
+            "cancelled",
+            "run-ended",
+            "page-left",
+            "restart",
+            "ask-lost"
+          ]
         }
       },
       "required": [

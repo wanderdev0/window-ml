@@ -314,6 +314,9 @@ export interface ExportMessage {
 
 /* ------------------------------- steps ------------------------------- */
 
+/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card and the chat page draw. */
+export interface ExportedAsk extends Omit<StepAsk, "site"> {}
+
 /**
  * One agent step: either a thought, or a tool call with its arguments and result.
  *
@@ -405,7 +408,7 @@ export interface ExportStep {
     neverStarted?: string[];
     /** Nested asks: calls made from inside this step while it ran that needed the person, each with the facts it was
      *  judged on, how it was answered and when (docs/spec/ML_WIRE.md, "Per-call asking"). */
-    asks?: StepAsk[];
+    asks?: ExportedAsk[];
     /** The `ml.sh` calls this step made, in the order they finished: what the host measured of each, and for a call no
      *  one was asked about, what allowed it, the argv the host got and what it reported (`unasked`). */
     shCalls?: ShCallSpan[];

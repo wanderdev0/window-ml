@@ -4,7 +4,8 @@ Status (work `fn-surface`): slice 1 BUILT by its PR: the switch, the seven surve
 switch-on wording of the system prompt and of the `exec`, `scroll` and `click` descriptions, the guard and the ratchet.
 Slice 1b BUILT by its PR: the result hints worded from the run's offer. NOT built: `dereference` leaving the offer
 (its own plan, with the file-read and 12,000-character losses stated; it stays offered); the bench (DECIDED, Shane,
-2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED).
+2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED); page and
+server tools as `ml.dynamicTools` (PLANNED, its section below).
 
 **The setting.** `functionSurface` is GUARDED (coordinator, 2026-12-16): the model may propose it through
 `change_setting` and the person is always asked. A change takes effect at the next run the worker builds; it never
@@ -256,6 +257,90 @@ none is written twice. For now values pass between the languages; one language d
   that one member. It is a dialect extension, so it comes to the coordinator as a plan with its adversarial rows first,
   and it is not part of 1b. A second gap only for survey results past 12,000 characters: `exec` keeps no stored whole of
   its value. This route is the proposed answer to the stated loss "no Python form for the survey tools".
+
+## Page and server tools as `ml.dynamicTools` (PLANNED, ruled 2026-12-18; not built)
+
+**Direction (Shane, through the coordinator).** "I think that tools a page can register should go onto dynamicTools in
+the new mode", and, widened: "Everything legacy-tool-shaped goes to dynamictools with the same approval mechanism".
+With `functionSurface` on, a tool that is not a declared builtin leaves the offer and is called from code as
+`ml.dynamicTools.<bundle>.<fn>(args)`. Such a tool is one of two kinds: a server's remote tool (`remote`, named
+`<bundle>__<fn>`) or a tool the page registered. `answer`, `fetch_url` and `agent_api_docs` stay top-level.
+
+**Scope.** These are runs the worker builds. A worker-built run carries no page tools (`src/sw/sw-run-start.ts`, its
+toolset is the DOM tools, the kit and the worker's extras). Page tools reach a worker-driven run only by hand-over
+(`src/sw/nav-handover.ts`), so the page half is the handed-over case only. Page-started runs are out of scope.
+
+*Stated fact, no fix in this plan:* after a navigation the new document rebuilds builtins only, so a handed-over site
+tool called then answers `Error: no tool named "<name>".` (`src/agent/run-delegation.ts`, `runToolInPage`).
+
+### Today's path from code, and its limits (read on main 96733b42, not run)
+
+A call from code today goes through the page's `window.ml.dynamicTools` (`src/injected.ts`), in the main world, as
+`SERVER_TOOL_REQUEST` → `SERVER_TOOL_EXEC` (`src/background.ts`). These limits stay as they are. They are why the
+new path does not build on this one.
+
+- **(a) Who is trusted, and how many cards.**
+  - `senderTrust` (`src/sw/sw-consent.ts`) gives three answers:
+    - `surface` for an extension page.
+    - `whitelisted` only for a site on the approve-its-own-actions list: `senderSelfApproves` (`src/sw/sw-site-access.ts`), its https origin, top frame, approved by the site gate.
+    - `untrusted` for every other tab, an approved origin included.
+  - From an untrusted tab the call needs a tab grant for its exact `serverToolKey`. Only a top-level remote call mints that grant (`src/sw/grant-extract.ts`), and it is dropped when that call ends. So from code on an approved site that does not approve its own actions, a server call is refused.
+  - On a self-approving site, an exec in a worker-built run still asks: the worker's auto-approval has no exec branch (`src/agent/agent-host.ts`), and `ml.dynamicTools` is not in the read-only dialect. Its ONE card then covers any number of server calls whose arguments it never showed.
+- **The narrowing is advisory.** The run's `serverAllow` is checked only on the page side.
+  - `ml.execServerTool` (`src/ml/ml-server.ts`) applies no list.
+  - The `ml.dynamicTools` Proxy (`src/ml/dynamic-tools.ts`) refuses only a bundle it has already listed; an unlisted id dispatches.
+  - A worker-built run's page holds `serverAllow` `[]`, because its remote tools run in the worker.
+  - So on a self-approving site that one card reaches any bundle the key reaches, including one the run was never given. The background's trust check is the only gate.
+- **(b) Where the exec runs.** `routeExec` (`src/sw/exec-routing.ts`) has no reason for `ml.dynamicTools`.
+  - On an approved page the exec runs in the main world: by default when the build's world is `page`, with `world: "page"`, or when no isolated world exists.
+  - On an unapproved page it is forced into an isolated world, which has no `dynamicTools` (`ISOLATED_ML_MEMBERS`), or refused when there is none. The router also refuses `SERVER_TOOL_REQUEST` from an unapproved origin (`pageRefusal`).
+- **(c) Privacy.** The two forms differ.
+  - A top-level server call runs with a covered tab: `needsPage` is false for a remote tool (`src/sw/no-tab.ts`).
+  - From code the exec is a page tool, so it is refused on a covered tab, and `SERVER_TOOL_REQUEST` from that tab gets the unapproved-origin refusal (`pageRefusal`, `src/sw/sw-site-access.ts`).
+
+Each limit goes to Shane with the coordinator's recommendation: no change to today's main-world path. No row pins it yet.
+
+### What a call from code owes, against the top-level call
+
+| | Top-level call today | Call from code (new path) |
+|---|---|---|
+| Card | "Send <args> to <fn> on <bundle>", off this machine (`src/tools/builtin-tools.ts`, `render`); a site tool: its own `requiresApproval` and card | The SAME card, by the same `render`, for every call |
+| Grant | the exact `serverToolKey`; also minted on the tab for the call's own sub-ops | the exact `serverToolKey`; NO tab grant |
+| `token` | an optional argument beside the server's schema (`withToken`), stripped before dispatch | none; the cell's own step token names the cell's output. Per call: lost in step 1 |
+| Citable | yes (`src/agent/agent-loop.ts`, `meta.remote`) | the cell is; the call is not in step 1 |
+| Label | the remote step's own render and `remoteMs` | a span on the cell (the `shCalls` precedent), for the log and both exports |
+| Args with a registered value | sent as the model wrote them: nothing is swapped back (`builtin-tools.ts` `run` → `executeServerTool`, `src/sw/sw-tools.ts`) | sent as the code holds them, fakes included (ruling 133); nothing is swapped back |
+| Result with a registered value | crosses the loop's scrub into the model as `[REDACTED:<NAME>]` (`forModel`, `src/sw/sw-scrub.ts`) | the wire's answer carries the session's fake (`src/sw/ml-wire-serve.ts`, `fake`); what the cell prints crosses the output scrub |
+| Covered tab, no tab | runs (a remote tool needs no page) | runs, as the top-level call; a handed-over site tool is refused where `needsPage` refuses it, with the same text |
+
+The two result rows differ in form: a redaction marker against a fake. Neither carries the value. The difference goes to
+the coordinator before step 1 is built.
+
+### The plan, in order (one open PR at a time)
+
+1. **This spec.**
+2. **Step 1: the same card from code** (tests first).
+   - **One wire member taking `(bundle, fn, args)` as data.** The JavaScript and Python proxies make the dotted form, so the facade's refusal of a second dot (`src/python/ml-facade.ts`) stays on the wire. An arbitrary server id needs no identifier rule.
+   - **Guarded by the switch.** With `functionSurface` off, the member is refused from Python and from an isolated exec, and a default build behaves byte for byte as today. There is one row for the off case on each route.
+   - **The run's own set, enforced in the worker before any card.** A bundle or site tool the run was not given is refused, and the narrowing is never advisory on this path. Rows cover:
+     - a bundle the key reaches but the run was not given;
+     - an unlisted id;
+     - `load`.
+   - **The ask.**
+     - It is judged and carded under the step that started the code, and counts toward `MAX_ASKS_PER_STEP` (`src/sw/sw-asks.ts`).
+     - A grant from it covers only that exact `serverToolKey`. It mints no tab grant, so nothing a page could later present comes out of it.
+     - The card shows the args the worker received, and the call performs exactly those.
+   - **Detached code.** A call from a detached cell or a background task is refused until the detached-asks wiring is merged. The refusal is the ask path's, "no step of this run is running under that seq" (`sw-asks.ts`). A new sentence would go to the coordinator with its row. This lane builds no async mechanism.
+   - **Where the call is performed.** It runs where the top-level call runs: `executeServerTool` in the worker, or `RUN_TOOL_IN_PAGE` for a handed-over run's site tool. Privacy and no-tab behaviour equal the top-level call's, with a row for each.
+   - **Spans.** Each call is recorded on the cell for the log and both exports. Whether a span is citable or gets a token is a new surface the model reads; it is NOT in step 1 and comes to the coordinator as its own plan.
+   - **Reach.** The member is reached from Python by the generic facade, and from an isolated exec as a new `ISOLATED_ML_MEMBERS` entry. A red-team SESSION writes rows for both, live before the merge.
+3. **Step 3: the measurement.** Offer characters for N = 1, 5 and 20 functions (`run-assembly.ts` serialization plus `title`), against the listing's. It runs as a scratch measurement through the test queue, and the numbers go to the coordinator. It may run before step 2.
+4. **Step 2: the offer and the listing, under the switch.**
+   - With the switch on, `assembleRun` drops remote tools and handed-over site tools.
+   - A listing names only what the run was given, one line per function, with the schema on `.schema`. Each claim has a named row, and the text goes to the coordinator with characters and tokens before the PR.
+   - An exec that names `ml.dynamicTools` is routed to an isolated world, and refused with no isolated world, as `ml.sh` is. This applies only with the switch on.
+   - **Reserved page key.** One bundle key is reserved for page tools; `page` is provisional. A server bundle with that id is refused from code with a sentence and stays top-level, so nothing is shadowed. The key's name and the sentence come to the coordinator with the listing.
+   - An upgrade row: a session stored with remote tools offered, resumed with the switch on.
 
 ## Relation to async calls
 

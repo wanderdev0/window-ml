@@ -229,6 +229,13 @@ export const ARRIVAL_ASK = "arrival";
  *  End run (denied). */
 export const ARRIVAL_DENIED = "arrival-denied";
 
+/** Where in a cell's code a call that asks was made: the exact expression, so a surface can show where the cell paused
+ *  (a debugger's arrow, the line tinted, the expression boxed). Lines are 1-based and columns 0-based UTF-16 units, in the
+ *  cell's OWN text as the model wrote it (a Python cell's prefix and indent are not in them); the end is exclusive. Set by
+ *  the runtime that runs the cell, never by the cell. A DISPLAY HINT: no decision, gate or policy reads it, no model reads
+ *  it, and neither export carries it. Checked by `askSiteOf` (src/ask-site.ts) wherever it crosses, and the worker keeps it only when its span, in the code it holds for the step, is a call of the member that asks by its written name (`askSiteIn`); an alias, a comment, a string or another call drops it. RESIDUAL: with two calls of the same member in one cell, the cell can still point at the other one; the card's arguments are what the person approves, the marks only show where. LIMIT: lines are split on `\n`, so a cell whose text contains `\r` or `\x0c` (which Python also counts as line ends) may have its marks placed wrong. */
+export interface AskSite { line: number; col: number; endLine: number; endCol: number }
+
 /** One nested ask as a step event carries it (docs/spec/ML_WIRE.md, "Per-call asking"). Plain data: every surface draws
  *  it, both exports record it, and its `facts` are the policy's `c` for the call. */
 export interface StepAsk {
@@ -249,6 +256,30 @@ export interface StepAsk {
     /** What an allowed call reported once it ran, as its consumer recorded it (`sh`: the sandbox applied and the
      *  protected names that changed during it, `ShOutcome`); absent until it ran, or when it reported nothing. */
     outcome?: Record<string, unknown>;
+    /** Only on an ask a DETACHED task raised: which task, the step it was detached from (`step` the cumulative one, the
+     *  reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms). */
+    task?: { id: string; step: number; localStep: number; detachedAt: number };
+    /** Answered with "Deny the rest": `state` is `denied`, and the task's later calls that would ask are refused. */
+    rest?: true;
+    /** A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` "refuse", by an earlier
+     *  Deny the rest, or for a limit: past the task's own ask limit, or with the run's most task asks already waiting.
+     *  `state` is `denied` and `note` the reason the cell received. */
+    refused?: "option" | "rest" | "limit";
+    /** Only on a task's ONE closing record past its ask limit: how many of its calls were refused past it, this
+     *  record standing for all of them. */
+    refusedCount?: number;
+    /** Only on a task ask: when it settles "nobody answered in time" (epoch ms), the call's arrival plus the wait. Set
+     *  once by the worker, for the card and the export; the model never reads it. */
+    expiresAt?: number;
+    /** Only with `state` "ended" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task
+     *  ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not);
+     *  `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
+    taskEnd?: "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost";
+    /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
+     *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
+     *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
+     *  event crosses the hub with it. */
+    site?: AskSite;
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the
