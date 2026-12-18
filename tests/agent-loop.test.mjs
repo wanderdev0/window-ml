@@ -733,6 +733,25 @@ test("a throw in each part of a tool call's dispatch becomes an error result or 
     }
 });
 
+test("a thrown message crosses forModel ONCE, whole, and is clipped to 300 after it, the advice kept (run and approve)", async () => {
+    // The host's forModel appends a note, writes the call's one scrub record and consumes the hand-over line: a second
+    // call would put those inside the message. The value straddles character 300, so a clip before the scrub splits it.
+    const value = "SECRETVALUE";
+    const msg = "m".repeat(295) + value + "n".repeat(1000);
+    const boom = () => { throw new Error(msg); };
+    for (const [phase, over] of [["run", { runTool: async () => boom() }], ["approve", { approve: async () => boom() }]]) {
+        const { deps } = makeDeps({ turns: [toolCall("danger"), reply("done")] });
+        const read = [];
+        Object.assign(deps, over, { forModel: async (name, text) => { read.push(text); return text.split(value).join("[REDACTED:V]") + "\nNOTE"; } });
+        const res = await runAgentLoop("x", { tools: [danger] }, deps);
+        assert.equal(res.summary, "done", phase);
+        assert.equal(read.length, 1, `${phase}: forModel ran ${read.length} times on the thrown result`);
+        assert.ok(read[0].includes(msg), `${phase}: forModel read the whole message`);
+        const r = res.transcript[0].result;
+        assert.equal(r, `Error: the "danger" call failed inside the extension (${"m".repeat(295)}). It did not complete; check its arguments, then call it again or try another way.\nNOTE`, phase);
+    }
+});
+
 test("a throw while the run is cancelled is not turned into a result: the run still ends", async () => {
     const ctrl = new AbortController();
     const { deps } = makeDeps({ turns: [toolCall("danger"), reply("done")] });
