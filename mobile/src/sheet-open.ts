@@ -7,7 +7,8 @@
 export type SheetPhase = "closed" | "presenting" | "opening" | "open" | "closing";
 
 /** How long a `presenting` sheet may wait for its open animation before it gives the screen back: a present() the
- *  library dropped must not keep Back and the screen reader from the screen behind for good. */
+ *  library dropped must not keep Back and the screen reader from the screen behind for good. A Back it took is kept,
+ *  so a sheet that still shows after this is dismissed as it starts. */
 export const PRESENT_TIMEOUT_MS = 2000;
 
 // state: ui (which sheets are on screen, newest last, so what is behind them can leave the accessibility tree and Back closes the newest)
@@ -67,11 +68,14 @@ export function presentSheet(id: string, hostOpen: boolean, present: () => void,
     if (!hostOpen) return false;
     dismissers.set(id, dismiss);
     if (sheetPhase(id) === "closed") {
+        // A new request to see it: a Back queued for an earlier present that never showed is not for this one.
+        pendingDismiss.delete(id);
         setPhase(id, "presenting");
         clearTimeout(fallbacks.get(id));
         fallbacks.set(id, setTimeout(() => {
             fallbacks.delete(id);
-            if (sheetPhase(id) === "presenting") { pendingDismiss.delete(id); setPhase(id, "closed"); }
+            // The queued dismiss stays: a sheet the library mounts after this still closes for the Back it took.
+            if (sheetPhase(id) === "presenting") setPhase(id, "closed");
         }, PRESENT_TIMEOUT_MS));
     }
     present();

@@ -195,6 +195,45 @@ test("a sheet that never starts animating gives the screen back after PRESENT_TI
     }
 });
 
+test("a Back taken while presenting still closes the sheet when its animation starts after the fallback", () => {
+    // The fallback gives Back and the screen reader back; it must not also forget the Back it already took, or a sheet
+    // the library mounts late slides in and stays though Back was pressed for it.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+        const id = fresh();
+        const ev = S.sheetEvents(id);
+        let dismissed = 0;
+        S.presentSheet(id, true, () => {}, () => { dismissed++; });
+        assert.equal(S.backToSheet(), true);
+        mock.timers.tick(S.PRESENT_TIMEOUT_MS);
+        assert.equal(S.anySheetOpen(), false, "the fallback released the screen");
+        ev.onAnimate(-1, 0);
+        assert.equal(dismissed, 1, "the late sheet is dismissed as it starts to show");
+        clearAll(id);
+    } finally {
+        mock.timers.reset();
+    }
+});
+
+test("presenting again after the fallback drops the Back queued for the earlier present", () => {
+    // A tap after the fallback is a new request to see the sheet: the old Back must not close it.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+        const id = fresh();
+        let dismissed = 0;
+        S.presentSheet(id, true, () => {}, () => { dismissed++; });
+        S.backToSheet();
+        mock.timers.tick(S.PRESENT_TIMEOUT_MS);
+        S.presentSheet(id, true, () => {}, () => { dismissed++; });
+        S.sheetEvents(id).onAnimate(-1, 0);
+        assert.equal(dismissed, 0);
+        assert.equal(S.sheetPhase(id), "opening");
+        clearAll(id);
+    } finally {
+        mock.timers.reset();
+    }
+});
+
 test("a sheet unmounted and presented again is timed from its new present, not the old one", () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     try {
