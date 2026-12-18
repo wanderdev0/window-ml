@@ -604,9 +604,7 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
                     // An `ask` first answer is NOT final: the cell suspends, and the later `ML_ANSWER` push
                     // (matched by client) is what resolves it. Hold here; do not post `mlAnswer` yet.
                     if (answer && typeof answer === "object" && "ask" in answer) return;
-                    return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } })
-                        // Delivering the answer failed with the worker alive (a table's bytes not read): our own text, never the restart's.
-                        .catch((err: unknown) => { w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: String((err as Error)?.message || err) } } } }); });
+                    return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
                 }, () => {
                     // Only the MESSAGE rejected: the worker stopped before it answered. Chrome's transport text never reaches the cell.
                     w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: restartedCallText(String(call)) } } } });
@@ -921,9 +919,7 @@ const jsHost = new JsHost({   // state: plumbing — its workers die with this d
         chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args })
             .then((answer: { seq?: number; ask?: unknown } | undefined) => {
                 if (answer && typeof answer === "object" && "ask" in answer) return;   // the later ML_ANSWER resolves it
-                // Delivering the answer failed with the worker alive (a table's bytes not read): our own text, never the restart's.
-                return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } })
-                    .catch((err: unknown) => failed(String((err as Error)?.message || err)));
+                return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
             }, () => failed(restartedCallText(call)));   // only the MESSAGE rejected: the worker stopped before it answered
     },
     setTimer: (fn, ms) => setTimeout(fn, ms),
