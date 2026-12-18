@@ -1581,8 +1581,9 @@ each settle writes one record, level `warn` unless allowed:
 - `task-ask-refused`: a call refused with no card, `reason` and `detail.cause` the ask's `refused`, verbatim: `option`
   (row 5), `rest` (row 6) or `limit` (the run's 8 waiting, row 31); `detail` `{ kind, seq, cause }`. N later calls
   refused give N records. An unknown cause is never written: the record falls back to `task-ask` with the state.
-- Past a task's 64, each refused call writes `task-ask` `limit`, one record per call though the task keeps one closing
-  ask (row 32). The kind tells it from the 8-waiting `task-ask-refused` `limit`.
+- Past a task's 64, the first refused call writes one `task-ask` `limit`, when the task's closing ask is made; later
+  refused calls write nothing and count only in its `refusedCount` (row 32). The kind tells it from the 8-waiting
+  `task-ask-refused` `limit`. A run's refusal records share the 200 per-run cap with its other records.
 
 The model reads these records through `ml.current.log`, without `key`, tab, origin or run (`currentLogRecords`); the
 cause it reads there is the one its cell's error already named.
@@ -1672,8 +1673,9 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 30. The export joins each task ask to its task, by the first message carrying `task: <id>` or the `task` step naming it.
 31. With 8 task asks waiting in a run, a ninth task's call is refused `limit` with `WAITING_REFUSED` and no card; a
     queued call and a refusing task are not counted.
-32. Past a task's 64 the cell reads `TASK_LIMIT_REFUSED` each time and one closing record carries `refusedCount`; that
-    count, `expiresAt` and `taskEnd` reach no model surface, a row for each.
+32. Past a task's 64 the cell reads `TASK_LIMIT_REFUSED` each time and one closing record carries `refusedCount`,
+    logged once as `task-ask` `limit` however many calls it counts; that count, `expiresAt` and `taskEnd` reach no
+    model surface, a row for each.
 
 The red-team pass asks, among others: can a page or the cell's code answer its own card, clear Deny the rest, raise an
 ask under another task's id, or make the card render its text as ours.
