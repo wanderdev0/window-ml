@@ -235,6 +235,16 @@ test("an export carrying a taskEnd this schema does not know still validates", a
     assert.deepEqual(validate(doc, buildSchema()), []);
 });
 
+// AskState is @unstable, so the schema keeps its enum open: a state a newer runtime adds, which a reader shows as
+// "Ended.", still validates.
+test("an export carrying an ask state this schema does not know still validates", async () => {
+    const { buildSchema } = await import("../scripts/gen-export-schema.mjs");
+    const { validate } = await import("./helpers-validate.mjs");
+    const doc = JSON.parse(JSON.stringify(sessionToJson(session([ask({ state: "withdrawn" })]))));
+    assert.equal(doc.session.taskAsks[0].state, "withdrawn", "positive control: the record reached the export");
+    assert.deepEqual(validate(doc, buildSchema()), []);
+});
+
 test("the states the spec gives a task ask no line for have none, and the Markdown export falls back to the nested ask's words", () => {
     for (const state of ["unattended", "cancelled", "limit"]) assert.equal(taskAskLine(ask({ state }), "settled"), null, state);
     const { md } = serializeSession(session([ask({ state: "unattended", answeredAt: undefined })]));
