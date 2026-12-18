@@ -22,6 +22,7 @@ const { wireClient, openWireClient, deliverIfOpen } = await import("../src/sw/ml
 const { clampDetachedMs } = await import("../src/python/py-lease.ts");
 const { STEP_BUDGET } = await import("../src/readonly-exec/limits.ts");
 const L = await import("../src/js-sandbox/limits.ts");
+const { JS_CELL_MS } = L;
 
 const ok = (extra = {}) => ({ ok: true, value: 1, logs: [], droppedLogChars: 0, broken: false, ...extra });
 const STEP = { seq: 4, local: { step: 2, seq: 1 } };
@@ -40,17 +41,20 @@ test("JS_RUN carries the run, the script and the handle of one open client: full
     const c = seen.client;
     assert.ok(c, "the client was open while the cell ran");
     assert.deepEqual([c.run, c.realm, c.from.kind, c.step, c.budget.left], ["r1", "full", "offscreen", STEP, STEP_BUDGET]);
-    assert.equal(c.deadline.limitMs, clampDetachedMs(120_000));
+    // The cell's own bound (P3, ruling B): a JS cell is killed at JS_CELL_MS + JS_KILL_MS, so no ask outlives it.
+    assert.equal(c.deadline.limitMs, Math.min(clampDetachedMs(120_000), JS_CELL_MS));
     assert.ok(c.deadline.at >= t0 + c.deadline.limitMs && c.deadline.at <= Date.now() + c.deadline.limitMs);
 });
 
-test("the ask deadline is clamped to the detached ceiling: a cap above it, none, or nonsense all read the ceiling", async () => {
+test("the ask deadline is the cell's own bound: a cap above the detached ceiling, none, or nonsense read JS_CELL_MS, and only a shorter cap is kept", async () => {
     const { PY_DETACHED_MAX_MS } = await import("../src/python/py-lease.ts");
-    for (const detachedMaxMs of [PY_DETACHED_MAX_MS + 60_000, Number.MAX_SAFE_INTEGER, undefined, -1, Number.NaN, "600000"]) {
+    const cases = [[PY_DETACHED_MAX_MS + 60_000, JS_CELL_MS], [Number.MAX_SAFE_INTEGER, JS_CELL_MS], [undefined, JS_CELL_MS], [-1, JS_CELL_MS], [Number.NaN, JS_CELL_MS], ["600000", JS_CELL_MS],
+        [JS_CELL_MS + 1, JS_CELL_MS], [JS_CELL_MS - 1, JS_CELL_MS - 1], [5_000, 5_000]];
+    for (const [detachedMaxMs, want] of cases) {
         let limitMs;
         onSend = async (m) => { limitMs = wireClient(m.wire.client)?.deadline.limitMs; return ok(); };
         await runJsCell({ run: "rc", script: "x", ...(detachedMaxMs === undefined ? {} : { detachedMaxMs }) });
-        assert.equal(limitMs, PY_DETACHED_MAX_MS, String(detachedMaxMs));
+        assert.equal(limitMs, want, String(detachedMaxMs));
     }
 });
 

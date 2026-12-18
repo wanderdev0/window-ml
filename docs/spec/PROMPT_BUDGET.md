@@ -630,6 +630,36 @@ Paid only by a call that stops, once; nothing is added to any prompt. "Nothing i
 is true of the interpreter (the answer set is restored, no value or log comes with the error); a program `ml.sh`
 started or an `ml.embed` request made before the stop is not undone, and the text does not claim it is.
 
+## 2026-12-18: a run with no tab, after P3 (JS_SANDBOX.md, "The text")
+
+Measured from the functions in `src/sw/no-tab.ts` on this branch and on main (#2427). Chars are exact; words stand in
+for tokens. No text has a run of two spaces.
+
+The start clause (`noTabExecClause`), in `NO_TAB_CONTEXT` and the resumed-with-no-tab note, once per run with `exec`.
+Tier 1 gave it only with `autoApproveReadonly` on; P3 gives it in both settings:
+
+| Clause | Tier 1 (main) | P3 |
+| --- | --- | --- |
+| on, `ml.sh` offered | 100 chars, 16 words | 261 chars, 43 words |
+| on, no `ml.sh` | 91, 15 | 243, 41 |
+| off, `ml.sh` offered | none | 236, 39 |
+| off, no `ml.sh` | none | 218, 37 |
+
+C2 (`noTabExecNoPage`), paid by each `exec` that reaches for the page, names a world, or whose survey threw or declined.
+It no longer names `ml.sh` or what the survey reads:
+
+| C2 | Tier 1 (main) | P3 |
+| --- | --- | --- |
+| `python_exec` offered | 235 (`ml.sh` offered) / 226 chars | 199 chars, 37 words |
+| no `python_exec` | 198 / 189 | 162, 32 |
+
+Removed, so no call pays them: C3 (`noTabExecOutside`, an out-of-dialect script's refusal: 151 chars with a short reason,
+up to 316 with a reason at its 200-character cap) and C4 (`noTabExecOff`, every `exec` with `autoApproveReadonly` off: 151
+chars, 132 without `python_exec`). An out-of-dialect script now asks the person, and approved, runs in the sandbox.
+
+The clause says "anything else that needs no page" because a script that reaches for the page runs nowhere, approved or
+not: it reads C2.
+
 ## 2026-12-16: the function surface switch (`functionSurface`, docs/spec/FUNCTION_SURFACE.md)
 
 With the switch on, and read-only `exec` auto-approved, a run the worker builds is not offered the seven page-survey
@@ -663,3 +693,32 @@ as before: zero change. With the survey tools missing and `exec` offered (measur
 
 At most +14 characters (~4 tokens) per result that carries one.
 
+## 2026-12-18: a call the worker never answered (`restartedCallText`, `src/offscreen.ts`)
+
+When the service worker stops while a cell's `ml` call is in flight (an eviction, a reload), the offscreen document's
+message to it is rejected, and the cell's call fails with one text, code `Failed`, from both relays (the Python cell's
+and the JS sandbox's). Before, the cell read Chrome's own transport message there, which named the extension's
+messaging, not what happened to the call.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `ml.<name>: the extension restarted before this call answered. It may not have run.` | 78 (`sh`) to 81 (`fetch`, `table`) | ~20 |
+
+Paid only by a call a stopped worker never answered, once, in the cell's error (the model reads it only through the
+cell's output); nothing is added to any prompt. "It may not have run" is the true claim: the document cannot tell a
+call that waited on a card from one whose effect already happened.
+
+## 2026-12-18: a cell that could not be sent to its sandbox (`CELL_NOT_SENT`, `src/js-sandbox/js-host.ts`)
+
+When the post that hands a cell's code to its sandbox worker throws (a structured-clone or an allocation failure), the
+cell is answered with one sentence, from both sandboxes: the `python_exec` result's error and the JS cell's message.
+Before, the Python cell read the browser's own error text (a `DataCloneError` naming `postMessage`), and the JS cell
+read nothing, or was answered only by its kill.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `Not run: this cell could not be sent to the sandbox. Nothing of it ran; the next cell runs as usual.` | 100 | ~25 |
+
+Paid only by a cell whose entry post threw, once, in the cell's result (the model reads it only there); nothing is added
+to any prompt. By ruling it names no cause and gives no size advice: the document cannot tell a clone failure from an
+allocation failure, and a guess at either would send the model after the wrong fix.
