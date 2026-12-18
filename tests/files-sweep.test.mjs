@@ -221,6 +221,16 @@ test("the archive is read twice and the Python workers asked once, after both re
     assert.deepEqual(order, ["archive", "archive", "py"]);
 });
 
+test("a pass whose every candidate the first read finds archived reads the archive once and asks no Python worker", T, async () => {
+    const env = setup({ archived: async () => { env.calls.archived++; return ["arch"]; } });
+    await orphan(env, "arch");
+    assert.equal(await sweepAgentFiles(env.deps), "done");
+    assert.equal(env.calls.archived, 1);
+    assert.equal(env.calls.pyRuns, 0);
+    assert.ok(await has(env.files, "arch"));
+    assert.deepEqual(kinds(env.records), ["sweep", "sweep-done"]);
+});
+
 // --- every skip sweeps nothing ---
 
 for (const [name, over, slug] of [
