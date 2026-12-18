@@ -236,10 +236,20 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
     // the backend has is something an unapproved site must not get either (tests/e2e/site-access.spec.mjs).
     /** @type {{ at: number, method: string, path: string }[]} */
     const requests = [];
+    // Requests whose handler is still running (a run awaiting its reply), for fake-log.mjs's per-test drain. A
+    // long-lived event-stream subscription is not "in flight" — it never finishes by design.
+    let inFlight = 0;
     const server = createServer(async (req, res) => {
         const path = (req.url || "/").split("?")[0];
         const at = Date.now();
         requests.push({ at, method: req.method || "GET", path });
+        if (path !== "/api/events" && path !== "/ollama/api/events") {
+            inFlight++;
+            let done = false;
+            const settle = () => { if (!done) { done = true; inFlight--; } };
+            res.once("close", settle);
+            res.once("finish", settle);
+        }
         if (req.method === "GET" && (path === "/api/models" || path === "/v1/models")) {
             return json(res, 200, { data: [{ id: model, name: model, owned_by: "ollama", connection_type: "local" }] });
         }
@@ -455,12 +465,14 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
                 requests: () => requests.slice(),
                 /** Every chat request (`{ at, path, body, scriptIndex, side }`) and every other request (`{ at, method, path }`) in arrival order. */
                 snapshot: () => ({ calls: callLog.slice(), requests: requests.slice() }),
+                /** Requests still awaiting a reply (excluding long-lived event streams), for fake-log.mjs's per-test drain. */
+                inFlight: () => inFlight,
                 /** Every `/execute` request body, with the `toolId` from the path. */
                 toolCalls: () => toolCalls.slice(),
                 // A held-open NDJSON response keeps the server alive forever, so close() would hang.
                 stop: () => new Promise((r) => { stopped = true; for (const s2 of streamSubs) { try { s2.end(); } catch { /* gone */ } } streamSubs.clear(); server.close(() => r(undefined)); }),
             };
-            registerFake({ origin, snapshot: api.snapshot, isStopped: () => stopped });
+            registerFake({ origin, snapshot: api.snapshot, inFlight: api.inFlight, isStopped: () => stopped });
             resolve(api);
         });
     });

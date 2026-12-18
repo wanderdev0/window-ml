@@ -219,6 +219,7 @@ and the direction of a change is not always decidable for a list or a path key.
 | `apiFormat` | both | changes how every request to the server is written. Guarded to protect the person from a broken connection, not from the model: a wrong value cuts every run off from its model, and the run that made the change cannot change it back |
 | `serverToolsOff`, `commanderServerTools` | a tool turned on | which server-side tools a run is given |
 | `agentSeesFocus`, `selfIntrospection` | on | what the model is told about the person and its own run |
+| `functionSurface` | both | which builtin tools a run the extension builds is offered (`FUNCTION_SURFACE.md`) |
 | `debugMode` | both | decides whether a page's `ml.agent` runs in the worker's loop or the page's (`MlPublicConfig`'s JSDoc) |
 | `siteRequests`, `listPageSessions` | on | what pages may ask for, and what wakes on a page |
 | `persistUiRuns`, `sessionArchive`, `sessionRetentionDays`, `sessionStoreBudgetMB`, `valueStoreBudgetMB`, `exportToolDefs` | off; a shorter retention; a smaller budget | the person's record of what the model did; a model must not be able to shorten its own audit trail without a card |
@@ -592,8 +593,8 @@ still says so, it has no `value` field, and `held` tells the model the value is 
 `ml.settings`, which asks. A hidden key is `{ mode: "hidden", class }`. Today the held keys are the guarded
 `shellEnabled`, `shellRoots`, `shellPath`, `shellSandbox`, `execDefaultWorld`, `agentStartPage`, `agentSeesFocus`,
 `siteRequests`, `listPageSessions`, `persistUiRuns`, `sessionArchive`, `sessionRetentionDays`, `sessionStoreBudgetMB`,
-`valueStoreBudgetMB`, `exportToolDefs`, `taskNotifyOnly`, `taskTurnChainMax`, `filesQuotaMB` and the gates `shellRevealsAllow` and
-`scrubPersonInput`, twenty in all. The
+`valueStoreBudgetMB`, `exportToolDefs`, `taskNotifyOnly`, `taskTurnChainMax`, `filesQuotaMB`, `functionSurface` and the gates
+`shellRevealsAllow` and `scrubPersonInput`, twenty-one in all. The
 guarded and gate keys read free are `apiFormat`, `serverToolsOff`, `commanderServerTools`, `selfIntrospection`,
 `pierceClosedShadow`, `cdp`, `debugMode` and the three `autoApprove*` keys.
 

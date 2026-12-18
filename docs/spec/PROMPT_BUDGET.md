@@ -638,3 +638,21 @@ chars, 132 without `python_exec`). An out-of-dialect script now asks the person,
 
 The clause says "anything else that needs no page" because a script that reaches for the page runs nowhere, approved or
 not: it reads C2.
+
+## 2026-12-16: the function surface switch (`functionSurface`, docs/spec/FUNCTION_SURFACE.md)
+
+With the switch on, and read-only `exec` auto-approved, a run the worker builds is not offered the seven page-survey
+tools, and four texts say to survey in `exec` instead. With the switch off (the default) nothing changes: zero
+characters, byte-identical text (`tests/function-surface.test.mjs`). Measured on the first request of a worker-built
+run (the worker's real tools, tool tokens on, no vision model); characters, and tokens at four characters each.
+
+| Part | Switch off | Switch on | Change |
+| --- | --- | --- | --- |
+| Tool definitions (19 → 12 tools) | 28,008 | 23,032 | −4,976 chars, ~−1,244 tok |
+| System prompt (step 2 replaced) | 7,629 | 7,470 | −159 chars, ~−40 tok |
+| Per request | | | ~−1,280 tok |
+
+The texts added with the switch on: step 2 (`STEP2_CODE`), `exec`'s last sentence (`EXEC_SURVEY_NOTE`, which carries
+the compose hint `interactives` carried) and the `scroll` and `click` rewordings (`CODE_SURVEY_REWORDS`). They are
+included in the figures above.
+
