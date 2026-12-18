@@ -878,7 +878,31 @@ jobs:
       # whether the app still packages, which the debug build above already answers.
       - name: Assemble the release APK
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+        run: |
+          set -uo pipefail
+          out="$(mktemp)"
+          for attempt in 1 2 3; do
+            rc=0
+            ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a 2>&1 | tee "$out" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "assembleRelease attempt $attempt: succeeded"
+              exit 0
+            fi
+            if ! grep -q 'status code 429' "$out"; then
+              echo "assembleRelease attempt $attempt: failed (exit $rc), no 429 in output; not retrying"
+              exit "$rc"
+            fi
+            echo "assembleRelease attempt $attempt: failed with status code 429 (exit $rc)"
+            if [ "$attempt" -eq 1 ]; then
+              echo "waiting 60 s before attempt 2"
+              sleep 60
+            elif [ "$attempt" -eq 2 ]; then
+              echo "waiting 240 s before attempt 3"
+              sleep 240
+            fi
+          done
+          echo "assembleRelease: all 3 attempts failed with status code 429"
+          exit 1
         working-directory: mobile/android
       # Published as a RELEASE ASSET, not a build artifact: an artifact is a zip behind a GitHub login, and a phone
       # downloading it with one tap is the whole point. One rolling tag, deleted and remade so it points at the commit

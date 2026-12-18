@@ -2,7 +2,8 @@
 
 Status (work `fn-surface`): slice 1 BUILT by its PR: the switch, the seven survey tools leaving the offer, the
 switch-on wording of the system prompt and of the `exec`, `scroll` and `click` descriptions, the guard and the ratchet.
-NOT built: the result strings that still name a dropped tool, and `dereference` (slice 1b); the bench (DECIDED, Shane,
+Slice 1b BUILT by its PR: the result hints worded from the run's offer. NOT built: `dereference` leaving the offer
+(its own plan, with the file-read and 12,000-character losses stated; it stays offered); the bench (DECIDED, Shane,
 2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED).
 
 **The setting.** `functionSurface` is GUARDED (coordinator, 2026-12-16): the model may propose it through
@@ -44,8 +45,9 @@ denied in the dialect (`DENIED_PROPS`, readonly-exec/policy.ts) and send the cel
 
 When `autoApproveReadonly` is off the seven stay offered: code would ask where the tool does not.
 
-`dereference` stays offered in slice 1. Its function form (`ml.dereference` in the read-only dialect) needs every
-model-facing string that names the tool to follow the switch first (`derefHint(surface)`, slice 1b, its own PR).
+`dereference` stays offered, in slice 1 and in 1b (coordinator, 2026-12-16). Taking it out of the offer is its own
+plan, with two losses stated: an attached file is read only in an isolated world, so `ml.dereference` of a file from
+`exec` fails where the tool works; and an `exec` result past 12,000 characters keeps no stored whole.
 
 ### Safety (rule 1), per tool
 
@@ -88,10 +90,36 @@ tool of the droppable set (read from the registry's `fn` data) that the run is n
 words; an explicit list of exact allowed strings, each with a reason, holds the exceptions (step 3's "UP through its
 ancestors"), and an entry that no longer occurs fails the row.
 
-**Known defect of the switched-on state until slice 1b.** About 20 runtime strings (tool results, page notes) still name
-a dropped tool, such as "Re-run look/findByText to see the result." A ratchet row lists every string literal in `src/`
-naming one, each "not-yet" or with a standing reason; a new unlisted one fails. Slice 1b switches them, with
-`dereference`'s, by one helper taking the surface and the hint kind. The bench runs after 1b.
+**Result hints (slice 1b).** A tool result or page note that names a survey tool words itself from the run's OFFER,
+not from the setting (coordinator, 2026-12-16): one helper (`survey-hints.ts`) per kind, keyed on the tools the
+sentence names. Only names the registry marks droppable are checked against the offer; every other name (`look`,
+`click`, `type`, `locate`) stays verbatim, so the switch off reads today's text byte for byte. A missing survey tool
+is replaced by a survey in `exec` when `exec` is offered, and dropped when it is not (no assembled run lacks both:
+the switch drops a tool only when `exec` is offered).
+
+| Kind | Switch off (today) | A survey tool missing, `exec` offered | Sites |
+| --- | --- | --- | --- |
+| `resee` | "Re-run look/findByText to see {X}." | "Re-run look or survey again in exec to see {X}." | click, type, a verify in the worker, scroll, wait |
+| `readNext` | "— read it with look/findByText next" | "— read it with look or an exec survey next" | a verify with no vision model |
+| `where` | "check where you are (pageInfo) before acting" | "check where you are (`document.URL` in exec) before acting" | a navigation that did not load |
+| `afterNav` | "Verify the CURRENT page (look / findByText)" | "Verify the CURRENT page (look, or survey it in exec)" | a call the page navigated away from |
+| `legend` | "(use these selectors with click/type/findByText)" | "(use these selectors with click/type, or in exec)" | the DOM legend of look, locate and a verify |
+
+The offer reaches each site from the tool's context (`hasTool`, the delegated page leg's filtered toolset) or the run
+host's tool list. A `look` or `locate` the worker runs (worker-look.ts, worker-locate.ts) gets the run host's tool
+list as its context's `hasTool`, and so does the worker's verify. No other tool the worker runs words a hint.
+
+**Stated cases, accepted (coordinator, 2026-12-16).** Each keeps a standing reason in the ratchet:
+- Text inside a dropped tool's own result (`describeElement`'s skeleton, its sealed-host note, the "matched N
+  elements" note of `describeElement` and `ancestors`) never reaches a run without that tool. The one way it still
+  can: an approved `exec` calling `ml._describeSkeleton`, which is not in the read-only dialect.
+- No offer in scope, so the model reads today's sentence under the switch:
+  - The content script's page-tool timeout: "Re-check the page (look / pageInfo) and retry, or navigate to a
+    different page." On the prompt-review list with the `look`/`locate` strings; not reworded here, since a neutral
+    wording would change switch-off text.
+  - A right-click "ask about this" frame: "(click/type/findByText, or ml.queryAll scoped to it)". It is framed
+    before the run's offer exists (`userRunOptions` runs before `assembleRun`), and the follow-up framers likewise.
+  - `ml.look` called from code: its legend reads "(use these selectors with click/type/findByText)" (no run context).
 
 **Pre-existing gap, not this lane's.** With the switch off, today's texts already name `look` and `locate` in runs that
 are not offered them (no vision model). `task` was checked too: every hit is the English word. Listed for the prompt review of the lanes that own
@@ -181,7 +209,7 @@ Chosen by Shane at run time. Classes: small local, mid local, strong (cloud).
 
 ### Order and gates
 
-Slice 1 (the seven), then slice 1b (`derefHint`), then the fixtures, the checkers, the examples arm's text and the
+Slice 1 (the seven), then slice 1b (the result hints), then the fixtures, the checkers, the examples arm's text and the
 bench variant flag as their own PR. No real-model run before Shane's yes in this lane's session; a box run needs a
 slot from the coordinator.
 
