@@ -879,9 +879,15 @@ try {
 void settingsRead.then(() => { archiveKnown = true; recomputeAttention(); });
 // A lapsed grant shows only after a restart, which is also when this runs.
 void settingsRead.then(() => { if (archiveOn) archiveToggled(); });
+/**
+ * Settles once this worker's start has loaded the session store and restored the session index from it: true when both
+ * did, false when the load failed (the index then holds only what this worker sees from now on), and true with no store,
+ * where there is nothing to load. A pass that must not read a half-loaded index as "not listed" waits for it.
+ */
+export let sessionsLoaded: Promise<boolean> = Promise.resolve(true);   // state: plumbing — this worker's start, once
 if (sessionStore) {
     const store = sessionStore;
-    void settingsRead
+    sessionsLoaded = settingsRead
         .then(() => store.sweep())
         // A sweep that fails must not cost the list: the sessions it meant to drop are listed one more time instead.
         .catch(() => [])
@@ -908,8 +914,9 @@ if (sessionStore) {
             void recordStorageSnapshot().catch(() => { /* storage unavailable */ });
             // Whatever a previous worker saved and never compacted, sessions from before compaction existed included.
             imageCompaction?.kick();
+            return true;
         })
-        .catch(() => { /* no storage: the list is whatever this worker sees from now on */ });
+        .catch(() => false);   // no storage: the list is whatever this worker sees from now on
 }
 
 /**
