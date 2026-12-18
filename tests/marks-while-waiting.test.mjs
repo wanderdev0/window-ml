@@ -9,6 +9,8 @@ import { decidedSteps, askKey } from "../src/sidebar/ui-kit.tsx";
 const SITE = { line: 3, col: 14, endLine: 3, endCol: 38 };
 const step = (state = "pending") => ({ step: 1, seq: 7, tool: "python_exec", pending: true, asks: [{ id: "a0123456789abcdef01234567", kind: "sh", facts: {}, state, raisedAt: 1, site: SITE }] });
 
+// --- the marks follow the card: a pending ask, not answered here, on a run the runtime still holds ---
+
 test("a waiting ask on a live run gives its site", () => {
     assert.deepEqual(pausedSite(step(), "h1", true), SITE);
 });
