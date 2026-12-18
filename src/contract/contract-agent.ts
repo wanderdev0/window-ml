@@ -321,6 +321,9 @@ export type ApprovalDecision =
         /** "Deny the rest" on a detached task's ask: a denial that also refuses the task's later calls that would ask.
          *  Only read with `approved: false`. */
         rest?: boolean;
+        /** With `source` "policy" only: the label of the policy that answered, as the worker's re-judge read it from the
+         *  store (`rejudgePending`). Read by a nested ask to set its `by`; ignored with any other `source`. */
+        policy?: string;
         /** python_install: the rows the approving surface showed, as SET_APPROVAL carried them. Untrusted: the worker
          *  rebuilds and compares them with the rows it froze, and denies on any difference or when they are absent. */
         files?: unknown };
