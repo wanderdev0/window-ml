@@ -1,0 +1,192 @@
+// task-ask-refusals.test.mjs — the task asks refused WITHOUT a card (docs/spec/ASYNC_CALLS.md, "Asks from a detached
+// cell"; the coordinator's born-settled ruling of 2026-12-18): `on_ask` "refuse", an earlier Deny the rest, and the two
+// limits (a task's 64 asks, a run's 8 waiting ones). Each is ONE settled agent-task-ask event, never pending and never a
+// card: state `denied`, `refused` naming the cause, `note` the exact reason the cell received. Past a task's 64, its later
+// refusals store nothing but one closing entry that carries their count.
+//
+// The real sw-asks.ts and sw-tasks.ts under a mocked `chrome`; the clock is mocked.
+
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+
+globalThis.chrome = {
+    runtime: { id: "test", sendMessage: async () => ({}), onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}` },
+    storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} }, session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} } },
+    alarms: { create() {}, clear: async () => true, getAll: async () => [] },
+    tabs: {},
+};
+const { hostTaskAsks, raiseAsk, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { detachTask, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
+const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
+
+// No real timer: an ask that waits when it should have been refused fails its row instead of holding the run for minutes.
+mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+
+const FACTS = { url: "https://api.example/data", effects: { reads: ["network"] } };
+let n = 0;
+
+/** One running detached python_exec task of `runId`, made at step `seq`, detached with `onAsk` (absent: the default). */
+function task(runId, seq = 4, onAsk) {
+    return detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: seq, ...(onAsk !== undefined ? { onAsk } : {}),
+        exec: { pageBound: false, cancel: async () => ({ confirmed: true, text: "" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+}
+/** A run hosting its task asks, with one task. */
+function run(onAsk) {
+    const runId = `run-r-${++n}`;
+    const events = [];
+    const unhost = hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)) });
+    return { runId, id: task(runId, 4, onAsk), seq: 4, events, unhost };
+}
+const keysOf = (runId) => [...pendingApprovals.keys()].filter((k) => k.startsWith(`${runId}:`));
+const eventsFor = (events, askId) => events.filter((e) => e.kind === "agent-task-ask" && e.ask?.id === askId);
+const askIds = (events) => new Set(events.filter((e) => e.kind === "agent-task-ask").map((e) => e.ask.id));
+/** A gated call from task `id` of the run, arriving now. */
+const call = (c, id = c.id, url = "https://api.example/1") => raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts: { ...FACTS, url }, task: { id, arrivedAt: Date.now() } });
+const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+/** A call that must settle at once (refused, never waiting): its outcome, or a failed row when it is still waiting. */
+async function settledNow(p) {
+    const r = await Promise.race([p, flush().then(() => "still waiting")]);
+    assert.notEqual(r, "still waiting", "settled at once, not waiting for the person");
+    return r;
+}
+/** Exactly one settled event for the ask, never a pending one, and no card. */
+function bornSettled(c, o, refused) {
+    const mine = eventsFor(c.events, o.askId);
+    assert.equal(mine.length, 1, "one event: born settled");
+    assert.equal(mine[0].ask.state, "denied");
+    assert.equal(mine[0].ask.refused, refused);
+    assert.equal(mine[0].ask.note, o.note, "the reason the cell received");
+    assert.equal(mine[0].ask.task.id, c.id);
+}
+
+// --- the reasons: the existing strings, named ---
+
+test("the refusal reasons are the ruled strings", () => {
+    assert.equal(OPTION_REFUSED, "refused without asking: this task was detached with on_ask \"refuse\"");
+    assert.equal(REST_REFUSED, "refused: the person denied this task's remaining calls that need approval");
+    assert.equal(LIMIT_REFUSED, `this step already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one step`);
+    assert.equal(MAX_ASKS_PER_STEP, 64);
+    assert.equal(MAX_WAITING_TASK_ASKS, 8);
+});
+
+// --- on_ask ---
+
+test("on_ask \"refuse\": a call that would ask is refused at once, one settled record, no card", async () => {
+    const c = run("refuse");
+    try {
+        const o = await settledNow(call(c));
+        assert.deepEqual([o.allowed, o.state, o.note, o.waitedMs], [false, "denied", OPTION_REFUSED, 0]);
+        await flush();
+        assert.deepEqual(keysOf(c.runId), []);
+        bornSettled(c, o, "option");
+    } finally { c.unhost(); }
+});
+
+test("on_ask absent, \"ask\", or any other value: the call shows a card", async () => {
+    for (const onAsk of [undefined, "ask", "REFUSE", "deny", 1]) {
+        const c = run(onAsk);
+        try {
+            const o = call(c);
+            await flush();
+            assert.equal(keysOf(c.runId).length, 1, `on_ask ${String(onAsk)} asks`);
+            resolveApproval(keysOf(c.runId)[0], { approved: false, source: "user" });
+            assert.equal((await o).state, "denied");
+        } finally { c.unhost(); }
+    }
+});
+
+test("on_ask is kept on the task row, and only as \"refuse\"", () => {
+    const runId = `run-r-${++n}`;
+    const a = task(runId, 4, "refuse");
+    const b = task(runId, 4, "ask");
+    const d = task(runId, 4, "nonsense");
+    const rows = new Map(taskRowsOf(runId).map((r) => [r.id, r]));
+    assert.equal(rows.get(a).onAsk, "refuse");
+    assert.equal("onAsk" in rows.get(b), false, "the default is not stored");
+    assert.equal("onAsk" in rows.get(d), false);
+});
+
+// --- Deny the rest, for a call made after it ---
+
+test("after Deny the rest, the task's next call is refused at once, one settled record, no card; another task still asks", async () => {
+    const c = run();
+    try {
+        const first = call(c);
+        await flush();
+        resolveApproval(keysOf(c.runId)[0], { approved: false, rest: true, source: "user" });
+        await first;
+        const o = await settledNow(call(c));
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", REST_REFUSED]);
+        await flush();
+        assert.deepEqual(keysOf(c.runId), []);
+        bornSettled(c, o, "rest");
+        const other = task(c.runId);
+        const p = call(c, other);
+        await flush();
+        assert.equal(keysOf(c.runId).length, 1, "Deny the rest is that task's only");
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        assert.equal((await p).allowed, true);
+    } finally { c.unhost(); }
+});
+
+// --- a task's 64 ---
+
+test("past a task's 64 asks the next call is refused for the limit, with no card", async () => {
+    const c = run();
+    try {
+        for (let i = 0; i < MAX_ASKS_PER_STEP; i++) {
+            const o = call(c);
+            await flush();
+            resolveApproval(keysOf(c.runId)[0], { approved: false, source: "user" });
+            await o;
+        }
+        const o = await settledNow(call(c));
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", LIMIT_REFUSED]);
+        await flush();
+        assert.deepEqual(keysOf(c.runId), []);
+        bornSettled(c, o, "limit");
+    } finally { c.unhost(); }
+});
+
+test("born-settled refusals count toward the 64, and past it later refusals store only one closing entry with their count", async () => {
+    const c = run("refuse");
+    try {
+        for (let i = 0; i < MAX_ASKS_PER_STEP; i++) assert.equal((await settledNow(call(c))).note, OPTION_REFUSED);
+        assert.equal(askIds(c.events).size, MAX_ASKS_PER_STEP, "each of the 64 is its own record");
+        const past = [];
+        for (let i = 0; i < 3; i++) past.push(await settledNow(call(c)));
+        for (const o of past) assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", LIMIT_REFUSED], "the cell gets its reason every time");
+        assert.equal(askIds(c.events).size, MAX_ASKS_PER_STEP + 1, "one closing entry, not three");
+        const closing = c.events.filter((e) => e.kind === "agent-task-ask" && e.ask.refused === "limit");
+        assert.equal(new Set(closing.map((e) => e.ask.id)).size, 1);
+        assert.equal(closing.at(-1).ask.refusedCount, 3, "its count is every call refused past the limit");
+        assert.ok(closing.every((e) => e.ask.state === "denied"), "never pending");
+    } finally { c.unhost(); }
+});
+
+// --- a run's 8 waiting ---
+
+test("a run with 8 task asks waiting refuses a 9th task's call for the limit, with no card; a queued call and a refusing task are not counted", async () => {
+    const c = run();
+    try {
+        const ids = [c.id, ...Array.from({ length: MAX_WAITING_TASK_ASKS - 1 }, () => task(c.runId))];
+        const waiting = ids.map((id) => call(c, id));
+        await flush();
+        assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS);
+        const ninth = task(c.runId);
+        const o = await settledNow(call(c, ninth));
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", LIMIT_REFUSED]);
+        await flush();
+        assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS, "no ninth card");
+        const mine = eventsFor(c.events, o.askId);
+        assert.deepEqual([mine.length, mine[0].ask.state, mine[0].ask.refused, mine[0].ask.task.id], [1, "denied", "limit", ninth]);
+        const queued = call(c, c.id, "https://api.example/2");
+        const refusing = task(c.runId, 4, "refuse");
+        assert.equal((await settledNow(call(c, refusing))).note, OPTION_REFUSED, "a refusing task's call is refused for its option, not the bound");
+        resolveApproval(keysOf(c.runId).find((k) => pendingApprovals.get(k).descriptor.arguments.url === "https://api.example/1" && k.includes(`#`)), { approved: true, source: "user" });
+        await flush();
+        assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS, "the first task's queued call took its place");
+        for (const k of keysOf(c.runId)) resolveApproval(k, { approved: false, source: "user" });
+        await Promise.all([...waiting, queued]);
+    } finally { c.unhost(); }
+});
