@@ -3,8 +3,10 @@
 // The offscreen document discards a file still open when the channel it came over ends (FILE_ATTACHMENTS.md, "A worker
 // evicted mid-file") and says so (FILES_LOST, sw-python.ts `filesLost`). The masked path is parked here in session storage,
 // so an evicted worker does not lose it, and the run's model reads one line naming every parked path: at the next step of a
-// live turn (the run inbox), else at the start of the run's next turn. The parked entries leave storage when a step reads
-// the line. Only a worker-built run's turn reads it: a run a page hosts has no worker inbox.
+// live turn (the run inbox), else at the start of the run's next turn. The parked entries leave storage once the run's
+// snapshot holds the line (the step's checkpoint), never at the drain: a worker evicted during that step's model call
+// resumes from the snapshot before, and reads the line again. Only a worker-built run's turn reads it: a run a page hosts
+// has no worker inbox.
 
 import { runInboxes } from "./sw-runs";
 import { defineState } from "../state-registry";
@@ -28,7 +30,7 @@ const KEY = (runId: string): string => `ml_files_lost:${runId}`;
 
 defineState({
     id: "run.filesLost", scope: "run", realm: "worker", audience: "model", lostOn: ["browser-restart"],
-    describe: "Files the run was writing that were discarded unsaved (the code writing them lost its connection first), each path as a listing shows it, at most 50: kept in session storage (`ml_files_lost:<runId>`) until a step of the run reads the line naming them, and removed with the session when it is deleted or archived.",
+    describe: "Files the run was writing that were discarded unsaved (the code writing them lost its connection first), each path as a listing shows it, at most 50: kept in session storage (`ml_files_lost:<runId>`) until the run's snapshot holds the line naming them, and removed with the session when it is deleted or archived.",
     read: async ({ runId }) => (runId ? (await stored(runId)).map((e) => e.path) : undefined),
 });
 
@@ -126,12 +128,45 @@ export function openFilesLost(runId: string): Promise<void> {
     return serial(runId, async () => { queueLine(runId, await stored(runId)); });
 }
 
+/** The entries each run's drained line named, not yet held by a snapshot: removed from storage at the next checkpoint. */
+const drained = new Map<string, LostEntry[]>();   // state: plumbing — lost with the worker, which leaves the entries parked
+
 /**
- * A step read the line: the entries it named leave storage. One parked since stays for the next step.
+ * A step drained the line: the entries it named leave storage at the step's checkpoint ({@link filesLostHeld}), not now.
  * @param runId the run
  * @param read the entries the line named
  */
-export function filesLostRead(runId: string, read: LostEntry[]): Promise<void> {
+export function filesLostDrained(runId: string, read: LostEntry[]): void {
+    drained.set(runId, [...(drained.get(runId) ?? []), ...read]);
+}
+
+/**
+ * The run's snapshot now holds the drained line: the entries it named leave storage. One parked since stays for the next step.
+ * @param runId the run
+ * @param written the write that stores the line, awaited first so the entries never leave before it: the snapshot's, or
+ *   a function that starts one, called only when a drained line is waiting (a finished turn's history flush)
+ */
+export function filesLostHeld(runId: string, written?: Promise<unknown> | (() => Promise<unknown> | undefined)): Promise<void> {
+    const read = drained.get(runId);
+    if (!read?.length) return Promise.resolve();
+    drained.delete(runId);
+    return Promise.resolve().then(() => (typeof written === "function" ? written() : written)).catch(() => undefined).then(() => filesLostRead(runId, read));
+}
+
+/**
+ * The turn failed: the entries its drained line named stay parked, and the next turn reads the line again.
+ * @param runId the run
+ */
+export function filesLostKept(runId: string): void {
+    drained.delete(runId);
+}
+
+/**
+ * Remove the entries a line named from storage.
+ * @param runId the run
+ * @param read the entries the line named
+ */
+function filesLostRead(runId: string, read: LostEntry[]): Promise<void> {
     return serial(runId, async () => {
         const gone = new Set(read.map((e) => `${e.at}\u0000${e.path}`));
         await write(runId, (await stored(runId)).filter((e) => !gone.has(`${e.at}\u0000${e.path}`)));
@@ -143,5 +178,6 @@ export function filesLostRead(runId: string, read: LostEntry[]): Promise<void> {
  * @param runId the run
  */
 export function forgetFilesLost(runId: string): Promise<void> {
+    drained.delete(runId);
     return serial(runId, () => write(runId, []));
 }

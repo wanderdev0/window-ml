@@ -1294,6 +1294,11 @@ export function saveRunHistory(hash: string, history: Omit<Extract<SessionHistor
     sessionStore?.putHistory(hash, { kind: "agent", ...history });
 }
 
+/** Every history and event the session store holds, written to storage: what must wait until a saved history is stored. */
+export function historiesWritten(): Promise<void> | undefined {
+    return sessionStore?.flush();
+}
+
 // state: plumbing — each tab's navigation reports still waiting on the privacy switch, so they land in the order they came.
 const movesInFlight = new Map<number, Promise<void>>();
 
