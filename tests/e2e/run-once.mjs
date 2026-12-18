@@ -434,6 +434,20 @@ export const FAKE_MODEL = "fake-model";
 export const FACTORY_TOOLS = [["fetch_url", "fetchTool"], ["click", "clickTool"], ["type", "typeTool"]];
 
 /**
+ * Why runOnce refuses a `policies` option, or null. Only `global` is seeded; any other key (a scope the harness does not
+ * seed, a typo) is refused by name rather than ignored, since a bench that believes it seeded a policy and did not reports
+ * a figure for a run it did not make.
+ * @param {unknown} policies `cfg.policies`
+ * @returns {string | null}
+ */
+export function policiesRefusal(policies) {
+    if (policies == null) return null;
+    if (typeof policies !== "object" || Array.isArray(policies)) return `\`policies\` is an object with \`global\`, got ${JSON.stringify(policies)?.slice(0, 60)}`;
+    const other = Object.keys(policies).find((k) => k !== "global");
+    return other === undefined ? null : `\`policies.${other}\`: only \`global\` policies are seeded, and an unseeded one is not ignored`;
+}
+
+/**
  * Why {@link runOnce} refuses `cfg` before it starts anything: a `shell.approve` the bench cannot honour, or a run with
  * no tab that could not be one. Pure, so a cell's config (bench/cells.mjs `runConfig`) can be checked without a browser.
  * @param {any} cfg the runOnce options
@@ -549,7 +563,7 @@ export async function runOnce(cfg = {}) {
         log = () => {}, onEvent = null,
     } = cfg;
     // Refused before anything starts (the fake model, the page server, a browser), and before the crash arm's checks.
-    const refused = shellNoTabRefusal(cfg);
+    const refused = shellNoTabRefusal(cfg) ?? policiesRefusal(policies);
     if (refused) throw new Error(`runOnce: ${refused}`);
     // Refused before anything starts, never run without: a cell measured with no crash, or as the wrong arm, would be
     // scored as if it had been.
@@ -611,7 +625,7 @@ export async function runOnce(cfg = {}) {
         // against the fake, which is exactly the configuration that hides it.
         const seedCfg = seed && fake ? { chatUrl: fake.url, apiKey: "", model: FAKE_MODEL } : null;
         // Global policies in place BEFORE any other seed: seeding restarts the worker, and what follows is written to the new one.
-        if (policies?.global?.length) await seedGlobalPolicies(ext, policies.global, { log });
+        await seedGlobalPolicies(ext, policies?.global, { log });
         // GENERATED TRAFFIC, said so on every request (`hint.synthetic`): a patched ollama serves it exactly like
         // real traffic but keeps it out of what it learns keep-alive and placement from. Observe and the bench
         // both drive this profile, and neither is a person using the box.

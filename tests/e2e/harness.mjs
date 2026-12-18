@@ -209,12 +209,14 @@ const POLICY_SEED_WORKER_MS = 20000;
  * own `validList` drops it, which the read-back (the POLICIES `list` op, the policy page's own read) then shows.
  * Call it only on a profile the harness made itself, never a person's.
  * @param {{ context: import("@playwright/test").BrowserContext, sw: any, extensionId: string }} ext the launch; `ext.sw` is replaced
- * @param {{ consumer: string, effect: string, source: string, label: string }[]} rules the rules, in the order they are listed
+ * @param {{ consumer: string, effect: string, source: string, label: string }[] | null | undefined} rules the rules, in the order they are listed; none: nothing is touched
  * @param {{ log?: (line: string) => void }} [opts]
  * @returns {Promise<{ index: number, label: string, kept: boolean, id: string }[]>} one row per rule, by its position
  * @throws {Error} `PolicySeedWorkerTimeout` when no working new worker appears within {@link POLICY_SEED_WORKER_MS}
  */
 export async function seedGlobalPolicies(ext, rules, { log = () => {} } = {}) {
+    // No rules: no write and no restart, so a run without policies starts exactly as before the option.
+    if (!rules?.length) return [];
     const now = Date.now();
     // The id form the worker makes (`pol-<time base 36>-<seq base 36>`), with an `s` marking the harness's own.
     const records = rules.map((r, i) => ({ id: `pol-${now.toString(36)}-s${i.toString(36)}`, scope: "global", consumer: r.consumer, effect: r.effect, source: r.source, label: r.label, origin: "person", created: now }));
