@@ -346,8 +346,8 @@ of them (`tests/fetch-lease.test.mjs`).
 | `fetchCancelText` | once, when a cancel aborts it | 77 | 19 |
 | `FETCH_TAIL_ABSENT` | a `task` tail on a running fetch | 36 | 9 |
 
-- A page-built run pays none of the first two: `withFetchLease` is applied beside `withExecLease`, only to a run whose
-  fetch_url runs in the worker.
+- A page-built run pays none of the first two: `withFetchLease` is applied only in `leasedFetchTool`, the fetch_url a
+  worker-built run is given.
 - Every stage of the worker fetch path takes the call's abort (the request and its judged hops, the Markdown ladder, a
   rendered tab, the `ask` reader's model call), so the cancel has one text, and it claims only the stop it made.
 - The late result is fetch_url's own text through its own formatter: nothing new for the model to read there.

@@ -70,7 +70,8 @@ export const fetchCapText = (id: string, cancel: string, capMs: number = FETCH_D
 
 /**
  * A worker-built run's tools with fetch_url's lease offered: `expect_ms`, and the description's sentence on detaching.
- * Applied beside `withExecLease`, so a page-built run's model is told of neither.
+ * Applied only in `leasedFetchTool` (worker-tools.ts), the fetch_url a worker-built run is given, so a page-built
+ * run's model is told of neither.
  * @param tools the run's tools as the model is sent them
  */
 export function withFetchLease<T extends { name: string; description?: string; parameters?: unknown }>(tools: T[]): T[] {
