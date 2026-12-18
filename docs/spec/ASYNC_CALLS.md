@@ -1630,8 +1630,8 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 3. The same after the turn ended (the run gone from the asks' map): the card still shows.
 4. A detached isolated-world `exec`'s call that asks, inside its turn (after the step's DONE): the card shows.
 5. `on_ask: "refuse"`: a call that would ask is refused with "refused without asking: this task was detached with
-   on_ask \"refuse\"", no card, one born-settled record (`refused: "option"`), and one run-log record, `consent` `task-ask-refused`,
-   `reason` and `detail.cause` `option`.
+   on_ask \"refuse\"", no card, one born-settled record (`refused: "option"`), and one run-log record, `consent`
+   `task-ask-refused`, `reason` and `detail.cause` `option`.
 6. Deny the rest: this call and a later would-ask call of the same task are refused, the later one with "refused: the
    person denied this task's remaining calls that need approval", no card, `cause: "rest"`; another task's call still
    asks.
