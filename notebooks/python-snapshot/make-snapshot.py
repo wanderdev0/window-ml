@@ -296,6 +296,255 @@ crash-or-exception results are properties of the core and its JS glue and should
 browser.
 """)
 
+md("""
+# Chrome (slice 0)
+
+The same direct route, measured in Chromium instead of Node. A stand-in worker (`chrome/snap-worker.ts`, driven by
+`chrome-harness.mjs`) runs the product's own boot pieces (the lockdown in `getPyodide`'s order, the `/files` mount, the
+lazy tooling loads) as a dedicated worker at the extension's origin, in Playwright's Chromium with the built extension
+loaded. One laptop, one browser build; the same stages and the same sequential package order as the Node sections.
+Every figure below is read from `data/chrome-<item>.json`, pinned by `pin_chrome.py`; milliseconds unless a column says
+otherwise.
+""")
+
+code("""
+import sys
+sys.path.insert(0, str(HERE))
+from pin_chrome import pinned
+CH = {i: pinned(i) for i in ["reach", "layout", "feasibility", "lockdown", "breaks", "compress", "timing"]}
+CHR = pinned("restricted") if (DATA / "chrome-restricted.json").exists() else None
+CHR_NAMES = ["reach", "layout", "feasibility", "lockdown", "breaks", "compress", "timing"] + (["restricted"] if CHR else [])
+print(pd.DataFrame(wmlnb.provenance(*[DATA / f"chrome-{i}.json" for i in CHR_NAMES]))[["extract", "sha256", "extracted_at", "commit", "item"]].to_string(index=False))
+e, m = CH["reach"]["env"], CH["reach"]["machine"]
+print()
+print("env:", json.dumps(e)[:300])
+print(f"machine: {m['cpu'].split()[0]} silicon class, {m['cores']} cores, {m['memGB']} GB; node {m.get('node', '-')} ({m['platform']}/{m['arch']}); extension renderer pids sampled: {CH['timing']['pids']}")
+med = lambda xs: float(np.median([x for x in xs if x is not None])) if any(x is not None for x in xs) else float("nan")
+mm = lambda xs: f"{min(xs):.0f} / {np.median(xs):.0f} / {max(xs):.0f}"
+""")
+
+md("""
+### Reach: which internals the worker can touch
+
+One row per internal name the snapshot code needs (`py._module`, `py._api`, `FS`, and the web-platform globals),
+and what `typeof` says about it in the worker, after the lockdown ran and with no lockdown.
+""")
+
+code("""
+rr = {r["lockdown"]: r["out"]["reach"] for r in CH["reach"]["runs"]}
+reach = pd.DataFrame({"name": list(rr[True]), "after lockdown": list(rr[True].values()), "no lockdown": [rr[False].get(k) for k in rr[True]]})
+print(reach.to_string(index=False))
+""")
+
+md("""
+### Layout: does one build give one layout across boots
+
+The start-up set (stage e) booted in fresh workers under the product boot, in the four combinations of one package per
+call or one call, and a pinned or a random hash seed. `distinct` counts different hashes among the boots; load time is
+boot-to-loaded-packages (boot + load), min / median / max.
+""")
+
+code("""
+rows = []
+for v in dict.fromkeys(r["variant"] for r in CH["layout"]["runs"]):
+    rr = [r["out"] for r in CH["layout"]["runs"] if r["variant"] == v]
+    rows.append({"variant": v, "boots": len(rr), "distinct layoutHash": len({o["layout"]["layoutHash"] for o in rr}),
+                 "distinct orderHash": len({o["layout"]["orderHash"] for o in rr}),
+                 "load ms min/median/max": mm([o["t"]["load"] for o in rr])})
+print(pd.DataFrame(rows).to_string(index=False))
+""")
+
+md("""
+### Feasibility: make, then restore twice
+
+Per stage, one image taken and restored in two fresh workers, no lockdown and no `/files` (the Node driver's conditions);
+the verdict compares the restore's check expression with the maker's.
+""")
+
+code("""
+rows = [{"stage": r["stage"], "restore 1": r["verdict"][0], "restore 2": r["verdict"][1]} for r in CH["feasibility"]["runs"]]
+print(pd.DataFrame(rows).to_string(index=False))
+""")
+
+md("""
+### Lockdown: the product boot in both workers
+
+Stages a, c and e under the product boot (lockdown, `/files`, lazy loads). `keepBoot` true keeps the restoring
+worker's own boot-time JS references, false rebinds by path or makes them dead; `lockdown-late` reaches the internals
+through `py` after the lockdown. Columns joined by `/` are the two restores; `filesFresh`, `filesDead` and
+`lockdownHolds` are the restore's check values (cut to 24 characters).
+""")
+
+code("""
+def cv(o, k):
+    c = (o.get("checks") or {}).get(k)
+    return "not run" if c is None else (c["value"] if c.get("ok") else "ERR " + str(c.get("error")))[:24].replace("\\n", "⏎")
+rows = []
+for r in CH["lockdown"]["runs"]:
+    o = [x["out"] for x in r["restores"]]
+    j = lambda f: " / ".join(str(f(x)) for x in o)
+    rows.append({"kind": r["kind"], "stage": r["stage"], "verdicts": " / ".join(r["verdict"]),
+                 "bootHiwireSame": j(lambda x: x.get("bootHiwireSame")), "harnessPtrSame": j(lambda x: x.get("harnessPtrSame")),
+                 "filesFresh": j(lambda x: cv(x, "filesFresh")), "filesDead": j(lambda x: cv(x, "filesDead")),
+                 "lockdownHolds": j(lambda x: cv(x, "lockdownHolds")), "fdsTaken": j(lambda x: x.get("fdsTaken"))})
+print(pd.DataFrame(rows).to_string(index=False))
+""")
+
+md("""
+### Breaks: README's what-breaks rows, under the product boot
+
+One check per restoring worker (stage x); the verdict is the restore's outcome against the maker's, then the check's own
+value. The `noKeepBoot` rows rebind the boot's JS references by path only.
+""")
+
+code("""
+rows = [{"kind": r["kind"], "verdict": " | ".join(r["verdict"]).replace("\\n", "⏎")[:120]} for r in CH["breaks"]["runs"]]
+print(pd.DataFrame(rows).to_string(index=False))
+""")
+
+md("""
+### Compress: the browser's compression formats on each image
+
+Three makes per stage, each image compressed and decompressed with `CompressionStream` in all three formats; the
+secret scan is 200 values; sha256 is `crypto.subtle` over the image. Median over the repeats.
+""")
+
+code("""
+rows = []
+for stage in ["a", "c", "d", "e"]:
+    oo = [r["out"] for r in CH["compress"]["runs"] if r["stage"] == stage]
+    f = lambda fmt, k: med([o["formats"][fmt][k] for o in oo])
+    raw_, gz = med([o["size"]["raw"] for o in oo]), med([o["size"]["gzip"] for o in oo])
+    rows.append({"stage": stage, "n": len(oo), "raw MiB": round(raw_ / MiB, 1), "gzip MiB": round(gz / MiB, 2), "ratio": f"{raw_ / gz:.1f}x",
+                 "gzip comp ms": round(f("gzip", "compressMs")), "deflate comp ms": round(f("deflate", "compressMs")), "deflate-raw comp ms": round(f("deflate-raw", "compressMs")),
+                 "gzip decomp ms": round(f("gzip", "decompressMs")), "deflate decomp ms": round(f("deflate", "decompressMs")), "deflate-raw decomp ms": round(f("deflate-raw", "decompressMs")),
+                 "scan ms": round(med([o["scan"]["ms"] for o in oo]), 1), "scan % of gzip comp": f"{med([o['scan']['ms'] for o in oo]) / f('gzip', 'compressMs'):.0%}",
+                 "sha256 ms": round(med([o["t"]["sha256"] for o in oo]), 1), "zero pages": f"{med([o['zeroPages']['zero'] / o['zeroPages']['pages'] for o in oo]):.0%}"})
+print(pd.DataFrame(rows).to_string(index=False))
+""")
+
+md("""
+### Timing: make, restore and a cold start
+
+Median over five make+restore pairs per stage (the restore runs the product boot with `keepBoot`). `make copy` is the
+whole-memory copy, `make gzip` the compression of it; `chunked gzip` is a make that compresses the memory in pieces with
+no whole copy. The cold role is today's path in the same browser: boot, the stage's packages in one call, the cells; it
+records no total, so the last column is the sum of its parts.
+""")
+
+code("""
+TM = CH["timing"]["runs"]
+rows = []
+for stage in ["a", "c", "d", "e"]:
+    pr = [r for r in TM if r["kind"] == "timing" and r["stage"] == stage]
+    ch = [r["out"] for r in TM if r["kind"] == "timing-chunked" and r["stage"] == stage]
+    cd = [r["out"] for r in TM if r["kind"] == "timing-cold" and r["stage"] == stage]
+    mk, rs = [r["make"]["t"] for r in pr], [r["restores"][0]["out"]["t"] for r in pr]
+    cht, cdt = [x["t"] for x in ch], [x["t"] for x in cd]
+    g = lambda xs, k: (lambda v: "-" if v != v else round(v))(med([x.get(k) for x in xs]))
+    rows.append({"stage": stage, "pairs": len(pr), "make copy": g(mk, "copy"), "make gzip": g(mk, "gzip"),
+                 "restore boot": g(rs, "boot"), "restore load": g(rs, "load"), "restore lockdown": g(rs, "lockdown"), "restore decompress": g(rs, "decompress"),
+                 "restore overwrite": g(rs, "overwrite"), "restore check": g(rs, "check"), "restore total": g(rs, "total"),
+                 "chunked gzip": g(cht, "gzip"),
+                 "cold boot": g(cdt, "boot"), "cold load": g(cdt, "load"), "cold lockdown": g(cdt, "lockdown"), "cold setup": g(cdt, "setup"), "cold check": g(cdt, "check"),
+                 "cold sum": round(med([sum(x["t"].get(k, 0) for k in ["boot", "load", "lockdown", "setup", "check"]) for x in cd]))})
+print(pd.DataFrame(rows).set_index("stage").T.to_string())
+print()
+# Peak RSS of the extension renderer process (ps, 50 ms samples), the take's window: peak minus the last sample before it.
+def grow(o):
+    w = (o.get("rss") or {}).get("take")
+    return None if not w or w.get("before") is None else (w["peak"] - w["before"]) / 1024
+rows = []
+for stage in ["a", "c", "d", "e"]:
+    wh = [grow(r["make"]) for r in TM if r["kind"] == "timing" and r["stage"] == stage]
+    ck = [grow(r["out"]) for r in TM if r["kind"] == "timing-chunked" and r["stage"] == stage]
+    rows.append({"stage": stage, "whole copy: peak - before MB (median)": round(med(wh)), "whole n": sum(x is not None for x in wh),
+                 "chunked: peak - before MB (median)": round(med(ck)), "chunked n": sum(x is not None for x in ck),
+                 "raw image MB": round(med([r["make"]["size"]["raw"] for r in TM if r["kind"] == "timing" and r["stage"] == stage]) / 1e6)})
+print("peak RSS growth during the take; method: ps rss of the extension renderer process, 50 ms samples (the sampler only counts samples inside the take marks, so a take shorter than the interval can read 0)")
+print(pd.DataFrame(rows).to_string(index=False))
+""")
+
+md("""
+### The compressor, whole against chunked, and Node's zstd
+
+Per stage: the seconds a take costs (a whole copy then gzip, or gzip in chunks), the gzip bytes, and the RSS growth
+from the table above. The Node columns are the Node sections' own pinned makes (`data/timing.json`: the copy plus
+zlib gzip, or the copy plus zstd, at default levels), a different engine on the same machine class; no zstd is
+available in the extension.
+""")
+
+code("""
+NT = R["timing"]["rows"]
+rows = []
+for stage in ["a", "c", "d", "e"]:
+    pr = [r for r in TM if r["kind"] == "timing" and r["stage"] == stage]
+    ch = [r for r in TM if r["kind"] == "timing-chunked" and r["stage"] == stage]
+    nm = [r for r in NT if r["stage"] == stage and r["kind"] == "make" and r.get("size")]
+    ms = lambda xs: med(xs) / 1000
+    row = {"stage": stage, "take s, whole (copy + gzip)": round(ms([r["make"]["t"]["copy"] + r["make"]["t"]["gzip"] for r in pr]), 2),
+           "take s, chunked gzip": round(ms([r["out"]["t"]["gzip"] for r in ch]), 2),
+           "gzip MiB, whole": round(med([r["make"]["size"]["gzip"] for r in pr]) / MiB, 2), "gzip MiB, chunked": round(med([r["out"]["size"]["gzip"] for r in ch]) / MiB, 2),
+           "RSS growth MB, whole": round(med([grow(r["make"]) for r in pr])), "RSS growth MB, chunked": round(med([grow(r["out"]) for r in ch]))}
+    if nm:
+        row.update({"Node take s, copy + zstd": round(ms([r["t"]["copy"] + r["size"]["zstdMs"] for r in nm]), 2), "Node zstd MiB": round(med([r["size"]["zstd"] for r in nm]) / MiB, 2),
+                    "Node take s, copy + gzip": round(ms([r["t"]["copy"] + r["size"]["gzipMs"] for r in nm]), 2)})
+    rows.append(row)
+print(pd.DataFrame(rows).to_string(index=False))
+""")
+
+md("""
+### Restricted mode and a suspended coroutine
+
+Takes with restricted mode loaded (stage r): between cells, while a restriction is in force (inside a restricted
+`os.listdir`) and inside a lifted call (`glob.glob`); and a coroutine suspended on an await at the take (`coro-suspended`).
+Each is restored twice under the product lockdown and probed by behaviour: a probe row is the probe's result in the maker
+and in each restore of that take.
+""")
+
+code("""
+if CHR is None:
+    print("not pinned yet: data/chrome-restricted.json does not exist")
+else:
+    RR = CHR["runs"]
+    print(pd.DataFrame([{"kind": r["kind"], "stage": r["stage"], "verdicts": " / ".join(r["verdict"])} for r in RR]).to_string(index=False))
+""")
+
+code("""
+if CHR is None:
+    print("not pinned yet")
+else:
+    sh = lambda v: ("-" if v is None else json.dumps(v) if not isinstance(v, str) else v).replace("\\n", "⏎")[:60]
+    take = [r for r in RR if r["kind"].startswith("restricted-")]
+    names = list(dict.fromkeys(p for r in take for p in (r["make"].get("checks", {}).get("probes") or {})))
+    rows = []
+    for p in names:
+        row = {"probe": p}
+        for r in take:
+            k = r["kind"].removeprefix("restricted-")
+            row[f"{k}: maker"] = sh((r["make"].get("checks", {}).get("probes") or {}).get(p))
+            for i, x in enumerate(r["restores"], 1):
+                row[f"{k}: restore {i}"] = sh(((x["out"].get("checks") or {}).get("probes") or {}).get(p))
+        rows.append(row)
+    print(pd.DataFrame(rows).to_string(index=False))
+    print()
+    co = next((r for r in RR if r["kind"] == "coro-suspended"), None)
+    if co:
+        c = lambda o: sh(((o.get("checks") or {}).get("coro") or {}).get("value") or ((o.get("checks") or {}).get("coro") or {}).get("error"))
+        print("coroutine result, maker:", c(co["make"]))
+        for i, x in enumerate(co["restores"], 1):
+            print(f"coroutine result, restore {i}:", c(x["out"]))
+    print()
+    bt = next((r for r in take if r["kind"] == "restricted-between"), None)
+    st = bt["make"].get("restrictedState") if bt else None
+    if st:
+        keys = ["changedBytes", "changedPages4k", "heapBase", "changedBelowHeapBase", "growth", "hiwireAdded", "build"]
+        print(pd.DataFrame([{k: st.get(k) if not isinstance(st.get(k), (dict, list)) else json.dumps(st.get(k))[:100] for k in keys}]).to_string(index=False))
+        print("other restrictedState fields:", [k for k in st if k not in keys])
+    else:
+        print("no restrictedState on the between maker")
+""")
+
 nb = nbf.v4.new_notebook()
 nb["cells"] = cells
 nb["metadata"]["kernelspec"] = {"name": "python3", "display_name": "Python 3", "language": "python"}
