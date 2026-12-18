@@ -8,6 +8,7 @@
 
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 globalThis.chrome = {
     runtime: { id: "test", sendMessage: async () => ({}), onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}` },
@@ -174,6 +175,64 @@ test("born-settled refusals count toward the 64, and past it later refusals stor
         assert.equal(closing.at(-1).ask.refusedCount, 3, "its count is every call refused past the limit");
         assert.ok(closing.every((e) => e.ask.state === "denied"), "never pending");
     } finally { c.unhost(); }
+});
+
+// --- refusedCount: the worker's own, on the closing record only, never the model ---
+
+/** A `refuse` task taken past its 64, then `extra` calls more: their outcomes, and every event of the run. */
+async function pastLimit(extra, facts = FACTS) {
+    const c = run("refuse");
+    try {
+        for (let i = 0; i < MAX_ASKS_PER_STEP; i++) await settledNow(call(c));
+        const past = [];
+        for (let i = 0; i < extra; i++) past.push(await settledNow(raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts, task: { id: c.id, arrivedAt: Date.now() } })));
+        return { c, past };
+    } finally { c.unhost(); }
+}
+
+test("refusedCount is not on the outcome the cell reads, past the limit or before it", async () => {
+    const { c, past } = await pastLimit(2);
+    assert.equal(c.events.filter((e) => e.ask?.refusedCount !== undefined).at(-1).ask.refusedCount, 2, "positive control: the closing record has it");
+    for (const o of past) {
+        assert.equal("refusedCount" in o, false);
+        assert.doesNotMatch(JSON.stringify(o), /refusedCount/);
+    }
+});
+
+test("refusedCount is not in run.approvals: no refusal past the limit ever registers a card for the model to read", async () => {
+    const c = run("refuse");
+    const seen = [];
+    try {
+        for (let i = 0; i < MAX_ASKS_PER_STEP + 2; i++) {
+            const p = call(c);
+            seen.push(...[...pendingApprovals.entries()].filter(([k]) => k.startsWith(`${c.runId}:`)).map(([, v]) => JSON.stringify(v.descriptor)));
+            await settledNow(p);
+        }
+        assert.ok(c.events.some((e) => e.ask?.refusedCount === 2), "positive control: the count was kept");
+        assert.deepEqual(seen, [], "no pending approval, so nothing of the count in run.approvals");
+    } finally { c.unhost(); }
+});
+
+test("refusedCount is not on any record but the closing one: not on the 64 before it, and not on an ordinary refusal", async () => {
+    const { c } = await pastLimit(1);
+    const withCount = c.events.filter((e) => e.kind === "agent-task-ask" && e.ask.refusedCount !== undefined);
+    assert.equal(new Set(withCount.map((e) => e.ask.id)).size, 1, "one record carries it");
+    assert.equal(withCount[0].ask.refused, "limit");
+    assert.equal(c.events.filter((e) => e.kind === "agent-task-ask" && e.ask.refused === "option" && "refusedCount" in e.ask).length, 0);
+});
+
+test("refusedCount is not taken from a cell or a page: a count in the call's facts changes nothing", async () => {
+    const { c } = await pastLimit(1, { ...FACTS, refusedCount: 999 });
+    const closing = c.events.filter((e) => e.ask?.refused === "limit").at(-1).ask;
+    assert.equal(closing.refusedCount, 1);
+});
+
+test("the page-hosted loop's step event names neither refusedCount nor taskEnd", () => {
+    const src = readFileSync(new URL("../src/ml/ml-agent-run.ts", import.meta.url), "utf8");
+    const at = src.indexOf('kind: "agent-step", id: runHash');
+    assert.ok(at > 0, "positive control: the page-hosted agent-step emit is where it was");
+    const emit = src.slice(at, src.indexOf("});", at));
+    assert.doesNotMatch(emit, /refusedCount|taskEnd/);
 });
 
 // --- a run's 8 waiting ---
