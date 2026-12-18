@@ -375,6 +375,19 @@ test("run log: the person's plain Deny is task-ask denied, never task-ask-refuse
     } finally { c.unhost(); }
 });
 
+test("run log: the person's Approve is task-ask allowed at level info, never task-ask-refused", async () => {
+    const c = run();
+    try {
+        const o = call(c);
+        await flush();
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        assert.equal((await o).allowed, true);
+        const log = await consentLog(c.runId);
+        assert.deepEqual(log.map((e) => [e.kind, e.reason, e.level ?? "info"]), [["task-ask", "allowed", "info"]]);
+        assert.deepEqual(log[0].detail, { kind: "fetch", seq: c.seq });
+    } finally { c.unhost(); }
+});
+
 test("run log: past a task's 64 the closing record stays task-ask limit, the kind telling it from the 8-waiting refusal", async () => {
     const c = run("refuse");
     try {
