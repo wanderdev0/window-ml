@@ -87,7 +87,9 @@ test("scrubClip head: repeated minimum-length values with 40-char names keep the
 });
 
 test("scrubClip head: with N anywhere across one marker's span, the cut lands before the marker, never inside it", () => {
-    const V = oddValue(30), marker = "[REDACTED:SEC]", pre = "a".repeat(10);
+    // An 8-char value under a 14-char marker: the raw cut keeps it whole from N = 18, and the second cut, in scrubbed
+    // characters, is what keeps the marker out until it fits (N = 24).
+    const V = oddValue(REGISTRY_MIN_VALUE), marker = "[REDACTED:SEC]", pre = "a".repeat(10);
     const raw = `${pre}${V}${"b".repeat(100)}`;
     for (let N = pre.length; N <= pre.length + marker.length + 2; N++) {
         const r = scrubClip(raw, N, "head", [], reg(["SEC", V]));
