@@ -946,6 +946,20 @@ export async function taskRunIds(): Promise<string[]> {
 }
 
 /**
+ * {@link taskRunIds} for a caller that deletes what no task holds (the sweep of unheld files): the same runs, but it rejects
+ * when session storage could not be listed or any run's stored rows could not be read, so a short list is never taken
+ * for the whole one.
+ * @returns the runs' ids
+ */
+export async function taskRunIdsStrict(): Promise<string[]> {
+    const stored = Object.keys((await chrome.storage.session.get(null)) ?? {}).filter((k) => k.startsWith("ml_tasks:")).map((k) => k.slice("ml_tasks:".length));
+    const runs = [...new Set([...tasks.keys(), ...stored])];
+    await Promise.all(runs.map((r) => hydrateTasks(r).catch(() => undefined)));
+    if (runs.some((r) => unread.has(r))) throw new Error("a stored task table could not be read");
+    return runs.filter((r) => (tasks.get(r)?.size ?? 0) > 0);
+}
+
+/**
  * A run's tasks as stored rows: plain data, for the person's task list (sw-task-feed.ts), which picks what it shows.
  * @param runId the run
  */

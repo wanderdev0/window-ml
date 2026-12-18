@@ -8,8 +8,8 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
 const session = {};
-/** Per-test control of `session.get`: `failures` rejections left (Infinity: always), and every call counted. */
-const ctl = { failures: 0, gets: 0, sets: 0, removes: 0, hold: null, raw: null };
+/** Per-test control of `session.get`: `failures` rejections left (Infinity: always; `listFree`: never for a read of the whole store), and every call counted. */
+const ctl = { failures: 0, gets: 0, sets: 0, removes: 0, hold: null, raw: null, listFree: false };
 const isTaskKey = (x) => String(x).startsWith("ml_tasks:");
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`, sendMessage: async () => ({}) },
@@ -26,7 +26,7 @@ globalThis.chrome = {
                     if (ctl.raw) { const v = ctl.raw; ctl.raw = null; return { [keys.find(isTaskKey)]: v }; }
                     // A held read: the next one waits for `hold.open(fail)`, then rejects (fail) or answers from the store.
                     if (ctl.hold) { const h = ctl.hold; ctl.hold = null; h.reached = true; if (await h.gate) throw new Error("storage unavailable"); }
-                    if (ctl.failures > 0) { ctl.failures--; throw new Error("storage unavailable"); }
+                    if (ctl.failures > 0 && !(k == null && ctl.listFree)) { ctl.failures--; throw new Error("storage unavailable"); }
                 }
                 return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]])));
             },
@@ -38,7 +38,7 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { detachTask, dropAllTaskMemory, hydrateTasks, taskRowsOf, stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
+const { detachTask, dropAllTaskMemory, hydrateTasks, taskRowsOf, stopTaskByPerson, taskRunIds, taskRunIdsStrict } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
@@ -58,7 +58,7 @@ const three = () => [row("tparked", { status: "done", delivered: false }), row("
 function seed(runId, rows, failures) {
     session[KEY(runId)] = structuredClone(rows);
     dropAllTaskMemory();
-    ctl.failures = failures; ctl.gets = 0; ctl.sets = 0; ctl.removes = 0; ctl.hold = null; ctl.raw = null;
+    ctl.failures = failures; ctl.gets = 0; ctl.sets = 0; ctl.removes = 0; ctl.hold = null; ctl.raw = null; ctl.listFree = false;
 }
 /** Holds the next task-table read until `open(true)` (it rejects) or `open(false)` (it answers from the store). */
 function holdRead() {
@@ -303,4 +303,30 @@ test("l: a run unread after two failed reads, then read with only ended stored r
     await hydrateTasks(runId);
     await settle();
     assert.deepEqual(ids(stored(runId)), ["tparked", t.id].sort(), "the stored row and the detached task");
+});
+
+// --- the strict list of runs a task holds: a read it could not make rejects ---
+
+test("m: a rejected read of the whole store: taskRunIdsStrict rejects, taskRunIds still answers what memory holds", async () => {
+    const runId = newRun();
+    seed(runId, three(), 1);
+    await assert.rejects(taskRunIdsStrict(), /storage unavailable/);
+    ctl.failures = 1;
+    assert.deepEqual(await taskRunIds(), [], "the lenient list is memory's: empty after the restart");
+});
+
+test("n: the store is listed but one run's rows cannot be read: taskRunIdsStrict rejects", async () => {
+    const runId = newRun();
+    seed(runId, three(), Infinity);
+    ctl.listFree = true;
+    await assert.rejects(taskRunIdsStrict(), /could not be read/);
+    assert.ok(!(await taskRunIds()).includes(runId), "the lenient list leaves the unread run out");
+});
+
+test("o: every read succeeds: taskRunIdsStrict names a run held only in session storage, as taskRunIds does", async () => {
+    const runId = newRun();
+    seed(runId, three(), 0);
+    const strict = await taskRunIdsStrict();
+    assert.ok(strict.includes(runId));
+    assert.deepEqual(strict.sort(), (await taskRunIds()).sort());
 });
