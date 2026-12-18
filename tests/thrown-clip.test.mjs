@@ -46,6 +46,14 @@ test("clipped: a cut after the message moves back by what the clip removed", () 
     assert.equal(text.slice(cuts[0][0], cuts[0][0] + 12), "[REDACTED:B]");
 });
 
+test("clipped: a message that itself quotes the frame's middle and advice is still cut to 300, the real advice last", () => {
+    const MID = " call failed inside the extension (";
+    const msg = "a".repeat(50) + MID + "b".repeat(50) + ADVICE + "c".repeat(1000);
+    const t = toolThrewResult("click", new Error(msg), false);
+    const { text } = clipThrownAfterScrub(t, undefined);
+    assert.equal(text, HEAD + msg.slice(0, 300) + ADVICE);
+});
+
 test("clipped: a text that is not a thrown result is left alone (the scrub's own failure sentence)", () => {
     const t = "Error: the tool failed (its message could not be checked).";
     assert.deepEqual(clipThrownAfterScrub(t, undefined), { text: t, cuts: undefined });
