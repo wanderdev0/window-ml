@@ -385,6 +385,36 @@ test("onHeld is called once when the held write has settled, before the send", a
     assert.deepEqual(order, ["held", "send"]);
 });
 
+test("a second press is refused from drafts.ts state, so a remounted composer cannot send the box's text twice", async () => {
+    // The composer asks `sendInFlightFromBox(key, text)` before sending. It lives in this module, not in a component
+    // ref, so leaving the session and coming back (a remount) while a send is in flight does not reset it.
+    const D = await start();
+    D.saveDraft("rt:a", "hello");
+    let failHeld = true, release;
+    globalThis.__mobileDraftsHook = async (op, k) => { if (op === "setItem" && k === "wml-sending:rt:a" && failHeld) throw new Error("disk says no"); };
+    const answer = new Promise((r) => { release = r; });
+    const p = D.sendHeld("rt:a", "hello", () => answer);
+    assert.equal(D.sendInFlightFromBox("rt:a", "hello"), true, "taken from the press on, while the held write runs");
+    await settle(); await settle();
+    assert.equal(D.draftOf("rt:a"), "hello", "the held write failed, so the box kept the text");
+    assert.equal(D.sendInFlightFromBox("rt:a", "hello"), true, "and the same text cannot be sent again until the answer");
+    assert.equal(D.sendInFlightFromBox("rt:a", "other"), false, "other text can");
+    assert.equal(D.sendInFlightFromBox("rt:b", "hello"), false, "another session can");
+    release({ ok: true });
+    await p;
+    assert.equal(D.sendInFlightFromBox("rt:a", "hello"), false, "free once answered");
+    // A held write that lands empties the box: the same words typed again are a new message, and may be sent.
+    failHeld = false;
+    D.saveDraft("rt:a", "again");
+    let release2;
+    const p2 = D.sendHeld("rt:a", "again", () => new Promise((r) => { release2 = r; }));
+    await D.draftsSettled("rt:a"); await settle();
+    assert.equal(D.draftOf("rt:a"), "", "emptied");
+    assert.equal(D.sendInFlightFromBox("rt:a", "again"), false, "the box no longer holds it, so a new press is a new message");
+    release2({ ok: true });
+    await p2;
+});
+
 // --- upgrade ---
 
 test("a held send written by the old code (a JSON array of {id, text}) still comes back on start, in front of the draft", async () => {

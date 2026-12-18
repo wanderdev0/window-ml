@@ -22,7 +22,10 @@ const SENDING = "wml-sending:";
 const drafts = new Map<string, string>();
 /** Sends in flight: those of this run, and (after `loadDrafts`) none left over from a dead one. */
 // state: cache
-const held = new Map<string, { id: string; text: string }[]>();
+const held = new Map<string, Held[]>();
+
+/** A send in flight. `emptied` is memory only (never stored): whether its box was emptied, i.e. its held write landed. */
+interface Held { id: string; text: string; emptied?: boolean }
 // state: plumbing
 const listeners = new Set<(key: string) => void>();
 // state: plumbing
@@ -131,7 +134,7 @@ function persist(key: string): Promise<boolean> {
 /** Queue the write of a key's held sends as they are when the write runs. Resolves true when it landed. */
 function persistHeld(key: string): Promise<boolean> {
     return enqueue(SENDING + key, async () => {
-        const list = held.get(key) ?? [];
+        const list = (held.get(key) ?? []).map(({ id, text }) => ({ id, text }));
         if (list.length) await AsyncStorage.setItem(SENDING + key, JSON.stringify(list));
         else await AsyncStorage.removeItem(SENDING + key);
     });
@@ -162,15 +165,25 @@ function emptyIfSame(key: string, text: string): boolean {
     return true;
 }
 
+/** Whether pressing send for `key` with `text` would send what is already on its way: a send of that text is in
+ *  flight and its box was NOT emptied (its held write is still running, or failed so the box kept the text). The
+ *  composer asks this, not a ref of its own, so a composer remounted mid-send cannot send the same text twice. Once the
+ *  box was emptied, the same words typed again are a new message. */
+export function sendInFlightFromBox(key: string, text: string): boolean {
+    return (held.get(key) ?? []).some((h) => !h.emptied && h.text.trim() === text.trim());
+}
+
 /** Send, holding the text until `send` resolves. The held record is written FIRST and the box is emptied only when
  *  that write landed (and still holds `text`); if it failed the send still goes and the box keeps the text until the
  *  answer. A failure puts the text back in front of anything typed since. `onHeld` is called once, when the held write
  *  has settled either way, before `send` runs. */
 export async function sendHeld(key: string, text: string, send: () => Promise<{ ok: boolean; error?: string }>, onHeld?: () => void): Promise<{ ok: boolean; error?: string }> {
     const id = `${Date.now()}-${++seq}`;
-    held.set(key, [...(held.get(key) ?? []), { id, text }]);
+    const entry: Held = { id, text };
+    held.set(key, [...(held.get(key) ?? []), entry]);
     const wrote = await persistHeld(key);
     let emptied = wrote && emptyIfSame(key, text);
+    entry.emptied = emptied;
     try { onHeld?.(); } catch { /* a callback's failure is not the send's */ }
     let r: { ok: boolean; error?: string };
     try { r = await send(); } catch (e) { r = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
