@@ -164,7 +164,8 @@ it on the command: `sh -c 'TEST_SLOT_DIR=… node --test tests/test-slot.test.mj
 
 The process group stops everything that stays in the job's group. A descendant that starts its own process group or
 session (setsid, a detached child — Playwright launches its Chromium detached) is outside the recorded group and is not
-reached. It covers only the runners above, in clones that have pulled it. A direct `node --import tsx --test <file>` does not
+reached, yet a cancel still ends Playwright's browsers because Playwright closes them on SIGTERM, measured gone at
+1.5 s and 4.5 s after the cancel. It covers only the runners above, in clones that have pulled it. A direct `node --import tsx --test <file>` does not
 queue, and a runner in a clone whose copy predates 2026-11-22 does worse than ignore the queue: it reaps this machine's
 queue under its own locale, reads live jobs as a reused pid and frees their slots (2026-11-29 14:07:28Z: two running
 suites `lost`, three waiting tickets `abandoned`, a run granted while both suites still ran). Before either, check
