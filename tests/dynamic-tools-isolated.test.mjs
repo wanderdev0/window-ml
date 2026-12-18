@@ -181,6 +181,29 @@ test("HOST: a run built with the switch on: off, its next exec gets the off sent
     assert.equal(sent.length, 1);
 });
 
+/** The seven page-survey tools the switch takes out of the offer (tool-registry.ts `dropsFromOffer`). */
+const SURVEY = ["findByText", "interactives", "describeElement", "ancestors", "countMatches", "sampleText", "pageInfo"];
+/**
+ * The tool names each model request of a two-turn run offered: built with the switch at `built`, flipped to `!built`
+ * before the first turn's exec, then the person's follow-up starts the second turn.
+ */
+async function offersAcrossFlip(built) {
+    const r = await runOn("userScripts", [{ name: "exec", script: () => "return 1;", world: "isolated" }, { end: true }, { name: "exec", script: () => "return 2;", world: "isolated" }], {
+        fetches: [], configExtra: { functionSurface: built, autoApproveReadonly: true },
+        between: (i, { bg }) => { if (i === 0) bg.setSync({ functionSurface: !built }); },
+    });
+    return r.bg.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => (c.body.tools ?? []).map((t) => t.function?.name ?? t.name));
+}
+
+test("HOST: the top-level offer is the one the run was assembled with: a flip of the switch mid-run changes no later request's tools, the next turn's included", HT, async () => {
+    for (const built of [false, true]) {
+        const offers = await offersAcrossFlip(built);
+        assert.ok(offers.length >= 3, `both turns reached the model (${offers.length} requests)`);
+        for (const o of offers) assert.deepEqual(o, offers[0], `built ${built}: every request offers what the first did`);
+        for (const n of SURVEY) assert.equal(offers[0].includes(n), !built, `built ${built}: ${n} ${built ? "left" : "stays in"} the offer`);
+    }
+});
+
 test("HOST: a registered value in the tool's answer reaches the script as the session's fake", HT, async () => {
     const SECRET = "orchid-lantern-meridian-4471";
     const { text } = await isoRun(`const r = await ml.dynamicTools.srv1.search({ q: "x" }); return { raw: r.includes(${JSON.stringify(SECRET.slice(0, 10))} + ${JSON.stringify(SECRET.slice(10))}), fake: /^pass=RDCT[A-Za-z0-9]+$/.test(r) };`, {
