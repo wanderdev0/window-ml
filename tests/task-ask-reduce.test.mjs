@@ -1,0 +1,120 @@
+// task-ask-reduce.test.mjs — a detached task's asks reach the session model the sidebar and the chat page both read
+// (debug-reducer.ts `onDebug`), through the one fold (task-asks.ts); and the session index takes the kind from the
+// worker only (docs/spec/ASYNC_CALLS.md, "Where a task ask is stored").
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import "./stub-css.mjs";
+import { onDebug, forgetSessionReduced } from "../src/sidebar/debug-reducer.ts";
+import { sessionMap } from "../src/sidebar/store.ts";
+import { SessionIndex } from "../src/session/session-index.ts";
+const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+const { serializeSession } = await import("../src/sidebar/export/export.ts");
+
+const agentStart = (hash) => ({ kind: "agent", id: hash, ts: 1000, save: true, session: { hash, turn: 0 }, task: "do it", model: "m", maxSteps: 5, config: null });
+const task = (id = "t1", step = 1) => ({ id, step, localStep: step, detachedAt: 1500 });
+const ask = (over = {}) => ({ id: "q1", kind: "sh", facts: { argv: ["git", "status"] }, state: "pending", raisedAt: 2000, task: task(), expiresAt: 302_000, ...over });
+// The envelope the wiring PR gives it (as agent-task-say's, sw-run-host.ts): the run's id, a stamp, turn 0.
+const taskAsk = (hash, a, ts = 2100) => ({ kind: "agent-task-ask", id: hash, ts, save: true, session: { hash, turn: 0 }, ask: a });
+
+/** A fresh session `hash` in the reducer, started. */
+function started(hash) {
+    forgetSessionReduced(hash);
+    onDebug(agentStart(hash));
+    return () => sessionMap.get(hash);
+}
+
+// --- the reducer: one entry per ask id, through the fold ---
+
+test("a task ask is held on its session, the latest state of each id replacing the earlier", () => {
+    const s = started("tarA0001");
+    onDebug(taskAsk("tarA0001", ask()));
+    assert.deepEqual(s().taskAsks, [ask()]);
+    onDebug(taskAsk("tarA0001", ask({ state: "allowed", answeredAt: 3000 }), 3000));
+    assert.equal(s().taskAsks.length, 1);
+    assert.equal(s().taskAsks[0].state, "allowed");
+});
+
+test("a settled task ask never reverts: a replayed waiting state after it changes nothing", () => {
+    const s = started("tarA0002");
+    onDebug(taskAsk("tarA0002", ask({ state: "denied", rest: true, answeredAt: 3000 })));
+    onDebug(taskAsk("tarA0002", ask(), 3100));
+    assert.equal(s().taskAsks[0].state, "denied");
+    assert.equal(s().taskAsks[0].rest, true);
+});
+
+test("two tasks' asks are held in first-arrival order, and a later state keeps its ask's place", () => {
+    const s = started("tarA0003");
+    onDebug(taskAsk("tarA0003", ask({ id: "qA", task: task("tA") })));
+    onDebug(taskAsk("tarA0003", ask({ id: "qB", task: task("tB", 2) })));
+    onDebug(taskAsk("tarA0003", ask({ id: "qA", task: task("tA"), state: "timeout", answeredAt: 302_000 })));
+    assert.deepEqual(s().taskAsks.map((a) => [a.id, a.state]), [["qA", "timeout"], ["qB", "pending"]]);
+});
+
+test("a task ask is never written on a step: the step's own asks are left alone", () => {
+    const s = started("tarA0004");
+    onDebug({ kind: "agent-step", id: "tarA0004", ts: 1200, save: true, session: { hash: "tarA0004", turn: 0 }, step: 1, seq: 1, tool: "python_exec", arguments: { code: "x" }, result: "detached" });
+    onDebug(taskAsk("tarA0004", ask()));
+    assert.equal(s().steps.find((st) => st.step === 1).asks, undefined);
+    assert.equal(s().taskAsks.length, 1);
+});
+
+test("a record that is not a task ask is not held, and leaves what is held alone", () => {
+    const s = started("tarA0005");
+    onDebug(taskAsk("tarA0005", ask()));
+    for (const bad of [undefined, null, "x", ask({ task: undefined }), ask({ id: "" }), ask({ state: "maybe" })]) onDebug(taskAsk("tarA0005", bad, 2200));
+    assert.deepEqual(s().taskAsks, [ask()]);
+});
+
+test("the session's last activity moves with a task ask", () => {
+    const s = started("tarA0006");
+    onDebug(taskAsk("tarA0006", ask(), 9000));
+    assert.equal(s().lastTs, 9000);
+});
+
+test("the held copy is the reader's own: changing the event afterwards changes nothing held", () => {
+    const s = started("tarA0007");
+    const a = ask();
+    onDebug(taskAsk("tarA0007", a));
+    a.facts.argv.push("--force"); a.state = "allowed";
+    assert.deepEqual(s().taskAsks[0].facts.argv, ["git", "status"]);
+    assert.equal(s().taskAsks[0].state, "pending");
+});
+
+test("the chat page's reduction (a runtime key) holds a task ask on runtime:hash, as the sidebar does on hash", () => {
+    forgetSessionReduced("rt1:tarA0008");
+    onDebug(agentStart("tarA0008"), "rt1");
+    onDebug(taskAsk("tarA0008", ask()), "rt1");
+    assert.deepEqual(sessionMap.get("rt1:tarA0008").taskAsks, [ask()]);
+    assert.equal(sessionMap.get("tarA0008"), undefined);
+});
+
+test("a task ask that arrives before its session's start is held once the start arrives", () => {
+    forgetSessionReduced("tarA0009");
+    onDebug(taskAsk("tarA0009", ask()));
+    onDebug(agentStart("tarA0009"));
+    assert.deepEqual(sessionMap.get("tarA0009")?.taskAsks, [ask()]);
+});
+
+// --- the upgrade: a session saved before the kind ---
+
+test("a session whose events predate the kind reduces and exports as it did: no taskAsks anywhere", () => {
+    const s = started("tarA0010");
+    onDebug({ kind: "agent-step", id: "tarA0010", ts: 1200, save: true, session: { hash: "tarA0010", turn: 0 }, step: 1, seq: 1, tool: "python_exec", arguments: { code: "x" }, result: "ok" });
+    onDebug({ kind: "agent-result", id: "tarA0010", ts: 1300, save: true, session: { hash: "tarA0010", turn: 0 }, status: "ok", summary: "done" });
+    assert.equal("taskAsks" in s(), false);
+    assert.equal("taskAsks" in sessionToJson(s()).session, false);
+    assert.doesNotMatch(serializeSession(s()).md, /Task \S+ asked|Task asks at steps/);
+});
+
+// --- the session index: worker-only ---
+
+test("the session index takes agent-task-ask from the worker only, and a page's copy is refused", () => {
+    const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
+    const h = "tarA0011";
+    assert.equal(ix.ingest(agentStart(h), { tabId: 1, trusted: true }).accepted, true);
+    const pageSrc = { tabId: 1, trusted: false, page: { url: "https://site.example/", title: "x" } };
+    assert.equal(ix.ingest(taskAsk(h, ask()), pageSrc).accepted, false, "a page wrote a task ask");
+    assert.equal(ix.ingest(taskAsk(h, ask({ state: "allowed", answeredAt: 3000 })), pageSrc).accepted, false, "a page answered a task ask");
+    assert.equal(ix.ingest(taskAsk(h, ask()), { tabId: 1, trusted: true }).accepted, true, "positive control: the worker's is taken");
+    assert.equal(ix.ingest(taskAsk(h, ask({ state: "allowed", answeredAt: 3000 }), 3000), { tabId: 1, trusted: true }).accepted, true, "each state is its own event, and each is kept");
+});
