@@ -9,8 +9,10 @@ server tools as `ml.dynamicTools` (server tools from code built in step 1, behin
 default; the rest PLANNED, its section below).
 
 **The setting.** `functionSurface` is GUARDED (coordinator, 2026-12-16): the model may propose it through
-`change_setting` and the person is always asked. A change takes effect at the next run the worker builds; it never
-changes the offer of the run that proposed it.
+`change_setting` and the person is always asked. A change never adds to the offer of a run already built: its top-level
+tools, and whether it has `ml.dynamicTools`, are those the worker assembled it with, kept on the run's record through
+every turn, resume and worker restart (a record with no value reads as off). Turning the switch off ends
+`ml.dynamicTools` at once for every run; the top-level offer stays as assembled.
 
 ## What it is
 
