@@ -21,9 +21,9 @@ md("""
 
 Today a worker clip that scrubs first runs `scrubAll` over the whole text, which is linear in the text's length times
 the number of registered values. `scrubClip` reads only `[0, N + W)` for a head clip (the mirror for a tail), where `W`
-is one less than the longest thing any matcher can match at call time (`margin`): the longest form of a value
-registered now (at most `REGISTRY_FORM_MAX`, 9 × 512), the longest GitHub token, or a longer config secret. The
-questions:
+is one less than `REGISTRY_FORM_MAX` (12 × 512, the longest form of any value a person may register), or than the
+longest thing a matcher matches now when that is longer (a config secret, or a stored entry over the cap). The floor
+keeps the window the same whatever is registered. The questions:
 
 1. What does the whole-text scrub cost at the sizes a clip can see, up to `OUTPUT_CEILING`'s 32M characters?
 2. Is the window's cost flat in the text's size, as its bound says?
@@ -64,9 +64,8 @@ for (kind, length), g in rows.groupby(["kind", "valueLength"]):
 md("""
 ## 2. The window, in milliseconds, and the share of the whole it costs
 
-`window` is the raw span the head clip read (`N + W` once the text is longer; here W is set by the 512-character
-values' longest form, or by the token shapes for 24-character ones). Its cost depends on the number of values, not on
-the text's size.
+`window` is the raw span the head clip read (`N + W` once the text is longer; W is the floor in every row here). Its
+cost depends on the number of values, not on the text's size.
 """)
 
 code("""
@@ -95,7 +94,7 @@ md("""
 
 - The whole-text scrub grows with the text: about 40–50 ms for one value at 32M characters, up to about a second with
   50 values. Nothing of ours bounds the text at several of the clip sites, so that is not a ceiling.
-- The window reads at most `N + W` characters, so its cost is flat in the text's size: under half a millisecond in
+- The window reads at most `N + W` characters, so its cost is flat in the text's size: about a millisecond or less in
   every row here, set by the number of values.
 - Longer values cost the whole-text scrub less here than shorter ones of the same count: fewer of the text's positions
   start a near match. This is a Node measurement of one machine, not of the worker.
