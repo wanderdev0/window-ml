@@ -7,7 +7,7 @@
 // It attaches to `window` rather than exporting, because every entry here is IIFE (content and
 // injected scripts have to be classic scripts) so there is no module graph to import into.
 
-import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, completionStatus, moveCompletionSelection, selectedCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { acceptCompletion, autocompletion, closeBrackets, closeBracketsKeymap, completionStatus, moveCompletionSelection, selectedCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentMore, indentWithTab } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { globalCompletion, localCompletionSource, python } from "@codemirror/lang-python";
@@ -209,12 +209,13 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
     const run = () => { onRun?.(); return true; };
     const runKey = ["Mod-Enter", "Ctrl-Enter"].map(key => ({ key, run, preventDefault: true, stopPropagation: !!onRun }));
     // AN ENTRY FIELD (`submit`): Enter runs it and Shift+Enter is a new line, which `defaultKeymap` already makes of
-    // Shift-Enter. Placed after `completionKeymap`, so Enter first takes a row the arrows chose (the list opens with
-    // none chosen, `selectOnOpen: false`) and otherwise submits what was typed.
+    // Shift-Enter. With the list open, Enter first takes a row the arrows chose and otherwise submits what was typed (the
+    // list opens with none chosen, `selectOnOpen: false`): `autocompletion()` installs its own keys at `Prec.highest`,
+    // so they come before every key bound here, whatever this array's order.
     const submit = options.submit;
     const recall = options.recall;
     const entryKeys = submit ? [{ key: "Enter", run: () => { submit(); return true; } }] : [];
-    // History: Up on the first line, Down on the last, with no list open (the list's own arrows come first).
+    // History: Up on the first line, Down on the last, with no list open (the list's own arrows come first, at `Prec.highest`).
     const recallKey = (key: "ArrowUp" | "ArrowDown") => ({
         key,
         run: (view: EditorView) => {
@@ -231,8 +232,8 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
     // an indent: straight after a keystroke the list is "pending" (CodeMirror waits `activateOnTypingDelay` before it asks
     // again) with its old rows still drawn, and for the first 75 ms after a list opens or updates `acceptCompletion` refuses
     // (`interactionDelay`, so a stray key cannot take a row). In both the Tab is HELD until the list can answer: taken if
-    // it can, an indent if it has nothing to offer or is still unanswered after ~1 s. If the text or the caret moved while
-    // it was held, the person went on typing and the Tab is dropped.
+    // it can, an indent if it has nothing to offer. No time bound: `suggest` is synchronous, so a pending list answers
+    // within one update. If the text or the caret moved while it was held, the person went on typing and the Tab is dropped.
     const takeRow = (view: EditorView) => {
         if (!selectedCompletion(view.state)) moveCompletionSelection(true)(view);
         return acceptCompletion(view);
@@ -242,12 +243,11 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         if (status === "active" && takeRow(view)) return true;
         if (status !== "active" && status !== "pending") return false;
         const { doc, selection } = view.state;
-        let waited = 0;
         const timer = setInterval(() => {
             if (!view.dom.isConnected || view.state.doc !== doc || !view.state.selection.eq(selection)) { clearInterval(timer); return; }
             const now = completionStatus(view.state);
             if (now === "active" && takeRow(view)) { clearInterval(timer); return; }
-            if ((now === "pending" || now === "active") && ++waited <= 40) return;
+            if (now === "pending" || now === "active") return;
             clearInterval(timer);
             indentMore(view);
         }, 25);
@@ -278,9 +278,9 @@ function extensions(options: CodeEditorOptions, onChange: (view: EditorView) => 
         options.placeholder ? placeholder(options.placeholder) : [],
         // An entry field wraps, so its placeholder and a long line are read whole rather than cut at the edge.
         submit ? EditorView.lineWrapping : [],
-        // Order matters: our Mod-Enter has to be reached before defaultKeymap's Enter handling, and
-        // completionKeymap before defaultKeymap so Enter accepts a completion when one is open.
-        keymap.of([...runKey, ...closeBracketsKeymap, ...completionKeymap, ...tabKeys, ...entryKeys, ...recallKeys, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+        // Order matters: our Mod-Enter has to be reached before defaultKeymap's Enter handling. The list's own keys
+        // (Enter, the arrows, Escape) are not here: `autocompletion()` above installs them at `Prec.highest`.
+        keymap.of([...runKey, ...closeBracketsKeymap, ...tabKeys, ...entryKeys, ...recallKeys, ...defaultKeymap, ...historyKeymap, indentWithTab]),
         EditorView.updateListener.of(update => { if (update.docChanged) onChange(update.view); }),
     ];
 }
