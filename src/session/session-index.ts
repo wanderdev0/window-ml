@@ -335,6 +335,15 @@ export class SessionIndex {
             const task = (ev as { task?: unknown }).task;
             return s.ring.some((e) => (e.event as { kind: string; task?: unknown }).kind === "agent-task-say" && (e.event as { task?: unknown }).task === task);
         }
+        // A task ask's record replayed whole is the same event. Its WHOLE record is the key, not its id and state: the task's
+        // closing record past its ask limit is re-emitted under one id and state with a grown `refusedCount` (sw-asks.ts
+        // `pastLimit`), and a key that dropped that would keep the first count for good.
+        if ((ev as { kind: string }).kind === "agent-task-ask") {
+            const ask = (ev as { ask?: { id?: unknown } }).ask;
+            if (!ask || typeof ask.id !== "string") return false;
+            const same = JSON.stringify(ask);
+            return s.ring.some((e) => (e.event as { kind: string }).kind === "agent-task-ask" && (e.event as { ask?: { id?: unknown } }).ask?.id === ask.id && JSON.stringify((e.event as { ask?: unknown }).ask) === same);
+        }
         switch (ev.kind) {
             case "agent":
                 // A resurrected run re-announces on purpose (`resumed`); any other second start is the other copy.
