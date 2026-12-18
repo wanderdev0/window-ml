@@ -1,6 +1,7 @@
 // ask-site.ts — the check on where a cell paused (`AskSite`), for every place it crosses from code that may be wrong or hostile.
 
 import type { AskSite } from "./contract/contract-debug";
+import { tokenizePy } from "./python/py-format";
 
 /** The furthest line a site may name: past it the number is a mistake or an attack, and a card is not drawn that far down. */
 export const ASK_SITE_MAX_LINE = 100_000;
@@ -31,10 +32,16 @@ export type PausedCall = "ml.sh.run" | "ml.sh.read" | "ml.sh.put" | "ml.fetch" |
 export type SiteOfCall = AskSite & { call?: string };
 
 /**
- * A site kept only when its span, in the code the WORKER holds for the step, is a call of the member that is asking, by that
- * member's written name: the name, optional whitespace (Python allows it before the parenthesis), `(`, and the span ends at a
- * `)`. A span on an alias (`run = ml.sh.run; run(...)`), a comment, a string, another call or another member is dropped, and
- * so is any span when no code is held or no member is named. The code is never read from the request.
+ * A site kept only when its span, in the code the WORKER holds for the step, is a call of the member that is asking, read
+ * by the code's TOKENS (`tokenizePy`, where a string, a comment and a dotted name are each one token): the span starts on
+ * a name token equal to the member's written name, the next token past any spaces is `(`, and the span ends just after the
+ * `)` that matches it, the depth counted over bracket tokens only. So a span inside a comment or any string (an f-string's
+ * braces included), on a longer name (`xml.sh.run`, `obj.ml.sh.run`), on an alias (`run = ml.sh.run; run(...)`), on a name
+ * written with spaced dots or a line continuation, or ending at an inner `)` is dropped; so is every span when the code
+ * does not tokenize, no code is held or no member is named. The code is never read from the request. One walk over the
+ * tokens, once per ask: linear in the code's length.
+ *
+ * Only a python_exec step's code reaches this (`cellCodeOf`); a JS site needs a JS rule, which goes to the coordinator first.
  *
  * RESIDUAL, and only that: with two calls of the same member in a cell, the cell can still point at the other one. The
  * card's arguments are what the person approves; the marks only show where.
@@ -49,7 +56,34 @@ export function askSiteIn(code: string | undefined, site: SiteOfCall | undefined
     if (span.line > lines.length || span.endLine > lines.length) return undefined;
     if (span.col > lines[span.line - 1].length || span.endCol > lines[span.endLine - 1].length) return undefined;
     const offset = (line: number, col: number) => lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col;
-    const text = code.slice(offset(span.line, span.col), offset(span.endLine, span.endCol));
-    const name = site.call.replace(/[.]/g, "\\.");
-    return new RegExp(`^${name}\\s*\\(`).test(text) && text.endsWith(")") ? span : undefined;
+    const from = offset(span.line, span.col), to = offset(span.endLine, span.endCol);
+    const toks = tokenizePy(code);
+    if (!toks) return undefined;
+    // Every character of the code is in exactly one token, so a token's offset is the length of the ones before it.
+    let at = 0, k = 0;
+    while (k < toks.length && at < from) at += toks[k++].text.length;
+    if (at !== from || toks[k]?.kind !== "word" || toks[k].text !== site.call) return undefined;
+    at += toks[k++].text.length;
+    while (toks[k]?.kind === "space") at += toks[k++].text.length;
+    if (toks[k]?.kind !== "op" || toks[k].text !== "(") return undefined;
+    for (let depth = 0; k < toks.length; k++) {
+        const t = toks[k];
+        at += t.text.length;
+        if (t.kind !== "op") continue;
+        if ("([{".includes(t.text)) depth++;
+        else if (")]}".includes(t.text) && --depth === 0) return t.text === ")" && at === to ? span : undefined;
+    }
+    return undefined;
+}
+
+/**
+ * The code a step's ask site is checked against: a python_exec step's `code` argument, and nothing for any other kind of
+ * step, even one carrying a `code` argument, because `askSiteIn` reads Python. The worker's run host calls only this.
+ * @param ev the step's last event as the run host keeps it
+ * @returns the cell's code, or undefined
+ */
+export function cellCodeOf(ev: { tool?: unknown; arguments?: unknown } | undefined): string | undefined {
+    if (ev?.tool !== "python_exec") return undefined;
+    const c = (ev.arguments as { code?: unknown } | undefined)?.code;
+    return typeof c === "string" ? c : undefined;
 }
