@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, streamResponse, loadBackground } = require("./helpers");
-const { routeExec, execNames } = await import("../src/sw/exec-routing.ts");
+const { routeExec, execNames, namesDynamicTools } = await import("../src/sw/exec-routing.ts");
 const { isolatedWrapper, returnLastExpression } = await import("../src/sw/sw-isolated-exec.ts");
 const { envOf } = await import("../src/sw/sw-current-env.ts");
 
@@ -37,23 +37,24 @@ const SCRIPTS = {
 };
 
 test("what a script names is read lexically: pointers in any of their forms, ml.current, and nothing in a plain script", () => {
-    assert.deepEqual(execNames(SCRIPTS.plain), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false, dynamicTools: false });
-    assert.deepEqual(execNames(SCRIPTS.pointer), { current: false, pointers: true, sh: false, settings: false, fs: false, view: false, dynamicTools: false });
-    assert.deepEqual(execNames(SCRIPTS.deref), { current: false, pointers: true, sh: false, settings: false, fs: false, view: false, dynamicTools: false });
-    assert.deepEqual(execNames(SCRIPTS.current), { current: true, pointers: false, sh: false, settings: false, fs: false, view: false, dynamicTools: false });
-    assert.deepEqual(execNames(SCRIPTS.both), { current: true, pointers: true, sh: false, settings: false, fs: false, view: false, dynamicTools: false });
+    assert.deepEqual(execNames(SCRIPTS.plain), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.pointer), { current: false, pointers: true, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.deref), { current: false, pointers: true, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.current), { current: true, pointers: false, sh: false, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.both), { current: true, pointers: true, sh: false, settings: false, fs: false, view: false });
     assert.equal(execNames("return (await ml.view.compile('x', '@tool:a1b2c3d')).more").view, true);
     assert.equal(execNames("const view = 1; return ml.viewport ?? view").view, false, "a local named view, or a member starting with view, is not ml.view");
-    assert.deepEqual(execNames("return ml . current"), { current: true, pointers: false, sh: false, settings: false, fs: false, view: false, dynamicTools: false }, "spacing does not hide it");
-    assert.deepEqual(execNames("const current = 1; return current"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false, dynamicTools: false }, "a local named current is not ml.current");
-    assert.deepEqual(execNames(SCRIPTS.sh), { current: false, pointers: false, sh: true, settings: false, fs: false, view: false, dynamicTools: false });
-    assert.deepEqual(execNames(SCRIPTS.shPointer), { current: false, pointers: true, sh: true, settings: false, fs: false, view: false, dynamicTools: false });
-    assert.deepEqual(execNames("return ml\n  .sh.run(['ls'])"), { current: false, pointers: false, sh: true, settings: false, fs: false, view: false, dynamicTools: false }, "a line break does not hide it");
-    assert.deepEqual(execNames("const sh = 1; return ml.shadowRoot ?? sh"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false, dynamicTools: false }, "a local named sh, or a member starting with sh, is not ml.sh");
-    assert.deepEqual(execNames(SCRIPTS.settings), { current: false, pointers: false, sh: false, settings: true, fs: false, view: false, dynamicTools: false });
-    assert.equal(execNames("return await ml.dynamicTools.srv1.search({ q: 1 })").dynamicTools, true);
-    assert.equal(execNames("const dynamicTools = 1; return ml.dynamicToolsList ?? dynamicTools").dynamicTools, false, "a local named dynamicTools, or a member starting with it, is not ml.dynamicTools");
-    assert.deepEqual(execNames("const settings = {}; return settings.theme"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false, dynamicTools: false }, "a local named settings is not ml.settings");
+    assert.deepEqual(execNames("return ml . current"), { current: true, pointers: false, sh: false, settings: false, fs: false, view: false }, "spacing does not hide it");
+    assert.deepEqual(execNames("const current = 1; return current"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named current is not ml.current");
+    assert.deepEqual(execNames(SCRIPTS.sh), { current: false, pointers: false, sh: true, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames(SCRIPTS.shPointer), { current: false, pointers: true, sh: true, settings: false, fs: false, view: false });
+    assert.deepEqual(execNames("return ml\n  .sh.run(['ls'])"), { current: false, pointers: false, sh: true, settings: false, fs: false, view: false }, "a line break does not hide it");
+    assert.deepEqual(execNames("const sh = 1; return ml.shadowRoot ?? sh"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named sh, or a member starting with sh, is not ml.sh");
+    assert.deepEqual(execNames(SCRIPTS.settings), { current: false, pointers: false, sh: false, settings: true, fs: false, view: false });
+    assert.equal(namesDynamicTools("return await ml.dynamicTools.srv1.search({ q: 1 })"), true);
+    assert.equal("dynamicTools" in execNames("return await ml.dynamicTools.srv1.search({ q: 1 })"), false, "it routes nothing, so it is not one of the names routing reads");
+    assert.equal(namesDynamicTools("const dynamicTools = 1; return ml.dynamicToolsList ?? dynamicTools"), false, "a local named dynamicTools, or a member starting with it, is not ml.dynamicTools");
+    assert.deepEqual(execNames("const settings = {}; return settings.theme"), { current: false, pointers: false, sh: false, settings: false, fs: false, view: false }, "a local named settings is not ml.settings");
 });
 
 test("the route for every page, script and mechanism", () => {
