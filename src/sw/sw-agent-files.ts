@@ -99,7 +99,7 @@ export interface SweepDeps {
     live: () => Promise<(session: string) => boolean>;
     /** Whether the session index lists the session. */
     indexed: (session: string) => boolean;
-    /** Every run with a detached task (`taskRunIds`). */
+    /** Every run with a detached task (`taskRunIdsStrict`): a rejection, a table it could not read, skips the pass. */
     tasks: () => Promise<string[]>;
     /** Every session the archive holds, whole (the `hashes` op). */
     archived: () => Promise<unknown>;
@@ -215,7 +215,7 @@ async function offscreenPyRuns(): Promise<string[]> {
  * Declare the sweep of unheld files and start it: a pass at worker start and on an hourly alarm, each one a no-op until a
  * day has passed since the last started. What holds a session in the worker is passed in, since those modules delete
  * files through this one.
- * @param o `live`: `liveHeldSessions`; `indexed`: whether the session index lists a session; `tasks`: `taskRunIds`;
+ * @param o `live`: `liveHeldSessions`; `indexed`: whether the session index lists a session; `tasks`: `taskRunIdsStrict`;
  *   `ready`: resolves true once the saved runs, the session store and the session index are loaded; `archived`: the
  *   archive's `hashes` op
  */
