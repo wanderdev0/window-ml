@@ -232,3 +232,32 @@ test("a running row stored without personStopped is not cancelled at read-back: 
 test("PERSON_STOPPED is the text the stop line has always carried", () => {
     assert.equal(PERSON_STOPPED, "the person stopped it from the task list");
 });
+
+// --- a persist while the read-back waits on the sandbox ---
+
+test("a persist made while the read-back waits on the sandbox about one cell writes now, and keeps the stored rows the merge has not reached", async () => {
+    reset();
+    const runId = `run-rb-${++n}`;
+    const mk = (cell) => detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, ref: { kind: "py", cell, capMs: 3_600_000 },
+        exec: { pageBound: false, turnBound: false, cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+    const cellA = `cell-rb-a${n}`, cellB = `cell-rb-b${n}`;
+    const a = mk(cellA), b = mk(cellB);
+    await flush();
+    const ids = () => (session[`ml_tasks:${runId}`] ?? []).map((r) => r.id).sort();
+    assert.deepEqual(ids(), [a, b].sort(), "both rows stored");
+    let answerA;
+    tailAnswer = (m) => (m.cell === cellA ? new Promise((r) => { answerA = r; }) : { running: true, text: "" });
+    dropAllTaskMemory();
+    const p = hydrateTasks(runId);
+    try {
+        for (let i = 0; i < 200 && !answerA; i++) await new Promise((r) => setImmediate(r));   // the read-back imports the sandbox's module first
+        assert.ok(answerA, "the read-back waits on the sandbox about the first cell");
+        const c = mk(`cell-rb-c${n}`);
+        await flush();
+        assert.deepEqual(ids(), [a, b, c].sort(), "written now, with the rows the merge has not reached kept as they were read");
+        answerA({ running: true, text: "" });
+        await p;
+        await flush();
+        assert.deepEqual(ids(), [a, b, c].sort(), "and after the merge, the union");
+    } finally { answerA?.({ running: true, text: "" }); reset(); await p.catch(() => {}); await endTasks(runId); }
+});
