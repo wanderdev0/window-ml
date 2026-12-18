@@ -1,7 +1,7 @@
 // redteam-detached-asks.test.mjs — what a hostile cell, a forged answer, a page or a strange task id must NOT get from
 // the detached-task ask surface (docs/spec/ASYNC_CALLS.md, "Asks from a detached cell"), at main c8d0bc98. Part 1's
-// surface is `hostTaskAsks` / `raiseAsk(..., {task})`; the restart sweep's settled-ask row is in
-// tests/redteam-detached-asks-restart.test.mjs.
+// surface is `hostTaskAsks` / `raiseAsk(..., {task})`; the restart rows (including a settled ask never re-settled) come
+// with part 2.
 //
 // Hold at c8d0bc98 and must stay holding: a cell's request or facts set no ask identity or outcome; a cell raises no
 // ask under another task's id, another run's, a cancelled task's or a missing one, and its task's step and detach time
