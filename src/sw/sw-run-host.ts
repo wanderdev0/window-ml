@@ -18,7 +18,7 @@ import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
 import { forModel, forModelHistory, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
-import { carryCuts } from "../secret-registry";
+import { carryCuts, shiftCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
 import { execCodeIn, expandPointers } from "../pointers/pointer-macro";
 import { namedReads, type PreRead } from "../pointers/named-reads";
@@ -1577,25 +1577,38 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const r = await cell;
             noteCell(call?.seq, { realm: "sandbox", wire: r.wire });
             // Scrubbed BEFORE the cut, as one text each: a registered value split by the cut would leave its prefix behind.
+            // The loop's `forModel` hook then finds nothing left to cut, so what it would carry is owed here: where each
+            // cut landed (`redactions`, SECRET_HANDLES.md "Cuts made inside a tool") and its execution-log record.
             const counts: Record<string, number> = {};
-            const scrub = async (t: string): Promise<string> => {
+            let changed = false;
+            const scrub = async (t: string): Promise<{ text: string; cuts: import("../secret-registry").RedactionCut[] }> => {
                 const o = await forModel(t);
                 for (const [k, n] of Object.entries(o.counts)) counts[k] = (counts[k] ?? 0) + n;
-                return o.text;
+                if (o.changed) changed = true;
+                return { text: o.text, cuts: o.cuts };
             };
-            const logs = await Promise.all(r.logs.map((l) => scrub(l.text)));
-            let shaped: { result: string; render?: import("../contract").RenderDescriptor };
-            if (r.ok) {
-                const full = r.value === undefined ? "(undefined)" : typeof r.value === "string" ? r.value : (() => { try { return JSON.stringify(r.value) ?? String(r.value); } catch { return String(r.value); } })();
-                const f = formatReadonlyExec(await scrub(full), logs, undefined, r.droppedLogChars, args.maxChars);
-                shaped = { result: f.result, ...(f.render ? { render: f.render } : {}) };
-            } else {
-                const message = await scrub(r.message);
-                const f = logs.length ? formatReadonlyExec("", logs, undefined, r.droppedLogChars, args.maxChars).result.replace(/\n\nvalue: $/, "") : "";
-                shaped = { result: f ? `${f}\n\nError: ${message}` : `Error: ${message}`, render: { type: "exec-out", error: message } };
+            /** The step's result from its parts, each scrubbed or each as the cell wrote it. */
+            const shape = (logs: { text: string; cuts?: import("../secret-registry").RedactionCut[] }[], body: { text: string; cuts?: import("../secret-registry").RedactionCut[] }) => {
+                const lines = logs.map((l) => l.text);
+                const logCuts = { console: logs.map((l) => l.cuts) };
+                if (r.ok) {
+                    const f = formatReadonlyExec(body.text, lines, undefined, r.droppedLogChars, args.maxChars, { ...logCuts, value: body.cuts });
+                    return { result: f.result, ...(f.render ? { render: f.render } : {}), redactions: f.redactions ?? [] };
+                }
+                const c = lines.length ? formatReadonlyExec("", lines, undefined, r.droppedLogChars, args.maxChars, logCuts) : undefined;
+                const f = c ? c.result.replace(/\n\nvalue: $/, "") : "";
+                const head = f ? `${f}\n\nError: ` : "Error: ";
+                return { result: `${head}${body.text}`, render: { type: "exec-out", error: body.text } as import("../contract").RenderDescriptor, redactions: [...(c?.redactions ?? []), ...shiftCuts(body.cuts, head.length)] };
+            };
+            const raw = { logs: r.logs.map((l) => ({ text: l.text })), body: { text: r.ok ? (r.value === undefined ? "(undefined)" : typeof r.value === "string" ? r.value : (() => { try { return JSON.stringify(r.value) ?? String(r.value); } catch { return String(r.value); } })()) : r.message } };
+            const shaped = shape(await Promise.all(raw.logs.map((l) => scrub(l.text))), await scrub(raw.body.text));
+            // The hook's own record (its `forModel` below), written once: the hook's scrub changes nothing after this one.
+            if (changed) {
+                const registered = Object.keys(counts).length > 0;
+                recordRunLog(runId, { level: "warn", subsystem: "tool", kind: "scrubbed", reason: registered ? "registered-secret" : "config-secret", key: forPerson(shape(raw.logs, raw.body).result), detail: { tool: "exec", ...(registered ? { names: Object.keys(counts).sort().join(",") } : {}) } });
             }
             const note = redactedNote(counts);
-            return { result: note ? `${shaped.result}${note}` : shaped.result, renderIn: execCodeIn(js), ...(shaped.render ? { renderOut: shaped.render } : {}) };
+            return { result: note ? `${shaped.result}${note}` : shaped.result, renderIn: execCodeIn(js), ...(shaped.render ? { renderOut: shaped.render } : {}), ...(shaped.redactions.length ? { redactions: shaped.redactions } : {}) };
         };
         hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }).then(() => { openTaskTable(); return runBackgroundAgent(
             { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
