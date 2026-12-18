@@ -1602,13 +1602,12 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             };
             const raw = { logs: r.logs.map((l) => ({ text: l.text })), body: { text: r.ok ? (r.value === undefined ? "(undefined)" : typeof r.value === "string" ? r.value : (() => { try { return JSON.stringify(r.value) ?? String(r.value); } catch { return String(r.value); } })()) : r.message } };
             const shaped = shape(await Promise.all(raw.logs.map((l) => scrub(l.text))), await scrub(raw.body.text));
-            // The hook's own record (its `forModel` below), written once: the hook's scrub changes nothing after this one.
-            if (changed) {
-                const registered = Object.keys(counts).length > 0;
-                recordRunLog(runId, { level: "warn", subsystem: "tool", kind: "scrubbed", reason: registered ? "registered-secret" : "config-secret", key: forPerson(shape(raw.logs, raw.body).result), detail: { tool: "exec", ...(registered ? { names: Object.keys(counts).sort().join(",") } : {}) } });
-            }
+            // The execution-log record is the hook's (its `forModel` below), one for the call: this scrub's names and key
+            // ride to it on the result, and the hook adds what its own scrub cut (a value spanning two parts). The key is
+            // built from parts that crossed `forPerson` whole, before the clip, so a value the clip splits leaves no prefix.
+            const key = () => forPerson(shape(raw.logs.map((l) => ({ text: forPerson(l.text) })), { text: forPerson(raw.body.text) }).result);
             const note = redactedNote(counts);
-            return { result: note ? `${shaped.result}${note}` : shaped.result, renderIn: execCodeIn(js), ...(shaped.render ? { renderOut: shaped.render } : {}), ...(shaped.redactions.length ? { redactions: shaped.redactions } : {}) };
+            return { result: note ? `${shaped.result}${note}` : shaped.result, renderIn: execCodeIn(js), ...(shaped.render ? { renderOut: shaped.render } : {}), ...(shaped.redactions.length ? { redactions: shaped.redactions } : {}), ...(changed ? { scrubbed: { counts, key: key() } } : {}) };
         };
         hydrateTasks(runId).catch(() => { /* an unreadable table starts empty */ }).then(() => { openTaskTable(); return runBackgroundAgent(
             { task: turnTask, systemPrompt: p.systemPrompt, pageContext: p.pageContext, tools: toolMetas, model: p.model, think: p.think, maxSteps: p.maxSteps, autoApprovePython: p.autoApprovePython, autoApproveSelfSource: p.autoApproveSelfSource, unattended: p.unattended, toolTokens: p.toolTokens, stream: p.stream, ...(p.origin ? { origin: p.origin } : {}), runId, seqBase, tokenStore: sessionTokens(runId), labelMatch: p.labelMatch, resumeMessages, images: p.images,
@@ -1690,10 +1689,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // Every result crosses into the model's context here, without the config's secrets; the text as the tool
                 // wrote it goes to the execution log's `key`, which the person reads and the model never does.
                 // The `key` keeps the backend's own secrets for the person, never a registered value (forPerson).
-                forModel: async (name, result, inner) => {
+                forModel: async (name, result, inner, innerScrub) => {
                     const r = await forModel(result);
-                    const registered = Object.keys(r.counts).length > 0;
-                    if (r.changed) recordRunLog(runId, { level: "warn", subsystem: "tool", kind: "scrubbed", reason: registered ? "registered-secret" : "config-secret", key: forPerson(result), detail: { tool: name, ...(registered ? { names: Object.keys(r.counts).sort().join(",") } : {}) } });
+                    // One record for the call, whichever scrubs cut: a scrub inside the tool (`innerScrub`) brings its names
+                    // and its key, the text as the tool wrote it before either scrub.
+                    const names = Object.keys({ ...innerScrub?.counts, ...r.counts }).sort();
+                    const registered = names.length > 0;
+                    if (r.changed || innerScrub) recordRunLog(runId, { level: "warn", subsystem: "tool", kind: "scrubbed", reason: registered ? "registered-secret" : "config-secret", key: innerScrub?.key ?? forPerson(result), detail: { tool: name, ...(registered ? { names: names.join(",") } : {}) } });
                     // The cuts ride beside the text (the count line only appends, so they hold for it): the views draw a pill
                     // only where the scrub recorded one (SECRET_HANDLES.md, "Where the scrub cut").
                     // A scrub inside the tool cut first (`inner`, SECRET_HANDLES.md "Cuts made inside a tool"): this one steps

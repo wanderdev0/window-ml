@@ -452,9 +452,11 @@ followed, the inner scrub's cuts ride up with it and draw pills like the hook's 
 - an `exec` in a run with no tab, which runs in the JS sandbox (`noTabExec`): the cell's value, its error and each log
   line are scrubbed whole before the result is put together and clipped, and `formatReadonlyExec`, which places each
   part and cuts it, moves each cut to where its part lands; a cut whose marker the model's clip does not keep whole is
-  dropped. The hook's scrub then changes nothing, so `noTabExec` also writes the hook's `tool/scrubbed` record itself,
-  once, its `key` the result as the cell wrote it. This covers `noTabExec` alone: an `exec` on a tab is not scrubbed
-  before the hook, which cuts and records it as any tool.
+  dropped. The hook's scrub usually changes nothing after that, so what `noTabExec`'s scrub changed rides to the hook
+  on the result (`scrubbed`: the names, and the `key`, built from parts that crossed `forPerson` whole, before the
+  clip, so a value the clip splits leaves no prefix there). The hook writes the call's one `tool/scrubbed` record from
+  it and from its own scrub, which still cuts a value spanning two parts (two log lines), its names merged. This covers
+  `noTabExec` alone: an `exec` on a tab is not scrubbed before the hook, which cuts and records it as any tool.
 
 They ride as `redactions` on the tool's result (`ToolResult`, `TaskAnswer`, copied by `envelopeFrom`), taken only off an
 envelope the worker made itself, as `textValue` is. The loop's hook carries them through its own scrub (`carryCuts`):
