@@ -60,6 +60,10 @@ export interface ToolRunResult { result: string; elements?: unknown[]; renderIn?
     /** Where a scrub inside the tool cut, offsets in `result` (ToolResult.redactions); the host sets it on the same terms
      *  as `textValue`. */
     redactions?: RedactionCut[];
+    /** What a scrub inside the tool changed, for the host's one `tool/scrubbed` record: the names it cut and how often,
+     *  and the record's `key` (the result as the tool wrote it, for the person). The loop hands it to `forModel` beside
+     *  `redactions`; the host sets it only for a tool the worker runs itself (a no-tab `exec`). */
+    scrubbed?: { counts: Record<string, number>; key: string };
     /** Mint and name this step's pointer (ToolResult.cite); the host sets it on the same terms as `textValue`, and the loop
      *  honours it only for a builtin the worker runs. */
     cite?: string;
@@ -156,8 +160,9 @@ export interface AgentLoopDeps {
      *  read-only try, a precheck, a thrown dispatch, a denial) before the transcript, the log, pointers or the model see
      *  it: the worker's one crossing into model context (sw-scrub.ts). Omitted → the result unchanged. With `redactions`,
      *  where the scrub cut in the returned text, which the step carries for the views' pills; `inner` is where a scrub
-     *  inside the tool already cut, offsets in `result` (ToolRunResult.redactions). */
-    forModel?(name: string, result: string, inner?: RedactionCut[]): Promise<string | { text: string; redactions?: RedactionCut[] }>;
+     *  inside the tool already cut, offsets in `result` (ToolRunResult.redactions), and `innerScrub` what that scrub
+     *  changed (ToolRunResult.scrubbed), so the host writes one record for the call however many scrubs cut. */
+    forModel?(name: string, result: string, inner?: RedactionCut[], innerScrub?: ToolRunResult["scrubbed"]): Promise<string | { text: string; redactions?: RedactionCut[] }>;
     /** The same crossing for text that cannot wait for it: a live output's view (`live`: a tail that begins a secret
      *  is held back), and the lines the loop appends after `forModel` (the `@tool:` line, the cut line, the budget
      *  line). Synchronous: it runs on every delta. Omitted → the text unchanged. */
@@ -1214,7 +1219,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             let redactions: RedactionCut[] | undefined;
             if (deps.forModel) {
                 try {
-                    const r = await deps.forModel(call.name, result, tr?.redactions);
+                    const r = await deps.forModel(call.name, result, tr?.redactions, tr?.scrubbed);
                     if (typeof r === "string") result = r;
                     else { result = String(r.text); if (r.redactions?.length) redactions = r.redactions; }
                 }

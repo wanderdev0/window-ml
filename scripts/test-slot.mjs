@@ -44,20 +44,37 @@
 //
 // A wall-clock cap (the rule of 2026-11-12): every job is stopped once it has run longer than its cap, the longer of
 // TIME_CAP_MIN_MS and TIME_CAP_FACTOR × its kind's p90 duration, or what `--max-time <minutes>` (`TEST_SLOT_MAX_TIME`)
-// asked for. Its process group (an attached runner: the runner, which stops its children) gets SIGTERM, and SIGKILL
-// KILL_GRACE_MS later if anything is left; the record ends `timedout` and writes no footprint. The check runs on every
-// read of the queue, like the reaping. Why: on 2026-11-11 a detached loop of direct `node --import tsx --test` runs
-// with `--test-timeout=0` spun in its first file's `before()` (the python-worker import or SES lockdown, 99% CPU at
-// 7 MB) and held three workers and a 5.4 GB plan for 19.6 hours; every queued suite waited behind it and every bench
-// sweep found no room. test.mjs's watchdog (#1575) covers only runs through test.mjs, and the timeout flag turned off
-// the hook's own; a job's command can be anything. `status` marks a job past SLOW_FACTOR × the usual as slow.
+// asked for. Every job owns a RECORDED process group: a detached job's `__job` leads its own group, and an attached
+// job runs its command in a detached supervisor that leads the group (`pgid == supervisor pid`), with stdio and exit
+// status forwarded to the waiting runner. The group gets SIGTERM once, and SIGKILL KILL_GRACE_MS later if anything is
+// left; the record ends `timedout` and writes no footprint. The check runs on every read of the queue, like the
+// reaping. Why: on 2026-11-11 a detached loop of direct `node --import tsx --test` runs with `--test-timeout=0` spun in
+// its first file's `before()` (the python-worker import or SES lockdown, 99% CPU at 7 MB) and held three workers and a
+// 5.4 GB plan for 19.6 hours; every queued suite waited behind it and every bench sweep found no room. test.mjs's
+// watchdog (#1575) covers only runs through test.mjs, and the timeout flag turned off the hook's own; a job's command
+// can be anything. `status` marks a job past SLOW_FACTOR × the usual as slow.
+//
+// Who may be signalled: only a record's RECORDED `pgid` (target `-pgid`), never a pattern and never pid 0, 1 or the
+// caller's own group (`safePgid`, `signalJob`). A record whose leader pid is alive at a start time that does not match
+// its recorded identity is a reused pid and is not signalled. When no process has pid == pgid but the group still has
+// members, those members are the original ones (a pid is not reused while a process group with that id is non-empty),
+// so a SIGKILLed leader's children are stopped by the next reap. An ended record is never signalled again; the first
+// read that finds its group empty records `groupGoneAt`, and `finish` sets it once the group is stopped. A record with
+// no `pgid` (written before this field existed) is read as `pgid = pid` for a detached job while live (the base code
+// spawned `__job` detached), under the same guards as any `pgid`; an old attached record with no `pgid` is signalled
+// by its recorded leader pid alone. A descendant that starts its own process
+// group or session is outside the recorded group and is not reached. A running ticket stays running while its
+// recorded group has members: a leader alive at its recorded start keeps it, and a dead leader with living members
+// does not free the slot until they are stopped.
 //
 // Two kinds of job share the slots. An ATTACHED job is a runner waiting in its own process (`npm test`, a genre,
-// Playwright's main process): it keeps its terminal and exit code, and holds the slot until it exits. A DETACHED job
-// (`submit`) runs in a process of its own, in the ticket's cwd with the ticket's recorded environment, so it outlives
-// the session that asked for it; its output goes to `<ticket>.log`. There is no daemon: every read of the queue starts
-// whatever is admissible (a job ending, a submit, a `wait` or `status` poll, a waiting runner's poll), and a holder
-// whose process has died is reclaimed on every read, so a queue never sits idle while anything waits on it.
+// Playwright's main process): it keeps its terminal and exit code, and holds the slot until its supervised command's
+// group has ended. It forwards SIGINT, SIGTERM and SIGHUP to the group and ends it when the attached parent dies
+// (SIGKILL included): the supervisor watches the IPC channel to its parent. A DETACHED job (`submit`) runs in a
+// process of its own, in the ticket's cwd with the ticket's recorded environment, so it outlives the session that
+// asked for it; its output goes to `<ticket>.log`. There is no daemon: every read of the queue starts whatever is
+// admissible (a job ending, a submit, a `wait` or `status` poll, a waiting runner's poll), and a holder whose process
+// has died is reclaimed on every read, so a queue never sits idle while anything waits on it.
 //
 // CI skips it (`CI` or `GITHUB_ACTIONS`: the runner is a VM whose only job is the suite), so does `TEST_SLOT=off`, and a
 // runner started INSIDE a job (`TEST_SLOT_TICKET` set) runs at once. It only covers clones that have pulled it.
@@ -510,14 +527,150 @@ function withQueue(dir, fn, deps = {}) {
     });
 }
 
-/** Send `sig` to a running job: a detached one's process group; an attached runner itself for SIGTERM (it stops its
- *  children), its whole process tree for SIGKILL (it cannot). */
-function signalJob(j, sig) {
-    const pids = j.mode === "detached" ? [-j.pid] : sig === "SIGKILL" ? treePids(processTable(), j.pid) : [j.pid];
-    for (const p of pids) { try { process.kill(p, sig); } catch { /* gone */ } }
+const defaultProbe = { alive, startTime, startTimeLocal };
+
+/** This process's own process-group id, or null when `ps` cannot say; cached. */
+let ownPgidCache;
+export function ownPgid() {
+    if (ownPgidCache !== undefined) return ownPgidCache;
+    try {
+        const out = execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LANG: "C", LC_ALL: "C" } }).trim();
+        ownPgidCache = /^\d+$/.test(out) ? Number(out) : null;
+    } catch { ownPgidCache = null; }
+    return ownPgidCache;
 }
-/** Whether anything of a stopped job is left: a detached job's process group outlives its `__job` process. */
-const remains = (j, probe) => (j.mode === "detached" && !probe ? (() => { try { process.kill(-j.pid, 0); return true; } catch { return false; } })() : procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey));
+
+/** Whether `pgid` may be signalled by this process: a positive integer group id, never 0, 1 or this process's own group. */
+export function safePgid(pgid, selfPgid = ownPgid()) {
+    return Number.isInteger(pgid) && pgid > 1 && pgid !== selfPgid;
+}
+
+/** Whether the process group `pgid` has any member. */
+export function groupAlive(pgid) {
+    if (!Number.isInteger(pgid) || pgid <= 1) return false;
+    try { process.kill(-pgid, 0); return true; } catch (e) { return e?.code === "EPERM"; }
+}
+const groupAliveIn = (pgid, probe) => (typeof probe?.groupAlive === "function" ? !!probe.groupAlive(pgid) : groupAlive(pgid));
+
+/** The member pids of process group `pgid`, excluding this process; `ps` first, `/proc` on Linux as a fallback. */
+function groupMembers(pgid, self = process.pid) {
+    if (!Number.isInteger(pgid) || pgid <= 1) return [];
+    try {
+        const out = execFileSync("ps", ["-A", "-o", "pid=,pgid=,comm="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, LANG: "C", LC_ALL: "C" } });
+        const rows = out.split("\n").map((line) => { const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line); return m ? { pid: Number(m[1]), pgid: Number(m[2]), comm: m[3].trim() } : null; })
+            .filter((r) => r && r.pgid === pgid && r.pid !== self && !/(^|\/)ps$/.test(r.comm))
+            .map((r) => r.pid);
+        if (rows.length) return rows;
+    } catch { /* try /proc */ }
+    if (process.platform === "linux") {
+        try {
+            const rows = [];
+            for (const name of fs.readdirSync("/proc")) {
+                if (!/^\d+$/.test(name) || Number(name) === self) continue;
+                try {
+                    const stat = fs.readFileSync(`/proc/${name}/stat`, "utf8");
+                    const rest = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/);
+                    if (Number(rest[2]) === pgid) rows.push(Number(name));
+                } catch { /* exited */ }
+            }
+            return rows;
+        } catch { /* no /proc */ }
+    }
+    return [];
+}
+
+/** Ask the members of this process's OWN group (excluding this process) to end: SIGTERM, then SIGKILL after `graceMs`.
+ *  The group's own leader must not signal `-pgid` (the same guard stopGroup uses refuses own-group targets), so it
+ *  names the members instead. Returns whether any member was still there to stop. */
+async function stopOwnGroup({ graceMs = KILL_GRACE_MS, pgid = process.pid, waitMs = 2_000 } = {}) {
+    let members = groupMembers(pgid);
+    if (!members.length) return false;
+    for (const pid of members) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
+    const until = Date.now() + graceMs;
+    while (Date.now() < until) {
+        await sleep(25);
+        members = groupMembers(pgid);
+        if (!members.length) return true;
+    }
+    for (const pid of members) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    const end = Date.now() + waitMs;
+    while (Date.now() < end) {
+        await sleep(25);
+        if (!groupMembers(pgid).length) break;
+    }
+    return true;
+}
+
+/** Whether a record has ended (any state but queued/running, or an `endedAt` already written). */
+const isEnded = (j) => j?.endedAt != null || (typeof j?.state === "string" && j.state !== "queued" && j.state !== "running");
+
+/** The process-group id to signal for a record: its recorded `pgid`; an old detached record with no `pgid` is read as
+ *  `pgid = pid` while LIVE (base spawned `__job` detached, so its pid was its group); an ended record is never
+ *  signalled, and an old attached record with no `pgid` keeps its pid alone. */
+function jobPgid(j) {
+    if (j.pgid !== undefined && j.pgid !== null) return j.pgid;
+    if (j.mode === "detached" && !isEnded(j)) return j.pid ?? null;
+    return null;
+}
+
+/** Whether the recorded group is still the job's: if a process has pid == pgid, its start identity must match the
+ *  record (a mismatch is a reused pid, skip); if none has pid == pgid and the group has members, a pid is not handed
+ *  out again while a process group with that id is non-empty, so the members are the original ones. */
+function recordGroupOk(j, probe = defaultProbe, pgid = j.pgid) {
+    if (!Number.isInteger(pgid) || pgid <= 1) return false;
+    if (probe.alive(pgid)) return procLive(pgid, j.started, probe, j.startedKey, j.startedUtcKey);
+    return groupAliveIn(pgid, probe);
+}
+
+/** Send `sig` to a job's RECORDED process group. A record with no `pgid` is read as `pgid = pid` for an old detached
+ *  record while live; an old attached record with no `pgid` is signalled by its recorded leader pid alone. An ended
+ *  record or one whose group is known gone (`groupGoneAt`) is never signalled. Never a pattern, pid 0, 1 or this
+ *  process's own group. Returns whether a signal was sent. */
+export function signalJob(j, sig, deps = {}) {
+    const signal = deps.signal ?? ((target, s) => process.kill(target, s));
+    const selfPgid = deps.selfPgid ?? ownPgid();
+    const probe = deps.probe ?? defaultProbe;
+    if (isEnded(j) || j.groupGoneAt) return false;
+    const pgid = jobPgid(j);
+    if (pgid !== null) {
+        if (!safePgid(pgid, selfPgid)) return false;
+        if (!recordGroupOk(j, probe, pgid)) return false;
+        try { signal(-pgid, sig); return true; } catch { return false; }
+    }
+    if (j.mode === "detached") return false;
+    if (!Number.isInteger(j.pid) || j.pid <= 1 || j.pid === process.pid) return false;
+    try { signal(j.pid, sig); return true; } catch { return false; }
+}
+
+/** One stop path for every reason: SIGTERM to the recorded group once (noted as `termAt`), then SIGKILL `graceMs`
+ *  after `termAt` if it is still around (noted as `killAt`). `kill` stands in for the signalling in tests. */
+export function stopGroup(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill = signalJob } = {}) {
+    const send = (sig) => { const ok = kill(j, sig); return ok !== false; };
+    if (!j.termAt) {
+        if (!send("SIGTERM")) return null;
+        j.termAt = new Date(now).toISOString();
+        return "SIGTERM";
+    }
+    if (!j.killAt && now - Date.parse(j.termAt) >= graceMs) {
+        if (!send("SIGKILL")) return null;
+        j.killAt = new Date(now).toISOString();
+        return "SIGKILL";
+    }
+    return null;
+}
+
+/** Whether anything of a running record is left: its recorded process group if it has one (a dead leader with living
+ *  members still counts), else its leader pid. An old detached record with no pgid reads its pid as its group. */
+const remains = (j, probe = defaultProbe) => {
+    if (j.groupGoneAt) return false;
+    const pgid = jobPgid(j);
+    if (pgid !== null) {
+        if (!Number.isInteger(pgid) || pgid <= 1) return false;
+        if (probe.alive?.(pgid) && procLive(pgid, j.started, probe, j.startedKey, j.startedUtcKey) === false) return false;
+        return groupAliveIn(pgid, probe);
+    }
+    return procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey);
+};
 const mins = (ms) => `${Math.round(ms / 60_000)} min`;
 
 /**
@@ -530,12 +683,11 @@ export function enforceCap(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill 
     if (!j.capMs) return;
     const ran = now - new Date(j.grantedAt).getTime();
     if (!j.termAt && ran >= j.capMs) {
-        j.termAt = new Date(now).toISOString();
-        if (j.log) { try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; submit with --max-time <minutes> if it needs longer\n`); } catch { /* no log */ } }
-        kill(j, "SIGTERM");
+        if (stopGroup(j, { now, graceMs, kill }) === "SIGTERM" && j.log) {
+            try { fs.appendFileSync(j.log, `\ntest-slot: stopped after ${mins(ran)}, past its cap of ${mins(j.capMs)}; submit with --max-time <minutes> if it needs longer\n`); } catch { /* no log */ }
+        }
     } else if (j.termAt && !j.killAt && now - new Date(j.termAt).getTime() >= graceMs) {
-        j.killAt = new Date(now).toISOString();
-        kill(j, "SIGKILL");
+        stopGroup(j, { now, graceMs, kill });
     }
 }
 
@@ -549,6 +701,20 @@ const reaper = (at) => ({ pid: process.pid, script: SELF, at });
  *  keep only the last finished jobs, deleting the logs of the rest. Returns the reaped records. */
 export function reap(state, probe, deps = {}, dir = slotDir()) {
     const now = new Date().toISOString(), reaped = [];
+    const nowMs = Date.parse(now);
+    probe ??= defaultProbe;
+    const selfPgid = deps.selfPgid ?? ownPgid();
+    const kill = deps.kill ?? ((j, sig) => signalJob(j, sig, { ...deps, selfPgid, probe }));
+    const leader = (j) => {
+        if (!Number.isInteger(j.pid) || j.pid <= 1) return "dead";
+        if (!probe.alive(j.pid)) return "dead";
+        return procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey) ? "match" : "mismatch";
+    };
+    const end = (j, state) => {
+        Object.assign(j, { state, endedAt: now, exit: null, reapedBy: reaper(now), groupGoneAt: j.groupGoneAt ?? now });
+        try { (deps.leaveBench ?? leaveBench)(j); } catch { /* dropped when the pid dies */ }
+        reaped.push(j);
+    };
     for (const j of state.jobs) {
         // A `lost` a REAP wrote is not a death certificate: the record keeps the pid and the start, so a read that finds
         // the process alive at that start has found a foreign reader's mistake (a copy from another locale or zone, the
@@ -557,23 +723,45 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
         // runner's own report of the end, and is never restored.
         if (j.state === "lost" && j.durationMs === undefined && procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey)) {
             Object.assign(j, { state: "running" });
-            delete j.endedAt; delete j.exit;
+            delete j.endedAt; delete j.exit; delete j.groupGoneAt;
             (deps.joinBench ?? joinBench)(j);
             continue;
         }
-        if (j.state === "running") enforceCap(j, { graceMs: deps.killGraceMs, kill: deps.kill, cap: j.capMs ? null : (deps.timeCap ?? timeCapFor)(j.kind, dir) });
-        if (j.state === "running" && !(j.termAt ? remains(j, probe) : procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey))) {
-            Object.assign(j, { state: j.termAt ? "timedout" : "lost", endedAt: now, exit: null, reapedBy: reaper(now) });
+        if (j.state === "running") {
+            enforceCap(j, { now: nowMs, graceMs: deps.killGraceMs, kill, cap: j.capMs ? null : (deps.timeCap ?? timeCapFor)(j.kind, dir) });
+            const pgid = jobPgid(j);
+            if (pgid === null) {
+                if (!procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey)) end(j, j.stopState ?? (j.termAt ? "timedout" : "lost"));
+                continue;
+            }
+            const who = leader(j);
+            if (who === "mismatch") { j.groupGoneAt ??= now; end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
+            const members = groupAliveIn(pgid, probe);
+            if (!members) { j.groupGoneAt ??= now; end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
+            if (who === "dead") {
+                // No process has pid == pgid, yet the group has members: a pid is not handed out again while a group
+                // with that id is non-empty, so these are the original members (a SIGKILLed leader's children). Stop them.
+                if (!j.stopState && !j.termAt) j.stopState = "lost";
+                stopGroup(j, { now: nowMs, graceMs: deps.killGraceMs, kill });
+                if (j.killAt) end(j, j.stopState ?? "timedout");
+                continue;
+            }
+            // leader alive and matching, group alive: still running (cap/SIGTERM cleanup progresses above)
+            continue;
         }
-        else if (j.state === "queued" && j.mode === "attached" && !procLive(j.by.pid, j.by.started, probe, j.by.startedKey, j.by.startedUtcKey)) Object.assign(j, { state: "abandoned", endedAt: now, exit: null, reapedBy: reaper(now) });
-        else continue;
-        reaped.push(j);
+        if (j.state === "queued" && j.mode === "attached" && !procLive(j.by.pid, j.by.started, probe, j.by.startedKey, j.by.startedUtcKey)) {
+            end(j, "abandoned");
+            continue;
+        }
+        // An ended record is never signalled again: its group may have ended and the id been reused. A read that
+        // finds the group empty records that once (`groupGoneAt`); an ended record without one is left alone.
+        const pgid = jobPgid(j);
+        if (pgid !== null && !j.groupGoneAt && !groupAliveIn(pgid, probe)) j.groupGoneAt = now;
     }
     // Prune by END, not by submission order (a long job submitted first is the newest record when it finishes), and
     // never a record that ended within PRUNE_AGE_MS: this very pass may have marked it (a reaped `lost`), and its
     // waiter has to be able to read it. A record with no `endedAt` counts as old.
     const ended = (j) => { const t = Date.parse(j.endedAt ?? ""); return Number.isNaN(t) ? 0 : t; };
-    const nowMs = Date.parse(now);
     const done = state.jobs.filter((j) => !["queued", "running"].includes(j.state));
     const beyond = [...done].sort((a, b) => ended(a) - ended(b)).slice(0, Math.max(0, done.length - KEEP_DONE));
     for (const j of beyond) {
@@ -620,7 +808,7 @@ export function startNext(state, dir, deps = {}) {
         Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir),
             sizing: { available: m.available, coming: (m.coming ?? 0) + promised, total: m.total, base: k.base, slope: k.slope, from: k.from ?? null, measured: k.measured ?? 0, runs: running.length + 1, workers: workers + a.jobs,
                 ...(running.length === 0 && a.jobs < floor ? { alone: true, floor, room: Math.max(0, room) } : {}) } });
-        if (job.mode === "attached") Object.assign(job, { pid: job.by.pid, started: job.by.started, startedKey: job.by.startedKey, ...(job.by.startedUtcKey ? { startedUtcKey: job.by.startedUtcKey } : {}) });
+        if (job.mode === "attached") Object.assign(job, { pid: job.by.pid, started: job.by.started, startedKey: job.by.startedKey, ...(job.by.startedUtcKey ? { startedUtcKey: job.by.startedUtcKey } : {}), ...(job.by.pgid != null ? { pgid: job.by.pgid } : {}) });
         else Object.assign(job, (deps.spawnJob ?? spawnJob)(job, dir));
         (deps.joinBench ?? joinBench)(job);
         running.push(job);
@@ -643,7 +831,7 @@ function spawnJob(job, dir) {
     // its own read, and one from #2207 on compares `startedKey` with its local read, so the writer's zone must be the
     // one written. The pin's key rides beside them, and is the only one a copy that has it compares.
     const local = startTimeLocal(child.pid);
-    return { pid: child.pid, started: local, startedKey: startKey(local), startedUtcKey: startKey(startTime(child.pid)) };
+    return { pid: child.pid, pgid: child.pid, started: local, startedKey: startKey(local), startedUtcKey: startKey(startTime(child.pid)) };
 }
 
 /**
@@ -667,9 +855,9 @@ export function batchRefusal(state, want, dir, deps = {}, shape = null, cls = un
  * sessions asking for the same check get one run, with the longest `maxTimeMs` either asked for. A batch job
  * `batchRefusal` refuses is not queued: `{ refused }`, no ticket. `maxTimeMs` replaces the job's default cap
  * (`timeCapFor`).
- * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, mode?: "attached" | "detached", env?: object, dir?: string, deps?: object, tree?: object }} o
+ * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, mode?: "attached" | "detached", env?: object, dir?: string, deps?: object, tree?: object, runner?: object }} o
  */
-export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, mode = "detached", env = process.env, dir = slotDir(env), deps = {}, tree = treeState(cwd) }) {
+export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, mode = "detached", env = process.env, dir = slotDir(env), deps = {}, tree = treeState(cwd), runner = null }) {
     // The environment a job will RUN with is part of what it is: two submits that differ only in E2E_MODEL run different
     // things, and sharing answered the second with the first's result (the join line only said "the same tree and
     // command"). `jobEnv` is the subset a detached job is actually given, secrets excluded; sorted, so the hash does not
@@ -686,7 +874,7 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
     // back to its inherited zone's read.
     const byStarted = (deps.startTime ?? startTime)(process.pid);
     const byLocal = (deps.startTimeLocal ?? startTimeLocal)(process.pid);
-    const by = { pid: process.pid, started: byLocal, startedKey: startKey(byLocal), startedUtcKey: startKey(byStarted) };
+    const by = runner ?? { pid: process.pid, started: byLocal, startedKey: startKey(byLocal), startedUtcKey: startKey(byStarted) };
     const { out, reaped } = withQueue(dir, (state) => {
         const same = mode === "detached" && state.jobs.find((j) => j.state === "queued" && j.mode === "detached" && j.key === key);
         if (same) { if (maxTimeMs) same.maxTimeMs = Math.max(same.maxTimeMs ?? 0, maxTimeMs); return { job: same, shared: true }; }
@@ -717,7 +905,8 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null }
         if (!j || j.state !== "running") return;
         const endedAt = new Date(), ranMs = endedAt - new Date(j.grantedAt);
         const signalled = exit == null && ranMs < SHORT_RUN_MS;
-        Object.assign(j, { state: j.termAt ? "timedout" : signalled ? "lost" : "done", exit, endedAt: endedAt.toISOString(), durationMs: ranMs, ...(peak ? { peakRss: peak } : {}) });
+        const at = endedAt.toISOString();
+        Object.assign(j, { state: j.stopState ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}) });
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
@@ -776,12 +965,33 @@ function samplePeak(pid = process.pid) {
     return () => { read(); clearInterval(t); return peak; };
 }
 
+/** Spawn the attached supervisor: a child of this process in a process group of its own, with this process's stdio
+ *  and an IPC channel. Its group is the ticket's recorded group, so no signal ever targets this process's terminal
+ *  group; input/output and the exit status still reach the terminal through this parent. */
+function spawnSupervisor({ cwd, env, dir }) {
+    const child = spawn(process.execPath, [SELF, "__supervise"], { cwd, env: { ...env, TEST_SLOT_DIR: dir }, detached: true, stdio: ["inherit", "inherit", "inherit", "ipc"] });
+    const exited = new Promise((resolve) => {
+        let done = false;
+        const fin = (code, signal) => { if (done) return; done = true; resolve({ code, signal }); };
+        child.once("exit", fin);
+        child.once("error", () => fin(127, null));
+    });
+    const local = startTimeLocal(child.pid);
+    return {
+        child,
+        exited,
+        identity: { pid: child.pid, pgid: child.pid, started: local, startedKey: startKey(local), startedUtcKey: startKey(startTime(child.pid)) },
+    };
+}
+
 /**
- * Wait in THIS process for the slot, then hold it until the process exits: what test.mjs, Playwright's config and
- * `run` call. Resolves `{ jobs, ticket }`, or `{ jobs: null, skipped }` when this process does not queue (CI, `TEST_SLOT=off`,
- * inside a job, where `TEST_SLOT_JOBS` is the job's workers). Prints the waiting line at the start and every 30 s.
- * `signal` gives up the wait (a test's deadline): the ticket is cancelled and the abort reason thrown. `maxTimeMs`
- * defaults to `TEST_SLOT_MAX_TIME` (minutes), else the kind's default cap.
+ * Wait in THIS process for the slot, then hold it until the supervised command exits: what test.mjs, Playwright's
+ * config and `run` call. Resolves `{ jobs, ticket, supervised: true, code }` after the command ends, or
+ * `{ jobs: null, skipped }` when this process does not queue (CI, `TEST_SLOT=off`, inside a job, where
+ * `TEST_SLOT_JOBS` is the job's workers). The command runs in a detached supervisor whose group is recorded as the
+ * ticket's pgid; this process keeps the terminal and forwards SIGINT/SIGTERM/SIGHUP to that group.
+ * `signal` gives up the wait while queued (a test's deadline): the ticket is cancelled and the abort reason thrown.
+ * `maxTimeMs` defaults to `TEST_SLOT_MAX_TIME` (minutes), else the kind's default cap.
  * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, log?: (s: string) => void, env?: object, signal?: AbortSignal }} o
  */
 export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, log = (s) => console.error(s), env = process.env, maxTimeMs = maxTimeFromEnv(env), signal = null }) {
@@ -791,55 +1001,113 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
         return { jobs: Number(env.TEST_SLOT_JOBS) || null, skipped };
     }
     const dir = slotDir(env);
-    const { ticket, reaped, refused } = submit({ cmd, cwd, kind, workers, maxTimeMs, mode: "attached", env, dir });
-    if (refused) throw Object.assign(new Error(`test-slot: refused: ${refused}`), { code: "TEST_SLOT_REFUSED" });
+    const sup = spawnSupervisor({ cwd, env, dir });
     const sayReaped = (list) => { for (const r of list) log(`test-slot: reclaimed the slot from pid ${r.pid ?? r.by.pid} (${r.state}: its process is gone)`); };
-    sayReaped(reaped);
-    let release = () => null;
-    const onSignal = (sig) => {
-        // The runner's children (node --test, Playwright's workers) do not all get a signal sent to this pid alone.
-        for (const p of treePids(processTable(), process.pid).filter((p) => p !== process.pid)) { try { process.kill(p, "SIGTERM"); } catch { /* gone */ } }
-        // The record `finish` wrote under the lock: the queue sends its SIGTERM before the lock that marks `termAt` is
-        // released, so a read of the queue here can still see the record without it.
-        const rec = release();
-        if (rec?.termAt) log(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
-        process.exit(sig === "SIGINT" ? 130 : 143);
+    let handlersOn = false, forwardedSig = null;
+    const forward = (sig) => {
+        forwardedSig ??= sig;
+        try { if (sup.child.connected) sup.child.send({ type: "signal", sig }); } catch { /* gone */ }
+        signalJob(sup.identity, sig);
     };
-    process.on("SIGINT", onSignal);
-    process.on("SIGTERM", onSignal);
-    let lastSaid = 0;
-    for (;;) {
-        const q = look(ticket, { dir });
-        sayReaped(q.reaped);
-        if (q.job?.state === "running") {
-            const peak = samplePeak();
-            let done = false;
-            release = (exit) => { if (done) return null; done = true; return finish(ticket, exit === undefined ? process.exitCode ?? null : exit, { dir, peak: peak() }); };
-            process.once("exit", () => release());
-            // What this run starts (a test that spawns test.mjs, test-isolated-bundle) is inside the slot, not behind it.
-            Object.assign(process.env, { TEST_SLOT_TICKET: ticket, TEST_SLOT_JOBS: String(q.job.jobs) });
-            log(grantLine(q.job));
-            return { jobs: q.job.jobs, ticket, release };
+    const handlers = { SIGINT: () => forward("SIGINT"), SIGTERM: () => forward("SIGTERM"), SIGHUP: () => forward("SIGHUP") };
+    try {
+        const { ticket, reaped, refused } = submit({ cmd, cwd, kind, workers, maxTimeMs, mode: "attached", env, dir, runner: sup.identity });
+        if (refused) throw Object.assign(new Error(`test-slot: refused: ${refused}`), { code: "TEST_SLOT_REFUSED" });
+        sayReaped(reaped);
+        let lastSaid = 0;
+        for (;;) {
+            const q = look(ticket, { dir });
+            sayReaped(q.reaped);
+            if (q.job?.state === "running") {
+                if (!handlersOn) { for (const s of Object.keys(handlers)) process.on(s, handlers[s]); handlersOn = true; }
+                // What this run starts (a test that spawns test.mjs, test-isolated-bundle) is inside the slot, not behind it.
+                try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs }); } catch { /* supervisor gone */ }
+                log(grantLine(q.job));
+                const end = await sup.exited;
+                const code = forwardedSig ? { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[forwardedSig] : end.code != null ? end.code : 128 + (os.constants?.signals?.[end.signal] ?? 0);
+                return { jobs: q.job.jobs, ticket, supervised: true, code };
+            }
+            if (!q.job || q.job.state !== "queued") throw new Error(`test-slot: ticket ${ticket} was ${q.job?.state ?? "removed"} before it ran`);
+            if (signal?.aborted) { cancel(ticket, { dir }); throw signal.reason; }
+            if (Date.now() - lastSaid >= 30_000) { log(waitingLine(q)); lastSaid = Date.now(); }
+            await sleep(pollMs(env));
         }
-        if (!q.job || q.job.state !== "queued") throw new Error(`test-slot: ticket ${ticket} was ${q.job?.state ?? "removed"} before it ran`);
-        if (signal?.aborted) { cancel(ticket, { dir }); throw signal.reason; }
-        if (Date.now() - lastSaid >= 30_000) { log(waitingLine(q)); lastSaid = Date.now(); }
-        await sleep(pollMs(env));
+    } finally {
+        if (handlersOn) for (const s of Object.keys(handlers)) process.removeListener(s, handlers[s]);
+        try { if (sup.child.connected) sup.child.disconnect(); } catch { /* already gone */ }
     }
 }
 
-/** Stop a job: a queued one is taken out, a running one's process group (or its runner) is sent SIGTERM. */
+/** The body of an attached job: in the supervisor's own process group, run the granted command with inherited stdio,
+ *  stop surviving group members when it exits, record how it ended, and exit with its status. The parent forwards
+ *  signals to this group with `-pgid`; a signal here (from an old copy that signals the pid alone, or from the
+ *  queue's cap) is forwarded to the other members and escalated after the grace. Losing the parent (SIGKILL included)
+ *  ends the group. */
+async function runSupervise() {
+    let go = null, started = false, ended = false, stopping = null, peak = null, seenSignal = null;
+    const parentSignals = new Set();
+    const members = () => groupMembers(process.pid);
+    const sendMembers = (sig) => { for (const pid of members()) { try { process.kill(pid, sig); } catch { /* gone */ } } };
+    const stopped = () => { stopping ??= stopOwnGroup({ pgid: process.pid }); return stopping; };
+    const finishAndExit = async (code, signal) => {
+        if (ended) return;
+        ended = true;
+        await stopped();
+        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: peak ? peak() : null }) : null;
+        if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
+        let out = code;
+        if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
+        else if (out == null && signal) out = 128;
+        if (goSignal && out == null) out = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[goSignal];
+        process.exit(out ?? 1);
+    };
+    let goSignal = null;
+    const onSignal = (sig) => {
+        goSignal ??= sig;
+        seenSignal = sig;
+        setTimeout(() => { if (!ended && !parentSignals.has(sig)) sendMembers(sig); }, 25);
+        if (started) setTimeout(() => { if (!ended) sendMembers("SIGKILL"); }, KILL_GRACE_MS);
+    };
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => onSignal(sig));
+    process.on("message", (m) => {
+        if (!m || typeof m !== "object") return;
+        if (m.type === "signal" && m.sig) parentSignals.add(m.sig);
+        if (m.type === "go" && !started) {
+            started = true;
+            go = { ticket: m.ticket, dir: m.dir };
+            peak = samplePeak();
+            let child;
+            try { child = spawn(m.cmd[0], m.cmd.slice(1), { cwd: m.cwd, env: { ...process.env, TEST_SLOT_TICKET: m.ticket, TEST_SLOT_JOBS: String(m.jobs) }, stdio: "inherit" }); }
+            catch (e) { console.error(`test-slot: could not start: ${e.message}`); finishAndExit(127, null); return; }
+            child.once("error", (e) => { console.error(`test-slot: could not start: ${e.message}`); finishAndExit(127, null); });
+            child.once("exit", (c, s) => { finishAndExit(exitOf(c, s), s); });
+        }
+    });
+    process.on("disconnect", () => {
+        if (!started) { process.exit(0); return; }
+        stopped();
+    });
+}
+
+/** Stop a job: a queued one is taken out at once; a running one goes through stopGroup (SIGTERM to its recorded group,
+ *  SIGKILL after the grace) and stays in its slot until the group is gone. */
 export function cancel(ticket, { dir = slotDir(), deps = {} } = {}) {
     let was = null;
+    const probe = deps.probe ?? defaultProbe;
+    const kill = deps.kill ?? ((j, sig) => signalJob(j, sig, { ...deps, probe }));
     withQueue(dir, (state) => {
         const j = state.jobs.find((x) => x.ticket === ticket);
         if (!j || !["queued", "running"].includes(j.state)) return;
         was = j.state;
-        if (j.state === "running" && procLive(j.pid, j.started, deps.probe, j.startedKey, j.startedUtcKey)) {
-            try { process.kill(j.mode === "detached" ? -j.pid : j.pid, "SIGTERM"); } catch { /* gone */ }
+        if (j.state === "queued") { const at = new Date().toISOString(); Object.assign(j, { state: "cancelled", endedAt: at, exit: null, groupGoneAt: j.groupGoneAt ?? at }); return; }
+        j.stopState ??= "cancelled";
+        if (!remains(j, probe)) {
+            const at = new Date().toISOString();
+            Object.assign(j, { state: "cancelled", endedAt: at, exit: null, groupGoneAt: j.groupGoneAt ?? at });
+            try { (deps.leaveBench ?? leaveBench)(j); } catch { /* dropped when the pid dies */ }
+            return;
         }
-        if (j.state === "running") (deps.leaveBench ?? leaveBench)(j);
-        Object.assign(j, { state: "cancelled", endedAt: new Date().toISOString(), exit: null });
+        stopGroup(j, { now: Date.now(), graceMs: deps.killGraceMs, kill });
     }, deps);
     return was;
 }
@@ -880,6 +1148,8 @@ async function runJob(ticket) {
     const peak = samplePeak();
     const child = spawn(job.cmd[0], job.cmd.slice(1), { cwd: job.cwd, env: { ...process.env, TEST_SLOT_TICKET: ticket, TEST_SLOT_JOBS: String(job.jobs) }, stdio: ["ignore", fd, fd] });
     const end = await new Promise((r) => { child.on("error", (e) => { fs.writeSync(fd, `test-slot: could not start: ${e.message}\n`); r({ code: 127 }); }); child.on("exit", (c, s) => r({ code: exitOf(c, s), signal: s })); });
+    // The direct child is gone; stop whatever it left in this job's group before the ticket ends and its slot is freed.
+    await stopOwnGroup({ pgid: process.pid });
     fs.writeSync(fd, `\ntest-slot: ${end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
     fs.closeSync(fd);
     finish(ticket, end.code, { dir, peak: peak() });
@@ -906,6 +1176,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
     const tArg = opts.includes("--max-time") ? opts[opts.indexOf("--max-time") + 1] ?? "" : null;
     const maxTime = tArg == null ? maxTimeFromEnv() : parseMaxTime(tArg);
     if (op === "__job") await runJob(rest[0]);
+    else if (op === "__supervise") await runSupervise();
     else if (op === "submit" || op === "run") {
         if (!cmd.length) { console.error(`usage: test-slot.mjs ${op} [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>`); process.exit(2); }
         if (Number.isNaN(maxTime)) { console.error(`test-slot.mjs: --max-time is a whole number of minutes from 1 to ${MAX_TIME_MAX_MIN}`); process.exit(2); }
@@ -915,10 +1186,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
             if (refused) { console.error(`test-slot.mjs: refused: ${refused}`); process.exit(2); }
             console.log(`${ticket}${shared ? "  (the same tree and command was already queued: sharing its run)" : ""}\nwait: node scripts/test-slot.mjs wait ${ticket}\nlog:  ${path.join(slotDir(), `${ticket}.log`)}`);
         } else {
-            const { jobs, release } = await acquire({ cmd, kind, workers, maxTimeMs: maxTime }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
-            const child = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", env: { ...process.env, ...(jobs ? { TEST_SLOT_JOBS: String(jobs) } : {}) } });
+            const r = await acquire({ cmd, kind, workers, maxTimeMs: maxTime }).catch((e) => { if (e.code !== "TEST_SLOT_REFUSED") throw e; console.error(e.message.replace("test-slot:", "test-slot.mjs:")); process.exit(2); });
+            if (r.supervised) process.exit(r.code);
+            const child = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", env: { ...process.env, ...(r.jobs ? { TEST_SLOT_JOBS: String(r.jobs) } : {}) } });
             // The wrapper still exits 128 for a signalled child; the RECORD is null, so the queue's cool-off sees one.
-            child.on("exit", (c, s) => { const code = exitOf(c, s); if (code == null) release?.(null); process.exitCode = c ?? (s ? 128 : 1); });
+            child.on("exit", (c, s) => { process.exitCode = c ?? (s ? 128 : 1); });
         }
     } else if (op === "wait" && rest[0]) {
         const job = await waitFor(rest[0]);
