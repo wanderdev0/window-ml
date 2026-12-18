@@ -355,3 +355,22 @@ test("not an external approver: __mlApprovals.resolve with source \"policy\" and
         await w.finish();
     }
 });
+
+test("not the chat page: an approval.answer command carrying source \"policy\" and a label settles the ask as the person's, with no `by`, allowed or denied", T, async () => {
+    for (const decision of ["approve", "deny"]) {
+        const w = await edgeStep();
+        assert.equal(typeof w.seq, "number", "positive control: the step is running");
+        const p = w.raise();
+        await tick();
+        const id = w.events.filter((e) => e.seq === w.seq && e.asks).at(-1)?.asks?.[0]?.id;
+        assert.ok(id, "positive control: the ask is on the step");
+        const port = w.bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+        port.send({ type: "cmd", id: 1, command: { type: "approval.answer", session: { runtime: "local", hash: w.hash }, seq: w.seq, ask: id, decision, ...FORGED } });
+        const o = await p;
+        assert.equal(o.state, decision === "approve" ? "allowed" : "denied", "positive control: the command answered the ask");
+        assert.equal(w.askOn(id).by, undefined);
+        assert.ok(!JSON.stringify(w.events).includes("forged label"), "the label is nowhere in what the surfaces got");
+        assert.ok(!JSON.stringify(o).includes("forged label"), "nor in what the call's code got");
+        await w.finish();
+    }
+});
