@@ -107,13 +107,13 @@ const answerOf = (text) => parsed(String(text).split("\n\n(Ran in an isolated wo
 
 /**
  * A run given srv1, whose model calls exec with `js` in an isolated world, with the person answering each nested ask
- * `decide(ask)` (true, false, or null to leave it). `js` a list: one exec each, in the default world (isolated), with the
+ * `decide(ask)` (true, false, or null to leave it). `js` a list: one isolated exec each, with the
  * switch set to `flips[i]` just before the i-th, as the person's approved `change_setting` would set it.
  * @returns the exec's result text (a list for a list), the asks seen, and every execute request's body
  */
 async function isoRun(js, { functionSurface = true, decide = () => true, result = "R", onBg, flips = [] } = {}) {
     const asked = [];
-    const scripts = Array.isArray(js) ? js.map((x) => () => x) : [{ name: "exec", args: { js, world: "isolated" } }];
+    const scripts = Array.isArray(js) ? js.map((x) => ({ name: "exec", script: () => x, world: "isolated" })) : [{ name: "exec", args: { js, world: "isolated" } }];
     const r = await runOn("userScripts", scripts, {
         between: (i, { bg }) => { if (typeof flips[i] === "boolean") bg.setSync({ functionSurface: flips[i] }); },
         fetches: [],
