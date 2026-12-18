@@ -238,6 +238,13 @@ test("switch off: a cell's ml.dynamicTools call raises MlError Absent with the w
     assert.equal(sent.length, 1);
 });
 
+test("ml.dynamicTools is listed nowhere a cell looks without writing it: not by dir(ml), help(ml) or the class's own names", { skip }, async () => {
+    const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,
+        `import pydoc\nout["dir"] = "dynamicTools" in dir(ml)\nout["cls"] = "dynamicTools" in vars(type(ml))\nout["help"] = "dynamicTools" in pydoc.render_doc(ml)\nout["reached"] = repr(ml.dynamicTools)`);
+    assert.deepEqual(out, { dir: false, cls: false, help: false, reached: "<ml.dynamicTools: ml.dynamicTools.<bundle>.<fn>({...})>" });
+    assert.equal(sent.length, 0);
+});
+
 test("ml.dynamicTools keeps the facade's second-dot refusal: a deeper or private name, and a generic member two dots deep, are refused before anything crosses", { skip }, async () => {
     const cases = ["ml.dynamicTools.srv1.search.x", "ml.dynamicTools._x", "ml.dynamicTools.srv1._f", "ml.other.a.b", "ml.dynamicTools.srv1.search.__call__.x"];
     const { out, sent } = await facadeRun(`def answer(req): return {"value": 1}`,

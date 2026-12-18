@@ -243,6 +243,8 @@ def _ml_make(_send, _codec):
             return _DynBundle(name)
         def __repr__(self): return "<ml.dynamicTools: ml.dynamicTools.<bundle>.<fn>({...})>"
 
+    _DYN = _Dyn()
+
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
         \`ml.table\` and \`ml.fetch\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`."""
@@ -251,9 +253,11 @@ def _ml_make(_send, _codec):
         # this enclosing function, so \`table = staticmethod(table)\` is a NameError.
         table = staticmethod(_table)
         fetch = staticmethod(_fetch)
-        dynamicTools = _Dyn()
+        # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
+        # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).
         def __getattr__(self, name):
             if name.startswith("_"): raise AttributeError(name)
+            if name == "dynamicTools": return _DYN
             return _Member(name)
         def __setattr__(self, k, v): raise AttributeError("ml is read-only")
         def __repr__(self): return "<ml: await ml.<member>(…)>"

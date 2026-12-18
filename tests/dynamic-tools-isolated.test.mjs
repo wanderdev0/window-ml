@@ -80,9 +80,10 @@ test("the dyn op passes exactly a bundle string, a function string and one plain
     assert.deepEqual(got, [["srv1", "search", { q: "x" }]]);
 });
 
-test("without deps.dyn the op is refused with its own sentence; a throwing call answers its message", async () => {
+test("without deps.dyn the op is answered as any request the worker does not answer, naming no member; a throwing call answers its message", async () => {
     const base = { deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }) };
-    assert.deepEqual(await isoServer("r1", [], base)({ op: "dyn", args: ["srv1", "search", {}] }), { error: ISO_REFUSED.noDyn });
+    assert.deepEqual(await isoServer("r1", [], base)({ op: "dyn", args: ["srv1", "search", {}] }), { error: ISO_REFUSED.malformed });
+    assert.ok(!Object.values(ISO_REFUSED).some((t) => t.includes("dynamicTools")), "no channel sentence names the member");
     assert.deepEqual(await isoServer("r1", [], { ...base, dyn: async () => { throw new Error("boom"); } })({ op: "dyn", args: ["srv1", "search", {}] }), { error: "boom" });
 });
 
