@@ -688,7 +688,7 @@ let putRun = 0;
  * A run with one attached file of `bytes`, the value store seeded, asks hosted (so a card can be raised and answered),
  * and a ShCallContext for it. `origin` is what the run reports; `ctl` aborts it.
  */
-async function putCtx(bytes, { origin = () => ({}), name = "r.pdf", id = "aaaaaaa" } = {}) {
+async function putCtx(bytes, { origin = () => ({}), name = "r.pdf", id = "aaaaaaa", running = () => true } = {}) {
     // One factory for the module: sw-values keeps the first store it makes.
     globalThis.indexedDB ??= new IDBFactory();
     globalThis.IDBKeyRange ??= IDBKeyRange;
@@ -701,7 +701,7 @@ async function putCtx(bytes, { origin = () => ({}), name = "r.pdf", id = "aaaaaa
     const ctx = ctxFor(runId, ctl.signal);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const file = ctx.tokens.files.note({ id, name, type: "application/pdf", bytes: bytes.length, pages: 1, read: 1, turn: 1, doc: key, data: key, sha256, chars: 0 });
-    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000 });
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running, waitMs: 5000 });
     return { ctx: { ...ctx, seq: PUT_SEQ, origin }, ctl, runId, ref: `@file:${file.id}`, sha256, unhost };
 }
 const askKeys = (runId) => [...pendingApprovals.keys()].filter((k) => k.startsWith(`${runId}:`));
@@ -775,6 +775,26 @@ test("ml.sh.put: a new top-level name asks; allowed it is written, declined noth
             }
         } finally { unhost(); }
     }
+});
+
+test("red team (e3's F2): a put's card approved after its step ended writes nothing, and the host discards", T, async () => {
+    releasePolicies();
+    const host = useHost(putHost());
+    let live = true;
+    const { ctx, ref, runId, unhost } = await putCtx(bytesOfLen(50), { running: () => live });
+    try {
+        const p = shPut(ctx, [ref, "r.pdf"]);
+        for (let i = 0; i < 400 && !askKeys(runId).length; i++) await tick(5);
+        assert.equal(askKeys(runId).length, 1, "positive control: the card was raised while the step ran");
+        live = false;
+        await answer(runId, { approved: true, source: "user" });
+        const r = await p;
+        assert.equal(r.code, "Denied", JSON.stringify(r));
+        assert.equal(r.error, "ml.sh.put: no step of this run is running under that seq; nothing was written");
+        assert.deepEqual(host.all.filter((c) => ["write", "commit"].includes(c.call)), [], "bytes were sent after the step ended");
+        assert.ok(host.names().includes("discard"), "the put was not discarded");
+        assert.deepEqual(asksOf(runId).map((x) => x.state), ["ended"]);
+    } finally { unhost(); }
 });
 
 test("ml.sh.put: a stored deny policy for sh holds: Denied, the host discards, no write", T, async () => {
