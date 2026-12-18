@@ -57,7 +57,6 @@ import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
 import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
-import { withFetchLease } from "../agent/fetch-lease";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
 import { routeExec, execNames, surveyMayEnterPage, withoutWorld, worldCardNote, type ExecRoute } from "./exec-routing";
 import { outputCapPrecheck } from "../contract/contract-pointers";
@@ -940,9 +939,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const stored = new Map(p.tools.map((t) => [t.name, t]));
             // A run the person started was assembled by the worker: its stored texts are ours already.
             const o = asOurBuiltins(p.tools, (name) => mine.get(name) ?? (theirs ? theirs.get(name) : stored.get(name)));
-            // fetch_url's lease is offered only where the worker runs it (sw-fetch-task.ts): elsewhere it runs in the page.
+            // fetch_url's lease (`expect_ms`) needs nothing here: the worker's own text for it, which `asOurBuiltins` prefers,
+            // is built by `leasedFetchTool` and already carries it, and a run the worker does not drive returned above.
             const leased = withExecLease(withExecWorld(o.tools));
-            return { worker, withheld: o.withheld, tools: runsInWorker(p, "fetch_url") ? withFetchLease(leased) : leased };
+            return { worker, withheld: o.withheld, tools: leased };
         };
         const defsOf = (tools: StartRunPayload["tools"]) => tools.map(t => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
         let offer = offerFor(byWorker());
