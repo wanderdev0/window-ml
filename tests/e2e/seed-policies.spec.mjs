@@ -1,6 +1,8 @@
 // seed-policies.spec.mjs — `runOnce`'s `policies` option: GLOBAL policies in place before a run starts (observe, the bench and
 // converse start from a policy this way), against the fake model and the policies demo site (origin B).
 //
+// A UI run (`surface: "hud"`), because a run the worker hosts is the one policies govern.
+//
 // The call that is gated is a `fetch_url` of B from a page on origin A: with no policy it raises an approval card, with a seeded
 // `allow` it runs under that policy, with a seeded `deny` it is refused. The worker's own read of storage is the judge of what
 // a rule is worth, so a malformed rule is seeded as given and read back as dropped.
@@ -22,7 +24,7 @@ const rule = (effect, label) => ({ consumer: "fetch", effect, source: `(c) => c.
 async function fetchRun(extra = {}) {
     const lines = [];
     const run = await runOnce({
-        task: "Fetch the other page and say done.", start: "/step3", tools: ["fetch_url"], focusSidebar: false, timeoutMs: 60000,
+        task: "Fetch the other page and say done.", start: "/step3", surface: "hud", focusSidebar: false, timeoutMs: 60000,
         script: [{ tool: "fetch_url", args: { url: `${siteB.url}/other` } }, { content: "done" }],
         log: (l) => lines.push(l), ...extra,
     });
@@ -75,7 +77,7 @@ test("each seeded rule is logged as kept or dropped", async () => {
 
 // --- nothing else changes ---
 
-test("option absent: the key is absent in storage once the run is set up, and the worker was not restarted", async () => {
+test("option absent: the key is absent in storage once the run is set up", async () => {
     let seen = null;
     await fetchRun({ afterSeed: async (ext) => { seen = await ext.sw.evaluate(() => chrome.storage.local.get("ml_policies_global")); } });
     expect(seen, "afterSeed ran").not.toBeNull();
