@@ -707,3 +707,18 @@ messaging, not what happened to the call.
 Paid only by a call a stopped worker never answered, once, in the cell's error (the model reads it only through the
 cell's output); nothing is added to any prompt. "It may not have run" is the true claim: the document cannot tell a
 call that waited on a card from one whose effect already happened.
+
+## 2026-12-18: a cell that could not be sent to its sandbox (`CELL_NOT_SENT`, `src/js-sandbox/js-host.ts`)
+
+When the post that hands a cell's code to its sandbox worker throws (a structured-clone or an allocation failure), the
+cell is answered with one sentence, from both sandboxes: the `python_exec` result's error and the JS cell's message.
+Before, the Python cell read the browser's own error text (a `DataCloneError` naming `postMessage`), and the JS cell
+read nothing, or was answered only by its kill.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `Not run: this cell could not be sent to the sandbox. Nothing of it ran; the next cell runs as usual.` | 100 | ~25 |
+
+Paid only by a cell whose entry post threw, once, in the cell's result (the model reads it only there); nothing is added
+to any prompt. By ruling it names no cause and gives no size advice: the document cannot tell a clone failure from an
+allocation failure, and a guess at either would send the model after the wrong fix.
