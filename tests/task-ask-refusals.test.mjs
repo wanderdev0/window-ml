@@ -17,7 +17,7 @@ globalThis.chrome = {
     tabs: {},
 };
 const { hostTaskAsks, raiseAsk, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
-const { detachTask, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
+const { detachTask, taskRowsOf, hydrateTasks } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
 // No real timer: an ask that waits when it should have been refused fails its row instead of holding the run for minutes.
@@ -119,6 +119,17 @@ test("on_ask is kept on the task row, and only as \"refuse\"", () => {
     assert.equal("onAsk" in rows.get(d), false);
 });
 
+test("on_ask \"refuse\" is read back from a stored row", async () => {
+    const runId = `run-r-${++n}`;
+    const get = chrome.storage.session.get;
+    const row = (id, onAsk) => ({ v: 1, id, tool: "python_exec", startedMs: 1, leaseMs: 1, expectMs: null, status: "done", result: null, text: "ok", delivered: false, code: null, ...(onAsk ? { onAsk } : {}) });
+    chrome.storage.session.get = async () => ({ [`ml_tasks:${runId}`]: [row("t-a", "refuse"), row("t-b")] });
+    try { await hydrateTasks(runId); } finally { chrome.storage.session.get = get; }
+    const rows = new Map(taskRowsOf(runId).map((r) => [r.id, r]));
+    assert.equal(rows.get("t-a").onAsk, "refuse");
+    assert.equal("onAsk" in rows.get("t-b"), false);
+});
+
 // --- Deny the rest, for a call made after it ---
 
 test("after Deny the rest, the task's next call is refused at once, one settled record, no card; another task still asks", async () => {
@@ -137,6 +148,26 @@ test("after Deny the rest, the task's next call is refused at once, one settled 
         const p = call(c, other);
         await flush();
         assert.equal(keysOf(c.runId).length, 1, "Deny the rest is that task's only");
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        assert.equal((await p).allowed, true);
+    } finally { c.unhost(); }
+});
+
+test("Deny the rest on one task leaves another task's asks alone, even one whose state the run already holds", async () => {
+    const c = run();
+    try {
+        const other = task(c.runId);
+        const before = call(c, other);
+        await flush();
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        await before;
+        const first = call(c);
+        await flush();
+        resolveApproval(keysOf(c.runId)[0], { approved: false, rest: true, source: "user" });
+        await first;
+        const p = call(c, other, "https://api.example/2");
+        await flush();
+        assert.equal(keysOf(c.runId).length, 1, "the other task still asks");
         resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
         assert.equal((await p).allowed, true);
     } finally { c.unhost(); }
@@ -259,5 +290,23 @@ test("a run with 8 task asks waiting refuses a 9th task's call for the limit, wi
         assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS, "the first task's queued call took its place");
         for (const k of keysOf(c.runId)) resolveApproval(k, { approved: false, source: "user" });
         await Promise.all([...waiting, queued]);
+    } finally { c.unhost(); }
+});
+
+test("a call queued behind a showing ask is not counted toward the run's 8: with 7 showing and one queued, an 8th task still asks", async () => {
+    const c = run();
+    try {
+        const ids = [c.id, ...Array.from({ length: MAX_WAITING_TASK_ASKS - 2 }, () => task(c.runId))];
+        const waiting = ids.map((id) => call(c, id));
+        await flush();
+        const queued = call(c, c.id, "https://api.example/2");
+        await flush();
+        assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS - 1);
+        const eighth = task(c.runId);
+        const p = call(c, eighth, "https://api.example/8");
+        await flush();
+        assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS, "the 8th shows");
+        for (let i = 0; i < 3; i++) { for (const k of keysOf(c.runId)) resolveApproval(k, { approved: false, source: "user" }); await flush(); }
+        await Promise.all([...waiting, queued, p]);
     } finally { c.unhost(); }
 });
