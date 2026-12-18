@@ -114,12 +114,13 @@ test("an unstable ENUM still accepts a value added later — the case tagging al
 
 test("a field typed by an @unstable alias keeps its OWN description beside the unstable note", () => {
     // The inlined alias's node carries the note as `description`, and spreading it after the field's JSDoc
-    // overwrote that JSDoc: these three fields published only the note, losing what the field means.
+    // overwrote that JSDoc: these four fields published only the note, losing what the field means.
     const schema = buildSchema();
     const cases = [
-        ["ExportStep", "renderIn", "rich render for the In slot"],
-        ["ExportStep", "renderOut", "rich render for the Out slot"],
+        ["ExportStep", "renderIn", "Visualisation of the CALL"],
+        ["ExportStep", "renderOut", "Visualisation of the RESULT"],
         ["ExportEvent", "kind", "What kind of thing happened"],
+        ["ExportedAsk", "taskEnd", "Only with `state` \"ended\" on a task ask"],
     ];
     for (const [def, field, own] of cases) {
         const d = schema.$defs[def].properties[field].description ?? "";
