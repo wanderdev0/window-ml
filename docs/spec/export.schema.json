@@ -2892,16 +2892,25 @@
           "additionalProperties": true
         },
         "state": {
-          "type": "string",
-          "enum": [
-            "pending",
-            "allowed",
-            "denied",
-            "cancelled",
-            "timeout",
-            "unattended",
-            "ended",
-            "limit"
+          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "pending",
+                "allowed",
+                "denied",
+                "cancelled",
+                "timeout",
+                "unattended",
+                "ended",
+                "limit"
+              ]
+            },
+            {
+              "type": "string",
+              "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others."
+            }
           ]
         },
         "why": {
@@ -2994,6 +3003,19 @@
               "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others."
             }
           ]
+        },
+        "by": {
+          "description": "Set when a policy added or changed while the ask waited answered it (`state` \"allowed\" or \"denied\"): the policy's label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it.",
+          "type": "object",
+          "properties": {
+            "policy": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "policy"
+          ],
+          "additionalProperties": true
         }
       },
       "required": [

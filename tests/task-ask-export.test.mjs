@@ -235,8 +235,92 @@ test("an export carrying a taskEnd this schema does not know still validates", a
     assert.deepEqual(validate(doc, buildSchema()), []);
 });
 
+// AskState is @unstable, so the schema keeps its enum open: a state a newer runtime adds, which a reader shows as
+// "Ended.", still validates.
+test("an export carrying an ask state this schema does not know still validates", async () => {
+    const { buildSchema } = await import("../scripts/gen-export-schema.mjs");
+    const { validate } = await import("./helpers-validate.mjs");
+    const doc = JSON.parse(JSON.stringify(sessionToJson(session([ask({ state: "withdrawn" })]))));
+    assert.equal(doc.session.taskAsks[0].state, "withdrawn", "positive control: the record reached the export");
+    assert.deepEqual(validate(doc, buildSchema()), []);
+});
+
 test("the states the spec gives a task ask no line for have none, and the Markdown export falls back to the nested ask's words", () => {
     for (const state of ["unattended", "cancelled", "limit"]) assert.equal(taskAskLine(ask({ state }), "settled"), null, state);
     const { md } = serializeSession(session([ask({ state: "unattended", answeredAt: undefined })]));
     assert.match(md, /Task t1 asked \(sh: git status\): refused: nobody to ask in this run \(never ran\)/);
+});
+
+// --- `by`: an ask a policy answered while it waited (ASYNC_CALLS.md, "Re-judged when a policy changes") ---
+
+// What main wrote before `by` existed: the same asks with no such field. Each reads exactly as before.
+const BEFORE_BY = {
+    taskAllowed: ask({ state: "allowed" }),
+    taskDenied: ask({ id: "q2", state: "denied", note: "the policy \"no git\" refuses it" }),
+    nestedAllowed: { id: "n1", kind: "sh", facts: { argv: ["git", "status"] }, state: "allowed", raisedAt: 1000, answeredAt: 4000 },
+    nestedDenied: { id: "n2", kind: "sh", facts: { argv: ["git", "status"] }, state: "denied", raisedAt: 1000, answeredAt: 4000, note: "the policy \"no git\" refuses it" },
+};
+const MALFORMED_BY = [null, "no git", 7, true, [], ["no git"], {}, { policy: 7 }, { policy: null }, { policy: {} }, { policy: ["no git"] }, { label: "no git" }];
+
+test("by: a task ask a policy answered reads the spec's line, allowed and denied", () => {
+    assert.equal(taskAskLine(ask({ state: "allowed", by: { policy: "every fetch" } }), "settled"), "Answered by a policy: the policy \"every fetch\" allows it.");
+    assert.equal(taskAskLine(ask({ state: "denied", by: { policy: "no git" }, note: "the policy \"no git\" refuses it" }), "settled"), "Answered by a policy: the policy \"no git\" refuses it.");
+});
+
+test("by: a policy's denial of a task ask prints its sentence once in the Markdown export: no note tail; the JSON export keeps note and by both", () => {
+    const a = ask({ state: "denied", by: { policy: "no git" }, note: "the policy \"no git\" refuses it" });
+    const { md } = serializeSession(session([a]));
+    assert.ok(md.includes("Task t1 asked (sh: git status): Answered by a policy: the policy \"no git\" refuses it."), md);
+    assert.equal(md.split("refuses it").length - 1, 1, "the sentence once");
+    const out = sessionToJson(session([a])).session.taskAsks[0];
+    assert.deepEqual([out.note, out.by], [a.note, { policy: "no git" }]);
+});
+
+test("by: an attached ask a policy allowed names it in the Markdown export; a policy's denial keeps today's line; the JSON export keeps by", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    const { exportedAsks } = await import("../src/sidebar/export/export-json.ts");
+    assert.equal(askNote({ ...BEFORE_BY.nestedAllowed, by: { policy: "git is fine" } }), "asked (sh: git status): allowed by the policy \"git is fine\" after 3 s");
+    assert.equal(askNote({ ...BEFORE_BY.nestedDenied, by: { policy: "no git" } }), askNote(BEFORE_BY.nestedDenied), "no second naming of the policy");
+    assert.deepEqual(exportedAsks([{ ...BEFORE_BY.nestedAllowed, by: { policy: "git is fine" } }])[0].by, { policy: "git is fine" });
+});
+
+test("by, the upgrade: an ask saved before `by` existed reads exactly as it did, task and attached, line and export", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    assert.equal(taskAskLine(BEFORE_BY.taskAllowed, "settled"), "Approved.");
+    assert.equal(taskAskLine(BEFORE_BY.taskDenied, "settled"), "Denied.");
+    assert.equal(askNote(BEFORE_BY.nestedAllowed), "asked (sh: git status): allowed by user after 3 s");
+    assert.equal(askNote(BEFORE_BY.nestedDenied), "asked (sh: git status): denied by user after 3 s — “the policy \"no git\" refuses it”");
+    const { md } = serializeSession(session([BEFORE_BY.taskAllowed, BEFORE_BY.taskDenied]));
+    assert.ok(md.includes("Task t1 asked (sh: git status): Approved."));
+    assert.ok(md.includes("Task t1 asked (sh: git status): Denied. — “the policy \"no git\" refuses it”"), "the note tail, as before");
+    const { buildSchema } = await import("../scripts/gen-export-schema.mjs");
+    const { validate } = await import("./helpers-validate.mjs");
+    assert.deepEqual(validate(JSON.parse(JSON.stringify(sessionToJson(session([BEFORE_BY.taskAllowed])))), buildSchema()), []);
+    assert.deepEqual(validate(JSON.parse(JSON.stringify(sessionToJson(session([ask({ state: "allowed", by: { policy: "every fetch" } })])))), buildSchema()), [], "and one with by validates");
+});
+
+test("by: one that is not an object with a string policy is ignored by every reader: the line is today's", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    const { saidOf } = await import("../src/shell/sh-entries.ts");
+    for (const by of MALFORMED_BY) {
+        const w = JSON.stringify(by);
+        assert.equal(taskAskLine(ask({ state: "allowed", by }), "settled"), "Approved.", w);
+        assert.equal(taskAskLine(ask({ state: "denied", by, note: "x" }), "settled"), "Denied.", w);
+        assert.equal(askNote({ ...BEFORE_BY.nestedAllowed, by }), askNote(BEFORE_BY.nestedAllowed), w);
+        assert.equal(saidOf({ state: "allowed", by }), "allowed", w);
+        assert.ok(serializeSession(session([ask({ state: "denied", by, note: "kept" })])).md.includes("Denied. — “kept”"), `${w}: the note tail stays`);
+    }
+});
+
+test("by on a state no policy answers (a timeout, an end) changes nothing: only allowed and denied name a policy", () => {
+    assert.equal(taskAskLine(ask({ state: "timeout", by: { policy: "p" } }), "settled"), "No one answered in time: denied.");
+    assert.equal(taskAskLine(ask({ state: "ended", taskEnd: "finished", by: { policy: "p" } }), "settled"), "The cell ended before you answered: it finished.");
+});
+
+test("by: the label is never markup in the HTML export", async () => {
+    const { sessionToHtml } = await import("../src/sidebar/export/export.ts");
+    const label = "<img src=x onerror=alert(1)> **bold** [l](javascript:x)";
+    const html = sessionToHtml(session([ask({ state: "allowed", by: { policy: label } })]), "t");
+    assert.ok(!html.includes("<img src=x"), "no element from the label");
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"), "drawn as text");
 });

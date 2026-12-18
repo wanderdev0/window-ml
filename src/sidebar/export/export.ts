@@ -18,7 +18,7 @@ import katexCss from "katex/dist/katex.min.css";
 import { sessionMap, turnsRun, config } from "../store";
 import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, serializeSessionJson } from "./export-json";
-import { taskAskLine, taskAskLook } from "../../task-asks";
+import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
 import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
@@ -639,7 +639,9 @@ function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
     const outcome = a.refused ? "refused without a card" : line ?? (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
     const n = a.refusedCount;
     const count = typeof n === "number" && n > 0 ? ` · stands for ${n} refused ${n === 1 ? "call" : "calls"}` : "";
-    d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${askNoteTail(a)}${count}`);
+    // A policy's answer is the line itself: its note (a denial's) would only say it again.
+    const tail = !a.refused && answeredByPolicy(a) !== undefined ? "" : askNoteTail(a);
+    d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${tail}${count}`);
     d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
@@ -722,7 +724,8 @@ export const ASK_NOTE: Record<import("../../contract").AskState, string> = {
  */
 export function askNote(a: import("../../contract").StepAsk): string {
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
-    const outcome = (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
+    const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
+    const outcome = policy !== undefined ? `allowed by the policy "${policy}"` : (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
     return `asked ${askSubject(a)}: ${outcome}${waited}${askNoteTail(a)}`;
 }
 

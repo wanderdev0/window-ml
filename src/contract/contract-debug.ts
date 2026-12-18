@@ -195,7 +195,10 @@ export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: nu
 export interface DebugAgentStart extends DebugBase { kind: "agent"; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
 
 /** Where a nested ask stands. `unattended`: the run had nobody to ask, so it was refused at once; `timeout`: nobody
- *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often. */
+ *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often.
+ *  @unstable INTERNAL, and reachable from the published JSON export — a newer runtime may add a state, which a reader
+ *  shows as "Ended." with no buttons; the generated `docs/spec/export.schema.json` marks it open rather than pinning it.
+ *  Adding to it is NOT a breaking export change. */
 export type AskState = "pending" | "allowed" | "denied" | "cancelled" | "timeout" | "unattended" | "ended" | "limit";
 
 /** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for
@@ -281,6 +284,10 @@ export interface StepAsk {
      *  ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not);
      *  `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
     taskEnd?: TaskAskEnd;
+    /** Set when a policy added or changed while the ask waited answered it (`state` "allowed" or "denied"): the policy's
+     *  label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the
+     *  card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it. */
+    by?: { policy: string };
     /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
      *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
      *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
