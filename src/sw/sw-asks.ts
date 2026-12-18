@@ -24,7 +24,7 @@ import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
-import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, takeStoredTaskAsks, taskEndDecided, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
+import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn } from "../ask-site";
 export { ASK_ID, approvalKey } from "../approval-key";
 
@@ -520,9 +520,10 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
 
 /**
  * Settle each task ask an earlier worker left waiting (ASYNC_CALLS.md, "After a worker eviction"): `ended`, with `taskEnd`
- * `ask-lost` when its task survived and `restart` when it did not, each once, one event each, and nothing performed. The
- * run must be hosted: {@link hostTaskAsks} starts it, and a task's call settles the ones already read without waiting for
- * it; a run not hosted keeps its stored asks for when it is. A second call while one runs gets the same answer. It never
+ * its task's end as the row reads back (`ask-lost` only when the task survived), each once, one event each, and nothing
+ * performed. The run must be hosted, both when it starts and when the read-back is done: {@link hostTaskAsks} starts it,
+ * and a task's call settles the ones already read without waiting for it; a run not hosted, or unhosted while it read
+ * back, keeps its stored asks for when it is. A second call while one runs gets the same answer. It never
  * rejects: a failure settles what it can and answers what it settled.
  * @param runId the run
  * @returns how many it settled
@@ -531,7 +532,9 @@ export function sweepTaskAsks(runId: string): Promise<number> {
     if (!taskRuns.has(runId)) return Promise.resolve(0);
     const inFlight = sweeping.get(runId);
     if (inFlight) return inFlight;
-    const p = takeStoredTaskAsks(runId).then((taken) => settleStored(runId, taken), () => 0).finally(() => { sweeping.delete(runId); });
+    // Hosted or not is decided when the read-back is done, not only now: the read can wait on the sandbox, and an unhost
+    // meanwhile leaves the stored asks on their rows for the next host instead of closing them with no event.
+    const p = hydrateTasks(runId).then(() => (taskRuns.has(runId) ? settleStored(runId, takeReadTaskAsks(runId)) : 0), () => 0).finally(() => { sweeping.delete(runId); });
     sweeping.set(runId, p);
     return p;
 }

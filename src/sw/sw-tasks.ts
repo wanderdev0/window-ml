@@ -156,7 +156,7 @@ export interface StoredTask {
      *  the task runs, so its end clears it; absent on every row stored before it, read as not denied. */
     rest?: true;
     /** Its ask showing a card now, as the `agent-task-ask` event keeps it (the stored scrub's copy, `state: "pending"`): set
-     *  when the card shows, cleared when it settles, and settled by {@link takeStoredTaskAsks}'s caller after a restart.
+     *  when the card shows, cleared when it settles, and settled by the sweep (sw-asks.ts `sweepTaskAsks`) after a restart.
      *  A queued ask is never here. */
     askWaiting?: StepAsk;
 }
@@ -168,8 +168,9 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     rest?: true;
     /** {@link StoredTask.askWaiting} */
     askWaiting?: StepAsk;
-    /** Orphaned by this worker's read-back: a waiting ask stored on it settles `restart`, not `ask-lost`. Never stored. */
-    restartOrphan?: true;
+    /** How the read-back's probe found a cell that ended while no worker listened, before its end settles the task: what a
+     *  waiting ask stored on it closes with, so the take never reads such a cell as still running. Never stored. */
+    readStatus?: TaskStatus;
     /** Its `askWaiting` came from storage (an earlier worker's), not from an ask this worker shows. Never stored. */
     askRead?: true;
     /** {@link StoredTask.summary} */
@@ -645,7 +646,7 @@ async function readBack(runId: string): Promise<void> {
         }
         changed = true;
         const orphan = (why: string, text: string) => {
-            mine!.set(r.id, { ...base, status: "orphaned", endedMs: now, text, restartOrphan: true, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended */ }) } });
+            mine!.set(r.id, { ...base, status: "orphaned", endedMs: now, text, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended */ }) } });
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: why, ms: now - base.startedMs, detail: { id: r.id, tool: r.tool } });
         };
         if (r.ref?.kind === "sh") {
@@ -663,7 +664,7 @@ async function readBack(runId: string): Promise<void> {
         if (mine.has(r.id)) continue;
         const live = r.ref?.kind === "py" ? py?.attach(runId, r) : null;
         if (!live) { orphan("worker-restart", "the service worker restarted and this task could not be attached again, so its outcome is not known."); continue; }
-        const t: Task = { ...base, exec: live.exec, settle: live.settle };
+        const t: Task = { ...base, exec: live.exec, settle: live.settle, ...(ended ? { readStatus: ended.outcome.status } : {}) };
         mine.set(r.id, t);
         watch(runId, t);
         if (ended) {
@@ -910,7 +911,7 @@ export function taskRowsOf(runId: string): StoredTask[] {
 export function noteTaskAsk(runId: string, id: string, change: { askWaiting: StepAsk } | { cleared: string } | { rest: true }): void {
     const t = tasks.get(runId)?.get(id);
     if (!t) return;
-    // An ask read back from storage is the sweep's alone ({@link takeStoredTaskAsks}).
+    // An ask read back from storage is the sweep's alone ({@link takeReadTaskAsks}).
     if ("cleared" in change) { if (t.askRead || t.askWaiting?.id !== change.cleared) return; t.askWaiting = undefined; }
     else if (t.status !== "running") return;
     else if ("rest" in change) t.rest = true;
@@ -927,31 +928,34 @@ export function storedTaskAsksLeft(runId: string): boolean {
     return false;
 }
 
+/** A waiting ask an earlier worker stored, taken for settling, with the end it closes with ({@link storedAskEnd}). */
+export interface StoredTaskAsk { taskId: string; ask: StepAsk; end: "ask-lost" | "restart" | "finished" | "cancelled" }
+
 /**
- * Take each waiting ask a run's rows held in storage when this worker read them back (ASYNC_CALLS.md, "After a worker eviction"), once:
- * each is cleared from its row as it is taken, so a second call takes nothing. `restart` when this worker's read-back
- * orphaned the task, `ask-lost` otherwise (the task survived, and only the ask was lost). An ask whose `expiresAt` has
- * passed is taken all the same: the restart ended it, not its clock.
- * @param runId the run, read back first
+ * The end a stored waiting ask closes with: its task's end as the row reads back, the probe's answer first (ASYNC_CALLS.md,
+ * "After a worker eviction"). `ask-lost` while the task runs on; `finished` for done and `cancelled` for cancelled (a
+ * cancel the page's change or the run's end made reads `cancelled` too); `restart` for anything else.
+ * @param t the task, read back
  */
-export async function takeStoredTaskAsks(runId: string): Promise<StoredTaskAsk[]> {
-    await hydrateTasks(runId);
-    return takeReadTaskAsks(runId);
+function storedAskEnd(t: Task): StoredTaskAsk["end"] {
+    const status = t.readStatus ?? t.status;
+    return status === "running" ? "ask-lost" : status === "done" ? "finished" : status === "cancelled" ? "cancelled" : "restart";
 }
 
-/** A waiting ask an earlier worker stored, taken for settling: `restart` when the read-back orphaned its task. */
-export interface StoredTaskAsk { taskId: string; ask: StepAsk; end: "ask-lost" | "restart" }
-
 /**
- * {@link takeStoredTaskAsks} for the rows read back so far, at once: no read, no wait. A row the read-back has not reached
- * yet (it may be asking the sandbox about a cell) is left for the sweep.
+ * Take each waiting ask a run's rows held in storage when this worker read them back (ASYNC_CALLS.md, "After a worker
+ * eviction"), for the rows read back so far, at once: no read, no wait. Each is cleared from its row as it is taken, so a
+ * second call takes nothing, and closes with its task's end as the row reads back ({@link storedAskEnd}): `ask-lost` only
+ * when the task survived and only the ask was lost. An ask whose `expiresAt` has passed is taken all the same: the
+ * restart ended it, not its clock. A row the read-back has not reached yet (it may be asking the sandbox about a cell) is
+ * left for the sweep.
  * @param runId the run
  */
 export function takeReadTaskAsks(runId: string): StoredTaskAsk[] {
     const out: StoredTaskAsk[] = [];
     for (const t of tasks.get(runId)?.values() ?? []) {
         if (!t.askWaiting || !t.askRead) continue;
-        out.push({ taskId: t.id, ask: t.askWaiting, end: t.restartOrphan ? "restart" : "ask-lost" });
+        out.push({ taskId: t.id, ask: t.askWaiting, end: storedAskEnd(t) });
         t.askWaiting = undefined;
         t.askRead = undefined;
     }
