@@ -306,3 +306,14 @@ test("by: an answered non-call ask a policy allowed names it on its line under t
     assert.ok(done.textContent.includes(`allowed by the policy "${label}"`), done.textContent);
     assert.equal(w.shadow.querySelector("#x"), null, "the label is text, never markup");
 });
+
+test("by: a denied ask that carries a `by` keeps the denied word on its line and names no policy", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("askbyd", "read the page"));
+    await w.dispatch(running("askbyd", [ask({ kind: "fetch", facts: { url: "https://site.example/a" }, state: "denied", answeredAt: 4000, by: { policy: "no fetches" } })]));
+    await open(w);
+    const done = w.shadow.querySelector(".astep-ask-done");
+    assert.ok(done, "positive control: the answered ask draws its line");
+    assert.match(done.textContent, /: denied after 3 s/);
+    assert.doesNotMatch(done.textContent, /policy|no fetches/);
+});
