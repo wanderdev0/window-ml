@@ -893,7 +893,7 @@ jobs:
               exit "$rc"
             fi
             echo "assembleRelease attempt $attempt: failed with status code 429 (exit $rc)"
-            # Two observed 429 windows on main outlasted 60 s + 240 s (still 429 5m44s and 5m43s after the first
+            # Two observed 429 windows on main outlasted 60 s + 240 s (both still 429 about 5m44s after the first
             # failure; its upper bound is unknown), so space the retries wider. One job, so no jitter.
             if [ "$attempt" -eq 1 ]; then
               echo "waiting 360 s before attempt 2"
