@@ -58,7 +58,11 @@ export function onDraftsNotSaved(cb: () => void): () => void {
 
 function noteFailure(e: unknown, memory = false): void {
     if (memory) memoryOnly = true;
-    notSaved = clampReason(e instanceof Error && e.message ? e.message : String(e)) || "storage error";
+    let text = "";
+    // A rejection can be anything, including a value `String` throws on (`Object.create(null)`): never let the reason
+    // be what breaks the queue.
+    try { text = e instanceof Error && e.message ? e.message : String(e); } catch { /* no text to give */ }
+    notSaved = clampReason(text) || "storage error";
     for (const cb of reasonListeners) cb();
 }
 
@@ -66,9 +70,11 @@ function noteFailure(e: unknown, memory = false): void {
  *  false when it failed (the reason is recorded) or the store is memory-only. */
 function enqueue(storageKey: string, op: () => Promise<void>): Promise<boolean> {
     if (memoryOnly) return Promise.resolve(false);
-    const run = (tails.get(storageKey) ?? Promise.resolve(true)).then(async () => {
+    // The tail is caught before chaining, so even a write that failed in a way nothing foresaw cannot skip the ones
+    // queued behind it.
+    const run = (tails.get(storageKey) ?? Promise.resolve(true)).catch(() => false).then(async () => {
         if (memoryOnly) return false;
-        try { await op(); return true; } catch (e) { noteFailure(e); return false; }
+        try { await op(); return true; } catch (e) { try { noteFailure(e); } catch { /* the write failed; that is recorded or not, but it never rejects */ } return false; }
     });
     tails.set(storageKey, run);
     void run.then(() => { if (tails.get(storageKey) === run) tails.delete(storageKey); });

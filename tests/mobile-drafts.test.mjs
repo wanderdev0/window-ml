@@ -30,6 +30,14 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 beforeEach(() => { store.clear(); globalThis.__mobileDraftsHook = undefined; });
 
+/** Wait until `cond()` holds, a turn of the event loop at a time (at most 2 s, then fail the row). */
+async function waitFor(cond) {
+    for (const end = Date.now() + 2000; !cond();) {
+        if (Date.now() > end) throw new Error("waitFor: the condition never held");
+        await new Promise((r) => setTimeout(r, 1));
+    }
+}
+
 // --- typing and reading back ---
 
 test("a draft is saved as typed, per session, and an emptied box leaves nothing in storage", async () => {
@@ -208,6 +216,28 @@ test("a failing setItem or removeItem leaves no unhandled rejection, sets the re
     } finally { process.off("unhandledRejection", onStray); }
 });
 
+test("a write rejected with a value that cannot be made a string does not jam the key: the next write lands, nothing is unhandled", async () => {
+    const stray = [];
+    const onStray = (e) => stray.push(e);
+    process.on("unhandledRejection", onStray);
+    try {
+        const D = await start();
+        let sets = 0;
+        // `String(Object.create(null))` throws: no toString, no Symbol.toPrimitive.
+        globalThis.__mobileDraftsHook = async (op) => { if (op === "setItem" && sets++ === 0) throw Object.create(null); };
+        D.saveDraft("rt:a", "one");
+        D.saveDraft("rt:a", "two");
+        await D.draftsSettled().catch(() => {});
+        await settle(); await settle();
+        assert.equal(store.get("wml-draft:rt:a"), "two", "the write queued behind the bad one still ran");
+        assert.equal(D.draftsNotSaved(), "storage error");
+        D.saveDraft("rt:a", "three");
+        await D.draftsSettled();
+        assert.equal(store.get("wml-draft:rt:a"), "three");
+        assert.deepEqual(stray, []);
+    } finally { process.off("unhandledRejection", onStray); }
+});
+
 test("a change to the reason is announced to a listener, which can unsubscribe", async () => {
     const D = await start();
     let n = 0;
@@ -248,20 +278,31 @@ test("startup loads that fail are each caught: the rest still run and the start 
 
 test("a slow setItem finishing after a later removeItem does not bring the draft back: storage ends as the last save", async () => {
     const D = await start();
-    globalThis.__mobileDraftsHook = async (op) => { if (op === "setItem") await new Promise((r) => setTimeout(r, 40)); };
+    // Only the FIRST setItem is slow, and the assertion waits until it has landed if it ran: without the
+    // queue the removeItem lands first and the stale setItem lands after it, bringing the draft back.
+    let sets = 0, landed = 0;
+    globalThis.__mobileDraftsHook = async (op) => { if (op === "setItem" && sets++ === 0) { await new Promise((r) => setTimeout(r, 40)); landed++; } };
     D.saveDraft("rt:a", "typed");
+    await waitFor(() => sets === 1); // the setItem is in flight when the box is emptied
     D.saveDraft("rt:a", "");
     await D.draftsSettled("rt:a");
+    await waitFor(() => landed === 1);
+    await new Promise((r) => setImmediate(r));
     assert.equal(store.has("wml-draft:rt:a"), false);
     assert.equal(D.draftOf("rt:a"), "");
 });
 
 test("two saves with the first slower: the last text wins in storage", async () => {
     const D = await start();
-    globalThis.__mobileDraftsHook = async (op) => { if (op === "setItem" && !store.size) await new Promise((r) => setTimeout(r, 40)); };
+    // A call counter makes only the first setItem slow; the assertion waits until it has landed (see the row above).
+    let sets = 0, landed = 0;
+    globalThis.__mobileDraftsHook = async (op) => { if (op === "setItem" && sets++ === 0) { await new Promise((r) => setTimeout(r, 40)); landed++; } };
     D.saveDraft("rt:a", "first");
+    await waitFor(() => sets === 1); // the first setItem is in flight when the second save is made
     D.saveDraft("rt:a", "second");
     await D.draftsSettled();
+    await waitFor(() => landed === 1);
+    await new Promise((r) => setImmediate(r));
     assert.equal(store.get("wml-draft:rt:a"), "second");
 });
 
