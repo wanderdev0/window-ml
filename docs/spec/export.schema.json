@@ -196,6 +196,13 @@
           "items": {
             "$ref": "#/$defs/ExportResume"
           }
+        },
+        "taskAsks": {
+          "description": "A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written (ExportedAsk), with `task` naming its task and the step it was detached from. On the session, never on a step. A waiting one (`state` \"pending\") has its facts withheld; whether it can still be answered is the reader's to decide, from `expiresAt` and whether the run is live, and an export is read with no live run.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportedAsk"
+          }
         }
       },
       "required": [
@@ -2965,15 +2972,23 @@
           "type": "number"
         },
         "taskEnd": {
-          "description": "Only with `state` \"ended\" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not); `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost.",
-          "type": "string",
-          "enum": [
-            "finished",
-            "cancelled",
-            "run-ended",
-            "page-left",
-            "restart",
-            "ask-lost"
+          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "finished",
+                "cancelled",
+                "run-ended",
+                "page-left",
+                "restart",
+                "ask-lost"
+              ]
+            },
+            {
+              "type": "string",
+              "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others."
+            }
           ]
         }
       },
