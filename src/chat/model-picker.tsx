@@ -110,7 +110,7 @@ export function ModelPicker({ models, value, onChange, head }: { models: readonl
                 <div {...p.popProps} class="chat-menu tp-pop" aria-label="Model">
                     <input {...p.filterProps} placeholder="Filter models" aria-label="Filter models" />
                     {defaultShown(q) ? (
-                        <div class="tp-fixed">
+                        <>
                             <button type="button" role="option" aria-selected={value === ""} {...p.row("")} {...(dflt ? cutTip(dflt.id, true) : {})}>
                                 <span class="tp-title">{dflt ? dflt.id : "The runtime's default"}</span>
                                 <span class="tp-host tp-default">default</span>
@@ -118,7 +118,7 @@ export function ModelPicker({ models, value, onChange, head }: { models: readonl
                                 {value === "" ? <span class="tp-check" aria-hidden="true"><IconCheck /></span> : null}
                             </button>
                             {list.length ? <div class="tp-rule" role="separator" /> : null}
-                        </div>
+                        </>
                     ) : null}
                     <div class="tp-list">
                         {list.map((id, i) => (

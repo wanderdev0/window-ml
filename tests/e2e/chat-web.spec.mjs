@@ -1856,13 +1856,17 @@ test("the start row fits one line at the start box's full width, however long th
     await page.close();
 });
 
-// --- a picker's scrollbar never moves its text: space is reserved for it ---
+// --- a picker's scrollbar never moves its text, and takes no room beside the rows ---
 //
-// A list long enough to scroll draws a scrollbar, and filtering it short takes the scrollbar away. Without reserved
-// space the rows' text and the popup shift by the scrollbar's width at that moment. Both pickers share `.tp-list`.
+// A list long enough to scroll draws a scrollbar, and filtering it short takes the scrollbar away. The bar lives in the
+// popup's right-hand padding (`.tp-list`), so the rows are the popup's inner width with a bar or without one: nothing
+// shifts, the rows above the list end where its rows end, and no empty strip sits beside the rows. Every picker that
+// uses `.tp-list` is measured: Model and Where it runs (rows above the list, filtered short), Kind and Device (short
+// lists that must keep their width).
 
 /** A page in a browser that draws CLASSIC scrollbars: headless Chromium hides them (`--hide-scrollbars`), and a hidden
- *  scrollbar takes no room, so it cannot show a shift. */
+ *  scrollbar takes no room, so it cannot show a shift. The list's bar is a styled `::-webkit-scrollbar`, which is never
+ *  an overlay bar, so it has width on macOS too; `scrolls` asserts that before anything is compared. */
 async function openWithScrollbars(viewport) {
     const own = await chromium.launch({ channel: "chromium", ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-features=OverlayScrollbar"] });
     const page = await own.newPage({ viewport });
@@ -1885,42 +1889,56 @@ async function askAgain(page) {
     await expect(page.getByRole("button", { name: /^Where it runs/ })).toBeVisible();
 }
 
-/** Open a picker's popup with a LONG list, measure it, then filter the list down to a few rows and measure again. */
+/** The popup's geometry: its box, the right edge of its CONTENT (inside its padding), the list's bar width, and the
+ *  right edge of every row inside the list and of every row above it. */
+function measurePop(pop) {
+    return pop.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const list = el.querySelector(".tp-list");
+        const rowRight = (row) => (row.closest(".tp-rowwrap") ?? row).getBoundingClientRect().right;
+        const inList = [...list.querySelectorAll(".tp-row")].filter((x) => x.getBoundingClientRect().height > 0);
+        const above = [...el.querySelectorAll(".tp-row")].filter((x) => !list.contains(x));
+        return {
+            left: r.left, width: r.width, contentRight: r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth),
+            bar: list.offsetWidth - list.clientWidth, over: list.scrollHeight > list.clientHeight,
+            listRights: inList.map(rowRight), aboveRights: above.map(rowRight),
+            texts: Object.fromEntries([...el.querySelectorAll(".tp-title")].map((t) => [t.textContent, t.getBoundingClientRect().left])),
+        };
+    });
+}
+
+/** Every row, in the list or above it, ends at the popup's content edge: no strip reserved beside the rows. */
+function expectFlush(m, state) {
+    expect(m.listRights.length, `${state}: the list has rows`).toBeGreaterThan(0);
+    for (const right of [...m.listRights, ...m.aboveRights]) {
+        expect(Math.abs(right - m.contentRight), `${state}: a row ends at ${right}, the popup's content at ${m.contentRight}`).toBeLessThanOrEqual(0.5);
+    }
+}
+
+/** Open a picker with a LONG list, measure, filter it short, measure again: the bar is real, then gone, and nothing moved. */
 async function gutterProbe(page, { pill, listName, filterName, query, rowText }) {
     await pill.click();
     const pop = page.getByRole("listbox", { name: listName });
     await expect(pop).toBeVisible();
     await page.waitForTimeout(400);
-    const measure = () => pop.evaluate((el, text) => {
-        const r = el.getBoundingClientRect();
-        const list = el.querySelector(".tp-list");
-        const row = [...el.querySelectorAll(".tp-title")].find((t) => t.textContent.includes(text));
-        const wrap = row.closest(".tp-rowwrap") ?? row.closest(".tp-row");
-        // The right-hand end of the row (host name, pin, check) is what an unreserved scrollbar pushes left.
-        const ends = [...wrap.querySelectorAll("*")].map((e) => e.getBoundingClientRect().right);
-        return { left: r.left, width: r.width, over: list.scrollHeight > list.clientHeight, textLeft: row.getBoundingClientRect().left, rowRight: wrap.getBoundingClientRect().right, outsideRight: el.querySelector(".tp-fixed .tp-row").getBoundingClientRect().right, rightmost: Math.max(...ends) };
-    }, rowText);
-    const long = await measure();
+    const long = await measurePop(pop);
+    // The precondition: a bar that takes no room cannot show a shift, so a 0 here is a failure, never a pass.
+    expect(long.bar, "the long list draws a scrollbar that takes room").toBeGreaterThan(0);
+    expect(long.over, "the long list scrolls").toBe(true);
+    expect(long.aboveRights.length, "there is a row above the list").toBeGreaterThan(0);
     await pop.getByRole("searchbox", { name: filterName }).fill(query);
     await page.waitForTimeout(400);
-    const short = await measure();
-    return { long, short };
-}
-function expectStable({ long, short }) {
-    // A row ABOVE the scrolling list (New tab, the default model) ends where the list's rows end, scrollbar or none.
-    for (const [state, m] of [["long", long], ["short", short]]) {
-        expect(Math.abs(m.outsideRight - m.rowRight), `${state}: row outside the list ends at ${m.outsideRight}, a row inside at ${m.rowRight}`).toBeLessThanOrEqual(0.5);
-    }
-    expect(long.over, "the long list scrolls").toBe(true);
-    expect(short.over, "the filtered list does not").toBe(false);
+    const short = await measurePop(pop);
+    expect(short.over, "the filtered list does not scroll").toBe(false);
+    expectFlush(long, "long");
+    expectFlush(short, "short");
     expect(Math.abs(short.left - long.left), `popup left ${long.left} -> ${short.left}`).toBeLessThanOrEqual(0.5);
     expect(Math.abs(short.width - long.width), `popup width ${long.width} -> ${short.width}`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(short.textLeft - long.textLeft), `row text left ${long.textLeft} -> ${short.textLeft}`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(short.rowRight - long.rowRight), `row right edge ${long.rowRight} -> ${short.rowRight}`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(short.rightmost - long.rightmost), `row's rightmost content ${long.rightmost} -> ${short.rightmost}`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(short.texts[rowText] - long.texts[rowText]), `row text left ${long.texts[rowText]} -> ${short.texts[rowText]}`).toBeLessThanOrEqual(0.5);
 }
 
-test("the model picker's text and popup stay put when filtering takes its scrollbar away", async () => {
+test("the model picker's rows stay put when filtering takes its scrollbar away, and fill the popup's width", async () => {
     const { page, errors } = await openWithScrollbars(DESKTOP);
     await page.evaluate(() => {
         const f = globalThis.__chatFake;
@@ -1928,13 +1946,12 @@ test("the model picker's text and popup stay put when filtering takes its scroll
         f.models.push({ id: "qwen-short:1b", where: "local" });
     });
     await askAgain(page);
-    const probe = await gutterProbe(page, { pill: page.getByRole("button", { name: /^Model:/ }), listName: "Model", filterName: "Filter models", query: "qwen", rowText: "qwen-short" });
-    expectStable(probe);
+    await gutterProbe(page, { pill: page.getByRole("button", { name: /^Model:/ }), listName: "Model", filterName: "Filter models", query: "qwen", rowText: "qwen-short:1b" });
     expect(errors).toEqual([]);
     await page.close();
 });
 
-test("the tab picker's text and popup stay put when filtering takes its scrollbar away", async () => {
+test("the tab picker's rows stay put when filtering takes its scrollbar away, and fill the popup's width", async () => {
     const { page, errors } = await openWithScrollbars(DESKTOP);
     await page.evaluate(() => {
         const f = globalThis.__chatFake;
@@ -1942,8 +1959,24 @@ test("the tab picker's text and popup stay put when filtering takes its scrollba
         f.tabs.push({ tabId: 200, url: "https://zeta.example/", title: "Zeta short tab", active: false, windowId: 1, index: 60 });
     });
     await askAgain(page);
-    const probe = await gutterProbe(page, { pill: page.getByRole("button", { name: /^Where it runs/ }), listName: "Where it runs", filterName: "Filter tabs", query: "Zeta", rowText: "Zeta short" });
-    expectStable(probe);
+    await gutterProbe(page, { pill: page.getByRole("button", { name: /^Where it runs/ }), listName: "Where it runs", filterName: "Filter tabs", query: "Zeta", rowText: "Zeta short tab" });
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("the kind and device pickers' short lists keep the popup's full width", async () => {
+    const { page, errors } = await openWithScrollbars(DESKTOP);
+    for (const [pill, name] of [[/^Kind:/, "Kind"], [/^Device:/, "Device"]]) {
+        await page.getByRole("button", { name: pill }).click();
+        const pop = page.getByRole("listbox", { name });
+        await expect(pop).toBeVisible();
+        await page.waitForTimeout(300);
+        const m = await measurePop(pop);
+        expect(m.over, `${name}: the list does not scroll`).toBe(false);
+        expectFlush(m, name);
+        await page.keyboard.press("Escape");
+        await expect(pop).toBeHidden();
+    }
     expect(errors).toEqual([]);
     await page.close();
 });
