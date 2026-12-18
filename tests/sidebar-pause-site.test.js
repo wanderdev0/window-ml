@@ -176,6 +176,22 @@ test("two waiting asks on one line: both boxes on the row, one arrow", async () 
     assert.deepEqual(badges(w, ".r-py-in").map((b) => b.textContent), ["1", "2"]);
 });
 
+test("a boxed call the highlighter cuts into several pieces: each ask's badge sits after its box's LAST piece, not after the first", async () => {
+    const code = "import asyncio\na = ml.sh.run(['one', 'two', 3])\nb = ml.sh.run(['x'])\nawait asyncio.gather(a, b)";
+    const first = "ml.sh.run(['one', 'two', 3])";
+    const w = await show("ms3b", code, [ask({ site: spanOf(code, first) }), ask({ id: ID2, site: spanOf(code, "ml.sh.run(['x'])"), raisedAt: 1001 })]);
+    const pieces = [...w.shadow.querySelectorAll(`.r-py-in .site-box[data-ask$="${ID}"]`)];
+    assert.ok(pieces.length >= 3, `positive control: the highlighter cut the first call's box into pieces (${pieces.length})`);
+    assert.equal(pieces.map((e) => e.textContent).join(""), first);
+    for (const [id, b] of [[ID, badges(w, ".r-py-in")[0]], [ID2, badges(w, ".r-py-in")[1]]]) {
+        const before = b.previousElementSibling;
+        assert.ok(before?.classList.contains("site-box-last"), `the badge of ${id} follows the last piece of a box`);
+        assert.ok(before.getAttribute("data-ask").endsWith(id), "and the box of its own ask");
+    }
+    assert.equal(badges(w, ".r-py-in")[0].previousElementSibling, pieces[pieces.length - 1], "the first ask's badge follows its box's last piece");
+    assert.equal(boxText(w), first + "ml.sh.run(['x'])", "no badge inside a box's text");
+});
+
 test("answering one: its box, arrow and badges go and the other's stay, with no badge left to number a single one", async () => {
     const w = await show("ms3", TWO, twoAsks());
     await w.dispatch(step("ms3", TWO, twoAsks({ state: "allowed", answeredAt: 2000 })));

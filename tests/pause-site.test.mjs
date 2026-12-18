@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 
 const ROOT = "/w/deadline";
@@ -348,3 +349,108 @@ test("ml.table: the sheet ask carries the site of the call, when the cell's code
         await assert.rejects(p, (e) => e.code === "Denied");
     } finally { w.close(); unhost(); ctl.abort(); }
 });
+
+// --- a continued turn of a run: the site is checked against the code of the step's own raw seq ---
+// Under the real bundle (`dist/background.js` in node:vm, tests/helpers.js `loadBackground`): the run's second turn
+// numbers its steps past the first turn's (`seqBase`), and sw-run-host.ts looks the step's code up by the raw seq.
+
+{
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+const SITE_URL = "https://site.example/page";
+const PAGE = { url: "chrome-extension://test/sidebar/chat.html" };
+const OFFSCREEN_DOC = { ...OFFSCREEN, origin: "chrome-extension://test" };
+const T = { timeout: 60000 };
+/** Waits until `done()` holds, for at most `cap` macrotasks. */
+async function until(done, cap = 8000) { for (let i = 0; i < cap && !done(); i++) await tick(); return done(); }
+
+
+const URL_OF = (n) => `https://a.test/${n}`;
+const CALL = (n) => `ml.fetch("${URL_OF(n)}")`;
+/** The cell the first turn runs: no call of ours in it. */
+const FIRST = "x = 1";
+/** Turn two's first cell: a call of ml.fetch is NOT at the span the second cell's call is at. */
+const SECOND_A = `y = 2\nz = 3\nw = 4`;
+/** Turn two's second cell: holds its ml.fetch call where the first cell of the turn holds no call. */
+const SECOND_B = `a = 1\nr = await ${CALL("b")}`;
+
+test("in a turn that continues a run (seqBase past the first turn's steps), a site is kept against the code of its own step and dropped against another step's", T, async () => {
+    // Turn one has one python_exec step (raw seq 1), so turn two's steps are seqs 2 and 3 over raw 1 and 2. A site naming
+    // `SECOND_B`'s call is sent from BOTH of turn two's cells: only the second holds a call there.
+    const span = spanOf(SECOND_B, CALL("b"));
+    // The model, in order: turn one runs a cell and answers; turn two runs two cells and answers.
+    const script = [{ code: FIRST }, { say: "one" }, { code: SECOND_A }, { code: SECOND_B }, { say: "two" }];
+    let turn = 0, cell = 0;
+    const seen = [];   // [seq, site] of each nested fetch ask the worker raised, as its step's event shows it
+    let bg;
+    bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", autoApprovePython: true },
+        openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
+        onFetch: async (call) => {
+            if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            const step = script[turn++];
+            if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
+            if (step.say) return jsonResponse({ choices: [{ message: { content: step.say } }] });
+            return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${turn}`, type: "function", function: { name: "python_exec", arguments: JSON.stringify({ code: step.code }) } }] } }] });
+        },
+        onPyRun: async (msg) => {
+            if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
+            const i = cell++;
+            // Turn two's cells make the call, the site being the span of `SECOND_B`'s call whichever cell asks.
+            if (i > 0) await bg.send({ type: "ML_CALL", client: msg.wire.client, run: msg.wire.run, seq: 100 + i, call: "fetch", args: [URL_OF(i)], site: span }, OFFSCREEN_DOC);
+            return { ok: true, value: 1, stdout: "" };
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (msg.payload.finish || msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return {};
+            return { result: "ran on the tab" };
+        },
+    });
+    bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
+    const port = bg.connect("ml-sessions", PAGE);
+    port.send({ type: "sessions" });
+    const command = (id, c) => port.send({ type: "cmd", id, command: c });
+    const result = async (id, c) => {
+        command(id, c);
+        assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === id)), `${c.type} is answered`);
+        return port.messages.find((m) => m.type === "result" && m.id === id).result;
+    };
+    const started = await result(900, { type: "agent.start", runtime: "local", task: "probe", maxSteps: 10, target: { kind: "detached" } });
+    assert.equal(started.ok, true, JSON.stringify(started));
+    const hash = started.data.session.hash;
+    port.send({ type: "events", sub: 1, hash });
+    const session = { runtime: "local", hash };
+    let cmdId = 5000;
+    // Every nested ask is declined as soon as it shows, after its site is read off the step's event.
+    const answered = new Set();
+    const watch = setInterval(() => {
+        for (const m of port.messages) {
+            const ev = m.type === "stream" && m.message?.type === "event" ? m.message.event : null;
+            // The cell's own gate (a cell outside the dialect asks first): approved as it shows.
+            if (ev?.awaitingApproval && !answered.has(`gate:${ev.seq}`)) { answered.add(`gate:${ev.seq}`); command(++cmdId, { type: "approval.answer", session, seq: ev.seq, decision: "approve" }); }
+            for (const a of ev?.asks ?? []) {
+                if (a?.state !== "pending" || answered.has(a.id)) continue;
+                answered.add(a.id);
+                seen.push({ seq: ev.seq, kind: a.kind, site: a.site });
+                command(++cmdId, { type: "approval.answer", session, seq: ev.seq, decision: "deny", ask: a.id });
+            }
+        }
+    }, 1);
+    try {
+        const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
+        assert.ok(await until(() => turn >= 2 && !live(), 20000), "turn one ends");
+        assert.equal(seen.length, 0, "control: turn one asked nothing");
+        const sent = await result(901, { type: "session.send", session, text: "go on" });
+        assert.equal(sent.ok, true, JSON.stringify(sent));
+        assert.ok(await until(() => turn >= script.length && !live(), 30000), "turn two ends");
+    } finally { clearInterval(watch); }
+    assert.deepEqual(seen.map((a) => a.kind), ["fetch", "fetch"], "one nested ask for each of turn two's cells");
+    const [first, second] = seen;
+    assert.ok(second.seq > first.seq, "the steps are told apart by seq");
+    assert.equal(first.seq, 2, "turn two's first step is seq 2 (seqBase 1 over raw seq 1)");
+    assert.equal(first.site, undefined, "the first cell holds no call at that span: dropped");
+    assert.deepEqual(JSON.parse(JSON.stringify(second.site)), span, "the second cell holds its call there: kept");
+});
+}
