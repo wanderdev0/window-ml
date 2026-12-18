@@ -520,7 +520,8 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
 
 /**
  * Settle each task ask an earlier worker left waiting (ASYNC_CALLS.md, "After a worker eviction"): `ended`, with `taskEnd`
- * `ask-lost` when its task survived and `restart` when it did not, each once, one event each, and nothing performed. The
+ * its task's end as the row reads back (`ask-lost` only when the task survived), each once, one event each, and nothing
+ * performed. The
  * run must be hosted: {@link hostTaskAsks} starts it, and a task's call settles the ones already read without waiting for
  * it; a run not hosted keeps its stored asks for when it is. A second call while one runs gets the same answer. It never
  * rejects: a failure settles what it can and answers what it settled.
