@@ -35,6 +35,18 @@ test("UPGRADE: view state stored before groups existed loads with no groups, and
     assert.deepEqual(drawnGroups([], [{ k: "a:1" }], (r) => r.k), []);
 });
 
+test("UPGRADE: a value a later version stored (v 2) loads as no groups, is not written back on read, and the first edit writes v 1 over it", async () => {
+    const { installViewPrefs, sessionGroups, editGroups } = await import("../src/chat/view-mode.tsx");
+    const later = { v: 2, groups: [g("a", ["x:1"]), g("b", ["y:2"])] };
+    const writes = [];
+    installViewPrefs({ get: (k) => (k === "view.sessionGroups" ? later : undefined), set: (k, v) => writes.push([k, v]) });
+    assert.deepEqual(sessionGroups.value, []);
+    assert.deepEqual(writes.filter(([k]) => k === "view.sessionGroups"), []);
+    const mine = g("n", ["z:3"]);
+    editGroups(() => [mine]);
+    assert.deepEqual(writes.filter(([k]) => k === "view.sessionGroups"), [["view.sessionGroups", { v: 1, groups: [mine] }]]);
+});
+
 test("a stored value keeps only what this code wrote: bad entries, duplicates, empty groups, unknown colours and long names", () => {
     const raw = { v: 1, groups: [
         g("a", ["x:1", "x:2", "x:1"], { color: "chartreuse", name: `  ${"n".repeat(100)}  ` }),
