@@ -1,7 +1,8 @@
 // The console's editor with CodeMirror really mounted (src/sidebar/cm-editor.ts), in jsdom: the keys an ENTRY field adds to
 // the bench's editor (Enter runs, Shift+Enter is a new line, Up and Down recall history from the first and last line) and
-// that the bench's own Python editor is left as it was. The completion list needs a real layout and typing, so the e2e
-// (chat-page.spec.mjs, the Run state console) covers it; the candidates themselves are watch-complete.test.mjs's.
+// that the bench's own Python editor is left as it was. The keys with the completion list open are
+// run-state-console-live.test.mjs's, the list drawn in a real layout is the e2e's (chat-page.spec.mjs, the Run state console),
+// and the candidates themselves are watch-complete.test.mjs's.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -69,6 +70,24 @@ test("an entry field: Up on the first line and Down on the last recall history; 
     first.press("ArrowUp");
     assert.deepEqual(asked, [-1], "Up from the first line recalls");
     assert.equal(first.handle.getValue(), "older");
+});
+
+test("an entry field: Up from a line below the first moves the caret and recalls nothing", () => {
+    const asked = [];
+    const { handle, press } = mount({ value: "one\ntwo", recall: (d) => { asked.push(d); return "older"; } });
+    // Down from the first line of two moves the caret to the second, with no recall (the row above).
+    press("ArrowDown");
+    press("ArrowUp");
+    assert.deepEqual(asked, [], "Up from the second line is a caret move");
+    assert.equal(handle.getValue(), "one\ntwo");
+});
+
+test("an entry field: recall past either end of the history leaves the line as it is", () => {
+    const { handle, press } = mount({ value: "draft", recall: () => undefined });
+    assert.equal(press("ArrowUp"), true, "the key is still claimed");
+    assert.equal(handle.getValue(), "draft", "nothing older: the line stays");
+    press("ArrowDown");
+    assert.equal(handle.getValue(), "draft", "nothing newer: the line stays");
 });
 
 // --- the console's language: JavaScript, highlighted with the code blocks' own classes ---

@@ -160,7 +160,14 @@ test("a declared name is offered at a bare name, in the order declared, ahead of
     assert.deepEqual(got("t", ["t"]), [["t", "root"]], "`t` after `for (const t of …)` offers `t`, though it is typed in full");
     assert.deepEqual(got("inspector.t", ["t"]), [], "after a dot a declared name is not a member");
     assert.deepEqual(got('"t', ["t"]), [], "inside a string nothing completes");
-    assert.deepEqual(got("Math", ["Math"]).length, 1, "a name that is also a root is listed once");
+    assert.deepEqual(got("Ma", ["Math"]), [["Math", "root"]], "a declared name that is also a root is listed once");
+});
+
+test("HALTING: declared names and roots together are capped at what a list may hold, the declared names first", () => {
+    const declared = Array.from({ length: MAX_COMPLETIONS }, (_, i) => `Ma${i}`);
+    const got = completeWatch("Ma", 2, SHAPE, declared).map((c) => c.label);
+    assert.equal(got.length, MAX_COMPLETIONS, "a full list of declared names plus the root `Math` is cut to the cap");
+    assert.deepEqual(got, declared);
 });
 
 test("`window`, `fetch` and `document` are not offered at a bare name: the dialect has no such roots", () => {

@@ -124,3 +124,75 @@ test("Tab the instant the list has opened takes the row: CodeMirror refuses an a
     await act(async () => { await wait(400); });
     assert.equal(view.state.doc.toString(), "ml.current.messages", "taken once the accept guard has passed, not indented");
 });
+
+// --- an entry field's keys while the completion list is open: Enter, the arrows, and a Tab held across a caret move ---
+// CodeMirror mounted directly with a fixed `suggest`, so each row is about one key and not about the panel.
+
+/** Mount an entry field over the names `alpha`, `alpine` and `beta`, recording what it submits and recalls. */
+function entryField() {
+    const parent = win.document.createElement("div");
+    win.document.body.append(parent);
+    const log = { submitted: [], recalled: [] };
+    const suggest = (code, caret) => {
+        const word = /[a-z]*$/.exec(code.slice(0, caret))[0];
+        return word ? ["alpha", "alpine", "beta"].filter((n) => n.startsWith(word) && n !== word).map((n) => ({ label: n, insert: n, from: caret - word.length, kind: "root", detail: "" })) : [];
+    };
+    let view;
+    const handle = win.__mlCodeEditor.mount(parent, {
+        value: "", onChange: () => {}, language: "plain", suggest,
+        submit: () => log.submitted.push(view.state.doc.toString()),
+        recall: (d) => { log.recalled.push(d); return "recalled"; },
+    });
+    view = EditorView.findFromDOM(parent.querySelector(".cm-editor"));
+    view.focus();
+    const press = (key) => view.contentDOM.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    const type = (text) => { const at = view.state.selection.main.head; view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length }, userEvent: "input.type" }); };
+    return { handle, view, press, type, log };
+}
+
+/** Type `al` and wait until the list is open and past CodeMirror's 75 ms accept guard. */
+async function openList(f) {
+    f.type("al");
+    await act(async () => { await wait(250); });
+    assert.equal(completionStatus(f.view.state), "active", "the list is open");
+}
+
+test("Enter with the list open and no row chosen submits what was typed; nothing is inserted", async () => {
+    const f = entryField();
+    await openList(f);
+    f.press("Enter");
+    assert.deepEqual(f.log.submitted, ["al"], "the list opens with no row chosen, so Enter is the entry's own");
+    assert.equal(f.view.state.doc.toString(), "al");
+});
+
+test("Enter on a row the arrows chose inserts it and runs nothing", async () => {
+    const f = entryField();
+    await openList(f);
+    f.press("ArrowDown");
+    f.press("Enter");
+    assert.equal(f.view.state.doc.toString(), "alpha");
+    assert.deepEqual(f.log.submitted, [], "taking a row is not a run");
+});
+
+test("the arrows with the list open move through the list; they recall no history", async () => {
+    const f = entryField();
+    await openList(f);
+    f.press("ArrowDown");
+    f.press("ArrowDown");
+    f.press("ArrowUp");
+    assert.deepEqual(f.log.recalled, [], "a one-line entry would recall on either arrow, were the list not first");
+    assert.equal(f.view.state.doc.toString(), "al");
+    f.press("Enter");
+    assert.equal(f.view.state.doc.toString(), "alpha", "the arrows moved the list's choice: down, down, up is its first row");
+});
+
+test("a Tab pressed while the list is re-asking is dropped if only the caret moves before the answer", async () => {
+    const f = entryField();
+    await openList(f);
+    f.type("p");
+    assert.equal(completionStatus(f.view.state), "pending");
+    f.press("Tab");
+    f.view.dispatch({ selection: { anchor: 0 } });
+    await act(async () => { await wait(400); });
+    assert.equal(f.view.state.doc.toString(), "alp", "the Tab inserted no completion and no indent");
+});
