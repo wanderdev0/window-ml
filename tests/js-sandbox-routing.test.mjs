@@ -94,6 +94,8 @@ async function run({ calls = [], cfg = {}, local, gates, asks: askGate, sandbox,
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
             // An Ollama behind the server with no model loaded, so ml.ps reads an answer (sw-llm.ts `findOllamaBase`).
             if (call.url.endsWith("/api/ps")) return jsonResponse({ models: [] });
+            // The page a cell's ml.fetch reads, served as a real response is: with headers (sw-ml-fetch.ts reads its content type).
+            if (call.url.startsWith("https://site.example/")) return { ...jsonResponse({ page: 1 }), headers: new Headers({ "content-type": "application/json" }) };
             if (!call.url.includes("/chat/completions")) return jsonResponse({});
             const step = script.shift();
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
