@@ -31,20 +31,20 @@ let n = 0;
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0)); };
 const keysOf = (runId) => [...pendingApprovals.keys()].filter((k) => k.startsWith(`${runId}:`));
 
-/** A run hosting attached asks, recording each step's asks as emitted. */
-function attached() {
+/** A run hosting attached asks, recording each step's asks as emitted. `keep`: the stored scrub. */
+function attached({ keep } = {}) {
     const ctl = new AbortController();
     const emitted = [];
-    const r = { runId: `run-by-a${++n}`, unattended: false, routing: "ui", signal: ctl.signal, emit: (seq, asks) => emitted.push(structuredClone(asks)), stepOf: () => 4, running: () => true };
+    const r = { runId: `run-by-a${++n}`, unattended: false, routing: "ui", signal: ctl.signal, emit: (seq, asks) => emitted.push(structuredClone(asks)), stepOf: () => 4, running: () => true, ...(keep ? { keep } : {}) };
     const unhost = hostAsks(r);
     const last = (id) => emitted.flat().filter((a) => a.id === id).at(-1);
     return { r, emitted, unhost, last };
 }
-/** A run hosting a detached task's asks, with one running task. */
-function detached() {
+/** A run hosting a detached task's asks, with one running task. `keep`: the stored scrub. */
+function detached({ keep } = {}) {
     const runId = `run-by-t${++n}`;
     const events = [];
-    const unhost = hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)) });
+    const unhost = hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)), ...(keep ? { keep } : {}) });
     const id = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4,
         exec: { pageBound: false, cancel: async () => ({ confirmed: true, text: "" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
     const last = (askId) => events.filter((e) => e.kind === "agent-task-ask" && e.ask.id === askId).at(-1)?.ask;
@@ -151,6 +151,33 @@ test("row 10: an attached nested ask an allow answers carries `by` too", async (
         assert.equal(o.state, "allowed");
         assert.deepEqual(a.last(o.askId).by, { policy: "git is fine" });
     } finally { a.unhost(); }
+});
+
+// --- the label is kept through the ask's scrub, as its note is ---
+
+const SECRET = "tok-9f8e7d6c5b4a3210";
+const MARKER = "[REDACTED:API_TOKEN]";
+
+test("`by` is kept through the same scrub as the note: a registered secret in the label is the marker on both paths, and a scrub that fails withholds it", async () => {
+    for (const [keep, want] of [
+        [async (v) => JSON.parse(JSON.stringify(v).replaceAll(SECRET, MARKER)), `git with ${MARKER}`],
+        [async () => { throw new Error("the registered secrets could not be read"); }, null],
+    ]) {
+        const a = attached({ keep }), t = detached({ keep });
+        try {
+            const pa = raiseAsk(a.r.runId, 2, { kind: "sh", consumer: "sh", facts: SH, placement: "host-sandbox" });
+            const pt = t.call({ kind: "sh", consumer: "sh", facts: SH, placement: "host-sandbox" });
+            await flush();
+            const [oa, ot] = await withPolicy({ consumer: "sh", effect: "allow", source: "(c) => true", label: `git with ${SECRET}` }, async () => { await flush(); return Promise.all([pa, pt]); });
+            assert.deepEqual([oa.state, ot.state], ["allowed", "allowed"], "positive control: the policy answered both");
+            for (const ask of [a.last(oa.askId), t.last(ot.askId)]) {
+                assert.equal(typeof ask.by?.policy, "string", "the ask names a policy");
+                if (want) assert.equal(ask.by.policy, want);
+                else assert.match(ask.by.policy, /^\[withheld: /);
+                assert.ok(!JSON.stringify(ask).includes(SECRET), "the value is nowhere on the kept ask");
+            }
+        } finally { a.unhost(); t.unhost(); }
+    }
 });
 
 // --- row 11: a sheet ask is not re-judged ---
