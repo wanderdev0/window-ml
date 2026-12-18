@@ -1,9 +1,9 @@
 // survey-hints.test.mjs — the result hints that name a survey tool (src/tools/survey-hints.ts, slice 1b of
 // docs/spec/FUNCTION_SURFACE.md): with every tool offered each reads as it did before, byte for byte; with a survey
-// tool missing it names only what the run has; and every site that words one asks the run's offer.
+// tool missing it names only what the run has. Each site that words one is pinned by behaviour in survey-hints-sites,
+// survey-hints-worker and survey-hints-host.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 
 const { SURVEY_HINTS, OFFERS_ALL, offerOf } = await import("../src/tools/survey-hints.ts");
 const { builtinTools, hasFunctionForm } = await import("../src/tools/tool-registry.ts");
@@ -13,7 +13,6 @@ const { workerMl } = await import("../src/sw/worker-ml.ts");
 
 /** The names a hint checks against the offer: every builtin with a function form, read from the registry. */
 const DROPPABLE = builtinTools().filter((d) => d.fn).map((d) => d.name);
-const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
 
 /** Each kind as the sites call it, with the tools its text names. */
 const KINDS = [
@@ -116,15 +115,3 @@ test("the delegated page leg words its hints from the filtered toolset", async (
     }
 });
 
-test("every site that words a hint asks the run's offer", () => {
-    const at = [
-        ["src/tools/builtin-tools.ts", /SURVEY_HINTS\.resee\("the result", offerOf\(ctx\)\)/g, 2],
-        ["src/tools/builtin-tools.ts", /SURVEY_HINTS\.readNext\(offerOf\(ctx\)\)/g, 2],
-        ["src/tools/builtin-tools.ts", /offerOf\(ctx\)\);/g, 3],   // the legend of look, locate and a verify
-        ["src/tools/tools.ts", /SURVEY_HINTS\.resee\("[a-z ]+", offerOf\(ctx\)/g, 3],
-        ["src/sw/worker-verify.ts", /SURVEY_HINTS\.resee\("the result", offerOf\(ctx\)\)/g, 1],
-        ["src/sw/sw-run-host.ts", /SURVEY_HINTS\.(afterNav|where)\(offered\)/g, 2],
-        ["src/dom/legend.ts", /SURVEY_HINTS\.legend\(has\)/g, 1],
-    ];
-    for (const [f, re, n] of at) assert.equal((src(f).match(re) || []).length, n, `${f}: ${re}`);
-});
