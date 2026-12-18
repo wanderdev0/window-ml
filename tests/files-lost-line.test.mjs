@@ -452,7 +452,7 @@ test("a session the store evicts as deleted or archived takes its parked discard
 
 // A worker-built run the person started (tab SITE), whose model and python cell play scripts, with hooks the rows below need:
 // `replies[i]` is the i-th model call's answer ({ content } or { tool, args, content? }; past the list: "done"), `onReply(i, bg)`
-// runs as that call is answered (before the loop reads the answer), `cell(msg, bg, n)` is the n-th python cell (return a promise
+// runs as that call is answered, and the answer waits for it (the loop reads it after), `cell(msg, bg, n)` is the n-th python cell (return a promise
 // that never settles to hang the tool call), `idb` an IDBFactory for the session store (the run is then a saved session,
 // `keep`, so its history is written there), `local`/`session` seed a worker that
 // replaces an evicted one (`start: false`: no run is started).
@@ -466,13 +466,13 @@ async function rig({ replies = [], onReply, cell, idb, local, session, start = t
         openTabs: [SITE],
         ...(local ? { local, session } : {}),
         ...(idb ? { indexedDB: idb } : {}),
-        onFetch: (c) => {
+        onFetch: async (c) => {
             if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
             asked.push(JSON.parse(JSON.stringify(c.body?.messages ?? [])));
             const i = n++;
             const r = replies[i] ?? { content: "done" };
-            onReply?.(i, bg);
+            await onReply?.(i, bg);
             return jsonResponse({ choices: [{ message: r.tool
                 ? { content: r.content ?? null, tool_calls: [{ id: `c${i}`, type: "function", function: { name: r.tool, arguments: JSON.stringify(r.args ?? {}) } }] }
                 : { content: r.content ?? "done" } }] });
@@ -713,4 +713,19 @@ test("a write discarded during the drained step's tool call stays parked after t
     assert.deepEqual(afterRelease, ["agent/b.csv"], "the checkpoint removed the entry its line named, and only that one");
     assert.deepEqual(linesIn(r.asked[r.asked.length - 1]), [lineOf("agent/a.csv"), lineOf("agent/b.csv")], "the next step's line names only the write discarded since: one the model already read is never named again, though its removal is still being written");
     assert.ok(await until(() => parkedPaths(r.bg, r.hash).length === 0), "the next step's line is held by the turn's history, and its entries leave");
+});
+
+// Mutation: the line built at a park leaves out only the entries on their way out of storage, not the ones a drained line named
+// whose step has not stored it yet. A write is discarded during the model call of the step that drained the first one's line.
+test("a write discarded during the model call of the step that drained the line is read at the next step, and the line names only it", { timeout: 30000 }, async () => {
+    const r = await rig({
+        replies: [{ content: "done" }, { tool: "python_exec", args: PY.args }],
+        onReply: async (i, bg) => { if (i === 1) { await lost(bg, r.hash, "agent/b.csv"); await settle(); } },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/a.csv");
+    await settle();
+    await r.send("go on", 2);
+    assert.deepEqual(linesIn(r.asked[1]), [lineOf("agent/a.csv")], "the step read the first line");
+    assert.deepEqual(linesIn(r.asked[2]), [lineOf("agent/a.csv"), lineOf("agent/b.csv")], "the next step's line names only the write discarded since");
 });
