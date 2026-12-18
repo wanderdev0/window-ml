@@ -196,15 +196,44 @@ export async function forModel(text: string): Promise<{ text: string; changed: b
  * @returns the model's text, whether it differs from the raw span it covers, the kept names and cuts, that span
  *  [from, to) of `whole` raw characters, and the key; forModel's failure sentence when the secrets cannot be read
  */
-export async function clipForModel(raw: string, n: number, side: "head" | "tail"): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[]; from: number; to: number; whole: number; key: string }> {
+export async function clipForModel(raw: string, n: number, side: "head" | "tail"): Promise<ModelClip> {
+    return (await clipSnapshot())(raw, n, side);
+}
+
+/** What {@link clipForModel} returns: the model's text, whether it differs from the raw span it covers, the kept names
+ *  and cuts, that span [from, to) of `whole` raw characters, and the person's key. */
+export type ModelClip = { text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[]; from: number; to: number; whole: number; key: string };
+
+/**
+ * The config and the registry read ONCE, as a clip {@link clipForModel} makes, for a caller that clips synchronously
+ * (page-answer-caps.ts) or clips several texts of one answer from the same snapshot.
+ * @returns the clip over that snapshot; every call gives forModel's failure sentence when either could not be read
+ */
+export async function clipSnapshot(): Promise<(raw: string, n: number, side: "head" | "tail") => ModelClip> {
     let secrets: SecretSub[] | null = null, registry = true;
     try { secrets = await configSecrets(); } catch { secrets = null; }
     try { await registryReady(); } catch { registry = false; }
     const subs = registrySubsNow();
-    const key = registry ? scrubClip(raw, n, side, [], subs, false).text : REGISTRY_NOT_READ;
-    if (!secrets || !registry) return { text: "Error: the tool failed (its message could not be checked).", changed: true, counts: {}, cuts: [], from: 0, to: 0, whole: raw.length, key };
-    const m = scrubClip(raw, n, side, secrets, subs, true);
-    return { text: m.text, changed: m.text !== raw.slice(m.from, m.to), counts: m.counts, cuts: m.cuts, from: m.from, to: m.to, whole: m.whole, key };
+    return (raw, n, side) => {
+        const key = registry ? scrubClip(raw, n, side, [], subs, false).text : REGISTRY_NOT_READ;
+        if (!secrets || !registry) return { text: "Error: the tool failed (its message could not be checked).", changed: true, counts: {}, cuts: [], from: 0, to: 0, whole: raw.length, key };
+        const m = scrubClip(raw, n, side, secrets, subs, true);
+        return { text: m.text, changed: m.text !== raw.slice(m.from, m.to), counts: m.counts, cuts: m.cuts, from: m.from, to: m.to, whole: m.whole, key };
+    };
+}
+
+/**
+ * Where a head clip of a text the worker holds whole should cut it, with the config and the registry read ONCE: the
+ * end of the raw span {@link clipForModel}'s text covers, so the cut never falls inside a value (a value straddling it is
+ * dropped whole) and the scrub the text crosses next (the tool hook, a turn's scrub) masks what is kept, records it, and
+ * gives at most `n` characters, as `scrubClip` does from the same snapshot. Only a window around the cut is read.
+ * @returns the cut over that snapshot, or null when either could not be read (the scrub after the clip then fails closed)
+ */
+export async function cutSnapshot(): Promise<((raw: string, n: number) => number) | null> {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return null; }
+    const subs = registrySubsNow();
+    return (raw, n) => scrubClip(raw, n, "head", secrets, subs, true).to;
 }
 
 /**
