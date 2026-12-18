@@ -129,3 +129,31 @@ test("a replayed agent-notice-say (a cross-page run's buffer) is drawn once", as
     assert.equal(s.window.document.querySelectorAll(".notice-line").length, 1, "the same line was drawn twice");
     // CHECK: the JSON-export half of this row is not driven here (the sidebar world's sessionMap is not reachable from this file); the reducer's dedupe by ts+text is what the one-line count shows.
 });
+
+// --- a replay is an identical ts AND text: two lines at one instant, or one line at two, are both kept ---
+
+test("the session index takes two different lines said at the same instant, and the same line said at two instants: only an identical ts AND text is a replay", () => {
+    const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
+    const h = "aaaa0011";
+    assert.equal(ix.ingest({ kind: "agent", id: h, ts: 1, save: false, session: { hash: h, turn: 0 }, task: "t", model: "m", maxSteps: 4, config: null }, { tabId: 1, trusted: true }).accepted, true);
+    const ok = (ev) => ix.ingest(ev, { tabId: 1, trusted: true }).accepted;
+    // ROW 7: one ts, two texts.
+    assert.equal(ok(noticeSay(h, { ts: 60 })), true);
+    assert.equal(ok(noticeSay(h, { ts: 60, text: LATER, source: "later" })), true, "a second, different line with the same ts was refused as a replay");
+    // ROW 8: one text, two ts (the same path discarded in two turns).
+    assert.equal(ok(noticeSay(h, { ts: 61 })), true, "the same line at a later ts was refused as a replay");
+    assert.equal(ok(noticeSay(h, { ts: 61 })), false, "control: the exact replay is still refused");
+});
+
+
+test("the sidebar draws two different lines said at one instant, and the same line said at two instants, each as its own notice line", async () => {
+    const s = await openRun("noticerun5", [
+        noticeSay("noticerun5", { ts: 900 }),
+        noticeSay("noticerun5", { ts: 900, text: LATER, source: "later" }),   // ROW 9: same ts, other text
+        noticeSay("noticerun5", { ts: 901 }),                                // ROW 10: same text as the first, other ts
+    ]);
+    const lines = [...s.window.document.querySelectorAll(".notice-line")].map((n) => n.textContent);
+    assert.equal(lines.length, 3, `${lines.length} notice lines drawn: ${JSON.stringify(lines)}`);
+    assert.equal(lines.filter((t) => t.includes(LINE)).length, 2, "the same line at two instants was drawn once");
+    assert.equal(lines.filter((t) => t === LATER).length, 1, "a different line at the same instant was dropped as a replay");
+});

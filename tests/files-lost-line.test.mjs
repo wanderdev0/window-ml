@@ -328,3 +328,105 @@ test("a file hidden while open and then discarded is named as a listing names it
     assert.deepEqual(lines, [`[files: '/files/agent/${entry.name}' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]`]);
     assert.ok(!asked.flatMap(userTexts).some((t) => t.includes(PAYLOAD)), "no byte of the write reaches the model");
 });
+
+// --- each branch a mutant survived at the review of f01bb148: the mask, the cut, the drain, the eviction hook ---
+
+test("a discarded path that holds a secret is parked and read masked: the line the model reads, and the entry in session storage, never hold the raw value", { timeout: 30000 }, async () => {
+    const RAW = "sk-files-lost-0123456789";   // a configured API key: 12 characters or more is masked
+    const path = `agent/${RAW}-notes.txt`;
+    let parkedWhole = "";
+    const { asked } = await wireRun(async (wire, bg) => {
+        lost(bg, wire.run, path);
+        await settle();
+        // Still parked: the step that reads the line comes after this cell, so this is the storage entry as the worker wrote it.
+        parkedWhole = JSON.stringify(parked(bg).map((k) => bg.sessionStore[k]));
+    }, { calls: [PY], configExtra: { apiKey: RAW } });
+    assert.ok(parkedWhole.includes('"path":"agent/[REDACTED:window-ml-api-key]-notes.txt"'), `the entry was not parked masked: ${parkedWhole}`);
+    assert.ok(!parkedWhole.includes(RAW), `the raw secret was parked in session storage: ${parkedWhole}`);
+    const lines = filesLines(asked);
+    assert.equal(lines.length, 1, "one files line");
+    assert.ok(!lines[0].includes(RAW), `the raw secret reached the model: ${lines[0]}`);
+    assert.equal(lines[0], "[files: '/files/agent/[REDACTED:window-ml-api-key]-notes.txt' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]", "the path is not shown in its masked form");
+    assert.ok(!asked.flatMap(userTexts).some((t) => t.includes(RAW)), "the raw secret is in some user message");
+});
+
+
+test("a cut path escapes what it still shows: a newline and a quote in its first characters never come out raw, and the line stays one bracketed line", () => {
+    // ']' is not in PATH_ESCAPED (files-reader.ts), so it stays as it is; '\n' and the quote are escaped.
+    const p = `agent/a\n]b'c${"d".repeat(300)}`;
+    const q = quotedPath(`/files/${p}`, 120);
+    assert.ok(q.startsWith("'/files/agent/a\\u{A}]b\\u{27}cddd"), `the cut text lost an escape: ${q}`);
+    assert.doesNotMatch(q, /[\n\r\u2028\u2029\u0000-\u001f]/u, `a raw line break or control character in the cut text: ${JSON.stringify(q)}`);
+    assert.equal(q.slice(1, q.lastIndexOf("'... (")).includes("'"), false, "a raw quote inside the shown part ends the literal early");
+    assert.ok(q.length <= 120 && q.endsWith(`'... (${[..."/files/" + p].length} characters)`), q);
+    const line = filesLostLine([lostEntry(p, 1)]);
+    assert.equal(line.split("\n").length, 1, "the line broke");
+    assert.ok(line.startsWith("[files: '/files/agent/a\\u{A}]b\\u{27}c") && line.endsWith("Nothing of that write was kept.]"), line);
+});
+
+test("a quoted path of exactly 120 characters is kept whole; one of 121 is cut to the cap, with the count of the whole path", () => {
+    const fits = "/files/" + "a".repeat(120 - 2 - "/files/".length);   // quotes included: 120
+    assert.equal(quotedPath(fits, 120), `'${fits}'`);
+    assert.equal(quotedPath(fits, 120).length, 120, "the whole quoted path is exactly the cap");
+    const over = fits + "a";   // quoted: 121
+    const q = quotedPath(over, 120);
+    assert.notEqual(q, `'${over}'`, "a 121-character quoted path was kept whole against a cap of 120");
+    assert.ok(q.length <= 120, `${q.length}: ${q}`);
+    assert.ok(q.endsWith(`'... (${over.length} characters)`), q);
+    // The same bound through the line itself.
+    const e = lostEntry("agent/" + "b".repeat(120 - 2 - "/files/agent/".length + 1), 1);   // "/files/" + path = 119 characters
+    const quoted = filesLostLine([e]).slice("[files: ".length, filesLostLine([e]).indexOf(" was not saved"));
+    assert.ok(quoted.length <= 120 && quoted.includes("... ("), `a 121-character quoted path was not cut in the line: ${quoted}`);
+});
+
+
+test("through the worker's real drain, the files line is a user message with no surface and no sender: a plain-string hand-over would stamp the run's surface and client on it", { timeout: 30000 }, async () => {
+    const READ = { name: "exec", args: { js: "JSON.stringify(ml.current.messages.map((m, i) => [m.role, typeof m.content === 'string' && m.content.indexOf('[files:') === 0, ml.current.meta[i].surface, ml.current.meta[i].client ? 'client' : 'none']).filter((r) => r[1]))" } };
+    const { toolResults } = await wireRun(async (wire, bg) => { lost(bg, wire.run, "agent/w.npy"); await settle(); }, { calls: [PY, READ] });
+    const read = toolResults.find((t) => t.includes('"user"') && t.includes("true"));
+    assert.ok(read, `the exec read nothing back: ${JSON.stringify(toolResults)}`);
+    const rows = JSON.parse(JSON.parse(read).result ?? read);   // CHECK: the tool result may arrive wrapped as {"result": "<json>"} or as the bare text
+    assert.deepEqual(rows, [["user", true, null, "none"]], `the files line claims a surface or a sender: ${read}`);
+});
+
+
+test("the step that reads the files line fans exactly one agent-notice-say, source files, carrying the exact line, and the later steps fan none", { timeout: 30000 }, async () => {
+    const events = [];
+    const { asked } = await wireRun(async (wire, bg) => {
+        if (events.length === 0) { lost(bg, wire.run, "agent/a.csv"); await settle(); }
+    }, { calls: [PY, PY, PY], onEvent: (ev) => { if (ev?.kind === "agent-notice-say") events.push(ev); } });
+    assert.equal(events.length, 1, `${events.length} agent-notice-say events fanned (0 means the drain does not tell the person what the model read)`);
+    const [ev] = events;
+    assert.equal(ev.source, "files");
+    assert.equal(ev.text, "[files: '/files/agent/a.csv' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]");
+    assert.equal(ev.text, filesLines(asked)[0], "the event's text is the line the model read, word for word");
+    assert.equal(ev.save, false);
+});
+
+
+test("a session the store evicts as deleted or archived takes its parked discarded writes with it; one it kept does not", { timeout: 30000 }, async () => {
+    const { IDBFactory, IDBKeyRange } = (await import("node:module")).createRequire(import.meta.url)("fake-indexeddb");
+    globalThis.indexedDB = new IDBFactory();
+    globalThis.IDBKeyRange = IDBKeyRange;
+    const store = {};
+    const area = {
+        get: async (k) => (typeof k === "string" ? (k in store ? { [k]: structuredClone(store[k]) } : {}) : k == null ? structuredClone(store) : Object.fromEntries(Object.entries(k).map(([n, d]) => [n, n in store ? store[n] : d]))),
+        set: async (o) => { Object.assign(store, structuredClone(o)); },
+        remove: async (k) => { for (const n of [k].flat()) delete store[n]; },
+        getKeys: async () => Object.keys(store),
+    };
+    globalThis.chrome = {
+        runtime: { id: "test", getURL: (p) => `chrome-extension://test/${p}`, onMessage: { addListener() {} }, sendMessage: () => Promise.resolve(undefined), lastError: undefined },
+        storage: { local: area, sync: area, session: area, onChanged: { addListener() {} } },
+    };
+    const { sessionStore } = await import("../src/sw/sw-sessions.ts");
+    const { parkFilesLost, lostEntry } = await import("../src/sw/sw-files-lost.ts");
+    const evicted = (hash, outcome) => sessionStore.opts.onEvicted({ hash, reason: "retention", outcome, bytes: 1, idleMs: 1 });
+    for (const [hash, outcome, gone] of [["ev000001", "deleted", true], ["ev000002", "archived", true], ["ev000003", "kept", false]]) {
+        await parkFilesLost(hash, lostEntry("agent/x.txt", 1));
+        assert.deepEqual(Object.keys(store).filter((k) => k === `ml_files_lost:${hash}`), [`ml_files_lost:${hash}`], `${outcome}: parked`);
+        evicted(hash, outcome);
+        await until(() => !(`ml_files_lost:${hash}` in store), 200);
+        assert.equal(`ml_files_lost:${hash}` in store, !gone, gone ? `an ${outcome} session left its parked writes in storage` : "a session the store kept lost its parked writes");
+    }
+});
