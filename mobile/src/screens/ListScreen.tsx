@@ -3,7 +3,7 @@
 // drawn as a native list: a large title, round buttons for a new chat and settings, a section per runtime, rows you tap
 // (and long-press for a session's actions, session-actions.tsx).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
@@ -13,6 +13,7 @@ import { IconCompose, IconGear, IconInbox, IconSearch } from "../icons";
 import * as Haptics from "expo-haptics";
 import type { RuntimeInfo, SessionSummary } from "../../../src/session/session-host";
 import type { SessionChrome } from "../../../src/native/bridge";
+import { draftsNotSaved, onDraftsNotSaved } from "../drafts";
 import { useEmbed } from "../embed";
 import { useUpdateRow } from "../app-update";
 import { ago, approvalsPending, keyOf, needsYou, pinnedOf, sections, STATUS_LABEL, STATUS_TONE } from "../format";
@@ -93,6 +94,8 @@ export function ListScreen() {
         setActing({ chrome, approval });
         actions.current?.present();
     };
+    // One line when what is typed cannot be kept (drafts.ts): the reason is a text node, never markup.
+    const notSaved = useSyncExternalStore(onDraftsNotSaved, draftsNotSaved, draftsNotSaved);
     const status = e.status.state === "online" ? null : e.status.state === "connecting" ? "Connecting…" : "Offline, retrying";
 
     return (
@@ -128,6 +131,7 @@ export function ListScreen() {
                         <View style={s.headMeta}>
                             {status ? <Text style={{ color: p.fgDim, fontSize: SIZE.small }}>{status}</Text> : null}
                             {e.demo ? <Text style={{ color: p.fgFaint, fontSize: SIZE.small }}>Demo data</Text> : null}
+                            {notSaved ? <Text numberOfLines={1} style={{ color: p.fgDim, fontSize: SIZE.small }}>Drafts are not being saved: {notSaved}</Text> : null}
                         </View>
                     </View>
                 }

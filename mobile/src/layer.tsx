@@ -215,6 +215,9 @@ function Composer({ bottom }: { bottom: number }) {
     const [text, setText] = useState(() => draftOf(c.key));
     const att = useAttachments(c.key);
     const [sending, setSending] = useState(0);
+    // A press is taken until its held record is written: the box still holds the text for that moment, so a second press
+    // would send it twice.
+    const pressing = useRef(false);
     useEffect(() => onDraftRestored((k) => { if (k === c.key) setText(draftOf(k)); }), [c.key]);
     if (!c.canSend) {
         return <Text style={[s.readOnly, { color: p.fgDim, paddingBottom: bottom + 12, borderTopColor: p.border }]}>{c.readOnly}</Text>;
@@ -223,16 +226,19 @@ function Composer({ bottom }: { bottom: number }) {
     const stop = c.running && empty;
     const act = () => {
         if (stop) { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); e.cancel(c.key); return; }
-        if (empty || att.picking) return;
+        if (empty || att.picking || pressing.current) return;
+        pressing.current = true;
         const t = text.trim();
         const sent = att.take();
-        setText("");
         setSending((n) => n + 1);
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        void sendHeld(c.key, t, () => e.send(c.key, t, sent))
+        // The box empties (through `onDraftRestored`) once the held record is written, not before: see drafts.ts.
+        // The press is free again once the box was emptied; a box that kept the text (its held write failed) stays taken
+        // until the answer, or a second press would send that text again while the first is in flight.
+        void sendHeld(c.key, t, () => e.send(c.key, t, sent), () => { if (draftOf(c.key).trim() !== t) pressing.current = false; })
             // The text comes back through drafts.ts; the images come back here, in front of any attached since.
             .then((r) => { if (!r.ok) att.restore(sent); })
-            .finally(() => setSending((n) => n - 1));
+            .finally(() => { pressing.current = false; setSending((n) => n - 1); });
     };
     return (
         <View style={[s.composer, { paddingBottom: Math.max(bottom, 10) }]}>

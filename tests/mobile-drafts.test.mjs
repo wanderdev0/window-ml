@@ -1,10 +1,12 @@
 // mobile-drafts.test.mjs — the phone app's drafts (mobile/src/drafts.ts): what was typed survives a failed send, and a
-// send still unconfirmed when the app died comes back on the next start, in front of anything typed since.
+// send still unconfirmed when the app died comes back on the next start, in front of anything typed since; and a storage
+// that fails or answers out of order never blanks the app, loses a later save, or loses a send's text (docs/spec/DRAFTS.md).
 // AsyncStorage is a Map behind a resolve hook (the package lives only in mobile/node_modules); each "app start" imports
 // a FRESH copy of the module, so its in-memory maps are empty, as after a crash, while storage keeps what was written.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { loadEach } from "../mobile/src/start-loads.ts";
 
 const store = new Map();
 globalThis.__mobileDraftsStore = store;
@@ -26,7 +28,7 @@ async function start() {
 /** Let the fire-and-forget writes (`void persist`) land. */
 const settle = () => new Promise((r) => setImmediate(r));
 
-beforeEach(() => store.clear());
+beforeEach(() => { store.clear(); globalThis.__mobileDraftsHook = undefined; });
 
 // --- typing and reading back ---
 
@@ -153,4 +155,212 @@ test("keys that are not the app's drafts are left alone", async () => {
     assert.equal(D.draftOf("x"), "");
     assert.equal(store.get("wml-theme"), "dark");
     assert.equal(store.get("other:wml-draft:x"), "not ours");
+});
+
+// --- a storage failure never blanks the app (G3) ---
+
+/** Count the storage calls made from now on, and fail the ones `fails(op, key)` names. */
+function faults(fails = () => false) {
+    const calls = [];
+    globalThis.__mobileDraftsHook = async (op, key) => {
+        calls.push(op);
+        if (fails(op, key)) throw new Error(`disk says no to ${op}`);
+    };
+    return calls;
+}
+
+for (const failing of ["getAllKeys", "multiGet"]) {
+    test(`a start whose ${failing} throws is memory-only for the run: the reason is set and later saves make no storage calls`, async () => {
+        store.set("wml-draft:rt:a", "on disk");
+        const calls = faults((op) => op === failing);
+        const D = await start();
+        assert.match(D.draftsNotSaved(), /disk says no/);
+        const before = calls.length;
+        D.saveDraft("rt:a", "typed");
+        D.saveDraft("rt:b", "");
+        await D.sendHeld("rt:a", "typed", async () => ({ ok: true }));
+        await D.draftsSettled();
+        assert.equal(calls.length, before, "no AsyncStorage call after the failed read");
+        assert.equal(D.draftOf("rt:a"), "", "the app still works in memory: the send emptied the box");
+        assert.equal(store.get("wml-draft:rt:a"), "on disk", "storage was not touched");
+    });
+}
+
+test("a failing setItem or removeItem leaves no unhandled rejection, sets the reason, and the next save still lands", async () => {
+    const stray = [];
+    const onStray = (e) => stray.push(e);
+    process.on("unhandledRejection", onStray);
+    try {
+        const D = await start();
+        assert.equal(D.draftsNotSaved(), null);
+        let broken = true;
+        faults((op) => broken && (op === "setItem" || op === "removeItem"));
+        D.saveDraft("rt:a", "lost write");
+        D.saveDraft("rt:b", "");
+        await D.draftsSettled();
+        await settle();
+        assert.match(D.draftsNotSaved(), /disk says no to (setItem|removeItem)/);
+        broken = false;
+        D.saveDraft("rt:a", "kept");
+        await D.draftsSettled();
+        assert.equal(store.get("wml-draft:rt:a"), "kept", "a failed write does not break the queue");
+        assert.deepEqual(stray, []);
+    } finally { process.off("unhandledRejection", onStray); }
+});
+
+test("a change to the reason is announced to a listener, which can unsubscribe", async () => {
+    const D = await start();
+    let n = 0;
+    const off = D.onDraftsNotSaved(() => n++);
+    faults((op) => op === "setItem");
+    D.saveDraft("rt:a", "x");
+    await D.draftsSettled();
+    assert.equal(n, 1);
+    off();
+    D.saveDraft("rt:a", "y");
+    await D.draftsSettled();
+    assert.equal(n, 1);
+});
+
+test("the reason is cut to one line of 240 characters then an ellipsis, and markup stays literal text", async () => {
+    const { clampReason } = await import("../mobile/src/drafts.ts?clamp");
+    assert.equal(clampReason("short"), "short");
+    assert.equal(clampReason("x".repeat(240)), "x".repeat(240), "exactly 240 is kept whole");
+    assert.equal(clampReason("x".repeat(241)), "x".repeat(240) + "…");
+    assert.equal(clampReason("line one\n  line two\r\n\tthree"), "line one line two three");
+    const markup = '<b onclick="x()">bold</b> [link](http://evil) **not bold**';
+    assert.equal(clampReason(markup), markup, "no escaping and no rendering: the caller draws it as a text node");
+    assert.equal(Array.from(clampReason("😀".repeat(300))).length, 241, "counted in characters, not UTF-16 halves");
+});
+
+test("startup loads that fail are each caught: the rest still run and the start is not blocked", async () => {
+    const seen = [];
+    const out = await loadEach([
+        async () => { throw new Error("drafts unreadable"); },
+        async () => "light",
+        () => { throw new Error("threw before returning a promise"); },
+    ], (e, i) => seen.push([i, e.message]));
+    assert.deepEqual(out, [undefined, "light", undefined]);
+    assert.deepEqual(seen.sort(), [[0, "drafts unreadable"], [2, "threw before returning a promise"]]);
+});
+
+// --- writes in order (G4) ---
+
+test("a slow setItem finishing after a later removeItem does not bring the draft back: storage ends as the last save", async () => {
+    const D = await start();
+    globalThis.__mobileDraftsHook = async (op) => { if (op === "setItem") await new Promise((r) => setTimeout(r, 40)); };
+    D.saveDraft("rt:a", "typed");
+    D.saveDraft("rt:a", "");
+    await D.draftsSettled("rt:a");
+    assert.equal(store.has("wml-draft:rt:a"), false);
+    assert.equal(D.draftOf("rt:a"), "");
+});
+
+test("two saves with the first slower: the last text wins in storage", async () => {
+    const D = await start();
+    globalThis.__mobileDraftsHook = async (op) => { if (op === "setItem" && !store.size) await new Promise((r) => setTimeout(r, 40)); };
+    D.saveDraft("rt:a", "first");
+    D.saveDraft("rt:a", "second");
+    await D.draftsSettled();
+    assert.equal(store.get("wml-draft:rt:a"), "second");
+});
+
+test("keys do not wait on each other: a slow write for one session does not hold another's", async () => {
+    const D = await start();
+    globalThis.__mobileDraftsHook = async (op, k) => { if (op === "setItem" && k === "wml-draft:rt:slow") await new Promise((r) => setTimeout(r, 60)); };
+    D.saveDraft("rt:slow", "s");
+    D.saveDraft("rt:fast", "f");
+    await D.draftsSettled("rt:fast");
+    assert.equal(store.get("wml-draft:rt:fast"), "f");
+    assert.equal(store.has("wml-draft:rt:slow"), false, "still in flight");
+    await D.draftsSettled();
+    assert.equal(store.get("wml-draft:rt:slow"), "s");
+});
+
+// --- held before emptied (G5) ---
+
+test("the box is emptied only after the held record is written", async () => {
+    const D = await start();
+    D.saveDraft("rt:a", "hello");
+    let boxAtWrite;
+    globalThis.__mobileDraftsHook = async (op, k) => {
+        if (op === "setItem" && k === "wml-sending:rt:a") { await new Promise((r) => setTimeout(r, 20)); boxAtWrite = D.draftOf("rt:a"); }
+    };
+    let heard = 0;
+    const off = D.onDraftRestored(() => heard++);
+    await D.sendHeld("rt:a", "hello", async () => {
+        assert.equal(D.draftOf("rt:a"), "", "emptied by the time the send is made");
+        assert.ok(store.has("wml-sending:rt:a"), "held in storage first");
+        return { ok: true };
+    });
+    off();
+    assert.equal(boxAtWrite, "hello", "still full while the held write was in flight");
+    assert.equal(heard, 1, "the composer is told to redraw the emptied box");
+});
+
+test("a held write that fails still sends, and the box keeps the text until the answer, then empties on success", async () => {
+    const D = await start();
+    D.saveDraft("rt:a", "hello");
+    faults((op, k) => op === "setItem" && k === "wml-sending:rt:a");
+    let sent = 0;
+    const r = await D.sendHeld("rt:a", "hello", async () => {
+        sent++;
+        assert.equal(D.draftOf("rt:a"), "hello", "the box keeps the text while the send is out");
+        return { ok: true };
+    });
+    assert.deepEqual(r, { ok: true });
+    assert.equal(sent, 1);
+    assert.equal(D.draftOf("rt:a"), "", "answered ok: the box lets it go");
+    assert.match(D.draftsNotSaved(), /disk says no/);
+});
+
+test("a held write that fails and then a refused send: the box keeps its text once, not twice", async () => {
+    const D = await start();
+    D.saveDraft("rt:a", "hello");
+    faults((op, k) => op === "setItem" && k === "wml-sending:rt:a");
+    const r = await D.sendHeld("rt:a", "hello", async () => ({ ok: false, error: "network down" }));
+    assert.equal(r.ok, false);
+    assert.equal(D.draftOf("rt:a"), "hello");
+});
+
+test("a box edited while the held write was in flight is not emptied, and a refusal puts the sent text in front", async () => {
+    const D = await start();
+    D.saveDraft("rt:a", "hello");
+    globalThis.__mobileDraftsHook = async (op, k) => {
+        if (op === "setItem" && k === "wml-sending:rt:a") D.saveDraft("rt:a", "hello, and more");
+    };
+    const r = await D.sendHeld("rt:a", "hello", async () => {
+        assert.equal(D.draftOf("rt:a"), "hello, and more", "the person's edit survives");
+        return { ok: false, error: "refused" };
+    });
+    assert.equal(r.ok, false);
+    assert.equal(D.draftOf("rt:a"), "hello\n\nhello, and more");
+});
+
+test("onHeld is called once when the held write has settled, before the send", async () => {
+    const D = await start();
+    const order = [];
+    await D.sendHeld("rt:a", "x", async () => { order.push("send"); return { ok: true }; }, () => order.push("held"));
+    assert.deepEqual(order, ["held", "send"]);
+});
+
+// --- upgrade ---
+
+test("a held send written by the old code (a JSON array of {id, text}) still comes back on start, in front of the draft", async () => {
+    store.set("wml-sending:rt:a", JSON.stringify([{ id: "1700000000000-1", text: "sent by build 1" }]));
+    store.set("wml-draft:rt:a", "typed since");
+    const D = await start();
+    assert.equal(D.draftOf("rt:a"), "sent by build 1\n\ntyped since");
+    await D.draftsSettled();
+    assert.equal(store.get("wml-draft:rt:a"), "sent by build 1\n\ntyped since");
+    assert.equal(store.has("wml-sending:rt:a"), false);
+});
+
+test("a held send whose restore cannot be written stays in storage for the next start", async () => {
+    store.set("wml-sending:rt:a", JSON.stringify([{ id: "1", text: "keep me" }]));
+    faults((op, k) => op === "setItem" && k === "wml-draft:rt:a");
+    const D = await start();
+    await D.draftsSettled();
+    assert.equal(D.draftOf("rt:a"), "keep me", "in memory for this run");
+    assert.ok(store.has("wml-sending:rt:a"), "the record is not dropped until its text is a saved draft");
 });
