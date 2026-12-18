@@ -289,3 +289,69 @@ test("a persist made while the read-back waits on the sandbox never writes back 
         assert.deepEqual(ids(), [a, c].sort(), "and after the merge");
     } finally { answerA?.({ running: true, text: "" }); reset(); await p.catch(() => {}); await endTasks(runId); }
 });
+
+// --- a worker dying while the read-back waits on the sandbox ---
+
+test("the worker dies right after a persist made while the read-back waits on the sandbox: storage holds all three rows and the next life reads them back", async () => {
+    reset();
+    const runId = `run-rb-${++n}`;
+    const mk = (cell) => detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, ref: { kind: "py", cell, capMs: 3_600_000 },
+        exec: { pageBound: false, turnBound: false, cancel: async () => ({ confirmed: true, text: "cancelled" }), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+    const cellA = `cell-rb-a${n}`, cellB = `cell-rb-b${n}`;
+    const a = mk(cellA), b = mk(cellB);
+    await flush();
+    const ids = () => (session[`ml_tasks:${runId}`] ?? []).map((r) => r.id).sort();
+    let answerA;
+    tailAnswer = (m) => (m.cell === cellA ? new Promise((r) => { answerA = r; }) : { running: true, text: "" });
+    dropAllTaskMemory();
+    const p = hydrateTasks(runId);
+    try {
+        for (let i = 0; i < 200 && !answerA; i++) await new Promise((r) => setImmediate(r));
+        assert.ok(answerA, "the read-back waits on the sandbox about the first cell");
+        const c = mk(`cell-rb-c${n}`);
+        await flush();
+        died({ runId });   // the worker dies before the merge finishes
+        assert.deepEqual(ids(), [a, b, c].sort(), "storage holds the two stored rows and the new one");
+        tailAnswer = { running: true, text: "" };
+        await hydrateTasks(runId);
+        await flush();
+        assert.deepEqual(taskRowsOf(runId).map((r) => r.id).sort(), [a, b, c].sort(), "the next life reads all three back");
+    } finally { answerA?.({ running: true, text: "" }); reset(); await p.catch(() => {}); await endTasks(runId); }
+});
+
+// --- a stopped task's waiting ask while the resent cancel has not answered ---
+
+test("a stopped task with a stored waiting ask, its resent cancel still unanswered: the sweep closes the ask taskEnd \"cancelled\", not ask-lost", async () => {
+    reset();
+    const runId = `run-rb-${++n}`;
+    const cell = `cell-rb-${n}`;
+    runInboxes.set(runId, { tabId: 1, queue: [] });
+    const events = [], events2 = [];
+    const host = (asks, into) => asks.hostTaskAsks({ runId, routing: "ui", emit: (ev) => into.push(structuredClone(ev)) });
+    const unhost1 = host(first, events);
+    let unhost2 = () => {};
+    try {
+        const id = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, ref: { kind: "py", cell, capMs: 3_600_000 },
+            exec: { pageBound: false, turnBound: false, cancel: () => new Promise(() => {}), tail: () => "", tailAbsent: "", settled: new Promise(() => {}) } });
+        void first.raiseAsk(runId, 4, { kind: "fetch", consumer: "fetch", facts: FACTS, task: { id, arrivedAt: Date.now() } });
+        await flush();
+        assert.ok(storedRow(runId, id).askWaiting, "the row keeps the waiting ask");
+        session[`ml_tasks:${runId}`] = session[`ml_tasks:${runId}`].map((r) => (r.id === id ? { ...r, personStopped: true } : r));
+        for (const k of keysOf(runId)) pendingApprovals.delete(k);
+        dropAllTaskMemory();
+        runInboxes.set(runId, { tabId: 1, queue: [] });
+        sent.length = 0;
+        cancelMode = "hang";
+        const W = await import(`../src/sw/sw-asks.ts?worker=rb${n}`);
+        await hydrateTasks(runId);
+        unhost2 = host(W, events2);
+        await W.sweepTaskAsks(runId);
+        await flush();
+        assert.equal(cancelsOf(cell), 1, "the cancel went out and has not answered");
+        assert.equal(taskRowsOf(runId).find((r) => r.id === id).status, "running", "the task still reads running");
+        const ev = events2.filter((e) => e.kind === "agent-task-ask");
+        assert.equal(ev.length, 1, "one agent-task-ask event");
+        assert.equal(ev[0].ask.state, "ended");
+        assert.equal(ev[0].ask.taskEnd, "cancelled", "closed with the stop's end, not ask-lost");
+    } finally { release(); unhost1(); unhost2(); await endTasks(runId); }
+});
