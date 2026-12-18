@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 
 const session = {};
 /** Per-test control of `session.get`: `failures` rejections left (Infinity: always), and every call counted. */
-const ctl = { failures: 0, gets: 0, sets: 0, removes: 0, hold: null };
+const ctl = { failures: 0, gets: 0, sets: 0, removes: 0, hold: null, raw: null };
 const isTaskKey = (x) => String(x).startsWith("ml_tasks:");
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`, sendMessage: async () => ({}) },
@@ -22,6 +22,8 @@ globalThis.chrome = {
                 const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session);
                 if (keys.some(isTaskKey)) {
                     ctl.gets++;
+                    // A value handed back as it is, not cloned: a test double the merge itself trips on.
+                    if (ctl.raw) { const v = ctl.raw; ctl.raw = null; return { [keys.find(isTaskKey)]: v }; }
                     // A held read: the next one waits for `hold.open(fail)`, then rejects (fail) or answers from the store.
                     if (ctl.hold) { const h = ctl.hold; ctl.hold = null; h.reached = true; if (await h.gate) throw new Error("storage unavailable"); }
                     if (ctl.failures > 0) { ctl.failures--; throw new Error("storage unavailable"); }
@@ -56,7 +58,7 @@ const three = () => [row("tparked", { status: "done", delivered: false }), row("
 function seed(runId, rows, failures) {
     session[KEY(runId)] = structuredClone(rows);
     dropAllTaskMemory();
-    ctl.failures = failures; ctl.gets = 0; ctl.sets = 0; ctl.removes = 0; ctl.hold = null;
+    ctl.failures = failures; ctl.gets = 0; ctl.sets = 0; ctl.removes = 0; ctl.hold = null; ctl.raw = null;
 }
 /** Holds the next task-table read until `open(true)` (it rejects) or `open(false)` (it answers from the store). */
 function holdRead() {
@@ -257,4 +259,20 @@ test("i: a first read whose only difference is an id collision removes the dropp
     assert.equal(rows[0].id, "tabcdef");
     assert.equal(rows[0].tool, "exec", "memory's task is the one stored");
     assert.equal((await recs(runId, "dropped", "id-collision")).length, 1, "one id-collision record");
+});
+
+// --- a merge that throws ---
+
+test("j: a merge that throws leaves no persist held and no read row kept: the next persist writes memory's rows at once", async () => {
+    const runId = newRun();
+    seed(runId, [], 0);
+    // An array the merge trips on as it starts: `some` throws inside mergeStored, after the read rows are kept for it.
+    ctl.raw = new Proxy([row("tthrows", { status: "running" })], { get: (t, k) => { if (k === "some") throw new Error("merge trips"); return Reflect.get(t, k); } });
+    await assert.rejects(hydrateTasks(runId), /merge trips/);
+    ctl.gets = 0; ctl.sets = 0;
+    const t = task(runId);
+    await settle();
+    assert.equal(ctl.sets, 1, "the persist wrote at once: nothing holds it");
+    assert.deepEqual(ids(stored(runId)), [t.id], "memory's row only: the row the failed merge kept is not written back");
+    assert.equal(ctl.gets, 0, "and it started no read");
 });
