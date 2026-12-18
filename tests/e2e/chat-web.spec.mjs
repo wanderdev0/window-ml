@@ -4510,10 +4510,34 @@ test("pause marks: two waiting asks of one cell are both boxed, numbered like th
     await expect(page.locator(".r-py-in .pause-badge")).toHaveText(["1", "2"]);
     await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
     await page.locator(".astep-approve.ask").nth(1).hover();
-    const second = `[data-ask="a1123456789abcdef01234567"]`;
+    const second = `[data-ask$=":a1123456789abcdef01234567"]`;
     await expect(page.locator(`.site-box.is-hot${second}`)).toHaveCount(await page.locator(`.site-box${second}`).count());
     await expect(page.locator(`.site-box.is-hot${second}`).first()).toBeVisible();
     await expect(page.locator(".site-box.is-hot:not(" + second + ")")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+// --- two steps waiting at once (concurrent rounds), on the chat page ---
+test("pause marks: two steps of a run waiting at once each draw their own marks, numbered per step, and a card lights only its own step's box", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await page.evaluate(([k]) => {
+        const hash = k.split(":")[1], now = Date.now(), code = "x = 0\ny = 0\nr = await ml.sh.run(['three'])";
+        const facts = { argv: ["three"], program: { path: "/bin/three", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" };
+        // the SAME ask id as the first step's first ask: the wire counter restarts per cell, so equal ids are expected
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause3`, ts: now, save: true, session: { hash, turn: 0 }, step: 93, seq: 903, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 2, site: { line: 3, col: 14, endLine: 3, endCol: 38 }, facts }] });
+    }, [WAITING]);
+    await expect(page.locator(".r-py-in")).toHaveCount(2);
+    const blocks = page.locator(".r-py-in");
+    await expect(blocks.nth(0).locator(".pause-badge")).toHaveText(["1", "2"]);
+    await expect(blocks.nth(1).locator(".pause-badge")).toHaveCount(0);
+    await expect(blocks.nth(1).locator(".site-box-first")).toHaveCount(1);
+    await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
+    await page.locator(".astep-approve.ask").nth(2).hover();
+    await expect(blocks.nth(1).locator(".site-box.is-hot").first()).toBeVisible();
+    await expect(blocks.nth(0).locator(".site-box.is-hot")).toHaveCount(0);
     await page.close();
     expect(errors).toEqual([]);
 });

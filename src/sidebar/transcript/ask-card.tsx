@@ -57,6 +57,9 @@ export function pausedSite(st: AgentStep, hash: string | undefined, live: boolea
     return live ? st.asks?.find((a) => a.site && askWaiting(a, hash, st.seq))?.site : undefined;
 }
 
+/** What ties an ask's card to its box in the code: the ask within its STEP, since the wire counter restarts per cell and two steps can carry equal ids. */
+const markKey = (st: AgentStep, id: string): string => `${st.step}:${st.seq}:${id}`;
+
 /**
  * Where a step's code paused, for EVERY ask of it that is waiting ({@link askWaiting}) on a run the runtime still holds, as a
  * debugger shows every paused point. Each site carries its ask and, with 2+ asks waiting, its number among them: the order
@@ -71,7 +74,7 @@ export function pausedSites(st: AgentStep, hash: string | undefined, live: boole
     if (!live) return [];
     const waiting = (st.asks ?? []).filter((a) => askWaiting(a, hash, st.seq));
     const several = waiting.length > 1;
-    return waiting.flatMap((a, i) => a.site ? [{ ...a.site, ask: a.id, ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []);
+    return waiting.flatMap((a, i) => a.site ? [{ ...a.site, ask: markKey(st, a.id), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []);
 }
 
 /**
@@ -186,7 +189,7 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                 const arrival = a.kind === ARRIVAL_ASK ? "ask" as const : a.kind === ARRIVAL_DENIED ? "deny" as const : undefined;
                 if (!waiting) return isCallAsk(a.kind) ? null : <AskDone key={a.id} a={a} />;
                 return (
-                    <div key={a.id} class="astep-approve ask" {...hotOn(a.id)}>
+                    <div key={a.id} class="astep-approve ask" {...hotOn(markKey(st, a.id))}>
                         {live && waitingNow.length > 1 ? <PauseBadge n={waitingNow.indexOf(a) + 1} of={waitingNow.length} /> : null}
                         {arrival
                             // An arrival's card is its line: the page, and the policy that holds the run there.

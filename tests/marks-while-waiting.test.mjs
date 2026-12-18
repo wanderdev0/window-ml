@@ -38,7 +38,7 @@ const two = (s1 = "pending", s2 = "pending") => ({ step: 1, seq: 7, tool: "pytho
 
 test("two waiting asks give both sites, numbered 1 and 2 of 2, each carrying its ask's id", () => {
     assert.deepEqual(pausedSites(two(), "h1", true).map(({ ask, n, of, ...s }) => [ask, n, of, s]),
-        [["a0123456789abcdef01234567", 1, 2, SITE], ["a1123456789abcdef01234567", 2, 2, SITE2]]);
+        [["1:7:a0123456789abcdef01234567", 1, 2, SITE], ["1:7:a1123456789abcdef01234567", 2, 2, SITE2]]);
 });
 
 test("one waiting ask gives its site with no number", () => {
@@ -61,6 +61,6 @@ test("a run the runtime no longer holds gives no site for either ask", () => {
 test("an ask just answered here drops out while the other stays", () => {
     const st = two();
     decidedSteps.add(askKey("h1", st.seq, st.asks[0].id));
-    try { assert.deepEqual(pausedSites(st, "h1", true).map((s) => s.ask), [st.asks[1].id]); }
+    try { assert.deepEqual(pausedSites(st, "h1", true).map((s) => s.ask), [`1:7:${st.asks[1].id}`]); }
     finally { decidedSteps.delete(askKey("h1", st.seq, st.asks[0].id)); }
 });
