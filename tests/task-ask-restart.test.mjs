@@ -4,8 +4,9 @@
 // once, and performs nothing, and a forged or stale stored value settles and shows nothing. Rows 23 (the worker's side),
 // 24 and 27; the cell's own restart text is the offscreen relay's row.
 //
-// The real sw-asks.ts, sw-tasks.ts and sw-python-task.ts under a mocked `chrome` with a real session store; a restart is
-// `dropAllTaskMemory` + `dropAllTaskAskMemory` + the run's cards gone, as an evicted worker loses them. The clock is mocked.
+// The real sw-asks.ts, sw-tasks.ts and sw-python-task.ts under a mocked `chrome` with a real session store. A restart is a
+// fresh sw-asks.ts module instance over the same session store, sw-tasks.ts's memory dropped (`dropAllTaskMemory`) and
+// the run's cards gone, as an evicted worker loses them. The clock is mocked.
 
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
@@ -29,7 +30,8 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostTaskAsks, raiseAsk, sweepTaskAsks, dropAllTaskAskMemory, ASK_WAIT_MS, REST_REFUSED, OPTION_REFUSED, WAITING_REFUSED, MAX_WAITING_TASK_ASKS } = await import("../src/sw/sw-asks.ts");
+const first = await import("../src/sw/sw-asks.ts");
+const { sweepTaskAsks, ASK_WAIT_MS, REST_REFUSED, OPTION_REFUSED, WAITING_REFUSED, MAX_WAITING_TASK_ASKS } = first;
 const { detachTask, dropAllTaskMemory, hydrateTasks, taskRowsOf, stopTaskByPerson, taskAction, endTurnTasks, endTasks, cancelPageTasks } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
@@ -51,10 +53,10 @@ async function atOnce(p) {
 }
 
 /** A run hosting its task asks; `keep` is the stored scrub. */
-function run({ keep, runId = `run-r-${++n}` } = {}) {
+function run({ keep, runId = `run-r-${++n}`, asks = first } = {}) {
     const events = [];
-    const unhost = hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)), ...(keep ? { keep } : {}) });
-    return { runId, seq: 4, events, unhost };
+    const unhost = asks.hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)), ...(keep ? { keep } : {}) });
+    return { runId, seq: 4, events, unhost, asks };
 }
 /** One running detached task: a Python cell (`py`, found again after a restart while PY_TAIL says it runs), or a call
  *  nothing finds again (orphaned at a restart). */
@@ -68,12 +70,13 @@ function task(runId, { py = true, turnBound = false, pageBound = false, onAsk } 
 }
 /** A gated call from task `id`, arriving now. */
 const call = (c, id, { url = "https://api.example/1", facts, deadline, extra } = {}) =>
-    raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts: facts ?? { ...FACTS, url }, task: { id, arrivedAt: Date.now() }, ...(deadline ? { deadline } : {}), ...(extra ?? {}) });
-/** The worker is evicted: every memory goes, the session store stays. */
-function restart(c) {
+    c.asks.raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts: facts ?? { ...FACTS, url }, task: { id, arrivedAt: Date.now() }, ...(deadline ? { deadline } : {}), ...(extra ?? {}) });
+let workers = 0;
+/** The worker is evicted: every memory goes, the session store stays. Resolves the new worker's sw-asks.ts. */
+async function restart(c) {
     for (const k of keysOf(c.runId)) pendingApprovals.delete(k);
     dropAllTaskMemory();
-    dropAllTaskAskMemory();
+    return import(`../src/sw/sw-asks.ts?worker=${++workers}`);
 }
 /** A task with one ask showing, and its card's key. */
 async function waiting(c, opts, callOpts) {
@@ -188,10 +191,11 @@ test("Deny the rest is stored on the row and still refuses with no card after a 
     await t.p;
     await flush();
     assert.equal(storedRow(c.runId, t.id).rest, true);
-    restart(c);
-    const c2 = run({ runId: c.runId });
+    const W = await restart(c);
+    await hydrateTasks(c.runId);
+    const c2 = run({ runId: c.runId, asks: W });
     try {
-        await hydrateTasks(c2.runId);
+        await W.sweepTaskAsks(c2.runId);
         const o = await atOnce(call(c2, t.id));
         assert.deepEqual([o.allowed, o.note], [false, REST_REFUSED]);
         assert.deepEqual(keysOf(c2.runId), [], "no card");
@@ -203,10 +207,11 @@ test("on_ask refuse still refuses with no card after a restart", async () => {
     const c = run();
     const t = task(c.runId, { onAsk: "refuse" });
     await flush();
-    restart(c);
-    const c2 = run({ runId: c.runId });
+    const W = await restart(c);
+    await hydrateTasks(c.runId);
+    const c2 = run({ runId: c.runId, asks: W });
     try {
-        await hydrateTasks(c2.runId);
+        await W.sweepTaskAsks(c2.runId);
         const o = await atOnce(call(c2, t.id));
         assert.deepEqual([o.allowed, o.note], [false, OPTION_REFUSED]);
         assert.deepEqual(keysOf(c2.runId), []);
@@ -278,17 +283,16 @@ test("row 23 (the worker's side): the worker dies while a task ask waits and the
     const c = run();
     const t = await waiting(c);
     const asked = storedRow(c.runId, t.id).askWaiting;
-    restart(c);
-    const c2 = run({ runId: c.runId });
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
     try {
-        await hydrateTasks(c2.runId);
+        await W.sweepTaskAsks(c2.runId);   // hosting started it
         assert.equal(taskRowsOf(c2.runId).find((r) => r.id === t.id).status, "running", "the task survived");
-        assert.equal(await sweepTaskAsks(c2.runId), 1);
         const ev = taskEvents(c2.events);
         assert.equal(ev.length, 1, "one event");
         assert.deepEqual({ ...ev[0].ask, answeredAt: 0 }, { ...asked, state: "ended", taskEnd: "ask-lost", answeredAt: 0 }, "the stored record, settled: nothing else changes");
         assert.equal(storedRow(c2.runId, t.id).askWaiting, undefined, "cleared");
-        assert.equal(await sweepTaskAsks(c2.runId), 0, "a second sweep settles nothing");
+        assert.equal(await W.sweepTaskAsks(c2.runId), 0, "a second sweep settles nothing");
         assert.equal(taskEvents(c2.events).length, 1);
     } finally { c2.unhost(); await endTasks(c2.runId); }
 });
@@ -296,12 +300,11 @@ test("row 23 (the worker's side): the worker dies while a task ask waits and the
 test("row 24: the worker dies while a task ask waits and the task is gone at read-back: the sweep settles it taskEnd \"restart\"", async () => {
     const c = run();
     const t = await waiting(c, { py: false });
-    restart(c);
-    const c2 = run({ runId: c.runId });
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
     try {
-        await hydrateTasks(c2.runId);
+        await W.sweepTaskAsks(c2.runId);
         assert.equal(taskRowsOf(c2.runId).find((r) => r.id === t.id).status, "orphaned");
-        assert.equal(await sweepTaskAsks(c2.runId), 1);
         assert.deepEqual(taskEvents(c2.events).map((e) => [e.ask.state, e.ask.taskEnd]), [["ended", "restart"]]);
     } finally { c2.unhost(); await endTasks(c2.runId); }
 });
@@ -310,13 +313,14 @@ test("a stored ask whose five minutes passed during the outage settles ask-lost,
     tailAnswer = { running: true, text: "" };
     const c = run();
     const t = await waiting(c);
-    restart(c);
-    mock.timers.tick(ASK_WAIT_MS + 60_000);
-    const c2 = run({ runId: c.runId });
+    const W = await restart(c);
+    await hydrateTasks(c.runId);
+    mock.timers.tick(ASK_WAIT_MS + 60_000);   // the old worker's timer fires too: it cannot clear what was read back
+    await flush();
+    assert.ok(storedRow(c.runId, t.id).askWaiting.expiresAt < Date.now(), "its clock had run out");
+    const c2 = run({ runId: c.runId, asks: W });
     try {
-        await hydrateTasks(c2.runId);
-        assert.ok(storedRow(c2.runId, t.id).askWaiting.expiresAt < Date.now(), "its clock had run out");
-        assert.equal(await sweepTaskAsks(c2.runId), 1);
+        await W.sweepTaskAsks(c2.runId);
         assert.deepEqual(taskEvents(c2.events).map((e) => [e.ask.state, e.ask.taskEnd]), [["ended", "ask-lost"]]);
     } finally { c2.unhost(); await endTasks(c2.runId); }
 });
@@ -325,11 +329,10 @@ test("an Approve after the sweep runs nothing: the old card's key names no gate,
     tailAnswer = { running: true, text: "" };
     const c = run();
     const t = await waiting(c);
-    restart(c);
-    const c2 = run({ runId: c.runId });
+    const W = await restart(c);
+    const c2 = run({ runId: c.runId, asks: W });
     try {
-        await hydrateTasks(c2.runId);
-        await sweepTaskAsks(c2.runId);
+        await W.sweepTaskAsks(c2.runId);
         assert.equal(resolveApproval(t.key, { approved: true, source: "user" }), false, "no gate");
         await flush();
         assert.equal(taskEvents(c2.events).length, 1);
@@ -341,12 +344,52 @@ test("the sweep does nothing for a run not hosted yet, and keeps the stored ask 
     tailAnswer = { running: true, text: "" };
     const c = run();
     const t = await waiting(c);
-    restart(c);
+    const W = await restart(c);
     await hydrateTasks(c.runId);
-    assert.equal(await sweepTaskAsks(c.runId), 0);
+    assert.equal(await W.sweepTaskAsks(c.runId), 0);
     assert.ok(storedRow(c.runId, t.id).askWaiting, "still stored");
-    const c2 = run({ runId: c.runId });
-    try { assert.equal(await sweepTaskAsks(c2.runId), 1); } finally { c2.unhost(); await endTasks(c2.runId); }
+    const c2 = run({ runId: c.runId, asks: W });
+    try {
+        await flush();   // nothing calls the sweep here: hosting did
+        assert.deepEqual(taskEvents(c2.events).map((e) => [e.ask.state, e.ask.taskEnd]), [["ended", "ask-lost"]], "hosting swept it");
+    } finally { c2.unhost(); await endTasks(c2.runId); }
+});
+
+test("an Approve BEFORE the sweep, on a fresh worker, runs nothing: no gate answers it, and the stored ask settles ask-lost once when the run is hosted", async () => {
+    tailAnswer = { running: true, text: "" };
+    const c = run();
+    const t = await waiting(c);
+    const W = await restart(c);
+    await hydrateTasks(c.runId);   // the Approve woke the worker
+    assert.equal(resolveApproval(t.key, { approved: true, source: "user" }), false, "no gate");
+    await flush();
+    assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "running");
+    assert.ok(storedRow(c.runId, t.id).askWaiting, "nothing served from storage: the ask is still the sweep's");
+    const c2 = run({ runId: c.runId, asks: W });
+    try {
+        await W.sweepTaskAsks(c2.runId);
+        assert.deepEqual(taskEvents(c2.events).map((e) => [e.ask.state, e.ask.taskEnd]), [["ended", "ask-lost"]]);
+        assert.ok(!c2.events.some((e) => e.ask?.state === "allowed"), "never allowed");
+    } finally { c2.unhost(); await endTasks(c2.runId); }
+});
+
+test("hosting starts the sweep, and the task's call made before it finishes waits: the stored ask settles first, then the new card shows", async () => {
+    tailAnswer = { running: true, text: "" };
+    const c = run();
+    const t = await waiting(c);
+    const old = storedRow(c.runId, t.id).askWaiting.id;
+    const W = await restart(c);
+    await hydrateTasks(c.runId);
+    const c2 = run({ runId: c.runId, asks: W });
+    try {
+        const p = call(c2, t.id, { url: "https://api.example/after" });
+        await flush(); await flush();
+        assert.deepEqual(taskEvents(c2.events).map((e) => [e.ask.id === old, e.ask.state]), [[true, "ended"], [false, "pending"]], "the old one settled before the new one showed");
+        const now = storedRow(c2.runId, t.id).askWaiting;
+        assert.ok(now && now.id !== old, "the row holds the new one");
+        resolveApproval(keysOf(c2.runId)[0], { approved: true, source: "user" });
+        assert.equal((await p).state, "allowed");
+    } finally { c2.unhost(); await endTasks(c2.runId); }
 });
 
 test("a live ask this worker shows is not the sweep's: only an ask read back from storage is taken", async () => {
