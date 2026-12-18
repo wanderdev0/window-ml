@@ -90,8 +90,8 @@ const GENRES = {
     // `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and `ml.fs`"): the ranged reader over the shelf, the
     // offscreen document's source for it, the synchronous channel Python's mount is served over, and the mount itself.
     files: {
-        about: "/files: the ranged reader and its write side, the store of run-made files, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, and a session's own folder on the host",
-        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs"],
+        about: "/files: the ranged reader and its write side, the store of run-made files and its own hide check, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, and a session's own folder on the host",
+        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs", "agent-files-hide.test.mjs", "ranged-reader-names.test.mjs", "ranged-reader-rename-hidden.test.mjs", "ranged-reader-splice.test.mjs", "ranged-reader-store-hide.test.mjs", "hide-snapshot.test.mjs"],
     },
     // Backup and restore (docs/dev/backup.md): the file format and the keys, the storage-key inventory held to the sources,
     // the settings collect/preview/apply, the backup file over the archive's SQLite, and the sequence that drives them.
@@ -110,6 +110,13 @@ const GENRES = {
     table: {
         about: "tables: the parsers and the one table type, summaries, ml.table's literal scan and its answer's bytes",
         files: ["table-data.test.mjs", "table-summary.test.mjs", "table-literals.test.mjs", "table-answer.test.mjs", "table-file-names.test.mjs"],
+    },
+    // The function surface (docs/spec/FUNCTION_SURFACE.md): the switch that offers the survey tools as exec functions,
+    // and the result hints worded from a run's offer (survey-hints.ts) at every site that words one.
+    "function-surface": {
+        about: "the function surface switch and the survey hints worded from a run's offer",
+        files: ["function-surface.test.mjs", "function-surface-dialect.test.mjs", "function-surface-runs.test.mjs",
+            "survey-hints.test.mjs", "survey-hints-sites.test.mjs", "survey-hints-worker.test.mjs", "survey-hints-host.test.mjs"],
     },
     // The read-only exec dialect: the parser and mediated evaluator, and each member a survey may call for free
     // (`ml.pipe`, `ml.jsonPath`, `ml.current`). Four files, so a change to the dialect has its own suite; its rule
@@ -148,7 +155,7 @@ const GENRES = {
     // with (fetch-hub's retry and fallback, fetch-host's pin).
     fetch: {
         about: "the fetch surface: the page's cache and the ladder's presentation, a relative URL resolved against its page, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
-        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
+        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs", "fetch-canon.test.mjs", "fetch-canon-host.test.mjs", "fetch-lease.test.mjs", "fetch-lease-host.test.mjs"],
     },
     ext: {
         about: "the extension's own worlds — background, relay, CDP, the page loop",
