@@ -389,13 +389,13 @@ test("run log: the person's Approve is one task-ask allowed record, whole object
     } finally { c.unhost(); }
 });
 
-test("run log: past a task's 64 the closing record stays task-ask limit, the kind telling it from the 8-waiting refusal", async () => {
+test("run log: past a task's 64 the closing record is one task-ask limit, the kind telling it from the 8-waiting refusal", async () => {
     const c = run("refuse");
     try {
         for (let i = 0; i < MAX_ASKS_PER_STEP + 2; i++) await settledNow(call(c));
         const log = await consentLog(c.runId);
         assert.equal(log.filter((e) => e.kind === "task-ask-refused").length, MAX_ASKS_PER_STEP, "each of the 64 names option");
-        assert.deepEqual(log.slice(MAX_ASKS_PER_STEP).map((e) => [e.kind, e.reason]), [["task-ask", "limit"], ["task-ask", "limit"]]);
+        assert.deepEqual(log.slice(MAX_ASKS_PER_STEP).map((e) => [e.kind, e.reason]), [["task-ask", "limit"]], "one record for the two refused calls past the 64");
     } finally { c.unhost(); }
 });
 
