@@ -44,6 +44,82 @@ async def _jsawait():
 t_sleep = loop.create_task(_sleeper())
 t_js = loop.create_task(_jsawait())
 `;
+/** A coroutine suspended on an await when the image is taken: a task on a Python future, and a bare coroutine driven by
+ *  `send`, so the restore can try to resume each (`CORO_RESUME`). */
+const CORO_SETUP = `
+import asyncio
+loop = asyncio.get_event_loop()
+_cfut = loop.create_future()
+async def _cwait():
+    v = await _cfut
+    return v * 2
+_ctask = loop.create_task(_cwait())
+class _Y:
+    def __await__(self):
+        v = yield "suspended"
+        return v
+async def _craw():
+    v = await _Y()
+    return v + 1
+_coro = _craw()
+_first = _coro.send(None)
+`;
+const CORO_RESUME = `
+import asyncio, json
+_o = {"taskDoneBefore": _ctask.done(), "first": _first}
+try:
+    _cfut.set_result(21)
+    await asyncio.sleep(0.05)
+    _o["taskDone"] = _ctask.done()
+    _o["taskResult"] = _ctask.result() if _ctask.done() else None
+except BaseException as _e:
+    _o["task"] = type(_e).__name__ + ": " + str(_e)[:100]
+try:
+    _coro.send(41)
+    _o["rawResume"] = "still suspended"
+except StopIteration as _e:
+    _o["rawResume"] = _e.value
+except BaseException as _e:
+    _o["rawResume"] = type(_e).__name__ + ": " + str(_e)[:100]
+json.dumps(_o, sort_keys=True)
+`;
+
+/** One probe of the restriction state: a cell run by the fork's `restricted.run_cell` with the named limit, its value or
+ *  its exception's type and text. */
+const cellProbe = (code: string, kw = "") => `import restricted
+_pns = {}
+try:
+    _pv = "ok: " + repr(restricted.run_cell(${JSON.stringify(code)}, _pns${kw ? ", " + kw : ""}))
+except BaseException as _pe:
+    _pv = type(_pe).__name__ + ": " + str(_pe)[:100]
+_pv`;
+/** The behaviours a restored kernel is compared on (item 2's restriction rows), in the order they run: cells under the
+ *  dialect first, then plain top-level code, which shows whether a restriction in force at the take leaked past it. */
+const RESTRICTION_PROBES: [string, string][] = [
+    ["topPlain", "str(1 + 1)"],
+    ["cellInside", cellProbe("y = sum([1, 2, 3]) * 2\ny")],
+    ["cellRefusedOpen", cellProbe("open('/tmp/z', 'w')")],
+    ["cellRefusedRemove", cellProbe("import os\nos.remove('/tmp/plain-path')")],
+    ["plainPathSurvived", "str(__import__('os').path.exists('/tmp/plain-path'))"],
+    ["cellListdir", cellProbe("import os\nsorted(os.listdir('/tmp/snapdir'))")],
+    ["cellLiftedGlob", cellProbe("import glob\nsorted(glob.glob('/tmp/snapdir/*'))")],
+    ["cellBudgetTrip", cellProbe("n = 0\nfor i in range(100000):\n    n += 1\nn", "budget=1000")],
+    ["cellBudgetOk", cellProbe("n = 0\nfor i in range(100):\n    n += 1\nn", "budget=1000")],
+    ["cellDepthTrip", cellProbe("def f(n):\n    return f(n - 1) if n else 0\nf(50)", "depth=10")],
+    ["cellDepthOk", cellProbe("def f(n):\n    return f(n - 1) if n else 0\nf(5)", "depth=10")],
+    ["cellMemoryTrip", cellProbe("x = [0] * 200000\nlen(x)", "memory=100000")],
+    ["binding", "str(_rns.get('z'))"],
+    ["topLoop", "_n = 0\nfor _i in range(200000):\n    _n += 1\nstr(_n)"],
+    ["topDepth", "def _g(n):\n    return _g(n - 1) if n else 0\nstr(_g(100))"],
+    ["topWrite", "open('/tmp/top-w', 'w').write('x')\nstr(open('/tmp/top-w').read())"],
+    ["frames", "import sys\n_f = sys._getframe()\n_k = 0\nwhile _f:\n    _k += 1\n    _f = _f.f_back\nstr(_k)"],
+];
+/** The take cell's own limits: small, so a restriction that outlives the take shows in `topLoop` and `topDepth`. */
+const TAKE_BUDGET = 20000, TAKE_DEPTH = 30;
+const TAKE_CELLS: Record<string, string> = {
+    inForce: "import os\nsorted(os.listdir('/tmp/snapdir'))",
+    lifted: "import glob\nsorted(glob.glob('/tmp/snapdir/*'))",
+};
 const now = () => performance.now();
 // Held before any lockdown, whatever the job: the harness's own reporting and the compressor. Whether the PRODUCT could
 // still reach each of them after the strip is what `reach` reports, read from `self` at that point, never from these.
@@ -57,6 +133,46 @@ let filesHome: string | undefined;
 
 type Job = Record<string, any>;
 const out: Record<string, any> = { ok: true, t: {} };
+
+// A take from INSIDE a restricted cell: the fork's charge, which a directory listing calls while the cell runs, copies
+// the whole heap once when armed. Harness-only: `restrictedCharge` is handed a module whose charge is this wrapper.
+let takeArmed = false;
+let takeCopy: Uint8Array | null = null;
+function takeHookModule(M: any) {
+    const real = M.__PyRestricted_Charge;
+    if (typeof real !== "function") return M;
+    const w = Object.create(M);
+    w.__PyRestricted_Charge = function (ts: number, n: bigint) {
+        if (takeArmed) {
+            takeArmed = false;
+            const t = now();
+            takeCopy = M.HEAP8.slice();
+            out.takeInHook = { steps: Number(n), copyMs: +(now() - t).toFixed(2), heap: takeCopy!.length };
+        }
+        return real.call(M, ts, n);
+    };
+    return w;
+}
+
+/** The files the restriction probes list and remove, written from JS so a restriction in force cannot refuse them. */
+function probeFiles(FS: any) {
+    try { FS.mkdirTree("/tmp/snapdir"); } catch { /* exists */ }
+    for (const f of ["a.txt", "b.txt", "c.txt"]) FS.writeFile(`/tmp/snapdir/${f}`, f);
+    FS.writeFile("/tmp/plain-path", "keep");
+}
+
+/** What the dialect setup changed in linear memory: bytes and 4 KiB pages differing from `pre`, split at the main module's
+ *  heap base when the module exports it, the heap's growth, and the hiwire slots added. An upper bound on the restriction
+ *  state's size: the setup also allocates the Python objects the tables refer to. */
+function stateSize(py: any, pre: Uint8Array, hwPre: number) {
+    const M = py._module, cur = new Uint8Array(M.HEAP8.buffer, 0, M.HEAP8.length);
+    const hbRaw = M.___heap_base, heapBase = typeof hbRaw === "number" ? hbRaw : typeof hbRaw?.value === "number" ? hbRaw.value : null;
+    const n = Math.min(pre.length, cur.length);
+    let bytes = 0, below = 0; const pages = new Set<number>();
+    for (let i = 0; i < n; i++) if (pre[i] !== cur[i]) { bytes++; pages.add(i >> 12); if (heapBase !== null && i < heapBase) below++; }
+    const build = tryPy(py, "import _restricted, json\n_b = _restricted.build()\njson.dumps({k: (len(v) if hasattr(v, '__len__') else repr(v)[:40]) for k, v in _b.items()}, sort_keys=True)", "restricted-build");
+    return { changedBytes: bytes, changedPages4k: pages.size, heapBase, changedBelowHeapBase: heapBase === null ? null : below, growth: cur.length - pre.length, hiwireAdded: hiwireKinds(M).length - hwPre, build };
+}
 const lap = (name: string, since: number) => { out.t[name] = +(now() - since).toFixed(2); };
 
 /** Each group's packages with their dependencies, dependencies first, from the core's lock: the order a sequential load follows. */
@@ -222,7 +338,7 @@ async function boot(job: Job) {
     pinEnvironment(py);
     if (py._api) py._api.on_fatal = (e: unknown) => { out.fatal ??= String((e as Error)?.message ?? e); };
     if (interruptFlag) py.setInterruptBuffer(interruptFlag);
-    const charge = restrictedCharge(py._module);
+    const charge = restrictedCharge(job.takeAt && job.takeAt !== "between" ? takeHookModule(py._module) : py._module);
     if (charge) chargeMemfsListings(py.FS, py.ERRNO_CODES, charge, listingSteps);
     let filesWords: ((on: boolean) => void) | null = null;
     if (filesShared && job.files) {
@@ -291,8 +407,22 @@ async function setup(job: Job, py: any, held: any) {
         }
         if (job.restricted) {
             await py.runPythonAsync("import pandas as pd\nfrom PIL import Image\n" + LOADERS_INSTALL, { globals: py.globals.get("dict")() });
+            const pre = job.restrictedState ? py._module.HEAP8.slice() as Uint8Array : null;
+            const hwPre = pre ? hiwireKinds(py._module).length : 0;
             out.dialectReady = String(await py.runPythonAsync(dialectSetup(DIALECT_FILES)) ?? "");
             py.runPython(RESTRICTED_SETUP);
+            if (pre) out.restrictedState = stateSize(py, pre, hwPre);
+            if (job.takeAt && job.takeAt !== "between") {
+                probeFiles(py.FS);
+                takeArmed = true;
+                out.takeCell = tryPy(py, `import restricted\n_tns = {}\nstr(restricted.run_cell(${JSON.stringify(TAKE_CELLS[job.takeAt])}, _tns, budget=${TAKE_BUDGET}, depth=${TAKE_DEPTH}))`, "take-cell");
+                takeArmed = false;
+                if (!takeCopy) { out.ok = false; out.takeMissed = "the charge never ran inside the take cell"; }
+            }
+        }
+        if (job.coroSuspended) {
+            out.coroSetup = await tryPyAsync(py, CORO_SETUP, "coro-setup");
+            await tick(30);
         }
     } finally { held?.bridges?.(false); }
     lap("setup", ts);
@@ -315,6 +445,12 @@ async function checks(job: Job, py: any, held: any) {
             if (want("newTask")) r.newTask = await tryPyAsync(py, BREAKS.newTask, "newTask");
         }
         if (job.restricted) r.restricted = tryPy(py, BREAKS.restricted, "restricted");
+        if (job.restrictedProbe) {
+            probeFiles(py.FS);
+            r.probes = {};
+            for (const [k, code] of RESTRICTION_PROBES) { const p = tryPy(py, code, k); r.probes[k] = p.ok ? p.value : `${p.fatal ? "FATAL " : ""}${p.error}`; }
+        }
+        if (job.coroSuspended) r.coro = await tryPyAsync(py, CORO_RESUME, "coro-resume");
         r.after = tryPy(py, "str(sum(range(10)))", "after");
         held?.bridges?.(false);
         // With the lift off, as a cell without the card's line runs: the bridge gate refuses `js` again.
@@ -372,11 +508,12 @@ async function run(job: Job) {
         if (job.chunked) {
             const tz = now(); gz = await pump(new Compress!("gzip"), new Uint8Array(M.HEAP8.buffer, 0, M.HEAP8.length)); lap("gzip", tz);
         } else {
-            const tc = now(); raw = M.HEAP8.slice(); lap("copy", tc);
+            // A take made inside a restricted cell (`takeAt`) was copied there; the copy is the image.
+            const tc = now(); raw = takeCopy ?? M.HEAP8.slice(); lap("copy", tc);
             const tz = now(); gz = await pump(new Compress!("gzip"), raw!); lap("gzip", tz);
         }
         post({ at: Date.now(), mark: "take-end" });
-        out.size = { raw: M.HEAP8.length, gzip: gz.length };
+        out.size = { raw: raw?.length ?? M.HEAP8.length, gzip: gz.length };
         if (job.formats && raw) {
             // The other CompressionStream formats on the same bytes, both ways, and the zero-page share.
             out.formats = {};

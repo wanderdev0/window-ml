@@ -78,6 +78,12 @@ function verdict(make, rest) {
     if (!b?.ok) return `${b?.fatal ? "crash (fatal)" : "error"}: ${b?.error}`;
     const v = a?.value === b.value ? "EQUAL" : `DIFFERENT: ${String(b.value).slice(0, 200)}`;
     const k = make.job?.only;
+    // The restriction probes and the suspended coroutine: which rows differ from the maker's, by name.
+    if (make.checks?.probes || make.checks?.coro) {
+        const diff = Object.keys(make.checks.probes ?? {}).filter((p) => make.checks.probes[p] !== rest.checks.probes?.[p]);
+        const coro = make.checks.coro ? (make.checks.coro.value === rest.checks.coro?.value ? "coro EQUAL" : `coro DIFFERENT: ${String(rest.checks.coro?.value ?? rest.checks.coro?.error).slice(0, 200)}`) : "";
+        return [v, make.checks.probes ? (diff.length ? `probes differ: ${diff.join(", ")}` : "probes EQUAL") : "", coro].filter(Boolean).join(" | ").slice(0, 500);
+    }
     if (!k) return v;
     const c = rest.checks[k];
     return `${v} | ${k}: ${!c ? "not run" : c.ok ? c.value : `${c.fatal ? "FATAL " : c.hang ? "HANG " : ""}${c.error}`}`.slice(0, 400);
@@ -193,6 +199,14 @@ async function main() {
         for (const only of ["jsNew", "newTask", "fileFresh"])
             await makeRestore(`breaks-${only}-noKeepBoot`, "x", { ...PRODUCT, ...SEQ, early: true, breaks: true, only }, 1, { keepBoot: false });
         await makeRestore("breaks-files", "x", { ...PRODUCT, ...SEQ, early: true }, 1, { keepBoot: true });
+    } else if (item === "restricted") {
+        // The restriction state across a take (the coordinator's 2026-12-18 additions): its size (between cells only),
+        // then a take between cells, one while a restriction is in force (inside a restricted os.listdir) and one inside a
+        // lifted call (glob.glob), each restored twice under the product lockdown and probed by behaviour.
+        for (const takeAt of ["between", "inForce", "lifted"])
+            await makeRestore(`restricted-${takeAt}`, "r", { ...PRODUCT, ...SEQ, early: true, restricted: true, restrictedProbe: true, restrictedState: takeAt === "between", takeAt }, 2, { keepBoot: true });
+        // A coroutine suspended on an await at the take: a task on a Python future, a bare coroutine; resumed after the restore.
+        await makeRestore("coro-suspended", "x", { ...PRODUCT, ...SEQ, early: true, coroSuspended: true }, 2, { keepBoot: true });
     } else throw new Error(`unknown item ${item}`);
 
     fs.writeFileSync(path.join(RAW, `chrome-${item}.json`), JSON.stringify(result, null, 1));
