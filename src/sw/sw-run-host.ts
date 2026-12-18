@@ -13,6 +13,8 @@ import { evalReadonlyInWorker } from "./sw-readonly";
 import { surveySh, guardSurvey } from "./sw-survey-sh";
 import { endPythonTurn, markPythonBridged, pythonRunBridged } from "./sw-python";
 import { workerReadonlyMl, derefWhole, fakedMember, fakeToken, FORMS_UNREADABLE } from "./worker-readonly-ml";
+import { fakeValue } from "../secret-fake";
+import { dynamicToolCall } from "./sw-ml-dynamic";
 import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
@@ -1781,10 +1783,21 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             } : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
                             const forms = await sessionFakeForms(runId).catch(() => null);
+                            // ml.dynamicTools, for a script that names it in a run the worker built with the function surface on:
+                            // the run's own server tools, each call asked of the person inside THIS step (sw-ml-dynamic.ts). Its
+                            // answer crosses faked, its error scrubbed, as ml.sh's does.
+                            const dynOn = execNames(js).dynamicTools && !!call && p.builtBy === "worker" && await getConfig().then((c) => c.functionSurface === true, () => false);
+                            const dyn = dynOn && call ? async (a: [string, string, Record<string, unknown>]): Promise<IsoAnswer> => {
+                                try {
+                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, charge: () => {} }, a));
+                                    if (!forms) return { error: FORMS_UNREADABLE };
+                                    return { ok: fakeValue(text, forms, true) };
+                                } catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error, ...(typeof (e as { code?: unknown })?.code === "string" ? { code: (e as { code: string }).code } : {}) }; }
+                            } : undefined;
                             const out = await runIsolatedExec({
-                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view,
+                                tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view, dynamicTools: !!dyn,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
-                                serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}) })),
+                                serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}), ...(dyn ? { dyn } : {}) })),
                                 // Made only for a script that names it, as a survey's is (tryReadonly below).
                                 // The person's settings, read now, for a script that names them in a run the worker built.
                                 ...(p.builtBy === "worker" && execNames(js).settings ? { settings: fakedMember("settings", async () => settingEntries(await getConfig()), forms) as () => Promise<Record<string, unknown>> } : {}),

@@ -1,0 +1,164 @@
+// dynamic-tools-isolated.test.mjs — `ml.dynamicTools` from an isolated exec (docs/spec/FUNCTION_SURFACE.md, "Page and server
+// tools as `ml.dynamicTools`", step 1's "Reach"): the world's member and what crosses from it, the channel's `dyn` op, and
+// a whole run where the worker binds it, asks with the top-level card and sends exactly what the card showed. The wire
+// member itself is ml-dynamic-wire.test.mjs; what a hostile page must not get from it is the red-team session's file.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { runOn } from "./isolated-harness.mjs";
+
+const { isolatedWrapper, isolatedMembers } = await import("../src/sw/sw-isolated-exec.ts");
+const { isoServer, ISO_REFUSED, ISO_ASK_MAX } = await import("../src/sw/iso-channel.ts");
+const { buildServerTools } = await import("../src/tools/builtin-tools.ts");
+
+const QUIET = { log() {}, info() {}, warn() {}, error() {}, debug() {} };
+
+/**
+ * Run a script in the wrapper with a channel that records each request and answers `answer`.
+ * @param {string} inner the script as an async arrow's body
+ * @param {object} bindings what the worker bound
+ * @returns {Promise<{ out: object, asked: object[] }>}
+ */
+async function inWorld(inner, bindings = { reads: [], dynamicTools: true }, answer = { ok: "R" }) {
+    const asked = [];
+    const ctx = vm.createContext({ console: QUIET, __ask: async (req) => { asked.push(JSON.parse(JSON.stringify(req))); return answer; } });
+    const out = await vm.runInContext(isolatedWrapper(`{ ${inner} }`, bindings, "N1", "", "__ask"), ctx);
+    return { out: JSON.parse(JSON.stringify(out)), asked };
+}
+/** A returned value as the exec reports it: a string as it is, anything else as JSON. */
+const parsed = (v) => { try { return JSON.parse(v); } catch { return v; } };
+/** The script's returned value, as the wrapper reports it. */
+const valueOf = (out) => parsed(out.v);
+
+// --- the member: bound only when the worker bound it ---
+
+test("ml.dynamicTools is a member of an isolated exec only when the worker bound it", () => {
+    assert.ok(isolatedMembers({ reads: [], dynamicTools: true }).includes("dynamicTools"));
+    assert.ok(!isolatedMembers({ reads: [] }).includes("dynamicTools"));
+    assert.ok(!isolatedMembers({ reads: [], sh: true, fs: true, view: true }).includes("dynamicTools"), "no other binding brings it");
+});
+
+test("unbound, ml.dynamicTools throws the sentence naming the members the exec has, and asks the worker nothing", async () => {
+    const { out, asked } = await inWorld(`try { await ml.dynamicTools.srv1.search({ q: "x" }); return "ran"; } catch (e) { return String(e.message); }`, { reads: [], sh: true });
+    assert.equal(valueOf(out), `ml.dynamicTools is not available in this exec, which runs in an isolated world: it has ml.${isolatedMembers({ reads: [], sh: true }).join(", ml.")}. Do the rest in another call.`);
+    assert.equal(asked.length, 0);
+});
+
+// --- what crosses: one request with the bundle, the function and the arguments as data ---
+
+test("a call is one dyn request carrying the bundle, the function and a copy of the arguments; an id that is not a name and no arguments too", async () => {
+    const { out, asked } = await inWorld(`const a = { q: "x", n: 2 };
+        const r = await ml.dynamicTools.srv1.search(a);
+        await ml.dynamicTools["web.tools"]["get-page"]();
+        return r;`);
+    assert.equal(valueOf(out), "R");
+    assert.deepEqual(asked, [{ op: "dyn", args: ["srv1", "search", { q: "x", n: 2 }] }, { op: "dyn", args: ["web.tools", "get-page", {}] }]);
+});
+
+test("a second dot reaches nothing, arguments that are not one object are refused, and the member is read-only; none asks the worker", async () => {
+    const { out, asked } = await inWorld(`const r = [];
+        r.push(typeof ml.dynamicTools.srv1.search.x);
+        for (const f of [() => ml.dynamicTools.srv1.search.x(), () => ml.dynamicTools.srv1.search("q"), () => ml.dynamicTools.srv1.search([1]), () => ml.dynamicTools.srv1.search(null)]) {
+            try { await f(); r.push("ran"); } catch (e) { r.push(e.name); }
+        }
+        ml.dynamicTools.x = 1; ml.dynamicTools.srv1.y = 1;
+        r.push(typeof ml.dynamicTools.x === "object", typeof ml.dynamicTools.srv1.y);
+        r.push(typeof ml.dynamicTools.then, typeof ml.dynamicTools.srv1.then);
+        return r;`);
+    assert.deepEqual(valueOf(out), ["undefined", "TypeError", "TypeError", "TypeError", "TypeError", true, "function", "undefined", "undefined"]);
+    assert.equal(asked.length, 0);
+});
+
+// --- the channel's dyn op ---
+
+test("the dyn op passes exactly a bundle string, a function string and one plain object to deps.dyn, and refuses every other shape without calling it", async () => {
+    const got = [];
+    const serve = isoServer("r1", [], { deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }), dyn: async (a) => { got.push(a); return { ok: "R" }; } });
+    assert.deepEqual(await serve({ op: "dyn", args: ["srv1", "search", { q: "x" }] }), { ok: "R" });
+    for (const args of [undefined, [], ["srv1", "search"], ["srv1", "search", {}, 1], [1, "search", {}], ["srv1", 2, {}], ["srv1", "search", null], ["srv1", "search", [1]], ["srv1", "search", "q"]])
+        assert.deepEqual(await serve({ op: "dyn", args }), { error: ISO_REFUSED.malformed }, JSON.stringify(args));
+    assert.deepEqual(got, [["srv1", "search", { q: "x" }]]);
+});
+
+test("without deps.dyn the op is refused with its own sentence; a throwing call answers its message", async () => {
+    const base = { deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }) };
+    assert.deepEqual(await isoServer("r1", [], base)({ op: "dyn", args: ["srv1", "search", {}] }), { error: ISO_REFUSED.noDyn });
+    assert.deepEqual(await isoServer("r1", [], { ...base, dyn: async () => { throw new Error("boom"); } })({ op: "dyn", args: ["srv1", "search", {}] }), { error: "boom" });
+});
+
+test("HALTING: dyn requests spend the pointer reads' budget; past it each is refused without calling deps.dyn", async () => {
+    let calls = 0;
+    const serve = isoServer("r1", [], { deref: () => undefined, holders: async () => null, columns: async () => ({ rowCount: 0, columns: {} }), dyn: async () => { calls++; return { ok: "R" }; } });
+    for (let i = 0; i < ISO_ASK_MAX; i++) await serve({ op: "dyn", args: ["srv1", "search", {}] });
+    assert.deepEqual(await serve({ op: "dyn", args: ["srv1", "search", {}] }), { error: ISO_REFUSED.budget });
+    assert.equal(calls, ISO_ASK_MAX);
+});
+
+// --- a whole run: the worker binds it with the switch on, asks with the top-level card, and sends what the card showed ---
+
+const HT = { timeout: 60000 };
+const TOOLS_URL = "http://host/api/v1/tools/";
+const EXEC_URL = "http://host/api/v1/tools/id/srv1/execute";
+const SPECS = [{ id: "srv1", name: "Search", meta: { description: "" }, specs: [{ name: "search", description: "Search.", parameters: { type: "object", properties: { q: { type: "string" }, n: { type: "number" } } } }] }];
+/** The exec's answer: its returned value, the isolated-world note after it dropped. */
+const answerOf = (text) => parsed(String(text).split("\n\n(Ran in an isolated world")[0]);
+
+/**
+ * A run given srv1, whose model calls exec with `js` in an isolated world, with the person answering each nested ask
+ * `decide(ask)` (true, false, or null to leave it).
+ * @returns the exec's result text, the asks seen, and every execute request's body
+ */
+async function isoRun(js, { functionSurface = true, decide = () => true, result = "R", onBg } = {}) {
+    const asked = [];
+    const r = await runOn("userScripts", [{ name: "exec", args: { js, world: "isolated" } }], {
+        fetches: [],
+        bodies: { [TOOLS_URL]: JSON.stringify(SPECS), [EXEC_URL]: JSON.stringify({ tool_id: "srv1", name: "search", result }) },
+        types: { [TOOLS_URL]: "application/json", [EXEC_URL]: "application/json" },
+        configExtra: { commanderServerTools: ["srv1"], functionSurface },
+        ...(onBg ? { onBg } : {}),
+        onStep: async (bg, ev) => {
+            for (const a of ev.asks ?? []) {
+                if (a.state !== "pending" || asked.some((x) => x.id === a.id)) continue;
+                asked.push(a);
+                const d = await decide(a);
+                if (d !== null) void bg.send({ type: "SET_APPROVAL", payload: { runId: ev.id, seq: ev.seq, ask: a.id, decision: d } });
+            }
+        },
+    });
+    const sent = r.bg.calls.filter((c) => c.url === EXEC_URL).map((c) => c.body);
+    return { text: r.results[0], asked, sent };
+}
+
+test("HOST: switch on, an isolated exec's call asks once with the top-level card, sends exactly its arguments, and gets the tool's text", HT, async () => {
+    const { text, asked, sent } = await isoRun(`return await ml.dynamicTools.srv1.search({ q: "cats", n: 3 });`);
+    assert.equal(answerOf(text), "R", text);
+    assert.equal(asked.length, 1);
+    const top = buildServerTools({}, [{ id: "srv1", name: "Search", description: "", functions: SPECS[0].specs }], ["srv1"], [])[0].render({}, { q: "cats", n: 3 });
+    assert.equal(asked[0].kind, "server");
+    assert.equal(JSON.stringify(asked[0].facts.card), JSON.stringify(top), "the top-level call's card, byte for byte (the worker's realm made it)");
+    assert.equal(JSON.stringify(sent), JSON.stringify([{ name: "search", arguments: { q: "cats", n: 3 }, stream: true }]));
+    assert.match(text, /ml has only [^)]*ml\.dynamicTools/, "the note names the member the exec was given");
+});
+
+test("HOST: declined, the script's call rejects with Denied and nothing is sent", HT, async () => {
+    const { text, asked, sent } = await isoRun(`try { await ml.dynamicTools.srv1.search({ q: "x" }); return "ran"; } catch (e) { return [e.code, /declined/.test(e.message)]; }`, { decide: () => false });
+    assert.deepEqual(answerOf(text), ["Denied", true], text);
+    assert.equal(asked.length, 1);
+    assert.equal(sent.length, 0);
+});
+
+test("HOST: switch off, the same exec gets today's sentence for a member it lacks, its note does not name the member, and there is no card and nothing sent", HT, async () => {
+    const { text, asked, sent } = await isoRun(`try { await ml.dynamicTools.srv1.search({ q: "x" }); return "ran"; } catch (e) { return e.message; }`, { functionSurface: false });
+    assert.equal(answerOf(text), `ml.dynamicTools is not available in this exec, which runs in an isolated world: it has ml.${isolatedMembers({ reads: [] }).join(", ml.")}. Do the rest in another call.`, text);
+    assert.doesNotMatch(text, /dynamicTools,|dynamicTools\)/, "the note lists only what it has");
+    assert.equal(asked.length, 0);
+    assert.equal(sent.length, 0);
+});
+
+test("HOST: a registered value in the tool's answer reaches the script as the session's fake", HT, async () => {
+    const SECRET = "orchid-lantern-meridian-4471";
+    const { text } = await isoRun(`const r = await ml.dynamicTools.srv1.search({ q: "x" }); return { raw: r.includes(${JSON.stringify(SECRET.slice(0, 10))} + ${JSON.stringify(SECRET.slice(10))}), fake: /^pass=RDCT[A-Za-z0-9]+$/.test(r) };`, {
+        result: `pass=${SECRET}`, onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "gh", value: SECRET }] }),
+    });
+    assert.deepEqual(answerOf(text), { raw: false, fake: true }, text);
+});

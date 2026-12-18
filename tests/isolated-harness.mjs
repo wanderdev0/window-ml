@@ -23,7 +23,7 @@ export const fromTab = { tab: { id: 7, url: SITE_URL }, url: SITE_URL, origin: "
 export const ROWS = MAX_TABLE_ROWS + 1;
 /** A CSV one row past the parse cap, so its pointer's table is a preview and the whole body is in the value store. */
 export const CSV = ["id,n,s", ...Array.from({ length: ROWS }, (_, i) => `${i},${(i * 7) % 1000},k${i % 13}`)].join("\n");
-const csvResponse = (url, body, type = "text/csv") => ({ ok: true, status: 200, url, headers: { get: (h) => (/content-type/i.test(h) ? type : null) }, text: async () => body });
+const csvResponse = (url, body, type = "text/csv") => ({ ok: true, status: 200, url, headers: { get: (h) => (/content-type/i.test(h) ? type : null) }, text: async () => body, json: async () => JSON.parse(body) });
 
 /** A vm context standing in for a world: its own globals, `window` among them, and a silent console. */
 export function world(extra = {}) {

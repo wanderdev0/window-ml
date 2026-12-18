@@ -14,7 +14,7 @@ import type { ExecWorld } from "../contract/contract-config";
 
 /** What an approved exec's source asks for, read lexically. A miss is safe: what a script does not name literally is
  *  not sent with it (named-reads.ts), and the main world has no `ml.current`, so it fails there rather than leaking. */
-export interface ExecNames { current: boolean; pointers: boolean; sh: boolean; settings: boolean; fs: boolean; view: boolean }
+export interface ExecNames { current: boolean; pointers: boolean; sh: boolean; settings: boolean; fs: boolean; view: boolean; dynamicTools: boolean }
 
 /** Read what a script names. */
 export function execNames(js: string): ExecNames {
@@ -30,6 +30,9 @@ export function execNames(js: string): ExecNames {
         // Compiling a view (PROVENANCE_TEMPLATES.md, "Where it is reachable"): the same misses, as safe, since the main
         // world has no `ml.view`.
         view: /\bml\s*\.\s*view\b/.test(code),
+        // The run's server tools from code (FUNCTION_SURFACE.md, "`ml.dynamicTools`"): bound in an isolated world that runs
+        // for another reason; naming it does not route the exec there (that is step 2's, under the switch).
+        dynamicTools: /\bml\s*\.\s*dynamicTools\b/.test(code),
         pointers: expansions.length > 0 || namedReads(code).length > 0 || /\bml\s*\.\s*dereference\s*\(/.test(code),
     };
 }
