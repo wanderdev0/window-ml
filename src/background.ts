@@ -39,9 +39,10 @@ import { executeServerTool, serverToolResult } from "./sw/sw-tools";   // run ON
 import { fetchOllamaInfo, getConfig, fetchLLM, streamLLM, prepareRequest, observeRequests, modelCapabilities, listAvailableModels, listServerTools, setModel, listLoadedModels, unloadModels, modelCapabilitiesBatch, embedTexts } from "./sw/sw-llm";   // LLM request/response layer (config, per-format request build, chat calls, model plumbing)
 import { subscribeResourceEvents, recentFrames, resourceStreamStatus } from "./sw/sw-events";
 import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-energy";
-import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
+import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
-import { folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
+import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
+import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
 import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHubRuntime } from "./sw/sw-hub";   // this browser as a runtime on a hub
 import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJobsDump, senderOrigin } from "./sw/sw-housekeeping";
 import { handleRunLogDump } from "./sw/sw-run-log";
@@ -64,7 +65,7 @@ import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, taskFeed } from "./sw/sw-task-feed";
-import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, type TaskOutcome } from "./sw/sw-tasks";
+import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIds, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
@@ -143,6 +144,14 @@ setReleaseAtReader(releaseAtOf);
 void hydrationDone.then(() => restoreReleases());
 // The value store's idle sweep: now, and on an alarm, since a worker evicted mid-run never releases what its session held.
 startValueSweeps(liveHeldSessions);   // its first pass releases held rows no session can end any more
+// The sweep of unheld run-made files: a backstop for the deletes a stopped worker never finished (FILE_ATTACHMENTS.md).
+startFilesSweep({
+    live: liveHeldSessions,
+    indexed: (s) => !!sessionServer.index.get(s),
+    tasks: taskRunIds,
+    ready: () => Promise.all([hydrationDone, sessionsLoaded]).then(([, loaded]) => loaded),
+    archived: () => archiveCall("hashes"),
+});
 
 // TEST-ONLY (reachable only from the SW realm via serviceWorker.evaluate, like __mlApprovals — no page can
 // reach it, and nothing in prod calls it): simulate an MV3 eviction by dropping all in-memory run state, then

@@ -412,6 +412,11 @@ export function expireRemoved(db: ArchiveDb, now = Date.now()): number {
     return n;
 }
 
+/** Every session id the archive holds, whole: no page and no cap, for the sweep of unheld files, which must never read part of it as all. */
+export function archivedHashes(db: ArchiveDb): string[] {
+    return db.selectValues("SELECT hash FROM sessions").map(String);
+}
+
 /** How big the archive is, for the Storage page. */
 export function archiveStats(db: ArchiveDb): { sessions: number; events: number; bytes: number; images: number; imageBytes: number } {
     const s = db.selectObjects("SELECT count(*) AS n, coalesce(sum(events), 0) AS e, coalesce(sum(bytes), 0) AS b FROM sessions")[0];
