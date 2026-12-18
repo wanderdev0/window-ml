@@ -10,20 +10,24 @@ import assert from "node:assert/strict";
 const session = {};
 /** Per-test control of `session.get`: `failures` rejections left (Infinity: always), and every call counted. */
 const ctl = { failures: 0, gets: 0, sets: 0, removes: 0 };
+const isTaskKey = (x) => String(x).startsWith("ml_tasks:");
 globalThis.chrome = {
     runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`, sendMessage: async () => ({}) },
     offscreen: { hasDocument: async () => true },
     storage: {
         local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         session: {
+            // Only the task table's key fails and is counted: the run log keeps its own ring in this store too.
             get: async (k) => {
-                ctl.gets++;
-                if (ctl.failures > 0) { ctl.failures--; throw new Error("storage unavailable"); }
                 const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session);
+                if (keys.some(isTaskKey)) {
+                    ctl.gets++;
+                    if (ctl.failures > 0) { ctl.failures--; throw new Error("storage unavailable"); }
+                }
                 return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]])));
             },
-            set: async (o) => { ctl.sets++; Object.assign(session, structuredClone(o)); },
-            remove: async (k) => { ctl.removes++; for (const x of [k].flat()) delete session[x]; },
+            set: async (o) => { if (Object.keys(o).some(isTaskKey)) ctl.sets++; Object.assign(session, structuredClone(o)); },
+            remove: async (k) => { if ([k].flat().some(isTaskKey)) ctl.removes++; for (const x of [k].flat()) delete session[x]; },
         },
         sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} },
     },

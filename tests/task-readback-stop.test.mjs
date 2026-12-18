@@ -175,9 +175,11 @@ test("a stopped task with a stored waiting ask: the sweep closes the ask once, t
     const runId = `run-rb-${++n}`;
     const cell = `cell-rb-${n}`;
     runInboxes.set(runId, { tabId: 1, queue: [] });
-    const events = [];
-    const host = (asks) => asks.hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)) });
-    const unhost1 = host(first);
+    // Each life's events apart: the first life's module instance stays hosted (unhosting it would close the stored ask
+    // itself), and a dead worker's instance writes nothing a person sees.
+    const events = [], events2 = [];
+    const host = (asks, into) => asks.hostTaskAsks({ runId, routing: "ui", emit: (ev) => into.push(structuredClone(ev)) });
+    const unhost1 = host(first, events);
     let unhost2 = () => {};
     try {
         const id = detachTask(runId, { tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4, ref: { kind: "py", cell, capMs: 3_600_000 },
@@ -195,10 +197,10 @@ test("a stopped task with a stored waiting ask: the sweep closes the ask once, t
         sent.length = 0;
         const W = await import(`../src/sw/sw-asks.ts?worker=rb${n}`);
         await hydrateTasks(runId);
-        unhost2 = host(W);
+        unhost2 = host(W, events2);
         await W.sweepTaskAsks(runId);
         await flush();
-        const ev = events.filter((e) => e.kind === "agent-task-ask");
+        const ev = events2.filter((e) => e.kind === "agent-task-ask");
         assert.equal(ev.length, 1, "one agent-task-ask event");
         assert.equal(ev[0].ask.state, "ended");
         assert.equal(ev[0].ask.taskEnd, "cancelled", "closed with the task's end");
