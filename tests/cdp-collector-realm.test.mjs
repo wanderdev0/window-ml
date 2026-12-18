@@ -110,3 +110,26 @@ test("RESIDUAL: a NON-string argument's text is still the page's JSON.stringify,
     assert.deepEqual(r.logs, ["n PAGE TEXT"], "the line is still the exec's one line; its object's text is the page's");
     assert.match(r.text, /^page-writable \(ran in page world\):\n/);
 });
+
+// --- why there is no row for the wrapper's counter `n`: the page cannot reach it ---
+//
+// `n` is the wrapper's closure local `__n`, incremented only by the wrapper's own `__col` (one per collected console
+// line, gated by OUTPUT_CEILING, and `__c` is only ever a finite non-negative number from string lengths, so `__n`
+// cannot be NaN or negative), returned as an own data property of the wrapper's object literal. The page cannot make it
+// anything else; these seven shapes were probed in real Chromium (headless shell) and each held, so none becomes a row
+// here:
+// - Object.prototype.toJSON returning a forged wrapper: Runtime.evaluate with returnByValue copies the literal's own
+//   data property without calling page-realm toJSON or any other page hook. A row on toJSON would test cdpPage's
+//   Runtime.evaluate mock (its outer JSON.parse(JSON.stringify(v))), not Chromium.
+// - Own accessors on Object.prototype or on the returned object: returnByValue consults neither, and the wrapper's own
+//   data properties shadow them.
+// - Patchable builtins the wrapper calls while the script runs (JSON.stringify, String, Reflect, Date.now,
+//   Error/TypeError): they are used only for line text, value text and the console tee, never for `__n` or `__d`; the
+//   logs path calls no patchable Array/Object method (null-prototype literal, `+` join), as POISONS and RESIDUAL above
+//   show for a line.
+// - Patched JSON.stringify/String returning odd or huge text: it only feeds the line's string length (`__s.length`);
+//   past OUTPUT_CEILING it sets `__d` and drops the line, and `__n` is unchanged.
+// - Calling `__col` through an argument getter's Error.stack getFunction: the one-shot guards on the wrapper and the
+//   inner script refuse a second run, and `__col` itself only increments `__n` by one toward OUTPUT_CEILING.
+// - `out.logs` as an Array fallback: `logs` is the wrapper's null-prototype literal, and the page cannot substitute it.
+// - `out` replaced by the page: the evaluate result is the wrapper's literal value, not a page-supplied object.

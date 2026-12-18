@@ -7,7 +7,7 @@ export type HeldTaskAsk = StepAsk & { task: NonNullable<StepAsk["task"]> };
 
 /** What a reader draws for a task ask: `waiting` offers the buttons; `lost` is a waiting ask no answer can reach (past
  *  its `expiresAt`, or its run not live) and offers none; `settled` has its own line; `ended` is an ask ended for a
- *  reason this reader does not know, drawn as ended with no invented wording. */
+ *  reason this reader does not know, or in a state it does not know, drawn as ended with no invented wording. */
 export type TaskAskLook = "waiting" | "lost" | "settled" | "ended";
 
 /** The `taskEnd` values this reader has words for (`StepAsk.taskEnd`); another value reads as `ended`. */
@@ -19,7 +19,9 @@ const ASK_STATES: ReadonlySet<string> = new Set<AskState>(["pending", "allowed",
  * Fold one `agent-task-ask` event's ask into what a reader holds: one entry per ask id, the latest in stream order, a
  * settled one never reverting to waiting (docs/spec/ASYNC_CALLS.md, "Where a task ask is stored"). An entry keeps the
  * place of its id's first arrival. A record that is not a task ask (no string id, no `task` with a string id and a
- * whole non-negative `step`, a state outside `AskState`) is not held. The held copy is the reader's own.
+ * whole non-negative `step`, no state, or a state named like an `Object.prototype` member) is not held. A state outside
+ * `AskState` is held: a newer runtime may add one, and it reads `ended` ({@link taskAskLook}). The held copy is the
+ * reader's own.
  * @param held the reader's asks by id, changed in place
  * @param ask the event's `ask`, untrusted in shape
  * @returns true when what is held changed
@@ -47,12 +49,13 @@ export function taskAsksAt(held: ReadonlyMap<string, HeldTaskAsk>, step: number)
  * What a reader draws for a task ask. A waiting ask is `lost` once its stored `expiresAt` has passed or its run is not
  * live: the worker's sweep closes only asks whose task row it can read, so a reader without it (the archive, a restored
  * backup, an export opened later) must not offer Approve on a question nothing waits for. Reads, never writes: no
- * `taskEnd` is invented in the stored data.
+ * `taskEnd` is invented in the stored data. A state this reader does not know reads `ended`, never with buttons.
  * @param ask the held ask
  * @param at whether its run is live in this reader, and the time to judge `expiresAt` by (epoch ms)
  * @returns what to draw
  */
 export function taskAskLook(ask: HeldTaskAsk, at: { live: boolean; now: number }): TaskAskLook {
+    if (!ASK_STATES.has(ask.state)) return "ended";
     if (ask.state === "pending") {
         if (!at.live) return "lost";
         if (ask.expiresAt === undefined) return "waiting";
@@ -119,7 +122,8 @@ export function taskAskLine(ask: HeldTaskAsk, look: TaskAskLook): string | null 
 function isTaskAsk(a: unknown): a is HeldTaskAsk {
     if (!a || typeof a !== "object") return false;
     const r = a as Record<string, unknown>;
-    if (typeof r.id !== "string" || !r.id || typeof r.state !== "string" || !ASK_STATES.has(r.state)) return false;
+    // A state outside AskState is kept (a newer runtime's); one named like a prototype member is not a state at all.
+    if (typeof r.id !== "string" || !r.id || typeof r.state !== "string" || !r.state || r.state in Object.prototype) return false;
     const t = r.task as Record<string, unknown> | null | undefined;
     return !!t && typeof t === "object" && typeof t.id === "string" && !!t.id && Number.isSafeInteger(t.step) && (t.step as number) >= 0;
 }
