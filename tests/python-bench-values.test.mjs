@@ -282,11 +282,15 @@ test("a container of ten million items is drawn within the bound, element by ele
 });
 
 test("numpy and pandas are drawn by their own summarising repr, within the cap", { skip, timeout: 180000 }, async () => {
+    const tStart = Date.now();
+    const tBench = Date.now();
     const r = await bench("import numpy as np, pandas as pd\ngrid = np.arange(24).reshape(4, 6)\nbig = np.zeros(10**7)\nframe = pd.DataFrame({'a': range(1000), 'b': range(1000)})");
+    const benchMs = Date.now() - tBench;
     assert.equal(r.ok, true, JSON.stringify(r));
     const v = byName(r);
     assert.match(v.grid.repr, /^array\(\[\[ ?0, +1, /);
     assert.match(v.big.repr, /^array\(\[0\., +0\./);
+    if (v.frame.repr.length > PY_VAR_REPR_MAX || v.frame.repr.includes(PY_VAR_REPR_FAILED)) console.error(`python-bench-values frame failure: bench_ms=${benchMs} total_ms=${Date.now() - tStart} loadavg=${JSON.stringify(os.loadavg())} availableParallelism=${os.availableParallelism()}`);
     assert.ok(v.frame.repr.length <= PY_VAR_REPR_MAX && !v.frame.repr.includes(PY_VAR_REPR_FAILED), v.frame.repr);
 });
 
