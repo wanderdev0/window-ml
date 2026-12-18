@@ -2972,15 +2972,23 @@
           "type": "number"
         },
         "taskEnd": {
-          "description": "Only with `state` \"ended\" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not); `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost.",
-          "type": "string",
-          "enum": [
-            "finished",
-            "cancelled",
-            "run-ended",
-            "page-left",
-            "restart",
-            "ask-lost"
+          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "finished",
+                "cancelled",
+                "run-ended",
+                "page-left",
+                "restart",
+                "ask-lost"
+              ]
+            },
+            {
+              "type": "string",
+              "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others."
+            }
           ]
         }
       },

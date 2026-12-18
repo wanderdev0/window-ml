@@ -206,10 +206,9 @@ test("an export without taskAsks (as every export before the field) still valida
     assert.deepEqual(validate(JSON.parse(JSON.stringify(sessionToJson(session(held)))), schema), []);
 });
 
-// StepAsk.taskEnd is an inline closed union in contract-debug.ts, so the schema's enum rejects a value a newer runtime
-// adds, which the spec says a reader shows as "Ended.". The fix is a named @unstable type there (the generator's open
-// enum); that file is the async lane's, so this row stays todo until it is ruled.
-test("an export carrying a taskEnd this schema does not know still validates", { todo: "taskEnd needs a named @unstable type in contract-debug.ts (async lane)" }, async () => {
+// StepAsk.taskEnd is the named @unstable TaskAskEnd, so the schema keeps its enum open: a value a newer runtime adds,
+// which the spec says a reader shows as "Ended.", still validates.
+test("an export carrying a taskEnd this schema does not know still validates", async () => {
     const { buildSchema } = await import("../scripts/gen-export-schema.mjs");
     const { validate } = await import("./helpers-validate.mjs");
     const doc = JSON.parse(JSON.stringify(sessionToJson(session([ask({ state: "ended", taskEnd: "from-the-future" })]))));
