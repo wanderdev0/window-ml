@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wireRun, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
+import { fsOver } from "./ml-fs-harness.mjs";
 
 const PAGE = { tab: { id: SITE.id, url: SITE.url }, url: SITE.url, origin: "https://site.example" };
 const POPUP = { url: "chrome-extension://test/popup.html" };
@@ -248,4 +249,36 @@ test("the files line is a user message no surface and no person sent: it claims 
     assert.equal(line.client, undefined, "the line claims a sender");
     assert.equal(line.task, undefined, "the line is marked as a task's");
     assert.equal(users[2][1].surface, "hud", "the line replaced the run's latest origin");
+});
+
+// --- a file hidden while it was open (condition 5) ---
+
+// A hide stops a file's bytes, not its name: both front ends list a hidden file, and the model opened this path itself. So a
+// path hidden after its open is named as any other is, as the listing names it (the open itself refuses one hidden before).
+test("a file hidden while open and then discarded is named as a listing names it, and nothing of its bytes is in the line; ml.fs readdir and the channel's opendir both list it", { timeout: 30000 }, async () => {
+    const PAYLOAD = "PAYLOAD-7f3a-of-the-discarded-write";
+    const held = new Set(), lostRecs = [];
+    const { fs, end, put, get, reader } = fsOver({ writes: true, hidden: (s, p) => held.has(`${s}:${p}`), onLost: (r) => lostRecs.push(r) });
+    await put("s1", "agent/held.txt", "as it was");
+    const h = await fs.open("/files/agent/held.txt", "w");
+    await h.write(PAYLOAD);
+    held.add("s1:agent/held.txt");
+    // Both front ends list it while hidden: ml.fs readdir, and the channel's opendir (Python's mount's route), marked hidden.
+    assert.ok((await fs.readdir("/files/agent")).includes("held.txt"), "ml.fs readdir lists the hidden file");
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    const page = await ch.opendir("agent", { limit: 10 });
+    ch.dispose();
+    const entry = page.entries.find((e) => e.name === "held.txt");
+    assert.equal(entry?.hidden, true, "the channel's opendir lists it, hidden");
+    end();
+    await settle();
+    assert.deepEqual(lostRecs.map((r) => [r.session, r.path, r.reason]), [["s1", "agent/held.txt", "channel-ended"]], "the write was discarded, and reported once");
+    held.delete("s1:agent/held.txt");   // the hide refuses the read-back itself
+    assert.equal(new TextDecoder().decode(await get("s1", "agent/held.txt")), "as it was", "nothing of the write was stored");
+    // The offscreen document's report, as the worker takes it.
+    const { asked } = await wireRun(async (wire, bg) => { for (const r of lostRecs) lost(bg, wire.run, r.path, r.at); await settle(); }, { calls: [PY] });
+    const lines = filesLines(asked);
+    assert.deepEqual(lines, [`[files: '/files/agent/${entry.name}' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]`]);
+    assert.ok(!asked.flatMap(userTexts).some((t) => t.includes(PAYLOAD)), "no byte of the write reaches the model");
 });
