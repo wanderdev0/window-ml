@@ -288,3 +288,19 @@ test("k: the read-back's own write leaves out a dropped row that was the last st
     assert.deepEqual(ids(stored(runId)), ["tkept"], "the dropped row is gone from storage");
     assert.equal((await recs(runId, "dropped", "unknown-version")).length, 1, "one unknown-version record");
 });
+
+// --- a good read no persist waited on ---
+
+test("l: a run unread after two failed reads, then read with only ended stored rows: that read writes the detached task", async () => {
+    const runId = newRun();
+    seed(runId, [row("tparked", { status: "done", delivered: false })], 2);
+    await hydrateTasks(runId);
+    const t = task(runId);
+    await settle();
+    assert.equal((await recs(runId, "persist-failed", "unread")).length, 1, "the detach's persist waited on the second read, which failed");
+    assert.equal(ctl.sets, 0, "nothing written while unread");
+    // No persist waits on this read and no stored row is running, so only the run having been unread makes it write.
+    await hydrateTasks(runId);
+    await settle();
+    assert.deepEqual(ids(stored(runId)), ["tparked", t.id].sort(), "the stored row and the detached task");
+});
