@@ -257,6 +257,9 @@ export interface StepAsk {
     /** A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` "refuse", by an earlier
      *  Deny the rest, or past the task's ask limit. `state` is `denied` and `note` the reason the cell received. */
     refused?: "option" | "rest" | "limit";
+    /** Only on a task's ONE closing record past its ask limit: how many of its calls were refused past it, this
+     *  record standing for all of them. */
+    refusedCount?: number;
     /** Only on a task ask: when it settles "nobody answered in time" (epoch ms), the call's arrival plus the wait. Set
      *  once by the worker, for the card and the export; the model never reads it. */
     expiresAt?: number;

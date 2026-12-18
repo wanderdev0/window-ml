@@ -110,6 +110,9 @@ export interface TaskSpec {
     /** What the person's Stop does to it, when the executor's kind alone does not say (an `exec` in the userScripts world
      *  only stops waiting; through the debugger it ends the script). Absent: read from the tool ({@link stopCostOf}). */
     stopCost?: TaskStopCost;
+    /** What a call of the task that needs approval does (the detaching call's `on_ask`): `refuse` refuses it without a
+     *  card; anything else asks. Kept only as `refuse`. */
+    onAsk?: unknown;
     exec: TaskExecutor;
 }
 
@@ -146,9 +149,13 @@ export interface StoredTask {
     /** The person pressed Stop on it from the task list. Kept so a fresh worker still leaves it out of the count a
      *  notification reads (`TaskBackground.stopped`); absent on a row stored before it, read as not stopped. */
     personStopped?: true;
+    /** The task was detached with `on_ask: "refuse"`; absent asks (the default, and every row stored before it). */
+    onAsk?: "refuse";
 }
 
-interface Task extends Omit<TaskSpec, "exec" | "what"> {
+interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
+    /** {@link StoredTask.onAsk} */
+    onAsk?: "refuse";
     /** {@link StoredTask.summary} */
     summary?: string;
     /** {@link StoredTask.title} */
@@ -384,8 +391,8 @@ export function closeTurnTasks(runId: string): void {
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
     const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
-    const { what, ...rest } = spec;
-    const t: Task = { ...rest, id, status: "running", result: null, text: null, delivered: false, code: null };
+    const { what, onAsk, ...rest } = spec;
+    const t: Task = { ...rest, ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), id, status: "running", result: null, text: null, delivered: false, code: null };
     let mine = tasks.get(runId);
     if (!mine) tasks.set(runId, (mine = new Map()));
     mine.set(id, t);
@@ -456,6 +463,7 @@ function rowOf(t: Task): StoredTask {
         ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
+        ...(t.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
     };
 }
 
@@ -573,7 +581,8 @@ async function readBack(runId: string): Promise<void> {
             ...(Number.isInteger(r.step) ? { step: r.step } : {}),
             ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
             ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}),
-            ...(r.personStopped === true ? { personStopped: true } : {}) };
+            ...(r.personStopped === true ? { personStopped: true } : {}),
+            ...(r.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}) };
         if (r.status !== "running") {
             // Ended: as it was. Its executor has nothing left to do.
             mine.set(r.id, { ...base, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended: never settles */ }) } });

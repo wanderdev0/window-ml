@@ -2956,6 +2956,10 @@
             "limit"
           ]
         },
+        "refusedCount": {
+          "description": "Only on a task's ONE closing record past its ask limit: how many of its calls were refused past it, this record standing for all of them.",
+          "type": "number"
+        },
         "expiresAt": {
           "description": "Only on a task ask: when it settles \"nobody answered in time\" (epoch ms), the call's arrival plus the wait. Set once by the worker, for the card and the export; the model never reads it.",
           "type": "number"
