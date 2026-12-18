@@ -92,6 +92,7 @@ export function cdpWorld(getBg, onEvaluate) {
  * so a pointer script runs in the main world): each of `fetches`, then each of `scripts` as an exec, each script a
  * function of the first fetch's pointer id. A script given as `{ name, args }` is that tool's call instead.
  * - `between(i, { bg, idb, id })`: awaited before script `i` is sent.
+ * - `onEnd(bg, hash)`: awaited before the person's follow-up turn starts (a worker restart, a settings change).
  * - a script `{ name: "exec", script, world }` is a function script with the call's `world`; `between` runs before it too.
  * - a script `{ end: true }` ends the turn there; the person's follow-up turn takes the scripts after it.
  * - `onExecute(bg, injection, worlds)`: a user-script injection has arrived and is about to run (its call is in flight).
@@ -106,7 +107,7 @@ export function cdpWorld(getBg, onEvaluate) {
  * - `onPyRun(msg)`, `pyInside(msg)`: the offscreen sandbox's answer to a PY_RUN, and to one inside the dialect (tests/helpers.js).
  * @returns the exec results the model read, the run's routing records, its hash, the worker, and the fetches' ids
  */
-export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
+export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: DATA_URL, token: "orders" }], bodies = { [DATA_URL]: CSV }, types = {}, onExecute, onEvaluate, onBg, onStep, onRender, onNative, onPyRun, pyInside, onApproval = () => true, configExtra = {}, localExtra = {}, ticks = 4000 } = {}) {
     const idb = new IDBFactory();
     let n = 0, bg, id, hash;
     const worlds = new Map();
@@ -140,7 +141,7 @@ export async function runOn(path, scripts, { between, fetches = [{ url: DATA_URL
             const step = steps[n++];
             if (!step) return jsonResponse({ choices: [{ message: { content: "done" } }] });
             // `{ end: true }`: the turn ends here and the person sends a follow-up, whose turn takes the steps after it.
-            if (step.end) { setTimeout(() => void bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }), 0); return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
+            if (step.end) { setTimeout(() => void (async () => { await onEnd?.(bg, hash); await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }); })(), 0); return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
             if (step.script) await between?.(n - 1 - fetches.length, { bg, idb, id });
             const args = step.script ? { js: step.script(id), ...(step.world ? { world: step.world } : {}) } : step.args;
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: step.name, arguments: JSON.stringify(args) } }] } }] });

@@ -1791,6 +1791,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const dynOn = execNames(js).dynamicTools && !!call && p.builtBy === "worker" && p.functionSurface === true && await getConfig().then((c) => c.functionSurface === true, () => false);
                             const dyn = dynOn && call ? async (a: [string, string, Record<string, unknown>]): Promise<IsoAnswer> => {
                                 try {
+                                    // A run resumed after a worker restart holds its server tools' descriptors only: rebuilt here,
+                                    // as a top-level call rebuilds them (python_exec, a worker tool, has them rebuilt before its cell).
+                                    await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* the call answers that the tool is not the run's */ });
                                     const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, charge: () => {} }, a));
                                     if (!forms) return { error: FORMS_UNREADABLE };
                                     return { ok: fakeValue(text, forms, true) };

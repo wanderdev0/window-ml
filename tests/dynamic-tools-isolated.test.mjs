@@ -108,14 +108,16 @@ const answerOf = (text) => parsed(String(text).split("\n\n(Ran in an isolated wo
 /**
  * A run given srv1, whose model calls exec with `js` in an isolated world, with the person answering each nested ask
  * `decide(ask)` (true, false, or null to leave it). `js` a list: one isolated exec each, with the
- * switch set to `flips[i]` just before the i-th, as the person's approved `change_setting` would set it.
+ * switch set to `flips[i]` just before the i-th, as the person's approved `change_setting` would set it; {@link END} in it
+ * ends the turn there, `onEnd(bg, hash)` runs, and the person's follow-up turn takes the rest.
  * @returns the exec's result text (a list for a list), the asks seen, and every execute request's body
  */
-async function isoRun(js, { functionSurface = true, decide = () => true, result = "R", onBg, flips = [] } = {}) {
+async function isoRun(js, { functionSurface = true, decide = () => true, result = "R", onBg, flips = [], onEnd, tap } = {}) {
     const asked = [];
-    const scripts = Array.isArray(js) ? js.map((x) => ({ name: "exec", script: () => x, world: "isolated" })) : [{ name: "exec", args: { js, world: "isolated" } }];
+    const scripts = Array.isArray(js) ? js.map((x) => (x === END ? { end: true } : { name: "exec", script: () => x, world: "isolated" })) : [{ name: "exec", args: { js, world: "isolated" } }];
     const r = await runOn("userScripts", scripts, {
-        between: (i, { bg }) => { if (typeof flips[i] === "boolean") bg.setSync({ functionSurface: flips[i] }); },
+        ...(onEnd ? { onEnd } : {}),
+        between: (i, { bg }) => { tap?.(i, bg); if (typeof flips[i] === "boolean") bg.setSync({ functionSurface: flips[i] }); },
         fetches: [],
         bodies: { [TOOLS_URL]: JSON.stringify(SPECS), [EXEC_URL]: JSON.stringify({ tool_id: "srv1", name: "search", result }) },
         types: { [TOOLS_URL]: "application/json", [EXEC_URL]: "application/json" },
@@ -162,6 +164,8 @@ test("HOST: switch off, the same exec gets today's sentence for a member it lack
 
 // --- the switch as the run was assembled: turning it on never adds the member to a run already built (coordinator, 2026-12-18) ---
 
+/** In {@link isoRun}'s list: the turn ends here. */
+const END = Symbol("end");
 const TRY = `try { await ml.dynamicTools.srv1.search({ q: "x" }); return "ran"; } catch (e) { return e.message; }`;
 /** The off sentence an isolated exec gets for the member. */
 const ISO_OFF = () => `ml.dynamicTools is not available in this exec, which runs in an isolated world: it has ml.${isolatedMembers({ reads: [] }).join(", ml.")}. Do the rest in another call.`;
@@ -179,6 +183,31 @@ test("HOST: a run built with the switch on: off, its next exec gets the off sent
     assert.equal(answerOf(text[1]), "ran", text[1]);
     assert.equal(asked.length, 1, "one card, for the exec after the switch came back on");
     assert.equal(sent.length, 1);
+});
+
+test("HOST: after a worker restart a resumed run keeps the value it was assembled with: built on, its exec still has the member; built off with the switch on now, still the off sentence", HT, async () => {
+    // The claim: a resume rebuilds the run's payload from the stored one, so the restart neither drops nor adds the member.
+    // The worker stops with the run's snapshot stored as it was while its first turn ran (a settled turn drops it, so it
+    // is put back), then a new worker restores it and the person's next message resumes it.
+    const restarted = () => {
+        let snap;
+        const tap = (i, bg) => { if (i === 0) snap = structuredClone(Object.entries(bg.localStore).find(([k]) => k.startsWith("ml_bgrun_"))); };
+        const onEnd = async (bg, hash) => {
+            assert.equal(snap?.[0], `ml_bgrun_${hash}`, "the run's snapshot was stored while it ran");
+            for (let i = 0; i < 4000 && bg.localStore[snap[0]]; i++) await new Promise((r) => setTimeout(r, 0));
+            bg.localStore[snap[0]] = { ...snap[1], ts: Date.now() };
+            bg.setSync({ functionSurface: true });
+            await bg.context.__mlEvictForTest();
+        };
+        return { tap, onEnd };
+    };
+    const on = await isoRun(["return 0;", END, TRY], restarted());
+    assert.equal(answerOf(on.text.at(-1)), "ran", on.text.at(-1));
+    assert.equal(on.sent.length, 1);
+    const off = await isoRun(["return 0;", END, TRY], { functionSurface: false, ...restarted() });
+    assert.equal(answerOf(off.text.at(-1)), ISO_OFF(), off.text.at(-1));
+    assert.equal(off.asked.length, 0);
+    assert.equal(off.sent.length, 0);
 });
 
 /** The seven page-survey tools the switch takes out of the offer (tool-registry.ts `dropsFromOffer`). */
