@@ -78,6 +78,25 @@ test("expiresAt is the worker's own: one a cell or a page puts in the request or
     } finally { c?.unhost(); mock.timers.reset(); }
 });
 
+test("expiresAt counts from the call's arrival when it came before the raise, and from the raise for an arrival stamped in the future", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: T0 });
+    let c;
+    try {
+        c = detachedCell();
+        const ask = (arrivedAt, url) => raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts: { ...FACTS, url }, task: { id: c.id, arrivedAt } });
+        const early = ask(T0 - 60_000, "https://api.example/early");
+        await flush();
+        assert.equal(shownAsks(c.events)[0].expiresAt, T0 - 60_000 + ASK_WAIT_MS, "from the arrival");
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        await early;
+        const future = ask(T0 + 3_600_000, "https://api.example/future");
+        await flush();
+        assert.equal(shownAsks(c.events)[1].expiresAt, T0 + ASK_WAIT_MS, "from the raise");
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        await future;
+    } finally { c?.unhost(); mock.timers.reset(); }
+});
+
 // --- absent on every ordinary step ask ---
 
 test("an ordinary step ask carries no expiresAt", async () => {

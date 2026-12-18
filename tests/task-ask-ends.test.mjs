@@ -15,8 +15,8 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostTaskAsks, raiseAsk } = await import("../src/sw/sw-asks.ts");
-const { detachTask, stopTaskByPerson, endTurnTasks, endTasks, taskAction, cancelPageTasks } = await import("../src/sw/sw-tasks.ts");
+const { hostTaskAsks, raiseAsk, ASK_WAIT_MS } = await import("../src/sw/sw-asks.ts");
+const { detachTask, stopTaskByPerson, endTurnTasks, endTasks, taskAction, cancelPageTasks, onTaskEnd, taskRowsOf } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
@@ -34,12 +34,21 @@ function task(runId, { turnBound = false } = {}) {
         exec: { pageBound: false, turnBound, cancel: async () => { end({ status: "cancelled", text: "cancelled", result: null }); return { confirmed: true, text: "cancelled" }; }, tail: () => "", tailAbsent: "", settled } });
     return { id, end };
 }
-/** A run hosting its task asks. */
-function run() {
+/** A run hosting its task asks; `keep` is the stored scrub. */
+function run({ keep } = {}) {
     const runId = `run-e-${++n}`;
     const events = [];
-    const unhost = hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)) });
+    const unhost = hostTaskAsks({ runId, routing: "ui", emit: (ev) => events.push(structuredClone(ev)), ...(keep ? { keep } : {}) });
     return { runId, seq: 4, events, unhost };
+}
+/** One running detached task whose cancel stays pending until `release()`. */
+function stuckTask(runId, { turnBound = false } = {}) {
+    let end, release;
+    const settled = new Promise((r) => { end = r; });
+    const gate = new Promise((r) => { release = r; });
+    const id = detachTask(runId, { tool: turnBound ? "exec" : "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 4,
+        exec: { pageBound: false, turnBound, cancel: async () => { await gate; end({ status: "cancelled", text: "cancelled", result: null }); return { confirmed: true, text: "cancelled" }; }, tail: () => "", tailAbsent: "", settled } });
+    return { id, end, release };
 }
 const keysOf = (runId) => [...pendingApprovals.keys()].filter((k) => k.startsWith(`${runId}:`));
 const eventsFor = (events, askId) => events.filter((e) => e.kind === "agent-task-ask" && e.ask?.id === askId);
@@ -214,5 +223,137 @@ test("an ask answered before the task ended keeps its answer and carries no task
         await flush();
         const last = eventsFor(c.events, o.askId).at(-1);
         assert.deepEqual([last.ask.state, last.ask.taskEnd], ["denied", undefined]);
+    } finally { c.unhost(); }
+});
+
+// --- the run's end with an ask queued (the review of bb1d9690, finding 1) ---
+
+test("the run ends with an ask queued behind a showing one: both settle as the showing one does, and no card shows after", async () => {
+    const c = run();
+    const t = task(c.runId);
+    const p1 = call(c, t.id);
+    const p2 = call(c, t.id, "https://api.example/2");
+    await flush();
+    assert.equal(keysOf(c.runId).length, 1);
+    c.unhost();
+    const o1 = await settledNow(p1);
+    const o2 = await settledNow(p2);
+    await flush();
+    assert.deepEqual(keysOf(c.runId), [], "no card after the run's end");
+    assert.ok(!c.events.some((e) => e.kind === "agent-task-ask" && e.ask.id === o2.askId && e.ask.state === "pending"), "the queued one never showed");
+    const last = (o) => eventsFor(c.events, o.askId).at(-1).ask;
+    assert.deepEqual([o1.state, o1.note, last(o1).taskEnd], ["ended", "the run is not running here", undefined]);
+    assert.deepEqual([o2.state, o2.note, last(o2).taskEnd], ["ended", "the run is not running here", undefined], "the queued one's record carries what the showing one's does: no taskEnd");
+    assert.equal(eventsFor(c.events, o2.askId).length, 1, "one record, born settled");
+    await endTasks(c.runId);
+});
+
+test("the run's end leaves no timer and no state: the five minutes pass with no event, and a run hosted again under its id starts clean", async () => {
+    const c = run();
+    const t = task(c.runId);
+    const p = call(c, t.id);
+    await flush();
+    resolveApproval(keysOf(c.runId)[0], { approved: false, rest: true, source: "user" });
+    await p;
+    const q = call(c, t.id, "https://api.example/2");
+    const other = task(c.runId);
+    const r = call(c, other.id, "https://api.example/3");
+    await flush();
+    assert.equal(keysOf(c.runId).length, 1);
+    c.unhost();
+    await settledNow(r);
+    await settledNow(q);
+    const before = c.events.length;
+    mock.timers.tick(ASK_WAIT_MS + 1);
+    await flush();
+    assert.equal(c.events.length, before, "no timer fired after the run's end");
+    const again = hostTaskAsks({ runId: c.runId, routing: "ui", emit: (ev) => c.events.push(structuredClone(ev)) });
+    try {
+        const p2 = call(c, t.id, "https://api.example/4");
+        await flush();
+        assert.equal(keysOf(c.runId).length, 1, "Deny the rest died with the run's end: the task asks again");
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        assert.equal((await p2).state, "allowed");
+    } finally { again(); await endTasks(c.runId); }
+});
+
+// --- an end decided while its cancel is in flight, before the task's first ask (finding 2) ---
+
+for (const [what, start] of [
+    ["the person's Stop", (c, t) => stopTaskByPerson(c.runId, t.id)],
+    ["the turn's end", (c, t) => endTurnTasks(c.runId)],
+]) {
+    test(`a call made while ${what}'s cancel is in flight, with no ask before it, settles ended at once: no card`, async () => {
+        const c = run();
+        const t = stuckTask(c.runId, { turnBound: what === "the turn's end" });
+        try {
+            const ending = start(c, t);
+            await flush();
+            assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "running", "the cancel has not answered");
+            const o = await settledNow(call(c, t.id));
+            assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+            assert.deepEqual(keysOf(c.runId), [], "no card");
+            t.release();
+            await ending;
+        } finally { t.release(); c.unhost(); await endTasks(c.runId); }
+    });
+}
+
+test("a call made while the cell's result is being scrubbed, with no ask before it, settles ended at once: no card", async () => {
+    const c = run();
+    const t = task(c.runId);
+    const sync = chrome.storage.sync.get, local = chrome.storage.local.get;
+    let open;
+    const held = new Promise((r) => { open = r; });
+    try {
+        chrome.storage.sync.get = async (d) => { await held; return sync(d); };
+        chrome.storage.local.get = async (d) => { await held; return local(d); };
+        t.end({ status: "done", text: "ok", result: null });
+        await flush();
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "running", "the scrub has not finished");
+        chrome.storage.sync.get = sync; chrome.storage.local.get = local;
+        const o = await settledNow(call(c, t.id));
+        assert.deepEqual([o.allowed, o.state], [false, "ended"]);
+        assert.deepEqual(keysOf(c.runId), []);
+    } finally { chrome.storage.sync.get = sync; chrome.storage.local.get = local; open(); c.unhost(); await endTasks(c.runId); }
+});
+
+// --- two ends, and another listener ---
+
+test("the first end wins: a queued ask settles with the first end's taskEnd when a second end follows before its turn", async () => {
+    let hold = null;
+    const c = run({ keep: async (v) => { if (hold) await hold; return v; } });
+    const t = stuckTask(c.runId);
+    try {
+        const p1 = call(c, t.id);
+        await flush();
+        const p2 = call(c, t.id, "https://api.example/2");
+        await flush();
+        assert.equal(keysOf(c.runId).length, 1);
+        let open;
+        hold = new Promise((r) => { open = r; });
+        const stopping = stopTaskByPerson(c.runId, t.id);
+        await flush();
+        const ending = endTasks(c.runId);
+        hold = null; open();
+        const o1 = await p1, o2 = await p2;
+        assert.equal(eventsFor(c.events, o1.askId).at(-1).ask.taskEnd, "cancelled");
+        assert.equal(eventsFor(c.events, o2.askId).at(-1).ask.taskEnd, "cancelled", "the queued one carries the first end");
+        t.release();
+        await stopping; await ending;
+    } finally { c.unhost(); }
+});
+
+test("a throwing task-end listener does not stop the end: the ask still settles and the task's end is written", async () => {
+    const c = run();
+    const t = task(c.runId);
+    onTaskEnd((runId, id) => { if (id === t.id) throw new Error("a listener's failure"); });
+    try {
+        const p = call(c, t.id);
+        await flush();
+        t.end({ status: "done", text: "ok", result: null });
+        endedWith(c, await settledNow(p), "finished");
+        for (let i = 0; i < 4; i++) await flush();
+        assert.equal(taskRowsOf(c.runId).find((r) => r.id === t.id).status, "done");
     } finally { c.unhost(); }
 });

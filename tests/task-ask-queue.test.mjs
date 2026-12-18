@@ -16,7 +16,7 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostTaskAsks, raiseAsk, ASK_WAIT_MS } = await import("../src/sw/sw-asks.ts");
+const { hostTaskAsks, raiseAsk, ASK_WAIT_MS, ASK_DEADLINE_MARGIN_MS, deadlineNote } = await import("../src/sw/sw-asks.ts");
 const { detachTask } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 
@@ -143,5 +143,28 @@ test("Deny the rest on the showing ask settles the queued one at once, refused f
         assert.equal(mine.length, 1, "one born-settled record");
         assert.equal(mine[0].ask.state, "denied");
         assert.equal(mine[0].ask.refused, "rest");
+    } finally { c?.unhost(); mock.timers.reset(); }
+});
+
+// --- a queued ask whose call's deadline has no room left when its turn comes ---
+
+test("a queued ask whose call's own deadline leaves no room when its turn comes settles timeout once, with the deadline's note and no card", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+    let c;
+    try {
+        c = detachedCell();
+        const p1 = call(c, "https://api.example/1");
+        await flush();
+        const limitMs = 70_000;
+        const p2 = raiseAsk(c.runId, c.seq, { kind: "fetch", consumer: "fetch", facts: { ...FACTS, url: "https://api.example/2" }, task: { id: c.id, arrivedAt: Date.now() }, deadline: { at: Date.now() + limitMs, limitMs } });
+        await flush();
+        mock.timers.tick(limitMs - ASK_DEADLINE_MARGIN_MS + 1);
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        await p1;
+        const o = await p2;
+        assert.deepEqual([o.state, o.note], ["timeout", deadlineNote(limitMs, false)]);
+        const mine = eventsFor(c.events, o.askId);
+        assert.deepEqual(mine.map((e) => e.ask.state), ["timeout"], "born settled: it never showed");
+        assert.deepEqual(keysOf(c.runId), []);
     } finally { c?.unhost(); mock.timers.reset(); }
 });
