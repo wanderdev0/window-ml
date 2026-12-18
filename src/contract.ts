@@ -65,15 +65,24 @@ export interface MlFs {
     /** `size`, `mtimeMs`, `birthtimeMs`, `isFile()`, `isDirectory()`; a field it cannot answer is absent. `lstat` is the same. */
     stat(path: string): Promise<unknown>;
     /** Open for reading (`"r"`): a handle with `read({ buffer, offset, length, position })` (at most 512 KiB a call),
-     *  `readLines()` (an async iterator of lines), `readFile`, `stat` and `close`. */
-    open(path: string, flags?: "r"): Promise<unknown>;
-    /** Resolves when the path exists; `W_OK` rejects with `EROFS`. Also `opendir`, `realpath`, `constants`, and
+     *  `readLines()` (an async iterator of lines), `readFile`, `stat` and `close`. With a write flag (`"w"`, `"a"`, `"r+"`,
+     *  `"wx"`) it also has `write`, `writeFile` and `truncate`, and what it wrote lands at `close`, whole, or not at all. */
+    open(path: string, flags?: string): Promise<unknown>;
+    /** Resolves when the path exists; `W_OK` rejects with `EROFS` outside `/files/agent/`. Also `opendir`, `realpath`, `constants`, and
      *  `createReadStream(path, { start, end, encoding, highWaterMark })`: iterate it with `for await`; it has no `on` or `pipe`. */
     access(path: string, mode?: number): Promise<void>;
     /** The space for this session's files, read now: Node's `StatFs` in bytes (`bsize` 1). `blocks` is the quota, and
      *  `bavail` what a write may still take: the quota left or the browser's own rounded estimate, the smaller. The same
      *  for every path under `/files`; Python's `os.statvfs("/files")` gives the same figures. */
     statfs(path: string, options?: { bigint?: boolean }): Promise<unknown>;
+    /** The whole file under `/files/agent/`, made or replaced; `appendFile` adds to its end and `truncate` cuts it. Past
+     *  the quota it rejects with `ENOSPC`. */
+    writeFile(path: string, data: string | Uint8Array, options?: string | { encoding?: string; flag?: string }): Promise<void>;
+    /** Moves or renames under `/files/agent/`.
+     *  Also `mkdir` (`{ recursive }`), `mkdtemp`, `rmdir`, `rm` (`{ recursive, force }`), `unlink`, `copyFile` and `cp`
+     *  (`{ recursive }` for a folder), with Node's options and error codes; a copy may read from `attached/`. Each call is
+     *  one change: on any error nothing changed. */
+    rename(oldPath: string, newPath: string): Promise<void>;
 }
 
 /** `ml.sh`: programs on the person's machine, from an approved `exec`, which then runs in an isolated world rather than
@@ -163,11 +172,12 @@ export interface MlApi {
      *  paths, sandbox): a policy or the built-in default answers, or the person is asked, and the call waits. With no host
      *  answering, a call is refused naming Settings, Extension, Advanced, Programs (ml.sh), where the person installs it. */
     readonly sh?: MlSh;
-    /** Read THIS SESSION's files with Node's `fs/promises` API: `await ml.fs.readFile("/files/attached/<handle>/<name>",
-     *  "utf8")`, `await ml.fs.readdir("/files/attached")`. There only inside an approved `exec` that names `ml.fs`, of a
-     *  run the extension hosts, which then runs in an isolated world; a page's `window.ml` has none. Reads only for now:
-     *  writes reject with `EROFS`, and a `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python reads the same
-     *  files at `/files`. */
+    /** Read and write THIS SESSION's files with Node's `fs/promises` API: `await
+     *  ml.fs.readFile("/files/attached/<handle>/<name>", "utf8")`, `await ml.fs.writeFile("/files/agent/out.csv", text)`.
+     *  There only inside an approved `exec` that names `ml.fs`, of a run the extension hosts, which then runs in an
+     *  isolated world; a page's `window.ml` has none. Writes land only under `/files/agent/`, each call whole or not at
+     *  all; anywhere else they reject with `EROFS`. A `*Sync` or callback form throws `ERR_ML_FS_UNSUPPORTED`. Python sees
+     *  the same files at `/files`. */
     readonly fs?: MlFs;
     /** Curate the CURRENT run's user-facing answer (what the user sees as the result). A run-bound collection —
      *  valid only WHILE your run is executing; from the console outside a run it throws. Free to call from

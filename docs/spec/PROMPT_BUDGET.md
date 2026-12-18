@@ -748,3 +748,20 @@ every later call still reads `TASK_LIMIT_REFUSED`, and only one record of them i
 parameter's description and the detach sentence (256, and 77 or 80, characters, the spec's "The budget") get their own
 entry with the PR that offers them. What the card and the export add (`expiresAt`, `refusedCount`, `taskEnd`, `refused`)
 reaches no model: rows pin each away from the cell's outcome, `run.approvals` and the page-hosted step event.
+
+## 2026-12-18: `ml.fs`'s writes come on (docs/spec/FILE_ATTACHMENTS.md, "Deferred")
+
+Both write switches come on together (`EXEC_FS_WRITES`, `src/sw/sw-current-mounts.ts`), and with them the text that
+names the writes, accepted by the coordinator (texts A to E) and Shane (text (a)). A model never reads of a write it
+cannot make, so none of it landed before the switches. Nothing changes in the system prompt or the tool definitions:
+the text is in `agent_api_docs`, paid only by a call that returns it. Characters, and tokens at four characters each.
+
+| Part | Before | After | Change |
+| --- | --- | --- | --- |
+| `MlApi` `fs` line (A) | 521 | 607 | +86 chars, ~+22 tok |
+| `MlFs` page (B `open`, C `access`, D `writeFile`, E `rename`, and two signatures) | 2,158 | 3,026 | +868 chars, ~+217 tok |
+| `agent_api_docs`, whole | 96,074 | 97,028 | +954 chars, ~+239 tok |
+| Secrets section, "Writing one back" (text (a)); the bench arms only, the shipped `none` build has none | 2,277 | 2,299 | +22 chars, ~+6 tok |
+
+`tests/ml-fs-names.test.mjs` pins the `ml.fs` text by hash, and `tests/secrets-docs-arm.test.mjs` pins the section
+as sweep 1's with exactly text (a)'s two edits.
