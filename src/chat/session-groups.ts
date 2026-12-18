@@ -1,7 +1,7 @@
 // session-groups.ts — the rules for SESSION GROUPS, the chat page's answer to browser tab groups: a named, coloured,
-// foldable bundle of sessions drawn between Pinned and the runtimes' sections. Pure, with no imports, so the phone's
-// Metro bundle can take it later (docs/spec/SESSION_GROUPS.md); the page's store and its drawing are `view-mode.tsx`
-// and `session-list.tsx`.
+// foldable bundle of sessions drawn between Pinned and the runtimes' sections. Pure, importing only `pin-order.ts`
+// (which imports nothing), so the phone's Metro bundle can take it later (docs/spec/SESSION_GROUPS.md); the page's
+// store and its drawing are `view-mode.tsx` and `session-list.tsx`.
 //
 // Membership is by SESSION KEY (`runtime:hash`, split on the LAST colon) and is this device's alone: nothing here is
 // ever sent to a runtime, a hub, a backup or an export.
@@ -33,12 +33,15 @@ export const cleanName = (s: string): string => s.replace(/\s+/g, " ").trim().sl
 const isColor = (c: unknown): c is GroupColorName => (GROUP_COLOR_NAMES as readonly unknown[]).includes(c);
 
 /**
- * The stored groups, keeping only what this code wrote. Absent or of another shape is NO groups, which is a device from
- * before groups existed: its list is drawn exactly as it was. A key held by two groups stays in the first; a group left
- * with no members is dropped (the empty-group rule); a colour that is not one of the nine becomes grey.
+ * The stored groups, keeping only what this code wrote. Absent, of another shape or of another version (`v` not 1, as a
+ * later version may write) is NO groups, which is a device from before groups existed: its list is drawn exactly as it
+ * was. A key held by two groups stays in the first; a group left with no members is dropped (the empty-group rule); a
+ * colour that is not one of the nine becomes grey.
  */
 export function groupsFrom(raw: unknown): SessionGroup[] {
-    const list = (raw as { groups?: unknown } | null)?.groups;
+    const o0 = raw as { v?: unknown; groups?: unknown } | null;
+    if (o0?.v !== 1) return [];
+    const list = o0.groups;
     if (!Array.isArray(list)) return [];
     const seenId = new Set<string>(), seenKey = new Set<string>();
     const out: SessionGroup[] = [];

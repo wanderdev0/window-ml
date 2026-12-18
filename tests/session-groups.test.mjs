@@ -22,7 +22,11 @@ const ids = (groups) => groups.map((x) => `${x.id}:${x.keys.join(",")}`);
 
 test("UPGRADE: view state stored before groups existed loads with no groups, and the list is today's", () => {
     // What an older device has in `view.*`: no `view.sessionGroups` at all, or the key present with another shape.
-    for (const old of [undefined, null, {}, [], "x", 3, { v: 1 }, { groups: "no" }, { groups: null }]) assert.deepEqual(groupsFrom(old), [], JSON.stringify(old));
+    for (const old of [undefined, null, {}, [], "x", 3, { v: 1 }, { v: 1, groups: "no" }, { v: 1, groups: null }]) assert.deepEqual(groupsFrom(old), [], JSON.stringify(old));
+    // A value a LATER version wrote (`v` not 1) reads as no groups too, however well-formed its groups look.
+    const valid = [g("a", ["x:1"])];
+    assert.equal(groupsFrom({ v: 1, groups: valid }).length, 1);
+    for (const v of [undefined, 0, 2, "1", null]) assert.deepEqual(groupsFrom({ v, groups: valid }), [], `v = ${JSON.stringify(v)}`);
     // With no groups, every session's home is exactly what it was: pinned, needs you, else its runtime (recent or older).
     for (const needs of [false, true]) for (const pinned of [false, true]) for (const recent of [false, true]) {
         const was = needs ? "needs" : pinned ? "pinned" : recent ? "runtime" : "older";
@@ -50,9 +54,9 @@ test("a stored value keeps only what this code wrote: bad entries, duplicates, e
 
 test("the stored value is bounded: groups, and members per group", () => {
     const many = Array.from({ length: MAX_GROUPS + 5 }, (_, i) => g(`g${i}`, [`r:${i}`]));
-    assert.equal(groupsFrom({ groups: many }).length, MAX_GROUPS);
+    assert.equal(groupsFrom({ v: 1, groups: many }).length, MAX_GROUPS);
     const big = g("big", Array.from({ length: MAX_MEMBERS + 20 }, (_, i) => `r:${i}`));
-    assert.equal(groupsFrom({ groups: [big] })[0].keys.length, MAX_MEMBERS);
+    assert.equal(groupsFrom({ v: 1, groups: [big] })[0].keys.length, MAX_MEMBERS);
 });
 
 test("a name is person-written text: whitespace collapsed, capped; a colour is one of the browser's nine, each with a CSS value", () => {
@@ -252,6 +256,8 @@ test("a full device refuses a 31st group and a full group a 301st member, with a
     assert.equal(groupFull(big, "b", "z:1"), true);
     assert.equal(groupFull(big, "b", "r:3"), false);   // a member moving inside its own group is not a new member
     assert.deepEqual(joinGroup(big, "b", "z:1", [], 0), big);
+    // With every member shown and the new one dropped at the top: an unguarded join would put z:1 first and cut r:299.
+    assert.deepEqual(joinGroup(big, "b", "z:1", big[0].keys, 0), big);
     const { TOO_MANY_GROUPS, TOO_MANY_MEMBERS } = await import("../src/chat/session-groups-ui.tsx");
     assert.match(TOO_MANY_GROUPS, /at most 30 groups.*Manage groups/);
     assert.match(TOO_MANY_MEMBERS, /at most 300 sessions/);

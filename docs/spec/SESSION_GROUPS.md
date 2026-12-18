@@ -29,8 +29,8 @@ at most one group. The groups themselves are an ordered array, drawn in the orde
 `src/chat/session-groups.ts`, which is pure and imports only `src/chat/pin-order.ts` (itself import-free, and already
 shared with the phone), so the phone's bundle can take it.
 
-Bounds, on read as well as on write: 30 groups, 300 members each. A stored value of another shape reads as no
-groups (see "The upgrade").
+Bounds, on read as well as on write: 30 groups, 300 members each. A stored value of another shape, or with a `v`
+other than 1, reads as no groups (see "The upgrade").
 
 ## Where it is stored
 
@@ -163,7 +163,9 @@ field is capped at 40 characters and a stored name is cleaned and capped again o
 ## The upgrade
 
 A device with nothing stored under `view.sessionGroups` (every device before this) reads no groups, and its list is
-drawn exactly as it was; a stored value of another shape reads the same. `tests/session-groups.test.mjs` has the row.
+drawn exactly as it was; a stored value of another shape reads the same, and so does one with a `v` other than 1 (a
+later version's). Such a value is not overwritten by reading it; the first time the person edits a group on this
+device, the edit is written as `v: 1` over it. `tests/session-groups.test.mjs` has the row.
 
 ## What the phone will need later (a separate PR)
 
