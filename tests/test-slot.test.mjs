@@ -1737,9 +1737,9 @@ test("cancel: an attached run's record ends cancelled", { timeout: 15_000 }, asy
 
 test("a signal before go is remembered: go spawns nothing and the record ends cancelled", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), hook = path.join(dir, "sup-hook.cjs"), ready = path.join(dir, "ready"), seenBase = path.join(dir, "seen-"), fired = path.join(dir, "sig-timer-fired");
-    const startedFile = path.join(dir, "command-started");
+    const startedFile = path.join(dir, "command-started"), spawnLog = path.join(dir, "spawns");
     const cmd = [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(startedFile)},String(process.pid));setInterval(()=>{},1000);`];
-    fs.writeFileSync(hook, `const fs=require("node:fs");const on=process.on.bind(process);const st=globalThis.setTimeout;globalThis.setTimeout=function(fn,ms,...a){if(ms===25)return st(()=>{const r=fn();try{fs.writeFileSync(${JSON.stringify(fired)},"");}catch{}return r;},ms,...a);return st(fn,ms,...a);};for(const s of ["SIGINT","SIGTERM","SIGHUP"])on(s,()=>{try{fs.writeFileSync(${JSON.stringify(seenBase)}+s,"");}catch{}});process.on=function(ev,fn){const r=on(ev,fn);if(ev==="disconnect"){try{fs.writeFileSync(${JSON.stringify(ready)},"");}catch{}}return r;};`);
+    fs.writeFileSync(hook, `const fs=require("node:fs");const cp=require("node:child_process"),sp=cp.ChildProcess.prototype.spawn;cp.ChildProcess.prototype.spawn=function(...a){try{fs.appendFileSync(${JSON.stringify(spawnLog)},"spawn\\n");}catch{}return sp.apply(this,a);};const on=process.on.bind(process);const st=globalThis.setTimeout;globalThis.setTimeout=function(fn,ms,...a){if(ms===25)return st(()=>{const r=fn();try{fs.writeFileSync(${JSON.stringify(fired)},"");}catch{}return r;},ms,...a);return st(fn,ms,...a);};for(const s of ["SIGINT","SIGTERM","SIGHUP"])on(s,()=>{try{fs.writeFileSync(${JSON.stringify(seenBase)}+s,"");}catch{}});process.on=function(ev,fn){const r=on(ev,fn);if(ev==="disconnect"){try{fs.writeFileSync(${JSON.stringify(ready)},"");}catch{}}return r;};`);
     let child = null, pgid = null, ticket = null;
     try {
         child = spawn(process.execPath, ["--require", hook, SLOT, "__supervise"], { cwd: ROOT, env: cleanEnv(dir), detached: true, stdio: ["ignore", "ignore", "pipe", "ipc"] });
@@ -1758,6 +1758,8 @@ test("a signal before go is remembered: go spawns nothing and the record ends ca
         await until(() => fs.existsSync(fired), 5000, "the supervisor's post-signal timer to fire before go");
         child.send({ type: "go", ticket, dir, cmd, cwd: ROOT, jobs: granted.jobs });
         await until(() => fs.existsSync(startedFile) || !["running", "queued"].includes(look(ticket, { dir }).job?.state ?? "queued"), 5000, "the ticket to end, or a command to start");
+        const spawns = fs.existsSync(spawnLog) ? fs.readFileSync(spawnLog, "utf8").split("\n").filter(Boolean).length : 0;
+        assert.equal(spawns, 0, "the supervisor called spawn() no times");
         assert.equal(fs.existsSync(startedFile), false, "no command process ever existed");
         assert.equal(look(ticket, { dir }).job.state, "cancelled");
         const end = await exited;
