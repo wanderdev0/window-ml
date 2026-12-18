@@ -633,9 +633,9 @@ function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
     const [shown] = exportedAsks([a]);
     const line = taskAskLine(a, taskAskLook(a, { live: false, now: Date.now() }));
     const outcome = a.refused ? "refused without a card" : line ?? (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
-    const argv = Array.isArray(shown.facts?.argv) ? (shown.facts.argv as unknown[]).map(String).join(" ") : "";
-    const count = a.refusedCount != null ? ` · stands for ${a.refusedCount} refused calls` : "";
-    d.note(`Task ${a.task.id} asked (${a.kind}${argv ? `: ${argv}` : ""}): ${outcome}${a.note ? ` — “${a.note}”` : ""}${count}`);
+    const n = a.refusedCount;
+    const count = typeof n === "number" && n > 0 ? ` · stands for ${n} refused ${n === 1 ? "call" : "calls"}` : "";
+    d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${askNoteTail(a)}${count}`);
     d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
@@ -717,10 +717,24 @@ export const ASK_NOTE: Record<import("../../contract").AskState, string> = {
  * @param a the ask
  */
 export function askNote(a: import("../../contract").StepAsk): string {
-    const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
     const outcome = (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
-    return `asked (${a.kind}${argv ? `: ${argv}` : ""}): ${outcome}${waited}${a.note ? ` — “${a.note}”` : ""}`;
+    return `asked ${askSubject(a)}: ${outcome}${waited}${askNoteTail(a)}`;
+}
+
+/**
+ * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, a put naming its
+ * file, any other kind its argv. Reads the facts it is given, which an export has already withheld while the ask waits.
+ * @param a the ask, as exported
+ */
+function askSubject(a: Pick<import("../../contract").StepAsk, "kind" | "facts">): string {
+    const what = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
+    return `(${a.kind}${what ? `: ${what}` : ""})`;
+}
+
+/** An ask's note at the end of its export line, quoted: the person's words or the worker's sentence, verbatim. */
+function askNoteTail(a: Pick<import("../../contract").StepAsk, "note">): string {
+    return a.note ? ` — “${a.note}”` : "";
 }
 
 export function serializeSession(s: Session): { md: string; images: Sidecar[] } {
