@@ -369,8 +369,8 @@ test("session.pin keeps an unsaved session, writes the pin, and a restarted work
     const page = openPage(bg);
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("eeee0001") }, tab(7));
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("eeee0001", "agent-result", { answer: "done", steps: 1, status: "done" }) }, tab(7));
-    await flush();
     const key = pk(7, "eeee0001");
+    for (let i = 0; i < 100 && !page.rows().get(key); i++) await new Promise((r) => setTimeout(r, 20));
     assert.equal(page.rows().get(key).saved, false, "a page script's session, not kept");
 
     page.port.send({ type: "cmd", id: 1, command: { type: "session.pin", session: { runtime: "local", hash: key }, pinned: true } });
