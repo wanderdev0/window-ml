@@ -1,0 +1,182 @@
+// task-readback-unread.test.mjs — a REJECTED read of a run's stored task rows is "unread", not "empty": persist must not
+// overwrite what it could not read, retries the read once per call, merges what it finds, and a Stop on a stored row waits.
+//
+// The real sw-tasks.ts under a mocked `chrome` with a real in-memory session store whose `get` can be made to reject. A
+// worker restart is `dropAllTaskMemory()`. The clock is mocked. Red until the fix: today a rejected read is an empty table.
+
+import { test, mock } from "node:test";
+import assert from "node:assert/strict";
+
+const session = {};
+/** Per-test control of `session.get`: `failures` rejections left (Infinity: always), and every call counted. */
+const ctl = { failures: 0, gets: 0, sets: 0, removes: 0 };
+globalThis.chrome = {
+    runtime: { id: "test", onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}`, sendMessage: async () => ({}) },
+    offscreen: { hasDocument: async () => true },
+    storage: {
+        local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        session: {
+            get: async (k) => {
+                ctl.gets++;
+                if (ctl.failures > 0) { ctl.failures--; throw new Error("storage unavailable"); }
+                const keys = typeof k === "string" ? [k] : Array.isArray(k) ? k : Object.keys(k ?? session);
+                return structuredClone(Object.fromEntries(keys.filter((x) => x in session).map((x) => [x, session[x]])));
+            },
+            set: async (o) => { ctl.sets++; Object.assign(session, structuredClone(o)); },
+            remove: async (k) => { ctl.removes++; for (const x of [k].flat()) delete session[x]; },
+        },
+        sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} },
+    },
+    alarms: { create() {}, clear: async () => true, getAll: async () => [] },
+    tabs: {},
+};
+const { detachTask, dropAllTaskMemory, hydrateTasks, taskRowsOf, stopTaskByPerson } = await import("../src/sw/sw-tasks.ts");
+const { runInboxes } = await import("../src/sw/sw-runs.ts");
+
+mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+
+let n = 0;
+const newRun = () => `run-unread-${++n}`;
+const KEY = (r) => `ml_tasks:${r}`;
+const stored = (r) => session[KEY(r)] ?? [];
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+const recs = async (r, kind, reason) => (await globalThis.__mlRunLog.all()).filter((e) => e.run === r && e.subsystem === "task" && e.kind === kind && (reason === undefined || e.reason === reason));
+
+/** A stored row as the code writes it. */
+const row = (id, extra = {}) => ({ v: 1, id, tool: "stored-tool", startedMs: 999_000, leaseMs: 1, expectMs: null, status: "done", result: null, text: "ok", delivered: false, code: null, ...extra });
+/** The three stored shapes row b names: a parked result, a running row, a person-stopped one. */
+const three = () => [row("tparked", { status: "done", delivered: false }), row("trunning", { status: "running" }), row("tstopped", { status: "cancelled", personStopped: true, delivered: true })];
+/** Seeds storage, then evicts the worker; the next read fails `failures` times. */
+function seed(runId, rows, failures) {
+    session[KEY(runId)] = structuredClone(rows);
+    dropAllTaskMemory();
+    ctl.failures = failures; ctl.gets = 0; ctl.sets = 0; ctl.removes = 0;
+}
+/** One detached plain exec; `end` settles it. */
+function task(runId) {
+    let end;
+    const settled = new Promise((r) => { end = r; });
+    const id = detachTask(runId, { tool: "exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, step: 1,
+        exec: { pageBound: false, turnBound: false, cancel: async () => { end({ status: "cancelled", text: "cancelled", result: null }); return { confirmed: true, text: "cancelled" }; }, tail: () => "", tailAbsent: "", settled } });
+    return { id, end: (status = "done") => end({ status, text: "ok", result: null }) };
+}
+const ids = (rows) => rows.map((r) => r.id).sort();
+
+// --- the read keeps failing: nothing is written, one record per skipped persist, no loop ---
+
+test("a: a read that always rejects: the task runs and ends from memory, nothing is written, one persist-failed/unread per skipped persist", async () => {
+    const runId = newRun();
+    const before = three();
+    seed(runId, before, Infinity);
+    await hydrateTasks(runId);
+    assert.equal(ctl.gets, 1, "hydrate reads once");
+    const t = task(runId);
+    await settle();
+    t.end("done");
+    await settle();
+    assert.deepEqual(stored(runId), before, "the stored array is what it was");
+    assert.equal(ctl.sets, 0, "session set never called");
+    assert.equal(ctl.removes, 0, "session remove never called");
+    const skipped = await recs(runId, "persist-failed", "unread");
+    assert.ok(skipped.length >= 2, `a detach and an end each skipped a persist (got ${skipped.length})`);
+    assert.ok(skipped.every((e) => e.level === "warn"), "each is a warn");
+    assert.equal(ctl.gets - 1, skipped.length, "exactly one read attempt per skipped persist, never a loop");
+    assert.equal(taskRowsOf(runId).find((r) => r.id === t.id)?.status, "done", "memory ran it to its end");
+});
+
+// --- the read recovers: the stored rows join memory and one write stores the union ---
+
+test("b: a read that rejects once, then succeeds: the next detach writes the three stored rows plus the new one, nothing written before", async () => {
+    const runId = newRun();
+    seed(runId, three(), 1);
+    await hydrateTasks(runId);
+    await settle();
+    assert.equal(ctl.sets + ctl.removes, 0, "nothing written between the failed read and the good one");
+    const t = task(runId);
+    await settle();
+    assert.deepEqual(ids(stored(runId)), ["tparked", "trunning", "tstopped", t.id].sort(), "the union is stored");
+    const by = Object.fromEntries(stored(runId).map((r) => [r.id, r]));
+    assert.equal(by.tparked.delivered, false, "the parked result stays undelivered");
+    assert.equal(by.tstopped.personStopped, true, "the stopped row keeps personStopped");
+    assert.equal(ctl.sets, 1, "one write");
+});
+
+test("c: persist retries by itself: the read failed at hydrate, the next persist reads it and writes the union with no further hydrateTasks", async () => {
+    const runId = newRun();
+    seed(runId, three(), 1);
+    await hydrateTasks(runId);
+    const getsAfterHydrate = ctl.gets;
+    const t = task(runId);
+    await settle();
+    assert.equal(ctl.gets, getsAfterHydrate + 1, "the persist made its own single read");
+    assert.deepEqual(ids(stored(runId)), ["tparked", "trunning", "tstopped", t.id].sort());
+    assert.equal((await recs(runId, "persist-failed", "unread")).length, 0, "no skip record: the retry worked");
+});
+
+test("hydrateTasks retries the read itself while the run is unread", async () => {
+    const runId = newRun();
+    seed(runId, three(), 1);
+    await hydrateTasks(runId);
+    const g = ctl.gets;
+    await hydrateTasks(runId);
+    assert.equal(ctl.gets, g + 1, "the second hydrate read again");
+    assert.deepEqual(ids(taskRowsOf(runId)), ["tparked", "trunning", "tstopped"], "memory now holds the stored rows");
+});
+
+test("d: Stop on a memory row while unread, then the read succeeds: the union carries personStopped for it and every stored row", async () => {
+    const runId = newRun();
+    seed(runId, three(), 2);
+    await hydrateTasks(runId);
+    const t = task(runId);
+    await settle();
+    assert.equal(ctl.sets, 0, "still nothing written");
+    const r = await stopTaskByPerson(runId, t.id);
+    await settle();
+    assert.ok(r && "confirmed" in r, "the memory row is stopped");
+    assert.equal(ctl.sets, 0, "nothing written while the read fails");
+    ctl.failures = 0;
+    await hydrateTasks(runId);
+    await settle();
+    const by = Object.fromEntries(stored(runId).map((x) => [x.id, x]));
+    assert.deepEqual(ids(stored(runId)), ["tparked", "trunning", "tstopped", t.id].sort(), "every stored row is kept");
+    assert.equal(by[t.id].personStopped, true, "the stop reached storage");
+});
+
+// --- an id both sides hold ---
+
+test("e: a stored row with a memory row's id is dropped at the merge: memory keeps its row, one dropped/id-collision record", async () => {
+    const runId = newRun();
+    seed(runId, [row("tabcdef", { tool: "stored-tool" }), row("tother")], 1);
+    await hydrateTasks(runId);
+    const spy = mock.method(globalThis.crypto, "randomUUID", () => "abcdef00-0000-4000-8000-000000000000");
+    let t;
+    try { t = task(runId); } finally { spy.mock.restore(); }
+    assert.equal(t.id, "tabcdef", "the new task got the stored row's id");
+    await settle();
+    const rows = stored(runId);
+    assert.deepEqual(ids(rows), ["tabcdef", "tother"], "one row under that id");
+    assert.equal(rows.find((r) => r.id === "tabcdef").tool, "exec", "memory's task is the one kept");
+    assert.equal(taskRowsOf(runId).find((r) => r.id === "tabcdef").tool, "exec");
+    const dropped = await recs(runId, "dropped", "id-collision");
+    assert.equal(dropped.length, 1, "one id-collision record");
+});
+
+// --- Stop on a stored row while the read fails ---
+
+test("f: Stop on a stored row while the read keeps failing returns null and changes nothing; after a good read the same Stop works", async () => {
+    const runId = newRun();
+    seed(runId, three(), Infinity);
+    const inboxBefore = runInboxes.get(runId)?.queue.length;
+    const r1 = await stopTaskByPerson(runId, "tparked");
+    await settle();
+    assert.equal(r1, null, "no answer for a row nobody can read");
+    assert.equal(ctl.sets + ctl.removes, 0, "nothing written");
+    assert.equal(runInboxes.get(runId)?.queue.length, inboxBefore, "nothing put in the run's inbox");
+    assert.equal(taskRowsOf(runId).some((x) => x.personStopped && x.id === "tparked"), false, "no row reads as stopped");
+    assert.equal(stored(runId).find((x) => x.id === "tparked").personStopped, undefined, "storage unchanged");
+    ctl.failures = 0;
+    const r2 = await stopTaskByPerson(runId, "tparked");
+    await settle();
+    assert.ok(r2 && "confirmed" in r2, "the second Stop answers");
+    assert.equal(taskRowsOf(runId).find((x) => x.id === "tparked")?.personStopped, true, "the row is personStopped");
+});
