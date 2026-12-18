@@ -71,6 +71,23 @@ test("the rebuild a worker-built run hands the next page lacks the seven with th
     }
 });
 
+// --- the page leg the next page rebuilds words its hints from the run's offer ---
+
+test("a delegated wait on a page that adopted a worker-built run reads the hint its offer allows: the exec form with the switch on, today's text off", async () => {
+    for (const functionSurface of [true, false]) {
+        const { adopts } = await workerRun({ functionSurface });
+        const rebuild = adopts[0].rebuild;
+        // The next page adopts the run from the rebuild the worker sent (ml-agent-handle.ts `_adoptRun` → `_rebuildToolset`),
+        // then runs the run's held call there, as a navigation's re-adopt does. A `wait` with `ms` reads no DOM (this
+        // world's document is a stub) and words its hint from the same toolset a click's does.
+        const world = loadPageWorld({ onRuntimeMessage: () => undefined });
+        assert.ok(rebuild.toolNames.includes("wait"), "the run offers wait");
+        world.ml._adoptRun("adopted-fs", rebuild);
+        const env = JSON.parse(JSON.stringify(await world.fireRuntimeMessage({ type: "RUN_TOOL_IN_PAGE", payload: { runId: "adopted-fs", name: "wait", args: { ms: 1 } } })));
+        assert.equal(env?.result, functionSurface ? "Waited 1ms. Re-run look or survey again in exec to see any updates." : "Waited 1ms. Re-run look/findByText to see any updates.", `switch ${functionSurface}: ${JSON.stringify(env)}`);
+    }
+});
+
 // --- a page-started run ignores the switch ---
 
 test("a page-started run (ml.agent) is offered all seven with the setting on", async () => {

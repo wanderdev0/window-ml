@@ -55,7 +55,7 @@ const GENRES = {
             "sidebar-asks.test.js", "sidebar-render-kinds.test.js", "sidebar-start-card.test.js",
             "output-cell.test.mjs", "pointer-gone.test.mjs", "code-tools.test.mjs", "legend.test.mjs",
             "context-container.test.mjs", "sidebar-prompt-display.test.js", "fold-badges.test.mjs", "tooltip-layer.test.mjs", "tip.test.mjs", "code-diff.test.mjs", "views.test.mjs",
-            "json-tree.test.mjs", "json-tree-strings.test.mjs", "json-tree-theme.test.mjs", "live-hold.test.mjs", "step-settle.test.mjs", "raw-view.test.mjs", "run-state-view.test.mjs", "run-log-view.test.mjs", "chart-gestures.test.mjs", "stacked-area.test.mjs", "sidebar-bench-stop.test.js"],
+            "json-tree.test.mjs", "json-tree-strings.test.mjs", "json-tree-theme.test.mjs", "live-hold.test.mjs", "step-settle.test.mjs", "raw-view.test.mjs", "run-state-view.test.mjs", "run-state-console-editor.test.mjs", "run-state-console-live.test.mjs", "run-log-view.test.mjs", "chart-gestures.test.mjs", "stacked-area.test.mjs", "sidebar-bench-stop.test.js"],
     },
     // The repo's own checks (scripts/check-*.mjs): broken doc links, JSDoc that contradicts its code, the prompt
     // review's age, and notebooks committed without the evidence they were run.
@@ -111,6 +111,13 @@ const GENRES = {
         about: "tables: the parsers and the one table type, summaries, ml.table's literal scan and its answer's bytes",
         files: ["table-data.test.mjs", "table-summary.test.mjs", "table-literals.test.mjs", "table-answer.test.mjs", "table-file-names.test.mjs"],
     },
+    // The function surface (docs/spec/FUNCTION_SURFACE.md): the switch that offers the survey tools as exec functions,
+    // and the result hints worded from a run's offer (survey-hints.ts) at every site that words one.
+    "function-surface": {
+        about: "the function surface switch and the survey hints worded from a run's offer",
+        files: ["function-surface.test.mjs", "function-surface-dialect.test.mjs", "function-surface-runs.test.mjs",
+            "survey-hints.test.mjs", "survey-hints-sites.test.mjs", "survey-hints-worker.test.mjs", "survey-hints-host.test.mjs"],
+    },
     // The read-only exec dialect: the parser and mediated evaluator, and each member a survey may call for free
     // (`ml.pipe`, `ml.jsonPath`, `ml.current`). Four files, so a change to the dialect has its own suite; its rule
     // (adversarial + halting + failure tests on every extension) is in AGENTS.md.
@@ -148,7 +155,7 @@ const GENRES = {
     // with (fetch-hub's retry and fallback, fetch-host's pin).
     fetch: {
         about: "the fetch surface: the page's cache and the ladder's presentation, a relative URL resolved against its page, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
-        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs"],
+        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs", "fetch-canon.test.mjs", "fetch-canon-host.test.mjs", "fetch-lease.test.mjs", "fetch-lease-host.test.mjs"],
     },
     ext: {
         about: "the extension's own worlds — background, relay, CDP, the page loop",
@@ -191,8 +198,8 @@ const GENRES = {
     // The phone app's own logic and the bridge it speaks. Its SCREENS are Maestro's (tests/mobile/), which this
     // runner never sees; what is here is what runs without a device.
     mobile: {
-        about: "the phone app (mobile/): its list, its attachments, its drafts, the native bridge and search, its update check",
-        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-drafts.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs",
+        about: "the phone app (mobile/): its list, its attachments, its drafts, which sheet owns Back, the native bridge and search, its update check",
+        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-drafts.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs", "mobile-sheet-open.test.mjs",
             "native-bridge.test.mjs", "native-search.test.mjs", "tap-feedback.test.mjs"],
     },
     // THE SESSION CONTRACT and the worker's side of it: what a runtime answers, what the index records, what a

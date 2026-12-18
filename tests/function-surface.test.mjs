@@ -182,40 +182,32 @@ test("no model-facing string of an assembled run names a droppable builtin the r
 
 // --- the ratchet: result text in src/ that names a droppable tool (switched in slice 1b) ---
 
-/** Every string literal in src/ naming a droppable tool, by file and the literal's start. `not-yet`: result text the
- *  switch does not reword yet (slice 1b, a known defect of the switched-on state); otherwise a standing reason. */
+/** Every string literal in src/ naming a droppable tool, by file and the literal's start, each with the standing
+ *  reason it may name one: slice 1b moved every result hint into survey-hints.ts, so none is "not yet switched". */
 const LITERALS = [
     ["src/agent/prompts.ts", "2. LOCATE — anchor on a known bit of visible text (findByText)", "step 2 for a run offered the tools; swapped with the switch on"],
     ["src/agent/prompts.ts", "   use `interactives` — it lists the controls", "step 2 for a run offered the tools; swapped with the switch on"],
     ["src/agent/prompts.ts", "   and UP through its ancestors", "the DOM concept, not the tool (ALLOWED)"],
-    ["src/agent/prompts.ts", "\\nYou can act on this element directly with its selector", "not-yet"],
-    ["src/content.ts", "Error: the page didn't respond while running", "not-yet"],
-    ["src/dom/dom.ts", "\\n${indent}  › ${shadowKids.length} element", "not-yet"],
-    ["src/dom/dom.ts", "\\n${indent}  › ${kids.length} element", "not-yet"],
-    ["src/dom/legend.ts", "\\n\\nDOM in view (use these selectors with click/type/findByText)", "not-yet"],
-    // A nested template: the scan reads from its inner closing backtick, so the entry starts there.
-    ["src/sw/sw-run-host.ts", " : \" The new page is still loading — wait, then look.\"}", "not-yet"],
-    ["src/sw/sw-run-host.ts", "Error: the navigation to ${stalled.to} did not load", "not-yet"],
+    ["src/agent/prompts.ts", "\\nYou can act on this element directly with its selector", "framed before the run's offer exists (userRunOptions runs before assembleRun): a stated loss"],
+    ["src/content.ts", "Error: the page didn't respond while running", "the content script's timeout knows no offer: a stated loss"],
+    ["src/dom/dom.ts", "\\n${indent}  › ${shadowKids.length} element", "describeElement's own result (describeSkeleton); ml._describeSkeleton from an approved exec is a stated case"],
+    ["src/dom/dom.ts", "\\n${indent}  › ${kids.length} element", "describeElement's own result (describeSkeleton); ml._describeSkeleton from an approved exec is a stated case"],
     ["src/setting-text.ts", "Default OFF. An experiment.", "the setting's tip, read by the person, not the model"],
-    ["src/sw/worker-verify.ts", " Re-run look/findByText to see the result.", "not-yet"],
     ["src/tools/builtin-tools.ts", "say so if it's illegible, and use sampleText/findByText", "look's prompt to the vision model, not the driver"],
     ["src/tools/builtin-tools.ts", "badges, prices, delivery text) I could search for with findByText", "look's prompt to the vision model, not the driver"],
-    ["src/tools/builtin-tools.ts", "\\n\\n(verify was requested, but no vision model is available", "not-yet"],
-    ["src/tools/builtin-tools.ts", "\\n\\n(verify was requested, but no vision model is available", "not-yet"],
     ["src/tools/builtin-tools.ts", "pass it VERBATIM to click that coordinate. Orient with scroll/look/findByText", "click's description; reworded with the switch on (CODE_SURVEY_REWORDS)"],
-    ["src/tools/builtin-tools.ts", "${base} Re-run look/findByText to see the result.", "not-yet"],
-    ["src/tools/builtin-tools.ts", "${base} Re-run look/findByText to see the result.", "not-yet"],
+    ["src/tools/survey-hints.ts", " — read it with look/findByText next", "the hint's tool form, read only when the run offers findByText"],
+    ["src/tools/survey-hints.ts", "check where you are (pageInfo) before acting", "the hint's tool form, read only when the run offers pageInfo"],
+    ["src/tools/survey-hints.ts", "Verify the CURRENT page (look / findByText)", "the hint's tool form, read only when the run offers findByText"],
+    ["src/tools/survey-hints.ts", "(use these selectors with click/type/findByText)", "the hint's tool form, read only when the run offers findByText"],
     ["src/tools/tool-details.ts", "`ml.a11y(el)` → `{ role, name, state, selector }`, the same accessible-name cascade `interactives`", "agent_api_docs: names the tool as the cascade's source"],
-    ["src/tools/tools.ts", "⚠ \"${selector}\" matched ${count} elements", "not-yet"],
+    ["src/tools/tools.ts", "⚠ \"${selector}\" matched ${count} elements", "firstOfNote: in describeElement's and ancestors' own results only"],
     ["src/tools/tools.ts", "re-run look/countMatches/findByText to see", "CODE_SURVEY_REWORDS: the words it rewords"],
     ["src/tools/tools.ts", "Orient with scroll/look/findByText FIRST", "CODE_SURVEY_REWORDS: the words it rewords"],
-    ["src/tools/tools.ts", "\\n\\n⚠ ${elLine(el)} is a SEALED shadow host", "not-yet"],
+    ["src/tools/tools.ts", "\\n\\n⚠ ${elLine(el)} is a SEALED shadow host", "the dropped tool's own result: a run without the tool never reads it (describeElement)"],
     ["src/tools/tools.ts", "counterpart to describeElement (which goes DOWN)", "ancestors' own description"],
     ["src/tools/tools.ts", "CSS selector; the first match's ancestors are listed.", "ancestors' own description"],
     ["src/tools/tools.ts", "re-run look/countMatches/findByText to see what appeared.", "scroll's description; reworded with the switch on (CODE_SURVEY_REWORDS)"],
-    ["src/tools/tools.ts", "Re-run look/countMatches/findByText to see any newly loaded content.", "not-yet"],
-    ["src/tools/tools.ts", "\"${selector}\" appeared after ${Date.now() - start}ms.", "not-yet"],
-    ["src/tools/tools.ts", "Waited ${dur}ms.${verify ? \"\" : \" Re-run look/findByText", "not-yet"],
 ];
 
 /** Every string literal in src/ naming a droppable tool. A name read as a property (`x.pageInfo`, code inside a
@@ -242,7 +234,8 @@ function literalsNaming(names) {
     return out;
 }
 
-test("ratchet: every string literal in src/ naming a droppable tool is listed, with a reason or as not yet switched", () => {
+test("ratchet: every string literal in src/ naming a droppable tool is listed with a standing reason", () => {
+    for (const [, , why] of LITERALS) assert.ok(why && why !== "not-yet", "every entry carries a standing reason, never \"not-yet\"");
     const found = literalsNaming(DROPPABLE);
     const left = [...LITERALS];
     for (const [f, body] of found) {

@@ -187,7 +187,29 @@ test("RED TEAM: every page tool that needs a page is answered with how the run g
     r.script.push({ name: "navigate", args: {} });
     assert.ok(offered.includes("exec"), "the run offers exec");
     r.script.push({ name: "exec", args: {} }, exec, { name: "exec", args: { js: "JSON.parse = null" } });
-    await send(r, hash, "try them all", 3);
+    // P3 (JS_SANDBOX.md, "What happens to tier 1's refusal"): the call with no js is refused by the precheck, the script
+    // that reaches for `document` reads C2 before any gate, and the out-of-dialect script asks on a card. Nobody but the
+    // person can answer it (a page's approval is refused for a run with no tab), so the row denies it on the session
+    // channel and the turn ends.
+    const sandboxSends = [];
+    const realSend = r.bg.context.chrome.runtime.sendMessage;
+    r.bg.context.chrome.runtime.sendMessage = async (m, ...a) => {
+        if (m?.type === "JS_RUN" || m?.type === "JS_END_RUN") sandboxSends.push(m.type);
+        return realSend(m, ...a);
+    };
+    r.port2(hash);
+    r.port.send({ type: "cmd", id: 3, command: { type: "session.send", session: { runtime: "local", hash }, text: "try them all" } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 3)), "the send is answered");
+    assert.ok(await until(() => r.events().some((e) => e?.awaitingApproval && e.tool === "exec")), "the out-of-dialect exec asks on a card");
+    const execCards = new Map();
+    for (const e of r.events()) if (e?.awaitingApproval && e.tool === "exec") execCards.set(e.seq, e);
+    assert.equal(execCards.size, 1, "one exec card: the call with no js and the needs-page script raise none");
+    const gate = [...execCards.values()][0];
+    assert.deepEqual(gate.arguments, { js: "JSON.parse = null" }, "the card shows the out-of-dialect script");
+    r.port.send({ type: "cmd", id: 4, command: { type: "approval.answer", session: { runtime: "local", hash }, seq: gate.seq, decision: "deny" } });
+    assert.ok(await until(() => r.port.messages.find((m) => m.type === "result" && m.id === 4)?.result?.data?.resolved === true), "the person's denial resolves the card");
+    assert.ok(await until(() => !r.live(hash), 8000), "the turn ends after the denial");
+    assert.deepEqual(sandboxSends, [], "nothing ran in the sandbox: no JS_RUN, no JS_END_RUN");
     assert.deepEqual(r.bg.tabMessages.slice(since), [], "a page tool of a run with no tab reached a tab");
     const read = toolResults(r.bodies().at(-1));
     for (const name of caps) {
@@ -196,13 +218,12 @@ test("RED TEAM: every page tool that needs a page is answered with how the run g
     assert.equal(read.filter((t) => /needs a page, and this run has no tab/.test(t)).length, caps.length, "a page tool ran instead of being answered");
     // A navigate with no URL is refused before any card, and reaches no tab (the slice above is empty).
     assert.ok(read.some((t) => t.startsWith("Error: this run has no tab, so navigate needs an absolute http(s) URL")), "navigate with no URL was not refused");
-    // exec with no tab (the slice above is empty for all three): an argument the survey refuses and a script that is not
-    // read-only read C3 with their reason; the destructive script reaches for `document` first and reads C2.
-    const C3 = "Error: with no tab, `exec` runs only a read-only script, and this one is not: ";
+    // exec with no tab (the slice above is empty for all three): the call with no js is refused by the precheck, the
+    // destructive script reaches for `document` first and reads C2, and the denied out-of-dialect script ran nowhere.
     const execs = read.filter((t) => t.includes("exec")).join("\n");
-    assert.ok(read.includes(`${C3}"js" must be a string. Use \`python_exec\` for anything else.`), `exec with no js: ${execs}`);
-    assert.ok(read.includes(`${C3}can only assign to an object or array you built — never a DOM node, a page object, or the environment. Use \`python_exec\` for anything else.`), `exec that is not read-only: ${execs}`);
-    assert.ok(read.includes("Error: this run has no tab, so a script here has no `document` or page. `exec` runs a read-only script of the run's own context and its pointers; use `python_exec` for anything else. The person can bring this session to a tab."), `the destructive exec: ${execs}`);
+    assert.ok(read.includes('Error: invalid arguments for "exec": "js" must be a string.'), `exec with no js: ${execs}`);
+    assert.ok(read.includes("Error: this run has no tab, so a script here has no `document` or page, and `exec` runs only scripts that use neither. Use `python_exec` for anything else. The person can bring this session to a tab."), `the destructive exec: ${execs}`);
+    assert.ok(read.includes("Denied by the user. Do not retry this exact call; try another approach."), `the denied out-of-dialect exec: ${execs}`);
     assert.equal(r.state().activeRuns.length, 0, "the detached run registered on a tab");
 });
 
