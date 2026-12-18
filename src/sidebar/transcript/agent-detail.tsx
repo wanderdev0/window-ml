@@ -16,6 +16,7 @@ import { resolveOutputCap } from "../../contract/contract-pointers";
 import { jsBridgeLine } from "../../python/bridge-names";
 import { runStats, fmtTokPerSec, runStatsProvenance } from "../../contract/contract-chat";
 import { externalSheetIds } from "../../dom/dom";
+import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools } from "../store";
 import type { Session, AgentStep, Status } from "../store";
@@ -1165,7 +1166,10 @@ export function AgentRunView({ s }: { s: Session }) {
         // The newest answer waits out the pause after a collapse, like the stream it came from (live-hold.tsx): a model that finishes inside the fold would draw it over the motion.
         ...(s.answers || []).map((a, i) => ({ pos: a.atStep + 0.5, ts: a.ts, el: answer(a, `a${i}`, i), held: i === (s.answers?.length ?? 0) - 1 && foldWait > 0 })).filter((it) => !it.held),
         // A task's result is drawn twice and CSS shows one: the calm line, or the dev view's labelled bubble (task-line.tsx).
-        ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.task
+        // A line the worker said to the model is the worker's: a quiet note that shows the exact text (notice-line.tsx).
+        ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.notice !== undefined
+            ? <NoticeSayLine key={`s${i}`} source={sy.notice} text={sy.text} />
+            : sy.task
             ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} /></div></div>
             : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).

@@ -2,6 +2,7 @@
 // served over the `ml-sessions` port to extension pages (session-server.ts). background.ts feeds it from the same
 // places that feed the DevTools panel, so the index holds what a panel would show for every tab at once
 // (docs/dev/chat-page.md §The local index).
+import { forgetFilesLost } from "./sw-files-lost";
 import { addFilesRule, removeFilesRule } from "./sw-files-hide";
 import { listSessionFiles } from "./sw-files-list";
 import { thumbnailSessionFile } from "./sw-files-thumb";
@@ -449,6 +450,7 @@ export function configureSessionCommands(run: RunDeps): void {
             forgetBackgroundChat(hash);
             await sessionStore?.forget([hash]);
             await forgetAgentFiles(hash);   // the files its runs wrote (sw-agent-files.ts)
+            await forgetFilesLost(hash);   // and the line its discarded writes were parked for (sw-files-lost.ts)
             // A session is in the live store OR the archive; deleting it means from both. Only when the archive is on:
             // otherwise nothing was ever moved there, and asking would start SQLite for every delete.
             if (archiveOn) {
@@ -730,7 +732,7 @@ export const sessionStore = (() => {
             onEvicted: (e) => {
                 // Deleted, or moved to the archive: its run policies go with it (POLICIES.md, "Scopes"). An archived
                 // session that comes back starts with none. `kept` (the move failed) leaves them.
-                if (e.outcome === "deleted" || e.outcome === "archived") { forgetRunPolicies(e.hash, e.outcome); deletePythonRun(e.hash, e.outcome); void endTasks(e.hash, e.outcome); }   // and its Python namespace and its detached tasks
+                if (e.outcome === "deleted" || e.outcome === "archived") { forgetRunPolicies(e.hash, e.outcome); deletePythonRun(e.hash, e.outcome); void endTasks(e.hash, e.outcome); void forgetFilesLost(e.hash); }   // and its Python namespace, its detached tasks and its discarded writes' line
                 if (e.outcome === "deleted") void forgetAgentFiles(e.hash);   // the files its runs wrote: an archived session keeps them
                 recordHousekeeping({
                     subsystem: "sessions", kind: e.outcome === "kept" ? "archive-failed" : "evict", reason: e.reason, key: e.hash, bytes: e.bytes,
@@ -1290,6 +1292,11 @@ export async function saveChatSession(hash: string, session: StoredSession): Pro
  */
 export function saveRunHistory(hash: string, history: Omit<Extract<SessionHistory, { kind: "agent" }>, "kind">): void {
     sessionStore?.putHistory(hash, { kind: "agent", ...history });
+}
+
+/** Every history and event the session store holds, written to storage: what must wait until a saved history is stored. */
+export function historiesWritten(): Promise<void> | undefined {
+    return sessionStore?.flush();
 }
 
 // state: plumbing — each tab's navigation reports still waiting on the privacy switch, so they land in the order they came.
