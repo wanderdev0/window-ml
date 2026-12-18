@@ -309,7 +309,7 @@ export function hostTaskAsks(run: TaskAskRun): () => void {
     taskRuns.set(run.runId, run);
     return () => {
         if (taskRuns.get(run.runId) === run) taskRuns.delete(run.runId);
-        for (const [key, end] of [...taskEnders]) if (key.startsWith(`${run.runId}:`)) end("ended", "the run ended before anyone answered");
+        for (const [key, end] of [...taskEnders]) if (key.startsWith(`${run.runId}:`)) end("ended", "the run is not running here");
         for (const k of [...taskStates.keys()]) if (k.startsWith(`${run.runId}:`)) taskStates.delete(k);
     };
 }
