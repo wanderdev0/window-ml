@@ -863,7 +863,8 @@ own files without asking (the coordinator, 2026-11-20 to 22; this said they join
 members follow "The layout": a write under `/files/agent/` runs free, as a cell's would ("Lifetime and quota"); a
 write anywhere else, the root and the person's files (`attached/`), is refused with `EROFS`, as the mount refuses it
 (item 2); a delete follows `ml.files.remove`'s rule (below), which
-keeps a cited file's frozen version. A write member in a survey takes the survey out of the dialect, as any other
+keeps a cited file's frozen version (none under `agent/` is cited today: "Cited under `agent/`", in "Open"). A
+write member in a survey takes the survey out of the dialect, as any other
 effect does. Extending the dialect carries what docs/dev/readonly-exec.md, "The rule for extending the dialect",
 requires: adversarial tests that try to reach a write, a path outside the session, a handle used after `close`, and a
 method smuggled as a value (`ml.fs.readFile` passed as a callback), each `NotInDialect`, `Denied` or inert; halting
@@ -2481,7 +2482,8 @@ rename, move and delete there).
 with its name, size, who made it (the person, run R cell N, read from disk), when it was created and last modified, its
 frozen versions, and which runs read it. Two groups, the person's files and the run's. Actions: open, download, delete,
 rename and move (writable part only), and put to disk. A storage page across sessions shows the total, the use per
-session and the quota, sorts by size and age, and deletes in bulk. Deleting a file deletes its versions.
+session and the quota, sorts by size and age, and deletes in bulk. Deleting a file deletes its versions (a cited file's frozen
+version, once any exists, is kept: see "Mutable, frozen when cited").
 
 **Owners.** This spec, the shelf, the provenance field and its sentences, the panel and the storage page: the chat-page
 lane (calm-chat-motion). The mount, the hooks and the redirect: the Pyodide lane. The restart message, the inbox notice
@@ -2564,7 +2566,8 @@ JavaScript gets Node's `fs`, as `ml.fs`.
   private file system per session: there is no per-model subfolder, and another session's files are not reachable
   (sharing between sessions is deferred, ruling 81; on disk, ruling 91's "One folder per session").
 - **The quota is per session** ("Writes", `filesQuotaMB`). **No restorable rm:** a delete is final, except that a cited
-  file keeps its frozen version ("Mutable, frozen when cited").
+  file keeps its frozen version ("Mutable, frozen when cited"); none under `agent/` is cited today ("Cited under
+  `agent/`", in "Open").
 - AS BUILT (#2026, #2048, #2058): the reader lists the root as `agent/` and `attached/`, and `attached/<handle>/<name>`
   from the session's attachments, and `agent/` from the session's run-made files (`ml-agent-files`, "Writes"). The
   Python mount enters `/files/agent/` at every cell.
@@ -3362,8 +3365,15 @@ and later message), `tests/ml-sh-redteam.test.mjs` (a put writes the text as att
 - Whether the page-image fallback for a scanned page without a vision model uses the reader model or OCR.
 - Whether embeddings of an attached document are kept with it, keyed by the blob's SHA-256, so a second question does
   not embed every page again.
-- A cited file's frozen version when the model removes or renames it (`rm`, `unlink`, `rename`): not built: the
-  name change applies, and no frozen version is taken first ("Mutable, frozen when cited").
+- **Cited under `agent/`** (ruled 2026-12-18, the coordinator, replacing "a cited file's frozen version when the
+  model removes or renames it: not built"). Nothing cites a file under `agent/` today: `@file:` names attachments
+  only, and a read of an agent/ path enters the record as what was read. So rm, unlink and rename of an agent/ file
+  take no frozen version. The change that first lets the transcript cite an agent/ file (an `@file:` for it, `look` or
+  `ml.sh.put` of it) takes the frozen version at the cite and keeps it through rm, unlink, rename and overwrite, in
+  the same PR. Until then a path under `agent/` in the record names where something was read, not a version of it.
+  `tests/cited-agent-files-tripwire.test.mjs` fails when a cite site changes: every `fileRef(` caller by file and
+  count, `FilePointer` with no agent/ origin, `look` taking only an attachment `@file:`, and `ml.sh.put` resolving
+  only a shelf handle.
 - `/shared/packages/` (ruled 2026-12-05): the host's export folder (the host lane names it in the build PR); how the
   path is made in the sandbox and which name a traceback gives; which `shared/` folder the `ml.fs` upgrade fixture
   holds; what a listing of `/` shows in `ml.fs`; patching by a flagged shadow copy in `/files/lib/` (proposed, waits
