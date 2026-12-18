@@ -9,6 +9,7 @@ import type { AgentStep } from "../store";
 import { rev, focusMode } from "../store";
 import { ARRIVAL_ASK, ARRIVAL_DENIED, type AskSite, type StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
+import { askSiteOf } from "../../ask-site";
 import { decidedSteps, sendApproval, askKey, cursorTipOn, cursorTipPlain } from "../ui-kit";
 import { services } from "../services";
 import { CopyableCode, PauseBadge, hotAsk, type PauseSite } from "../code-block";
@@ -54,7 +55,9 @@ export function askWaiting(a: StepAsk, hash: string | undefined, seq: number | u
  * @returns the site, or undefined
  */
 export function pausedSite(st: AgentStep, hash: string | undefined, live: boolean): AskSite | undefined {
-    return live ? st.asks?.find((a) => a.site && askWaiting(a, hash, st.seq))?.site : undefined;
+    if (!live) return undefined;
+    for (const a of st.asks ?? []) { const site = askWaiting(a, hash, st.seq) ? askSiteOf(a.site) : undefined; if (site) return site; }
+    return undefined;
 }
 
 /** What ties an ask's card to its box in the code: the ask within its STEP, since the wire counter restarts per cell and two steps can carry equal ids. */
@@ -74,7 +77,9 @@ export function pausedSites(st: AgentStep, hash: string | undefined, live: boole
     if (!live) return [];
     const waiting = (st.asks ?? []).filter((a) => askWaiting(a, hash, st.seq));
     const several = waiting.length > 1;
-    return waiting.flatMap((a, i) => a.site ? [{ ...a.site, ask: markKey(st, a.id), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []);
+    // The four numbers only (`askSiteOf`), never the stored object spread: a site read from storage or a hub can carry any
+    // other key, `n` and `of` included, and those reach the badge's markup. The number is computed here, never read.
+    return waiting.flatMap((a, i) => { const site = askSiteOf(a.site); return site ? [{ ...site, ask: markKey(st, a.id), ...(several ? { n: i + 1, of: waiting.length } : {}) }] : []; });
 }
 
 /**

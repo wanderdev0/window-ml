@@ -76,9 +76,10 @@ const escAttr = (v: string): string => v.replace(/&/g, "&amp;").replace(/"/g, "&
  * The small number that ties a paused call in the code to its card: drawn on both when 2+ asks of a cell wait, never for one.
  * @param n its place among the waiting asks, from 1
  * @param of how many wait
- * @returns the badge as markup, for the highlighted HTML a code line is cut from
+ * @returns the badge as markup, for the highlighted HTML a code line is cut from; nothing unless both are whole numbers, 1 <= n <= of, of >= 2
  */
 export function pauseBadgeHtml(n: number, of: number): string {
+    if (!Number.isSafeInteger(n) || !Number.isSafeInteger(of) || n < 1 || of < 2 || n > of) return "";   // markup from numbers only
     return `<span class="pause-badge" role="img" aria-label="${PAUSE_CALL_WORD} ${n} of ${of}">${n}</span>`;
 }
 
