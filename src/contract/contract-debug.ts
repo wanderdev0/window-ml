@@ -249,6 +249,17 @@ export interface StepAsk {
     /** What an allowed call reported once it ran, as its consumer recorded it (`sh`: the sandbox applied and the
      *  protected names that changed during it, `ShOutcome`); absent until it ran, or when it reported nothing. */
     outcome?: Record<string, unknown>;
+    /** Only on an ask a DETACHED task raised: which task, the step it was detached from (`step` the cumulative one, the
+     *  reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms). */
+    task?: { id: string; step: number; localStep: number; detachedAt: number };
+    /** Answered with "Deny the rest": `state` is `denied`, and the task's later calls that would ask are refused. */
+    rest?: true;
+    /** A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` "refuse", by an earlier
+     *  Deny the rest, or past the task's ask limit. `state` is `denied` and `note` the reason the cell received. */
+    refused?: "option" | "rest" | "limit";
+    /** Only on a task ask: when it settles "nobody answered in time" (epoch ms), the call's arrival plus the wait. Set
+     *  once by the worker, for the card and the export; the model never reads it. */
+    expiresAt?: number;
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the

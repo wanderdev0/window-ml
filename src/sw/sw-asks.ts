@@ -24,6 +24,7 @@ import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
+import { taskRowsOf } from "./sw-tasks";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -107,7 +108,7 @@ async function scrubbed<T>(keep: (v: T) => Promise<T>, v: T, withheld: T): Promi
  * @param withheld what it becomes when the scrub throws
  * @param then what to do with it
  */
-function withKept<T, R>(run: AskRun | undefined, v: T, withheld: T, then: (kept: T) => R): R | Promise<R> {
+function withKept<T, R>(run: Pick<AskRun, "keep"> | undefined, v: T, withheld: T, then: (kept: T) => R): R | Promise<R> {
     const keep = run?.keep;
     return keep ? scrubbed((x: T) => keep(x), v, withheld).then(then) : then(v);
 }
@@ -153,7 +154,11 @@ export const canAsk = (runId: string): boolean => runs.has(runId);
 export type AskRequest = { kind: string; placement?: Placement; why?: import("../contract").AskWhy;
     /** When the code making the call will be killed (epoch ms), and that code's whole limit: the wait ends
      *  {@link ASK_DEADLINE_MARGIN_MS} before it, so the call is refused before the kill. Absent: no kill to beat. */
-    deadline?: { at: number; limitMs: number } } & (
+    deadline?: { at: number; limitMs: number };
+    /** The call comes from a DETACHED task's cell: the task (its id, which worker code marked on the cell's wire client
+     *  at detach, never one a frame named) and when its call reached the worker (epoch ms), from which its wait counts.
+     *  Set: the ask goes to the run's task asks ({@link hostTaskAsks}), not to a running step. */
+    task?: { id: string; arrivedAt: number } } & (
     | { consumer: PolicyConsumer; facts: Record<string, unknown> & { effects: EffectsData } }
     | { consumer?: undefined; facts: Record<string, unknown> }
 );
@@ -166,6 +171,7 @@ export type AskRequest = { kind: string; placement?: Placement; why?: import("..
  * @returns the outcome
  */
 export function raiseAsk(runId: string, seq: number, ask: AskRequest): Promise<AskOutcome> {
+    if (ask.task) return raiseTaskAsk(runId, seq, ask, ask.task);
     const facts = plainCopy(ask.facts);
     // First: what the step's event keeps of the facts and of why it asks. Synchronous when the run keeps them as given.
     return withKept(runs.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
@@ -257,6 +263,164 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
         // Shown only once it can be answered: an approver that answers at once (an external one, a surface on the same
         // turn of the event loop) must find the gate registered.
         run.emit(seq, list.map((a) => ({ ...a })), liveCopies(list));
+    });
+}
+
+// ---- Asks from a detached task (docs/spec/ASYNC_CALLS.md, "Asks from a detached cell") ----
+// A detached cell outlives the step and the turn that made it, so its asks cannot ride that step's event: each is its own
+// `agent-task-ask` event, and the run hosts them for as long as it lives, not for a turn. One ask per task waits for the
+// person at a time; a later one queues behind it, and its wait counts from its call's arrival, so a queued ask shows with
+// what is left, and with nothing left settles at once with no card (the coordinator's ruling of 2026-12-18, option (a)).
+
+/** What a run offers its detached tasks' asks, for the run's whole life ({@link hostTaskAsks}). */
+export interface TaskAskRun {
+    runId: string;
+    routing: "ui" | "both" | "external";
+    /** One task ask, as an event: `ask` as the event keeps it (scrubbed), `live` with a waiting ask's raw facts, for the
+     *  live fans' card only. */
+    emit: (ev: { kind: "agent-task-ask"; ask: StepAsk }, live: StepAsk) => void;
+    /** No person is attached: every task ask is refused at once. */
+    unattended?: boolean;
+    /** Override {@link ASK_WAIT_MS}, for tests. */
+    waitMs?: number;
+    /** The stored scrub, as {@link AskRun.keep}. */
+    keep?<T>(value: T): Promise<T>;
+}
+
+/** One task's asks: whether one is showing, the ones queued behind it, and whether the person denied the rest. */
+interface TaskAskState { showing: boolean; queue: (() => void)[]; rest: boolean }
+
+const taskRuns = new Map<string, TaskAskRun>();   // state: plumbing — the runs hosting their tasks' asks; an evicted worker has none, so a task ask then cannot be raised (fails closed)
+const taskStates = new Map<string, TaskAskState>();   // state: plumbing — each task's asks by `${runId}:${taskId}`: the showing one, the queue, Deny the rest; dies with the worker (the durable copy is slice 1's later rows)
+const taskEnders = new Map<string, (state: "ended", note: string) => void>();   // state: plumbing — how each waiting task ask is ended without the person, by its key; apart from `enders`, which a turn's end sweeps
+
+/** The reason a task's call is refused once the person denied the rest of its calls that need approval. */
+export const REST_REFUSED = "refused: the person denied this task's remaining calls that need approval";
+
+/** The wait's end when nobody answered: the existing wording, for a task ask as for a step's. */
+const NOBODY_ANSWERED = "nobody answered in time";
+
+/**
+ * Let a run's detached tasks raise asks, for as long as the run lives (not a turn).
+ * @param run the run
+ * @returns call when the run ends: every task ask still waiting or queued ends (`ended`), and none can be raised after
+ */
+export function hostTaskAsks(run: TaskAskRun): () => void {
+    taskRuns.set(run.runId, run);
+    return () => {
+        if (taskRuns.get(run.runId) === run) taskRuns.delete(run.runId);
+        for (const [key, end] of [...taskEnders]) if (key.startsWith(`${run.runId}:`)) end("ended", "the run ended before anyone answered");
+        for (const k of [...taskStates.keys()]) if (k.startsWith(`${run.runId}:`)) taskStates.delete(k);
+    };
+}
+
+/**
+ * {@link raiseAsk} for a detached task's call: the facts kept first, as for a step's.
+ * @param runId the run
+ * @param seq the OFFSET seq of the step the task was detached from
+ * @param ask the request
+ * @param task the task, and when its call arrived
+ */
+function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }): Promise<AskOutcome> {
+    const facts = plainCopy(ask.facts);
+    return withKept(taskRuns.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
+        (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)) as Promise<AskOutcome>;
+}
+
+/**
+ * {@link raiseTaskAsk}, once the facts are kept.
+ * @param runId the run
+ * @param seq the step's OFFSET seq
+ * @param ask the request
+ * @param task the task, and when its call arrived
+ * @param facts the raw facts: the card's and the policy's
+ * @param kept the facts as the event keeps them
+ * @param why why it asks, as kept
+ */
+function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }, facts: Record<string, unknown>, kept: Record<string, unknown>, why: AskRequest["why"]): Promise<AskOutcome> {
+    const raisedAt = Date.now();
+    const run = taskRuns.get(runId);
+    const ended = (state: AskOutcome["state"], note: string): AskOutcome => ({ allowed: false, state, note, raisedAt, answeredAt: raisedAt, waitedMs: 0 });
+    if (!run) return Promise.resolve(ended("ended", "the run is not running here"));
+    const row = taskRowsOf(runId).find((r) => r.id === task.id);
+    if (!row || row.status !== "running") return Promise.resolve(ended("ended", "the run is not running here"));
+    // The wait counts from the call's arrival, which the worker stamped; a stamp from the future or none counts from now.
+    const arrivedAt = Number.isFinite(task.arrivedAt) && task.arrivedAt <= raisedAt ? task.arrivedAt : raisedAt;
+    const expiresAt = arrivedAt + (run.waitMs ?? ASK_WAIT_MS);
+    const stateKey = `${runId}:${task.id}`;
+    const st = taskStates.get(stateKey) ?? taskStates.set(stateKey, { showing: false, queue: [], rest: false }).get(stateKey)!;
+    const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+    const step = row.step ?? seq;
+    const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt,
+        ...(run.routing === "external" ? { external: true as const } : {}),
+        task: { id: task.id, step, localStep: step, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
+    const emit = (): void => { const copy = { ...entry }; const raw = entry.state === "pending" ? rawFacts.get(entry) : undefined; run.emit({ kind: "agent-task-ask", ask: copy }, raw ? { ...copy, facts: raw } : { ...copy }); };
+    const settle = (state: AskOutcome["state"], note?: string, instant = false): AskOutcome => {
+        entry.state = state;
+        entry.answeredAt = instant ? raisedAt : Date.now();
+        if (note) entry.note = note.slice(0, 2000);
+        rawFacts.delete(entry);
+        emit();
+        recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: "task-ask", reason: state, ms: entry.answeredAt - raisedAt, detail: { kind: entry.kind, seq } });
+        return { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id };
+    };
+    /** Settled with no card: one event, never pending. */
+    const bornSettled = (state: AskOutcome["state"], note: string, refused?: StepAsk["refused"]): AskOutcome => {
+        if (refused) entry.refused = refused;
+        return settle(state, note);
+    };
+    /** This ask is done with the task's one place: the next queued one takes its turn. */
+    const advance = (): void => {
+        st.showing = false;
+        const next = st.queue.shift();
+        if (next) next();
+    };
+    if (run.unattended) return Promise.resolve(settle("unattended", "this run has nobody to ask", true));
+    if (st.rest) return Promise.resolve(bornSettled("denied", REST_REFUSED, "rest"));
+    return new Promise<AskOutcome>((resolve) => {
+        const turn = (): void => {
+            st.showing = true;
+            if (st.rest) { resolve(bornSettled("denied", REST_REFUSED, "rest")); advance(); return; }
+            const left = expiresAt - Date.now();
+            if (left <= 0) { resolve(bornSettled("timeout", NOBODY_ANSWERED)); advance(); return; }
+            show(left);
+        };
+        const show = (left: number): void => {
+            const room = ask.deadline ? ask.deadline.at - ASK_DEADLINE_MARGIN_MS - Date.now() : Infinity;
+            if (room <= 0) { resolve(bornSettled("timeout", deadlineNote(ask.deadline!.limitMs, false))); advance(); return; }
+            rawFacts.set(entry, facts);
+            const key = `${runId}:${seq}#${id}`;
+            let done = false;
+            const finish = (state: AskOutcome["state"], note?: string, rest = false): void => {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                taskEnders.delete(key);
+                if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
+                if (rest) { entry.rest = true; st.rest = true; }
+                void withKept(run, note, note && "[withheld: the registered secrets could not be read]", (n) => { resolve(settle(state, n)); advance(); });
+            };
+            const timer = room < left
+                ? setTimeout(() => finish("timeout", deadlineNote(ask.deadline!.limitMs, true)), room)
+                : setTimeout(() => finish("timeout", NOBODY_ANSWERED), left);
+            taskEnders.set(key, finish);
+            // What a reader of the pending gates gets is the kept copy, with no `expiresAt`: `run.approvals` reaches the model.
+            const base = { key, runId, seq, step, tool: entry.kind, arguments: entry.facts, ts: raisedAt, routing: run.routing, askId: id, ...(ask.placement ? { placement: ask.placement } : {}) };
+            const descriptor: PendingApprovalDescriptor = ask.consumer && facts.effects !== undefined
+                ? { ...base, consumer: ask.consumer, facts: facts as Record<string, unknown> & { effects: EffectsData } }
+                : { ...base, facts };
+            pendingApprovals.set(key, {
+                descriptor,
+                resolve: (d) => {
+                    const o = typeof d === "object" && d ? d : { approved: !!d };
+                    if (o.cancelled) return finish("cancelled", o.feedback || "the run was cancelled");
+                    if (o.approved) return finish("allowed");
+                    finish("denied", o.feedback, o.rest === true);
+                },
+            });
+            emit();
+        };
+        if (st.showing) st.queue.push(turn); else turn();
     });
 }
 
