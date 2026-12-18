@@ -934,9 +934,21 @@ export function storedTaskAsksLeft(runId: string): boolean {
  * passed is taken all the same: the restart ended it, not its clock.
  * @param runId the run, read back first
  */
-export async function takeStoredTaskAsks(runId: string): Promise<{ taskId: string; ask: StepAsk; end: "ask-lost" | "restart" }[]> {
+export async function takeStoredTaskAsks(runId: string): Promise<StoredTaskAsk[]> {
     await hydrateTasks(runId);
-    const out: { taskId: string; ask: StepAsk; end: "ask-lost" | "restart" }[] = [];
+    return takeReadTaskAsks(runId);
+}
+
+/** A waiting ask an earlier worker stored, taken for settling: `restart` when the read-back orphaned its task. */
+export interface StoredTaskAsk { taskId: string; ask: StepAsk; end: "ask-lost" | "restart" }
+
+/**
+ * {@link takeStoredTaskAsks} for the rows read back so far, at once: no read, no wait. A row the read-back has not reached
+ * yet (it may be asking the sandbox about a cell) is left for the sweep.
+ * @param runId the run
+ */
+export function takeReadTaskAsks(runId: string): StoredTaskAsk[] {
+    const out: StoredTaskAsk[] = [];
     for (const t of tasks.get(runId)?.values() ?? []) {
         if (!t.askWaiting || !t.askRead) continue;
         out.push({ taskId: t.id, ask: t.askWaiting, end: t.restartOrphan ? "restart" : "ask-lost" });

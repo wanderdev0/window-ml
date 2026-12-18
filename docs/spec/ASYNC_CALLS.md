@@ -1490,9 +1490,10 @@ Slice 1, for a task ask:
   sweep runs first, the ask settles `ask-lost`, and nothing is performed. `restart` instead when that worker's read-back
   orphaned the task. A stored ask whose five minutes ran out during the outage settles the same way, once, never
   `timeout`: the restart ended it. Only an ask read back from storage is swept, never one the worker shows itself.
-  Hosting a run's task asks starts the sweep, and a task's call made before it finishes waits for it, so a new card
-  never takes a stored ask's place; an Approve that reaches a fresh worker before the sweep finds no gate and runs
-  nothing.
+  Hosting a run's task asks starts the sweep. A task's call made before it finishes waits for nothing: it settles at once
+  the stored asks already read back, so a new card never takes a stored ask's place, and leaves to the sweep a row not
+  read yet (the read-back may still be asking the sandbox about a cell). An Approve that reaches a fresh worker before
+  the sweep finds no gate and runs nothing.
 - **Readers without the sweep** (the archive, a restored backup, an export opened later) draw a task ask whose run is
   not live as lost, never with live buttons, and invent no `taskEnd` in the stored data. A reader that meets a `taskEnd`
   value it does not know (an older reader, a newer value) shows the ask as ended, with no invented wording.

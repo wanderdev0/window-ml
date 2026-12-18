@@ -24,7 +24,7 @@ import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
-import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeStoredTaskAsks, taskRowsOf, type TaskEndKind } from "./sw-tasks";
+import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, takeStoredTaskAsks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -366,9 +366,10 @@ export function hostTaskAsks(run: TaskAskRun): () => void {
  * @param ask the request
  * @param task the task, and when its call arrived
  */
-function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }, swept = false): Promise<AskOutcome> {
-    // A stored ask not swept yet is settled first, so a new card never takes its place on the row.
-    if (!swept && taskRuns.has(runId) && storedTaskAsksLeft(runId)) return sweepTaskAsks(runId).then(() => raiseTaskAsk(runId, seq, ask, task, true));
+function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }): Promise<AskOutcome> {
+    // A stored ask read back and not swept yet is settled first, at once, so a new card never takes its place on the row.
+    // The call waits for nothing: no read, no sandbox, no sweep in flight; a row not read yet is the sweep's.
+    if (taskRuns.has(runId) && storedTaskAsksLeft(runId)) settleStored(runId, takeReadTaskAsks(runId));
     const facts = plainCopy(ask.facts);
     return withKept(taskRuns.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
         (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)) as Promise<AskOutcome>;
@@ -490,10 +491,31 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
 }
 
 /**
+ * Settle stored asks already taken from their rows: `ended` with their `taskEnd`, one event and one run-log record each.
+ * The record is written first, and a surface that throws loses only its own event, never the caller's turn.
+ * @param runId the run
+ * @param taken what was taken
+ * @returns how many were settled
+ */
+function settleStored(runId: string, taken: StoredTaskAsk[]): number {
+    const run = taskRuns.get(runId);
+    for (const { ask, end } of taken) {
+        const answeredAt = Date.now();
+        const copy: StepAsk = { ...ask, state: "ended", taskEnd: end, answeredAt };
+        try {
+            recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end } });
+            run?.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
+        } catch { /* the surface's failure loses its own event, never the caller's turn: the record is written first */ }
+    }
+    return taken.length;
+}
+
+/**
  * Settle each task ask an earlier worker left waiting (ASYNC_CALLS.md, "After a worker eviction"): `ended`, with `taskEnd`
  * `ask-lost` when its task survived and `restart` when it did not, each once, one event each, and nothing performed. The
- * run must be hosted: {@link hostTaskAsks} starts it, and a task's call waits for it; a run not hosted keeps its stored asks
- * for when it is. A second call while one runs gets the same answer.
+ * run must be hosted: {@link hostTaskAsks} starts it, and a task's call settles the ones already read without waiting for
+ * it; a run not hosted keeps its stored asks for when it is. A second call while one runs gets the same answer. It never
+ * rejects: a failure settles what it can and answers what it settled.
  * @param runId the run
  * @returns how many it settled
  */
@@ -501,16 +523,7 @@ export function sweepTaskAsks(runId: string): Promise<number> {
     if (!taskRuns.has(runId)) return Promise.resolve(0);
     const inFlight = sweeping.get(runId);
     if (inFlight) return inFlight;
-    const p = takeStoredTaskAsks(runId).then((taken) => {
-        const run = taskRuns.get(runId);
-        for (const { ask, end } of taken) {
-            const answeredAt = Date.now();
-            const copy: StepAsk = { ...ask, state: "ended", taskEnd: end, answeredAt };
-            run?.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
-            recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end } });
-        }
-        return taken.length;
-    }).finally(() => { sweeping.delete(runId); });
+    const p = takeStoredTaskAsks(runId).then((taken) => settleStored(runId, taken), () => 0).finally(() => { sweeping.delete(runId); });
     sweeping.set(runId, p);
     return p;
 }
