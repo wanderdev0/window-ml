@@ -429,8 +429,9 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     return new Promise<AskOutcome>((resolve) => {
         const turn = (): void => {
             st.showing = true;
-            if (st.closed) { resolve(bornSettled("ended", "the run is not running here")); advance(); return; }
+            // The task's own end first: it ended before its run did, so its asks carry how it ended.
             if (st.ended) { resolve(bornSettled("ended", "the run is not running here", undefined, st.ended)); advance(); return; }
+            if (st.closed) { resolve(bornSettled("ended", "the run is not running here")); advance(); return; }
             if (st.rest) { resolve(bornSettled("denied", REST_REFUSED, "rest")); advance(); return; }
             const left = expiresAt - Date.now();
             if (left <= 0) { resolve(bornSettled("timeout", NOBODY_ANSWERED)); advance(); return; }
