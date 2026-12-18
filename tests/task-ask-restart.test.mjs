@@ -533,6 +533,8 @@ test("a sweep that throws while it settles releases the task's call, and hosting
         assert.equal(keysOf(c.runId).length, 1, "the call went on to its card");
         assert.deepEqual(events.filter((e) => e.kind === "agent-task-ask").map((e) => e.ask.state), ["pending"]);
         assert.equal(storedRow(c.runId, t.id).askWaiting.state, "pending", "the row holds the new one: the stored one was taken, once");
+        const logged = (await globalThis.__mlRunLog.all()).filter((e) => e.run === c.runId && e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended");
+        assert.equal(logged.length, 1, "the record is written before the event, so the event's throw does not lose it");
         resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
         assert.equal((await p).state, "allowed");
     } finally { unhost(); await endTasks(c.runId); }
@@ -581,6 +583,8 @@ test("a forged or stale askWaiting settles nothing and shows nothing; a forged r
         row("tbadid1", { askWaiting: { ...good("tbadid1"), id: "not-an-ask-id" } }),
         row("tstate1", { askWaiting: { ...good("tstate1"), state: "allowed" } }),
         row("tnofct1", { askWaiting: { ...good("tnofct1"), facts: undefined } }),
+        row("tnorai1", { askWaiting: { ...good("tnorai1"), raisedAt: undefined } }),
+        row("tbadexp", { askWaiting: { ...good("tbadexp"), expiresAt: "x" } }),
         row("tarray1", { askWaiting: [good("tarray1")] }),
         row("tstr001", { askWaiting: "a000000000000000000000000" }),
         row("trest01", { rest: "true" }),
