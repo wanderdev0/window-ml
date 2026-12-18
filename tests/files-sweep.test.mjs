@@ -88,8 +88,11 @@ test("a 128-character run id is the key verbatim, and no record carries a path, 
     const id = "A".repeat(60) + "_-." + "z".repeat(65);
     assert.equal(id.length, 128);
     await orphan(env, id, [{ op: "mkdir", path: "secret-folder" }, put("secret-folder/name.env", "v")]);
+    // A discard note with a path too, so a lost path carried into the swept record fails the row.
+    await env.files.noteLost({ session: id, path: "agent/secret-folder/x", at: env.clock.t - SWEEP_MIN_AGE_MS - 1, reason: "channel-ended" });
     await sweepAgentFiles(env.deps);
     assert.deepEqual(swept(env.records), [id]);
+    assert.equal(await has(env.files, id), false, "the note went with the files");
     const text = JSON.stringify(env.records);
     assert.equal(/secret-folder|name\.env|agent\//.test(text), false, text);
 });
