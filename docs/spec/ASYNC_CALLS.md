@@ -1492,7 +1492,8 @@ Slice 1, for a task ask:
   closes only asks whose row this worker can read: a row dropped at read-back (a version it does not know) leaves its
   ask unclosed, a stated limit. A stored ask whose five minutes ran out during the outage settles the same way, once, never
   `timeout`: the restart ended it. Only an ask read back from storage is swept, never one the worker shows itself.
-  Hosting a run's task asks starts the sweep. A task's call made before it finishes waits for nothing: it settles at once
+  Hosting a run's task asks starts the sweep, and a run unhosted before its read-back is done keeps its stored asks
+  on their rows for the next host. A task's call made before it finishes waits for nothing: it settles at once
   the stored asks already read back, so a new card never takes a stored ask's place, and leaves to the sweep a row not
   read yet. An Approve that reaches a fresh worker before the sweep finds no gate and runs nothing.
 - **Readers without the sweep** (the archive, a restored backup, an export opened later) draw a task ask whose run is
