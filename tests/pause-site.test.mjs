@@ -350,6 +350,23 @@ test("ml.table: the sheet ask carries the site of the call, when the cell's code
     } finally { w.close(); unhost(); ctl.abort(); }
 });
 
+test("ml.table through its member: a worker run's Sheet read raises its ask with the site of the call", async () => {
+    native = host().onNative;
+    const url = "https://docs.google.com/spreadsheets/d/sheet-id-2/edit";
+    const code = `x = 1\ndf = await ml.table("${url}")`, site = spanOf(code, `ml.table("${url}")`);
+    const c = await cell(undefined, code);
+    workerRunsStarting.add(c.runId);
+    ensureRunState(c.runId, 3, () => "https://site.example/report");
+    try {
+        const p = c.call("table", [url], site);
+        const a = await waitCard(c.runId);
+        assert.equal(a.kind, "sheet", "control: the read asked for the Sheet");
+        assert.deepEqual(a.site, site);
+        await denyCard(c.runId);
+        await p;
+    } finally { c.close(); workerRunsStarting.delete(c.runId); dropWorkerTools(c.runId); }
+});
+
 // --- a continued turn of a run: the site is checked against the code of the step's own raw seq ---
 // Under the real bundle (`dist/background.js` in node:vm, tests/helpers.js `loadBackground`): the run's second turn
 // numbers its steps past the first turn's (`seqBase`), and sw-run-host.ts looks the step's code up by the raw seq.
