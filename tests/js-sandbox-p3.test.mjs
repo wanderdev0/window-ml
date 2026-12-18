@@ -53,11 +53,12 @@ const call = (bg, client, run, member, args = []) => Promise.race([
  * @returns the worker, `start(task, calls, opts)`, `cards` (every step gate, as seen on the session channel),
  *  `asks` (every nested ask), `jsRuns`, `jsEnds`, `stop()`
  */
-function boot({ cfg = {}, sandbox, gates, askGate, extra, onTab = false } = {}) {
+function boot({ cfg = {}, local, sandbox, gates, askGate, extra, onTab = false } = {}) {
     const scripts = new Map();
     const cards = [], asks = [], jsRuns = [], jsEnds = [];
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", ...cfg },
+        ...(local ? { local } : {}),
         openTabs: [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }],
         onFetch: async (c) => {
             if (c.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
@@ -341,3 +342,102 @@ test("Stop while a sandbox cell never answers: the run ends anyway, within a bou
     await settleFor();
     assert.equal(env.bg.calls.filter((c) => c.url.includes("/chat/completions")).length, asked, "no model request follows the Stop");
 }));
+
+// --- a cell's error crosses the registered-secret scrub before the model or the output view reads it ---
+
+const CELL_SECRET = "sk-p3-cell-error-5f81c2a9d07e44b1";
+
+// What scrubs a cell's error: noTabExec's own `scrub`, and the loop's `forModel` hook and the channel's scrub after it.
+// Removing the first alone leaves this row green: the message is never cut, so the crossings after it still see it whole.
+const SECRET_KINDS = [["the config's API key", { cfg: { apiKey: CELL_SECRET } }], ["a registered secret", { local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: CELL_SECRET }] } }]];
+
+test("a sandbox cell that throws with a secret in its message (the config's API key, a registered secret): neither the model nor the session channel ever carries it", T, async () => {
+    for (const [kind, opts] of SECRET_KINDS) await withBoot({ ...opts, gates: ALWAYS, sandbox: () => ({ ok: false, message: `boom ${CELL_SECRET} boom`, logs: [], droppedLogChars: 0, broken: false }) }, async (env) => {
+        const r = await env.start("probe", [exec(OUTSIDE)]);
+        await r.wait();
+        assert.equal(env.jsRuns.length, 1, `control: the cell ran and threw (${kind})`);
+        const out = r.results();
+        assert.equal(out.length, 1);
+        assert.ok(out[0].startsWith("Error: boom "), `control: the cell's error reached the model: ${out[0]}`);
+        assert.ok(!out[0].includes(CELL_SECRET), `the model's result carries ${kind}: ${out[0]}`);
+        const bodies = env.bg.calls.filter((c) => c.url.includes("/chat/completions")).map((c) => JSON.stringify(c.body));
+        assert.ok(bodies.every((b) => !b.includes(CELL_SECRET)), `no model request carries ${kind}`);
+        const views = env.port.messages.map((m) => m.message?.event).filter((e) => e?.tool === "exec" && e.renderOut);
+        assert.ok(views.length >= 1, "control: the step's output view was sent");
+        assert.ok(!JSON.stringify(env.port.messages).includes(CELL_SECRET), `the session channel (the output view included) carries ${kind}`);
+    });
+});
+
+// --- an ml.current snapshot that cannot be made, with no tab ---
+
+test("no tab, autoApproveReadonly on: a survey whose ml.current snapshot throws reads C2 before any card, and no cell starts", T, () => withBoot({ gates: ALWAYS }, async (env) => {
+    // The snapshot's env leg reads the config (sw-current-env.ts `currentEnv`); that read, and only that one, fails here.
+    const sync = env.bg.context.chrome.storage.sync;
+    const get = sync.get.bind(sync);
+    let fired = 0;
+    sync.get = (...a) => { if (/\bcurrentEnv\b/.test(new Error().stack ?? "")) { fired++; return Promise.reject(new Error("storage.sync unavailable")); } return get(...a); };
+    const r = await env.start("probe", [exec("JSON.stringify(Object.keys(ml.current))")]);
+    await r.wait();
+    assert.ok(fired >= 1, "control: the snapshot's config read was reached and failed");
+    const out = r.results();
+    assert.equal(out.length, 1);
+    assert.ok(out[0].startsWith("Error: this run has no tab"), `C2: ${out[0].slice(0, 120)}`);
+    assert.equal(env.cards.filter((c) => c.tool === "exec").length, 0, "no card");
+    assert.deepEqual(env.jsRuns, [], "no cell");
+    const log = (await env.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "routing" && e.kind === "current-failed");
+    assert.equal(log.length, 1, "the failure is in the run log once");
+}));
+
+// --- autoApproveReadonly on: the survey runs once, before the gate, never again after it ---
+
+test("no tab, autoApproveReadonly on: an approved script outside the dialect is surveyed once, before its card, and not again before the sandbox", T, () => withBoot({ gates: ALWAYS }, async (env) => {
+    const r = await env.start("probe", [exec(OUTSIDE)]);
+    await r.wait();
+    assert.equal(env.cards.filter((c) => c.tool === "exec").length, 1, "control: it asked");
+    assert.equal(env.jsRuns.length, 1, "control: it ran in the sandbox");
+    const surveys = (await env.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "routing" && e.kind === "readonly-worker");
+    assert.deepEqual(plain(surveys.map((e) => e.reason)), ["out-of-dialect"], "one survey");
+}));
+
+// --- autoApproveReadonly off: nothing runs before the card ---
+
+test("no tab, autoApproveReadonly off: a script that needs a page, its card unanswered, is surveyed by nothing and starts nothing; cancelled, it never ran", T, async () => {
+    for (const autoApprovePython of [false, true]) {
+        await withBoot({ cfg: { autoApproveReadonly: false, autoApprovePython } }, async (env) => {
+            const r = await env.start("probe", [exec(`ml.current; ${NEEDS_PAGE}`)]);
+            try {
+                assert.ok(await until(() => env.cards.some((c) => c.tool === "exec"), 4000), `the card is shown first (python ${autoApprovePython})`);
+                await settleFor();
+                assert.deepEqual(r.results(), [], "no result before an answer");
+                assert.deepEqual(env.jsRuns, [], "no cell");
+                const routing = (await env.bg.context.__mlRunLog.all()).filter((e) => e.run === r.hash && e.subsystem === "routing");
+                assert.deepEqual(plain(routing.map((e) => e.kind)), [], "no survey left a record");
+            } finally { if (r.live()) r.cancel(); }
+            assert.ok(await until(() => !r.live(), 3000), "the run ends");
+            assert.deepEqual(env.jsRuns, [], "nothing ran after the cancel either");
+            assert.ok(r.results().every((t) => !t.startsWith("Error: this run has no tab")), "never surveyed: no C2");
+        });
+    }
+});
+
+// --- Stop ends the run's JS worker at once, not when the turn settles ---
+
+test("Stop while a sandbox cell runs: JS_END_RUN goes out before the turn's result does", T, () => {
+    let resultSeenAtEnd;
+    let envRef;
+    return withBoot({ gates: ALWAYS, sandbox: () => new Promise(() => { /* never answers */ }) }, async (env) => {
+        envRef = env;
+        const send = env.bg.context.chrome.runtime.sendMessage;
+        env.bg.context.chrome.runtime.sendMessage = (msg, ...rest) => {
+            if (msg?.type === "JS_END_RUN" && resultSeenAtEnd === undefined) resultSeenAtEnd = resultEvents().length;
+            return send(msg, ...rest);
+        };
+        const resultEvents = () => envRef.port.messages.filter((m) => JSON.stringify(m).includes("\"agent-result\""));
+        const r = await env.start("probe", [exec(OUTSIDE)]);
+        assert.ok(await until(() => env.jsRuns.length === 1), "control: the cell is in the sandbox");
+        r.cancel();
+        assert.ok(await until(() => !r.live(), 3000), "the run ends");
+        assert.ok(await until(() => resultEvents().length > 0, 2000), "control: the turn's result reached the session channel");
+        assert.equal(resultSeenAtEnd, 0, "JS_END_RUN was sent before the turn's result");
+    });
+});
