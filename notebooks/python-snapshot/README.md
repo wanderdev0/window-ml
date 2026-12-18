@@ -221,7 +221,7 @@ dependencies first), `seed` (`PYTHONHASHSEED` passed to `loadPyodide`), `early` 
 `stages.mjs`; nothing in `src/` is changed or hooked, except that the `restricted` item hands `restrictedCharge` a
 module whose charge copies the heap once (the take from inside a cell).
 
-Measured on 2026-12-18, main at 34040461, HeadlessChrome 151, one laptop (Apple silicon).
+Measured on 2026-12-18 at branch commit 34040461 (main 5430b59f merged in); the restricted item at 2bc39811. Nothing the harness imports from `src/` or `stages.mjs` changed between the two; only the harness gained the `restricted` item (17d20468), behind job fields the other items do not set. HeadlessChrome 151, one laptop (Apple silicon).
 
 ### The answer in Chrome
 
@@ -238,7 +238,7 @@ Measured on 2026-12-18, main at 34040461, HeadlessChrome 151, one laptop (Apple 
   0.43 s for the same stages. Decompressing costs 29 to 355 ms.
 - **Peak memory of a take is the copy.** Compressing straight from the live heap, in 4 MiB chunks, took the same time
   and grew the renderer's RSS by 117 MB for the start-up set, against 338 MB for a whole copy first (medians of 5;
-  stage a 12 against 44 MB). The 2026-12-15 run, since lost, gave 75 to 95 against 310 to 410 MB.
+  stage a 12 against 44 MB). (An earlier run on 2026-12-15 gave 75 to 95 against 310 to 410 MB; its data was lost before it was pinned, so that figure is unpinned and cannot be reproduced.)
 - **A restore costs the boot and the loads.** Start-up set: 3.9 s to restore (boot 0.7, loads 2.2, decompress 0.36,
   overwrite 0.02, check 0.3) against 8.4 s for a cold start that reruns the cells; numpy: 1.2 against 1.3 s.
 - **The secret scan is not cheap.** A byte scan for 200 generated 24-character values took 140 ms on the bare image
