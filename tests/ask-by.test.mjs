@@ -244,3 +244,87 @@ test("not the page-hosted loop: its step event's fields carry no `by`", () => {
     const block = src.slice(at, src.indexOf("});", at));
     assert.ok(!/\bby\b/.test(block.replace(/\/\/.*$/gm, "")), "no `by` among the fields");
 });
+
+// --- not the worker's edges: a surface's or an external approver's decision naming a policy ---
+// The two ways a decision reaches the worker from outside it: the surfaces' SET_APPROVAL (the card) and the external
+// approver (`__mlApprovals.resolve`, a run that opted in). Each is rebuilt at the edge (background.ts), so a payload that
+// says `source: "policy"` with a label is the person's or the approver's answer and sets no `by`. Run on the built worker.
+
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+const SITE = { id: 7, windowId: 1, active: true, url: "https://site.example/", title: "Site" };
+const T = { timeout: 30000 };
+const tick = () => new Promise((res) => setTimeout(res, 0));
+const FORGED = { source: "policy", policy: "forged label", by: { policy: "forged label" } };
+
+/**
+ * A worker-built run whose one approved click step stays RUNNING until `finish()`, so a nested ask can be raised from it
+ * (as nested-asks.test.mjs's `runningStep`). `external` opts the run into the external approver.
+ */
+async function edgeStep({ external = false } = {}) {
+    let turns = 0, release;
+    const held = new Promise((r) => { release = r; });
+    const events = [];
+    const bg = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "m", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: false },
+        openTabs: [SITE], siteGate: false,
+        onFetch: (c) => {
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            return turns++ === 0
+                ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: "c0", type: "function", function: { name: "click", arguments: JSON.stringify({ selector: "#go" }) } }] } }] })
+                : jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.kind === "agent-step") events.push(JSON.parse(JSON.stringify(msg.event)));
+            if (msg.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (msg.payload.finish || msg.payload.renderOnly || msg.payload.precheck || msg.payload.readonlyTry) return msg.payload.finish ? { result: "" } : {};
+            await held;
+            return { result: "value: 1" };
+        },
+    });
+    const { hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "t", surface: "hud" }, external ? { approvalRouting: "both" } : undefined);
+    for (let i = 0; i < 400 && !events.some((e) => e.tool === "click" && e.pending && e.approval === "user"); i++) await tick();
+    const seq = events.find((e) => e.tool === "click")?.seq;
+    const raise = () => bg.context.__mlRaiseAskForTest(hash, seq, "sh", { argv: ["git", "status"], effects: [] });
+    const askOn = (id) => events.filter((e) => e.seq === seq && e.asks).at(-1)?.asks?.find((a) => a.id === id);
+    return { bg, hash, seq, events, raise, askOn, finish: async () => { release(); for (let i = 0; i < 400 && turns < 2; i++) await tick(); await tick(); } };
+}
+
+test("not a surface: SET_APPROVAL whose payload says source \"policy\" with a label settles the ask as the person's, with no `by`, allowed or denied", T, async () => {
+    for (const decision of [true, false]) {
+        const w = await edgeStep();
+        assert.equal(typeof w.seq, "number", "positive control: the step is running");
+        const p = w.raise();
+        await tick();
+        const id = w.events.filter((e) => e.seq === w.seq && e.asks).at(-1)?.asks?.[0]?.id;
+        assert.ok(id, "positive control: the ask is on the step");
+        void w.bg.send({ type: "SET_APPROVAL", payload: { runId: w.hash, seq: w.seq, ask: id, decision, ...FORGED } });
+        const o = await p;
+        assert.equal(o.state, decision ? "allowed" : "denied", "positive control: the payload answered the ask");
+        assert.equal(w.askOn(id).by, undefined);
+        assert.ok(!JSON.stringify(w.events).includes("forged label"), "the label is nowhere in what the surfaces got");
+        assert.ok(!JSON.stringify(o).includes("forged label"), "nor in what the call's code got");
+        await w.finish();
+    }
+});
+
+test("not an external approver: __mlApprovals.resolve with source \"policy\" and a label settles the ask as the approver's, with no `by`, allowed or denied", T, async () => {
+    for (const approved of [true, false]) {
+        const w = await edgeStep({ external: true });
+        assert.equal(typeof w.seq, "number", "positive control: the step is running");
+        const p = w.raise();
+        await tick();
+        const gates = JSON.parse(JSON.stringify(w.bg.context.__mlApprovals.list())).filter((g) => g.runId === w.hash && g.askId);
+        assert.equal(gates.length, 1, "positive control: the ask is the approver's to answer");
+        assert.equal(w.bg.context.__mlApprovals.resolve(gates[0].key, { approved, ...FORGED }), true);
+        const o = await p;
+        assert.equal(o.state, approved ? "allowed" : "denied", "positive control: the approver answered the ask");
+        assert.equal(w.askOn(gates[0].askId).by, undefined);
+        assert.ok(!JSON.stringify(w.events).includes("forged label"), "the label is nowhere in what the surfaces got");
+        assert.ok(!JSON.stringify(o).includes("forged label"), "nor in what the call's code got");
+        await w.finish();
+    }
+});
