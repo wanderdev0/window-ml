@@ -90,7 +90,7 @@ function runControlWorker() {
     });
     return { bg, held };
 }
-const EMPTY_RUN_STATE = { controllers: [], inboxes: [], bgRuns: [], activeRuns: [], rebuilds: [], replayTabs: [], deref: [], context: [], turns: [], starting: [], sessions: [], snapshots: [], handed: [] };
+const EMPTY_RUN_STATE = { controllers: [], inboxes: [], bgRuns: [], activeRuns: [], rebuilds: [], replayTabs: [], deref: [], context: [], turns: [], starting: [], sessions: [], pendingApprovals: 0, snapshots: [], handed: [] };
 
 /** Collect the process's unhandled rejections while `fn` runs: a handler that throws past its answer shows up here. */
 async function noUnhandled(fn) {

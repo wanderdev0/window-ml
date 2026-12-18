@@ -641,8 +641,27 @@ names persist).
   (`benchLost`) instead of leaving it to surface as a NameError. A reset arms no watchdog, for the same reason a
   completion does not.
 Keep-state and reset are ours alone at the `PYTHON_EXEC` choke point: a page's `persist` is dropped and its
-`benchReset` refused. The environment panel lists the current mode's variables (`BenchVars`) with the one Reset,
-which clears both modes.
+`benchReset` refused. The output pane's `variables` tab (after `stdout` and `value`; `BenchVars`, handed to `PyBenchOut` as `vars`) lists the
+current mode's variables with the one Reset (no confirm), which clears both modes. It is always there once the pane is, empty
+wording and a disabled Reset included. With no run yet it is the tab shown, since it is the only one; after that a run never moves the selection to it, only a click does. The environment dropdown holds the
+versions and packages only.
+
+**A variable's value on the tab** (`bench-vars.ts`, `benchVars(py, ns, true)` in the worker). Each row is name, a one-line value, type. Showing
+a variable CALLS ITS `__repr__`, as Jupyter's variables pane does: the draw follows pydevd's `SafeRepr` (the debugger's), written afresh. A
+builtin container (tuple, list, set, frozenset, deque, dict, OrderedDict) is walked lazily, 60 elements at the top level and 20 inside, two
+levels deep, and the walk stops once `PY_VAR_REPR_MAX` characters are drawn, so a list of ten million items costs a few elements and is
+never repr'd whole; a str or bytes is cut in the middle past 128 (65536 at the top); a list, tuple, set, frozenset, dict or bytearray the
+walk does not own (a Counter, a subclass with its own `__repr__`) over the cap is `<Type, len() = N>`; anything else is plain `repr()`,
+so a person's own `__repr__` runs once per drawn element and numpy and pandas summarise themselves. It runs in the sandbox in a PRIVATE
+globals dict (nothing bound in the namespace, `_` untouched), and only for the bench's own persistent namespace: a run's cell reports
+`{ name, type }` and `offscreen.ts` keeps exactly that in `runNsVars`, so no value reaches the state inspector or the model. A `__repr__`
+that raises, or that outlasts `PY_VAR_REPR_MS` (`PY_VAR_REPR_TOTAL_MS` for the listing), shows `PY_VAR_REPR_FAILED`. The bound is
+`sys.monitoring` on calls and loop jumps, which keeps raising once past the deadline, so a `__repr__` that swallows the exception in a loop
+ends too. The tool id (3, else 4; 4 is the cancel's spend, `lockdown.ts`) is taken and freed in a `finally`, and with neither free every value is the placeholder. THE LIMIT THAT REMAINS: a single call into C is not interruptible (a `__repr__` of the person's or a library's that builds one
+enormous string inside one C call, or `repr()` of a set grown to millions and emptied, which scans its table), and the walk calls the
+person's `__iter__`/`__len__`/`__getitem__` on a subclass that keeps a builtin container's repr. The panel draws it as a text node.
+An `ml` answer's value is whatever the cell holds (the fake for a registered secret, `SECRET_HANDLES.md`) and a secret handle's repr is
+`<secret 'name'>`.
 
 **One `openBench(code?)`.** There were two openers and they disagreed: a code block's ▶ went straight to the
 FULL page, which is precisely the trip the drawer exists to stop — you press it FROM a step in order to

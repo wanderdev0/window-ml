@@ -11,7 +11,9 @@ release of a run whose tab closed (points 1 to 7, the last #2232); and pieces 1 
 tail gets a pointer and the worked example in `agent_api_docs` (2026-12-02); mode 1 on a worker-built run's isolated `exec` (#2263, "Mode 1 on `exec`"). The task list's worker side: the feed and the person's Stop (ruling b, 2026-12-14). How each works: [`docs/dev/async-calls.md`](../dev/async-calls.md). Not built: mode 1
 on a fetch, modes 2 and 3, the parked-result notification (ruling d), and piece 2 of the sign-in flow
 ("A detached call that asks the person to sign in"). PROPOSED 2026-12-14, not built: Stop, hold and archive for a
-session, and event-receiving sessions as an opt-in ("Stop, hold and archive"). This is the one place the design
+session, and event-receiving sessions as an opt-in ("Stop, hold and archive"). PROPOSED 2026-12-16, not built: the calls of one reply run
+together, by the resource each holds ("Concurrent rounds"), and Python work that outlives its cell, decided by Shane (the
+cell queue, then call handles, then background tasks). This is the one place the design
 lives. The memories, the open-topics map and the specs that touch a piece of it point here, and a build of any mode
 starts from this file.
 
@@ -932,6 +934,392 @@ which.
 `background: true` on any call that supports a lease returns the handle at once: mode 1 with the lease at zero.
 `join([ids], { timeout })` is `await` over several, itself leased, so a join that overruns detaches and wakes like
 any call. No new state, no new delivery path, and never the default (the token tax above).
+
+## Concurrent rounds: the calls of one reply run together (PROPOSED)
+
+(Shane, 2026-12-16: "maximising parallelism is the intention of multi-cell steps". The coordinator accepted this as an
+async item, spec before code. The constraints below are the coordinator's infra rulings; each can be overruled.)
+
+### Today
+
+A model reply that carries several tool calls (a ROUND) runs them one at a time, in call order: the loop awaits each
+call's gate and its run before it starts the next (`agent-loop.ts`, the `for (const call of msg.tool_calls)` loop). A
+call that can detach holds the round for its lease first. Three slow `ml.sh` calls therefore hold it about 45 s before
+all three are running, where a single 15 s wait would do. No test pins this order, or any overlap.
+
+### How often it matters (measured from existing logs, no new runs)
+
+Source: every `run.json` under the `tests/e2e/artifacts/` folders of the local clones. After removing duplicate
+sessions, fake-model runs and runs with no tool step, that is 7,036 runs, 27,360 rounds and 29,817 calls, from
+2026-09-04 to 2026-12-10.
+
+How it was measured:
+- A call's time is its event's phases, minus `model` and minus `wait` (the approval wait).
+- "Saving" is the sum of a round's call times minus their maximum. It is an upper bound: it assumes the calls are
+  independent and hold different resources, which was not checked.
+- The notebook is `notebooks/concurrent-rounds/rounds.ipynb`, its inputs pinned in that folder's `data/`.
+
+Results:
+- 2,324 rounds (8.5%) carry more than one call, and nearly all of those carry exactly two.
+- Their calls' times sum to 5,039 s. The maximum per round would have been 3,374 s. That is 1,664 s saved, a third of
+  those rounds' tool time, but 1.7% of all tool time (96,501 s).
+- 843 of the multi-call rounds (36%) include an approval wait.
+- The share depends on the model:
+
+| Model | Rounds | With more than one call | Saving, as a share of that model's tool time |
+| --- | --- | --- | --- |
+| deepseek-flash | 1,563 | 22.6% | 12.4% |
+| claude-sonnet-5-5 | 253 | 15.4% | 16.7% (39 rounds) |
+| deepseek-v4-pro | 404 | 9.7% | 8.6% |
+| minimax-m3 | 1,586 | 5.1% | 5.9% |
+| qwen3.8-flash-next | 6,146 | 17.7% | 2.4% |
+| dsv4-flash (local) | 4,065 | 12.3% | 0.7% |
+| gemma4, gemini (four ids) | 1,770 | 0% | 0% |
+
+- The commonest pairs, mostly reads: `look`+`pageInfo` (442), `exec`+`python_exec` (218), `exec` twice (161),
+  `exec`+`look` (121), `fetch_url`+`look` (108), `fetch_url` twice (82).
+
+Under the rule below, far less overlaps. Two calls on one tab stay serial, and so do the commonest pairs
+(`look`+`pageInfo`, `exec` twice, `exec`+`look`). A gated call is judged only after every earlier tab call has
+released the tab. Counted that way, with every round that includes an approval wait counted as zero, 381 of the 2,324
+multi-call rounds overlap, and they save 168 s: 0.2% of all tool time, against the 1.7% upper bound above. Most of
+the upper bound is two reads of one tab, and letting those overlap is a later flip that is not in this item.
+
+Reading: on today's tasks the first slice saves almost nothing. The item does not rest on today's saving. It rests on
+two things:
+- The functions lane (`fn-surface`) and mode 3, where a round of starts is the expected pattern.
+- Models batching more once they are told that calls run together. That is unmeasured, and it is a bench question
+  for after the build.
+
+The tests-only first PR (below) is worth having either way, because it pins an order that nothing pins today.
+
+### The rule: a call's RESOURCE decides what may overlap
+
+Each builtin tool declares, in the tool registry (`defineBuiltinTool`), the one resource it needs alone:
+
+| Resource | Held by |
+| --- | --- |
+| `tab` | every tool that reads or acts on the run's tab: `look`, `pageInfo`, `interactives`, `findByText`, `click`, `type`, `navigate`, `exec`, … |
+| `kernel` | `python_exec` (the run's Pyodide worker) |
+| `js` | reserved for the run's JavaScript namespace, once one exists apart from a tab |
+| none | `fetch_url`, `agent_api_docs`, `task`, `chat_metadata`, `answer` (`answer` stays last; below) |
+
+The rule:
+- Calls on the same resource run in call order. Calls on different resources run together.
+- This gives "serial within one tab" by default.
+- There is no list of names, and no opt-in for the model in the first slice.
+- The declaration is required on every builtin: `scripts/check-tools.mjs` fails without it, and no builtin falls into a
+  default. A site's own tool holds `tab`.
+- An `answer` call waits for every sibling, because it ends the turn.
+
+When a resource is released:
+- When the call returns, or when it detaches, as each executor's detach does today.
+- A detached `exec` releases the tab: today a detached exec runs on while later calls act on the page.
+- A detached `python_exec` cell keeps the kernel, as its lock does today (`pyKernelBusy`; open question (b) below).
+
+A call made FROM CODE falls under the same rule:
+- An `ml.*` member called inside a cell or a script declares its resource the way a tool does.
+- So do the functions of the `fn-surface` lane, which builds no async of its own and reads this section.
+- `ml.sh` holds nothing (each process is its own). `ml.fetch` holds nothing.
+- The code itself holds its host's resource (the kernel, the tab), so two scripts on one tab never interleave, while
+  a cell and a script may.
+- No deadlock: a member called from code needs either no resource (`ml.sh`, `ml.fetch`) or the resource its host
+  already holds (a script's `ml.*` page members act on its own tab). No member called from a cell takes the tab, and no
+  member called from a script takes the kernel. So no call holds one resource while it waits for another, and no cycle
+  can form. A row pins it: a cell and a script that overlap, each calling members, both finish.
+
+### Judging and approval cards
+
+**There is no pass before the round.** A pass that judged every call before the round started, to choose a mode for
+it, cannot be a dry run, because the judgements of the commonest tools have side effects:
+- `exec` and `python_exec` are judged by RUNNING them (the read-only try, `tryReadonly`; the Python dialect decides
+  membership by running the cell, `tryPythonInside`).
+- `click` and `type` are judged by asking the page (`judgeAct` sends a precheck, records the act, writes the run log).
+- Every gated tool is first checked against the arrival hold (`arrivalRefused`), which raises the deny card itself.
+- Policy judgements write the run log (`navPolicy`, `fetchPolicy`) and `judgeCall` records broken policies.
+
+Putting rounds with those tools in as-today mode would leave almost nothing to overlap. So instead:
+
+- **Each call is judged once, at its turn, by today's hooks, with today's side effects.** It is never judged twice and
+  never skipped.
+- **Turns come in call order.** Call k+1 is judged only once call k's judgement is over: k runs without a card, or
+  its read-only try has started, or its card has been answered.
+- **A call whose judgement reads a resource is judged behind every earlier call of the round that holds that
+  resource**: only once that call has RELEASED it (returned, or detached), never merely once it has started. The judgements that read the tab, from a full pass over the gate (`sw-run-host.ts`, `agent-host.ts`):
+
+| Judgement | Tools | What it reads of the tab |
+| --- | --- | --- |
+| `unrunnable` (`needsPage`, `isNoTab`) | every page tool, site tools, `look`/`locate` without images, `exec`, a relative `navigate` | whether the run has a tab |
+| `arrivalRefused` in `autoApprove`, `passArrival` in `approve` | every gated tool | the arrival hold a navigation sets |
+| `tryReadonly`: `pageWorldRefusal`, `execRoute`, `surveyMayEnterPage`, `workerReadonlyMl(shownUrl(...))`, the page leg | `exec` | the tab's URL, its site approval, its privacy coverage; the survey runs in the page |
+| `tryPythonInside` | `python_exec` | the arrival hold, and the tab when the cell takes `image` or `cast` |
+| `sendTool`'s gates (`runCovered`) | every page-routed send, the precheck and the read-only try included | privacy coverage, the arrival hold, no tab |
+| `precheck`: `judgeAct`, `clickLinkRefusal`, `senderSelfApproves` | `click`, `type`, site tools with a precheck | the page's answer, the tab's URL and its self-approval |
+| `navDest`, `navNeedsConsent`, `navPolicy` | `navigate` | the URL a relative target resolves against; the tab's origin |
+| `fetchIsCurrentPage`, `fetchOnPageOrigin`, `fetchSameOrigin`, `fetchJudgedFacts` | `fetch_url` | the tab's URL and origin: the free tier, and the key a relative URL is judged and consented under |
+| `fetchNeedsConsent` (`fetchConsent.get(tabId)`) | `fetch_url` | the tab's remembered consents |
+| `approve`'s card render (`sendTool(renderOnly)`, `ensureLocalTools(tabUrlNow)`) | every asked call | the page, the tab's URL |
+
+  So every gated call is judged behind every earlier tab call of its round, because the arrival hold is read for every
+  gated tool. The ungated calls that hold no tab (`agent_api_docs`, `task`, `chat_metadata`) read nothing of it.
+  `[navigate A; fetch_url A/x]` behaves exactly as today. So does `[navigate A (allowed by a policy, no card);
+  fetch_url B/x]`, with B the page the run started on: the fetch is judged after the navigate, and asks. Each row of
+  the table gets a test.
+- **The run-wide state a judgement reads** is written only by judgements: `consentedOrigins`, `navOnlyOrigins`,
+  `grantRunOrigin`, `grantRunFetch`, `approvedSheets` and run policies are all written at a card's answer, and the
+  arrival hold is written by a tab call's navigation. Judging in call order therefore keeps today's order for all of
+  them.
+
+**Nothing a late card writes makes a later judgement stricter.** Call k+1 may be judged once call k's read-only try
+has started, so k can still get a card after k+1 was judged. Every write a card's answer or a judgement makes that
+makes a LATER judgement stricter, from a pass over the gate:
+- A denied `change_setting` card (`noteSettingDeclined`): later `change_setting` calls for that key are refused.
+- An accepted `propose_policy` (`addRunPolicy`, any effect, deny and ask included): later `fetch_url`, `navigate`,
+  `click`, `type` and `change_setting` calls ask or are refused. A new ask or deny policy also withdraws a tab's
+  remembered fetch consents when they are read (`withdrawn`).
+- The arrival deny and ask cards: "End run" ends it, and "Go back" or a deny can move the run to no tab, so later page
+  tools become unrunnable. The hold itself is set by a navigation (`judgeHere`), never by a card.
+- A once-grant consumed by its fetch (`takeOnceFetch`, `takeCredFetch`): the same URL asks again.
+
+None of these is written by a LATE card:
+- Each comes from a card raised at a call's own turn, which holds the judging of every later call until it is
+  answered.
+- A once-grant is keyed to its call's seq, so no sibling consumes another's.
+- The only cards that can come after k+1 was judged are the card of a read-only try that fell out of the dialect, and
+  an ask raised from code. The first writes consents only when approved, which loosens. The second offers no
+  "remember" (`sw-shell-call.ts`) and writes nothing that is kept.
+- No ordinary deny is remembered, and `consentedOrigins` and `navOnlyOrigins` only grow.
+- A Stop or a cancel at any card stops the run, as below.
+
+So the rule stands. A row pins each write above: under overlap, the later call is judged as strictly as it is today.
+If a later change lets a late card write any of them, the rule becomes stricter: k+1 is judged only once k's judgement
+can no longer raise a card.
+
+**What can overlap in the first slice**, in plain words:
+- two `fetch_url` calls;
+- a `fetch_url` and a `python_exec` cell, in either order;
+- a `python_exec` cell, or a `fetch_url`, started BEFORE a tab call, beside that tab call (a gated call AFTER a tab
+  call waits for the tab to be released);
+- an ungated call that holds no tab (`agent_api_docs`, `task`, `chat_metadata`) beside anything.
+
+Two calls on one tab never overlap. A cell and a later cell never overlap, because they share the kernel.
+
+**Cards while siblings run.**
+- At most one card is pending at a time. A call that asks holds the judging of every later call until its card is
+  answered. Calls judged before it keep running.
+- So a card can be shown while siblings run, in two ways: a call that asks at its turn while earlier calls run, and an
+  ask raised from code (a fetch from code, a secret, a host ask, or a read-only try falling out of the dialect).
+- Asks raised from code by overlapping calls queue: one card at a time, each naming its call (the step and the seq).
+- What that card does to running siblings:
+  - Its Stop is the run's Stop: every running call gets its executor's Stop, and nothing further starts, as today.
+  - Its deny refuses its own call only.
+  - Its grant: a once-grant is keyed to its call's seq, so no sibling can consume it. A run-wide grant (an origin
+    granted to the run, a sheet, a run policy) is visible to every running call from the moment the person makes it,
+    a call with a lower seq included. Today a lower-seq call has already finished by then. That difference is one
+    red-team row.
+
+### What the model and the person see
+
+- The model reads the results in call order, with the same seq numbers as today. The tool messages are appended once
+  the round ends. Images and the budget line go where they go today.
+- The live rows show every running call as pending at once. Each call's DONE is emitted when that call ends.
+- The log and both exports carry each call's real start and finish stamps. Today an event holds a finish stamp and
+  spans that run backwards from it (resource-panel.md). An explicit start stamp is added, so an overlap can be read
+  without arithmetic. That is a format change to the tool event, the run log and both exports
+  (`docs/spec/export.schema.json`, `docs/spec/run-log.schema.json`). It lands with an upgrade row (an old event with no
+  start stamp reads as today) and a `VOLATILE_FIELDS` entry (`export-schema.ts`).
+
+### What a call's outcome does to its siblings (today, then under overlap)
+
+| Outcome of call k | Today | Under overlap |
+| --- | --- | --- |
+| fails: an error result, a tool's own timeout, a refusal, a denial at its card | later calls run as if it had not | unchanged: siblings run or keep running; its result is in its own slot |
+| detaches at its lease | the round waits for the lease, then goes on | its resource is released at the detach (the `kernel` is not; above), and siblings on other resources never waited |
+| Stop, or a card answered "cancelled" (`stopRun`) | call k is stopped or answered stopped; every later call is answered `CANCELLED_RESULT` and does not run | every running call gets its executor's Stop, as the running call does today (`STOPPED_RUNNING` where the executor cannot stop it); calls not yet started get `CANCELLED_RESULT`; nothing new starts |
+| navigates, or changes the page | later calls see the new page | unchanged: every tab call is behind it on `tab`; a `none` call never reads the page |
+| kills the kernel | a later `python_exec` is told the namespace was lost | unchanged: same resource, same order |
+
+"Skipped" (a card answered skip) is not traced here. It gets a row in the tests-only PR before anything changes.
+
+### Which loops
+
+The first slice covers worker-built runs only: the loop in the service worker, where every executor named above is.
+A page-hosted `ml.agent()` and a page-started run run their tools in the page, through `delegateSend`. A delegated
+call has a third outcome (a sleeping tab answers nothing), which would need its own rule under overlap. They keep
+today's order until a slice shows they need no extra rule.
+
+### How it is built, in order
+
+1. **Tests only.** Rows that pin today's observable behaviour: call order, each row of the outcome table, the cards,
+   the seq numbers, the stamps. They go in the loop's fake-dependency tests and the worker host's, with no source
+   change.
+2. **The change.** It shows as flipped rows. Each flip is listed in the PR body and goes to the coordinator.
+3. **A red-team pass** by another session. Its rows are live before the code merges:
+   - a grant, an approval or a privacy answer for one call reaching another;
+   - a tab that becomes covered by privacy mode mid-round;
+   - two overlapping calls asking at once;
+   - a Stop landing between the judging and the start.
+
+### Mode 3 and `expectMs`, beside this
+
+- `background: true` (mode 3, above) is the explicit form: lease zero, a handle at once. It needs nothing from the
+  overlap, and the overlap needs nothing from it. Together, a round of `background: true` calls costs about nothing to
+  start, whatever the order.
+- `expectMs` stays a positive estimate. `0` and negative values stay refused; mode 3 is its own item.
+- `ml.sh` accepts any positive value (`sh-call.ts`), so `expectMs: 1` already detaches almost at once, from JavaScript
+  and from Python. That is a side effect of the lease, not a designed form, and mode 3 replaces it.
+- A background call holds its resource as a detached one does (the table above).
+
+### (b) Python work that outlives its cell (DECIDED 2026-12-16, Shane)
+
+Shane decided this in the coordinator's session, as an initial order. Each item is its own PR, and its plan goes to
+the coordinator first:
+1. **The cell queue** (form Q below).
+   - A `python_exec` sent while a cell runs or is detached waits for the kernel.
+   - Its lease and its start bound start when the kernel frees.
+   - A Stop or a cancel of the waiting cell removes it from the queue and never touches the running cell.
+   - `pyKernelBusy` remains only for a full queue, and the plan brings the queue's bound with a reason.
+2. **Call handles** (form C below).
+   - Wire members await and cancel a task from code. They are scoped to the run, and a foreign or unknown id reads the
+     one refusal.
+   - An explicit start-and-leave form replaces the `expectMs: 1` trick.
+   - Then a lease and an abort for `ml.fetch` from code, on top of the fetch plumbing of mode 1 on `fetch_url`.
+   - This reverses the choice recorded at the top of `src/tools/task-tool.ts`, that the actions on a task are a tool
+     and never methods.
+   - The members are the same in JavaScript and Python. They are new members, so they get a red-team pass by a
+     session, with its rows live before the merge. `fn-surface` builds none of this, and uses them.
+3. **Background Python tasks** (form T below).
+   - A task is registered explicitly, from an APPROVED cell only, and the registration returns a task row.
+   - A read-only cell's leftovers are cancelled at its end, as today.
+   - Restriction comes from the harness hold (route a under condition 2). The hold is needed, because a read-only
+     cell does reach the loop while `ml.table` waits.
+   - The task gets a grant keyed to it, and output of its own.
+   - Its cancel order is: `task.cancel()`, then an aimed interrupt, then the kill last. The kill's text says it ends
+     every task.
+   - The aimed interrupt is a fork change. Its plan, read against the PINNED commit rather than the tip, comes to the
+     coordinator before any fork commit or pin bump.
+   - A red-team pass by a session over the lockdown happens before it merges.
+   - The per-task rights patch (route b under condition 2) is not built.
+
+The order: mode 1 on `fetch_url` first, then items 1 and 2, then the rest of mode 3, unless a dependency runs the
+other way. What follows is the analysis the decision was made on.
+
+
+Shane's reading of the plan: a cell may leave asyncio work running in the background, and the model may queue a new
+cell meanwhile. Today neither happens:
+- The sandbox cancels every task a cell left pending, inside the cell's own time and under a 1 s budget, and a task
+  that will not stop refuses the cell's result. This is guarantee (5) of `docs/dev/python-sandbox.md`: nothing a cell
+  scheduled runs after its result is returned.
+- A `python_exec` sent while a cell is detached is refused with `pyKernelBusy`, not queued.
+
+Interleaving at each `await` on one loop and one namespace is not counted against any form below. It is the ordinary
+cooperative model, and JavaScript has it too.
+
+The facts below were checked in the code. The fork facts come from the restricted-mode fork's tip
+(`ml/ft-wrap-note`, 5d089eb5). The commit the build pins, 35bd1d69, is not in the local checkout, so the pin itself
+was not read.
+
+**The forms.**
+- **Q: queue a cell behind the running one.** Guarantee (5) is kept.
+  - A `python_exec` sent while a cell runs or is detached waits for the kernel. Its start bound and its lease start
+    when the kernel frees.
+  - While it waits, the model is told "queued behind task <id>". A Stop or a `task cancel` takes it out of the queue.
+  - `pyKernelBusy` remains only for a full queue (placeholder: one waiting cell).
+  - This is the resource rule of "Concurrent rounds" applied across turns.
+- **C: the CALL outlives the cell, the coroutine does not** (the coordinator's form).
+  - A cell starts an `ml` wire call without awaiting it and gets a handle: a task-table row the worker holds. The cell
+    ends with nothing left in the Python event loop, so (5) holds. A later cell awaits or cancels the handle.
+  - Today `ml.sh` can do this from JavaScript and from Python, by accident. Its lease is `expectMs ?? 15 s`, any
+    positive `expectMs` is accepted, and `expectMs: 1` detaches at once.
+  - `ml.fetch` from code has no lease, no task row and no abort in the worker fetch path.
+  - No script can await or cancel a handle. Acting on a task is the model's `task` tool, by design (`task-tool.ts`).
+  - The smallest missing piece: wire members that await and cancel a handle, scoped to the run, with a foreign id
+    reading `UnknownTask`. Then an explicit lease-zero flag in place of `expectMs: 1`.
+- **T: an asyncio task outlives its cell.** Under the candidate rule it does so only when an approved cell started
+  it, and only through an explicit registration that returns a task-table row. A read-only cell's leftovers are still
+  cancelled at its end, as today.
+
+**What T needs, from the facts.**
+1. *The cancel.*
+   - A targeted `task.cancel()` is feasible: the harness already cancels tasks cooperatively, under a
+     monitoring-hook budget (`_ml_make_cancel`, `lockdown.ts`).
+   - Its fallback is shared fate. The interrupt raises `KeyboardInterrupt` in whichever frame holds the thread
+     (`interruptCell`, `offscreen.ts`). After 1 s the worker is killed, which loses the namespace and every task.
+   - Patch route, in the fork's `Python/emscripten_signal.c`:
+     - a target token in a second slot of the signal buffer;
+     - the check acts only when `ts->asyncio_running_task` carries that token;
+     - it raises `CancelledError`, not `KeyboardInterrupt`, so the loop survives.
+     - Guessed at about 60 lines of C and 30 of harness, low-to-medium risk.
+   - Without a patch:
+     - The cancel's `sys.monitoring` callback runs in the frame that holds the thread, so it can compare
+       `asyncio.current_task()` with the target and raise only on a match.
+     - But the tool has events only inside the end-of-cell spend, and keeping it on while a task runs costs a Python
+       callback per line, call and jump. That is guessed at several times slower code, so it fits only a short window
+       after a cancel.
+     - It cannot stop code inside a C call, or a task that runs no bytecode. Neither can the targeted signal.
+     - The interrupt buffer itself is read only at RESUME and at backward jumps, so it too lands in whichever frame
+       holds the thread.
+2. *The verdict.*
+   - Restricted mode is a per-thread flag (`ts->restricted`, `pycore_tstate.h`), set only for the C extent of
+     `_restricted.run()`.
+   - Restricted-compiled code is refused when it resumes outside a run (`_PyRestricted_RefuseOutside`), so a read-only
+     cell's own task cannot outlive it.
+   - An approved cell's registered task must never step inside a read-only cell's restricted run.
+   - Can a read-only cell yield to the loop? It cannot by any route of its own:
+     - `await`, `async for`, `async with`, `async def`, `yield`, `yield from` and `class` are outside the dialect's
+       whitelist, and `compile_cell` compiles a plain function with no top-level await;
+     - `asyncio`, `types`, `sys`, `gc`, `weakref`, `threading`, `js` and `pyodide` cannot be imported, and dunder
+       attributes are refused;
+     - a JsProxy is not callable from the dialect.
+   - The exception is `ml.table`, the one wire member the dialect admits. It waits in place over JSPI (`_call_sync`,
+     `ml-facade.ts`): the cell's stack suspends, the event loop runs the awaited chain, and the thread is LIFTED (the
+     cell's caller is the barrier).
+     - So a registered task WOULD step inside a read-only cell's run, during that suspension.
+     - `docs/plan/repl/ML_TABLE.md` ("The requirement of the JSPI route") already names this. Nothing but the cell's
+       own awaited chain may run Python while it is suspended, and if a scheduler is ever admitted, the hold must be
+       built first, at `spend-queue.ts`'s `enqueue`, keyed on the awaited chain.
+     - So condition 2 is not free under T. It needs that hold at least (route a below).
+   - The rows that pin "a read-only cell cannot yield", in `tests/redteam-python-hold.test.mjs`:
+     - a second run is held during a suspension;
+     - an earlier cell's task never runs into the suspension;
+     - a revoked callable fires nothing;
+     - asyncio and js cannot be imported.
+   - Rows owed:
+     - a ratchet that keeps the async, yield and generator nodes out of the whitelist, and that `await x` is refused as
+       not in the dialect, not as a syntax error;
+     - a row reading the gate's state when a task that is not restricted-compiled writes during `ml.table`'s
+       suspension. That row checks a guess: such frames, above the barrier, would run ungated.
+   - The routes:
+     - (a) a harness hold that steps no registered task during a restricted run;
+     - (b) or a fork change that applies the existing lift (`_restrictedmodule.c`) around a registered task's step and
+       saves the run's step budget. Guessed at 80 to 150 lines of C. HIGH risk: it is a privilege switch, and it
+       needs a red-team pass over the lockdown.
+3. *The grant.*
+   - A cell's `ml.*` grant is keyed to its call and ends with the cell. `cell-gate.ts` revokes per cell what the cell
+     handed to JavaScript.
+   - A registered task's `ml.*` calls need a grant keyed to the task.
+4. *The output.*
+   - A cell's capture is `contextlib.redirect_stdout`, which is process-global: a task running after its cell would
+     write into the next cell's capture.
+   - The live stream is one per worker (`py.setStdout`).
+   - A writer that dispatches on a `ContextVar` is possible, since the lockdown does not stop replacing `sys.stdout`.
+     It needs tagged chunks on the one stream.
+5. *The kernel lock.* It becomes the queue's head, as in Q.
+
+**JavaScript today, per host, for comparison.**
+- A page-world exec: a promise or timer it left pending runs on in the page, and nothing cancels it.
+- An isolated-world exec: the script runs on after its result, with its console capture off.
+  - Detached, it is a task, cancelled through the debugger at the turn's end, on a page change or at the cap, and
+    every verdict refuses its later served calls.
+  - Not detached: what refuses its late calls was not verified.
+- The JS sandbox (QuickJS): a fresh runtime per cell, disposed before the cell returns, so leftovers die with it.
+  This is the same guarantee as Python's (5).
+
+**The recommendation the decision was made on.**
+- Build Q now: it costs little, and it is the round rule applied across turns.
+- Build C next. It keeps (5) and needs no fork change, and it composes with `fn-surface`, where every function
+  call from code is such a call.
+- Build T only with conditions 1 to 4 met, behind the candidate rule.
 
 ## The state machine
 

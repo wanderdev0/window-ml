@@ -243,6 +243,50 @@ test("a copy from a hidden source is EACCES at the call, and one hidden between 
     for (const p of ["late.txt", "now.txt"]) assert.equal(await store.node("s1", p), null, p);
 });
 
+test("a copy over an existing file that is ENOSPC gives back what it held: the room left plus one byte is still ENOSPC, and statfs is unchanged", T, async () => {
+    let quota = 1_000_000;
+    const { fs, put, reader, store, usage } = fsOver({ writes: true, quotaBytes: async () => quota });
+    await put("s1", "agent/big.txt", "b".repeat(100));
+    await put("s1", "agent/dst.txt", "d".repeat(50));
+    quota = (await usage("s1")) + 20;
+    const before = await fs.statfs("/files/agent");
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    const t = await ch.begin();
+    // Over the 50-byte destination: 100 bytes take 50 more than the room's 20.
+    await assert.rejects(ch.copyFile("agent/big.txt", "agent/dst.txt", "w", t), { code: "ENOSPC" });
+    // The refused copy's writer held the destination's 50 bytes as given back; were it still counted, 21 would fit.
+    assert.equal((await fails(fs.writeFile("/files/agent/new.txt", "n".repeat(21)))).code, "ENOSPC");
+    assert.deepEqual(await fs.statfs("/files/agent"), before);
+    await fs.writeFile("/files/agent/new.txt", "n".repeat(20));
+    ch.dispose();
+    assert.equal(await stored(store, "dst.txt"), "d".repeat(50));
+});
+
+test("a copy queued while it fits is ENOSPC at its commit once another channel of the session took the room: it does not land, and the refusal is the quota's", T, async () => {
+    let quota = 1_000_000;
+    const { put, reader, store, usage } = fsOver({ writes: true, quotaBytes: async () => quota });
+    await put("s1", "agent/src.txt", "s".repeat(100));
+    quota = (await usage("s1")) + 150;
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    const t = await ch.begin();
+    await ch.copyFile("agent/src.txt", "agent/copy.txt", "w", t);
+    // A second channel of the same session commits 100 bytes. It may: the quota was raised for it (a pending copy
+    // already counts against the room, so under the copy's quota that write is itself ENOSPC). The copy keeps the quota
+    // it was queued under, where 100 + 100 + its 100 is past the 250 it had.
+    quota = 1_000_000;
+    await put("s1", "agent/other.txt", "o".repeat(100));
+    const after = await usage("s1");
+    // Pinned: a copy that no longer fits at its commit does not land, the error is the quota's ENOSPC, and what is stored
+    // is the second channel's alone. Two layers enforce it: the reader's recheck at the commit, and the store's
+    // `maxBytes` (the same quota) mapped to the same text and syscall; removing one alone changes nothing seen here.
+    await assert.rejects(ch.commitTx(t), (e) => e.code === "ENOSPC" && e.syscall === "commit" && /past their quota/.test(e.message));
+    ch.dispose();
+    assert.equal(await store.node("s1", "copy.txt"), null);
+    assert.equal(await usage("s1"), after, "what is stored is the second channel's alone");
+});
+
 test("an rm -r that fails at its last step lands nothing: rm of /files/agent is EROFS and keeps every file", T, async () => {
     const { fs } = writable();
     await fs.writeFile("/files/agent/a", "a");
