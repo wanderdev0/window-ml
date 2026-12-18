@@ -210,7 +210,7 @@ test("the card is the top-level call's render, byte for byte, over every given f
                 const [ask] = asks(r.runId);
                 const top = topLevel(bundle, fn).render({}, args);
                 assert.deepEqual(ask.facts.card, top, `${bundle}.${fn}(${JSON.stringify(args)})`);
-                assert.deepEqual(ask.facts.args, args, "the arguments as the worker received them, in their order");
+                assert.equal(JSON.stringify(ask.facts.args), JSON.stringify(args), "the arguments as the worker received them, in their order");
                 const lines = serverCardLines(ask.facts);
                 assert.equal(lines[0].value, [top.verb, top.input, top.target].join(" "), "the card says the top-level sentence");
                 assert.equal(lines[1].value, top.note);
@@ -222,21 +222,22 @@ test("the card is the top-level call's render, byte for byte, over every given f
 test("allowed, exactly the arguments the card showed are sent, to the bundle and function it named, and the answer is the tool's text", async () => {
     const r = run();
     try {
-        const args = { n: 2, q: "dogs" };
+        const args = { q: "dogs", n: 2 };
         const p = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", args]));
         await answerCard(r.runId, true);
         const a = await p;
         assert.equal(a.value, "R", JSON.stringify(a));
         assert.equal(executed.length, 1);
-        assert.deepEqual(executed[0], { bundle: "srv1", body: { name: "search", arguments: asks(r.runId)[0].facts.args, stream: true } });
-        assert.deepEqual(Object.keys(executed[0].body.arguments), ["n", "q"], "in the order the card showed");
+        assert.deepEqual(executed[0], { bundle: "srv1", body: { name: "search", arguments: args, stream: true } });
+        // Key order too (deepEqual ignores it): the card, what was sent and what the code passed, as one string each.
+        assert.equal(JSON.stringify(asks(r.runId)[0].facts.args), JSON.stringify(args), "the card shows the code's arguments in its order");
+        assert.equal(JSON.stringify(executed[0].body.arguments), JSON.stringify(args), "and exactly those are sent");
         assert.deepEqual(r.charged, [1], "the answer is charged to the code's budget");
     } finally { executed.length = 0; r.close(); }
 });
 
 test("declined, nothing is sent; and every call asks again: an allowed call leaves no grant behind, on the run or on any tab", async () => {
     const r = run();
-    const grantsBefore = JSON.stringify([...pendingGrants.entries()].map(([t, m]) => [t, [...m.values()].map((g) => [...g.serverTools])]));
     try {
         const d = outcome(dynamicToolCall(r.ctx(), ["srv1", "search", { q: "x" }]));
         await answerCard(r.runId, false);
@@ -250,8 +251,8 @@ test("declined, nothing is sent; and every call asks again: an allowed call leav
         }
         assert.equal(asks(r.runId).length, 3, "the same call asked each time");
         assert.equal(executed.length, 2);
-        const grantsAfter = JSON.stringify([...pendingGrants.entries()].map(([t, m]) => [t, [...m.values()].map((g) => [...g.serverTools])]));
-        assert.equal(grantsAfter, grantsBefore, "no tab grant was minted");
+        // Absolute, not a before/after difference: nothing in this file mints a tab grant, so any one is this member's.
+        assert.deepEqual([...pendingGrants.values()].flatMap((m) => [...m.values()].flatMap((g) => [...g.serverTools])), [], "no tab grant was minted");
     } finally { executed.length = 0; r.close(); }
 });
 
