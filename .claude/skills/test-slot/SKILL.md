@@ -94,8 +94,11 @@ and the supervisor ends the group if the waiting parent dies (SIGKILL included),
 parent closes. A command that exits leaves no child alive in
 its group: the leader of the group stops surviving members before the ticket ends. Only the RECORDED `pgid` is ever
 signalled, never a pattern and never pid 0, 1 or the caller's own group; a reused pid (leader alive at a different start
-identity) is skipped, while a dead leader whose group still has members stops those original members. Old records with
-no `pgid` are read as no group: only their recorded leader pid is signalled.
+identity) is skipped, while a dead leader whose group still has members stops those original members. An ended record is
+never signalled again: the first read that finds its group empty records `groupGoneAt`, and `finish` sets it once the
+group is stopped. Old records with no `pgid` are read as `pgid = pid` for a detached job while live (the base code
+spawned `__job` detached), under the same guards as any `pgid`; an old attached record with no `pgid` is signalled by
+its recorded leader pid alone.
 
 ## Opt-outs
 

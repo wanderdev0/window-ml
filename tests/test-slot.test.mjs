@@ -733,7 +733,7 @@ test("a run stopped at its cap ends `timedout` with no footprint, and the next s
 });
 
 test("the upgrade: a running record from before the cap (no capMs) gets its kind's default on the next read and is stopped past it", () => {
-    const dir = tmpDir(), probe = { alive: () => true, startTime: () => "then" };
+    const dir = tmpDir(), probe = { alive: () => true, startTime: () => "then", groupAlive: () => true };
     // What the code before the cap wrote: a detached job granted 20 hours ago with no capMs, beside a fresh one.
     const rec = (ticket, pid, ago, extra = {}) => ({ ticket, mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: ticket, clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid, started: "then", grantedAt: new Date(Date.now() - ago).toISOString(), jobs: 2, ...extra });
     writeQueue(dir, [rec("old", 424242, 20 * 60 * MIN, { jobs: 3, sizing: { perWorker: 1.8 * GB } }), rec("fresh", 424243, 0)]);
@@ -741,7 +741,7 @@ test("the upgrade: a running record from before the cap (no capMs) gets its kind
     const { state } = look("old", { dir, deps: { ...laptop(20 * GB), probe, kill } });
     assert.deepEqual(sent, [["old", "SIGTERM"]], "only the one past the default");
     assert.deepEqual(state.jobs.map((j) => [j.ticket, j.state, j.capMs, !!j.termAt]), [["old", "running", 50 * MIN, true], ["fresh", "running", 50 * MIN, false]]);
-    const gone = look("old", { dir, deps: { ...laptop(20 * GB), probe: { alive: (pid) => pid !== 424242, startTime: () => "then" }, kill } });
+    const gone = look("old", { dir, deps: { ...laptop(20 * GB), probe: { alive: (pid) => pid !== 424242, startTime: () => "then", groupAlive: (g) => g === 424243 }, kill } });
     assert.deepEqual([gone.job.state, gone.job.exit], ["timedout", null], "once it is gone it is `timedout`, not `lost`");
 });
 
@@ -1473,7 +1473,7 @@ test("a queued attached run whose runner died is dropped, not granted", () => {
 });
 
 test("a detached job is shared only while queued, and only for the same clone, command, head and tree", () => {
-    const dir = tmpDir(), deps = { memory, spawnJob: () => ({ pid: process.pid, started: startTime(process.pid) }) };
+    const dir = tmpDir(), started = startTime(process.pid), deps = { memory, spawnJob: () => ({ pid: process.pid, started }), probe: { alive: (pid) => pid === process.pid, startTime: () => started, groupAlive: () => true } };
     writeQueue(dir, [holder(process.pid, startTime(process.pid))]);
     const one = submit({ cmd: ["npm", "test"], dir, deps, tree: tree() });
     assert.deepEqual(submit({ cmd: ["npm", "test"], dir, deps, tree: tree() }), { ticket: one.ticket, shared: true, reaped: [] });
@@ -1491,7 +1491,7 @@ test("a detached job is shared only while queued, and only for the same clone, c
 // with A's result; the join line only said "the same tree and command". The environment a detached job is recorded with
 // (`jobEnv`: the names and prefixes it is GIVEN) is part of what the run is.
 test("a submit differing only in an environment variable a run reads is not shared", () => {
-    const dir = tmpDir(), deps = { memory, spawnJob: () => ({ pid: process.pid, started: startTime(process.pid) }) };
+    const dir = tmpDir(), started = startTime(process.pid), deps = { memory, spawnJob: () => ({ pid: process.pid, started }), probe: { alive: (pid) => pid === process.pid, startTime: () => started, groupAlive: () => true } };
     writeQueue(dir, [holder(process.pid, startTime(process.pid))]);
     const a = submit({ cmd: ["npm", "test"], dir, deps, tree: tree(), env: { ...process.env, E2E_MODEL: "a" } });
     const b = submit({ cmd: ["npm", "test"], dir, deps, tree: tree(), env: { ...process.env, E2E_MODEL: "b" } });
@@ -1641,6 +1641,22 @@ const runWrapper = (dir, cmd) => {
     return { child, exited };
 };
 
+test("test.mjs exits after its supervised run instead of running the suite a second time outside the slot", { timeout: 20_000 }, async () => {
+    const dir = tmpDir(), marker = path.join(dir, "ran"), once = `slot-once-${process.pid}-${Date.now()}.test.mjs`;
+    const file = path.join(ROOT, "tests", once);
+    fs.writeFileSync(file, `import { test } from "node:test";\nimport fs from "node:fs";\ntest("once", () => { fs.appendFileSync(process.env.SLOT_ONCE_MARKER, "ran\\n"); });\n`);
+    try {
+        const env = { ...cleanEnv(dir), SLOT_ONCE_MARKER: marker, TMPDIR: dir, BENCH_LEDGER_FILE: path.join(dir, "inner-ledger.json") };
+        delete env.NODE_TEST_CONTEXT;
+        const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), "--files", once], { cwd: ROOT, env, encoding: "utf8", timeout: 15_000 });
+        assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
+        assert.ok(fs.existsSync(marker), `the one-test file ran (status ${r.status}):\n${r.stdout}\n${r.stderr}`);
+        assert.equal(fs.readFileSync(marker, "utf8"), "ran\n", "the one-test file ran exactly once");
+    } finally {
+        try { fs.rmSync(file, { force: true }); } catch { /* gone */ }
+    }
+});
+
 test("a detached job that exits leaving a child in its group does not end its ticket until the group is gone", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), childFile = path.join(dir, "child.pid");
     const runner = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));process.exit(0);`;
@@ -1681,6 +1697,44 @@ test("cancel ends a detached job's whole group, including a child the runner spa
     }
 });
 
+test("cancel: a dead leader with a child still in its group keeps the ticket running until the child is gone", { timeout: 15_000 }, async () => {
+    const dir = tmpDir(), childFile = path.join(dir, "child.pid"), ready = path.join(dir, "ready");
+    const command = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));fs.writeFileSync(${JSON.stringify(ready)},"");setInterval(()=>{},1000);`;
+    let pgid = null, child = null;
+    try {
+        const { ticket } = submit({ cmd: [process.execPath, "-e", command], cwd: ROOT, dir });
+        await until(() => fs.existsSync(ready), 5000, "the job's child");
+        const job = look(ticket, { dir }).job;
+        pgid = job.pgid; child = Number(fs.readFileSync(childFile, "utf8"));
+        process.kill(job.pid, "SIGKILL");
+        await until(() => { try { process.kill(job.pid, 0); return false; } catch { return true; } }, 5000, "the leader to die");
+        assert.doesNotThrow(() => process.kill(child, 0), "the child lives while the leader is dead");
+        assert.equal(cancel(ticket, { dir }), "running");
+        assert.equal(look(ticket, { dir }).job.state, "running", "the ticket stays running while the child is alive");
+        assert.doesNotThrow(() => process.kill(child, 0), "the child ignores SIGTERM and is still in its grace");
+        killIfSafe(child); killGroupIfSafe(pgid);
+        await until(() => look(ticket, { dir }).job.state === "cancelled", 5000, "the ticket to end once the group is gone");
+    } finally {
+        killGroupIfSafe(pgid); killIfSafe(child);
+    }
+});
+
+test("cancel: an attached run's record ends cancelled", { timeout: 15_000 }, async () => {
+    const dir = tmpDir();
+    let P = null, ticket = null, pgid = null;
+    try {
+        P = runWrapper(dir, [process.execPath, "-e", "setInterval(()=>{},1000)"]);
+        await until(() => { const r = look(null, { dir }).running[0]; if (!r) return false; ticket = r.ticket; pgid = r.pgid; return true; }, 5000, "the attached run to be granted");
+        assert.equal(cancel(ticket, { dir }), "running");
+        await until(() => { const j = look(ticket, { dir }).job; return j && !["running", "queued"].includes(j.state); }, 5000, "the record to end");
+        assert.equal(look(ticket, { dir }).job.state, "cancelled");
+        await P.exited;
+    } finally {
+        killGroupIfSafe(pgid);
+        if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
+    }
+});
+
 test("a leader killed with SIGKILL and its child still alive: the next reap ends the child", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), childFile = path.join(dir, "cmd.pid");
     const command = `require("fs").writeFileSync(${JSON.stringify(childFile)},String(process.pid));setInterval(()=>{},1000);`;
@@ -1701,7 +1755,7 @@ test("a leader killed with SIGKILL and its child still alive: the next reap ends
     }
 });
 
-test("reap stops a lost record's group when no process has pid == pgid: the living members are the original ones", { timeout: 15_000 }, async () => {
+test("reap stops a running record's group when no process has pid == pgid: the living members are the original ones", { timeout: 15_000 }, async () => {
     const dir = tmpDir(), childFile = path.join(dir, "child.pid");
     const leaderScript = `const {spawn}=require("node:child_process");const fs=require("node:fs");const c=spawn(process.execPath,["-e","setInterval(()=>{},1000)"],{stdio:"ignore"});fs.writeFileSync(${JSON.stringify(childFile)},String(c.pid));process.exit(0);`;
     let leaderPid = null, child = null;
@@ -1713,8 +1767,8 @@ test("reap stops a lost record's group when no process has pid == pgid: the livi
         child = Number(fs.readFileSync(childFile, "utf8"));
         assert.doesNotThrow(() => process.kill(-leaderPid, 0), "the group still has the child");
         assert.throws(() => process.kill(leaderPid, 0), "no process has pid == pgid");
-        writeQueue(dir, [{ ticket: "old-lost", mode: "detached", kind: "unit", cmd: ["x"], cwd: ROOT, key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "lost", pid: leaderPid, pgid: leaderPid, started: "then", grantedAt: new Date().toISOString(), jobs: 1, endedAt: new Date().toISOString() }]);
-        look("old-lost", { dir });
+        writeQueue(dir, [{ ticket: "old-running", mode: "detached", kind: "unit", cmd: ["x"], cwd: ROOT, key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: leaderPid, pgid: leaderPid, started: "then", grantedAt: new Date().toISOString(), jobs: 1 }]);
+        look("old-running", { dir });
         await until(() => { try { process.kill(child, 0); return false; } catch { return true; } }, 5000, "the lost record's child to be stopped");
         assert.equal(groupAlive(leaderPid), false, "group gone");
     } finally {
@@ -1752,6 +1806,76 @@ test("only a safe recorded pgid is signalled: a pattern, pid 0, pid 1 and the ca
     assert.equal(safePgid(424242, self), true);
     assert.equal(signalJob({ ticket: "t", pid: 424242, pgid: 424242, started: "then" }, "SIGTERM", { signal, probe, selfPgid: self }), true);
     assert.deepEqual(sent, [[-424242, "SIGTERM"]], "only the recorded pgid is the target");
+});
+
+test("an ended record with a pgid is never signalled again: a foreign group later holding the id gets nothing", () => {
+    // The reviews-3 probe: a done record ended 6 h ago whose id now leads a foreign group with a dead leader.
+    const dir = tmpDir(), old = new Date(Date.now() - 6 * 3600_000).toISOString();
+    writeQueue(dir, [{ ticket: "done-6h", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "done", exit: 0, pid: 55555, pgid: 55555, started: "Mon Jan  1 00:00:00 2001", grantedAt: old, endedAt: old, jobs: 1 }]);
+    const sent = [];
+    const probe = { alive: () => false, startTime: () => null, startTimeLocal: () => null, groupAlive: (g) => g === 55555 };
+    look("done-6h", { dir, deps: { probe, kill: (j, s) => { sent.push([j.ticket, s]); return true; }, selfPgid: 999 } });
+    assert.deepEqual(sent, [], "a finished record's recorded pgid is never signalled");
+});
+
+test("a read that finds an ended record's group empty marks groupGoneAt, and a later read never signals a reused id", () => {
+    const dir = tmpDir(), old = new Date(Date.now() - 6 * 3600_000).toISOString();
+    writeQueue(dir, [{ ticket: "done-6h", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "done", exit: 0, pid: 55555, pgid: 55555, started: "Mon Jan  1 00:00:00 2001", grantedAt: old, endedAt: old, jobs: 1 }]);
+    const sent = [];
+    const kill = (j, s) => { sent.push([j.ticket, s]); return true; };
+    look("done-6h", { dir, deps: { probe: { alive: () => false, startTime: () => null, groupAlive: () => false }, kill, selfPgid: 999 } });
+    const rec = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs[0];
+    assert.ok(rec.groupGoneAt, "the empty read records groupGoneAt");
+    assert.deepEqual(sent, []);
+    look("done-6h", { dir, deps: { probe: { alive: () => false, startTime: () => null, groupAlive: (g) => g === 55555 }, kill, selfPgid: 999 } });
+    assert.deepEqual(sent, [], "no signal once groupGoneAt is set");
+});
+
+test("finish records the group as gone after stopOwnGroup, so its record is never signalled later", async () => {
+    const dir = tmpDir();
+    const { ticket } = submit({ cmd: quick(0), cwd: ROOT, dir });
+    const job = await waitFor(ticket, { dir, log: () => {} });
+    assert.equal(job.state, "done");
+    assert.ok(job.groupGoneAt, "finish sets groupGoneAt");
+});
+
+test("upgrade: an old detached record with no pgid is read as pgid = pid while live, under the pgid guards", () => {
+    const dir = tmpDir(), started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "old-det", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: 424242, started, startedKey: startKey(started), startedUtcKey: startKey(started), grantedAt: new Date().toISOString(), jobs: 1 };
+    const probe = { alive: (pid) => pid === 424242, startTime: () => started, groupAlive: (g) => g === 424242 };
+    const targets = [];
+    assert.equal(signalJob(rec, "SIGTERM", { signal: (t, s) => targets.push([t, s]), probe, selfPgid: 999 }), true);
+    assert.deepEqual(targets, [[-424242, "SIGTERM"]], "an old detached record reads its pid as its pgid, -pid");
+    for (const bad of [0, 1, 999]) {
+        const baddie = { ...rec, pid: bad };
+        assert.equal(signalJob(baddie, "SIGTERM", { signal: (t, s) => targets.push([t, s]), probe: { alive: () => true, startTime: () => started, groupAlive: () => true }, selfPgid: 999 }), false, `old detached pid ${bad} refused as a pgid`);
+    }
+    assert.equal(signalJob(rec, "SIGTERM", { signal: (t, s) => targets.push([t, s]), probe: { alive: () => true, startTime: () => "Tue Jan  2 00:00:00 2001", groupAlive: () => true }, selfPgid: 999 }), false, "a reused pid is skipped by start identity");
+    assert.deepEqual(targets, [[-424242, "SIGTERM"]], "only the valid call signalled");
+    writeQueue(dir, [rec]);
+    const sent = [];
+    assert.equal(cancel("old-det", { dir, deps: { probe, selfPgid: 999, kill: (j, sig) => signalJob(j, sig, { signal: (t, s) => sent.push([t, s]), probe, selfPgid: 999 }) } }), "running");
+    assert.deepEqual(sent, [[-424242, "SIGTERM"]], "cancel signals the old detached record's group");
+});
+
+test("upgrade: an ended record with no pgid is never signalled", () => {
+    const dir = tmpDir(), old = new Date(Date.now() - 6 * 3600_000).toISOString(), started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "old-done", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "done", exit: 0, pid: 424243, started, startedKey: startKey(started), startedUtcKey: startKey(started), grantedAt: old, endedAt: old, jobs: 1 };
+    const sent = [];
+    const probe = { alive: () => true, startTime: () => started, groupAlive: () => true };
+    assert.equal(signalJob(rec, "SIGTERM", { signal: (t, s) => sent.push([t, s]), probe, selfPgid: 999 }), false, "an ended detached no-pgid record");
+    assert.equal(signalJob({ ...rec, ticket: "old-att-done", mode: "attached" }, "SIGTERM", { signal: (t, s) => sent.push([t, s]), probe, selfPgid: 999 }), false, "an ended attached no-pgid record");
+    writeQueue(dir, [rec]);
+    look("old-done", { dir, deps: { probe: { alive: () => false, startTime: () => null, groupAlive: () => true }, kill: (j, s) => sent.push([j.ticket, s]), selfPgid: 999 } });
+    assert.deepEqual(sent, [], "no signal for an ended no-pgid record");
+});
+
+test("upgrade: an old attached record with no pgid keeps the pid alone", () => {
+    const started = "Mon Jan  1 00:00:00 2001";
+    const rec = { ticket: "old-att", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: 424244, started, startedKey: startKey(started), startedUtcKey: startKey(started), grantedAt: new Date().toISOString(), jobs: 1 };
+    const sent = [];
+    assert.equal(signalJob(rec, "SIGTERM", { signal: (t, s) => sent.push([t, s]), probe: { alive: () => true, startTime: () => started, groupAlive: () => true }, selfPgid: 999 }), true);
+    assert.deepEqual(sent, [[424244, "SIGTERM"]], "an old attached record is signalled by its pid, never -pid");
 });
 
 for (const [sig, wrapperCode] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
@@ -1850,12 +1974,12 @@ test("attached: a command that exits leaves no child running in the recorded gro
     }
 });
 
-test("upgrade: a running record with no pgid is read as no group: its cap stops its recorded pid only", { timeout: 10_000 }, async () => {
+test("upgrade: an old attached record with no pgid keeps the pid alone: its cap stops its recorded pid only", { timeout: 10_000 }, async () => {
     const dir = tmpDir(), dummy = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
     try {
         await until(() => startTime(dummy.pid), 5000, "the dummy's start time");
         const local = startTimeLocal(dummy.pid), utc = startTime(dummy.pid);
-        const old = { ticket: "old", mode: "detached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: dummy.pid, started: local, startedKey: startKey(local), startedUtcKey: startKey(utc), grantedAt: new Date(Date.now() - 60_000).toISOString(), jobs: 1 };
+        const old = { ticket: "old", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k", clone: "/c", by: { pid: 1, started: "then" }, state: "running", pid: dummy.pid, started: local, startedKey: startKey(local), startedUtcKey: startKey(utc), grantedAt: new Date(Date.now() - 60_000).toISOString(), jobs: 1 };
         assert.equal("pgid" in old, false, "today's format before this change has no pgid");
         writeQueue(dir, [old]);
         const { sent, kill } = kills();

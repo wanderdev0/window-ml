@@ -58,8 +58,11 @@
 // caller's own group (`safePgid`, `signalJob`). A record whose leader pid is alive at a start time that does not match
 // its recorded identity is a reused pid and is not signalled. When no process has pid == pgid but the group still has
 // members, those members are the original ones (a pid is not reused while a process group with that id is non-empty),
-// so a SIGKILLed leader's children are stopped by the next reap. A record with no `pgid` (written before this field
-// existed) is read as NO GROUP: only its recorded leader pid is signalled. A descendant that starts its own process
+// so a SIGKILLed leader's children are stopped by the next reap. An ended record is never signalled again; the first
+// read that finds its group empty records `groupGoneAt`, and `finish` sets it once the group is stopped. A record with
+// no `pgid` (written before this field existed) is read as `pgid = pid` for a detached job while live (the base code
+// spawned `__job` detached), under the same guards as any `pgid`; an old attached record with no `pgid` is signalled
+// by its recorded leader pid alone. A descendant that starts its own process
 // group or session is outside the recorded group and is not reached. A running ticket stays running while its
 // recorded group has members: a leader alive at its recorded start keeps it, and a dead leader with living members
 // does not free the slot until they are stopped.
@@ -598,27 +601,43 @@ async function stopOwnGroup({ graceMs = KILL_GRACE_MS, pgid = process.pid, waitM
     return true;
 }
 
+/** Whether a record has ended (any state but queued/running, or an `endedAt` already written). */
+const isEnded = (j) => j?.endedAt != null || (typeof j?.state === "string" && j.state !== "queued" && j.state !== "running");
+
+/** The process-group id to signal for a record: its recorded `pgid`; an old detached record with no `pgid` is read as
+ *  `pgid = pid` while LIVE (base spawned `__job` detached, so its pid was its group); an ended record is never
+ *  signalled, and an old attached record with no `pgid` keeps its pid alone. */
+function jobPgid(j) {
+    if (j.pgid !== undefined && j.pgid !== null) return j.pgid;
+    if (j.mode === "detached" && !isEnded(j)) return j.pid ?? null;
+    return null;
+}
+
 /** Whether the recorded group is still the job's: if a process has pid == pgid, its start identity must match the
  *  record (a mismatch is a reused pid, skip); if none has pid == pgid and the group has members, a pid is not handed
  *  out again while a process group with that id is non-empty, so the members are the original ones. */
-function recordGroupOk(j, probe = defaultProbe) {
-    if (!Number.isInteger(j.pgid) || j.pgid <= 1) return false;
-    if (probe.alive(j.pgid)) return procLive(j.pgid, j.started, probe, j.startedKey, j.startedUtcKey);
-    return groupAliveIn(j.pgid, probe);
+function recordGroupOk(j, probe = defaultProbe, pgid = j.pgid) {
+    if (!Number.isInteger(pgid) || pgid <= 1) return false;
+    if (probe.alive(pgid)) return procLive(pgid, j.started, probe, j.startedKey, j.startedUtcKey);
+    return groupAliveIn(pgid, probe);
 }
 
-/** Send `sig` to a job's RECORDED process group. A record with no `pgid` (written before process groups were recorded)
- *  is read as no group: only its recorded leader pid is signalled. Never a pattern, pid 0, 1 or this process's own
- *  group. Returns whether a signal was sent. */
+/** Send `sig` to a job's RECORDED process group. A record with no `pgid` is read as `pgid = pid` for an old detached
+ *  record while live; an old attached record with no `pgid` is signalled by its recorded leader pid alone. An ended
+ *  record or one whose group is known gone (`groupGoneAt`) is never signalled. Never a pattern, pid 0, 1 or this
+ *  process's own group. Returns whether a signal was sent. */
 export function signalJob(j, sig, deps = {}) {
     const signal = deps.signal ?? ((target, s) => process.kill(target, s));
     const selfPgid = deps.selfPgid ?? ownPgid();
     const probe = deps.probe ?? defaultProbe;
-    if (j.pgid !== undefined && j.pgid !== null) {
-        if (!safePgid(j.pgid, selfPgid)) return false;
-        if (!recordGroupOk(j, probe)) return false;
-        try { signal(-j.pgid, sig); return true; } catch { return false; }
+    if (isEnded(j) || j.groupGoneAt) return false;
+    const pgid = jobPgid(j);
+    if (pgid !== null) {
+        if (!safePgid(pgid, selfPgid)) return false;
+        if (!recordGroupOk(j, probe, pgid)) return false;
+        try { signal(-pgid, sig); return true; } catch { return false; }
     }
+    if (j.mode === "detached") return false;
     if (!Number.isInteger(j.pid) || j.pid <= 1 || j.pid === process.pid) return false;
     try { signal(j.pid, sig); return true; } catch { return false; }
 }
@@ -641,12 +660,14 @@ export function stopGroup(j, { now = Date.now(), graceMs = KILL_GRACE_MS, kill =
 }
 
 /** Whether anything of a running record is left: its recorded process group if it has one (a dead leader with living
- *  members still counts), else its leader pid. */
+ *  members still counts), else its leader pid. An old detached record with no pgid reads its pid as its group. */
 const remains = (j, probe = defaultProbe) => {
-    if (j.pgid !== undefined && j.pgid !== null) {
-        if (!Number.isInteger(j.pgid) || j.pgid <= 1) return false;
-        if (probe.alive?.(j.pgid) && procLive(j.pgid, j.started, probe, j.startedKey, j.startedUtcKey) === false) return false;
-        return groupAliveIn(j.pgid, probe);
+    if (j.groupGoneAt) return false;
+    const pgid = jobPgid(j);
+    if (pgid !== null) {
+        if (!Number.isInteger(pgid) || pgid <= 1) return false;
+        if (probe.alive?.(pgid) && procLive(pgid, j.started, probe, j.startedKey, j.startedUtcKey) === false) return false;
+        return groupAliveIn(pgid, probe);
     }
     return procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey);
 };
@@ -690,7 +711,7 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
         return procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey) ? "match" : "mismatch";
     };
     const end = (j, state) => {
-        Object.assign(j, { state, endedAt: now, exit: null, reapedBy: reaper(now) });
+        Object.assign(j, { state, endedAt: now, exit: null, reapedBy: reaper(now), groupGoneAt: j.groupGoneAt ?? now });
         try { (deps.leaveBench ?? leaveBench)(j); } catch { /* dropped when the pid dies */ }
         reaped.push(j);
     };
@@ -708,15 +729,15 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
         }
         if (j.state === "running") {
             enforceCap(j, { now: nowMs, graceMs: deps.killGraceMs, kill, cap: j.capMs ? null : (deps.timeCap ?? timeCapFor)(j.kind, dir) });
-            const hasGroup = j.pgid !== undefined && j.pgid !== null;
-            if (!hasGroup) {
+            const pgid = jobPgid(j);
+            if (pgid === null) {
                 if (!procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey)) end(j, j.stopState ?? (j.termAt ? "timedout" : "lost"));
                 continue;
             }
             const who = leader(j);
-            if (who === "mismatch") { end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
-            const members = groupAliveIn(j.pgid, probe);
-            if (!members) { end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
+            if (who === "mismatch") { j.groupGoneAt ??= now; end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
+            const members = groupAliveIn(pgid, probe);
+            if (!members) { j.groupGoneAt ??= now; end(j, j.stopState ?? (j.termAt ? "timedout" : "lost")); continue; }
             if (who === "dead") {
                 // No process has pid == pgid, yet the group has members: a pid is not handed out again while a group
                 // with that id is non-empty, so these are the original members (a SIGKILLed leader's children). Stop them.
@@ -732,12 +753,10 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
             end(j, "abandoned");
             continue;
         }
-        // A record already ended by an old stop path (or a cancel/lost) can still have the original members: stop them
-        // through the recorded group, under the same identity guard. A record with no pgid is read as no group.
-        if (j.pgid !== undefined && j.pgid !== null && !j.killAt && safePgid(j.pgid, selfPgid) && leader(j) !== "mismatch" && groupAliveIn(j.pgid, probe)) {
-            j.stopState ??= j.state;
-            stopGroup(j, { now: nowMs, graceMs: deps.killGraceMs, kill });
-        }
+        // An ended record is never signalled again: its group may have ended and the id been reused. A read that
+        // finds the group empty records that once (`groupGoneAt`); an ended record without one is left alone.
+        const pgid = jobPgid(j);
+        if (pgid !== null && !j.groupGoneAt && !groupAliveIn(pgid, probe)) j.groupGoneAt = now;
     }
     // Prune by END, not by submission order (a long job submitted first is the newest record when it finishes), and
     // never a record that ended within PRUNE_AGE_MS: this very pass may have marked it (a reaped `lost`), and its
@@ -886,7 +905,8 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null }
         if (!j || j.state !== "running") return;
         const endedAt = new Date(), ranMs = endedAt - new Date(j.grantedAt);
         const signalled = exit == null && ranMs < SHORT_RUN_MS;
-        Object.assign(j, { state: j.stopState ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: endedAt.toISOString(), durationMs: ranMs, ...(peak ? { peakRss: peak } : {}) });
+        const at = endedAt.toISOString();
+        Object.assign(j, { state: j.stopState ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}) });
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
@@ -1079,10 +1099,11 @@ export function cancel(ticket, { dir = slotDir(), deps = {} } = {}) {
         const j = state.jobs.find((x) => x.ticket === ticket);
         if (!j || !["queued", "running"].includes(j.state)) return;
         was = j.state;
-        if (j.state === "queued") { Object.assign(j, { state: "cancelled", endedAt: new Date().toISOString(), exit: null }); return; }
+        if (j.state === "queued") { const at = new Date().toISOString(); Object.assign(j, { state: "cancelled", endedAt: at, exit: null, groupGoneAt: j.groupGoneAt ?? at }); return; }
         j.stopState ??= "cancelled";
         if (!remains(j, probe)) {
-            Object.assign(j, { state: "cancelled", endedAt: new Date().toISOString(), exit: null });
+            const at = new Date().toISOString();
+            Object.assign(j, { state: "cancelled", endedAt: at, exit: null, groupGoneAt: j.groupGoneAt ?? at });
             try { (deps.leaveBench ?? leaveBench)(j); } catch { /* dropped when the pid dies */ }
             return;
         }
