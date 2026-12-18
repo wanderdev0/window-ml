@@ -61,7 +61,7 @@ test("a task ask is never written on a step: the step's own asks are left alone"
 test("a record that is not a task ask is not held, and leaves what is held alone", () => {
     const s = started("tarA0005");
     onDebug(taskAsk("tarA0005", ask()));
-    for (const bad of [undefined, null, "x", ask({ task: undefined }), ask({ id: "" }), ask({ state: "maybe" })]) onDebug(taskAsk("tarA0005", bad, 2200));
+    for (const bad of [undefined, null, "x", ask({ task: undefined }), ask({ id: "" }), ask({ state: 7 })]) onDebug(taskAsk("tarA0005", bad, 2200));
     assert.deepEqual(s().taskAsks, [ask()]);
 });
 
@@ -143,4 +143,38 @@ test("a task ask re-emitted in the same state with a changed fact is kept: the c
     const s = started(h);
     onDebug(taskAsk(h, closing(1))); onDebug(taskAsk(h, closing(2)));
     assert.equal(s().taskAsks[0].refusedCount, 2, "the fold shows the latest count");
+});
+
+// --- a state this reader does not know: every reader keeps it and draws it ended ---
+
+// AskState is @unstable (contract-debug.ts): a newer runtime may add a state. Each reader keeps the record and shows
+// "Ended." with no buttons; the JSON export keeps the raw state.
+const unknown = () => ask({ state: "withdrawn", answeredAt: 3000 });
+
+test("the reducer holds a task ask in a state it does not know, as the worker sent it", () => {
+    const s = started("tarA0020");
+    onDebug(taskAsk("tarA0020", ask()));
+    onDebug(taskAsk("tarA0020", unknown(), 3000));
+    assert.deepEqual(s().taskAsks, [unknown()]);
+});
+
+test("the session index keeps the worker's task ask in a state it does not know", () => {
+    const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
+    const h = "tarA0021", bg = { tabId: 1, trusted: true };
+    ix.ingest(agentStart(h), bg);
+    assert.equal(ix.ingest(taskAsk(h, unknown(), 3000), bg).accepted, true);
+});
+
+test("the Markdown export draws a task ask in a state it does not know as Ended., with no invented outcome", () => {
+    const s = started("tarA0022");
+    onDebug(taskAsk("tarA0022", unknown(), 3000));
+    const { md } = serializeSession(s());
+    assert.match(md, /Task t1 asked \(sh: git status\): Ended\./);
+    assert.doesNotMatch(md, /withdrawn/, "no wording is built from a state this reader does not know");
+});
+
+test("the JSON export keeps a task ask in a state it does not know, with its raw state", () => {
+    const s = started("tarA0023");
+    onDebug(taskAsk("tarA0023", unknown(), 3000));
+    assert.deepEqual(sessionToJson(s()).session.taskAsks, [unknown()]);
 });
