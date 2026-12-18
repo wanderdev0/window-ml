@@ -168,11 +168,11 @@ export const CITABLE_BUILTINS: ReadonlySet<string> = namesWhere((d) => d.citable
 /** The builtins a worker-built run executes in the worker rather than the page. */
 export const WORKER_BUILTINS: ReadonlySet<string> = namesWhere((d) => d.realm === "worker");
 
-/** The facts of a run that decide whether a tool with a function form leaves its offer. */
 /** Whether a builtin declares a function form, so the function surface can take it out of an offer: the names a
  *  model-facing hint checks against the run's offer before naming them (survey-hints.ts). */
 export const hasFunctionForm = (name: string): boolean => !!registry.get(name)?.fn;
 
+/** The facts of a run that decide whether a tool with a function form leaves its offer. */
 export interface OfferFacts {
     /** The function-surface setting (`functionSurface`): off, every tool stays offered. */
     functionSurface: boolean;
