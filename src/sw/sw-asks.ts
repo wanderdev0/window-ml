@@ -367,9 +367,6 @@ export function hostTaskAsks(run: TaskAskRun): () => void {
  * @param task the task, and when its call arrived
  */
 function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }): Promise<AskOutcome> {
-    // A stored ask read back and not swept yet is settled first, at once, so a new card never takes its place on the row.
-    // The call waits for nothing: no read, no sandbox, no sweep in flight; a row not read yet is the sweep's.
-    if (taskRuns.has(runId) && storedTaskAsksLeft(runId)) settleStored(runId, takeReadTaskAsks(runId));
     const facts = plainCopy(ask.facts);
     return withKept(taskRuns.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
         (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)) as Promise<AskOutcome>;
@@ -390,6 +387,10 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     const run = taskRuns.get(runId);
     const ended = (state: AskOutcome["state"], note: string): AskOutcome => ({ allowed: false, state, note, raisedAt, answeredAt: raisedAt, waitedMs: 0 });
     if (!run) return Promise.resolve(ended("ended", "the run is not running here"));
+    // A stored ask read back and not swept yet is settled first, at once and in the same turn as the row is looked up, so
+    // a new card never takes its place on the row. The call waits for nothing: no read, no sandbox, no sweep in flight. A
+    // task whose row is not read yet has no row here: its call settles ended below, and its stored ask is the sweep's.
+    if (storedTaskAsksLeft(runId)) settleStored(runId, takeReadTaskAsks(runId));
     const row = taskRowsOf(runId).find((r) => r.id === task.id);
     if (!row || row.status !== "running") return Promise.resolve(ended("ended", "the run is not running here"));
     // The wait counts from the call's arrival, which the worker stamped; a stamp from the future or none counts from now.
