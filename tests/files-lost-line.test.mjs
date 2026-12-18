@@ -453,10 +453,10 @@ test("a session the store evicts as deleted or archived takes its parked discard
 // A worker-built run the person started (tab SITE), whose model and python cell play scripts, with hooks the rows below need:
 // `replies[i]` is the i-th model call's answer ({ content } or { tool, args, content? }; past the list: "done"), `onReply(i, bg)`
 // runs as that call is answered, and the answer waits for it (the loop reads it after), `cell(msg, bg, n)` is the n-th python cell (return a promise
-// that never settles to hang the tool call), `idb` an IDBFactory for the session store (the run is then a saved session,
+// that never settles to hang the tool call; `{ status }` answers that HTTP error), `idb` an IDBFactory for the session store (the run is then a saved session,
 // `keep`, so its history is written there), `local`/`session` seed a worker that
 // replaces an evicted one (`start: false`: no run is started).
-async function rig({ replies = [], onReply, cell, idb, local, session, start = true } = {}) {
+async function rig({ replies = [], onReply, cell, idb, local, session, sessionFails, start = true } = {}) {
     const require = (await import("node:module")).createRequire(import.meta.url);
     const { jsonResponse, loadBackground } = require("./helpers");
     const asked = [];
@@ -466,6 +466,7 @@ async function rig({ replies = [], onReply, cell, idb, local, session, start = t
         openTabs: [SITE],
         ...(local ? { local, session } : {}),
         ...(idb ? { indexedDB: idb } : {}),
+        ...(sessionFails ? { sessionFails } : {}),
         onFetch: async (c) => {
             if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
@@ -473,6 +474,7 @@ async function rig({ replies = [], onReply, cell, idb, local, session, start = t
             const i = n++;
             const r = replies[i] ?? { content: "done" };
             await onReply?.(i, bg);
+            if (r.status) return jsonResponse({ error: { message: "bad request" } }, r.status);
             return jsonResponse({ choices: [{ message: r.tool
                 ? { content: r.content ?? null, tool_calls: [{ id: `c${i}`, type: "function", function: { name: r.tool, arguments: JSON.stringify(r.args ?? {}) } }] }
                 : { content: r.content ?? "done" } }] });
@@ -728,4 +730,96 @@ test("a write discarded during the model call of the step that drained the line 
     await r.send("go on", 2);
     assert.deepEqual(linesIn(r.asked[1]), [lineOf("agent/a.csv")], "the step read the first line");
     assert.deepEqual(linesIn(r.asked[2]), [lineOf("agent/a.csv"), lineOf("agent/b.csv")], "the next step's line names only the write discarded since");
+});
+
+// Mutation: the failed turn's hold is not given the history's write (`filesLostHeld(runId)` in the catch path). The model call
+// fails after its step read the line; the history the turn reached holds it, and its write is held, so the entries must stay
+// parked until it lands: a worker evicted before then keeps them.
+test("a turn whose model call fails after reading the line keeps the entries parked until the history it reached is written", { timeout: 30000 }, async () => {
+    const idb = holdableIdb();
+    await idb.ready;
+    const r = await rig({
+        replies: [{ content: "done" }, ...Array(10).fill({ status: 400 })],   // every try of the second turn's call fails
+        idb: idb.factory,
+        onReply: (i) => { if (i === 1) idb.hold(); },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/report.md");
+    await settle();
+    r.sendNow("go on");
+    assert.ok(await until(() => r.asked.length >= 2), "the second turn called the model");
+    assert.deepEqual(linesIn(r.asked[1]), [lineOf("agent/report.md")], "the failed step read the line");
+    assert.ok(await until(r.idle(2)), "the failed turn ended");
+    await settle();
+    assert.deepEqual(parkedPaths(r.bg, r.hash), ["agent/report.md"], "the history is not written yet, so the entries stay");
+    idb.release();
+    assert.ok(await until(() => parkedPaths(r.bg, r.hash).length === 0), "the entries leave once the history lands");
+});
+
+// Mutation: an entry is known by its path alone (`entryKey` = path). The same file is written and discarded again while the
+// first discard's entry is drained (during the step's model call) or leaving (its removal waiting on the held snapshot write):
+// the second discard is a new entry, named at the next step, and the first one's removal leaves it in storage.
+test("the same path discarded again while its first entry is drained is named at the next step and stays in storage until read", { timeout: 30000 }, async () => {
+    let during;
+    const r = await rig({
+        replies: [{ content: "done" }, { tool: "python_exec", args: PY.args }],
+        onReply: async (i, bg) => { if (i === 1) { await lost(bg, r.hash, "agent/a.csv", 2000); await settle(); } },
+        cell: async (msg, bg) => { await settle(); during = parkedPaths(bg, msg.wire.run); return undefined; },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/a.csv", 1000);
+    await settle();
+    await r.send("go on", 2);
+    assert.deepEqual(during, ["agent/a.csv"], "the checkpoint removed the first discard's entry, not the second's");
+    assert.deepEqual(linesIn(r.asked[2]), [lineOf("agent/a.csv"), lineOf("agent/a.csv")], "the second discard is named at the next step");
+});
+
+test("the same path discarded again while its first entry is leaving is named at the next step and stays in storage until read", { timeout: 30000 }, async () => {
+    let held, afterRelease;
+    const r = await rig({
+        replies: [{ content: "done" }, { tool: "python_exec", args: PY.args }],
+        onReply: (i, bg) => { if (i === 1) held = holdSnapshots(bg); },
+        cell: async (msg, bg) => {
+            await lost(bg, msg.wire.run, "agent/a.csv", 2000);
+            await settle();
+            held.release();
+            await settle();
+            afterRelease = parkedPaths(bg, msg.wire.run);
+            return undefined;
+        },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/a.csv", 1000);
+    await settle();
+    await r.send("go on", 2);
+    assert.deepEqual(afterRelease, ["agent/a.csv"], "the held write's removal took the first discard's entry, not the second's");
+    assert.deepEqual(linesIn(r.asked[2]), [lineOf("agent/a.csv"), lineOf("agent/a.csv")], "the second discard is named at the next step");
+});
+
+// Mutation: `leaving` is cleared as soon as the held write lands, before the removal runs. A park already reading storage then
+// (its read held across the release) finds the drained entry there with nothing marking it read, and names it again.
+test("a park whose storage read straddles the snapshot write's landing does not name the drained entry again", { timeout: 30000 }, async () => {
+    let held, gate = null;
+    const r = await rig({
+        replies: [{ content: "done" }, { tool: "python_exec", args: PY.args }],
+        sessionFails: { hold: (keys) => (gate && typeof keys === "string" && keys.startsWith("ml_files_lost:") ? gate.p : undefined) },
+        onReply: (i, bg) => { if (i === 1) held = holdSnapshots(bg); },
+        cell: async (msg, bg) => {
+            let open;
+            gate = { p: new Promise((res) => { open = res; }) };
+            void lost(bg, msg.wire.run, "agent/b.csv");
+            await settle();   // the park is reading storage, held
+            held.release();   // the snapshot that holds the first line lands; its removal waits behind the park
+            await settle();
+            gate = null;
+            open();
+            await settle();
+            return undefined;
+        },
+    });
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    await lost(r.bg, r.hash, "agent/a.csv");
+    await settle();
+    await r.send("go on", 2);
+    assert.deepEqual(linesIn(r.asked[2]), [lineOf("agent/a.csv"), lineOf("agent/b.csv")], "the next step's line names only the new discard");
 });
