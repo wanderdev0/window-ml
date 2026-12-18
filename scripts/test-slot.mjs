@@ -723,7 +723,7 @@ export function reap(state, probe, deps = {}, dir = slotDir()) {
         // runner's own report of the end, and is never restored.
         if (j.state === "lost" && j.durationMs === undefined && procLive(j.pid, j.started, probe, j.startedKey, j.startedUtcKey)) {
             Object.assign(j, { state: "running" });
-            delete j.endedAt; delete j.exit;
+            delete j.endedAt; delete j.exit; delete j.groupGoneAt;
             (deps.joinBench ?? joinBench)(j);
             continue;
         }
