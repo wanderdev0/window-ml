@@ -1789,7 +1789,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             } : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
                             const forms = await sessionFakeForms(runId).catch(() => null);
+                            // Each clip of the console cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
+                            const cut = await cutSnapshot();
                             const out = await runIsolatedExec({
+                                ...(cut ? { cut } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
                                 serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}) })),

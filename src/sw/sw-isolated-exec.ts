@@ -20,7 +20,7 @@ import { splitStages } from "../pointers/text-pipe";
 import { execCodeIn, expandPointers } from "../pointers/pointer-macro";
 import { OUTPUT_CEILING, clipHeadTail, panelHead, ceilingNote, CONSOLE_FORWARDS } from "../agent/output-clip";
 import { UI_OUT_CAP } from "../contract/contract-chat";
-import { clipOut } from "../dom/dom";
+import { clipOut, type RawCut } from "../dom/dom";
 import { grantableOrigin } from "../site-access";
 import { pageGlobalHint, type ExecReason, type Isolation } from "./exec-routing";
 import { ensureDebuggerAttached, touchDebugger, holdDebugger, hasDebuggerPermission, stillOn } from "./sw-cdp";
@@ -436,6 +436,9 @@ export async function runIsolatedExec(o: {
     /** The tag its sourceURL carries and who learns its CDP world's context: given by its lease (sw-exec-task.ts). */
     tag?: string;
     onContext?: (id: number) => void;
+    /** Where the scrub after the call (the step's hook, `forStored` for the render) would cut each clip of the console
+     *  (sw-scrub.ts `cutSnapshot`): absent, the clips cut at their caps. */
+    cut?: RawCut;
 }): Promise<{ result: string; renderIn: RenderDescriptor; renderOut?: RenderDescriptor }> {
     const renderIn = execCodeIn(o.js);
     // Privacy mode (PRIVACY_MODE.md, gate 4): refused before anything is read for the world or sent to the tab.
@@ -466,9 +469,9 @@ export async function runIsolatedExec(o: {
     if ("error" in r) return { result: `Error: ${r.error}${hint ? `\n${hint}` : ""}\n\n${note}`, renderIn, renderOut: { type: "exec-out", error: r.error } };
     const kept = r.logs.join("\n");
     const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;
-    const text = r.logs.length ? `console:\n${clipOut(kept, ISO_EXEC_CAP)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${r.value}` : r.value;
+    const text = r.logs.length ? `console:\n${clipOut(kept, ISO_EXEC_CAP, o.cut)}${r.dropped ? `\n${ceilingNote(r.dropped)}` : ""}\n\nvalue: ${r.value}` : r.value;
     return {
         result: `${text}\n\n${note}`, renderIn,
-        renderOut: { type: "exec-out", stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(ISO_EXEC_CAP)), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP) } : {}), seen: Math.min(kept.length, ISO_EXEC_CAP), value: r.value },
+        renderOut: { type: "exec-out", stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(ISO_EXEC_CAP), o.cut), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, o.cut) } : {}), seen: kept.length > ISO_EXEC_CAP && o.cut ? o.cut(kept, ISO_EXEC_CAP, "head") : Math.min(kept.length, ISO_EXEC_CAP), value: r.value },
     };
 }
