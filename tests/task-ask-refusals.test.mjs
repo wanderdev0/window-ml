@@ -10,15 +10,19 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
+// Session storage keeps the execution log's one key and nothing else, so its records read back and no task row does.
+const RUN_LOG = "ml_run_log";
+const logStore = new Map();
 globalThis.chrome = {
     runtime: { id: "test", sendMessage: async () => ({}), onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}` },
-    storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} }, session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} } },
+    storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} }, session: { get: async (k) => (logStore.has(RUN_LOG) && [k].flat().includes(RUN_LOG) ? { [RUN_LOG]: structuredClone(logStore.get(RUN_LOG)) } : {}), set: async (o) => { if (RUN_LOG in o) logStore.set(RUN_LOG, structuredClone(o[RUN_LOG])); }, remove: async () => {} }, sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} } },
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostTaskAsks, raiseAsk, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { hostTaskAsks, raiseAsk, taskAskLogOf, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { detachTask, taskRowsOf, hydrateTasks } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
+const { currentLogRecords } = await import("../src/agent/current-context.ts");
 
 // No real timer: an ask that waits when it should have been refused fails its row instead of holding the run for minutes.
 mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
@@ -308,5 +312,110 @@ test("a call queued behind a showing ask is not counted toward the run's 8: with
         assert.equal(keysOf(c.runId).length, MAX_WAITING_TASK_ASKS, "the 8th shows");
         for (let i = 0; i < 3; i++) { for (const k of keysOf(c.runId)) resolveApproval(k, { approved: false, source: "user" }); await flush(); }
         await Promise.all([...waiting, queued, p]);
+    } finally { c.unhost(); }
+});
+
+// --- the run log: a refusal with no card names its cause; the person's answer is recorded as before ---
+
+/** This run's `consent` records, as the execution log reads them back. */
+const consentLog = async (runId) => (await globalThis.__mlRunLog.all()).filter((e) => e.run === runId && e.subsystem === "consent");
+const refusedLog = async (runId) => (await consentLog(runId)).filter((e) => e.kind === "task-ask-refused");
+
+test("run log: on_ask \"refuse\" writes one task-ask-refused record, cause option, detail exactly kind, seq and cause", async () => {
+    const c = run("refuse");
+    try {
+        const o = await settledNow(call(c));
+        const log = await consentLog(c.runId);
+        assert.equal(log.length, 1, "one record for the one settled ask, not a task-ask beside it");
+        assert.equal(o.note, OPTION_REFUSED, "cause option: the cell read the on_ask sentence");
+        assert.deepEqual([log[0].kind, log[0].reason, log[0].level, log[0].ms], ["task-ask-refused", "option", "warn", 0], "born settled: it waited 0 ms");
+        assert.deepEqual(log[0].detail, { kind: "fetch", seq: c.seq, cause: "option" }, "no URL, policy, argument or call text");
+    } finally { c.unhost(); }
+});
+
+test("run log: after Deny the rest the person's answer stays task-ask denied, and each of N later calls writes one task-ask-refused record, cause rest", async () => {
+    const c = run();
+    try {
+        const first = call(c);
+        await flush();
+        resolveApproval(keysOf(c.runId)[0], { approved: false, rest: true, source: "user" });
+        await first;
+        const N = 3;
+        for (let i = 0; i < N; i++) assert.equal((await settledNow(call(c, c.id, `https://api.example/${i + 2}`))).note, REST_REFUSED, "cause rest: the cell read the Deny the rest sentence");
+        const log = await consentLog(c.runId);
+        assert.deepEqual(log.map((e) => [e.kind, e.reason, e.level]), [["task-ask", "denied", "warn"], ...Array.from({ length: N }, () => ["task-ask-refused", "rest", "warn"])]);
+        for (const e of log.slice(1)) assert.deepEqual(e.detail, { kind: "fetch", seq: c.seq, cause: "rest" });
+    } finally { c.unhost(); }
+});
+
+test("run log: a 9th task's call refused for the run's 8 waiting writes task-ask-refused, cause limit", async () => {
+    const c = run();
+    try {
+        const ids = [c.id, ...Array.from({ length: MAX_WAITING_TASK_ASKS - 1 }, () => task(c.runId))];
+        const waiting = ids.map((id) => call(c, id));
+        await flush();
+        assert.equal((await settledNow(call(c, task(c.runId)))).note, WAITING_REFUSED, "cause limit: the cell read the 8-waiting sentence");
+        const refused = await refusedLog(c.runId);
+        assert.deepEqual(refused.map((e) => [e.reason, e.level, e.detail]), [["limit", "warn", { kind: "fetch", seq: c.seq, cause: "limit" }]]);
+        for (const k of keysOf(c.runId)) resolveApproval(k, { approved: false, source: "user" });
+        await Promise.all(waiting);
+    } finally { c.unhost(); }
+});
+
+test("run log: the person's plain Deny is task-ask denied, never task-ask-refused", async () => {
+    const c = run();
+    try {
+        const o = call(c);
+        await flush();
+        resolveApproval(keysOf(c.runId)[0], { approved: false, source: "user" });
+        await o;
+        const log = await consentLog(c.runId);
+        assert.deepEqual(log.map((e) => [e.kind, e.reason]), [["task-ask", "denied"]]);
+        assert.deepEqual(log[0].detail, { kind: "fetch", seq: c.seq });
+    } finally { c.unhost(); }
+});
+
+test("run log: the person's Approve is one task-ask allowed record, whole object by equality: level info, ms the wait", async () => {
+    const c = run();
+    try {
+        const o = call(c);
+        await flush();
+        mock.timers.tick(1234);   // the person answers after 1234 ms, so a record writing 0 in place of the wait fails
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        assert.equal((await o).allowed, true);
+        const log = await consentLog(c.runId);
+        assert.equal(log.length, 1);
+        assert.deepEqual(log[0], { t: log[0].t, run: c.runId, origin: "worker", subsystem: "consent", kind: "task-ask", reason: "allowed", ms: 1234, detail: { kind: "fetch", seq: c.seq } }, "the whole record: no level (info), ms the 1234 ms wait, never task-ask-refused");
+    } finally { c.unhost(); }
+});
+
+test("run log: past a task's 64 the closing record stays task-ask limit, the kind telling it from the 8-waiting refusal", async () => {
+    const c = run("refuse");
+    try {
+        for (let i = 0; i < MAX_ASKS_PER_STEP + 2; i++) await settledNow(call(c));
+        const log = await consentLog(c.runId);
+        assert.equal(log.filter((e) => e.kind === "task-ask-refused").length, MAX_ASKS_PER_STEP, "each of the 64 names option");
+        assert.deepEqual(log.slice(MAX_ASKS_PER_STEP).map((e) => [e.kind, e.reason]), [["task-ask", "limit"], ["task-ask", "limit"]]);
+    } finally { c.unhost(); }
+});
+
+test("run log: a refused cause that is not option, rest or limit never becomes a task-ask-refused record with a free-text reason", () => {
+    assert.deepEqual(taskAskLogOf("denied", "option"), { kind: "task-ask-refused", reason: "option", cause: "option" });
+    assert.deepEqual(taskAskLogOf("denied", "rest"), { kind: "task-ask-refused", reason: "rest", cause: "rest" });
+    assert.deepEqual(taskAskLogOf("denied", "limit"), { kind: "task-ask-refused", reason: "limit", cause: "limit" });
+    for (const forced of ["Option", "the person said no", "rest ", "", undefined])
+        assert.deepEqual(taskAskLogOf("denied", forced), { kind: "task-ask", reason: "denied" }, `cause ${JSON.stringify(forced)} falls back to task-ask with the state`);
+    assert.deepEqual(taskAskLogOf("allowed", undefined), { kind: "task-ask", reason: "allowed" });
+});
+
+test("run log, as the model reads it (ml.current.log): the whole task-ask-refused record by equality, with no key, tab, origin or run", async () => {
+    const c = run("refuse");
+    try {
+        await settledNow(call(c));
+        const raw = (await consentLog(c.runId))[0];
+        // The model's view of its own run: the worker reads that run's records (runLog.forRun) and passes them through currentLogRecords.
+        const seen = currentLogRecords((await globalThis.__mlRunLog.all()).filter((e) => e.run === c.runId));
+        assert.deepEqual(seen, [{ ts: raw.t, level: "warn", subsystem: "consent", kind: "task-ask-refused", reason: "option", detail: { kind: "fetch", seq: c.seq, cause: "option" } }]);
+        for (const k of ["key", "tab", "origin", "run"]) assert.equal(k in seen[0], false, `no ${k}`);
     } finally { c.unhost(); }
 });

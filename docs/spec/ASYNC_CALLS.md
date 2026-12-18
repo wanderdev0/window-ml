@@ -1572,12 +1572,23 @@ tagged: a stated limit.
 
 ### The run log
 
-Subsystem `ask` (lowercase slugs, or the record is dropped):
-- `task-ask`: a task ask was raised (the task id, the kind, the step).
-- `task-ask-answered`: it settled (its `state`, and `by`, `rest` or `taskEnd` when set).
-- `task-ask-refused`: a call refused with no card, with `cause` `rest` or `option`.
+Subsystem `consent`, the attached ask's (lowercase slugs, or the record is dropped). Raising a task ask writes nothing;
+each settle writes one record, level `warn` unless allowed:
+- `task-ask`: a task ask settled, `reason` its `state`, `detail` `{ kind, seq }`, `ms` how long it waited. A person's
+  Deny is `task-ask` `denied`.
+- `task-ask` with `reason` `ended`: a stored ask settled at the next worker start, `detail` `{ kind, end }`, `end` its
+  `taskEnd` (rows 23, 24).
+- `task-ask-refused`: a call refused with no card, `reason` and `detail.cause` the ask's `refused`, verbatim: `option`
+  (row 5), `rest` (row 6) or `limit` (the run's 8 waiting, row 31); `detail` `{ kind, seq, cause }`. N later calls
+  refused give N records. An unknown cause is never written: the record falls back to `task-ask` with the state.
+- Past a task's 64, each refused call writes `task-ask` `limit`, one record per call though the task keeps one closing
+  ask (row 32). The kind tells it from the 8-waiting `task-ask-refused` `limit`.
 
-A policy that decides a task's call without a card is recorded as it is for an attached call.
+The model reads these records through `ml.current.log`, without `key`, tab, origin or run (`currentLogRecords`); the
+cause it reads there is the one its cell's error already named.
+
+A log written before `task-ask-refused` existed records a no-card refusal as `task-ask` `denied`, which cannot be told
+from a person's Deny. It is not migrated.
 
 ### The card (slice 2, the small-fixes lane)
 
@@ -1619,8 +1630,8 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 3. The same after the turn ended (the run gone from the asks' map): the card still shows.
 4. A detached isolated-world `exec`'s call that asks, inside its turn (after the step's DONE): the card shows.
 5. `on_ask: "refuse"`: a call that would ask is refused with "refused without asking: this task was detached with
-   on_ask \"refuse\"", no card, one born-settled record (`refused: "option"`), and one `task-ask-refused` record with
-   `cause: "option"`.
+   on_ask \"refuse\"", no card, one born-settled record (`refused: "option"`), and one run-log record, `consent`
+   `task-ask-refused`, `reason` and `detail.cause` `option`.
 6. Deny the rest: this call and a later would-ask call of the same task are refused, the later one with "refused: the
    person denied this task's remaining calls that need approval", no card, `cause: "rest"`; another task's call still
    asks.
@@ -1644,7 +1655,9 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 19. Past 64 asks, one task's next call settles `limit`.
 20. The `on_ask` parameter is offered only where `expect_ms` is; elsewhere the tool definitions are byte-identical.
 21. The detach texts carry the one sentence for each value, and nothing else changes.
-22. The run log holds `task-ask` and `task-ask-answered` for rows 1 and 2.
+22. The run log holds one `consent` `task-ask` record per settled ask, `reason` its state (row 2's Deny: `denied`);
+    rows 5, 6 and 31 each hold `task-ask-refused` with their cause, one per refused call, and a person's Deny never
+    does; read through `ml.current.log`, the record carries no `key`, tab, origin or run.
 23. Evict the worker while a task ask waits: the cell reads "ml.<name>: the extension restarted before this call
     answered. It may not have run." within 5 s and carries on (the relay's text, the fix PR's row for an attached
     cell), and the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start.
