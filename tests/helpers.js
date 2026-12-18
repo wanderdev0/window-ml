@@ -154,6 +154,9 @@ function workerTimers() {
     };
 }
 
+/** The browser-session token an eviction the helper plays finds in storage.session (browser-session.ts). */
+const EVICTION_TOKEN = "ab".repeat(16);
+
 // Loads background.js. `onFetch` receives { url, opts, body } (body already
 // JSON-parsed for requests that have one) and returns a response stub.
 // `commandShortcut` is what chrome.commands reports as CURRENTLY bound for the HUD
@@ -163,9 +166,15 @@ function workerTimers() {
 // `holdRestore` is a promise the worker's read of ALL of local storage (its run restore) waits on.
 function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {} }) {
     // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
-    // such rows always have: the mark that this browser session has run a worker is there (browser-session.ts). A restart
-    // passes `session` (an empty one) itself.
-    const session = sessionGiven ?? (Object.keys(local).some((k) => k.startsWith("ml_bgrun_")) ? { ml_sessions_browser_seen: true } : {});
+    // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
+    // snapshot this browser session wrote is stamped with (browser-session.ts): every seeded snapshot is given it, one copied
+    // from an earlier worker in the test included.
+    // A restart passes `session` (an empty one) itself, and an unstamped snapshot then plays one from before the stamp.
+    const seeded = Object.keys(local).some((k) => k.startsWith("ml_bgrun_"));
+    const session = sessionGiven ?? (seeded ? { ml_sessions_browser_seen: true, ml_browser_token: EVICTION_TOKEN } : {});
+    if (sessionGiven === undefined && seeded) {
+        local = Object.fromEntries(Object.entries(local).map(([k, v]) => [k, k.startsWith("ml_bgrun_") && v && typeof v === "object" ? { ...v, browser: EVICTION_TOKEN } : v]));
+    }
     const calls = [];
     // chrome.runtime.connectNative: each host name asked for, in order. With `onNative(name, end)`, the test plays the
     // native host: `end.send(msg)` delivers a message to the worker's port, `end.close(why)` disconnects it, and the
@@ -377,8 +386,12 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     remove: async (keys) => { const ks = Array.isArray(keys) ? keys : [keys]; const changes = Object.fromEntries(ks.filter((k) => k in localStore).map((k) => [k, { oldValue: localStore[k] }])); for (const k of ks) delete localStore[k]; fireChanged(changes, "local"); },
                 },
                 // `sessionFails.get(keys)` / `.set(obj)`: true makes that read or write reject, as a storage error does.
+                // `sessionFails.hold(keys)`: a promise (or undefined) the read waits for before it answers, a slow storage.session.
                 session: {
                     get: async (keys) => {
+                        // Awaited only when a hold is set: an extra tick on every read reorders the release tests.
+                        const held = sessionFails.hold?.(keys);
+                        if (held) await held;
                         if (sessionFails.get?.(keys)) throw new Error("storage.session unavailable");
                         return Object.fromEntries((keys == null ? Object.keys(sessionStore) : Array.isArray(keys) ? keys : [keys]).filter((k) => k in sessionStore).map((k) => [k, structuredClone(sessionStore[k])]));
                     },
@@ -1150,7 +1163,7 @@ async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaMode
                 // The spend chip asks the worker to price a session's calls; `priceCalls(calls)` plays the worker.
                 else if (type === "PRICE_CALLS") cb(priceCalls ? { data: priceCalls(msg.payload.calls) } : { data: null });
                 else if (type === "DUMP_HOUSEKEEPING") { hkCalls.push(msg.payload); cb({ data: hkEvents }); }
-                else if (type === "PYTHON_EXEC") { pyCalls.push(msg.payload); cb({ data: typeof pythonExec === "function" ? pythonExec(msg.payload) : (pythonExec || { ok: true, value: 42, stdout: "" }) }); }   // background wraps: { data: PyResult }
+                else if (type === "PYTHON_EXEC") { pyCalls.push(msg.payload); const r = typeof pythonExec === "function" ? pythonExec(msg.payload) : (pythonExec || { ok: true, value: 42, stdout: "" }); if (r && typeof r.then === "function") r.then((v) => cb({ data: v })); else cb({ data: r }); }   // a promise answers when it settles (a run still going)   // background wraps: { data: PyResult }
                 // The site lists. `siteAccess(payload)` plays the worker (a real bundle's SITE_ACCESS, edits included);
                 // `siteLists` only answers a read with fixed lists.
                 else if (type === "SITE_ACCESS" && siteAccess) Promise.resolve(siteAccess(msg.payload || {})).then((r) => cb(JSON.parse(JSON.stringify(r ?? null))));
@@ -1224,4 +1237,4 @@ function pageKey(origin, hash) {
     return "pg_" + require("node:crypto").createHash("sha256").update(`${origin}\n${hash}`).digest("base64url");
 }
 
-module.exports = { pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };
+module.exports = { EVICTION_TOKEN, pageKey, ownRepo, FakeMessageChannel, FakeMessagePort, FakeMessageEvent, jsonResponse, htmlResponse, streamResponse, binaryStreamResponse, loadBackground, loadPageWorld, loadDomWorld, loadSidebarWorld, closeSidebarWorlds, loadDotEnv };

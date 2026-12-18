@@ -44,6 +44,7 @@ page-hosted one. Several stores exist once per host.
 | The `ml.sh` calls that ran, as the host resolved them, and what an undescribed one did to its operands (what a `propose_manifest` card reads and its evidence run re-runs and checks) | `ranByRun` (`sw-shell-call.ts`, memory, 64 per run, 32 runs); declared `shell.ran` | no: an eviction loses them, and a draft then has no evidence | `shell.ran` |
 | Large stored values (fetched tables) | `ml-values` IndexedDB (`ValueStore`): a row per value, claimed per session, over a blob kept once per SHA-256 | yes | `pointers` (the join reads both stores) |
 | The files a session's runs wrote under `/files/agent/`, and the writes discarded unwritten | `ml-agent-files` IndexedDB (`AgentFiles`, `agent-files.ts`): a node per file and folder, a blob per file, the newest 50 discard notes per session; written by the offscreen document's reader at each commit, deleted by the worker with the session (`sw-agent-files.ts`), kept when archived | yes | `session.files` |
+| The writes discarded unsaved that the model has not yet been told of | `ml_files_lost:<runId>` (session storage; `sw-files-lost.ts`): the newest 50 entries per run, written by the worker at each discard, read at a turn's start and removed once the run's snapshot or saved history holds the line; deleted with the session | yes, until the browser restarts | `run.filesLost` (worker realm; audience model) |
 | `@pt` / `@box` tokens | `pointRegistry`, `boxRegistry` (`util.ts`, page) | no; die on navigation, unannounced | `page.points`, `page.boxes` (page realm) |
 | The answer set (what the run hands the person) | page-hosted run: `answerSets` (`tool-exec.ts`, page), reset each turn; worker-built run: `sets` (`worker-answer.ts`, worker), reset each turn | worker-built: `ml_answer:<runId>` (session storage) | `run.answer` (page realm for a page-hosted run, worker realm for a worker-built one) |
 | Queued steering messages (the mailbox) | background: `runInboxes` (live turn only); page: `AgentControl.inbox` | no | `mailbox` |
@@ -216,6 +217,49 @@ namespace is recreated, which is how a loss is noticed (`benchLost`).
 
 The questions for persisting per run are in the spec's "Python state persists per run".
 
+## A run's tab id: where it comes back, and who reads it
+
+A run's tab id outlives the worker in two stores, and comes back from each only for the browser session that gave it
+(PRIVACY_MODE.md, "A run's tab id and its pages"): a run's snapshot (`ml_bgrun_<runId>`, stamped with the
+`storage.session` token `ml_browser_token`; `hydratePersistedRuns` voids an id with another stamp, none, or in a new
+browser session, and drops its `leftTabs`), and a session row's `page.tabId` (IndexedDB, kept on restore only when
+`ml_row_tabs` in `storage.session` names that id for that row, and the tab is open; an unarchived row's entry is
+cleared). Past that, a positive id a reader finds is the run's own tab in this browser session. Every reader, as of
+#2387, with how it judges privacy mode: **run** is `runCovered` (the tab, or any page URL recorded for the run), **id**
+is the tab alone, **URL** is the stored URL of a run with no tab, **none** reads no page content or acts on no page,
+**unchecked** acts on the tab with no privacy check.
+
+| Reader | What it does with the tab | Privacy |
+| --- | --- | --- |
+| `currentEnv` (`sw-current-env.ts`), gate 6 | the tab's URL and its approval, to the model | run |
+| `sendTool` gate 1 (`sw-run-host.ts`) and `delegateSend`'s send (`delegate-send.ts`) | a page tool's call, answer, verify, the turn's finish | run |
+| `delegateSend` for any other message (`ADOPT_RUN_NOW`, `adoptOnTab`) | registers the run's toolset in the page | id (a stated limit) |
+| `snapshot` / `askPage` (`sw-run-state.ts`) | asks the page for its state; a covered run reads as one with no tab | run |
+| `site.levels` (`sw-site-access.ts`) | the tab's origin and its levels; none for a closed tab | run, through `snapshot` |
+| the task list's `covered` (`sw-task-feed.ts`) | hides a run's task summaries | run |
+| `tabUrlNow` (`page-url-shown.ts`), `workerReadonlyMl` (`sw-run-host.ts`) | the URL tools resolve against and the read-only survey reads | id; URL with no tab |
+| `toPage`, `tab.screenshot` (`sw-sessions.ts`, `session-commands.ts`) | asks or captures the page for a session command | id |
+| `userRunAction` (`sw-run-start.ts`), `sw-tasks.ts` turn start | adopt and host a turn on the tab | id (`placementRefusal`) |
+| `moveRun`, `applyLiveMove` (`move-run.ts`) | the page a run leaves, in its note | id; URL with no tab |
+| `resumeDetached` (`sw-sessions.ts`) | the note of the page a run resumed with no tab was on | URL |
+| `execRoute` (`sw-run-host.ts`) | the tab's URL, for where an approved exec runs | unchecked |
+| `run.page` state (`sw-runs.ts`) | the tab and its URL, to the inspector | unchecked |
+| `page.highlight` (`session-commands.ts` → `sw-sessions.ts`) | a message to the page | unchecked |
+| `tellStop` (`sw-run-host.ts`) | `CANCEL_TOOL_IN_PAGE` | unchecked |
+| `noteRunLine`, `noteRefusedTurn` (`sw-run-start.ts`), `announceTasks` (`sw-task-rows.ts`) | a note to the tab's card | unchecked |
+| `SHELL_LISTENING` replay, `CONTENT_READY` re-adopt (`background.ts`) | the run's history to, and its tools into, the tab that asks | unchecked; id at the inject |
+| `handOverOnRevoke` (`nav-handover.ts`) | the tab's top-frame URL, at startup | unchecked |
+| owner checks: `DETACH_RUN`, cancel, `PAGE_TURN` (`background.ts`, `sw-page-turn.ts`), the start's owner check (`sw-run-host.ts`), `moveRun`'s live checks | compares the id with the sender's tab; acts on no page | none |
+| `runLacksTab` (`sw-release.ts`), `hasTab` (`sw-task-rows.ts`), `runHasNoTab`, `stateKeyFor` (`sw-runs.ts`) | whether the tab exists, or which tab a state read is for | none |
+| `canPeek` (`native/snapshot.ts`), `chat/grants.ts`, `chat/host-services.ts` | UI flags from a row's `page.tabId` | none |
+
+The "unchecked" rows are a probe list for the red team, not a finding: with the two stores above, their id is the run's
+own tab. No check enforces this table. A grep ratchet was weighed and not built: it would see `bgRuns.get(…).tabId` and
+its kin, but not an alias (`const snap = bgRuns.get(id)`, about forty of them) nor a tab id passed as a parameter (the
+turn's `tabId` in `sw-run-host.ts`), so it would read as coverage it does not give. Only the compiler (property access
+on the run snapshot's, the inbox's and `SessionSummary.page`'s types) could make it complete. A new reader of a run's
+tab id gets a row here.
+
 ## Copies that can disagree
 
 - **Run history, three:** `bgRuns`, `ml_bgrun_<id>`, the session store's `history`. The step and seq bases reach `bgRuns`
@@ -266,7 +310,7 @@ hold live network handles: neither shown nor evaluated).
 Each realm's bundle has its own registry (`src/state-registry.ts`); a snapshot asks the realm that holds the run.
 Declared so far, in the worker: `run.init`, `run.sub`, `run.model`, `run.interrupted`, `run.mailbox`, `run.pointers`,
 `run.page`, `run.messages`, `run.input`, `run.files`, `grants.turn` (`sw-runs.ts`), `run.values` (`sw-values.ts`), `run.approvals`, `grants.call`, `grants.fetch`, `grants.credentialedFetch` (`sw-consent.ts`),
-`run.log` (`sw-run-log.ts`), `session.title` (`sw-sessions.ts`), `site.levels` (`sw-site-access.ts`: the site in the run's tab, its three levels, read for a `tabId`), `run.startAsk`, `run.startApproval`, `run.personTurn`, `site.startDenials`, `site.agentOpened`, `site.notStarted` (`sw-start-approval.ts`), `run.meta`, `run.current` and `run.in-flight` (`sw-runs.ts`), `policies.global` and `policies.run` (`sw-policies.ts`), `manifests.global` and `manifests.workspace` (`sw-manifests.ts`), `libraries.global` (`sw-libraries.ts`), `session.energy` (`sw-energy.ts`). In the worker also `run.answer` (`worker-answer.ts`) for a run it built, declared `heldOnly` so the panel lists it only for a run whose set it holds, and a page-built run's row is the page's. In the page: `run.answer` (`run-delegation.ts`),
+`run.log` (`sw-run-log.ts`), `session.title` (`sw-sessions.ts`), `site.levels` (`sw-site-access.ts`: the site in the run's tab, its three levels, read for a `tabId`), `run.startAsk`, `run.startApproval`, `run.personTurn`, `site.startDenials`, `site.agentOpened`, `site.notStarted` (`sw-start-approval.ts`), `run.meta`, `run.current` and `run.in-flight` (`sw-runs.ts`), `policies.global` and `policies.run` (`sw-policies.ts`), `manifests.global` and `manifests.workspace` (`sw-manifests.ts`), `libraries.global` (`sw-libraries.ts`), `session.energy` (`sw-energy.ts`), `run.filesLost` (`sw-files-lost.ts`). In the worker also `run.answer` (`worker-answer.ts`) for a run it built, declared `heldOnly` so the panel lists it only for a run whose set it holds, and a page-built run's row is the page's. In the page: `run.answer` (`run-delegation.ts`),
 `page.points`, `page.boxes` (`util.ts`), and for a page-hosted run `run.messages`, `run.pointers`, `run.mailbox`
 (`page-run-state.ts`), asked of the run's tab with `RUN_STATE_IN_PAGE` (`sw-run-state.ts`). An id is unique per realm,
 not overall: both hosts declare the same member of a run. Each realm

@@ -10,6 +10,7 @@ import { notifyingCommits } from "../src/session/files-list-serve.ts";
 import { fsCallFor } from "../src/sw/sw-fs-call.ts";
 import { isoServer } from "../src/sw/iso-channel.ts";
 import { mlFs } from "../src/ml/ml-fs.ts";
+import { snapshotOf } from "./hide-snapshot.mjs";
 
 const enc = new TextEncoder();
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
@@ -28,6 +29,10 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
  *   function giving it at each ask, for a row that changes the setting mid-write
  * @param o.storageFree the browser's estimate of its free storage, in bytes, or null for none (the reader's
  *   `storageFree`); absent, the reader has none
+ * @param o.hidden the hide rule (`(session, path) => boolean`, the reader's `hidden`), read at each ask; absent, nothing is hidden
+ * @param o.onLost the reader's `onLost`: each write a channel's end discarded unsaved (`LostWrite`)
+ * @param o.storeHidden the store's own rule alone (`(session, path) => boolean`, the reader's `hiddenAt` snapshot), taking
+ *   precedence over `hidden` there; with `hidden` absent too, the reader's own check is off and the store alone holds
  * @returns `fs` (ml.fs), `ask` (the world's raw channel, as a script that bypasses the facade would call it), `serve`
  *   (the iso server), `server` (the offscreen side), `sent` (every message the relay sent), `end` (the exec's end),
  *   `relay` (the worker's side, with `noSpace()`),
@@ -35,7 +40,7 @@ const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
  *   server reported), and with `agent`, `put(session, path, bytes)`, which commits a file at a reader path
  *   (`agent/x.txt`) as an earlier run did, `get(session, path)`, its bytes or null, and `usage(session)`, its stored total
  */
-export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes, storageFree } = {}) {
+export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false, writes = false, workerWrites = writes, bindingWrites = writes, quotaBytes, storageFree, hidden, storeHidden, onLost } = {}) {
     if (workerWrites || bindingWrites) agent = true;
     const data = {}, rows = {};
     for (const [s, files] of Object.entries(sessions)) {
@@ -48,7 +53,7 @@ export function fsOver({ sessions = {}, forms = [], runId = "s1", agent = false,
     }
     const source = { attached: async (s) => rows[s] ?? [], blob: async (k) => new Blob([data[k]]), secretForms: async () => forms };
     const store = agent ? new AgentFiles({ idb: new IDBFactory(), dbName: "mlfs" }) : undefined;
-    const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}), ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}) });
+    const reader = new RangedReader({ source, now: () => 1000, ...(store ? { agent: store } : {}), ...(quotaBytes !== undefined ? { quotaBytes: typeof quotaBytes === "function" ? quotaBytes : async () => quotaBytes } : {}), ...(storageFree !== undefined ? { storageFree: async () => storageFree } : {}), ...(hidden ? { hidden: async (s, p) => hidden(s, p) } : {}), ...(store ? { hiddenAt: snapshotOf(storeHidden ?? hidden ?? (() => false)) } : {}), ...(onLost ? { onLost } : {}) });
     const put = async (session, path, bytes) => {
         const ch = reader.openChannel("files");
         ch.setSession(session);

@@ -19,11 +19,13 @@ import { calmEntered, focusMode, groupAllTools } from "../sidebar/store";
 import type { PlatformPrefs } from "./platform";
 import { CODE_DEFAULT, CODE_SIZES } from "../native/text-size";
 import { placePins } from "./pin-order";
+import { groupsFrom, groupsToStore, type SessionGroup } from "./session-groups";
+import { defineState } from "../state-registry";
 import { readVisionChoices, withVisionChoice, type VisionChoices } from "../vision-choice";
 import { hasBaseline, markSeen, readStateFrom, throttledWriter, type ReadState } from "./read-marks";
 
 /** Preference keys, under the platform's own namespace. */
-export const CALM_KEY = "view.calm", LIST_KEY = "view.list", FOLDED_KEY = "view.folded", PANE_KEY = "view.pane", PINNED_KEY = "view.pinned", READ_KEY = "view.read", PINNED_MODELS_KEY = "view.pinnedModels", CODE_KEY = "view.codeSize", GROUP_ALL_KEY = "view.groupAll", LOG_OPEN_KEY = "view.log", STATE_OPEN_KEY = "view.state", DOCK_KEY = "view.dock", PANEL_FS_KEY = "view.panelSize", DISMISSED_KEY = "view.dismissed", TAB_GROUPS_KEY = "view.tabGroups", THEME_KEY = "view.theme", TARGET_KEY = "view.target", KEYS_KEY = "view.keys", VISION_KEY = "view.vision";
+export const CALM_KEY = "view.calm", LIST_KEY = "view.list", FOLDED_KEY = "view.folded", PANE_KEY = "view.pane", PINNED_KEY = "view.pinned", READ_KEY = "view.read", PINNED_MODELS_KEY = "view.pinnedModels", CODE_KEY = "view.codeSize", GROUP_ALL_KEY = "view.groupAll", LOG_OPEN_KEY = "view.log", STATE_OPEN_KEY = "view.state", DOCK_KEY = "view.dock", PANEL_FS_KEY = "view.panelSize", DISMISSED_KEY = "view.dismissed", TAB_GROUPS_KEY = "view.tabGroups", THEME_KEY = "view.theme", TARGET_KEY = "view.target", KEYS_KEY = "view.keys", VISION_KEY = "view.vision", SESSION_GROUPS_KEY = "view.sessionGroups";
 
 /** Is the page in calm view? Read it in a render to re-render when it changes. */
 export const calm = signal(true);
@@ -74,6 +76,28 @@ export const foldedRuntimes = signal<ReadonlySet<string>>(new Set());
  * is gone simply draws nothing, and stays stored in case the session comes back (an offline runtime reconnecting).
  */
 export const pinned = signal<ReadonlySet<string>>(new Set());
+
+/**
+ * SESSION GROUPS, in the order they are drawn (docs/spec/SESSION_GROUPS.md). THIS DEVICE'S alone, like the pins' order:
+ * a group's name, colour, fold and members are kept in this device's preferences under `view.sessionGroups`, and
+ * reach no runtime, hub, other device, backup, export or model. Declared in the state registry below with audience
+ * `never`, which is that sentence made checkable.
+ */
+export const sessionGroups = signal<readonly SessionGroup[]>([]);
+defineState({
+    id: "chat.sessionGroups", scope: "browser", realm: "page", audience: "never", lostOn: [],
+    describe: "This device's session groups (name, colour, fold, members). Kept in this device's preferences only; it reaches no runtime, backup, export or model.",
+});
+
+/** Change the groups with one of `session-groups.ts`'s pure edits, and keep the result on this device. */
+export function editGroups(fn: (groups: readonly SessionGroup[]) => SessionGroup[]): void {
+    const next = fn(sessionGroups.value);
+    sessionGroups.value = next;
+    store?.set(SESSION_GROUPS_KEY, groupsToStore(next));
+}
+
+/** A fresh group id. Random, so two devices that each make a group never collide if sync ever exists. */
+export const newGroupId = (): string => `g${Math.random().toString(36).slice(2, 10)}`;
 
 /**
  * What this device has seen of each session (read-marks.ts): the baseline, taken the first time this device loaded
@@ -169,6 +193,7 @@ export function installViewPrefs(prefs: PlatformPrefs): void {
     foldedRuntimes.value = new Set(Array.isArray(f) ? f.filter((x) => typeof x === "string") : []);
     const p = prefs.get<string[]>(PINNED_KEY);
     pinned.value = new Set(Array.isArray(p) ? p.filter((x) => typeof x === "string") : []);
+    sessionGroups.value = groupsFrom(prefs.get<unknown>(SESSION_GROUPS_KEY));
     const rawRead = prefs.get<unknown>(READ_KEY);
     readState.value = readStateFrom(rawRead, Date.now());
     // The baseline is taken ONCE: stored now, so the next load (and a stored mark from before it existed) finds it.

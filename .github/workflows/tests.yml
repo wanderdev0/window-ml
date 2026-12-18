@@ -684,14 +684,20 @@ jobs:
       # for a window (the narrated demos, E2E_HEADFUL=1) so such a run fails on its assertion, not on DISPLAY.
       - name: Run E2E
         run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/3
-      # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots. Without it
-      # a failure that only reproduces on CI is guesswork (the addresses test failed #235 three times and passed on
-      # this Mac every time). `gh run download <run> -n e2e-results-<shard>` fetches it.
+      # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots, and the
+      # fake-LLM request log fake-log.mjs attaches (every chat request's body and arrival time, and the script step
+      # it took) to any test that failed or passed on retry. Uploaded on a flaky-pass run too, where the shard is
+      # green: `always()` with no files found ignored, so a clean shard uploads nothing. Without it a failure that
+      # only reproduces on CI is guesswork (the addresses test failed #235 three times and passed on this Mac every
+      # time). `gh run download <run> -n e2e-results-<shard>` fetches it.
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: always()
         with:
           name: e2e-results-${{ matrix.shard }}
-          path: test-results/
+          path: |
+            test-results/
+            !test-results/.last-run.json
+          if-no-files-found: ignore
           retention-days: 7
 
   # ONE `e2e` status for the three shards, so a PR still has a single e2e check to read (and to require). It
@@ -872,7 +878,31 @@ jobs:
       # whether the app still packages, which the debug build above already answers.
       - name: Assemble the release APK
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+        run: |
+          set -uo pipefail
+          out="$(mktemp)"
+          for attempt in 1 2 3; do
+            rc=0
+            ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a 2>&1 | tee "$out" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "assembleRelease attempt $attempt: succeeded"
+              exit 0
+            fi
+            if ! grep -q 'status code 429' "$out"; then
+              echo "assembleRelease attempt $attempt: failed (exit $rc), no 429 in output; not retrying"
+              exit "$rc"
+            fi
+            echo "assembleRelease attempt $attempt: failed with status code 429 (exit $rc)"
+            if [ "$attempt" -eq 1 ]; then
+              echo "waiting 60 s before attempt 2"
+              sleep 60
+            elif [ "$attempt" -eq 2 ]; then
+              echo "waiting 240 s before attempt 3"
+              sleep 240
+            fi
+          done
+          echo "assembleRelease: all 3 attempts failed with status code 429"
+          exit 1
         working-directory: mobile/android
       # Published as a RELEASE ASSET, not a build artifact: an artifact is a zip behind a GitHub login, and a phone
       # downloading it with one tap is the whole point. One rolling tag, deleted and remade so it points at the commit

@@ -767,8 +767,8 @@ narrower, the error names the form that works.** Written by the session-store la
 `docs/spec/SESSION_HISTORY_STORE.md` §6a, with the coordinator's rulings of the same day. It amends items 1, 4 and 6 of
 "The mount", the restart in "A kernel death", slice 3's "Python" paragraph, "The files API" (whose `ml.files` it
 replaces) and the quota's open question. BUILT (2026-11-22): the reader's read side (slice 1 below, #2048), its
-wiring and scrub (#2058), and the Python mount (#2026). Not built: `ml.fs` (session-store's next PR, ruling 54), the
-write side and the quota, and the file browser.
+wiring and scrub (#2058), and the Python mount (#2026). BUILT later: `ml.fs`'s reads, the write side and the quota;
+`ml.fs`'s writes, built and switched on ("Deferred", under "Writes"). Not built: the file browser.
 
 **Why it changes.** The mount above is eager: every file's bytes reach the worker at interpreter start, one times the
 directory, up to three times once cells read it (item 6), against a worker that dies at a 2.6 GB JS heap. A
@@ -863,7 +863,8 @@ own files without asking (the coordinator, 2026-11-20 to 22; this said they join
 members follow "The layout": a write under `/files/agent/` runs free, as a cell's would ("Lifetime and quota"); a
 write anywhere else, the root and the person's files (`attached/`), is refused with `EROFS`, as the mount refuses it
 (item 2); a delete follows `ml.files.remove`'s rule (below), which
-keeps a cited file's frozen version. A write member in a survey takes the survey out of the dialect, as any other
+keeps a cited file's frozen version (none under `agent/` is cited today: "Cited under `agent/`", in "Open"). A
+write member in a survey takes the survey out of the dialect, as any other
 effect does. Extending the dialect carries what docs/dev/readonly-exec.md, "The rule for extending the dialect",
 requires: adversarial tests that try to reach a write, a path outside the session, a handle used after `close`, and a
 method smuggled as a value (`ml.fs.readFile` passed as a callback), each `NotInDialect`, `Denied` or inert; halting
@@ -936,7 +937,8 @@ builder tests each:
   `createReadStream` left this list; it is a member, as "`ml.fs`" under rulings 22 and 23 has it;
 - `watch`, `watchFile`, `unwatchFile`;
 - `fchmod`, which `fs/promises` does not have;
-- `mkdtemp` until the write members land (then a member over `mkdir`, the coordinator's ruling on B.4). `statfs` left
+- `mkdtemp` left this list on 2026-12-16: it is a member over `mkdir` (the coordinator's ruling on B.4), switched on
+  with the other writes ("The name changes", under "Writes"). `statfs` left
   this list on 2026-12-08: it is a member ("Space and mounts", below). AMENDED 2026-11-20: `cp` left this list; it is a member (the table above), since ruling 36's
   dump and ML_TABLE.md's byte-exact copy are `ml.fs.cp`. `opendir` left it too (the coordinator's ruling): it is a
   member, paging its entries, as "`ml.fs`" under rulings 22 and 23 has it;
@@ -1026,8 +1028,11 @@ preview, like any other exec value.
   The reader's write side stays a transaction that commits atomically over all of
   its files, so committing every write of a cell together when it succeeds stays one switch away.
 - **A worker evicted mid-file.** A commit is atomic: an uncommitted file's pending part is discarded when its writer
-  goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the next turn's start message
-  says which file was not written (NOT BUILT). Nothing is half-written. An open that truncates (Python's `w`, `w+`)
+  goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the model is told which file was not
+  written: it reads a line naming the file at its next step when a turn is live, else at the start of the next turn
+  (BUILT 2026-12-18; `src/sw/sw-files-lost.ts`). Its parked entries leave storage only once the line is stored (the
+  step's snapshot, or the history a turn saves when it ends or fails), so the line can be read twice if the worker dies between the
+  step that reads it and that write, and is lost only with a browser restart. Nothing is half-written. An open that truncates (Python's `w`, `w+`)
   replaces the file at its writer's close too, never at the open: a cell that dies between the two leaves the file as it
   was (BUILT; the mount holds the open's truncate for the writer, `src/python/files-mount.ts`). BUILT: each discard is a
   run log record (`files` `discarded`, its path) and a stored note of the path and the time, the newest 50 per session,
@@ -1043,17 +1048,40 @@ preview, like any other exec value.
   lands at that path when it commits, recreating it, while the renamed file keeps the bytes it had. A commit whose
   folder another transaction removed first fails whole (`ENOENT`).
 - **Deferred** (the coordinator's call, 2026-11-23, to free reviewers for the `ml.fs` dialect entry; not built and not
-  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07 and SWITCHED OFF:
-  the file writes (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`,
-  `writeFile` and `truncate`), each a transaction of one on the reader. Two switches hold them off until the red-team
-  pass over #2299 and the name-change PR together, the worker's (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`,
-  `src/ml/ml-fs.ts`); with either off, `ml.fs` only reads. Not built: the name changes (`mkdir`, `rmdir`, `rm`,
-  `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`).
-  (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
-  discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
+  scheduled until Shane asks). (1) `ml.fs`'s write members and their parity rows. BUILT 2026-12-07: the file writes
+  (`writeFile`, `appendFile`, `truncate`, `open` with a write flag, and the handle's `write`, `writeFile` and
+  `truncate`), each a transaction of one on the reader. BUILT 2026-12-16: the name changes (`mkdir`, `rmdir`, `rm`,
+  `unlink`, `rename`, `copyFile`, `cp`, `mkdtemp`; "The name changes", below). Two switches gate them, the worker's
+  (`fsWrites`, `src/sw/iso-channel.ts`) and the binding's (`mlFs(call, { writes })`, `src/ml/ml-fs.ts`); with either
+  off, `ml.fs` only reads. SWITCHED ON together, from one value (`EXEC_FS_WRITES`, `src/sw/sw-current-mounts.ts`), after
+  the name changes (#2409), a folder rename that would move a hidden file (#2412), the store's own hide check (#2424),
+  the ruling on a cited file under `agent/` (#2429, "Cited under `agent/`", in "Open") and the red-team pass over
+  #2299 and the name changes together. Every text a model reads about a write came on with them and not before:
+  `MlFs`'s JSDoc and the `MlApi` `fs` line (so `agent_api_docs`), the secrets section's "Writing one back"
+  (`src/tools/secrets-docs-arm.ts`) and the `PROMPT_BUDGET.md` entry. A model never reads of a write it cannot make:
+  `agent_api_docs` is built from the JSDoc, which no switch filters, so the text and the value change together
+  (`tests/ml-fs-names.test.mjs`).
+  (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: BUILT 2026-12-18, a line
+  in the run's inbox (see "A worker evicted mid-file", above). (4) A sweep of files no session holds. It is not built
   on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
   files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
   when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).
+- **The name changes** (BUILT 2026-12-16, switched on with the file writes; `src/ml/ml-fs-names.ts`). `mkdir`,
+  `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp` and `mkdtemp` are members with Node's signatures, options and
+  error codes (`tests/ml-fs-names.test.mjs` runs one corpus on Node and on `ml.fs`). Each call is ONE transaction on
+  the reader: it commits whole or, on any error, is aborted and changes nothing, so a `cp -r` that fails part-way
+  leaves no file behind. They act only under `agent/`; a change at the root or in `attached/` is `EROFS`, and copying
+  FROM `attached/` works. A `copyFile` or `cp` stores the source's own bytes store-side, and no byte of the copy
+  passes through code; a read of the copy from code shows the fake of each registered secret, as a read of the source
+  does. A source that holds the fake as literal text is copied as that text, also onto a file that holds the value.
+  The source's hide is rechecked at commit. Departures from Node: `cp` from a `@tool:` value stays deferred (ruling
+  119), and `cp` with `filter` or a non-string source is `ERR_ML_FS_UNSUPPORTED`. `MlFs`'s JSDoc names them
+  (`rename`, with the others in its text), and `tests/ml-fs-names.test.mjs` pins that text.
+- **A failed raw `commitTx` keeps its transaction** (a stated limit, the coordinator's ruling on the #2299 red-team
+  pass, 2026-12-15). A channel caller's `commitTx` that fails leaves the transaction and its writers open, and their
+  pending bytes count in the session's room (`statfs`'s `used` includes them) until `abortTx`, the exec's end
+  (`FS_END`), a session switch, or the idle sweep (`FS_IDLE_MS`, 10 minutes, `src/session/fs-serve.ts`), which runs
+  only at the next `ml.fs` call. The members above never leave one open: each aborts its own on failure.
 
 #### Space and mounts
 
@@ -1102,7 +1130,7 @@ ask-only: nothing is added to the system prompt.
   | path | kind | exec | python | lifetime | size | used |
   | --- | --- | --- | --- | --- | --- | --- |
   | `/files/attached` | `attachments` | `r` | `r` | `this session` | null | null |
-  | `/files/agent` | `files` | `r` (`rw` once both of `ml.fs`'s write switches are on) | `rw` | `this session` | the quota | this session's files |
+  | `/files/agent` | `files` | `rw` (`r` with either of `ml.fs`'s write switches off) | `rw` | `this session` | the quota | this session's files |
   | `/tmp` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
   | `/home` | `memory` | null | `rw` | `this run; gone if the sandbox dies` | null | null |
 
@@ -1250,9 +1278,9 @@ are what the model reads.
    rule (ruling 34, "The gate"). Must not break: `ml.current`'s and `ml.sh`'s routing rows. BUILT (#2083), but for
    the dialect entry.
 3. `ml.fs` write members, the quota setting, and the parity corpus extended to them. BUILT: the reader's write side,
-   the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched off: the
-   `ml.fs` file writes and their parity rows ("Writes", "Deferred"). Not built: the name changes, then
-   `cp("@tool:…")`.
+   the store of run-made files and the quota setting, so Python's writes land. BUILT 2026-12-07, switched on with the
+   name changes: the `ml.fs` file writes and their parity rows ("Writes", "Deferred"). BUILT 2026-12-16: the name
+   changes ("The name changes"). Not built: `cp("@tool:…")`.
 4. The Python mount on route A's type over the reader, slice 3's `files` as paths, the restart's remount. Must not
    break: route A's Stop rows, rerun on this server. BUILT (#2026, the async lane): the mount, remounted at every
    cell; its design was fixed by ruling 75's one store, not by the packages measurement. Not built: slice 3's `files`
@@ -1341,7 +1369,7 @@ opening it, so nothing can swap a component between the check and the open. A pa
   served, and a close does not push.
 - Bounded sizes. An open and the before copy are bounded by a size cap (256 MB (ruled 2026-11-13), "What follows" below):
   a file over it fails the open with `EFBIG` and a sentence naming `ml.sh`, so the worker's memory is never the limit
-  that is hit.
+  that is hit. What an edit of a large file may cost, below the cap and above it: "Editing a large file", below.
 - Stop between an open and its close. The host gets the file whole or not at all (the rename above), and the cell's
   diff line says the write did not land: `a.py was not written: the cell was stopped.`
 - Hard links. A write through a descriptor whose `fstat` shows `st_nlink > 1` is refused, since it would change a file
@@ -1356,6 +1384,44 @@ and the open; a mount at, under or above a reserved prefix, at or above the home
 the archive folder or the host's config, by its resolved path; the mounted directory replaced after approval; a read
 or a close after an unmount or a disconnect; a file over the size cap; a Stop between an open and its close; a write
 through a hard link; a page or a page-started run reaching a mount.
+
+**Editing a large file** (ruled 2026-12-15, Shane: "The write problem mostly concerns me when the model tries to edit
+some very large file because it would result in a large file allocation"; the mechanisms below are NOT BUILT and
+unmeasured).
+
+- The rule. An edit costs space and time in proportion to the bytes it changes, never to the size of the file. No path
+  of ours (a commit, a before copy kept for a diff, an undo or a write review) makes a second full copy of a file over
+  the cap, in memory or on disk, without the person saying yes first. When no cheap mechanism exists, the edit asks
+  first and says there is no undo. It never copies silently, and it never fails after a large allocation.
+- What holds today. A write to a mounted real file is staged whole: the open fetched the file into the worker (the
+  before bytes are what it fetched, "A cell's edits as diffs" below), and the host's `store` writes every byte to a
+  temp file beside it and renames it into place (H5; the host's PROTOCOL.md). So it costs the file's size on disk
+  and in the worker, and it is bounded by H1's 64 MiB whole-file ceiling: a larger file answers `EFBIG` before a byte
+  moves. The shelf (`/files/`) takes a write in chunks of at most 512 KiB and composes the new version from ranges
+  over stored chunks without copying bytes ("Writes"); it keeps a before copy only of a file under the diff's cap
+  (1 MiB), and a larger file gets its size and hash before and after, no copy. A program run through `ml.sh` writes
+  the file itself: nothing of ours copies it and nothing undoes it (its snapshot is the host's question, "A cell's
+  edits as diffs" below). So nothing built today makes a second copy of a file over 64 MiB.
+- What the rule constrains when the ceiling is raised or an undo is built. Each is to be measured by the host lane
+  before this spec commits to it.
+  - Our own writes (Python's mount, `ml.fs`) pass through the host protocol, so a ranged write in place is possible,
+    with an undo record that holds only the overwritten ranges. An append's undo is a truncate. The undo record has a
+    byte bound, and an edit past it asks. A write that replaces the file whole (a `w` open, a library writer) needs no
+    copy either: the old file is kept aside under another name until the decision and removed or renamed back after
+    it, so the disk holds both versions for that time and no byte is copied. A change of length in the middle of a
+    file shifts every byte after it, whatever the undo: only an overwrite and an append are cheap in place.
+  - A program under `ml.sh` writes straight to the kernel. A copy-on-write clone costs no data only where the file
+    system gives one on the same volume (an APFS clone, a reflink on Linux; unverified). Elsewhere a clone is a full
+    copy and falls under the rule: the run asks first, or keeps no before copy and its card says so.
+  - Raising the 64 MiB ceiling with the commit still a temp file and a rename would break the rule. The ceiling is
+    raised only together with a ranged write in place or a measured copy-on-write commit.
+  - The 256 MB cap on an open and its before copy ("Bounded sizes" above) stays a ceiling on what the worker may ASK
+    for. It is not permission to copy that much.
+  - A reader counts too. A member or tool that edits by reading the whole file, changing it in memory and writing it
+    back costs the file's size with no undo involved, so an edit member built for a large file takes a range, and one
+    that cannot refuses over the cap and says so.
+- What the model is told follows the limits rule (`docs/spec/MEMORY_LIMITS.md`): every figure a model reads is true or
+  absent. No model-facing sentence is written here; its wording comes with the build.
 
 **A cell's edits as diffs.** Per cell, not per write: a script may write a file several times, so the diff is the file
 at cell start against the file at cell end.
@@ -2426,7 +2492,8 @@ rename, move and delete there).
 with its name, size, who made it (the person, run R cell N, read from disk), when it was created and last modified, its
 frozen versions, and which runs read it. Two groups, the person's files and the run's. Actions: open, download, delete,
 rename and move (writable part only), and put to disk. A storage page across sessions shows the total, the use per
-session and the quota, sorts by size and age, and deletes in bulk. Deleting a file deletes its versions.
+session and the quota, sorts by size and age, and deletes in bulk. Deleting a file deletes its versions (a cited file's frozen
+version, once any exists, is kept: see "Mutable, frozen when cited").
 
 **Owners.** This spec, the shelf, the provenance field and its sentences, the panel and the storage page: the chat-page
 lane (calm-chat-motion). The mount, the hooks and the redirect: the Pyodide lane. The restart message, the inbox notice
@@ -2474,8 +2541,9 @@ Fetched values stay out.
 
 Shane's rulings 22, 23, 35 and 36 (2026-11-17 and 2026-11-18, in the coordinator's session), with the coordinator's
 calls under 22 to 25 (docs/plan/repl/README.md). BUILT (2026-11-24): Python's mount (#2026), the reader's read side
-(#2048, #2058), `ml.fs`'s read members (#2083) and Python's writes under `agent/` (#2121). Not built: `ml.fs`'s
-write members (next, ruling 119), the dump (deferred, ruling 119), and backup and the archive carrying files.
+(#2048, #2058), `ml.fs`'s read members (#2083) and Python's writes under `agent/` (#2121). Since then: `ml.fs`'s
+write members and name changes, built (2026-12-07 and 2026-12-16, "Writes"), switched on and listed to the model
+(ruling 119, "Deferred"). Not built: the dump (deferred, ruling 119), and backup and the archive carrying files.
 This section SUPERSEDES three things in "A session's files as a directory" above: its layout (`/files/` itself
 writable), its mount
 (an eager MEMFS that loads the whole directory into the worker) and its quota multiplier (the three times measured for
@@ -2508,7 +2576,8 @@ JavaScript gets Node's `fs`, as `ml.fs`.
   private file system per session: there is no per-model subfolder, and another session's files are not reachable
   (sharing between sessions is deferred, ruling 81; on disk, ruling 91's "One folder per session").
 - **The quota is per session** ("Writes", `filesQuotaMB`). **No restorable rm:** a delete is final, except that a cited
-  file keeps its frozen version ("Mutable, frozen when cited").
+  file keeps its frozen version ("Mutable, frozen when cited"); none under `agent/` is cited today ("Cited under
+  `agent/`", in "Open").
 - AS BUILT (#2026, #2048, #2058): the reader lists the root as `agent/` and `attached/`, and `attached/<handle>/<name>`
   from the session's attachments, and `agent/` from the session's run-made files (`ml-agent-files`, "Writes"). The
   Python mount enters `/files/agent/` at every cell.
@@ -2773,7 +2842,22 @@ now carries. The read members are built (#2083); the write members are next (rul
   credential file, a linked template) or a `hide` entry does, whichever way the entry was made, the person's mark in
   the file browser (ruling 24) or an approved card. A hidden file is listed by name with `hidden: true`, and every read
   of its content fails with an error naming it as hidden. A `show` entry that wins for the path (a session `show` over
-  a global `hide`, by that section's layers) releases it for that session's reads, and only those.
+  a global `hide`, by that section's layers) releases it for that session's reads, and only those. Since a rename moves
+  a folder with everything under it and the rule is by path, a rename is refused with `EACCES` when its source or
+  anything under it is hidden, or when it would land a file on a hidden path, at the call and again at the commit; the
+  hide does not follow the file and no entry is re-keyed (`movesHidden`, `src/session/ranged-reader.ts`; 2026-12-16).
+  The reader's commit recheck judges the stored tree, not the transaction's own staged changes; the store holds the
+  rule too. `AgentFiles.commit` requires a hide predicate, `(path) => boolean`, which the reader binds to the
+  session's list at that recheck (`hiddenAt`, which a reader given a store must have), and a commit with none is
+  refused. Inside the store's own transaction the commit asks it of every node it touches, as the commit's earlier
+  changes left the tree: a put's path and a copy's stored source; a created or removed file or folder (a folder is
+  removed only empty, so a recursive remove reaches the store one node at a time); and a rename's source and
+  destination, with every node under either. A predicate that throws counts as hidden. A hidden node refuses the whole
+  commit with `EACCES`, naming the path as the caller wrote it (for a node under a moved folder, the rename's source,
+  as holding a hidden file), and nothing lands. The reader's checks stay, at the call and at the commit. The store
+  sees only the predicate's answers, never the list, a pattern or a secret. A copy from `attached/` is checked by the
+  reader alone, since nothing in `attached/` is in the store. With this check a caller may batch a rename with other
+  changes (`src/session/agent-files.ts`; 2026-12-16).
 
 ### Dumping a `@tool:` value into `agent/` (ruling 36)
 
@@ -2894,14 +2978,18 @@ is the one place every front end lists and opens through, so the rule is there.
    name addresses that file (an exclusive create is `EEXIST`), never a second one.
 7. The cursor is not a path: it is the last entry's ordinal among those sharing its shown name, then that shown name
    (`c:<ordinal>:<shown>`), so a folder of colliding names pages to its end. A cursor of any other shape is `EINVAL`.
-8. Under `agent/`, a create or a rename whose last segment holds a marker a shown name can carry and names no file
-   there is `EACCES: '<path>' is reserved`: it would make a second file under a shown name. The markers are one
+8. Under `agent/`, a create or a rename to a path that names no file there and any of whose segments holds a marker a
+   shown name can carry is `EACCES: '<path>' is reserved`: it would make a second file under a shown name, or a file
+   under a folder with one (any segment, 2026-12-16; before, only the last was checked). The markers are one
    static list (`SHOWN_MARKERS`, `secret-scrub.ts`): `[REDACTED` (both `[REDACTED:<NAME>]` and the bare `[REDACTED]`),
    the GitHub token's `[a GitHub token]`, `[server]`, `[price service]`, `[API key]` and `[model filter]`, whether or
    not that secret is set, since a create refused only while a secret is set would tell the model which are set (ruling
    131); any other `put` the forms carry at that call is reserved too. The text names the path the cell wrote and
    nothing of the configuration. A file already there under such a name (one made while the list followed the
-   configuration) is not a create: it lists, reads, takes a write, renames away and unlinks as any file does.
+   configuration) is not a create: it lists, reads, takes a write, renames away and unlinks as any file does. The
+   reservation governs MAKING a name, not writing one that exists (the coordinator's ruling, 2026-12-15): a rename,
+   copy or move onto or from such a file makes no new reserved name, and nothing new is made under a folder whose name
+   holds a marker.
 9. An entry's `name` is always the shown name, for every caller (the coordinator's ruling, amended by Shane,
    2026-11-24). The person's panel shows the REAL name on this device, with a tip saying how the model sees it: the
    reader has one extra output, `realName`, present only when the stored name differs from the shown one, and only for
@@ -3287,6 +3375,15 @@ and later message), `tests/ml-sh-redteam.test.mjs` (a put writes the text as att
 - Whether the page-image fallback for a scanned page without a vision model uses the reader model or OCR.
 - Whether embeddings of an attached document are kept with it, keyed by the blob's SHA-256, so a second question does
   not embed every page again.
+- **Cited under `agent/`** (ruled 2026-12-18, the coordinator, replacing "a cited file's frozen version when the
+  model removes or renames it: not built"). Nothing cites a file under `agent/` today: `@file:` names attachments
+  only, and a read of an agent/ path enters the record as what was read. So rm, unlink and rename of an agent/ file
+  take no frozen version. The change that first lets the transcript cite an agent/ file (an `@file:` for it, `look` or
+  `ml.sh.put` of it) takes the frozen version at the cite and keeps it through rm, unlink, rename and overwrite, in
+  the same PR. Until then a path under `agent/` in the record names where something was read, not a version of it.
+  `tests/cited-agent-files-tripwire.test.mjs` fails when a cite site changes: every `fileRef(` caller by file and
+  count, `FilePointer` with no agent/ origin, `look` taking only an attachment `@file:`, and `ml.sh.put` resolving
+  only a shelf handle.
 - `/shared/packages/` (ruled 2026-12-05): the host's export folder (the host lane names it in the build PR); how the
   path is made in the sandbox and which name a traceback gives; which `shared/` folder the `ml.fs` upgrade fixture
   holds; what a listing of `/` shows in `ml.fs`; patching by a flagged shadow copy in `/files/lib/` (proposed, waits

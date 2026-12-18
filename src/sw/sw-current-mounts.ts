@@ -18,10 +18,11 @@ export const CURRENT_MOUNTS = "mounts" satisfies keyof CurrentSnapshot;
 export const MOUNT_COLUMNS = ["path", "kind", "exec", "python", "lifetime", "size", "used"] as const;
 
 /**
- * Whether an `exec`'s `ml.fs` may write `/files/agent/`: both of its switches (iso-channel.ts `fsWrites`, `mlFs`'s
- * `writes`) are off as shipped, so the row says read-only for `exec` until they are turned on together.
+ * Whether an `exec`'s `ml.fs` may write `/files/agent/`: the one value both of its switches are set from (iso-channel.ts
+ * `fsWrites`, built in sw-run-host.ts, and `mlFs`'s `writes`, in sw-isolated-exec.ts), so they come on together and the
+ * row says what they do.
  */
-const EXEC_WRITES = false;
+export const EXEC_FS_WRITES = true;
 
 /** How long `/files` lasts, in the words the prompt's lifetimes clause uses (prompts.ts `lifetimesClause`). */
 const SESSION = "this session";
@@ -37,7 +38,7 @@ const SANDBOX = "this run; gone if the sandbox dies";
 export function mountRows(f: { quota: number | null; used: number | null }): (string | number | null)[][] {
     return [
         ["/files/attached", "attachments", "r", "r", SESSION, null, null],
-        ["/files/agent", "files", EXEC_WRITES ? "rw" : "r", "rw", SESSION, f.quota, f.used],
+        ["/files/agent", "files", EXEC_FS_WRITES ? "rw" : "r", "rw", SESSION, f.quota, f.used],
         ["/tmp", "memory", null, "rw", SANDBOX, null, null],
         ["/home", "memory", null, "rw", SANDBOX, null, null],
     ];

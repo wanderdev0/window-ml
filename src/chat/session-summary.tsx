@@ -14,10 +14,13 @@ import { HoverCard } from "../sidebar/hover-card";
 import { fmtAge } from "../sidebar/timestamps";
 import { truncate } from "../sidebar/format";
 import { approvalsPending, STATUS_LABEL } from "./status-words";
+import { CopyBtn, cursorTipOn } from "../sidebar/ui-kit";
+import { IconClose } from "../sidebar/icons";
 import type { ChatExtras } from "./extras";
 import { ResourcesTab } from "./session-resources";
 import { TasksTab } from "./task-list";
 import { SummaryTab, SUMMARY_TABS } from "./route";
+import { tabFocus } from "./page-chip";
 
 /** The session whose summary is open, by key, or null. One at a time, drawn by `SessionSummaryDialog`, which reads the
  *  row and the runtime LIVE from the store so the page follows the session while it is open. */
@@ -33,6 +36,48 @@ const KIND_WORDS = { chat: "Chat", agent: "Agent run", embed: "Embed" } satisfie
 
 /** One line of the summary tab: a label and its value. `key` names the field, for a test and a stable list key. */
 export interface SummaryLine { key: string; label: string; value: string }
+
+/**
+ * WHERE A SESSION IS NOW, as a tab: on one (`tab`), on a tab the person cannot see (`hidden`, which no runtime reports
+ * yet: a run that spawns an invisible tab will, and it must never read as a tab you can bring forward), or on none
+ * (`none`: detached, its tab closed, or started with no tab). `url` is the tab's page as the runtime last reported it, and
+ * may be empty (privacy mode covered the tab, or the switch could not be read). `title` is that page's own, and only
+ * while the run is still on the page it was recorded for: after a navigation the browser's report carries no title.
+ */
+export type TabState = { kind: "tab"; url: string; title?: string } | { kind: "hidden"; url: string } | { kind: "none" };
+
+/**
+ * The tab a session is on NOW, from the index row: `page.tabId` set means a tab holds it (a move or a resume rewrites
+ * `page`; a detach or a closed tab clears the id), and `currentPage` is where that tab has navigated since. Null for a
+ * session that never had a page and is not an agent run (a plain chat): it is not "off a tab", it was never on one.
+ * @param s the index row
+ */
+export function tabState(s: SessionSummary): TabState | null {
+    if (s.page?.tabId != null) {
+        const title = s.currentPage ? undefined : s.page.title;
+        return { kind: "tab", url: s.currentPage?.url ?? s.page.url, ...(title ? { title } : {}) };
+    }
+    if (!s.page && s.kind !== "agent") return null;
+    return { kind: "none" };
+}
+
+/**
+ * A tab state in words: the title and the site (the host) for a list's hover card, the title and the whole address for
+ * the summary page. A tab with no address says so rather than drawing an empty line.
+ * @param t the tab state
+ * @param full the whole URL (the summary page) rather than the host (the hover card)
+ */
+export function tabWords(t: TabState, full: boolean): string {
+    if (t.kind === "none") return "No tab";
+    const where = !t.url ? "address not known" : full ? t.url : hostOf(t.url);
+    if (t.kind === "hidden") return `Hidden tab — ${where}`;
+    return t.title ? `${t.title} — ${where}` : where;
+}
+
+/** A URL's host, or the whole string when it does not parse: a runtime's page URL is untrusted input. */
+function hostOf(url: string): string {
+    try { return new URL(url).host || url; } catch { return url; }
+}
 
 /**
  * The summary tab's lines for one session, in the spec's order, each only where its source answers it.
@@ -55,8 +100,10 @@ export function summaryLines(s: SessionSummary, rt: RuntimeInfo, now: number): S
     out.push({ key: "kind", label: "Kind", value: KIND_WORDS[s.kind] });
     if (typeof s.model === "string" && s.model) out.push({ key: "model", label: "Model", value: s.model });
     out.push({ key: "runtime", label: "Runtime", value: rt.online ? rt.name : `${rt.name} (offline)` });
-    // The page it STARTED on: the index has no current page, so the label says which one this is.
-    if (s.page?.url) out.push({ key: "page", label: "Started on", value: s.page.title ? `${s.page.title} — ${s.page.url}` : s.page.url });
+    // The tab it is on NOW, or that it is on none (Shane, 2026-12-16: where it started is history the person can no longer
+    // act on, since a run moves between tabs and can start or carry on with none).
+    const tab = tabState(s);
+    if (tab) out.push({ key: "tab", label: "Tab", value: tabWords(tab, true) });
     if (Number.isFinite(s.createdTs)) {
         const when = new Date(local(s.createdTs)).toLocaleString();
         const by = s.startedBy?.name;
@@ -66,12 +113,24 @@ export function summaryLines(s: SessionSummary, rt: RuntimeInfo, now: number): S
 }
 
 /** The fields of the SHORT FORM: the few lines a list row shows in its hover card. A subset of `summaryLines`' keys, so the
- *  wording and the "no source, no line" rule stay that function's; the order is its order too. */
-export const SHORT_FORM_KEYS: readonly string[] = ["state", "model", "last", "asks"];
+ *  wording and the "no source, no line" rule stay that function's; the order is its order too. `runtime` is drawn only
+ *  where the list shows more than one runtime (`shortFormLines`). */
+export const SHORT_FORM_KEYS: readonly string[] = ["state", "asks", "last", "kind", "model", "runtime", "tab"];
 
-/** The short form of a session's summary: `summaryLines` filtered to `SHORT_FORM_KEYS`, so a field with no source is absent. */
-export function shortFormLines(s: SessionSummary, rt: RuntimeInfo, now: number): SummaryLine[] {
-    return summaryLines(s, rt, now).filter((l) => SHORT_FORM_KEYS.includes(l.key));
+/**
+ * The short form of a session's summary: `summaryLines` filtered to `SHORT_FORM_KEYS`, so a field with no source is absent.
+ * The tab line names the SITE, not the whole address, and the machine is named only when there are two or more runtimes
+ * to tell apart: with one, every session is on it and the line says nothing.
+ * @param s the index row
+ * @param rt the runtime the session is on
+ * @param now this client's clock, epoch ms
+ * @param runtimes how many distinct runtimes the list shows
+ */
+export function shortFormLines(s: SessionSummary, rt: RuntimeInfo, now: number, runtimes = 1): SummaryLine[] {
+    const tab = tabState(s);
+    return summaryLines(s, rt, now)
+        .filter((l) => SHORT_FORM_KEYS.includes(l.key) && (l.key !== "runtime" || runtimes >= 2))
+        .map((l) => (l.key === "tab" && tab ? { ...l, value: tabWords(tab, false) } : l));
 }
 
 /**
@@ -82,8 +141,10 @@ export function shortFormLines(s: SessionSummary, rt: RuntimeInfo, now: number):
  * @gallery-flow card tests/gallery-flows/SessionHoverCard.mjs {"s":{"id":{"runtime":"local","hash":"a1b2c3d4"},"kind":"agent","status":"waiting","title":"Plot the fare prices","model":"qwen3:32b","createdTs":1795100000000,"lastTs":1795103000000,"pendingApprovals":2,"saved":true},"rt":{"id":"local","name":"This browser","kind":"browser","online":true,"contractVersion":1,"capabilities":{},"grants":[]},"title":"Plot the fare prices","now":1795103120000}
  * @group chat
  */
-export function SessionHoverCard({ s, rt, title, now = Date.now() }: { s: SessionSummary; rt: RuntimeInfo; title: string; now?: number }) {
-    const lines = shortFormLines(s, rt, now);
+export function SessionHoverCard({ s, rt, title, now = Date.now(), runtimes = 1 }: { s: SessionSummary; rt: RuntimeInfo; title: string; now?: number;
+    /** how many distinct runtimes the list shows: the machine is named from two */
+    runtimes?: number }) {
+    const lines = shortFormLines(s, rt, now, runtimes);
     const card = (
         <div class="sum-hc">
             <div class="sum-hc-title">{truncate(title, 120)}</div>
@@ -107,16 +168,24 @@ const EMPTY_TAB: Record<Exclude<SummaryTab, "summary" | "resources" | "tasks">, 
  * @gallery {"s":{"id":{"runtime":"local","hash":"a1b2c3d4"},"kind":"agent","status":"waiting","title":"Plot the fare prices","model":"qwen3:32b","createdTs":1795100000000,"lastTs":1795103000000,"pendingApprovals":2,"saved":true,"page":{"url":"https://flights.example/search","title":"Flights AMS → LIS"},"startedBy":{"id":"local","kind":"local","name":"This browser"}},"rt":{"id":"local","name":"This browser","kind":"browser","online":true,"contractVersion":1,"capabilities":{},"grants":[]},"title":"Plot the fare prices","now":1795103120000}
  * @group chat
  */
-export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sidebar, bareKeys, tab: shownTab, onTab }: { s: SessionSummary; rt: RuntimeInfo; title: string; now?: number; extras?: ChatExtras; sidebar?: boolean; bareKeys?: boolean;
+export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sidebar, bareKeys, tab: shownTab, onTab, showTab, onClose }: { s: SessionSummary; rt: RuntimeInfo; title: string; now?: number; extras?: ChatExtras; sidebar?: boolean; bareKeys?: boolean;
     /** the open tab, where the frame holds it (the chat page's dialog, whose address names it); its own state otherwise */
-    tab?: SummaryTab; onTab?: (t: SummaryTab) => void }) {
+    tab?: SummaryTab; onTab?: (t: SummaryTab) => void;
+    /** brings the session's browser tab to the front (`tabFocus`, the header page chip's own click): the Tab line is a
+     *  button where this is given */
+    showTab?: () => void;
+    /** the frame's way out: an X at the top right where given */
+    onClose?: () => void }) {
     const [ownTab, setOwnTab] = useState<SummaryTab>("summary");
     const tab = shownTab ?? ownTab;
     const setTab = onTab ?? setOwnTab;
     return (
         <div class="sum-page">
-            <h2 id="sum-h" class="sum-title">{truncate(title, 120)}</h2>
-            <div class="sum-hash">{s.id.hash}</div>
+            <div class="sum-head">
+                <h2 id="sum-h" class="sum-title">{truncate(title, 120)}</h2>
+                {onClose ? <button type="button" class="icon-btn sum-close" aria-label="Close" {...cursorTipOn("Close (Esc)")} onClick={onClose}><IconClose /></button> : null}
+            </div>
+            <div class="sum-hash"><span class="sum-hash-id">{s.id.hash}</span><CopyBtn text={s.id.hash} tip="Copy the session id" /></div>
             <div class="sum-tabs" role="tablist" aria-label="Summary sections">
                 {SUMMARY_TABS.map((t) => (
                     <button type="button" role="tab" id={`sum-tab-${t}`} aria-selected={tab === t} aria-controls="sum-panel"
@@ -125,7 +194,8 @@ export function SessionSummaryPage({ s, rt, title, now = Date.now(), extras, sid
             </div>
             <div id="sum-panel" role="tabpanel" aria-labelledby={`sum-tab-${tab}`} class="sum-panel">
                 {tab === "summary"
-                    ? <dl class="sum-lines">{summaryLines(s, rt, now).map((l) => <div class="sum-line" key={l.key} data-field={l.key}><dt>{l.label}</dt><dd>{l.value}</dd></div>)}</dl>
+                    ? <dl class="sum-lines">{summaryLines(s, rt, now).map((l) => <div class="sum-line" key={l.key} data-field={l.key}><dt>{l.label}</dt>
+                        <dd>{l.key === "tab" && showTab ? <button type="button" class="sum-go" data-inline-target {...cursorTipOn("Bring this tab to the front")} onClick={showTab}>{l.value}</button> : l.value}</dd></div>)}</dl>
                     : tab === "resources" ? <ResourcesTab s={s} rt={rt} extras={extras} sidebar={sidebar} bareKeys={bareKeys} />
                     : tab === "tasks" ? <TasksTab s={s} />
                     : <p class="sum-empty">{EMPTY_TAB[tab]}</p>}
@@ -149,10 +219,7 @@ export function SessionSummaryDialog({ store, extras, sidebar }: { store: ChatSt
     return (
         <Dialog onClose={close} labelledBy="sum-h" wide>
             <SessionSummaryPage s={s} rt={rt} title={s.title || s.task || "Session"} extras={extras} sidebar={sidebar} bareKeys={sidebar}
-                tab={summaryTab.value} onTab={(t) => (summaryTab.value = t)} />
-            <div class="chat-dialog-actions">
-                <button type="button" class="btn" onClick={close}>Close</button>
-            </div>
+                tab={summaryTab.value} onTab={(t) => (summaryTab.value = t)} showTab={tabFocus(store, rt, s)} onClose={close} />
         </Dialog>
     );
 }

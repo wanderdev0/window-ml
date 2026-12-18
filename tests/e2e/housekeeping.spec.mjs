@@ -1,7 +1,7 @@
 // housekeeping.spec.mjs — the housekeeping log in a real Chrome, for the three things no unit test can show:
 // that storage.session holds it across a worker restart, that the worker infers that restart, and that the
 // offscreen document's reports arrive stamped `offscreen` by the browser's own sender, not by the payload.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";

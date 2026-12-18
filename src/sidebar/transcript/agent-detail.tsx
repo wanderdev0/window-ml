@@ -16,6 +16,7 @@ import { resolveOutputCap } from "../../contract/contract-pointers";
 import { jsBridgeLine } from "../../python/bridge-names";
 import { runStats, fmtTokPerSec, runStatsProvenance } from "../../contract/contract-chat";
 import { externalSheetIds } from "../../dom/dom";
+import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools } from "../store";
 import type { Session, AgentStep, Status } from "../store";
@@ -36,7 +37,8 @@ import { FeedbackBlock, ReusedBlock } from "./answer-render";
 import { foldStreaks, StepStreak, InStreak } from "./step-streak";
 import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
-import { AskList } from "./ask-card";
+import type { PauseSite } from "../code-block";
+import { AskList, pausedSites } from "./ask-card";
 import { ShCalls } from "./sh-calls";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
@@ -77,7 +79,7 @@ const slotOf = (label: string): "in" | "out" | undefined =>
  *  rendered⇄raw toggle. The raw view is the model-facing text VERBATIM and is never optional: that is
  *  the raw-view rule, and this is where it is enforced. Both views carry the slot's `data-cite` anchor,
  *  so a citation lands on the half it named. */
-export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed }: { label: string; tip?: string; preview: string; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean }) {
+export function IoBlock({ label, tip, preview, render, raw, rawText, marks, reserve, failLine, live, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { label: string; tip?: string; preview: string; render?: RenderDescriptor; raw: ComponentChildren; rawText?: string; marks?: [number, number][]; reserve?: boolean; failLine?: number | null; live?: boolean; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     const [showRaw, setShowRaw] = useRawView();   // rendered by default when a descriptor targets this block
     // The capped, scrollable, FINDABLE cell wraps the RAW view of either slot — which is the view you go to
     // in order to search for a token, and the one with no structure of its own to cap it. It is also where an
@@ -101,7 +103,7 @@ export function IoBlock({ label, tip, preview, render, raw, rawText, marks, rese
                     ? <>
                         <RawToggle raw={showRaw} onRaw={setShowRaw} disabled={!render}
                             tips={render ? { rendered: "A debug visualisation for you — not shown to the model.", raw: "Exactly what the model sent/received. All it knows." } : { rendered: "Available once this step finishes.", raw: "Available once this step finishes." }} />
-                        {render && !showRaw ? <RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} />
+                        {render && !showRaw ? <RenderPanel d={render} marks={marks} failLine={failLine} live={live} ranMs={ranMs} ranSince={ranSince} ctx={ctx} lineMap={lineMap} remoteMs={remoteMs} failed={failed} pause={pause} />
                             /* RAW is shared by every tool and has no renderer-specific structure, so it
                                carries the DEFAULT anchor for the slot. A rendered view may declare a finer
                                one (python-in's code, python-out's value) and wins by being the visible
@@ -375,7 +377,9 @@ const SETTLE_DWELL_MS = 900;
  *  descriptors meet, so it is also what passes the failing line and the reflow map from the Out to the
  *  In: neither renderer can see the other.
  *
- *  `slot` is the call's index in its turn, used only to stagger a batch that lands together. */
+ *  `slot` is the call's index in its turn, used only to stagger a batch that lands together.
+ * @gallery two asks waiting on one cell {"st":{"step":3,"seq":3,"tool":"python_exec","pending":true,"awaitingApproval":false,"approval":"user","arguments":{"code":"import asyncio\na = ml.sh.run(['git', 'status'])\nb = ml.sh.run(['git', 'log'])\nawait asyncio.gather(a, b)"},"renderIn":{"type":"python-in","mode":"script","code":"import asyncio\na = ml.sh.run(['git', 'status'])\nb = ml.sh.run(['git', 'log'])\nawait asyncio.gather(a, b)"},"asks":[{"id":"a0123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","status"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"},"site":{"line":2,"col":4,"endLine":2,"endCol":31}},{"id":"a1123456789abcdef01234567","kind":"sh","state":"pending","raisedAt":0,"facts":{"argv":["git","--no-pager","log"],"program":{"path":"/usr/bin/git","inRoot":false},"cwd":{"path":"/Users/me/src/proj","inRoot":true},"env":{"set":[],"free":true},"secrets":[],"paths":[],"repo":{"root":"/Users/me/src/proj","reasons":[]},"repoConfigRunsCode":false,"effects":"unknown","described":false,"why":["the program's version was not reported"],"runner":false,"mode":"host","sandboxed":true,"placement":"host-sandbox"},"site":{"line":3,"col":4,"endLine":3,"endCol":28}}]},"hash":"r1"}
+ */
 export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slot?: number }) {
     const [expanded, setExpanded] = useState(false);
     const [decided, setDecided] = useState(false);   // hide the controls the instant we click (before the DONE lands)
@@ -632,6 +636,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                                the utility model to annotate ITSELF. Only the step holds both halves. */
                             ctx={hash && st.seq != null ? { hash, seq: st.seq, result: st.result } : undefined}
                             failed={stepFailed}
+                            /* WHERE THE CELL PAUSED, while its approval waits (ask-card.tsx `pausedSites`): drawn on python_exec's code. */
+                            pause={pausedSites(st, hash ?? undefined, live)}
                             raw={<RawArgs args={args || {}} schema={paramSchema} />} rawText={rawArgsText(args || {})} />
                         : null}
                     {/* THE PROGRAMS THIS STEP STARTED (`ml.sh`), between the code that started them and what it printed: it is the order
@@ -931,7 +937,7 @@ export function NavDivider({ url }: { url: string }) {
         <div class="nav-divider" title={url}>
             <span class="nav-rule" aria-hidden="true" />
             <span class="nav-label">
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12h13M13 6l6 6-6 6" /></svg>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12h13M13 6l6 6-6 6" /></svg>
                 navigated to <b class="nav-url">{prettyUrl(url)}</b> · session resumed
             </span>
             <span class="nav-rule" aria-hidden="true" />
@@ -968,7 +974,7 @@ export function CapDivider({ stoppedAt, granted, text }: {
         <div class="nav-divider cap-divider">
             <span class="nav-rule" aria-hidden="true" />
             <span class="nav-label" {...cursorTipPlain(text ? `It said: ${text}` : "The run stopped at its step cap here, and was continued.")}>
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 5v14M10 12h9m-4-4 4 4-4 4" /></svg>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 5v14M10 12h9m-4-4 4 4-4 4" /></svg>
                 stopped at <b class="nav-url">{stoppedAt} steps</b>
                 {granted != null ? <> · continued with <b class="nav-url">{granted}</b></> : <> · continued</>}
             </span>
@@ -1007,7 +1013,7 @@ export function ResumeDivider({ r }: { r: NonNullable<Session["resumes"]>[number
                     </span>,
                 )}
             >
-                <svg class="nav-ico" viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
+                <svg class="nav-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 1 0 3-6.7M3 4v4h4" /></svg>
                 {r.url ? <>resumed on <b class="nav-url">{prettyUrl(r.url)}</b></> : "resumed with no tab"} · after {fmtDur(r.afterMs)}
             </span>
             <span class="nav-rule" aria-hidden="true" />
@@ -1160,7 +1166,10 @@ export function AgentRunView({ s }: { s: Session }) {
         // The newest answer waits out the pause after a collapse, like the stream it came from (live-hold.tsx): a model that finishes inside the fold would draw it over the motion.
         ...(s.answers || []).map((a, i) => ({ pos: a.atStep + 0.5, ts: a.ts, el: answer(a, `a${i}`, i), held: i === (s.answers?.length ?? 0) - 1 && foldWait > 0 })).filter((it) => !it.held),
         // A task's result is drawn twice and CSS shows one: the calm line, or the dev view's labelled bubble (task-line.tsx).
-        ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.task
+        // A line the worker said to the model is the worker's: a quiet note that shows the exact text (notice-line.tsx).
+        ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.notice !== undefined
+            ? <NoticeSayLine key={`s${i}`} source={sy.notice} text={sy.text} />
+            : sy.task
             ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} /></div></div>
             : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).

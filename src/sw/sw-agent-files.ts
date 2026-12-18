@@ -63,5 +63,8 @@ export async function seedAgentFilesForTest(session: string, files: Record<strin
         ops.push({ op: "put", path: rel, data: new Blob([text]) });
     }
     const mkdirs: AgentOp[] = [...dirs].sort((a, b) => a.split("/").length - b.split("/").length).map((path) => ({ op: "mkdir", path }));
-    await agentFiles().commit(session, [...mkdirs, ...ops]);
+    // A test seed places a hidden `.env` on purpose: the one commit the hide rule does not bind, and the one place a
+    // predicate that hides nothing is written (tests/agent-files-hide.test.mjs checks every other caller).
+    const hideNothingForTestSeed = (): boolean => false;
+    await agentFiles().commit(session, [...mkdirs, ...ops], { hidden: hideNothingForTestSeed });
 }

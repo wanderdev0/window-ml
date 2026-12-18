@@ -2,7 +2,8 @@
 // (docs/spec/JS_SANDBOX.md, "Where it runs" and "Bounds"). Chrome-free and DOM-free: the dedicated worker calls it, and
 // so do the unit rows under node.
 
-import type { QuickJSContext, QuickJSHandle, QuickJSWASMModule } from "quickjs-emscripten-core";
+import type { QuickJSContext, QuickJSDeferredPromise, QuickJSHandle, QuickJSWASMModule } from "quickjs-emscripten-core";
+import { JS_FACADE_SOURCE } from "./js-facade";
 import { JS_BOUND_TEXT, JS_CELL_MS, JS_LOG_CHARS, JS_MEMORY_BYTES, JS_STACK_BYTES } from "./limits";
 
 /** One line the script wrote through `console`. */
@@ -18,8 +19,14 @@ export type CellOutcome = ({ ok: true; value: unknown } | { ok: false; stop: Cel
     & { logs: CellLog[]; droppedLogChars: number; broken: boolean };
 
 /** The bounds one cell runs under; each defaults to the sandbox's constant (limits.ts). `now` is the clock the time bound
- *  reads, injectable for the rows. */
-export interface CellOptions { now?: () => number; cellMs?: number; memoryBytes?: number; stackBytes?: number; logChars?: number }
+ *  reads, injectable for the rows. `ml` is the cell's wire: one request out as JSON text, the FINAL answer back as JSON
+ *  text (absent: the script has no `ml`). `onEngine` is told when the engine starts waiting on `ml` answers and when it
+ *  runs again, so the offscreen document's kill counts running time only; nothing in the realm can call it. */
+export interface CellOptions {
+    now?: () => number; cellMs?: number; memoryBytes?: number; stackBytes?: number; logChars?: number;
+    ml?: (requestJson: string) => Promise<string>;
+    onEngine?: (state: "run" | "wait") => void;
+}
 
 /** What a cell whose promise is still pending once no job is left reads: nothing it awaited can ever answer. */
 export const PENDING_TEXT = "The script's promise never settled: nothing it was waiting for can answer.";
@@ -33,7 +40,11 @@ export const wrapScript = (script: string): string => `(async () => {\n${script}
  */
 export async function runCell(mod: QuickJSWASMModule, script: string, opts: CellOptions = {}): Promise<CellOutcome> {
     const now = opts.now ?? Date.now;
-    const deadline = now() + (opts.cellMs ?? JS_CELL_MS);
+    const cellMs = opts.cellMs ?? JS_CELL_MS;
+    // The time bound is on ENGINE time: a wait on an `ml` answer stops the clock (`clock.pause`), so a script that
+    // spends a minute awaiting the person still has its 15 s of running time.
+    const clock = { spent: 0, from: now() as number | null };
+    const engineMs = (): number => clock.spent + (clock.from == null ? 0 : now() - clock.from);
     const logChars = opts.logChars ?? JS_LOG_CHARS;
     const logs: CellLog[] = [];
     let kept = 0, droppedLogChars = 0;
@@ -47,19 +58,23 @@ export async function runCell(mod: QuickJSWASMModule, script: string, opts: Cell
     let interrupted = false;
     rt.setMemoryLimit(opts.memoryBytes ?? JS_MEMORY_BYTES);
     rt.setMaxStackSize(opts.stackBytes ?? JS_STACK_BYTES);
-    rt.setInterruptHandler(() => (interrupted = interrupted || now() >= deadline));
+    rt.setInterruptHandler(() => (interrupted = interrupted || engineMs() >= cellMs));
     const ctx = rt.newContext();
     const held: QuickJSHandle[] = [];
+    const wire: Wire = { open: new Map(), arrived: [], wake: null, deferreds: [] };
     let ended: { ok: true; value: unknown } | { ok: false; stop: CellStop; message: string };
     try {
         installConsole(ctx, sink);
+        if (opts.ml) installMl(ctx, opts.ml, wire, held);
         const evaluated = ctx.evalCode(wrapScript(script), "cell.js");
         if (evaluated.error) {
             held.push(evaluated.error);
             ended = failure(ctx, evaluated.error, interrupted);
         } else {
             held.push(evaluated.value);
-            ended = settle(ctx, evaluated.value, () => interrupted, held);
+            const pause = (): void => { if (clock.from != null) { clock.spent += now() - clock.from; clock.from = null; } opts.onEngine?.("wait"); };
+            const resume = (): void => { opts.onEngine?.("run"); clock.from = now(); };
+            ended = await settle(ctx, evaluated.value, () => interrupted, held, wire, pause, resume);
         }
     } catch (e) {
         // The engine itself failed: a wasm abort is a crash, and the module is not run again; anything else the binding
@@ -67,7 +82,9 @@ export async function runCell(mod: QuickJSWASMModule, script: string, opts: Cell
         ended = hostFailure(e, interrupted);
     }
     let broken = !ended.ok && ended.stop === "crashed";
+    wire.open.clear();   // an answer that comes after the cell ended is dropped: its deferred is gone below
     if (!broken) try {
+        for (const d of wire.deferreds) if (d.alive) d.dispose();
         for (const h of held) if (h.alive) h.dispose();
         ctx.dispose();
         rt.dispose();
@@ -80,20 +97,83 @@ export async function runCell(mod: QuickJSWASMModule, script: string, opts: Cell
     return { ...ended, logs, droppedLogChars, broken };
 }
 
-/** Run the realm's jobs until none is left or the time bound stops them, then read how the script's promise ended. */
-function settle(ctx: QuickJSContext, promise: QuickJSHandle, interrupted: () => boolean, held: QuickJSHandle[]):
-    { ok: true; value: unknown } | { ok: false; stop: CellStop; message: string } {
-    for (;;) {
-        const jobs = ctx.runtime.executePendingJobs();
-        if (jobs.error) {
-            // A job that threw rejects the promise it belonged to; only an interrupt ends the loop here.
-            jobs.error.dispose();
-            if (interrupted()) return { ok: false, stop: "time", message: JS_BOUND_TEXT.time };
-            continue;
-        }
-        if (jobs.value === 0) break;
+/** The cell's `ml` calls in flight: each seq's deferred promise in the realm, the answers that came back and are not yet
+ *  handed in, and the wake of a settle loop waiting for one. `deferreds` are disposed with the cell. */
+type Wire = { open: Map<number, QuickJSDeferredPromise>; arrived: Array<{ seq: number; answer: string }>; wake: (() => void) | null; deferreds: QuickJSDeferredPromise[] };
+let callSeq = 0;   // state: plumbing — the host's own numbering of a worker's calls; the realm's seq rides inside the JSON
+
+/** Put the facade (js-facade.ts) in the realm, bound to `send`: the realm holds `ml`, `MlError` and `MlPointer`, never
+ *  `send` itself. */
+function installMl(ctx: QuickJSContext, send: (requestJson: string) => Promise<string>, wire: Wire, held: QuickJSHandle[]): void {
+    const host = ctx.newFunction("send", (req: QuickJSHandle) => {
+        const d = ctx.newPromise();
+        wire.deferreds.push(d);
+        const key = ++callSeq;
+        wire.open.set(key, d);
+        const text = ctx.typeof(req) === "string" ? ctx.getString(req) : "";
+        const arrive = (answer: string): void => {
+            if (!wire.open.has(key)) return;   // the cell ended: nothing to hand it to
+            wire.arrived.push({ seq: key, answer });
+            wire.wake?.();
+        };
+        const seqOf = (): unknown => { try { return (JSON.parse(text) as { seq?: unknown })?.seq; } catch { return -1; } };
+        send(text).then(arrive, (e: unknown) => arrive(JSON.stringify({ seq: seqOf(), error: { code: "Failed", message: String((e as Error)?.message ?? e) } })));
+        return d.handle.dup();
+    });
+    held.push(host);
+    const made = ctx.evalCode(JS_FACADE_SOURCE, "ml-facade.js");
+    if (made.error) { held.push(made.error); throw new Error("the ml facade did not compile"); }
+    held.push(made.value);
+    const parts = ctx.callFunction(made.value, ctx.undefined, host);
+    if (parts.error) { held.push(parts.error); throw new Error("the ml facade did not install"); }
+    held.push(parts.value);
+    for (const [i, name] of (["ml", "MlError", "MlPointer"] as const).entries()) {
+        const h = ctx.getProp(parts.value, i);
+        held.push(h);
+        ctx.setProp(ctx.global, name, h);
     }
-    if (interrupted()) return { ok: false, stop: "time", message: JS_BOUND_TEXT.time };
+}
+
+/** Hand every answer that came back to its deferred promise in the realm. */
+function deliver(ctx: QuickJSContext, wire: Wire): void {
+    for (const { seq, answer } of wire.arrived.splice(0)) {
+        const d = wire.open.get(seq);
+        if (!d) continue;
+        wire.open.delete(seq);
+        const h = ctx.newString(answer);
+        d.resolve(h);
+        h.dispose();
+    }
+}
+
+/** Run the realm's jobs until none is left or the time bound stops them; while the script's promise waits only on `ml`
+ *  answers, wait for one (the engine's clock stopped), hand it in and run again; then read how the promise ended. */
+async function settle(ctx: QuickJSContext, promise: QuickJSHandle, interrupted: () => boolean, held: QuickJSHandle[],
+    wire: Wire, pause: () => void, resume: () => void):
+    Promise<{ ok: true; value: unknown } | { ok: false; stop: CellStop; message: string }> {
+    for (;;) {
+        deliver(ctx, wire);
+        for (;;) {
+            const jobs = ctx.runtime.executePendingJobs();
+            if (jobs.error) {
+                // A job that threw rejects the promise it belonged to; only an interrupt ends the loop here.
+                jobs.error.dispose();
+                if (interrupted()) return { ok: false, stop: "time", message: JS_BOUND_TEXT.time };
+                continue;
+            }
+            if (jobs.value === 0) break;
+        }
+        if (interrupted()) return { ok: false, stop: "time", message: JS_BOUND_TEXT.time };
+        const now = ctx.getPromiseState(promise);
+        if (now.type === "fulfilled") now.value.dispose(); else if (now.type === "rejected") now.error.dispose();
+        if (now.type !== "pending" || (!wire.open.size && !wire.arrived.length)) break;
+        if (!wire.arrived.length) {
+            pause();
+            await new Promise<void>((r) => { wire.wake = r; });
+            wire.wake = null;
+            resume();
+        }
+    }
     const state = ctx.getPromiseState(promise);
     if (state.type === "pending") return { ok: false, stop: "pending", message: PENDING_TEXT };
     if (state.type === "rejected") { held.push(state.error); return failure(ctx, state.error, interrupted()); }
@@ -127,6 +207,10 @@ function readResult(ctx: QuickJSContext, h: QuickJSHandle, interrupted: () => bo
 
 /** What the model reads for a result that cannot be read as JSON, whatever the reason: one fixed sentence. */
 export const UNREADABLE = "The script's result could not be read as JSON.";
+
+/** What the model reads when the engine itself could not load: one fixed sentence, never the loader's error, which can
+ *  name a URL or a path. */
+export const START_FAILED = "The script's sandbox failed to start; nothing of the script ran.";
 
 /** A failure the binding threw rather than the script: a wasm abort is a crash; otherwise the bound that stopped it. */
 function hostFailure(e: unknown, interrupted: boolean): { ok: false; stop: CellStop; message: string } {

@@ -11,8 +11,9 @@
 //   also carries `run_sync` (Pyodide's, over JSPI; None where there is none), `charge(chars)`, which bills the dialect's
 //   budget inside and does nothing outside, `frame(value)`, the DataFrame builder, and `asks`, the exception an inside
 //   call raises when its source needs the person (None outside).
-// The request is `{ seq, call, args }` only. Which client and run it is for is stamped outside, by the offscreen document,
-// so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
+// The request is `{ seq, call, args }` and, when it can tell, the call's `site`: where in the cell's own text the call was
+// made (`AskSite`, display only; `_site` below). Which client and run it is for is stamped outside, by the offscreen
+// document, so the facade sends nothing it did not get from the harness. It holds no JsProxy, and no function the cell can reach
 // gets to the transport except through a member call.
 
 /** The Python names the facade's install defines in a cell's namespace (for PY_RESERVED_NAMES when it is wired). */
@@ -79,17 +80,60 @@ def _ml_make(_send, _codec):
         if isinstance(x, list): return [_in(v) for v in x]
         return x
 
+    # WHERE THE CALL WAS MADE, for the card that asks about it (AskSite: display only, 1-based lines, 0-based UTF-16 columns,
+    # in the cell's own text). The first frame outward from here that is the cell's own (compiled as "<python_exec>", its
+    # lines already the user's) gives the CALL instruction's span. CPython counts columns in UTF-8 bytes of the line it
+    # compiled, which the runner indented by four spaces; both are undone against the cell's text (the frame's _ml_src).
+    try:
+        import sys as _sys
+        _gf = _sys._getframe
+    except Exception:
+        _gf = None
+    _CELL, _INDENT = "<python_exec>", 4
+
+    def _site():
+        if _gf is None:
+            return None
+        try:
+            f, n = _gf(1), 0
+            while f is not None and f.f_code.co_filename != _CELL:
+                f, n = f.f_back, n + 1
+                if n > 64:
+                    return None
+            _src = None if f is None else f.f_globals.get("_ml_src")
+            if type(_src) is not str:
+                return None
+            want, pos = f.f_lasti // 2, None
+            for k, p in enumerate(f.f_code.co_positions()):
+                if k == want:
+                    pos = p
+                    break
+            if pos is None or None in pos:
+                return None
+            lines = _src.split("\\n")
+            out = []
+            for ln, bc in ((pos[0], pos[2]), (pos[1], pos[3])):
+                if ln < 1 or ln > len(lines):
+                    return None
+                head = lines[ln - 1].encode("utf-8")[:max(0, bc - _INDENT)].decode("utf-8", "ignore")
+                out.append((ln, len(head.encode("utf-16-le")) // 2))
+            return {"line": out[0][0], "col": out[0][1], "endLine": out[1][0], "endCol": out[1][1]}
+        except Exception:
+            return None
+
     _seq = [0]
     _run_sync, _charge, _frame, _asks = (getattr(_codec, _k, None) for _k in ("run_sync", "charge", "frame", "asks"))
 
-    async def _ask(name, args, kwargs):
+    async def _ask(name, args, kwargs, site=None):
         _seq[0] += 1
         seq = _seq[0]
         wire_args = [_out(a) for a in args] + ([_out(kwargs)] if kwargs else [])
-        return seq, await _send(_dumps({"seq": seq, "call": name, "args": wire_args}))
+        req = {"seq": seq, "call": name, "args": wire_args}
+        if site is not None: req["site"] = site
+        return seq, await _send(_dumps(req))
 
-    async def _call(name, args, kwargs):
-        seq, raw = await _ask(name, args, kwargs)
+    async def _call(name, args, kwargs, site=None):
+        seq, raw = await _ask(name, args, kwargs, site)
         return _answer(name, seq, raw)
 
     def _answer(name, seq, raw):
@@ -117,7 +161,7 @@ def _ml_make(_send, _codec):
         # One call, waited on in place over JSPI: the cell's stack suspends until the answer, and nothing else runs
         # Python on its namespace meanwhile (docs/plan/repl/ML_TABLE.md, "The requirement of the JSPI route").
         if _run_sync is None: raise MlError("Absent", "ml." + name + " needs a sandbox that can wait in place, which this one cannot")
-        seq, raw = _run_sync(_ask(name, args, kwargs))
+        seq, raw = _run_sync(_ask(name, args, kwargs, _site()))
         # The answer's size is charged HERE, on the cell's own stack, before it is decoded: inside run_sync the
         # awaited chain runs on the event loop, where the dialect's budget counts nothing (python-table-charge.test.mjs).
         if _charge is not None: _charge(len(raw))
@@ -155,7 +199,7 @@ def _ml_make(_send, _codec):
         __slots__ = ("_name",)
         def __init__(self, name): object.__setattr__(self, "_name", name)
         def __setattr__(self, k, v): raise AttributeError("ml is read-only")
-        def __call__(self, *args, **kwargs): return _call(self._name, args, kwargs)
+        def __call__(self, *args, **kwargs): return _call(self._name, args, kwargs, _site())
         # A namespace member (ml.sh.run) is one call named by its dotted path: the server decides whether it exists.
         def __getattr__(self, name):
             if name.startswith("_") or "." in self._name: raise AttributeError(name)

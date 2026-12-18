@@ -4,7 +4,7 @@
 // is on the client while the step is still running" is a state the test looks at rather than a race.
 //
 // Needs the pinned `wmlhub` binary (tests/fixtures/hub-harness.mjs); skipped with the reason when there is none.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { serveStatic } from "./static-server.mjs";

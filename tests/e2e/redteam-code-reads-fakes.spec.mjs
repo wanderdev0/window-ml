@@ -13,7 +13,7 @@
 // world, which reads through `derefWhole` and `readStoredColumns`), and a page-built run's `exec` (the page's own
 // main world, whose pre-reads are the resolver's preview). Each reads the same registered value from a different
 // door.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";

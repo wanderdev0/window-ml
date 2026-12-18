@@ -2,7 +2,7 @@
 // index through the `ml-sessions` port (docs/spec/CHAT_PAGE.md slice 3). The web spec beside this one drives the same
 // app against a fake host; this one proves the wiring that only a real browser has — the port, the worker's index,
 // and a command that reaches another tab's page.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { createServer } from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -605,6 +605,8 @@ test("the execution log is what the machinery did under the open run, which its 
     } finally { await ext.context.close(); await site.stop(); await fake.stop(); }
 });
 
+const page_cmTooltip = (chat) => chat.locator(".cm-tooltip-autocomplete");
+
 test("the run state panel lists every declared member of the open run, what each holds, and which the model never sees", async () => {
     const fake = await startFakeLlm({ model: "fake-model" });
     const site = await startPageServer({});
@@ -768,15 +770,43 @@ test("the run state panel shows the LIVE turn: what it was asked, the gate it wa
         await watchInput.press("Escape");
         // THE CONSOLE: the same language as a program, run once by the worker over this read's snapshot. It prints, it
         // answers, and it cannot write.
-        const consoleInput = panel.locator(".rstate-console-input");
+        // Its input is the bench's code editor (CodeMirror): Enter runs, and the entries tab takes over to show the answer.
+        const consoleInput = panel.locator(".rstate-code .cm-content");
+        await expect(panel.getByRole("tab", { name: "state" })).toHaveAttribute("aria-selected", "true");
         await consoleInput.fill("let n = 0; for (const m of ml.current.messages) { console.log(m.role); n++ } n === ml.current.messages.length");
         await consoleInput.press("Enter");
+        await expect(panel.getByRole("tab", { name: "entries" })).toHaveAttribute("aria-selected", "true");
         const ran = panel.locator(".rstate-console-entry").last();
         await expect(ran.locator(".rstate-console-log").first()).toHaveText(/system|user/);
         await expect(ran).toContainText("true");
         await consoleInput.fill("inspector.grants.turn.origins.push('https://evil.test')");
         await consoleInput.press("Enter");
         await expect(panel.locator(".rstate-console-entry").last().locator(".rstate-watch-err")).toContainText(/push/);
+        // Shift+Enter is a new line, not a run; the same completion as the watch input, in the editor, taken with Tab.
+        await consoleInput.fill("");
+        await consoleInput.pressSequentially("ml.current.mes");
+        // The list opens with no row chosen (`selectOnOpen: false`), so wait for the row itself, not a selected one; Tab takes it
+        // even while the list is re-asking after the last key (cm-editor.ts), which an earlier run lost as an indent.
+        await expect(page_cmTooltip(chat).getByRole("option", { name: /messages/ })).toBeVisible();
+        await consoleInput.press("Tab");
+        await expect(consoleInput).toContainText("ml.current.messages");
+        await consoleInput.press("Shift+Enter");
+        await expect(panel.locator(".rstate-console-entry")).toHaveCount(2);
+        await expect(panel.locator(".rstate-code .cm-line")).toHaveCount(2);
+        await consoleInput.press("Escape");
+        // The bench's ▶ in the header runs what is typed, once; Ctrl+Enter runs it too.
+        const play = chat.locator('.bench-play[aria-label="Run"]');
+        await expect(play).toBeEnabled();
+        await play.click();
+        await expect(panel.locator(".rstate-console-entry")).toHaveCount(3);
+        await expect(panel.locator(".rstate-console-entry").last()).toContainText("ml.current.messages");
+        await expect(play).toBeDisabled();
+        await consoleInput.fill("1 + 1");
+        await consoleInput.press("Control+Enter");
+        await expect(panel.locator(".rstate-console-entry")).toHaveCount(4);
+        // The state list is the other tab.
+        await panel.getByRole("tab", { name: "state" }).click();
+        await expect(panel.locator('[data-group="console"]')).toHaveCount(0);
         await chat.getByPlaceholder(/Steer this run/).fill("also check the totals");
         await chat.getByPlaceholder(/Steer this run/).press("Enter");
         await expect(mailbox.locator(".jt-preview")).toHaveText("[ 1 item ]", { timeout: 10_000 });

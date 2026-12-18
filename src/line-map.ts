@@ -57,3 +57,35 @@ export function lineMapBetween(original: string, formatted: string): number[] | 
     for (let n = total; n >= 1; n--) map[n] = map[n] ?? (map[n + 1] ?? last);
     return map;
 }
+
+/**
+ * Where a span of the ORIGINAL text lands in the FORMATTED one: the same tokens, wherever the formatter put them. Columns
+ * do not survive a reflow, so the span is carried by how many non-space characters precede each end, which a whitespace-only
+ * formatter leaves unchanged. Built for an approval's `site` (the call a cell paused on), so the code shown beside a card is
+ * the code the span names.
+ *
+ * The span is held to the code, not trusted: a start outside the original draws nothing, an end past it stops at the code's
+ * end, and a span with no token in it is nothing. Refuses (null) when the two texts are not the same code.
+ * @param original the text the span's lines and columns are in (1-based lines, 0-based UTF-16 columns, the end exclusive)
+ * @param formatted the same code, reflowed
+ * @param site the span
+ * @returns the span in `formatted`'s coordinates, or null
+ */
+export function siteInFormatted(original: string, formatted: string, site: { line: number; col: number; endLine: number; endCol: number }): { line: number; col: number; endLine: number; endCol: number } | null {
+    const lines = original.split("\n");
+    if (![site.line, site.col, site.endLine, site.endCol].every(Number.isInteger) || site.line < 1 || site.line > lines.length || site.col < 0 || site.col >= lines[site.line - 1].length || site.endLine < site.line) return null;
+    // The end, held to the code: past the last line is the code's end; past a line's end is that line's end.
+    const endLine = Math.min(site.endLine, lines.length);
+    const endCol = site.endLine > lines.length ? lines[endLine - 1].length : Math.min(Math.max(site.endCol, 0), lines[endLine - 1].length);
+    const offset = (line: number, col: number) => lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col;
+    const a = strip(original.slice(0, offset(site.line, site.col))).text.length;
+    const b = strip(original.slice(0, offset(endLine, endCol))).text.length;
+    if (b <= a) return null;
+    // Every non-space character of the formatted text, by where it sits.
+    const at: number[] = [];
+    for (let i = 0; i < formatted.length; i++) { const ch = formatted[i]; if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") at.push(i); }
+    if (strip(original).text !== strip(formatted).text || at.length < b) return null;
+    const pos = (i: number) => { const head = formatted.slice(0, i).split("\n"); return { line: head.length, col: head[head.length - 1].length }; };
+    const s = pos(at[a]), e = pos(at[b - 1] + 1);
+    return { line: s.line, col: s.col, endLine: e.line, endCol: e.col };
+}

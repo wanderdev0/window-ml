@@ -104,7 +104,7 @@ test("the first choice lines up with the row; the flyout opens to the right of t
     assert.equal(f.style.left, `${20 + 240 + 4}px`, "beside the menu, a gap past its right edge");
     assert.equal(f.style.top, `${166 - 7}px`, "its first ROW (7px = sheet padding + border) at the parent row's top");
     assert.equal(f.dataset.side, "right");
-    assert.equal(f.style.getPropertyValue("--fly-dx"), "-6px", "slides in from the menu's side");
+    assert.equal(f.style.getPropertyValue("--fly-dx"), "-14px", "slides in from the menu's side");
 });
 
 test("it flips to the left when it would leave the viewport, and is clamped vertically", async () => {
@@ -117,7 +117,7 @@ test("it flips to the left when it would leave the viewport, and is clamped vert
     assert.equal(f.dataset.side, "left");
     assert.equal(f.style.left, `${1024 - 260 - 4 - 200}px`);
     assert.equal(f.style.top, `${768 - 120 - 8}px`, "clamped to the bottom edge, 8px in");
-    assert.equal(f.style.getPropertyValue("--fly-dx"), "6px");
+    assert.equal(f.style.getPropertyValue("--fly-dx"), "14px");
 });
 
 // --- closing: the diagonal, one at a time, pick, outside ---
@@ -304,4 +304,81 @@ test("a section is a labelled group whose header is not a row: not a menuitem, n
         assert.equal(head.tabIndex, -1, "not focusable");
         assert.equal(g.querySelectorAll('[role="menuitem"]').length, 1, "only the row is an item");
     }
+});
+
+// --- the Panels flyout: named sections only with two runtimes; the sheet slides in whole ---
+
+test("Panels names a runtime's section only when there are two or more runtimes; one runtime's rows carry no header", async () => {
+    const { GearMenu } = await import("../src/chat/nav.tsx");
+    const open = async (props) => {
+        render(h(GearMenu, props), root); await flush();
+        fire(root.querySelector(".chat-gear-btn"), "click"); await flush();
+        const panels = [...root.querySelectorAll(".chat-gear-menu > .chat-menu-item")].find((b) => b.textContent.startsWith("Panels"));
+        fire(panels, "click", { detail: 1 }); await flush();
+        const fly = document.querySelector(".chat-menu-flyout");
+        const out = { heads: [...fly.querySelectorAll(".chat-menu-section-head")].map((e) => e.textContent), groups: [...fly.querySelectorAll('[role="group"]')].map((g) => g.getAttribute("aria-label")), rows: [...fly.querySelectorAll(".chat-menu-item")].map((b) => b.textContent.trim()) };
+        render(null, root); await flush();
+        return out;
+    };
+    const one = await open({ benchRt: { id: "b", name: "This browser" }, logRt: { id: "b", name: "This browser" } });
+    assert.deepEqual(one.heads, [], "one runtime: no header");
+    assert.deepEqual(one.rows, ["Python bench", "Execution log"], "its rows are still there, wording unchanged");
+    assert.deepEqual(one.groups, ["This browser"], "and still say which device they act on, to a screen reader");
+    const two = await open({ graphsRt: { id: "a", name: "mlbox" }, benchRt: { id: "b", name: "This browser" } });
+    assert.deepEqual(two.heads, ["mlbox", "This browser"], "two runtimes: each named");
+});
+
+// --- the stylesheet's shape: rules found by EXACT selector, comments stripped, no match is an error ---
+
+/** chat.css with comments removed, as `{ sels, body }` per plain rule (`sels` split on commas, trimmed). `scope` is a
+ *  media query's text to read only the rules inside it, else every rule. */
+async function cssRules(scope) {
+    const { readFileSync } = await import("node:fs");
+    let css = readFileSync(new URL("../src/chat/chat.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    if (scope) {
+        const parts = [];
+        for (let i = css.indexOf(scope); i >= 0; i = css.indexOf(scope, i + 1)) {
+            let depth = 0, j = css.indexOf("{", i);
+            const start = j + 1;
+            for (; j < css.length; j++) { if (css[j] === "{") depth++; else if (css[j] === "}" && --depth === 0) break; }
+            parts.push(css.slice(start, j));
+        }
+        css = parts.join("\n");
+    }
+    return [...css.matchAll(/([^{}@]+)\{([^{}]*)\}/g)].map((m) => ({ sels: m[1].split(",").map((s) => s.trim()), body: m[2] }));
+}
+/** The bodies of the rules whose selector list holds `sel` EXACTLY; throws when there is none, so a renamed or
+ *  re-commented rule fails loudly instead of leaving an assertion about nothing. */
+function ruleBodies(rules, sel) {
+    const hit = rules.filter((r) => r.sels.includes(sel)).map((r) => r.body);
+    if (!hit.length) throw new Error(`no rule for ${sel}`);
+    return hit;
+}
+
+test("the flyout slides in as one filled sheet: its rows carry no animation of their own", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/chat/chat.css", import.meta.url), "utf8");
+    const rules = await cssRules();
+    const own = ruleBodies(rules, ".chat-menu.chat-menu-flyout").join("\n");
+    assert.match(own, /animation:\s*chat-fly\b/, "the sheet itself slides in");
+    const rows = ruleBodies(rules, ".chat-menu-flyout .chat-menu-item.chat-menu-sub").join("\n");
+    assert.ok(rows.trim(), "the rows rule is found and has declarations");
+    assert.doesNotMatch(rows, /animation\s*:/, "no per-row animation");
+    assert.doesNotMatch(css, /@keyframes chat-fly-item/);
+});
+
+test("with no runtime able to open a panel, there is no Panels row and so no header", async () => {
+    const { GearMenu } = await import("../src/chat/nav.tsx");
+    render(h(GearMenu, {}), root); await flush();
+    fire(root.querySelector(".chat-gear-btn"), "click"); await flush();
+    const rows = [...root.querySelectorAll(".chat-gear-menu > .chat-menu-item")].map((b) => b.textContent.trim());
+    assert.ok(!rows.some((t) => t.startsWith("Panels")), "no Panels row");
+    assert.equal(document.querySelectorAll(".chat-menu-section-head").length, 0);
+});
+
+test("the sheet's slide has a no-motion path under prefers-reduced-motion", async () => {
+    // The OPENING rule's selector, exactly: `.chat-menu.chat-menu-flyout.leaving` alone must not satisfy it.
+    const reduced = await cssRules("@media (prefers-reduced-motion: reduce)");
+    assert.ok(ruleBodies(reduced, ".chat-menu.chat-menu-flyout").some((b) => /animation:\s*none/.test(b)), "the opening slide is switched off");
+    assert.ok(ruleBodies(reduced, ".chat-menu.chat-menu-flyout.leaving").some((b) => /animation:\s*none/.test(b)), "and so is the leaving one");
 });

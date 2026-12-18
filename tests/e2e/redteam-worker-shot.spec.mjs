@@ -8,7 +8,7 @@
 // worker-shot.spec.mjs), and every test first shows that oracle sees the sidebar when it is there. Driven through `__mlWorkerVisionForTest`
 // (background.ts), since no tool takes its shots this way yet.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { launchExtension, configureExtension, inShell, onChannel, waitForMl, waitInShell, approveOrigin } from "./harness.mjs";
 

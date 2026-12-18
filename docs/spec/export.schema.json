@@ -196,6 +196,13 @@
           "items": {
             "$ref": "#/$defs/ExportResume"
           }
+        },
+        "taskAsks": {
+          "description": "A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written (ExportedAsk), with `task` naming its task and the step it was detached from. On the session, never on a step. A waiting one (`state` \"pending\") has its facts withheld; whether it can still be answered is the reader's to decide, from `expiresAt` and whether the run is live, and an export is read with no live run.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportedAsk"
+          }
         }
       },
       "required": [
@@ -792,6 +799,10 @@
           "description": "User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run inbox carried to the model. No person typed it.",
           "type": "string"
         },
+        "notice": {
+          "description": "User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: \"files\" for files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it.",
+          "type": "string"
+        },
         "model": {
           "description": "Assistant only: the model that actually produced this, after server-side resolution. May differ from model.",
           "type": "string"
@@ -1214,7 +1225,7 @@
           "description": "Nested asks: calls made from inside this step while it ran that needed the person, each with the facts it was judged on, how it was answered and when (docs/spec/ML_WIRE.md, \"Per-call asking\").",
           "type": "array",
           "items": {
-            "$ref": "#/$defs/StepAsk"
+            "$ref": "#/$defs/ExportedAsk"
           }
         },
         "shCalls": {
@@ -1233,7 +1244,7 @@
           "type": "number"
         },
         "renderIn": {
-          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "description": "Visualisation of the CALL, as the sidebar rendered it. Data, never code. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
           "anyOf": [
             {
               "type": "object",
@@ -1997,7 +2008,7 @@
           ]
         },
         "renderOut": {
-          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "description": "Visualisation of the RESULT. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
           "anyOf": [
             {
               "type": "object",
@@ -2864,9 +2875,9 @@
       ],
       "additionalProperties": true
     },
-    "StepAsk": {
+    "ExportedAsk": {
       "type": "object",
-      "description": "One nested ask as a step event carries it (docs/spec/ML_WIRE.md, \"Per-call asking\"). Plain data: every surface draws it, both exports record it, and its `facts` are the policy's `c` for the call.",
+      "description": "One nested ask as an export records it: a StepAsk without its `site`, which only the sidebar's step card and the chat page draw.",
       "properties": {
         "id": {
           "type": "string"
@@ -2915,6 +2926,86 @@
         "outcome": {
           "description": "What an allowed call reported once it ran, as its consumer recorded it (`sh`: the sandbox applied and the protected names that changed during it, `ShOutcome`); absent until it ran, or when it reported nothing.",
           "type": "object",
+          "additionalProperties": true
+        },
+        "task": {
+          "description": "Only on an ask a DETACHED task raised: which task, the step it was detached from (`step` the cumulative one, the reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms).",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "step": {
+              "type": "number"
+            },
+            "localStep": {
+              "type": "number"
+            },
+            "detachedAt": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "id",
+            "step",
+            "localStep",
+            "detachedAt"
+          ],
+          "additionalProperties": true
+        },
+        "rest": {
+          "description": "Answered with \"Deny the rest\": `state` is `denied`, and the task's later calls that would ask are refused.",
+          "type": "boolean",
+          "const": true
+        },
+        "refused": {
+          "description": "A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` \"refuse\", by an earlier Deny the rest, or for a limit: past the task's own ask limit, or with the run's most task asks already waiting. `state` is `denied` and `note` the reason the cell received.",
+          "type": "string",
+          "enum": [
+            "option",
+            "rest",
+            "limit"
+          ]
+        },
+        "refusedCount": {
+          "description": "Only on a task's ONE closing record past its ask limit: how many of its calls were refused past it, this record standing for all of them.",
+          "type": "number"
+        },
+        "expiresAt": {
+          "description": "Only on a task ask: when it settles \"nobody answered in time\" (epoch ms), the call's arrival plus the wait. Set once by the worker, for the card and the export; the model never reads it.",
+          "type": "number"
+        },
+        "taskEnd": {
+          "description": "Only with `state` \"ended\" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not); `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "finished",
+                "cancelled",
+                "run-ended",
+                "page-left",
+                "restart",
+                "ask-lost"
+              ]
+            },
+            {
+              "type": "string",
+              "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others."
+            }
+          ]
+        },
+        "by": {
+          "description": "Set when a policy added or changed while the ask waited answered it (`state` \"allowed\" or \"denied\"): the policy's label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it.",
+          "type": "object",
+          "properties": {
+            "policy": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "policy"
+          ],
           "additionalProperties": true
         }
       },
@@ -3107,7 +3198,8 @@
           "type": "string",
           "enum": [
             "worker",
-            "page"
+            "page",
+            "sandbox"
           ]
         },
         "class": {
@@ -3638,7 +3730,7 @@
       "type": "object",
       "properties": {
         "kind": {
-          "description": "This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
+          "description": "What kind of thing happened — see ExportEventKind, which GROWS. This shape is UNSTABLE: it grows as the extension does and is NOT covered by the schema version. The members here are the ones known when this file was generated — read the ones you recognise and tolerate others.",
           "anyOf": [
             {
               "type": "string",

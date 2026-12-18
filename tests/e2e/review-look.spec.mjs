@@ -11,7 +11,7 @@
 // The oracle is tests/e2e/worker-shot.spec.mjs's: the page is one flat green and the mask one flat grey (MASK_FILL), so
 // any other pixel in the worker's shot is the extension's UI. Each test first shows, on a bare capture, that the
 // attack does put extension pixels somewhere, so a pass is not a page that hid the UI altogether.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { launchExtension, configureExtension, inShell, waitInShell, waitForMl, approveOrigin, onChannel, warUrl } from "./harness.mjs";
 import { TAMPERED, RESTYLED_COVERS, MOVED_COVERS } from "../../src/sw/shot-mask.ts";

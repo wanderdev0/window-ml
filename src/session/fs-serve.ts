@@ -96,10 +96,15 @@ export function fsServer(open: () => FilesChannel, now: () => number = Date.now)
                     case "closeWrite": await ch.closeWrite(a[0]); return { ok: null };
                     case "commitTx": await ch.commitTx(a[0]); return { ok: null };
                     case "abortTx": await ch.abortTx(a[0]); return { ok: null };
+                    case "rename": await ch.rename(a[0], a[1], a[2]); return { ok: null };
+                    case "copyFile": if (!ch.copyFile) throw { code: "EROFS", syscall: "copyfile", message: "read-only file system" }; await ch.copyFile(a[0], a[1], a[2], a[3]); return { ok: null };
+                    case "unlink": await ch.unlink(a[0], a[1]); return { ok: null };
+                    case "mkdir": await ch.mkdir(a[0], a[1]); return { ok: null };
+                    case "rmdir": await ch.rmdir(a[0], a[1]); return { ok: null };
                 }
             } catch (e) {
                 const code = (e as { code?: unknown })?.code;
-                // ENOSPC's own line (ranged-reader.ts `noSpace`, `browserFull`), for the worker to append once to the
+                // ENOSPC's own line (files-txn.ts `noSpace`, `browserFull`), for the worker to append once to the
                 // exec's result: the one text that leaves here, never sent on into the world (sw-fs-call.ts).
                 const msg = (e as { message?: unknown })?.message;
                 if (code === "ENOSPC" && typeof msg === "string" && msg.startsWith("ENOSPC: ") && msg.length <= FS_HINT_MAX) return { code, hint: msg };

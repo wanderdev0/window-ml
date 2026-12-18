@@ -18,11 +18,13 @@ import { deepestUserLine } from "../python/py-format";
 import { pyValueParts } from "../python/py-render";
 import { CodeEditor } from "./code/code-editor";
 import type { RemoteCompletion, CodeEditorHandle } from "./code/code-editor-api";
-import { IconExpand, IconClose, IconChevron, IconTimer, IconPlay, IconStop, IconSendToModel } from "./icons";
+import { IconExpand, IconClose, IconChevron, IconTimer, IconSendToModel } from "./icons";
+import { RunButton } from "./run-button";
 import { type BenchJumpDetail, BENCH_JUMP_EVENT, PyBenchOut } from "./transcript/render-panel";
 import { benchH, BENCH_H_KEY, benchDock, BENCH_DOCK_KEY, view, viewReturn, benchOpen, BENCH_OPEN_KEY, benchEnv, benchKept, noteBenchEnv, benchLost, benchCode, lsSet, BENCH_CODE_KEY, benchRunning, benchResult, type BenchRun, benchLive, benchTimeout, noteBenchKept, benchSplit, BENCH_SPLIT_KEY, codeLineNumbers } from "./store";
 import { cursorTipOn, TipText } from "./ui-kit";
 import { followDrag } from "./drag";
+import { SplitDivider } from "./split-divider";
 import { PanelHead, useDocked } from "./panel-head";
 
 // Shape a raw PYTHON_EXEC response into a `python-out` descriptor for RenderPanel.
@@ -88,9 +90,8 @@ export function BenchVer() {
     return <span class="bench-ver" {...cursorTipOn(<>Python {env.python} on Pyodide {env.pyodide}. Open <strong>environment</strong> for the packages.</>)}>py {env.python}</span>;
 }
 
-/** The variables the bench is KEEPING between runs, and the one control that clears them. Beside the packages because both answer "what is in this sandbox", and a person who reaches for a
- *  name that is not there looks here first. It is offered only when there is
- *  something to clear, because a button that visibly does nothing reads as broken. */
+/** The variables the bench is KEEPING between runs, and the one control that clears them. The output pane's "variables" tab, beside the result you ran the script for: a person who reaches for a
+ *  name that is not there looks here first. */
 function BenchVars() {
     const vars = benchKept.value?.vars ?? [];
     const any = vars.length > 0;
@@ -104,7 +105,7 @@ function BenchVars() {
                 </button>
             </div>
             {vars.length
-                ? <ul class="bench-env-list">{vars.map((v) => <li key={v.name}><code>{v.name}</code><span class="bench-env-pv">{v.type}</span></li>)}</ul>
+                ? <ul class="bench-env-list">{vars.map((v) => <li key={v.name}><code>{v.name}</code>{v.repr != null ? <span class="bench-env-val">{v.repr}</span> : null}<span class="bench-env-pv">{v.type}</span></li>)}</ul>
                 : <div class="dim bench-env-vars-none">None yet. Anything a script defines at its top level is kept for the next run.</div>}
         </div>
     );
@@ -255,7 +256,6 @@ function BenchEnv() {
                                 <input class="bench-env-q" placeholder="Filter packages" spellcheck={false}
                                     value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
                             </div>
-                            <BenchVars />
                             <ul class="bench-env-list">
                                 {hits.map((p) => (
                                     <li key={p.name}><code>{p.name}</code>{p.version ? <span class="bench-env-pv">{p.version}</span> : <span class="dim">not installed</span>}</li>
@@ -367,19 +367,6 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); }
     };
     const splitRef = useRef<HTMLDivElement>(null);
-    /** DRAG THE DIVIDER — a RATIO, not a pixel height. The bench is itself resizable (the drawer's edge, and
-     *  the panel it lives in), so pinning the editor to pixels would let a shorter drawer eat the whole
-     *  output pane. Clamped so neither pane can be dragged out of existence: a pane you cannot get back is
-     *  not a smaller pane, it is a lost one. */
-    const onSplit = (e: PointerEvent) => {
-        const host = (e.currentTarget as HTMLElement).parentElement;
-        if (!host) return;
-        followDrag(e, (ev) => {
-            const b = host.getBoundingClientRect();
-            if (b.height <= 0) return;
-            benchSplit.value = Math.max(0.15, Math.min(0.85, (ev.clientY - b.top) / b.height));
-        }, () => { try { chrome.storage.local.set({ [BENCH_SPLIT_KEY]: benchSplit.value }); } catch { /* no extension storage */ } });
-    };
     // MEMOED on the result, not rebuilt each render: the output pane keeps your chosen tab across runs, and
     // it decides that from this object's identity — a fresh one every render would re-pick on every keypress.
     // WHILE IT RUNS, the streamed stdout IS the result — the same descriptor shape, so the pane draws it with
@@ -392,7 +379,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
     ), [result, running, live]);
     // Has this bench produced anything yet? Sticky — `result` is cleared at the start of every run, and a
     // pane that vanished and came back between runs would throw the editor's height around each time.
-    const hasOut = running || result != null;
+    const hasOut = running || result != null || (benchKept.value?.vars.length ?? 0) > 0;
     // WHERE THE LAST RUN FAILED, in the code as it is NOW. The traceback's numbers are about the script that
     // ran (kept on the result), and you usually go on typing after a failure — so the line is followed through
     // lines added or removed above it, and dropped once the line itself is edited, rather than left marking
@@ -432,7 +419,7 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
                 {drag ? <><span class="bench-title">Python bench</span><BenchVer /></> : docked ? <BenchVer /> : null}
                 <BenchEnvButton />
                 <span class="tt bench-info" aria-label="about the bench">ⓘ<span class="tt-pop wrap left" role="tooltip">
-                    <TipText md="Runs against the SAME sandbox `python_exec` uses (offscreen → worker → Pyodide), but in its own namespace: **variables are kept between runs**, like a notebook, separately for readonly and full. Reset them in **environment**. Code-only — no page image or tables. `return` a value (or end with a bare expression, Jupyter-style); `print()` is captured. 15s cap." />
+                    <TipText md="Runs against the SAME sandbox `python_exec` uses (offscreen → worker → Pyodide), but in its own namespace: **variables are kept between runs**, like a notebook, separately for readonly and full. Reset them in **variables**. Code-only — no page image or tables. `return` a value (or end with a bare expression, Jupyter-style); `print()` is captured. 15s cap." />
                 </span></span>
                 {/* THE GRAB PILL is centred on the ROW, which is the only place a drawer handle reads as one —
                     centred in the leftover space instead, it sat visibly off to one side, because the name and
@@ -462,12 +449,11 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
                         ? "A run is stopped after **15s**. Click to let it run as long as it needs — for a script you know is slow. The model's own `python_exec` keeps the limit either way."
                         : "**No time limit** on runs here. A script that never finishes holds the sandbox until you close the bench, so put it back when you are done. The model's own `python_exec` is unaffected."} /></span>
                 </button>
-                <button class={`tt bench-play${running ? " is-stop" : ""}`} disabled={!running && !code.trim()} onClick={running ? stopRun : run} aria-label={running ? "Stop" : "Run"}>
-                    {running ? <IconStop /> : <IconPlay />}
+                <RunButton running={running} disabled={!code.trim()} onRun={run} onStop={stopRun}>
                     <span class="tt-pop wrap left" role="tooltip"><TipText md={running
                         ? "Stop the running script. It is interrupted; if it does not answer within a second the sandbox restarts and its variables are gone."
                         : "Run this script in the Pyodide sandbox. `⌘/Ctrl+↵` does the same, from anywhere in the bench."} /></span>
-                </button>
+                </RunButton>
                 {/* PLACEHOLDER, and DISABLED so it says so. The bench is where you work a script out; handing
                     the finished thing to the model as a turn is the obvious next move and it is not built.
                     Drawn rather than omitted because the shape of the row is worth settling now — and
@@ -517,10 +503,10 @@ export function PythonBench({ drag, shape }: { drag?: (e: PointerEvent) => void;
                     instant you press ▶ — carrying "running…", which is the feedback that moment needs — so
                     the layout shifts once, on a deliberate action, rather than on each result landing. */}
                 {hasOut ? <>
-                    <div class="bench-div" role="separator" aria-label="Drag to resize the script against its output"
-                        aria-orientation="horizontal" onPointerDown={onSplit}><i class="bench-div-pill" aria-hidden="true" /></div>
+                    <SplitDivider label="Drag to resize the script against its output" onRatio={(r) => { benchSplit.value = r; }}
+                        onEnd={() => { try { chrome.storage.local.set({ [BENCH_SPLIT_KEY]: benchSplit.value }); } catch { /* no extension storage */ } }} />
                     <div class="bench-pane" style={{ flexGrow: 1 - benchSplit.value }}>
-                        <PyBenchOut d={outD} running={running} marks={live?.marks} />
+                        <PyBenchOut d={outD} running={running} marks={live?.marks} vars={<BenchVars />} />
                     </div>
                 </> : null}
             </div>

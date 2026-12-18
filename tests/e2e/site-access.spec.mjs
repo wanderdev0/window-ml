@@ -17,7 +17,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { test, expect } from "@playwright/test";
+import { createHash } from "node:crypto";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, approveOrigin, inShell, waitInShell, watchRunEvents, warUrl, openSidePanel, openRunInSidebar, cardInPage, highlightTag, highlightBox } from "./harness.mjs";
 import { HANDLE_MAP } from "../../src/page-relay.ts";
 import { startFakeLlm } from "./fake-llm.mjs";
@@ -2173,6 +2174,85 @@ test.describe("@security attacks 3-7: requestAccess from a site that may ask", (
             fake.setScript([{ content: "granted and answering" }]);
             expect(await page.evaluate(() => window.ml.chat("hello"))).toBe("granted and answering");
             expect(fake.calls().length, "exactly the one call the page made").toBe(1);
+        } finally { await close(); }
+    });
+});
+
+// --- the HUD composer's draft is the extension origin's, never the page's ---
+// The composer keeps its draft in the extension origin's localStorage and IndexedDB (src/sidebar/drafts.ts) under a key
+// the worker hashes from the tab's origin and path (HUD_DRAFT_KEY). A hostile page that plants entries under the key it
+// can compute must not see them shown, and must not see anything the person types.
+test.describe("@security the HUD composer's draft", () => {
+    test("a page's planted draft is not shown, and what the person types is not visible to the page", async () => {
+        const { fake, site, ext, close } = await setup();
+        try {
+            const page = await open(ext, site.url("evil.test", "/draft"));
+            const where = new URL(page.url());
+            const hex = createHash("sha256").update(where.origin + where.pathname).digest("hex");   // the page is not a secure context: no crypto.subtle there
+            const hashedKey = `wml-draft:hud:new:${hex}`, plainKey = `wml-draft:hud:new:${where.origin}${where.pathname}`;
+            await page.evaluate(async ([a, b]) => {
+                localStorage.setItem(a, "PLANTED"); localStorage.setItem(b, "PLANTED");
+                await new Promise((res, rej) => {
+                    const r = indexedDB.open("ml-drafts", 1);
+                    r.onupgradeneeded = () => { r.result.createObjectStore("drafts"); };
+                    r.onsuccess = () => { const tx = r.result.transaction("drafts", "readwrite"); tx.objectStore("drafts").put({ text: "PLANTED" }, a); tx.oncomplete = () => { r.result.close(); res(undefined); }; tx.onerror = () => rej(tx.error); };
+                    r.onerror = () => rej(r.error);
+                });
+            }, [hashedKey, plainKey]);
+            const planted = await page.evaluate(() => Object.keys(localStorage).sort());
+            expect(planted.length, "the plant took").toBe(2);
+
+            // The person opens the HUD composer (the worker's own message to the tab, as the toolbar action sends it).
+            const tabId = await ext.sw.evaluate(async (u) => (await chrome.tabs.query({})).find((t) => t.url === u)?.id, page.url());
+            await ext.sw.evaluate((id) => chrome.tabs.sendMessage(id, { type: "ML_OPEN_COMPOSER" }), tabId);
+            /** @type {import("@playwright/test").Frame | null} */
+            let card = null;
+            await expect.poll(async () => {
+                for (const f of page.frames().filter((x) => /sidebar\.html/.test(x.url()))) if (await f.locator(".card-cmp-input").count().catch(() => 0)) { card = f; return true; }
+                return false;
+            }, { timeout: 15000, message: "the composer opened" }).toBe(true);
+            const box = card.locator(".card-cmp-input");
+            // Checked at once, which may be before the worker's first answer is acted on; the assertion after the save below
+            // (the box holds exactly what was typed) is the one that holds after the load, which would have joined a plant.
+            expect(await box.inputValue(), "the planted draft was shown in the composer").not.toContain("PLANTED");
+
+            const secret = `SECRET-${Math.random().toString(36).slice(2, 10)}`;
+            await box.fill(secret);
+            const kept = () => card.evaluate((s) => Object.entries(localStorage).filter(([k, v]) => k.startsWith("wml-draft:hud:new:") && v.includes(s)).map(([k]) => k), secret);
+            await expect.poll(kept, { timeout: 15000, message: "the draft reached the extension frame's localStorage" }).toHaveLength(1);
+            const [savedKey] = await kept();
+            expect(savedKey.slice("wml-draft:hud:new:".length), "keyed by 64 hex, not by the page's name").toMatch(/^[0-9a-f]{64}$/);
+            expect(await box.inputValue()).toBe(secret);
+
+            // What the page can see of its own storage.
+            const seen = await page.evaluate(async () => {
+                const ls = Object.fromEntries(Object.entries(localStorage));
+                const dbs = (await indexedDB.databases()).map((d) => d.name);
+                const idb = {};
+                for (const name of dbs) {
+                    idb[name] = await new Promise((res) => {
+                        const r = indexedDB.open(name);
+                        r.onerror = () => res("open failed");
+                        r.onsuccess = () => {
+                            const db = r.result, out = {};
+                            const stores = [...db.objectStoreNames];
+                            if (!stores.length) { db.close(); return res(out); }
+                            const tx = db.transaction(stores, "readonly");
+                            let left = stores.length;
+                            for (const s of stores) {
+                                const g = tx.objectStore(s).getAll(), k = tx.objectStore(s).getAllKeys();
+                                g.onsuccess = () => { k.onsuccess = () => { out[s] = g.result.map((v, i) => [k.result[i], v]); if (--left === 0) { db.close(); res(out); } }; };
+                            }
+                        };
+                    });
+                }
+                return { ls, dbs, idb };
+            });
+            const dump = JSON.stringify(seen);
+            expect(dump, "the page can read the person's draft").not.toContain("SECRET");
+            expect(dump, "the page's own plant is intact (the oracle reads)").toContain("PLANTED");
+            expect(Object.keys(seen.ls).sort(), "a draft key the page did not plant").toEqual(planted);
+            expect(seen.dbs, "a database the page did not create").toEqual(["ml-drafts"]);
         } finally { await close(); }
     });
 });

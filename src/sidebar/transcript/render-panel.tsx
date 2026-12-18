@@ -10,11 +10,12 @@ import { useState, useRef, useEffect, useLayoutEffect, useMemo } from "preact/ho
 import { signal } from "@preact/signals";
 import type { RenderDescriptor, LocateSubstep, CodeRevision } from "../../contract/contract-render";
 import type { TableSource } from "../../contract/contract-fetch";
+import type { PauseSite } from "../code-block";
 import { codeDiff, diffStat } from "../../diff";
 import { downloadBlob } from "../export/download";   // a table too large for the clipboard is saved as a file
 import { elementReference } from "../../dom/dom";
 import { pyFormat, lineChanged } from "../../python/py-format";
-import { lineMapBetween } from "../../line-map";
+import { lineMapBetween, siteInFormatted } from "../../line-map";
 import { services, type StoredTableRead } from "../services";
 import { splitCuts, strippedInsideOf, type MarkPart } from "./turn-scan";
 import { RedactedMark } from "./user-text";
@@ -30,6 +31,7 @@ import { JsonNode, JT_CUT, JT_SEEN } from "./json-tree";
 import { parseLooseJson } from "../../json-repair";
 import { notesByLine } from "../code/annotate";
 import { followDrag } from "../drag";
+import { TabStrip } from "../tab-strip";
 import {
     openCtxMenu, ClickableImg, Code, panelCodeLinks, CopyBtn, SheetChip, inlineText, stepKey, cursorTipOn, cursorTipPlain, PointerChip, TipText,
     highlightToken, highlightEl, clearHighlight, tokenHover, pickedHover,
@@ -767,7 +769,7 @@ export function CodeDiff({ revision, after, lang, hash, failed, view: initial, s
     );
 }
 
-function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean }) {
+function PythonInRender({ d, live, failLine, ctx, failed, pause }: { d: Extract<RenderDescriptor, { type: "python-in" }>; live?: boolean; failLine?: number | null; ctx?: CodeCtx; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     const rv = rev.value;   // subscribe: a landed annotation repaints the block (retained via data-rev below)
     const fmt = useMemo(() => pyFormat(d.code), [d.code]);
     // WHERE IT BROKE, marked on the code rather than only in the traceback — the traceback tells you a
@@ -777,6 +779,12 @@ function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderD
     const failNote = failLine != null && lineChanged(d.code, fmt, failLine)
         ? `This line failed. It is shown reflowed for reading — in the code as written it was one longer line.`
         : "This line failed.";
+    // WHERE THE CELL PAUSED, while its approval waits: the span the runtime reported, in the code as the model wrote it,
+    // carried onto the reflowed text by its tokens. Nothing when it does not fit the code.
+    const paused = useMemo(() => {
+        const sites = pause ? (Array.isArray(pause) ? pause : [pause]) : [];
+        return sites.flatMap((p) => { const at = siteInFormatted(d.code, fmt.text, p); return at ? [{ ...at, ask: p.ask, n: p.n, of: p.of }] : []; });
+    }, [d.code, fmt.text, pause]);
     const block = useRef<HTMLDivElement>(null);
     const find = useCodeFind(block);
     return (
@@ -817,7 +825,7 @@ function PythonInRender({ d, live, failLine, ctx, failed }: { d: Extract<RenderD
                         ref={block} tabIndex={0} onKeyDown={find.onKey}>
                         {find.bar ? <div class="code-find">{find.bar}</div> : null}
                         {ctx ? <CodeTools ctx={ctx} lang="python" src={fmt.text} /> : null}
-                        <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} />
+                        <Code text={fmt.text} lang="python" hash={ctx?.hash} lineIds="pyline" markLine={failAt} markTitle={failNote} notes={notesForBlock(ctx, rv)} pause={paused.length ? paused : undefined} />
                     </div>);
                 return d.revision ? <CodeDiff revision={d.revision} after={fmt.text} lang="python" hash={ctx?.hash} failed={failed}>{blk}</CodeDiff> : blk;
             })()}
@@ -1603,13 +1611,13 @@ function PythonOutRender({ d, marks, live, ranMs, ranSince, lineMap, remoteMs }:
  *  least advertises that something exists. So every section a result has gets a tab, an ERROR is marked and
  *  steals the selection, a chosen tab survives the next run when it still exists (or the loop would reset
  *  your view on every run), and a script that produced nothing SAYS so rather than showing an empty pane. */
-export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor, { type: "python-out" }> | null; running?: boolean; marks?: [number, number][] }) {
+export function PyBenchOut({ d, running, marks, vars }: { d: Extract<RenderDescriptor, { type: "python-out" }> | null; running?: boolean; marks?: [number, number][]; vars?: ComponentChildren }) {
     const sections = d ? pyOutSections(d) : [];
     // ONLY A CLICK PINS A TAB. The distinction is load-bearing rather than fussy: while a script is running,
     // the only section that exists is the stdout streaming in, so an auto-selection would "stick" to stdout
     // and the value you ran the script for would then land behind a tab you never chose. What survives the
     // next run is the tab YOU picked.
-    const [pinned, setPinned] = useState<PyOutSectionId | null>(null);
+    const [pinned, setPinned] = useState<PyOutSectionId | "variables" | null>(null);
     useEffect(() => {
         // Nothing to pick from — and the pin is LEFT ALONE rather than cleared. Every run clears the result
         // first, so this fires between runs; clearing here wiped your choice in that gap and the next result
@@ -1619,11 +1627,14 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
         // on, and the moment it breaks that is no longer the question. It pins, so clicking away to read what
         // was printed first holds.
         if (sections.some((x) => x.id === "error")) { setPinned("error"); return; }
-        setPinned((p) => (p && sections.some((x) => x.id === p) ? p : null));
+        setPinned((p) => (p && (p === "variables" || sections.some((x) => x.id === p)) ? p : null));
     }, [d]);
     // With nothing pinned: the LAST section, which is the returned value — stdout comes first, and what you
     // ran the script for is the answer, not the printing on the way to it.
     const active = sections.find((x) => x.id === pinned) ?? sections[sections.length - 1];
+    // The VARIABLES tab (the bench's kept namespace) sits after the result's sections; it is the caller's body, not a section of a result.
+    // With no run at all yet (nothing to show but the kept variables) the variables tab is the one selected.
+    const onVars = !!vars && (pinned === "variables" || (!d && !running && !sections.length && pinned == null));
     // OFFERED ONLY WHEN THERE ARE TIMES TO HIDE. With Settings → Appearance off, or a run that printed
     // nothing, the gutter is not drawn, and a toggle that visibly changes nothing reads as a broken one.
     const hasTimes = showOutTimes.value && !!marks?.length;
@@ -1635,15 +1646,11 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
                 RESHAPED at the moment the result landed: a bare label became a tab row, everything under it
                 moved, and the surface you had been watching for the last ten seconds turned into a different
                 one. The header of a pane should not depend on what happens to be in it. */}
-            <div class="bench-tabs" role="tablist">
-                {sections.map((x) => (
-                    <button key={x.id} role="tab" aria-selected={x.id === active?.id}
-                        class={`bench-tab${x.id === active?.id ? " on" : ""}${x.id === "error" ? " err" : ""}`}
-                        onClick={() => setPinned(x.id)}>{x.label}</button>
-                ))}
+            <TabStrip tabs={[...sections.map((x) => ({ id: x.id, label: x.label, err: x.id === "error" })), ...(vars ? [{ id: "variables", label: "variables" }] : [])]}
+                active={onVars ? "variables" : active?.id} onPick={(id) => setPinned(id as PyOutSectionId | "variables")}>
                 {/* While it runs and nothing has printed yet there is no section to name — but the strip
                     still has to be the same height, or it appears from nowhere with the first line. */}
-                {!sections.length ? <span class="bench-tab dim" aria-hidden="true">output</span> : null}
+                {!sections.length && !vars ? <span class="bench-tab dim" aria-hidden="true">output</span> : null}
                 {/* The produced-at gutter, switched off HERE rather than in Settings: it is usually worth having
                     and occasionally just noise, and the moment you want it gone you are looking at this pane.
                     Its eye is crossed out when off, which says the state without striking through the label. */}
@@ -1658,12 +1665,13 @@ export function PyBenchOut({ d, running, marks }: { d: Extract<RenderDescriptor,
                             : "Timestamps are **hidden** in the bench. Click to show when each line was printed. Settings → Appearance turns them off everywhere."} /></span>
                     </button>
                 ) : null}
-            </div>
+            </TabStrip>
             <div class="bench-outbody">
                 {/* The states that are not a section, each said out loud — an empty pane is
                     indistinguishable from a bench that did not run. There is no "nothing yet" case: until
                     the first run this whole pane is absent and the editor has the bench to itself. */}
-                {running && !d ? <span class="dim">running…</span>
+                {onVars ? vars
+                    : running && !d ? <span class="dim">running…</span>
                     : !d ? null
                         : !active ? <span class="dim">(ran — no output, no return)</span>
                             : <>
@@ -1963,8 +1971,14 @@ function FetchLadder({ attempts, resolvedBy }: { attempts: import("../../contrac
  *  reader is actually looking at. The two are separate descriptors that cannot see each other; only the
  *  step holds both, so it is the step that passes this across.
  *
+ *  `pause` is where the step's code paused while its approval waits (`AskSite`; a list when several asks wait), drawn on python_exec's code.
+ *
+ *  @gallery paused on a call {"d":{"type":"python-in","mode":"script","code":"import asyncio\nfor i in range(3):\n    r = await ml.sh.run([\"ls\", \"-la\"])\n    print(r)"},"pause":{"line":3,"col":14,"endLine":3,"endCol":38}}
+ *  @gallery paused on two calls {"d":{"type":"python-in","mode":"script","code":"import asyncio\na = ml.sh.run([\"ls\"])\nb = ml.sh.run([\"pwd\"])\nawait asyncio.gather(a, b)"},"pause":[{"line":2,"col":4,"endLine":2,"endCol":21,"ask":"a1","n":1,"of":2},{"line":3,"col":4,"endLine":3,"endCol":23,"ask":"a2","n":2,"of":2}]}
+ *  @gallery paused on a call mid-line {"d":{"type":"python-in","mode":"script","code":"def f(v):\n    return 1\ny = 1 + f(await ml.sh.run([\"ls\"]))"},"pause":{"line":3,"col":16,"endLine":3,"endCol":34}}
+ *  @gallery paused on a long call {"d":{"type":"python-in","mode":"script","code":"r = await ml.sh.run(['echo', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccccccc'])\nprint(r)"},"pause":{"line":1,"col":10,"endLine":1,"endCol":139}}
  *  @gallery-flow sections slide in the calm chat tests/gallery-flows/RenderPanelSections.mjs {"d":{"type":"python-out","value":"{\"ls\":\"total 32\\nline\\ttab\",\"n\":3}","stdout":"one\ntwo\nthree\nfour\nfive\nsix"}} */
-export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean }) {
+export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, lineMap, remoteMs, failed, pause }: { d: RenderDescriptor; marks?: [number, number][]; live?: boolean; failLine?: number | null; ranMs?: number; ranSince?: number; ctx?: CodeCtx; lineMap?: number[] | null; remoteMs?: { durationMs: number; bootMs?: number } | null; failed?: boolean; pause?: PauseSite | PauseSite[] }) {
     switch (d.type) {
         case "image": {
             // If the label references an @pt/@box (e.g. look's `element "@pt:…"`), hovering the shot
@@ -2025,7 +2039,7 @@ export function RenderPanel({ d, marks, live, failLine, ranMs, ranSince, ctx, li
             }
             return <Code text={pretty(d)} lang="json" />;
         case "locate": return <LocateRender d={d} />;
-        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} />;
+        case "python-in": return <PythonInRender d={d} live={live} failLine={failLine} ctx={ctx} failed={failed} pause={pause} />;
         case "python-out": return <PythonOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "exec-out": return <ExecOutRender d={d} marks={marks} live={live} ranMs={ranMs} ranSince={ranSince} lineMap={lineMap} remoteMs={remoteMs} />;
         case "look": return <LookRender d={d} />;

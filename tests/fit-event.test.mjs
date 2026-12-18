@@ -116,7 +116,7 @@ test("a decision's card never loses a picture while its buttons stay: every card
 
 // --- every kind, never over ---
 
-const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
+const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-notice-say", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
 
 test("every event kind the contract defines, padded far past the budget in every field, comes out within it", () => {
     const BUDGET = 1_000;
@@ -198,4 +198,14 @@ test("an event filled to exactly hubEventBudget(limit), sealed by SessionPublish
     assert.ok(frames[0].length <= LIMIT, `${frames[0].length} of ${LIMIT}`);
     const overhead = frames[0].length - jsonBytes(event);
     assert.ok(overhead > 0 && overhead * 4 < HUB_EVENT_ROOM, `the seal and the stream message add ${overhead} bytes; the room is ${HUB_EVENT_ROOM}`);
+});
+
+// --- a step's nested asks cross the hub as they are: a site, and a field this build does not know ---
+
+test("a step's asks keep their site and any field a newer runtime adds, whole, whatever else goes", () => {
+    const ask = { id: "a0123456789abcdef01234567", kind: "sh", facts: { argv: ["ls"] }, state: "pending", raisedAt: 1, site: { line: 3, col: 14, endLine: 3, endCol: 38 }, futureField: { nested: [1, 2] } };
+    const step = base("agent-step", { step: 4, seq: 4, pending: true, tool: "python_exec", arguments: { code: "x = 1" }, asks: [ask], result: "r".repeat(5_000) });
+    assert.deepEqual(fitEvent(step, 1_000_000).asks, [ask], "under the budget the event is the same");
+    const slim = fitEvent(step, 900);
+    assert.deepEqual(slim.asks, [ask], "over it, the asks are card fields: whole or not at all");
 });
