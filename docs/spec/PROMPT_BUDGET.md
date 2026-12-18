@@ -754,5 +754,5 @@ characters. Before, the discard reached only the run log and a stored note, and 
 | the same line with 10 paths of 120 characters named (fixed text 146 + 10 × 120) | 1,346 | ~337 |
 
 Paid only by a run that had a write discarded, as the line the model reads at its next step or at the start of the
-next turn (twice if the worker dies between the drain and the removal); nothing is added to the system prompt or the tool definitions. `tests/files-lost-line.test.mjs` pins the
+next turn (twice if the worker dies between the step that reads it and the snapshot that stores it); nothing is added to the system prompt or the tool definitions. `tests/files-lost-line.test.mjs` pins the
 rows.
