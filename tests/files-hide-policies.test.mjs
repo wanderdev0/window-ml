@@ -362,6 +362,52 @@ test("why: removing is the way out only for this session's hide on exactly that 
     assert.deepEqual(await why("s", "agent/plain.txt"), { unhide: "show" }, "no deciding rule: no `by`");
 });
 
+// --- the snapshot the store's commit asks (makeHideRule's `at`, the one offscreen.ts gives the reader) ---
+
+test("at: the snapshot resolves a reader path against the /files rules, as the rule does, for every kind of entry", async () => {
+    const e = (id, effect, source, layer = "session") => ({ id, effect, source, layer });
+    const entries = [
+        e("lit", "hide", "/files/agent/key.txt"),
+        e("dir", "hide", "/files/agent/priv"),
+        e("glob", "hide", "/files/agent/*.log", "global"),
+        e("show", "show", "/files/agent/priv/ok.txt"),
+    ];
+    const { rule, at } = makeHideRule(async () => entries);
+    const seen = await at("s");
+    const paths = ["agent/key.txt", "agent/priv", "agent/priv/x.txt", "agent/priv/ok.txt", "agent/run.log", "agent/plain.txt", "attached/h1/.env", "agent", ""];
+    const want = { "agent/key.txt": true, "agent/priv": true, "agent/priv/x.txt": true, "agent/priv/ok.txt": false, "agent/run.log": true, "agent/plain.txt": false, "attached/h1/.env": true, "agent": false, "": false };
+    for (const p of paths) {
+        assert.equal(seen(p), want[p], `at: ${p || "(root)"}`);
+        assert.equal(seen(p), await rule("s", p), `at and the rule agree on ${p || "(root)"}`);
+    }
+});
+
+test("at: a list that cannot be had rejects, so the reader's commit hides every node; a failed ask is not kept", async () => {
+    let answer = null;
+    const { at } = makeHideRule(async () => answer);
+    await assert.rejects(at("s"), /could not be read/, "the worker could not read its policies: null");
+    answer = [{ id: "lit", effect: "hide", source: "/files/agent/key.txt", layer: "session" }];
+    const seen = await at("s");
+    assert.equal(seen("agent/key.txt"), true, "asked again after the failure");
+    let threw = true;
+    const gone = makeHideRule(async () => { if (threw) throw new Error("worker gone"); return []; });
+    await assert.rejects(gone.at("s"), /worker gone/);
+    threw = false;
+    assert.equal((await gone.at("s"))("agent/key.txt"), false);
+});
+
+test("at: the snapshot is read once; a list changed after it is not seen by it, and forget() makes the next snapshot read again", async () => {
+    let entries = [];
+    let clock = 0;
+    const { at, forget } = makeHideRule(async () => entries, () => clock);
+    const before = await at("s");
+    entries = [{ id: "lit", effect: "hide", source: "/files/agent/key.txt", layer: "session" }];
+    assert.equal(before("agent/key.txt"), false, "a snapshot is the list as it stood when taken");
+    assert.equal((await at("s"))("agent/key.txt"), false, "within the TTL the cached list is reused");
+    forget();
+    assert.equal((await at("s"))("agent/key.txt"), true, "after forget() the next snapshot reads the list again");
+});
+
 // --- every reader in src/ is built with the rule ---
 
 /** Every hand-written .ts file under src/ (a generated `*.gen.ts` quotes source, it does not run it). */

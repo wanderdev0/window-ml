@@ -148,13 +148,26 @@ test("the next message to a run with no tab is a turn with no page: a page tool 
     assert.equal(r.rows().get(r.hash)?.background?.noTab, true, "still held with no tab after the turn");
 });
 
-test("an exec that is not read-only, from a run with no tab (its tab closed, detached from the start, or detached between turns), is answered in the worker and reaches no tab", T, async () => {
-    // The flipped assertion of tier 1 (TABLESS_RUN.md, "As built, part 7"): this exec read `"exec" needs a page` before.
-    // `document.body.remove()` reaches for the page (`document`), so it reads that a script here has none; one that changes
-    // nothing of a page but is still not read-only reads why, in the dialect's words.
-    const NO_DOCUMENT = "Error: this run has no tab, so a script here has no `document` or page. `exec` runs a read-only script of the run's own context and its pointers; use `python_exec` for anything else. The person can bring this session to a tab.";
-    const OUTSIDE = "Error: with no tab, `exec` runs only a read-only script, and this one is not: can only assign to an object or array you built — never a DOM node, a page object, or the environment. Use `python_exec` for anything else.";
+test("an exec that is not read-only, from a run with no tab (its tab closed, detached from the start, or detached between turns): one that needs the page is answered C2 in the worker; one that reaches no page asks on the session channel, and denied it reaches no tab", T, async () => {
+    // JS_SANDBOX.md, P3: `document.body.remove()` reaches for the page, so it reads that a script here has none, before
+    // any gate. A script that changes nothing of a page but is outside the read-only dialect goes to the gate, as a card on
+    // the session channel (it ran in the worker's sandbox once approved); here it is denied.
+    const NO_DOCUMENT = "Error: this run has no tab, so a script here has no `document` or page, and `exec` runs only scripts that use neither. Use `python_exec` for anything else. The person can bring this session to a tab.";
+    const OUTSIDE_C3 = "Error: with no tab, `exec` runs only a read-only script, and this one is not: ";
     const writes = { name: "exec", args: { js: "JSON.parse = null" } };
+    /** Answers every exec card of the run on the session channel with a denial, until stopped. */
+    const denying = (r) => {
+        if (!r.port.messages.some((m) => m.type === "stream")) r.port.send({ type: "events", sub: 1, hash: r.hash });
+        const done = new Set();
+        let id = 8000;
+        const t = setInterval(() => {
+            for (const c of cards(r, "exec")) if (!done.has(c.seq)) {
+                done.add(c.seq);
+                r.port.send({ type: "cmd", id: ++id, command: { type: "approval.answer", session: { runtime: "local", hash: r.hash }, seq: c.seq, decision: "deny" } });
+            }
+        }, 1);
+        return () => clearInterval(t);
+    };
     const closed = await run();
     assert.ok(await until(() => closed.turns() >= 1 && !closed.live()));
     closed.bg.closeTab(7);
@@ -162,9 +175,13 @@ test("an exec that is not read-only, from a run with no tab (its tab closed, det
     const since = closed.bg.tabMessages.length;
     const cardsBefore = allCards(closed).length;   // its first turn's exec asked on the tab, before the close
     closed.script.push(exec, writes);
+    let stop = denying(closed);
     await send(closed, "go on");
+    stop();
     const detached = await run({ detached: true, first: [exec, writes] });
+    stop = denying(detached);
     assert.ok(await until(() => !detached.live() && detached.bodies().length >= 3), "the turn ends");
+    stop();
     // Detached by the person between turns (TABLESS_RUN.md, part 5): its next turn runs with no tab too.
     const left = await run();
     assert.ok(await until(() => left.turns() >= 1 && !left.live()));
@@ -173,14 +190,18 @@ test("an exec that is not read-only, from a run with no tab (its tab closed, det
     const leftSince = left.bg.tabMessages.length;
     const leftCards = allCards(left).length;
     left.script.push(exec, writes);
+    stop = denying(left);
     await send(left, "go on");
-    for (const [label, r, from, cards] of [["closed", closed, since, cardsBefore], ["detached", detached, 0, 0], ["detached between turns", left, leftSince, leftCards]]) {
+    stop();
+    for (const [label, r, from, before] of [["closed", closed, since, cardsBefore], ["detached", detached, 0, 0], ["detached between turns", left, leftSince, leftCards]]) {
         const read = toolResults(r.bodies().at(-1));
         assert.ok(read.includes(NO_DOCUMENT), `${label}: ${read.join("\n")}`);
-        assert.ok(read.some((t) => t.startsWith(OUTSIDE)), `${label}: ${read.join("\n")}`);
+        assert.ok(!read.some((t) => t.startsWith(OUTSIDE_C3)), `${label}: C3 is retired: ${read.join("\n")}`);
         assert.ok(!read.some((t) => t.includes("needs a page")), `${label}: answered as a page tool`);
         assert.deepEqual(r.bg.tabMessages.slice(from).filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE"), [], `${label}: a message reached a tab`);
-        assert.equal(allCards(r).length, cards, `${label}: a card was raised`);
+        // Only the script that reaches no page asked, and as a card of the session channel; the page script asked nobody.
+        assert.equal(allCards(r).length, before + 1, `${label}: one card, for the script outside the dialect`);
+        assert.equal(cards(r, "exec").length >= 1, true, `${label}: it was shown on the session channel`);
     }
 });
 
@@ -189,7 +210,7 @@ test("an exec of a run with no tab whose read-only try throws is answered C2 in 
     // The storage double rejects the first settings read made from inside the try (its stack runs through `tryReadonly`)
     // once the exec is served; the wrapper (no-tab.ts `noTabExecOnly`) answers it, where the loop would have sent the
     // throw on to the gate. A double, not a hook: nothing in the product is told it is under test.
-    const NO_DOCUMENT = "Error: this run has no tab, so a script here has no `document` or page. `exec` runs a read-only script of the run's own context and its pointers; use `python_exec` for anything else. The person can bring this session to a tab.";
+    const NO_DOCUMENT = "Error: this run has no tab, so a script here has no `document` or page, and `exec` runs only scripts that use neither. Use `python_exec` for anything else. The person can bring this session to a tab.";
     let armed = false;
     const r = await run({ detached: true, first: [], onReply: (step) => { armed = step?.name === "exec"; } });
     assert.ok(await until(() => !r.live() && r.bodies().length >= 1), "the first turn ends");
@@ -1669,7 +1690,7 @@ test("restart: a saved run, no tab holds its id: interrupted with no tab; the fi
     assert.equal(notes.length, 1, JSON.stringify(notes));
     // Byte for byte: the restart sentence in the closed tab's place, then the clauses a resume with no tab gives (its
     // read-only exec, its Python names gone with the browser, navigate).
-    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs a read-only script with no \`document\`: the run's own context and its pointers. Its Python namespace was not kept: names defined in earlier cells are gone. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
+    assert.equal(notes[0], `${RESTART_HEAD} \`exec\` runs with no \`document\`: a read-only script that reads the run's own context and its pointers runs without asking; anything else that needs no page runs once the person approves, in a sandbox whose \`ml\` has \`ml.fetch\` and its pointers. Its Python namespace was not kept: names defined in earlier cells are gone. \`navigate\` to an absolute http(s) URL opens a tab there once the person approves, and the run goes on there.]`);
     assert.deepEqual(r.bg.tabMessages.slice(since).filter(([, m]) => m?.type === "RUN_TOOL_IN_PAGE" || m?.type === "ADOPT_RUN_NOW"), [], "no tab reached");
     const again = await send(r, "and again", 2);
     assert.equal(again.ok, true, JSON.stringify(again));
@@ -1930,6 +1951,23 @@ async function cover7(r) {
 const namesSite = (r, from) => r.bodies().slice(from).map((b) => readText(b)).filter((t) => t.includes("site.example"));
 /** The requests the worker made to the covered page's origin. */
 const siteRequests = (r) => r.bg.calls.filter((c) => /^https?:\/\/site\.example\//.test(c.url)).map((c) => c.url);
+/**
+ * Sends a message whose turn's fetch_url asks (a run with no tab is on no page, so the page it was on is not free):
+ * nothing reaches site.example before the card, which is then approved the chat page's way, and the turn ends.
+ * @param calls the request count before the send, for the "nothing before the card" check
+ */
+async function sendAsked(r, text, id, calls) {
+    r.port.send({ type: "cmd", id, command: { type: "session.send", session: { runtime: "local", hash: r.hash }, text } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === id)), "the send is answered");
+    const answer = r.port.messages.find((m) => m.type === "result" && m.id === id).result;
+    if (!answer.ok) return answer;
+    if (!r.port.messages.some((m) => m.type === "stream")) r.port.send({ type: "events", sub: 1, hash: r.hash });
+    assert.ok(await until(() => cards(r, "fetch_url").length > 0), "the fetch asks");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "nothing reached the stored page's site before the card was answered");
+    await answerCard(r, "fetch_url", "approve", id + 1000);
+    assert.ok(await until(() => !r.live()), "the turn it started ends");
+    return answer;
+}
 /** A relative fetch_url, which only a page could resolve. */
 const relFetch = { name: "fetch_url", args: { url: "/secret" } };
 
@@ -2026,7 +2064,7 @@ test("privacy: detached from a covered tab, a person's allow policy for the cove
     assert.deepEqual(namesSite(r, from), []);
 });
 
-test("privacy off: a detached run's relative fetch_url resolves against its stored page as on main, the first call after a cold worker too", T, async () => {
+test("privacy off: a detached run's relative fetch_url resolves against its stored page as on main, and is fetched only once its card is approved, the first call after a cold worker too", T, async () => {
     for (const evict of [false, true]) {
         // A session resumed after an eviction is a saved one.
         const { IDBFactory } = require("fake-indexeddb");
@@ -2041,13 +2079,35 @@ test("privacy off: a detached run's relative fetch_url resolves against its stor
         }
         const calls = r.bg.calls.length;
         r.script.push(relFetch);
-        const sent = await send(r, "go on", 72);
+        const sent = await sendAsked(r, "go on", 72, calls);
         assert.equal(sent.ok, true, JSON.stringify({ evict, sent, resumed: r.port.messages.find((m) => m.type === "result" && m.id === 71)?.result }));
         assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), ["https://site.example/secret"], `evict=${evict}: the relative URL resolved against the stored page and was fetched`);
     }
 });
 
-test("privacy on for another tab only: a detached run's relative fetch_url resolves against its stored page as on main", T, async () => {
+test("UPGRADE: a session saved with no tab and a stored page, resumed by a worker that restarted (as on an update), asks before it fetches that page's origin", T, async () => {
+    // What the old code left: the saved session (its payload's pageUrl) and the tab's grants, which lived in the worker's
+    // memory only (sw-consent.ts, lost on eviction), so an update never carries one into the new code.
+    const { IDBFactory } = require("fake-indexeddb");
+    const r = await run({ first: [], indexedDB: new IDBFactory(), keep: true });
+    assert.ok(await until(() => r.turns() >= 1 && !r.live()));
+    await detach(r);
+    await r.bg.context.__mlEvictForTest();
+    r.port.send({ type: "cmd", id: 81, command: { type: "session.resume", session: session(r.hash), target: { kind: "detached" } } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 81)), "the resume is answered");
+    const calls = r.bg.calls.length;
+    r.script.push({ name: "fetch_url", args: { url: "https://site.example/other" } });
+    r.port.send({ type: "cmd", id: 82, command: { type: "session.send", session: session(r.hash), text: "go on" } });
+    assert.ok(await until(() => r.port.messages.some((m) => m.type === "result" && m.id === 82)), "the send is answered");
+    if (!r.port.messages.some((m) => m.type === "stream")) r.port.send({ type: "events", sub: 1, hash: r.hash });
+    assert.ok(await until(() => cards(r, "fetch_url").length > 0), "the fetch of the stored page's origin asks");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "nothing reached it before the card");
+    await answerCard(r, "fetch_url", "deny", 83);
+    assert.ok(await until(() => !r.live()), "the turn ends");
+    assert.deepEqual([...siteRequests({ bg: { calls: r.bg.calls.slice(calls) } })], [], "denied, nothing was fetched");
+});
+
+test("privacy on for another tab only: a detached run's relative fetch_url resolves against its stored page as on main, and is fetched only once its card is approved", T, async () => {
     const r = await run({ first: [] });
     assert.ok(await until(() => r.turns() >= 1 && !r.live()));
     // Tab 8 covered, not tab 7: the stored page is not covered, and must not read as none.
@@ -2056,6 +2116,6 @@ test("privacy on for another tab only: a detached run's relative fetch_url resol
     await detach(r);
     const calls = r.bg.calls.length;
     r.script.push(relFetch);
-    assert.equal((await send(r, "go on")).ok, true);
+    assert.equal((await sendAsked(r, "go on", 1, calls)).ok, true);
     assert.deepEqual(siteRequests({ bg: { calls: r.bg.calls.slice(calls) } }), ["https://site.example/secret"]);
 });

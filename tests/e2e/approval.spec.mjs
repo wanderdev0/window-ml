@@ -111,13 +111,27 @@ test("OPT-IN: a default 'ui' run's gate is NOT listed or resolvable by the chann
     ]);
     const before = fake.calls().length;   // calls accumulate across tests → measure THIS run's
     // Default routing ("ui") — a human is meant to approve; an external driver must NOT be able to.
-    page.evaluate(() => window.ml.agent("Set the title.", { env: false })).catch(() => {});   // fire-and-forget (stays gated; rejects on page.close — swallow it)
+    await page.evaluate(() => {
+        window.__gatedRun = window.ml.createAgent({ env: false });   // handle so we can cancel the gated run and wait for it to end
+        window.__gatedRunP = window.__gatedRun.run("Set the title.").catch(() => {});
+        return true;
+    });
     // Wait until the run has actually reached the gate (its tool-call request hit the model), then assert
     // the channel can't see it — the gate exists internally, but only opted-in runs are exposed.
     await expect.poll(() => fake.calls().length - before, { timeout: 15000 }).toBeGreaterThanOrEqual(1);
     await page.waitForTimeout(500);   // let the gate open after the tool-call response
     expect(await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).toHaveLength(0);
-    await page.close();   // abandons the still-gated run (harmless); afterAll tears the SW down
+    await expect.poll(() => page.evaluate(() => !!window.__gatedRun?.hash && !!window.__gatedRun?.bg), { timeout: 5000, message: "the run was background-hosted and minted its hash before cancel" }).toBe(true);
+    const hash = await page.evaluate(() => window.__gatedRun.hash);
+    await page.evaluate(async () => { window.__gatedRun.cancel(); await window.__gatedRunP; return true; });
+    // Wait for the worker to drop the run too: close the page only once the cancel has actually landed, or the
+    // content script dies with the PAGE_CANCEL_RUN still queued and the worker run survives the test.
+    await expect.poll(() => ext.sw.evaluate((h) => {
+        const s = globalThis.__mlRunStateForTest?.();
+        if (!s) return true;
+        return !(s.controllers.includes(h) || s.starting.includes(h) || s.activeRuns.some(([, ids]) => ids.includes(h)));
+    }, hash), { timeout: 10000, message: "the cancelled run left the worker's state" }).toBe(true);
+    await page.close();
 });
 
 test("resolve() on an unknown/stale key is a harmless no-op (returns false)", async () => {

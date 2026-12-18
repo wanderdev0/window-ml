@@ -25,6 +25,25 @@ export interface CardFacts {
     crossOrigin?: boolean;
 }
 
+/** A language a function form is written in, by the tool that runs it: `js` in `exec`, `py` in `python_exec`. */
+export type FormLanguage = "js" | "py";
+
+/** The tool that runs code in each language: a function form is reachable only where that tool is offered. */
+export const FORM_HOST: Readonly<Record<FormLanguage, string>> = Object.freeze({ js: "exec", py: "python_exec" });
+
+/** A setting a tool's leaving the offer depends on (docs/spec/FUNCTION_SURFACE.md). A closed set: each one is a field
+ *  of {@link OfferFacts}, so a new condition is added there and here together. */
+export type DropCondition = "autoApproveReadonly";
+
+/** The tool's job done from code: what lets the function surface (docs/spec/FUNCTION_SURFACE.md) take the tool out of
+ *  the offer. Declared once, here, and read only by {@link dropsFromOffer}. */
+export interface FunctionForm {
+    /** The languages the form is written in. */
+    languages: readonly FormLanguage[];
+    /** The setting that must be on for the tool to leave the offer: with it off, the code would ask where the tool does not. */
+    when: DropCondition;
+}
+
 /** One builtin tool's declaration. */
 export interface BuiltinToolDecl {
     /** The tool's name, as the model calls it. */
@@ -41,6 +60,8 @@ export interface BuiltinToolDecl {
      *  and the card shows it once. `null`: no line, the tool reaches nothing outside the run, the extension and the
      *  person (`answer` hands its elements to the person). */
     cardLine: string | ((facts: CardFacts) => string) | null;
+    /** Its function form, if it has one. A tool without one is always offered. */
+    fn?: FunctionForm;
 }
 
 const registry = new Map<string, BuiltinToolDecl>(); // state: fixed
@@ -65,14 +86,16 @@ export function defineBuiltinTool(decl: BuiltinToolDecl): BuiltinToolDecl {
 const READ_PAGE = "Read this page";
 const SHOTS = "Take screenshots of this page and show them to the model";
 const CLICK_TYPE = "Click and type on this page";
+/** The page-survey tools' function form: a read-only `exec` survey (docs/spec/FUNCTION_SURFACE.md, kind b). */
+const SURVEY_JS: FunctionForm = Object.freeze({ languages: Object.freeze(["js"] as const), when: "autoApproveReadonly" });
 
-defineBuiltinTool({ name: "findByText", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "interactives", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "describeElement", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "ancestors", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "countMatches", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "sampleText", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
-defineBuiltinTool({ name: "pageInfo", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
+defineBuiltinTool({ name: "findByText", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "interactives", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "describeElement", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "ancestors", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "countMatches", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "sampleText", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE, fn: SURVEY_JS });
+defineBuiltinTool({ name: "pageInfo", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE, fn: SURVEY_JS });
 // scroll acts on the page rather than reading it: a scroll can mark a chat's messages read or load more of a feed.
 defineBuiltinTool({ name: "scroll", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: "Scroll this page" });
 defineBuiltinTool({ name: "wait", factories: ["src/tools/tools.ts"], gated: false, citable: false, realm: "page", cardLine: READ_PAGE });
@@ -144,3 +167,32 @@ export const CITABLE_BUILTINS: ReadonlySet<string> = namesWhere((d) => d.citable
 
 /** The builtins a worker-built run executes in the worker rather than the page. */
 export const WORKER_BUILTINS: ReadonlySet<string> = namesWhere((d) => d.realm === "worker");
+
+/** Whether a builtin declares a function form, so the function surface can take it out of an offer: the names a
+ *  model-facing hint checks against the run's offer before naming them (survey-hints.ts). */
+export const hasFunctionForm = (name: string): boolean => !!registry.get(name)?.fn;
+
+/** The facts of a run that decide whether a tool with a function form leaves its offer. */
+export interface OfferFacts {
+    /** The function-surface setting (`functionSurface`): off, every tool stays offered. */
+    functionSurface: boolean;
+    /** The tool names the run offers before the function surface applies: a form is reachable only through its host. */
+    names: readonly string[];
+    /** `autoApproveReadonly`: a read-only survey runs without asking. */
+    autoApproveReadonly: boolean;
+}
+
+/**
+ * Whether the function surface takes a tool out of a run's offer: the switch is on, the tool declares a function
+ * form, the form's condition holds and a tool that runs one of its languages is offered. A name with no declaration,
+ * a site's tool included, never leaves.
+ * @param name the tool's name
+ * @param facts the run's facts
+ * @returns true when the tool is not offered
+ */
+export function dropsFromOffer(name: string, facts: OfferFacts): boolean {
+    const fn = registry.get(name)?.fn;
+    if (!facts.functionSurface || !fn) return false;
+    if (!facts[fn.when]) return false;
+    return fn.languages.some((l) => facts.names.includes(FORM_HOST[l]));
+}

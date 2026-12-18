@@ -15,6 +15,7 @@ import { DEFAULT_CONFIG } from "../contract/contract-config";
 import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
+import type { StepAsk } from "../contract";
 import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers } from "./sw-runs";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
@@ -44,6 +45,12 @@ export interface TaskOutcome {
     /** The fuller output `text` was cut from, unscrubbed: scrubbed and stored here, so the step that reads the result
      *  can mint the pointer to it (rule 6: the full capped output is a value the model can point at). */
     whole?: string;
+    /** A whole the executor already stored (fetch_url's kept body, `ToolResult.textValue`): its key and length, used when
+     *  there is no `whole` to store, and `kind` "json" when it was kept as JSON, so its pointer is the one the attached call
+     *  would have minted. */
+    value?: string;
+    chars?: number;
+    kind?: "json";
     /** A figure the result drew (a data URL): it reaches the model with the result, as the call's own return would. */
     image?: string;
     /** Where the executor's own scrub already cut in `text` (an `ml.sh` task's streams, `taskOutcomeOf`); after the end
@@ -104,6 +111,9 @@ export interface TaskSpec {
     /** What the person's Stop does to it, when the executor's kind alone does not say (an `exec` in the userScripts world
      *  only stops waiting; through the debugger it ends the script). Absent: read from the tool ({@link stopCostOf}). */
     stopCost?: TaskStopCost;
+    /** What a call of the task that needs approval does (the detaching call's `on_ask`): `refuse` refuses it without a
+     *  card; anything else asks. Kept only as `refuse`. */
+    onAsk?: unknown;
     exec: TaskExecutor;
 }
 
@@ -123,6 +133,8 @@ export interface StoredTask {
     v: 1; id: string; tool: string; startedMs: number; leaseMs: number; expectMs: number | null; status: TaskStatus;
     result: string | null; text: string | null; delivered: boolean; endedMs?: number; code: number | null;
     value?: string; chars?: number; image?: string; ref?: TaskRef;
+    /** The stored whole was kept as JSON (TaskOutcome.kind). Absent on a row stored before it: its pointer is text. */
+    kind?: "json";
     /** Where the scrubs cut in `text` (Task.cuts). Absent on a row stored before they were kept: its text draws no pill. */
     cuts?: RedactionCut[];
     /** Set when a release (the closed tab's deadline, the person's Stop) kept this ended row and cleared its `result` pointer. */
@@ -138,9 +150,29 @@ export interface StoredTask {
     /** The person pressed Stop on it from the task list. Kept so a fresh worker still leaves it out of the count a
      *  notification reads (`TaskBackground.stopped`); absent on a row stored before it, read as not stopped. */
     personStopped?: true;
+    /** The task was detached with `on_ask: "refuse"`; absent asks (the default, and every row stored before it). */
+    onAsk?: "refuse";
+    /** The person answered one of its asks with Deny the rest: its later calls that would ask are refused. Stored only while
+     *  the task runs, so its end clears it; absent on every row stored before it, read as not denied. */
+    rest?: true;
+    /** Its ask showing a card now, as the `agent-task-ask` event keeps it (the stored scrub's copy, `state: "pending"`): set
+     *  when the card shows, cleared when it settles, and settled by the sweep (sw-asks.ts `sweepTaskAsks`) after a restart.
+     *  A queued ask is never here. */
+    askWaiting?: StepAsk;
 }
 
-interface Task extends Omit<TaskSpec, "exec" | "what"> {
+interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
+    /** {@link StoredTask.onAsk} */
+    onAsk?: "refuse";
+    /** {@link StoredTask.rest} */
+    rest?: true;
+    /** {@link StoredTask.askWaiting} */
+    askWaiting?: StepAsk;
+    /** How the read-back's probe found a cell that ended while no worker listened, before its end settles the task: what a
+     *  waiting ask stored on it closes with, so the take never reads such a cell as still running. Never stored. */
+    readStatus?: TaskStatus;
+    /** Its `askWaiting` came from storage (an earlier worker's), not from an ask this worker shows. Never stored. */
+    askRead?: true;
     /** {@link StoredTask.summary} */
     summary?: string;
     /** {@link StoredTask.title} */
@@ -161,6 +193,8 @@ interface Task extends Omit<TaskSpec, "exec" | "what"> {
     /** The stored whole of a cut result and its length, and the figure it drew: carried with its text to the model. */
     value?: string;
     chars?: number;
+    /** The stored whole was kept as JSON. */
+    kind?: "json";
     image?: string;
     /** Where the scrubs cut a registered value out of `text`, offsets in it: what the `task` tool's answer carries for the
      *  step's pills (SECRET_HANDLES.md, "Cuts made inside a tool"). */
@@ -193,6 +227,9 @@ export const TASK_TAIL_MAX_LINES = 200;
 const tasks = new Map<string, Map<string, Task>>();
 /** A run's table being read back from storage, so two callers wait on one read. */
 const hydrating = new Map<string, Promise<void>>();   // state: plumbing — one read per run, until it is done
+const unread = new Set<string>();   // state: plumbing — runs whose stored rows a read could not get: nothing is written over them until one does
+const reading = new Map<string, number>();   // state: plumbing — runs whose storage read is in flight, and how many persists waited on it
+const unmerged = new Map<string, { rows: unknown[]; from: number }>();   // state: plumbing — the rows a read got, and the first the merge has not finished: a persist meanwhile keeps those from it on
 /** Where a run's finished task is announced to its surfaces (the run host's fan), set while the run's turn is live. */
 const sinks = new Map<string, (text: string, id: string, end: TaskEnd) => void>();   // state: plumbing — the run host's fan, for the live turn
 defineState({
@@ -351,7 +388,7 @@ export function openTasks(runId: string, fan: (text: string, id: string, end: Ta
  * The inbox item for an ended task: its text with the true time it ran, and what the result carries.
  * @param t the ended task
  */
-function inboxItem(t: Task): { text: string; task: string; value?: string; chars?: number; images?: string[] } {
+function inboxItem(t: Task): { text: string; task: string; value?: string; chars?: number; kind?: "json"; images?: string[] } {
     return { text: `[task ${t.id} ${t.status} after ${secs(t.endedMs! - t.startedMs)}: ${t.text}${releasedNote(t)}]`, task: t.id, ...carried(t) };
 }
 
@@ -374,8 +411,8 @@ export function closeTurnTasks(runId: string): void {
  */
 export function detachTask(runId: string, spec: TaskSpec): string {
     const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
-    const { what, ...rest } = spec;
-    const t: Task = { ...rest, id, status: "running", result: null, text: null, delivered: false, code: null };
+    const { what, onAsk, ...rest } = spec;
+    const t: Task = { ...rest, ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), id, status: "running", result: null, text: null, delivered: false, code: null };
     let mine = tasks.get(runId);
     if (!mine) tasks.set(runId, (mine = new Map()));
     mine.set(id, t);
@@ -442,10 +479,12 @@ function rowOf(t: Task): StoredTask {
     return {
         v: 1, id: t.id, tool: t.tool, startedMs: t.startedMs, leaseMs: t.leaseMs, expectMs: t.expectMs, status: t.status,
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
-        ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.image ? { image: t.image } : {}),
+        ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
         ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
         ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
+        ...(t.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
+        ...(t.rest && t.status === "running" ? { rest: true as const } : {}), ...(t.askWaiting ? { askWaiting: t.askWaiting } : {}),
     };
 }
 
@@ -474,6 +513,27 @@ export function taskCounts(runId: string): TaskCounts {
  */
 export function onTaskCounts(f: (runId: string, c: TaskCounts) => void): void { countListeners.push(f); }
 
+/** How a task ended, as a waiting ask of it records it: its own end, a cancel, its turn's or run's end, or the run's page changing. */
+export type TaskEndKind = "finished" | "cancelled" | "run-ended" | "page-left";
+
+const endListeners: ((runId: string, id: string, end: TaskEndKind) => void)[] = [];   // state: plumbing — who hears that a task's end was decided; the end itself is the table's
+
+/**
+ * Hear each task's end at the moment it is decided, before any cancel is awaited, so the first end decided is the one heard.
+ * @param f called with the run, the task id and how it ended
+ */
+export function onTaskEnd(f: (runId: string, id: string, end: TaskEndKind) => void): void { endListeners.push(f); }
+
+/**
+ * Tell each listener a task's end was decided.
+ * @param runId the run
+ * @param id the task
+ * @param end how it ended
+ */
+function taskEnded(runId: string, id: string, end: TaskEndKind): void {
+    for (const f of endListeners) { try { f(runId, id, end); } catch { /* one listener's failure is not the rest's */ } }
+}
+
 function announceCounts(runId: string): void {
     const c = taskCounts(runId);
     for (const f of countListeners) { try { f(runId, c); } catch { /* one listener's failure is not the rest's */ } }
@@ -488,8 +548,17 @@ function announceCounts(runId: string): void {
 function persist(runId: string): void {
     const mine = tasks.get(runId);
     if (!mine) return;
-    const rows = [...mine.values()].map(rowOf);
     announceCounts(runId);
+    // Rows no read has got yet are never written over: this persist tries the read once more, and waits on it. The read
+    // writes the union when it merges, or logs that the persists waiting on it were skipped.
+    if (unread.has(runId) && !reading.has(runId)) void hydrateTasks(runId);
+    const waiting = reading.get(runId);
+    if (waiting !== undefined) { reading.set(runId, waiting + 1); return; }
+    // While a merge waits on the sandbox about one row, that row and the ones it has not reached are written back as they
+    // were read; a row it has merged is memory's, and one it has dropped stays dropped.
+    const rows: unknown[] = [...mine.values()].map(rowOf);
+    const left = unmerged.get(runId);
+    for (const r of left ? left.rows.slice(left.from) : []) if (!mine.has(String((r as { id?: unknown } | null)?.id))) rows.push(r);
     const failed = (e: unknown) => recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "write", detail: { rows: rows.length, error: String((e as Error)?.message || e).slice(0, 120) } });
     try {
         if (rows.length) void Promise.resolve(chrome.storage.session.set({ [KEY(runId)]: rows })).catch(failed);
@@ -512,11 +581,14 @@ const ORPHAN_GRACE_MS = 60_000;
  * running row is attached to its executor again where the executor can be found (a cell in the offscreen document, by its
  * id) and is `orphaned` where it cannot (a call whose connection to the host died with the worker, a cell past its
  * cap), told to the model at the next turn. An ended row comes back as it was: a parked result stays parked, a
- * delivered one stays delivered. Safe to call on every entry; a run with nothing stored gets an empty table.
+ * delivered one stays delivered. Safe to call on every entry; a run with nothing stored gets an empty table. A read that
+ * fails leaves the run UNREAD: its table holds only what this worker made, nothing is written over the stored rows, and
+ * the next entry or persist reads again. A stored row whose id a row this worker made already holds is a different task
+ * (ids are random), and is dropped and logged: memory's row has the live executor and the id the model holds.
  * @param runId the run
  */
 export function hydrateTasks(runId: string): Promise<void> {
-    if (tasks.has(runId)) return Promise.resolve();
+    if (tasks.has(runId) && !unread.has(runId)) return Promise.resolve();
     let p = hydrating.get(runId);
     if (!p) { p = readBack(runId).finally(() => { hydrating.delete(runId); }); hydrating.set(runId, p); }
     return p;
@@ -532,38 +604,91 @@ function storedCuts(x: unknown): RedactionCut[] {
     return x.filter((c): c is RedactionCut => Array.isArray(c) && c.length === 2 && Number.isInteger(c[0]) && c[0] >= 0 && typeof c[1] === "string" && REGISTRY_NAME.test(c[1]));
 }
 
+/**
+ * A stored row's waiting ask, when it has the shape this code writes and names this task: anything else is dropped, so a
+ * forged or stale value settles nothing and shows nothing.
+ * @param x the row's `askWaiting`
+ * @param taskId the row's task
+ */
+function storedAsk(x: unknown, taskId: string): StepAsk | null {
+    const a = x as Partial<StepAsk> | null;
+    if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+    if (typeof a.id !== "string" || !/^a[0-9a-f]{24}$/.test(a.id) || typeof a.kind !== "string" || a.state !== "pending") return null;
+    if (!a.facts || typeof a.facts !== "object" || typeof a.raisedAt !== "number" || typeof a.expiresAt !== "number") return null;
+    if (!a.task || typeof a.task !== "object" || a.task.id !== taskId) return null;
+    return a as StepAsk;
+}
+
 async function readBack(runId: string): Promise<void> {
-    let stored: unknown;
-    try { stored = (await chrome.storage.session.get(KEY(runId)))?.[KEY(runId)]; } catch { stored = undefined; }
-    // A task detached while the read was in flight made the table: the stored rows join it.
-    let mine = tasks.get(runId);
-    if (!mine) tasks.set(runId, (mine = new Map()));
-    if (!Array.isArray(stored)) return;
+    reading.set(runId, 0);
+    let read = false;
+    let changed = false;
+    let wasUnread = false;
+    try {
+        let stored: unknown;
+        try { stored = (await chrome.storage.session.get(KEY(runId)))?.[KEY(runId)]; read = true; } catch { unread.add(runId); }
+        // A task detached while the read was in flight made the table: the stored rows join it.
+        if (!tasks.has(runId)) tasks.set(runId, new Map());
+        const waited = reading.get(runId) ?? 0;
+        reading.delete(runId);
+        if (!read) {
+            if (waited) recordRunLog(runId, { level: "warn", subsystem: "task", kind: "persist-failed", reason: "unread", detail: { persists: waited } });
+            return;
+        }
+        wasUnread = unread.delete(runId);
+        if (Array.isArray(stored)) {
+            unmerged.set(runId, { rows: stored, from: 0 });
+            changed = await mergeStored(runId, stored);
+            unmerged.delete(runId);   // merged: what a dropped row was is not written back
+        }
+        if (changed || waited || wasUnread) persist(runId);
+    } finally {
+        unmerged.delete(runId);
+    }
+}
+
+/**
+ * Merge the rows a read got into the run's table, {@link hydrateTasks}'s second half.
+ * @param runId the run
+ * @param stored the stored rows
+ * @returns whether the table now differs from what is stored
+ */
+async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
+    const mine = tasks.get(runId)!;
     let changed = false;
     const now = Date.now();
     // Imported only when a running cell is to be attached again: sw-python-task imports this module, and both are in the
     // worker's import cycle, so neither may call the other as it loads.
     const py: { attach: TaskRehydrator; probe: (cell: string) => Promise<{ outcome: TaskOutcome; lost: boolean } | null> } | undefined = (stored as { status?: unknown; ref?: { kind?: unknown } }[]).some((r) => r?.status === "running" && r.ref?.kind === "py")
         ? await import("./sw-python-task").then((m) => ({ attach: m.rehydratePyTask, probe: m.probePyCell }), () => undefined) : undefined;
-    for (const raw of stored as unknown[]) {
+    const left = unmerged.get(runId);
+    for (const [i, raw] of (stored as unknown[]).entries()) {
+        if (left) left.from = i;   // the rows before this one are merged or dropped: a persist no longer writes them as read
         const row = raw as Partial<StoredTask> | null;
         if (!row || typeof row !== "object" || row.v !== 1 || typeof row.id !== "string" || typeof row.tool !== "string") {
             recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "unknown-version", detail: { v: String((row as { v?: unknown } | null)?.v ?? "none").slice(0, 20) } });
             changed = true;
             continue;
         }
-        if (mine.has(row.id)) continue;
+        if (mine.has(row.id)) {
+            recordRunLog(runId, { level: "warn", subsystem: "task", kind: "dropped", reason: "id-collision", detail: { id: row.id } });
+            changed = true;
+            continue;
+        }
         const r = row as StoredTask;
         const base = { id: r.id, tool: r.tool, startedMs: Number(r.startedMs) || now, leaseMs: Number(r.leaseMs) || 0, expectMs: r.expectMs ?? null, status: r.status, result: r.result ?? null, text: r.text ?? null,
             delivered: r.delivered === true, ...(r.endedMs !== undefined ? { endedMs: r.endedMs } : {}), code: r.code ?? null,
-            ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.image ? { image: r.image } : {}), ...(r.ref ? { ref: r.ref } : {}),
+            ...(r.value ? { value: r.value } : {}), ...(r.chars !== undefined ? { chars: r.chars } : {}), ...(r.kind === "json" ? { kind: "json" as const } : {}), ...(r.image ? { image: r.image } : {}), ...(r.ref ? { ref: r.ref } : {}),
             ...(typeof r.releasedAt === "number" ? { releasedAt: r.releasedAt } : {}), ...(storedCuts(r.cuts).length ? { cuts: storedCuts(r.cuts) } : {}),
             // The task list's fields (absent on a row stored before it): each kept only in the shape it was written in.
             ...(typeof r.summary === "string" && r.summary ? { summary: r.summary.slice(0, SUMMARY_MAX) } : {}),
             ...(Number.isInteger(r.step) ? { step: r.step } : {}),
             ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
             ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}),
-            ...(r.personStopped === true ? { personStopped: true } : {}) };
+            ...(r.personStopped === true ? { personStopped: true } : {}),
+            ...(r.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
+            ...(r.rest === true && r.status === "running" ? { rest: true as const } : {}),
+            ...(storedAsk(r.askWaiting, r.id) ? { askWaiting: storedAsk(r.askWaiting, r.id)!, askRead: true as const } : {}) };
         if (r.status !== "running") {
             // Ended: as it was. Its executor has nothing left to do.
             mine.set(r.id, { ...base, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended: never settles */ }) } });
@@ -589,15 +714,18 @@ async function readBack(runId: string): Promise<void> {
         if (mine.has(r.id)) continue;
         const live = r.ref?.kind === "py" ? py?.attach(runId, r) : null;
         if (!live) { orphan("worker-restart", "the service worker restarted and this task could not be attached again, so its outcome is not known."); continue; }
-        const t: Task = { ...base, exec: live.exec, settle: live.settle };
+        const t: Task = { ...base, exec: live.exec, settle: live.settle, ...(ended ? { readStatus: ended.outcome.status } : {}) };
         mine.set(r.id, t);
         watch(runId, t);
         if (ended) {
             if (ended.lost) recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: "ended-unheard", ms: now - base.startedMs, detail: { id: r.id, tool: r.tool } });
             live.settle(ended.outcome);
+        } else if (t.personStopped) {
+            // The person stopped it and the worker died before the cancel left: send it now, as the Stop would have.
+            void stopClaimed(runId, t);
         }
     }
-    if (changed) persist(runId);
+    return changed;
 }
 
 /**
@@ -632,6 +760,7 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     // Ended already (its run's end, a page change's cancel): a result that comes late is dropped, and nothing starts.
     if (t.status !== "running") { recordRunLog(runId, { subsystem: "task", kind: "dropped", reason: "late-result", detail: { id: t.id, tool: t.tool } }); return; }
     t.ending = true;
+    taskEnded(runId, t.id, o.status === "cancelled" || o.status === "orphaned" ? "cancelled" : "finished");
     const endedMs = Date.now();
     const scrubbed = await forModel(o.text);
     const text = scrubbed.text;
@@ -650,6 +779,7 @@ async function finish(runId: string, t: Task, o: TaskOutcome): Promise<void> {
     t.text = text;
     if (cuts.length) t.cuts = cuts;
     if (value) { t.value = value; t.chars = whole!.length; }
+    else if (o.value) { t.value = o.value; t.chars = o.chars; if (o.kind === "json") t.kind = "json"; }
     if (o.image) t.image = o.image;
     // An orphan is recorded as the page change's and the run's end record theirs: the cancel was not confirmed.
     if (o.status === "orphaned") recordRunLog(runId, { level: "warn", subsystem: "task", kind: "orphaned", reason: "cancel", ms: Date.now() - t.startedMs, detail: { id: t.id, tool: t.tool } });
@@ -678,13 +808,13 @@ function releasedNote(t: Task): string {
  * What a finished task's result carries beside its text: the key and length of its stored whole, and its figure.
  * @param t the task
  */
-function carried(t: Task): { value?: string; chars?: number; images?: string[] } {
-    return { ...(t.value ? { value: t.value, chars: t.chars } : {}), ...(t.image ? { images: [t.image] } : {}) };
+function carried(t: Task): { value?: string; chars?: number; kind?: "json"; images?: string[] } {
+    return { ...(t.value ? { value: t.value, chars: t.chars, ...(t.kind ? { kind: t.kind } : {}) } : {}), ...(t.image ? { images: [t.image] } : {}) };
 }
 
 /** An await's answer: the result's text, with its stored whole (the step mints the pointer), its figure and where the
  *  scrubs cut in it (ToolResult.redactions). */
-export interface TaskAnswer { content: string; textValue?: string; textChars?: number; image?: string; redactions?: RedactionCut[]; cite?: string }
+export interface TaskAnswer { content: string; textValue?: string; textChars?: number; textKind?: "json"; image?: string; redactions?: RedactionCut[]; cite?: string }
 
 /**
  * An await's answer for a task that ended: its text alone, or with what the result carries beside it.
@@ -698,7 +828,7 @@ function answered(t: Task, head: string, tail = "", text = t.text ?? "", cuts = 
     const content = head + text + tail;
     const redactions = shiftCuts(cuts, head.length);
     if (!t.value && !t.image && !redactions.length) return content;
-    return { content, ...(t.value ? { textValue: t.value, textChars: t.chars } : {}), ...(t.image ? { image: t.image } : {}), ...(redactions.length ? { redactions } : {}) };
+    return { content, ...(t.value ? { textValue: t.value, textChars: t.chars, ...(t.kind ? { textKind: t.kind } : {}) } : {}), ...(t.image ? { image: t.image } : {}), ...(redactions.length ? { redactions } : {}) };
 }
 
 /**
@@ -753,7 +883,9 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
         try { void Promise.resolve(chrome.storage.session.remove(KEY(runId))).catch(() => { /* nothing stored */ }); } catch { /* no storage */ }
     }
     if (!mine) return;
-    await Promise.all([...mine.values()].filter((t) => t.status === "running").map(async (t) => {
+    const running = [...mine.values()].filter((t) => t.status === "running");
+    for (const t of running) taskEnded(runId, t.id, "run-ended");
+    await Promise.all(running.map(async (t) => {
         t.waiter = undefined;
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         t.status = c.confirmed ? "cancelled" : "orphaned";
@@ -775,6 +907,8 @@ export async function cancelPageTasks(runId: string): Promise<void> {
     if (!mine) return;
     await Promise.all([...mine.values()].filter((t) => t.status === "running" && !t.ending && !t.claimed && t.exec.pageBound === true).map(async (t) => {
         t.claimed = true;
+        // "page-left" whether or not the cancel is confirmed: the ask's end is the page change, not the cancel's outcome.
+        taskEnded(runId, t.id, "page-left");
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         // Ended or cancelled while the cancel was in flight: that end's status stands.
         if (t.status !== "running") return;
@@ -820,6 +954,84 @@ export function taskRowsOf(runId: string): StoredTask[] {
 }
 
 /**
+ * Record a running task's ask state on its row (sw-asks.ts, the only caller): `askWaiting` set when a card shows and
+ * cleared (null) when that ask settles, `rest` when the person denied the rest. A clear names the ask it clears, so it
+ * never clears another's. An ended or unknown task is left alone, except that a clear always clears.
+ * @param runId the run
+ * @param id the task
+ * @param change what changed
+ */
+export function noteTaskAsk(runId: string, id: string, change: { askWaiting: StepAsk } | { cleared: string } | { rest: true }): void {
+    const t = tasks.get(runId)?.get(id);
+    if (!t) return;
+    // An ask read back from storage is the sweep's alone ({@link takeReadTaskAsks}).
+    if ("cleared" in change) { if (t.askRead || t.askWaiting?.id !== change.cleared) return; t.askWaiting = undefined; }
+    else if (t.status !== "running") return;
+    else if ("rest" in change) t.rest = true;
+    else { t.askWaiting = { ...change.askWaiting }; t.askRead = undefined; }
+    persist(runId);
+}
+
+/**
+ * Whether a run's table holds a waiting ask read back from storage that no sweep has taken yet.
+ * @param runId the run
+ */
+export function storedTaskAsksLeft(runId: string): boolean {
+    for (const t of tasks.get(runId)?.values() ?? []) if (t.askRead) return true;
+    return false;
+}
+
+/** A waiting ask an earlier worker stored, taken for settling, with the end it closes with ({@link storedAskEnd}). */
+export interface StoredTaskAsk { taskId: string; ask: StepAsk; end: "ask-lost" | "restart" | "finished" | "cancelled" }
+
+/**
+ * The end a stored waiting ask closes with: its task's end as the row reads back, the probe's answer first (ASYNC_CALLS.md,
+ * "After a worker eviction"). `ask-lost` while the task runs on; `finished` for done and `cancelled` for cancelled (a
+ * cancel the page's change or the run's end made reads `cancelled` too); `restart` for anything else.
+ * @param t the task, read back
+ */
+function storedAskEnd(t: Task): StoredTaskAsk["end"] {
+    // A Stop the read-back sent again ended the task `cancelled` when it was claimed, before its cancel answers.
+    if (t.status === "running" && t.claimed && t.personStopped) return "cancelled";
+    const status = t.readStatus ?? t.status;
+    return status === "running" ? "ask-lost" : status === "done" ? "finished" : status === "cancelled" ? "cancelled" : "restart";
+}
+
+/**
+ * Take each waiting ask a run's rows held in storage when this worker read them back (ASYNC_CALLS.md, "After a worker
+ * eviction"), for the rows read back so far, at once: no read, no wait. Each is cleared from its row as it is taken, so a
+ * second call takes nothing, and closes with its task's end as the row reads back ({@link storedAskEnd}): `ask-lost` only
+ * when the task survived and only the ask was lost. An ask whose `expiresAt` has passed is taken all the same: the
+ * restart ended it, not its clock. A row the read-back has not reached yet (it may be asking the sandbox about a cell) is
+ * left for the sweep.
+ * @param runId the run
+ */
+export function takeReadTaskAsks(runId: string): StoredTaskAsk[] {
+    const out: StoredTaskAsk[] = [];
+    for (const t of tasks.get(runId)?.values() ?? []) {
+        if (!t.askWaiting || !t.askRead) continue;
+        out.push({ taskId: t.id, ask: t.askWaiting, end: storedAskEnd(t) });
+        t.askWaiting = undefined;
+        t.askRead = undefined;
+    }
+    if (out.length) persist(runId);
+    return out;
+}
+
+/**
+ * Whether a running task's end is decided before its row says so: its own end is being written (`ending`), another end
+ * claimed it (`claimed`: a Stop, a page change, the turn's end), or the person stopped it (`personStopped`, the one of
+ * these a row keeps across a worker's death). A task's call that needs approval then asks nothing. A task gone from the
+ * table or not running is its row's to say.
+ * @param runId the run
+ * @param id the task
+ */
+export function taskEndDecided(runId: string, id: string): boolean {
+    const t = tasks.get(runId)?.get(id);
+    return !!t && (t.ending === true || t.claimed === true || t.personStopped === true);
+}
+
+/**
  * The person pressed Stop on one task in the task list. Its executor's cancel runs, as `task cancel` does, and the task is
  * CLAIMED, so the executor's own end is dropped; it ends `cancelled`, or `orphaned` when the cancel was not confirmed. It
  * starts no turn: the model reads {@link PERSON_STOPPED} at its next one (or at the next step of the turn running now, or
@@ -838,7 +1050,21 @@ export async function stopTaskByPerson(runId: string, id: string): Promise<{ con
     if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
     // Its own end, or another cancel (a page change, the turn's end), is being written: that end stands.
     if (t.ending || t.claimed) return { confirmed: true };
+    return stopClaimed(runId, t);
+}
+
+/**
+ * The person's Stop, once it is decided: claim the task, end it `cancelled`, write that at once, and send its cancel. The
+ * task list's Stop, and a read-back that finds a stored Stop whose cancel never left a dead worker, both end here, so the
+ * task's end, its record and its one inbox line are the same either way, and no turn starts.
+ * @param runId the run
+ * @param t the running task, `personStopped` set
+ */
+function stopClaimed(runId: string, t: Task): Promise<{ confirmed: boolean }> {
     t.claimed = true;
+    taskEnded(runId, t.id, "cancelled");
+    // Written now, not when the cancel answers: a worker that dies first reads the task back stopped.
+    persist(runId);
     t.stopping = (async () => {
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return { confirmed: t.status !== "orphaned" };
@@ -875,6 +1101,7 @@ export async function endTurnTasks(runId: string, text: (cancel: string) => stri
     if (!mine) return;
     await Promise.all([...mine.values()].filter((t) => t.status === "running" && !t.ending && !t.claimed && t.exec.turnBound === true).map(async (t) => {
         t.claimed = true;
+        taskEnded(runId, t.id, "run-ended");
         t.waiter = undefined;
         const c = await t.exec.cancel().catch((e) => ({ confirmed: false, text: (e as Error)?.message || String(e) }));
         if (t.status !== "running") return;

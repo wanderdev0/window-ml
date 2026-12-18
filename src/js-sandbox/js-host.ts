@@ -39,6 +39,9 @@ export interface JsHostDeps {
     now(): number;
 }
 
+/** What a cell reads when the post that hands its code to the sandbox's worker threw: both sandboxes answer with this one sentence, never the browser's own error text. */
+export const CELL_NOT_SENT = "Not run: this cell could not be sent to the sandbox. Nothing of it ran; the next cell runs as usual.";
+
 /** How long a run's worker is kept after its last cell: the engine's load is worth keeping across a run's steps. */
 export const JS_IDLE_MS = 60_000;
 
@@ -67,7 +70,12 @@ export class JsHost {
                 rw.cell = cell;
                 if (wire && !this.deps.bindWire(wire, (m, t) => { if (rw.cell === cell) rw.w.postMessage(m, t); }, cell.id)) cell.wire = undefined;
                 this.resume(rw, cell);
-                rw.w.postMessage({ id: cell.id, script, wire: !!cell.wire });
+                try { rw.w.postMessage({ id: cell.id, script, wire: !!cell.wire }); }
+                catch {
+                    // The worker never got the cell: answer it now (pausing its kill, unbinding its wire, starting the next queued
+                    // cell) and leave the worker alone: its engine and the run's other cells are untouched.
+                    this.finish(rw, cell, { ok: false, stop: "crashed", message: CELL_NOT_SENT, logs: [], droppedLogChars: 0, broken: false });
+                }
             };
             const rw = this.worker(run);
             if (rw.cell) rw.queue.push(start); else start(rw);

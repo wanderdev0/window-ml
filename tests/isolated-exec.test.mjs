@@ -545,20 +545,28 @@ test("an exec naming ml.fs asks the person even with the read-only auto-approve 
     assert.equal(server.size(), 0);
 });
 
-test("both production write switches are off: the exec sw-isolated-exec.ts builds refuses every write member without asking, and the server sw-run-host.ts builds answers EROFS for every op in FS_WRITE_OPS", T, async () => {
-    // Pins the two call sites themselves (reviews-3 on #2316): `mlFs(…)` with no `writes` in the world's wrapper, and the
-    // isoServer deps with no `fsWrites` in the run host. ml-fs-harness.mjs builds its own server, so it reads neither.
+test("both production write switches are on, from one value: the exec sw-isolated-exec.ts builds sends every write member, and the server sw-run-host.ts builds forwards every op in FS_WRITE_OPS", T, async () => {
+    // Pins the two call sites themselves (reviews-3 on #2316): `mlFs(…, { writes })` in the world's wrapper and the isoServer
+    // deps' `fsWrites` in the run host, both EXEC_FS_WRITES (sw-current-mounts.ts). With either off, a write is EROFS here.
+    // ml-fs-harness.mjs builds its own server, so it reads neither.
+    const { EXEC_FS_WRITES } = await import("../src/sw/sw-current-mounts.ts");
+    assert.equal(EXEC_FS_WRITES, true);
     const { RangedReader } = await import("../src/session/ranged-reader.ts");
     const { fsServer } = await import("../src/session/fs-serve.ts");
     const { FS_WRITE_OPS } = await import("../src/ml/ml-fs.ts");
     const bytes = new TextEncoder().encode("hello\n");
     const source = { attached: async () => [{ handle: "h1", name: "a.txt", key: "k1", bytes: bytes.length, sha256: "x", attachedMs: 1 }], blob: async () => new Blob([bytes]), secretForms: async () => [] };
-    const server = fsServer(() => new RangedReader({ source }).openChannel("files"));
+    // A reader with a store of run-made files, as the offscreen document builds it: without one, agent/ is EROFS too.
+    const { AgentFiles } = await import("../src/session/agent-files.ts");
+    const { snapshotOf } = await import("./hide-snapshot.mjs");
+    const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
+    const agent = new AgentFiles({ idb: new IDBFactory(), dbName: "iso-switch" });
+    const server = fsServer(() => new RangedReader({ source, agent, hiddenAt: snapshotOf(() => false) }).openChannel("files"));
     const fsMsgs = [], asked = [];
     const onFsCall = (m) => { fsMsgs.push(JSON.parse(JSON.stringify(m))); return m.type === "FS_CALL" ? server.call(m.key, m.session, m.op, m.args) : (server.end(m.key), undefined); };
     const onWorldMessage = (m) => { if (m.type === "ISO_EXEC_ASK" && m.req?.op === "fs") asked.push(m.req.call); };
-    // Each write op well-formed (iso-channel.ts fsArgsOk), so only the switch can refuse it.
-    const wellFormed = { begin: [], openWrite: ["agent/a.txt", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1] };
+    // Each write op well-formed (iso-channel.ts fsArgsOk), so only a switch could refuse it.
+    const wellFormed = { begin: [], openWrite: ["agent/a.txt", "w", 1], write: [1, 0, "eA=="], truncate: [1, 0], closeWrite: [1], commitTx: [1], abortTx: [1], rename: ["agent/a.txt", "agent/b.txt", 1], unlink: ["agent/a.txt", 1], mkdir: ["agent/d", 1], rmdir: ["agent/d", 1], copyFile: ["attached/h1/a.txt", "agent/b.txt", "w", 1] };
     assert.deepEqual(Object.keys(wellFormed).sort(), [...FS_WRITE_OPS].sort(), "every write op has a request here");
     const js = `const out = {}, P = "/files/agent/a.txt";
         const members = { writeFile: () => ml.fs.writeFile(P, "x"), appendFile: () => ml.fs.appendFile(P, "x"), open: () => ml.fs.open(P, "w"),
@@ -573,11 +581,14 @@ test("both production write switches are off: the exec sw-isolated-exec.ts build
     const out = JSON.parse(/<<<(.*)>>>/s.exec(results[0].replace(/\\"/g, '"'))?.[1] ?? "null");
     assert.ok(out, results[0]);
     assert.equal(out.read, "hello\n", "the positive control: a read reaches the reader through both");
-    for (const k of ["writeFile", "appendFile", "open", "mkdir", "rm", "rename", "truncate", "copyFile"]) assert.equal(out[k], "EROFS", `ml.fs.${k}`);
-    for (const op of FS_WRITE_OPS) assert.equal(out[`worker:${op}`], "EROFS", `the worker's server answers ${op} EROFS`);
-    // The binding's switch: its write members never asked; only the script's own direct requests carried a write op.
-    assert.deepEqual(asked.filter((c) => FS_WRITE_OPS.includes(c)), [...Object.keys(wellFormed)], "no write op left the binding");
-    // The worker's switch: none of them reached the offscreen document.
-    assert.deepEqual(fsMsgs.filter((m) => m.type === "FS_CALL" && FS_WRITE_OPS.includes(m.op)), [], "no write op was forwarded");
+    for (const k of ["writeFile", "appendFile", "open", "mkdir", "rm", "rename", "truncate", "copyFile"]) assert.notEqual(out[k], "EROFS", `ml.fs.${k}`);
+    for (const k of ["writeFile", "appendFile", "open", "mkdir", "rm", "copyFile"]) assert.equal(out[k], "ok", `ml.fs.${k}`);
+    for (const op of FS_WRITE_OPS) assert.notEqual(out[`worker:${op}`], "EROFS", `the worker's server forwards ${op}`);
+    // The binding's switch: its write members asked on the channel, beside the script's own direct requests.
+    const askedWrites = new Set(asked.filter((c) => FS_WRITE_OPS.includes(c)));
+    for (const op of ["openWrite", "write", "closeWrite", "commitTx", "mkdir", "copyFile"]) assert.ok(askedWrites.has(op), `the binding sent ${op}`);
+    // The worker's switch: every write op reached the offscreen document.
+    const forwarded = new Set(fsMsgs.filter((m) => m.type === "FS_CALL" && FS_WRITE_OPS.includes(m.op)).map((m) => m.op));
+    for (const op of FS_WRITE_OPS) assert.ok(forwarded.has(op), `${op} was forwarded`);
     assert.ok(fsMsgs.some((m) => m.type === "FS_CALL" && m.op === "read"), "the read was forwarded");
 });

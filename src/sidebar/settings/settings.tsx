@@ -1934,6 +1934,11 @@ export function Settings({ layout = "tabs" }: { layout?: SettingsLayout } = {}) 
                         onChange={(e: any) => setField("autoApproveReadonly", e.target.checked)} />
                     <SettingLbl k="autoApproveReadonly" />
                 </label>
+                <label data-setting="functionSurface" class="set-check">
+                    <input type="checkbox" checked={c.functionSurface}
+                        onChange={(e: any) => setField("functionSurface", e.target.checked)} />
+                    <SettingLbl k="functionSurface" />
+                </label>
                 </Section>
 
                 <Section id="pointers" title="Output pointers">

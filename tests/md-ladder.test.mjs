@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert";
 
 globalThis.chrome = { debugger: {}, tabs: {}, windows: {}, scripting: {}, runtime: {}, extension: {}, permissions: {}, action: {} };
-const { fetchUrlContent } = await import("../src/sw/sw-fetch.ts");
+const { fetchUrlContent, fetchRenderedContent } = await import("../src/sw/sw-fetch.ts");
 
 const MD = "text/markdown; charset=utf-8";
 const HTML = "text/html; charset=utf-8";
@@ -357,4 +357,105 @@ test("value store: an Arrow table past the parse cap hands over its bytes, tagge
     const small = kept();
     await fetchUrlContent("https://v3.test/small.arrow", false, "markdown", small.keep);
     assert.deepEqual(small.got, []);
+});
+
+// --- the worker fetch path stops on an abort ---
+
+const abortError = (e) => e?.name === "AbortError";
+
+test("abort: the signal reaches the request, and no signal leaves the init without one", async () => {
+    const seen = [];
+    globalThis.fetch = async (url, init) => { seen.push(init); return md("# A")(url); };
+    const ac = new AbortController();
+    await fetchUrlContent("https://abort1.test/guide", false, "markdown", undefined, undefined, false, ac.signal);
+    assert.equal(seen[0].signal, ac.signal, "FAILS without the change: rawGet never set init.signal");
+    seen.length = 0;
+    await fetchUrlContent("https://abort1b.test/guide");
+    assert.equal("signal" in seen[0], false, "no signal: the request is exactly what it was (the rung-1 row above pins the rest)");
+});
+
+test("abort: a cancel during a ladder rung ends the ladder, never one more request", async () => {
+    const ac = new AbortController();
+    const declared = "https://abort2.test/twin";
+    const calls = [];
+    globalThis.fetch = async (url) => {
+        calls.push(url);
+        if (url === "https://abort2.test/guide") return page(declaring(declared))(url);
+        ac.abort();   // the run is cancelled while the declared twin is in flight
+        throw new DOMException("Aborted", "AbortError");
+    };
+    await assert.rejects(fetchUrlContent("https://abort2.test/guide", false, "markdown", undefined, undefined, false, ac.signal), abortError);
+    assert.deepEqual(calls, ["https://abort2.test/guide", declared], "no sibling request after the abort");
+    // FAILS without the change: the rung's catch recorded the error and went on to the sibling, then returned the page.
+});
+
+test("abort: an already-aborted signal starts no request at all", async () => {
+    let n = 0;
+    globalThis.fetch = async (url, init) => { n++; init?.signal?.throwIfAborted(); return md("# A")(url); };
+    const ac = new AbortController(); ac.abort();
+    await assert.rejects(fetchUrlContent("https://abort3.test/guide", false, "markdown", undefined, undefined, false, ac.signal), abortError);
+    assert.ok(n <= 1, "at most the one request the signal then refused");
+    // FAILS without the change: the mock only refuses a request that carries the signal, so the fetch resolves.
+});
+
+/** A chrome whose tab never finishes loading, recording what is removed. */
+function renderChrome() {
+    const log = { tabsRemoved: [], windowsRemoved: [] };
+    globalThis.chrome = {
+        ...globalThis.chrome,
+        runtime: { id: "x" },
+        extension: { isAllowedIncognitoAccess: (cb) => cb(true) },
+        tabs: {
+            create: async () => ({ id: 7 }), get: async () => ({ id: 7, status: "loading" }), update: async () => ({}),
+            remove: async (id) => { log.tabsRemoved.push(id); },
+            onUpdated: { addListener() {}, removeListener() {} },
+        },
+        windows: { create: async () => ({ id: 3, tabs: [{ id: 7 }] }), remove: async (id) => { log.windowsRemoved.push(id); } },
+        scripting: { executeScript: async () => [{ result: 0 }] },
+    };
+    return log;
+}
+
+test("abort: a rendered fetch cancelled mid-load removes its tab once and returns promptly", async () => {
+    const log = renderChrome();
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    const t0 = Date.now();
+    await assert.rejects(fetchRenderedContent("https://abort4.test/spa", false, false, undefined, ac.signal), abortError);
+    assert.ok(Date.now() - t0 < 2000, "did not wait out RENDER_LOAD_TIMEOUT_MS (15 s)");
+    assert.deepEqual(log.tabsRemoved, [7]);
+    assert.deepEqual(log.windowsRemoved, []);
+    // FAILS without the change: the signal is ignored, the wait runs 15 s (the test's own timeout) and resolves a page.
+});
+
+test("abort: a cancelled private render removes its window once, not a tab", async () => {
+    const log = renderChrome();
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    await assert.rejects(fetchRenderedContent("https://abort5.test/spa", true, false, undefined, ac.signal), abortError);
+    assert.deepEqual(log.windowsRemoved, [3]);
+    assert.deepEqual(log.tabsRemoved, []);
+});
+
+test("abort: a render given an already-aborted signal opens nothing", async () => {
+    const log = renderChrome();
+    let created = 0;
+    globalThis.chrome.tabs.create = async () => { created++; return { id: 7 }; };
+    const ac = new AbortController(); ac.abort();
+    await assert.rejects(fetchRenderedContent("https://abort6.test/spa", false, false, undefined, ac.signal), abortError);
+    assert.equal(created, 0);
+    assert.deepEqual(log.tabsRemoved, []);
+});
+
+test("abort: a cancel during the settle loop stops it at once", async () => {
+    const log = renderChrome();
+    globalThis.chrome.tabs.get = async () => ({ id: 7, status: "complete" });
+    let n = 0;
+    globalThis.chrome.scripting.executeScript = async () => [{ result: ++n }];   // the DOM keeps changing: never quiet
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 300);
+    const t0 = Date.now();
+    await assert.rejects(fetchRenderedContent("https://abort7.test/spa", false, false, undefined, ac.signal), abortError);
+    assert.ok(Date.now() - t0 < 2000, "not RENDER_SETTLE_MAX_MS (7 s)");
+    assert.deepEqual(log.tabsRemoved, [7]);
 });

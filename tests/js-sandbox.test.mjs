@@ -250,7 +250,7 @@ test("the BUILT worker whose engine does not load ends the cell with one fixed s
     assert.deepEqual(JSON.parse(JSON.stringify(posted[1])), { id: 2, ok: true, value: 2, logs: [], droppedLogChars: 0, broken: false }, "the next cell loads the engine anew");
 });
 
-test("no run reaches the sandbox yet: only its host and its sender import it, and nothing calls the sender", () => {
+test("only the sandbox's host and its sender import it, and only the run host's no-tab exec route calls the sender, once", () => {
     const hits = [];
     const walk = (dir) => {
         for (const name of readdirSync(dir)) {
@@ -262,8 +262,8 @@ test("no run reaches the sandbox yet: only its host and its sender import it, an
         }
     };
     walk("src");
-    // P2: the offscreen document hosts it (js-host.ts) and sw-js-run.ts sends it cells. Until the routing (P3) lands,
-    // only the sender sends JS_RUN, and no file imports the sender.
+    // P2: the offscreen document hosts it (js-host.ts) and sw-js-run.ts sends it cells. P3: the run host reaches it only
+    // through the sender (below), and imports nothing of the sandbox itself.
     assert.deepEqual(hits.sort(), [join("src", "offscreen.ts"), join("src", "sw", "sw-js-run.ts")], "a file outside the sandbox, its host and its sender names it");
     const senders = [], callers = [];
     const scan = (dir) => {
@@ -278,5 +278,11 @@ test("no run reaches the sandbox yet: only its host and its sender import it, an
     };
     scan("src");
     assert.deepEqual(senders, [join("src", "sw", "sw-js-run.ts")], "only the sender sends a cell");
-    assert.deepEqual(callers, [], "nothing calls the sender yet");
+    assert.deepEqual(callers, [join("src", "sw", "sw-run-host.ts")], "only the run host imports the sender");
+    // In the run host, one call, inside the no-tab exec route (`noTabExec`): a second call site is a second route in.
+    const host = readFileSync(join("src", "sw", "sw-run-host.ts"), "utf8");
+    const calls = [...host.matchAll(/\brunJsCell\(/g)].map((m) => m.index);
+    assert.equal(calls.length, 1, `runJsCell is called ${calls.length} times in the run host`);
+    const route = host.indexOf("const noTabExec = async");
+    assert.ok(route >= 0 && calls[0] > route && calls[0] < host.indexOf("\n        };\n", route), "the one call is inside noTabExec");
 });

@@ -79,8 +79,9 @@ test("phone: nothing says its piece only on hover @mobile", async () => {
     // anything the page only says on hover is still sayable with no pointer at all. A web-only affordance is a
     // defect here rather than a difference, because this page IS the phone app's transcript (mobile/AGENTS.md).
     const { page, errors } = await open(PHONE);
+    // The list's rows draw no tips since the robot and the page host left them (2026-12-16), so the list may scan zero:
+    // the scan inside the session below is the one that shows the scanner finds tips at all.
     const onList = await pointerOnlyInfo(page);
-    expect(onList.scanned, "the list draws tips at all, so a clean result means something").toBeGreaterThan(0);
     expect(newPointerOnly(onList.unreachable), "a new hover-only explanation on the phone's list").toEqual([]);
 
     // And inside a session, where the approval card, the steps and the page chip are drawn.
@@ -826,12 +827,13 @@ test("desktop: a run says which tab it is driving, and peeks at it", async () =>
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
     // The header names the page, not only the machine and the model.
     await expect(page.locator(".chat-lede-sub .chat-page")).toHaveText("flights.example");
-    // In the LIST, on a row in its own runtime group. WAITING is not one: it sits in "Needs you", where a row names
-    // the machine instead, because out of its group that is the thing it has lost.
-    await expect(row(page, CAPPED).locator(".chat-page")).toHaveText("flights.example");
+    // NOT in the list (Shane, 2026-12-16): a row carries no page host and no robot; its hover card names the tab. A row
+    // out of its runtime group ("Needs you") still names the machine, because out of its group that is what it lost.
+    for (const k of [CAPPED, WAITING, CHAT, POINTERS]) {
+        await expect(row(page, k).locator(".chat-page")).toHaveCount(0);
+        await expect(row(page, k).locator(".agent-badge")).toHaveCount(0);
+    }
     await expect(row(page, WAITING).locator(".chat-row-rt")).toHaveText("Work laptop");
-    // A plain chat is on no page at all, and says nothing rather than something empty.
-    await expect(row(page, CHAT).locator(".chat-page")).toHaveCount(0);
     // The chip asks the RUNTIME to bring the tab forward, so it works the same over a hub.
     await page.locator(".chat-lede-sub .chat-page").click();
     await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
@@ -1584,13 +1586,13 @@ test("one session, one menu: the list's dots and the chat's offer the same thing
         .evaluateAll((els) => els.map((e) => e.firstChild?.textContent?.trim()));
 
     await page.locator(".chat-row-more").first().click();
-    expect(await labels(".chat-row-menu")).toEqual(["Summary", "Pin to the top", "Rename…", "Look at the page", "Copy session id", "Delete…"]);
+    expect(await labels(".chat-row-menu")).toEqual(["Summary", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Copy session id", "Delete…"]);
     await page.keyboard.press("Escape");
 
     // The open session's menu: the same list, plus the one thing that can only be done where a transcript is held.
     await row(page, WAITING).click();
     await page.locator(".chat-head-more").first().click();
-    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Pin to the top", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
+    expect(await labels(".chat-head-menu")).toEqual(["Summary", "Pin to the top", "Add to group…", "Rename…", "Look at the page", "Export chat…", "Copy session id", "Delete…"]);
     // CALM VIEW IS NOT AMONG THEM. It is how the page reads, not something done to this session, and it lives in the
     // gear with the other page-wide choices — it used to be here too, behind a condition on the window's width.
     await expect(page.locator(".chat-head-menu")).not.toContainText("Calm view");
@@ -1607,11 +1609,11 @@ test("Summary opens the session's summary page from a row's menu and from the op
     await page.getByRole("menuitem", { name: "Summary" }).click();
     const dialog = page.getByRole("dialog", { name: "Cheapest AMS → LIS fare" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator(".sum-hash")).toHaveText(WAITING.split(":")[1]);
+    await expect(dialog.locator(".sum-hash-id")).toHaveText(WAITING.split(":")[1]);
     await expect(lineOf("state")).toHaveText("waiting on you");
     await expect(lineOf("asks")).toHaveText("1 pending");
     await expect(lineOf("model")).toHaveText("qwen3:32b");
-    await expect(lineOf("page")).toContainText("flights.example");
+    await expect(lineOf("tab")).toContainText("flights.example");
     // The tabs not built yet each say what they will hold, in one line.
     await dialog.getByRole("tab", { name: "Files" }).click();
     await expect(dialog.locator(".sum-empty")).toHaveText(/files/i);
@@ -3238,22 +3240,15 @@ test("the session list reads as the phone's: status first, one line, and what ne
     const meta = row.locator(".chat-row-meta");
     const x = async (sel) => (await meta.locator(sel).boundingBox()).x;
 
-    // WHERE IT STANDS, then WHAT IT IS, then WHERE IT LIVES.
-    expect(await x(".chat-appr-badge")).toBeLessThan(await x(".agent-badge"));
-    expect(await x(".agent-badge")).toBeLessThan(await x(".chat-page, .chat-row-rt"));
+    // WHERE IT STANDS, then WHERE IT LIVES. What it is (the robot) and its page host left the row (Shane, 2026-12-16);
+    // the hover card says both.
+    expect(await x(".chat-appr-badge")).toBeLessThan(await x(".chat-row-rt"));
+    await expect(meta.locator(".agent-badge, .chat-page")).toHaveCount(0);
 
     // One line, whatever is on it — a status that drops to a second row is in a different place on every row.
     for (const h of await page.locator(".chat-list .chat-row-meta").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height))) {
         expect(h).toBeLessThan(20);
     }
-
-    // The agent marker is the line's own size, and it carries the glyph the phone has always drawn.
-    const sizes = await meta.evaluate((m) => {
-        const px = (s) => parseFloat(getComputedStyle(m.querySelector(s)).fontSize);
-        return { agent: px(".agent-badge"), host: px(".chat-page, .chat-row-rt") };
-    });
-    expect(sizes.agent).toBeCloseTo(sizes.host, 1);
-    await expect(meta.locator(".agent-badge svg")).toHaveCount(1);
 
     // And what is waiting on you is the first group, however many machines there are — and it LEAVES its own group
     // while it is up there: the same row twice within one screen reads as a bug.
@@ -4090,6 +4085,96 @@ test("a capped session's list dot goes once it has been open here and stays gone
     await page.close();
 });
 
+// --- the row's hover card and the summary page say which tab a session is on now ---
+
+test("desktop: a row's hover card names the kind, the tab it is on now by title and site, and the machine when there are several", async () => {
+    const { page, errors } = await open(DESKTOP);
+    await expect.poll(() => page.locator(".chat-list .chat-row").first().evaluate((e) => e.getAnimations().length), { timeout: 5000 }).toBe(0);
+    const field = (k) => page.locator(`.hc-card .sum-line[data-field="${k}"] dd`);
+    // POINTERS: an agent run on tab 41, still on the page it was recorded on, so the card has its title.
+    await row(page, POINTERS).locator(".row-title .hc").hover();
+    await expect(page.locator(".hc-card")).toBeVisible();
+    await expect(field("kind")).toHaveText("Agent run");
+    await expect(field("tab")).toHaveText("Flights AMS → LIS — flights.example");
+    // The demo lists several runtimes, so the machine is named.
+    await expect(field("runtime")).toHaveText("Work laptop");
+    await page.mouse.move(900, 600);
+    await expect(page.locator(".hc-card")).toHaveCount(0);
+    // CAPPED: its tab closed (a page with no tab id), so it is on none.
+    await row(page, CAPPED).locator(".row-title .hc").hover();
+    await expect(field("tab")).toHaveText("No tab");
+    await page.mouse.move(900, 600);
+    // CHAT: a plain chat was never on a tab, and the card says nothing about one.
+    await row(page, CHAT).locator(".row-title .hc").hover();
+    await expect(field("kind")).toHaveText("Chat");
+    await expect(field("tab")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: the summary page closes with an X at the top right, copies its id, and its Tab line brings that tab to the front", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Cheapest AMS → LIS fare" });
+    await expect(sheet).toBeVisible();
+    // No Close button at the foot: the way out is the X beside the title, at the top right of the card.
+    await expect(sheet.locator(".chat-dialog-actions")).toHaveCount(0);
+    const x = sheet.getByRole("button", { name: "Close" });
+    const [xb, tb, card] = [await x.boundingBox(), await sheet.locator(".sum-title").boundingBox(), await sheet.boundingBox()];
+    expect(xb.x, "the X is right of the title").toBeGreaterThan(tb.x + tb.width - 1);
+    expect(card.x + card.width - (xb.x + xb.width), "and near the card's right edge").toBeLessThan(40);
+    expect(xb.y - card.y, "and at its top").toBeLessThan(40);
+    // The id has its copy button beside it.
+    await expect(sheet.locator(".sum-hash")).toContainText("3f9a0c21");
+    // The copy button copies the hash alone: not the title, not `runtime:hash`.
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const hash = (await sheet.locator(".sum-hash-id").textContent()).trim();
+    expect(hash).toBe(WAITING.split(":")[1]);
+    await sheet.locator(".sum-hash").getByRole("button", { name: "Copy the session id" }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(hash);
+    // The Tab line names the tab it is on now, by title and whole address, and is the way to it.
+    await expect(sheet.locator('.sum-line[data-field="page"]')).toHaveCount(0);
+    const tab = sheet.locator('.sum-line[data-field="tab"] .sum-go');
+    await expect(tab).toHaveText("Flights AMS → LIS — https://flights.example/search?from=AMS&to=LIS");
+    // The Tab line is the page's ONLY way-to-somewhere: no other line is a `.sum-go` button.
+    await expect(sheet.locator(".sum-go")).toHaveCount(1);
+    await tab.click();
+    await expect.poll(() => commands(page)).toContainEqual({ type: "tab.focus", runtime: "laptop", tabId: 41 });
+    await x.click();
+    await expect(sheet).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a session whose tab privacy mode covers (a tab id, no address, no title) says 'address not known' on the card and the Summary page, and names no title or site", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(POINTERS)}`);
+    await page.evaluate((key) => globalThis.__chatFake.updateSummary(key, { page: { url: "", tabId: 41 }, currentPage: undefined }), POINTERS);
+    await page.locator(".chat-list .chat-row").first().waitFor();
+    await row(page, POINTERS).locator(".row-title .hc").hover();
+    await expect(page.locator(".hc-card .sum-line[data-field=\"tab\"] dd")).toHaveText("address not known");
+    await page.mouse.move(900, 600);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Fares, cited" });
+    await expect(sheet.locator('.sum-line[data-field="tab"] dd')).toHaveText("address not known");
+    await expect(sheet).not.toContainText("flights.example");
+    await expect(sheet).not.toContainText("Flights AMS");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a session on no tab has a Tab line that says so and is not a button", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.locator(".chat-head-more").first().click();
+    await page.getByRole("menuitem", { name: "Summary" }).click();
+    const sheet = page.getByRole("dialog", { name: "Plot the fare prices" });
+    await expect(sheet.locator('.sum-line[data-field="tab"] dd')).toHaveText("No tab");
+    await expect(sheet.locator('.sum-line[data-field="tab"] button')).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
 // --- a row's hover card opens at the pointer, not offset by the row's entrance animation ---
 
 /**
@@ -4556,4 +4641,427 @@ test("what was typed, and a send still unanswered, come back after the tab's ren
     const third = await reopen();
     await expect(third.locator(".composer .cinput")).toHaveValue("a message whose send never got an answer");
     await ctx.close();
+});
+
+// --- session groups: made from a row's menu, filled and ordered by dragging, folded, left by dragging out ---
+
+/** Groups seeded into this device's stored view state (`view.sessionGroups`), as `groupsToStore` writes them. */
+const seeded = (...groups) => ({ "view.sessionGroups": { v: 1, groups: groups.map((g) => ({ name: "", color: "blue", folded: false, ...g })) } });
+const groupKeys = (page, id) => page.locator(`.tp-grp[data-group="${id}"] .chat-row`).evaluateAll((els) => els.map((e) => e.dataset.session));
+const storedGroups = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.sessionGroups") ?? "null")?.groups ?? []);
+/** A mouse drag of one element's middle to a point, in steps, released there. */
+async function dragTo(page, from, x, y) {
+    const b = await from.boundingBox();
+    await page.mouse.move(b.x + 40, b.y + b.height / 2);
+    await page.mouse.down();
+    const x0 = b.x + 40, y0 = b.y + b.height / 2;
+    for (let i = 1; i <= 10; i++) await page.mouse.move(x0 + (x - x0) * i / 10, y0 + (y - y0) * i / 10);
+}
+
+test("desktop: a group is made from a row's menu, joined and left by dragging, reordered inside, folded, and kept across a reload", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+
+    // NEW GROUP from the menu: the session leaves its runtime's section and a header carrying the name appears.
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await page.getByLabel("Group name").fill("Reading");
+    await page.getByRole("radio", { name: "green" }).click();
+    await page.getByRole("button", { name: "Create" }).click();
+    const head = page.locator(".tp-group", { hasText: "Reading" });
+    await expect(head).toBeVisible();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+    const id = await page.locator(".tp-grp[data-group]").first().getAttribute("data-group");
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(0);
+
+    // DRAG A ROW ONTO THE GROUP, above its first row: it joins there, and leaves its runtime's section.
+    await page.waitForTimeout(300);   // the rows are still gliding into the new group
+    const target = await rowOf(CHAT).boundingBox();
+    await dragTo(page, rowOf(POINTERS), target.x + 60, target.y + 4);
+    await expect(page.locator(`.tp-grp[data-group="${id}"]`)).toHaveClass(/drop-over/);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([POINTERS, CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${POINTERS}"]`)).toHaveCount(0);
+    expect((await storedGroups(page))[0].keys).toEqual([POINTERS, CHAT]);
+
+    // DRAG WITHIN THE GROUP reorders it, as in Pinned.
+    await page.waitForTimeout(250);
+    const low = await rowOf(CHAT).boundingBox();
+    await dragTo(page, rowOf(POINTERS), low.x + 60, low.y + low.height - 2);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT, POINTERS]);
+
+    // COLLAPSE and expand: the rows are shut away (inert) and the stored state follows.
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(`.tp-grp[data-group="${id}"] .tp-grp-body`)).toHaveAttribute("inert", "");
+    expect((await storedGroups(page))[0].folded).toBe(true);
+    await head.click();
+    await expect(head).toHaveAttribute("aria-expanded", "true");
+
+    // A reload keeps the group, its order and its colour.
+    await page.reload();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT, POINTERS]);
+    await expect(page.locator(`.tp-grp[data-group="${id}"]`)).toHaveCSS("--gc", "#81c995");
+
+    // DRAG OUT: onto the runtime's section, the session leaves the group and goes back to it.
+    await page.waitForTimeout(250);
+    const home = await page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first().boundingBox();
+    await dragTo(page, rowOf(POINTERS), home.x + 60, home.y + home.height / 2);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, id)).toEqual([CHAT]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${POINTERS}"]`)).toHaveCount(1);
+
+    // The last member leaving removes the group (Alt+ArrowDown on the last row of a group: out).
+    await rowOf(CHAT).focus();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);
+    await expect.poll(() => storedGroups(page)).toEqual([]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a group's menu renames, recolours and ungroups it, and ungrouping keeps its sessions", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", color: "blue", keys: [CHAT, POINTERS] }));
+    const grp = page.locator('.tp-grp[data-group="gA"]');
+    await expect(grp.locator(".tp-group-title")).toHaveText("Fares");
+    // The colour marker is a rounded SQUARE, not a circle: a circle reads as a row's status dot.
+    const radius = (loc) => loc.evaluate((e) => { const c = getComputedStyle(e), w = parseFloat(c.width); return { r: parseFloat(c.borderTopLeftRadius), w, raw: c.borderTopLeftRadius }; });
+    const marker = await radius(grp.locator(".tp-group-dot")), status = await radius(page.locator(".chat-row .dot").first());
+    expect(marker.r).toBeGreaterThan(0);
+    expect(marker.r).toBeLessThan(marker.w / 2);
+    expect(status.r).toBeGreaterThanOrEqual(status.w / 2);
+    expect(marker.raw).not.toBe(status.raw);
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    await page.getByLabel("Group name").fill("Prices");
+    await page.getByRole("button", { name: "Rename" }).click();
+    await expect(grp.locator(".tp-group-title")).toHaveText("Prices");
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Colour…" }).click();
+    await page.getByRole("menuitemradio", { name: "Red" }).click();
+    expect((await storedGroups(page))[0]).toMatchObject({ name: "Prices", color: "red" });
+    await grp.getByRole("button", { name: /Options for group/ }).click();
+    await page.getByRole("menuitem", { name: "Ungroup" }).click();
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);
+    for (const k of [CHAT, POINTERS]) await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${k}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: the row menu joins and leaves a group with no drag, and a pinned member shows once, in Pinned", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT] }));
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+    await menuOf(POINTERS).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Fares" }).click();
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS]);
+    // Pinned wins: pinning a member moves its row to Pinned and out of the group's drawing, and the group still holds it.
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Pin to the top" }).click();
+    await expect(page.locator(`.chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    await expect(page.locator(`.chat-pinned .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([POINTERS]);
+    expect((await storedGroups(page))[0].keys).toEqual([CHAT, POINTERS]);
+    await menuOf(POINTERS).click();
+    await page.getByRole("menuitem", { name: "Remove from group" }).click();
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);   // CHAT is pinned: nothing is left to draw
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: a FOLDED group says on its header that something inside is running", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gB", name: "Boxes", folded: true, keys: [WATCHED, CHAT] }));
+    const head = page.locator('.tp-grp[data-group="gB"] .tp-group');
+    await expect(head).toHaveAttribute("aria-expanded", "false");
+    await expect(head.locator(".sg-attn")).toHaveCount(1);
+    await expect(head).toHaveAttribute("aria-label", /1 running/);
+    await head.click();
+    await expect(head.locator(".sg-attn")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- session groups: bounds, ghosts, search, and the keys at the refused edges ---
+
+test("desktop: a grouped session found by search is drawn ungrouped, once, and opens; the list still shows it in its group", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT] }));
+    await page.locator(".chat-list").getByRole("button", { name: "Search sessions" }).click();
+    const search = page.locator(".chat-search");
+    await search.locator("input").fill("KV cache");
+    const hit = search.locator(`.chat-search-row[data-session="${CHAT}"]`);
+    await expect(hit).toHaveCount(1);
+    await expect(search.locator(".tp-grp, .tp-group")).toHaveCount(0);
+    await hit.click();
+    await expect(page).toHaveURL(new RegExp(encodeURIComponent(CHAT)));
+    await expect(page.locator(`.tp-grp[data-group="gA"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: 30 groups that draw nothing fill the bound; New group says so, and Manage groups removes a ghost", async () => {
+    const ghosts = Array.from({ length: 30 }, (_, i) => ({ id: `ghost${i}`, name: `Ghost ${i}`, keys: [`gone:${i}`] }));
+    const { page, errors } = await open(DESKTOP, "", seeded(...ghosts));
+    await expect(page.locator(".tp-grp[data-group]")).toHaveCount(0);   // nothing to see on the list
+    const menuOf = (key) => page.locator(`.chat-row-wrap:has(.chat-row[data-session="${key}"]) .chat-row-more`).last();
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await expect(page.getByRole("menuitemcheckbox", { name: /Ghost 0/ })).toContainText("not in the list");
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await expect(page.locator(".chat-notice.error")).toContainText("at most 30 groups");
+    await expect(page.getByLabel("Group name")).toHaveCount(0);
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "Manage groups…" }).click();
+    await page.getByRole("menuitem", { name: /Remove Ghost 7/ }).click();
+    expect((await storedGroups(page)).length).toBe(29);
+    await page.keyboard.press("Escape");
+    await menuOf(CHAT).click();
+    await page.getByRole("menuitem", { name: "Add to group…" }).click();
+    await page.getByRole("menuitem", { name: "New group…" }).click();
+    await expect(page.getByLabel("Group name")).toBeVisible();
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("desktop: Alt+ArrowUp from the first group row, with Pinned above, leaves the group and never pins; other refused edges do nothing", async () => {
+    const { page, errors } = await open(DESKTOP, "", { ...seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }), "view.pinned": [CAPPED] });
+    const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+    const pinnedKeys = () => page.locator(".chat-pinned .chat-row").evaluateAll((els) => els.map((e) => e.dataset.session));
+    await expect.poll(pinnedKeys).toEqual([CAPPED]);
+    await rowOf(CHAT).focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([POINTERS]);
+    expect(await pinnedKeys()).toEqual([CAPPED]);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.pinned") ?? "[]"))).toEqual([CAPPED]);
+    await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+    // A runtime's first row with Pinned above it and no group: nothing moves, nothing is pinned.
+    await page.close();
+    const two = await open(DESKTOP, "", { "view.pinned": [CAPPED] });
+    const first = two.page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first();
+    const key = await first.getAttribute("data-session");
+    await first.focus();
+    await two.page.keyboard.press("Alt+ArrowUp");
+    expect(await two.page.locator(`.chat-group[data-rt="laptop"] .chat-row`).first().getAttribute("data-session")).toBe(key);
+    expect(await two.page.evaluate(() => JSON.parse(localStorage.getItem("wml-chat:view.pinned") ?? "[]"))).toEqual([CAPPED]);
+    expect(two.errors).toEqual([]);
+    await two.page.close();
+    expect(errors).toEqual([]);
+});
+
+// --- session groups: a gap opens under a carried row, rows glide when a section changes, the header's context menu ---
+
+/** A row wrapper's vertical offset from its place, as the page draws it now (a transform in flight counts). */
+const offsetOf = (page, key) => page.locator(`.chat-row[data-session="${key}"]`).last().evaluate((e) => new DOMMatrix(getComputedStyle(e.closest(".chat-row-wrap")).transform).m42);
+const settled = (page) => page.locator(".chat-list-scroll [style*=transform]").count();
+
+for (const reduced of [false, true]) {
+    test(`desktop: a row carried over another group opens a gap there${reduced ? " at once (reduced motion)" : ""}, and leaves no transform after the drop`, async () => {
+        const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT, CAPPED, CAPPED_HERE] }));
+        if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+        const rowOf = (key) => page.locator(`.chat-row[data-session="${key}"]`).last();
+        const h = await page.locator(`.chat-row-wrap:has(.chat-row[data-session="${POINTERS}"])`).last().evaluate((e) => e.offsetHeight);
+        const mid = await rowOf(CAPPED).boundingBox();
+        // Over the top half of the second row: the gap opens between the first and the second.
+        await dragTo(page, rowOf(POINTERS), mid.x + 60, mid.y + 4);
+        await expect(page.locator('.tp-grp[data-group="gA"]')).toHaveClass(/drop-over/);
+        await expect.poll(() => offsetOf(page, CAPPED)).toBeGreaterThan(h - 4);
+        expect(Math.abs(await offsetOf(page, CAPPED) - h)).toBeLessThan(4);
+        expect(Math.abs(await offsetOf(page, CAPPED_HERE) - h)).toBeLessThan(4);
+        expect(await offsetOf(page, CHAT)).toBe(0);
+        if (reduced) {
+            // No sliding: nothing in the list is animating or transitioning.
+            expect(await page.evaluate(() => document.querySelector(".chat-list-scroll").getAnimations({ subtree: true }).filter((a) => a.transitionProperty === "transform" || (!("animationName" in a) && !("transitionProperty" in a))).length)).toBe(0);
+            expect(await page.locator(".chat-list-scroll [style*=transform]").first().evaluate((e) => getComputedStyle(e).transitionDuration)).toMatch(/^0s/);
+        }
+        await page.mouse.up();
+        await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS, CAPPED, CAPPED_HERE]);
+        await expect.poll(() => settled(page)).toBe(0);
+        // Over Pinned: nothing moves at all.
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("desktop: a row carried over Pinned moves nothing and the drop is refused", async () => {
+    const { page, errors } = await open(DESKTOP, "", { ...seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }), "view.pinned": [CAPPED] });
+    const pin = await page.locator(`.chat-pinned .chat-row[data-session="${CAPPED}"]`).boundingBox();
+    const row = page.locator(`.chat-row[data-session="${CHAT}"]`).last();
+    await dragTo(page, row, pin.x + 60, pin.y + pin.height / 2);
+    await expect.poll(() => offsetOf(page, POINTERS)).toBe(0);
+    await page.mouse.up();
+    await expect.poll(() => groupKeys(page, "gA")).toEqual([CHAT, POINTERS]);
+    await expect.poll(() => settled(page)).toBe(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+for (const reduced of [false, true]) {
+    test(`desktop: ungrouping glides the former members to their runtime${reduced ? "; with reduced motion nothing animates" : ""}`, async () => {
+        const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", keys: [CHAT, POINTERS] }));
+        if (reduced) await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.evaluate((key) => {
+            window.__saw = { row: false, ghost: false };
+            const t0 = performance.now();
+            const tick = () => {
+                const el = document.querySelector(`.chat-group[data-rt="laptop"] .chat-row[data-session="${key}"]`)?.closest(".chat-row-wrap");
+                if (el && el.getAnimations().length) window.__saw.row = true;
+                if (document.querySelector(".chat-list-scroll > .tp-group-wrap[aria-hidden]")) window.__saw.ghost = true;
+                if (performance.now() - t0 < 900) requestAnimationFrame(tick);
+            };
+            tick();
+        }, CHAT);
+        const grp = page.locator('.tp-grp[data-group="gA"]');
+        await grp.getByRole("button", { name: /Options for group/ }).click();
+        await page.getByRole("menuitem", { name: "Ungroup" }).click();
+        await expect(page.locator(`.chat-group[data-rt="laptop"] .chat-row[data-session="${CHAT}"]`)).toHaveCount(1);
+        await page.waitForTimeout(900);
+        const saw = await page.evaluate(() => window.__saw);
+        expect(saw).toEqual({ row: !reduced, ghost: !reduced });
+        await expect.poll(() => page.evaluate(() => document.querySelector(".chat-list-scroll").getAnimations({ subtree: true }).filter((a) => a.transitionProperty === "transform" || (!("animationName" in a) && !("transitionProperty" in a))).length)).toBe(0);
+        await expect(page.locator(".chat-list-scroll > .tp-group-wrap")).toHaveCount(0);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("desktop: right-clicking a group's header opens its menu at the pointer, and so does Shift+F10; picking a colour changes it", async () => {
+    const { page, errors } = await open(DESKTOP, "", seeded({ id: "gA", name: "Fares", color: "blue", keys: [CHAT, POINTERS] }));
+    const head = page.locator('.tp-grp[data-group="gA"] .tp-group');
+    await head.click({ button: "right", position: { x: 60, y: 10 } });
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Ungroup" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Colour…" }).click();
+    await page.getByRole("menuitemradio", { name: "Pink" }).click();
+    expect((await storedGroups(page))[0].color).toBe("pink");
+    await expect(head).toHaveAttribute("aria-expanded", "true");   // a right-click does not fold it
+    await head.focus();
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- WHERE A python_exec CELL PAUSED (AskSite): marks only while the ask really waits ---
+// The arrow, the tinted row and the box are for an ask the runtime still holds. The card beside the code says "This run ended
+// before anyone answered" when it does not, and the code must not claim the opposite.
+const PAUSE_CODE = "import asyncio\nfor i in range(3):\n    r = await ml.sh.run([\"ls\", \"-la\"])\n    print(r)";
+async function pausedCell(page, key) {
+    await page.evaluate(([k, code]) => {
+        const hash = k.split(":")[1], now = Date.now();
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause`, ts: now, save: true, session: { hash, turn: 0 }, step: 90, seq: 900, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 3, col: 14, endLine: 3, endCol: 38 },
+                facts: { argv: ["ls", "-la"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
+    }, [key, PAUSE_CODE]);
+}
+test("pause marks: drawn while the run is live and the ask waits", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedCell(page, WAITING);
+    await expect(page.locator(".cline-paused")).toHaveCount(1);
+    await expect(page.locator(".cline-pause-arrow")).toHaveCount(1);
+    await expect(page.locator(".site-box").first()).toBeVisible();
+    await expect(page.locator(".appr-dead")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+/** A second ask of the same cell, waiting beside the first (`asyncio.gather` of two calls), on the chat page. */
+const TWO_CODE = "import asyncio\na = ml.sh.run(['one'])\nb = ml.sh.run(['two'])\nawait asyncio.gather(a, b)";
+async function pausedTwo(page, key) {
+    await page.evaluate(([k, code]) => {
+        const hash = k.split(":")[1], now = Date.now();
+        const facts = (argv) => ({ argv, program: { path: "/bin/" + argv[0], inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" });
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause2`, ts: now, save: true, session: { hash, turn: 0 }, step: 92, seq: 902, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, site: { line: 2, col: 4, endLine: 2, endCol: 22 }, facts: facts(["one"]) },
+                { id: "a1123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 1, site: { line: 3, col: 4, endLine: 3, endCol: 22 }, facts: facts(["two"]) }] });
+    }, [key, TWO_CODE]);
+}
+test("pause marks: two waiting asks of one cell are both boxed, numbered like their cards, and a card's hover marks its own box", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await expect(page.locator(".cline-paused")).toHaveCount(2);
+    await expect(page.locator(".cline-pause-arrow")).toHaveCount(2);
+    await expect(page.locator(".r-py-in .site-box-first")).toHaveCount(2);   // a box is several adjacent pieces; one of them starts it
+    await expect(page.locator(".r-py-in .pause-badge")).toHaveText(["1", "2"]);
+    await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
+    await page.locator(".astep-approve.ask").nth(1).hover();
+    const second = `[data-ask$=":a1123456789abcdef01234567"]`;
+    await expect(page.locator(`.site-box.is-hot${second}`)).toHaveCount(await page.locator(`.site-box${second}`).count());
+    await expect(page.locator(`.site-box.is-hot${second}`).first()).toBeVisible();
+    await expect(page.locator(".site-box.is-hot:not(" + second + ")")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+// --- two steps waiting at once (concurrent rounds), on the chat page ---
+test("pause marks: two steps of a run waiting at once each draw their own marks, numbered per step, and a card lights only its own step's box", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await page.evaluate(([k]) => {
+        const hash = k.split(":")[1], now = Date.now(), code = "x = 0\ny = 0\nr = await ml.sh.run(['three'])";
+        const facts = { argv: ["three"], program: { path: "/bin/three", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" };
+        // the SAME ask id as the first step's first ask: the wire counter restarts per cell, so equal ids are expected
+        globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-pause3`, ts: now, save: true, session: { hash, turn: 0 }, step: 93, seq: 903, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+            renderIn: { type: "python-in", mode: "script", code },
+            asks: [{ id: "a0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now + 2, site: { line: 3, col: 14, endLine: 3, endCol: 38 }, facts }] });
+    }, [WAITING]);
+    await expect(page.locator(".r-py-in")).toHaveCount(2);
+    const blocks = page.locator(".r-py-in");
+    await expect(blocks.nth(0).locator(".pause-badge")).toHaveText(["1", "2"]);
+    await expect(blocks.nth(1).locator(".pause-badge")).toHaveCount(0);
+    await expect(blocks.nth(1).locator(".site-box-first")).toHaveCount(1);
+    await expect(page.locator(".astep-approve.ask .pause-badge")).toHaveText(["1", "2"]);
+    await page.locator(".astep-approve.ask").nth(2).hover();
+    await expect(blocks.nth(1).locator(".site-box.is-hot").first()).toBeVisible();
+    await expect(blocks.nth(0).locator(".site-box.is-hot")).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+test("pause marks: a run that ended with two asks pending draws no box, arrow or badge for either", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+    await pausedTwo(page, WAITING);
+    await expect(page.locator(".site-box-first")).toHaveCount(2);
+    await page.evaluate(([k]) => globalThis.__chatFake.updateSummary(k, { status: "interrupted", pendingApprovals: 0 }), [WAITING]);
+    await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
+    for (const sel of [".cline-paused", ".cline-pause-arrow", ".site-box", ".pause-badge"]) await expect(page.locator(sel)).toHaveCount(0);
+    await page.close();
+    expect(errors).toEqual([]);
+});
+for (const [why, status] of [["ended", "interrupted"], ["stopped", "cancelled"]]) {
+    test(`pause marks: an ask left pending on a run that ${why} draws nothing, as the card says nothing is left to approve`, async () => {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+        await pausedCell(page, WAITING);
+        await expect(page.locator(".cline-paused")).toHaveCount(1);
+        await page.evaluate(([k, st]) => globalThis.__chatFake.updateSummary(k, { status: st, pendingApprovals: 0 }), [WAITING, status]);
+        await expect(page.locator(".appr-dead").last()).toHaveText(/nothing left to approve/);
+        await expect(page.locator(".cline-paused")).toHaveCount(0);
+        await expect(page.locator(".cline-pause-arrow")).toHaveCount(0);
+        await expect(page.locator(".site-box")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    });
+}
+
+test("pause marks, upgrade: an ask stored with no site, or with a field this build does not know, shows its card and draws no marks on the chat page", async () => {
+    for (const extra of [{}, { futureField: { nested: [1] } }, { site: "not a site" }]) {
+        const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`);
+        await page.evaluate(([k, code, extra]) => {
+            const hash = k.split(":")[1], now = Date.now();
+            globalThis.__chatFake.emit(k, { kind: "agent-step", id: `${hash}-old`, ts: now, save: true, session: { hash, turn: 0 }, step: 91, seq: 901, tool: "python_exec", arguments: { code }, pending: true, awaitingApproval: false, approval: "user",
+                renderIn: { type: "python-in", mode: "script", code },
+                asks: [{ id: "b0123456789abcdef01234567", kind: "sh", state: "pending", raisedAt: now, ...extra,
+                    facts: { argv: ["ls"], program: { path: "/bin/ls", inRoot: false }, cwd: { path: "/w", inRoot: true }, env: { set: [], free: true }, secrets: [], paths: [], repo: null, repoConfigRunsCode: false, effects: [], described: true, why: [], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox" } }] });
+        }, [WAITING, PAUSE_CODE, extra]);
+        await expect(page.locator(".astep-approve.ask")).toContainText("ls");
+        await expect(page.locator(".cline-paused")).toHaveCount(0);
+        await expect(page.locator(".site-box")).toHaveCount(0);
+        await page.close();
+        expect(errors).toEqual([]);
+    }
 });

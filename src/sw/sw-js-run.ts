@@ -4,7 +4,7 @@
 
 import { clampDetachedMs } from "../python/py-lease";
 import type { JsHostAnswer } from "../js-sandbox/js-host";
-import { JS_BOUND_TEXT } from "../js-sandbox/limits";
+import { JS_BOUND_TEXT, JS_CELL_MS } from "../js-sandbox/limits";
 import { openWireClient, type WireClient } from "./ml-wire-serve";
 import { ensureOffscreen, forgetOffscreen } from "./sw-offscreen";
 
@@ -40,13 +40,14 @@ export const JS_NO_HOST = JS_BOUND_TEXT.crashed;
  * every client comes from (`openWireClient`), with a whole step budget; its handle goes to the offscreen document only,
  * and it is closed whatever happens, so an answer pushed after the cell ended is sent nowhere (`deliverIfOpen`).
  * The realm is the full gated one, as a Python cell outside the dialect: each call is judged when made. A call waiting
- * on the person ends by the cell's ask deadline, the person's detached cap, counted from now.
+ * on the person ends by the cell's ask deadline, counted from now: the cell's own time bound (`JS_CELL_MS`, after which the
+ * offscreen document kills it), or the person's detached cap if that is shorter. A JS cell is never leased or detached.
  * @param c the cell
  * @param deps injectable for the rows
  * @returns how it ended, with its calls by member
  */
 export async function runJsCell(c: JsCellCall, deps: JsRunDeps = realDeps): Promise<JsCellResult> {
-    const limitMs = clampDetachedMs(c.detachedMaxMs);
+    const limitMs = Math.min(clampDetachedMs(c.detachedMaxMs), JS_CELL_MS);
     const wire = deps.open({ from: { kind: "offscreen" }, run: c.run, realm: "full", ...(c.tabUrl ? { tabUrl: c.tabUrl } : {}), ...(c.step ? { step: c.step } : {}), deadline: { at: Date.now() + limitMs, limitMs } });
     const message = { type: "JS_RUN", run: c.run, script: c.script, wire: { client: wire.handle } };
     const attempt = () => deps.ensure().then(() => deps.send(message));

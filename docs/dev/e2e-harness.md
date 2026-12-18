@@ -39,6 +39,10 @@ as in AGENTS.md — they are all under `src/`.
     `hint.synthetic: true` and a patched Ollama keeps them out of what it learns from (the timing is the
     harness's: instant approvals, scripted follow-ups, a killed browser). `SYNTHETIC=0` is for a run a person
     actually drives (`WATCH=1 APPROVE=hold`), which is real use. `runOnce({ synthetic })` underneath.
+  - **`POLICIES=<json>`** — GLOBAL policies in place before the run, a JSON list of `{consumer, effect, source,
+    label}` (`runOnce({ policies: { global } })`; a bench task's `policies` is the same, part of its hash). The
+    harness writes `ml_policies_global`, restarts the worker so its own read judges them, and logs each rule KEPT
+    or DROPPED by index and label (never a dropped rule's source). Only on the temporary profile it makes itself.
   - **`APPROVE=<policy>`** — how the built-in approval poller resolves a gate the run halts on (via the
     SW-only `__mlApprovals` channel; the run passes `approvalRouting:"both"`): `auto` (default, approve
     all), `deny`, `readonly` (approve exec + readonly python, deny the rest), `hold` (log but DON'T
@@ -459,6 +463,19 @@ thing. The parts:
   (`fake-log.mjs`, registered by `startFakeLlm`; a clean pass writes nothing). Every e2e spec imports
   `test` from `fake-log-fixture.mjs`, whose automatic fixture attaches the log for each spec file a worker
   loads; `tests/fake-llm-log.test.mjs` fails if any spec imports `test` straight from `@playwright/test`.
+  The same fixture drains the test's fake window at teardown: it waits until every extension launched in the
+  worker has no active run or pending approval gate (every gate, including default "ui" gates the external channel
+  does not list, counted by `__mlRunStateForTest().pendingApprovals`) and every fake reply in flight is answered. A
+  model call that arrives on a fake after the test body ended throws on THAT test (`left a late model call after it
+  ended`), never swallowed into the next test's script cursor (a non-chat health probe, e.g. `/api/models` after a
+  config restore, is not run traffic); a run left parked at an approval gate throws `left a run parked at an
+  approval gate (N pending gate(s), M active run(s))`; work still live at the drain's 15 s deadline — or a
+  `runState` evaluate that never answers within the time left — throws `left work running after it ended: N active
+  run(s), M in-flight fake request(s)`, naming the stalled extension's `runState` when that is what hung. The
+  deadline is `drainTestWindow`'s `deadlineMs` parameter; `tests/fake-llm-log.test.mjs` pins polling until idle,
+  the deadline message and a hung `runState`, and `tests/e2e/drain.spec.mjs` pins the wired drain's late-call
+  message on a run whose second model call lands during the drain, and the parked-gate message for a default "ui"
+  gate left parked at the end.
   CI uploads `test-results/`
   on every shard run (`if-no-files-found: ignore`), so a flaky pass's failed-attempt log is an artifact
   too: `gh run download <run> -n e2e-results-<shard>`.

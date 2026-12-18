@@ -65,14 +65,16 @@ export interface SessionIndexOptions {
     onPageTab?: (hash: string, tabId: number | undefined) => void;
 }
 
-const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say"]);
+const KNOWN_KINDS = new Set(["chat", "chat-result", "chat-error", "chat-stream", "agent", "agent-step", "agent-result", "agent-cap", "agent-config", "agent-say", "agent-say-seen", "agent-stream", "agent-turn", "session-resumed", "agent-site", "agent-site-say", "agent-task-say", "agent-task-ask"]);
 /** The worker's marks of a run a SITE started (contract-debug.ts `SiteRunEvent`) the index keeps, so every transcript,
  *  the chat page's included, names the site on its turns (Q2a). Only the worker's own source may write them. */
 const WORKER_KINDS = new Set(["agent-site", "agent-site-say"]);
 /** Kinds only the worker's own source may write, with no `site` to check: `agent-config` is its record of the prompt and
  *  tools it sent the model, and a page that could write one would put its own texts back over the wire's;
- *  `agent-task-say` is a detached call's result, and a page that could write one would put words in a task's mouth. */
-const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say"]);
+ *  `agent-task-say` is a detached call's result, and a page that could write one would put words in a task's mouth;
+ *  `agent-task-ask` is a state of a detached task's ask, and a page that could write one could draw a card the worker
+ *  never raised, or show an ask answered that the person never answered. */
+const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-task-ask"]);
 /** Kinds that describe a SESSION rather than a chat or a run. They never create one: a note about a session this
  *  index does not hold is not a session, and the kind-from-prefix rule below would have to guess what it was. */
 const SESSION_KINDS = new Set(["session-resumed"]);
@@ -100,6 +102,10 @@ interface Indexed {
     owner?: number;
     /** the tab the person last moved the run OFF (`onTab`): a late worker event from it does not move `owner` back */
     leftOwner?: number;
+    /** page URLs privacy mode made the row stop naming (`withholdPages`), in worker MEMORY only: never in the row, a
+     *  store, a client or the hub. They are still pages the run is recorded at (`recordedUrls`, run-covered.ts), so a run
+     *  that left a covered page reads as covered as it did while the row named it. A move clears them. */
+    withheld?: string[];
     hostedBy: "background" | "page";
     hasStart: boolean;
     /** agent: the run finished its latest turn, and the step it finished at */
@@ -253,7 +259,7 @@ export class SessionIndex {
         // A resume MOVES the session's page, which the fill above never does once a row has one: `pageGone` left it
         // the closed tab's url with no `tabId`, and `resumableHere` kept offering the resume. The worker's word only;
         // a page's copy of a note is its own claim about a url. The old title belonged to the old page.
-        if (ev.kind === "session-resumed" && src.trusted && src.tabId != null && ev.url) { s.summary.page = { url: ev.url, tabId: src.tabId }; delete s.summary.currentPage; this.pageTab(s); }
+        if (ev.kind === "session-resumed" && src.trusted && src.tabId != null && ev.url) { s.summary.page = { url: ev.url, tabId: src.tabId }; delete s.summary.currentPage; delete s.withheld; this.pageTab(s); }
         this.fold(s, ev);
         this.coalesce(s, ev);
 
@@ -288,7 +294,8 @@ export class SessionIndex {
     /**
      * A tab's top frame moved to `url` (the browser's report): every worker-hosted session still going on that tab is
      * on that page now. Returns the rows that changed. A page-hosted session's page went with its document, and a run
-     * that has ended is not "on" a page, so neither moves.
+     * that has ended is not "on" a page, so neither moves. The caller passes "" for a tab privacy mode covers (the
+     * worker's own switch, sw-sessions.ts): the row then names no address, as a move onto a covered tab does.
      */
     pageMoved(tabId: number, url: string): SessionSummary[] {
         const changed: SessionSummary[] = [];
@@ -327,6 +334,15 @@ export class SessionIndex {
         if ((ev as { kind: string }).kind === "agent-task-say") {
             const task = (ev as { task?: unknown }).task;
             return s.ring.some((e) => (e.event as { kind: string; task?: unknown }).kind === "agent-task-say" && (e.event as { task?: unknown }).task === task);
+        }
+        // A task ask's record replayed whole is the same event. Its WHOLE record is the key, not its id and state: the task's
+        // closing record past its ask limit is re-emitted under one id and state with a grown `refusedCount` (sw-asks.ts
+        // `pastLimit`), and a key that dropped that would keep the first count for good.
+        if ((ev as { kind: string }).kind === "agent-task-ask") {
+            const ask = (ev as { ask?: { id?: unknown } }).ask;
+            if (!ask || typeof ask.id !== "string") return false;
+            const same = JSON.stringify(ask);
+            return s.ring.some((e) => (e.event as { kind: string }).kind === "agent-task-ask" && (e.event as { ask?: { id?: unknown } }).ask?.id === ask.id && JSON.stringify((e.event as { ask?: unknown }).ask) === same);
         }
         switch (ev.kind) {
             case "agent":
@@ -751,8 +767,33 @@ export class SessionIndex {
         s.summary.page = { url: page.url ?? "", ...(page.url && page.title ? { title: page.title } : {}), tabId };
         this.pageTab(s);
         delete s.summary.currentPage;
+        delete s.withheld;
         s.summaryJson = "";
         return this.refreshSummary(s) ?? s.summary;
+    }
+
+    /** Privacy mode covers the page a session is on (PRIVACY_MODE.md, "Session rows"): its row stops naming any page, so
+     *  `page` keeps only its `tabId` (an empty `url`, no `title`) and `currentPage` goes, and the URLs are kept in memory
+     *  only ({@link recordedUrls}). Nothing comes back when the cover ends: the next navigation report names the page then.
+     *  Returns the changed row, or null when the session is not held or names no page already. */
+    withholdPages(hash: string): SessionSummary | null {
+        const s = this.sessions.get(hash);
+        if (!s) return null;
+        const p = s.summary.page, urls = [p?.url, s.summary.currentPage?.url].filter((u): u is string => !!u);
+        if (!urls.length && !p?.title) return null;
+        s.withheld = [...new Set([...(s.withheld ?? []), ...urls])];
+        if (p) s.summary.page = { url: "", ...(p.tabId != null ? { tabId: p.tabId } : {}) };
+        delete s.summary.currentPage;
+        s.summaryJson = "";
+        return this.refreshSummary(s) ?? s.summary;
+    }
+
+    /** Every page URL a session is recorded at: its row's page and current page, and what {@link withholdPages} took
+     *  out of the row. For the worker's privacy judge only (run-covered.ts); nothing here is published. */
+    recordedUrls(hash: string): string[] {
+        const s = this.sessions.get(hash);
+        if (!s) return [];
+        return [...new Set([s.summary.page?.url, s.summary.currentPage?.url, ...(s.withheld ?? [])].filter((u): u is string => !!u))];
     }
 
     /** The tab's document went away (closed, or replaced by a new page). A run hosted by that document cannot finish,

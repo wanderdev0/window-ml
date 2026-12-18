@@ -60,6 +60,10 @@ export interface ToolRunResult { result: string; elements?: unknown[]; renderIn?
     /** Where a scrub inside the tool cut, offsets in `result` (ToolResult.redactions); the host sets it on the same terms
      *  as `textValue`. */
     redactions?: RedactionCut[];
+    /** What a scrub inside the tool changed, for the host's one `tool/scrubbed` record: the names it cut and how often,
+     *  and the record's `key` (the result as the tool wrote it, for the person). The loop hands it to `forModel` beside
+     *  `redactions`; the host sets it only for a tool the worker runs itself (a no-tab `exec`). */
+    scrubbed?: { counts: Record<string, number>; key: string };
     /** Mint and name this step's pointer (ToolResult.cite); the host sets it on the same terms as `textValue`, and the loop
      *  honours it only for a builtin the worker runs. */
     cite?: string;
@@ -139,7 +143,7 @@ export interface AgentLoopDeps {
     // Mid-run STEERING (a.say()): drained at each step boundary (before the model call) — returns any user
     // messages queued since the last step, injected via pushUser so the model sees them on its next turn.
     // Omit → no steering. The queue lives in the caller's world (page handle / SW inbox).
-    drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number })[];
+    drainInbox?(): (string | { text: string; origin?: PromptOrigin; images?: string[]; task?: string; value?: string; chars?: number; kind?: "json" })[];
     pushUser?(messages: unknown[], text: string, images?: string[]): void;
     // Self-introspection (ml.chatMetaTool): resolve the run's model facts for the metadata summary.
     // World-specific (page: ml.capabilities/ml.ps/config; background: the SW's caches). The token/message
@@ -156,8 +160,9 @@ export interface AgentLoopDeps {
      *  read-only try, a precheck, a thrown dispatch, a denial) before the transcript, the log, pointers or the model see
      *  it: the worker's one crossing into model context (sw-scrub.ts). Omitted → the result unchanged. With `redactions`,
      *  where the scrub cut in the returned text, which the step carries for the views' pills; `inner` is where a scrub
-     *  inside the tool already cut, offsets in `result` (ToolRunResult.redactions). */
-    forModel?(name: string, result: string, inner?: RedactionCut[]): Promise<string | { text: string; redactions?: RedactionCut[] }>;
+     *  inside the tool already cut, offsets in `result` (ToolRunResult.redactions), and `innerScrub` what that scrub
+     *  changed (ToolRunResult.scrubbed), so the host writes one record for the call however many scrubs cut. */
+    forModel?(name: string, result: string, inner?: RedactionCut[], innerScrub?: ToolRunResult["scrubbed"]): Promise<string | { text: string; redactions?: RedactionCut[] }>;
     /** The same crossing for text that cannot wait for it: a live output's view (`live`: a tail that begins a secret
      *  is held back), and the lines the loop appends after `forModel` (the `@tool:` line, the cut line, the budget
      *  line). Synchronous: it runs on every delta. Omitted → the text unchanged. */
@@ -178,10 +183,37 @@ export type ToolThrowPhase = "readonly" | "auto-approve" | "precheck" | "approve
 
 /** What the model is told when a tool call threw inside the extension instead of answering: the call ended with this
  *  error and nothing else, so it can retry or try another way. */
-export function toolThrewResult(name: string, error: unknown): string {
+export function toolThrewResult(name: string, error: unknown, clip = true): string {
     let msg: string;
     try { msg = error instanceof Error ? error.message || error.name : String(error); } catch { msg = "unknown error"; }
-    return `Error: the "${name}" call failed inside the extension (${msg.slice(0, 300)}). It did not complete; check its arguments, then call it again or try another way.`;
+    return `Error: the "${name}"${THREW_MID}${clip ? msg.slice(0, THREW_MSG_MAX) : msg}${THREW_ADVICE}`;
+}
+
+/** What {@link toolThrewResult} keeps of a thrown message, in characters. */
+const THREW_MSG_MAX = 300;
+/** The text between the tool's name and the thrown message in {@link toolThrewResult}. */
+const THREW_MID = " call failed inside the extension (";
+/** The advice that closes {@link toolThrewResult}'s text: it survives every clip. */
+const THREW_ADVICE = "). It did not complete; check its arguments, then call it again or try another way.";
+
+/**
+ * A {@link toolThrewResult} built whole (`clip` false), after the scrub read it whole: its message cut to
+ * {@link THREW_MSG_MAX} characters, never inside a redaction marker, with the advice and whatever the scrub appended
+ * kept. The cut runs after the scrub, so a value the cut splits was already replaced whole and leaves no fragment.
+ * @param text the result as the scrub returned it
+ * @param cuts where the scrub cut, offsets in `text`
+ * @returns the clipped text and its cuts, offsets in it; `text` unchanged when its message is short or cannot be found
+ */
+export function clipThrownAfterScrub(text: string, cuts: readonly RedactionCut[] | undefined): { text: string; cuts: RedactionCut[] | undefined } {
+    const at = text.indexOf(THREW_MID), end = text.lastIndexOf(THREW_ADVICE);
+    const start = at + THREW_MID.length;
+    if (at < 0 || end < start || end - start <= THREW_MSG_MAX) return { text, cuts: cuts ? [...cuts] : cuts };
+    let cut = start + THREW_MSG_MAX;
+    const open = text.lastIndexOf("[REDACTED:", cut - 1);
+    if (open >= start) { const close = text.indexOf("]", open); if (close >= cut) cut = open; }
+    const removed = end - cut;
+    const kept = cuts?.filter(([s]) => s < cut || s >= end).map(([s, n]): RedactionCut => [s >= end ? s - removed : s, n]);
+    return { text: text.slice(0, cut) + text.slice(end), cuts: kept };
 }
 
 /** A tool result whose `result` is the text the model reads. The host's answer can carry anything (a page's
@@ -924,6 +956,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
     /** Set when Stop landed while the current call was running: its answer was not waited for, and the run ends after
      *  this step. One holder for the same reason as `lastToolMs`. */
     let stoppedMidCall = false;
+    /** Set when the current call's result is a {@link toolThrewResult} built whole, for the scrub to read before its
+     *  message is cut. One holder for the same reason as `lastToolMs`. */
+    let threwWhole = false;
     /** `p`, or {@link STOPPED} the moment the run's signal aborts. A delegated tool has no abort of its own (a page
      *  survey, an exec, a click all answer when they answer), so without this a Stop waited for the call to end on its
      *  own: 50 s for a survey printing through `ml.ps()`. What the call still does is its host's to stop. */
@@ -957,7 +992,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             return withText(r);
         } catch (e) {
             threw(name, "run", e);
-            return { result: toolThrewResult(name, e) };
+            // With a scrub to cross, the message goes to it whole and is cut after (`clipThrownAfterScrub`).
+            if (deps.forModel) threwWhole = true;
+            return { result: toolThrewResult(name, e, !deps.forModel) };
         } finally { lastToolMs = Date.now() - t0; if (waited !== "human") waited = "tool"; }
     };
     /** The doomed-action precheck's verdict as text, or "" to go on to the gate. A throw, synchronous or not, and a
@@ -976,14 +1013,16 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
     let promptLast = 0, genTotal = 0, modelCalls = 0;
     const usages: TokenUsage[] = [];   // every call's usage sample → runStats (cumulative in/out spend + tok/s) for chat_metadata
     /** Mint the pointer to a task result's stored whole as it arrives through the inbox, and the line that names it
-     *  (empty when tool tokens are off, or the whole is no longer than what the model reads). */
-    const taskPointer = (task: string, value: string, chars: number, text: string, step: number): string => {
+     *  (empty when tool tokens are off, or the whole is no longer than what the model reads). `kind` "json" is the tool's
+     *  word that the whole it kept was kept as JSON (fetch_url's textKind): the pointer is typed json as the call's own
+     *  step would have typed it. */
+    const taskPointer = (task: string, value: string, chars: number, text: string, step: number, kind?: "json"): string => {
         if (!opts.toolTokens || !opts.runHash || chars <= text.length) return "";
         const s = ++seq;
         const id = toolToken(opts.runHash, (opts.seqBase ?? 0) + s);
         try {
             opts.claimValue?.(value);
-            tokenStore.note({ id, tool: "task", kind: "text", out: text, value, label: cleanLabel(`task ${task} result`), in: JSON.stringify({ id: task }), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s });
+            tokenStore.note({ id, tool: "task", kind: kind === "json" ? "json" : "text", out: text, value, label: cleanLabel(`task ${task} result`), in: JSON.stringify({ id: task }), t: Date.now(), step, seq: (opts.seqBase ?? 0) + s });
         } catch (e) { threw("task", "run", e); return ""; }
         return cutNote(id, chars);
     };
@@ -1003,7 +1042,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // client, and says which task it is.
             // A cut one carries its stored whole, which gets the pointer the call's own step would have minted, named on it.
             if (typeof queued !== "string" && queued.task) {
-                const said = queued.value ? `${text}${taskPointer(queued.task, queued.value, queued.chars ?? 0, text, step)}` : text;
+                const said = queued.value ? `${text}${taskPointer(queued.task, queued.value, queued.chars ?? 0, text, step, queued.kind)}` : text;
                 pushed(() => deps.pushUser?.(messages, said, queued.images), { surface: null, client: null, task: queued.task });
                 continue;
             }
@@ -1078,6 +1117,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             const fan = makeStreamFan(opts.stream, (out, marks) => deps.emit?.({ step, seq: s, streamOutput: deps.scrubText ? deps.scrubText(out, true) : out, streamMarks: marks }), panelHead(cut));
             let result: string, approval: Approval | undefined;
             let tr: ToolRunResult | undefined;   // the full result — its render slots ride the DONE emit
+            threwWhole = false;
             if (stopRun || signal?.aborted) {
                 // Stopped by an earlier call of this same message: the rest are answered, since every call needs a
                 // result, and none of them runs.
@@ -1160,7 +1200,8 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                     catch (e) { threw(call.name, "approve", e); gateErr = { e }; }
                     lastApproveMs = Date.now() - gateT0;
                     if (gateErr) {
-                        result = toolThrewResult(call.name, gateErr.e);
+                        if (deps.forModel) threwWhole = true;
+                        result = toolThrewResult(call.name, gateErr.e, !deps.forModel);
                     } else {
                         gateWhy = askWhy?.detail;   // read by the model after the call (below)
                         // A PERSON decided at the gate, so the gap before the next call is theirs — unless the decision
@@ -1212,9 +1253,13 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             let redactions: RedactionCut[] | undefined;
             if (deps.forModel) {
                 try {
-                    const r = await deps.forModel(call.name, result, tr?.redactions);
+                    const r = await deps.forModel(call.name, result, tr?.redactions, tr?.scrubbed);
                     if (typeof r === "string") result = r;
                     else { result = String(r.text); if (r.redactions?.length) redactions = r.redactions; }
+                    if (threwWhole) {
+                        const c = clipThrownAfterScrub(result, redactions);
+                        result = c.text; redactions = c.cuts?.length ? c.cuts : undefined;
+                    }
                 }
                 catch { result = `Error: the "${call.name}" call's result could not be checked before you read it, so it is withheld.`; }
             }

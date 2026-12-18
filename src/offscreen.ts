@@ -61,12 +61,13 @@ import type { SlotWorker } from "./worker-slot";
 import { scanCode } from "./python/pkg-scan";
 import { readScan, type ScanResult } from "./python/pkg-scan-note";
 import { holdResult, takeResult } from "./python/py-held-results";
-import { JsHost, jsTableRefusal, type JsWorkerLike } from "./js-sandbox/js-host";
+import { CELL_NOT_SENT, JsHost, jsTableRefusal, type JsWorkerLike } from "./js-sandbox/js-host";
 import { shownText } from "./python/pkg-card";
 import { MARKED_AGAIN, MARKED_FIRST, postMarks } from "./python/py-mark";
 import { nsResetLine } from "./python/ns-reset";
 import { makeHideRule } from "./session/files-hide-rule";
 import type { HideEntry } from "./files-hide";
+import { askSiteOf } from "./ask-site";
 
 // The value store, reached here rather than in the worker: stored bytes are TRANSFERRED to the worker (no copy), and the
 // one copy is the worker's, into Pyodide's memory. A returned frame's IPC comes back the same way and is written here,
@@ -86,7 +87,7 @@ const filesHide = makeHideRule(async (session) => ((await chrome.runtime.sendMes
 chrome.runtime.onMessage.addListener((msg: { type?: unknown } | undefined) => { if (msg?.type === "FILES_HIDE_CHANGED") filesHide.forget(); return false; });
 const agentFiles = new AgentFiles();   // state: plumbing — a handle to the ml-agent-files database, declared as session.files
 const filesSource = createFilesSource({ store, send: (m) => chrome.runtime.sendMessage(m) });   // state: plumbing — the shelf the one reader reads
-const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesHide.why,   // state: plumbing — the one reader, a channel per worker
+const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesHide.why, hiddenAt: filesHide.at,   // state: plumbing — the one reader, a channel per worker
     source: filesSource,
     agent: agentFiles,
     quotaBytes: async (session) => {
@@ -158,7 +159,7 @@ async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer; valueKey?: 
 // `bootMs`/`runMs` come from the WORKER, which is the executor — anything measured downstream of it is
 // measuring the message bus as well. See python-worker.ts.
 type PyEnv = { python: string; pyodide: string; packages: { name: string; version?: string }[] };
-type PyResult = { stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
+type PyResult = { stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
     /** This document's word, never the worker's: the inside try was refused by the outside mark (py-mark.ts). */
     marked?: true;
     /** This document's word, never the worker's: this cell's post set the outside mark. */
@@ -240,6 +241,15 @@ type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // `sandbox` is whose cell the entry serves: one handle is bound to ONE sandbox at a time, and each side relays a call only
 // on an entry that is its own, so even two equal handles never carry one sandbox's answer to the other's worker.
 const wireByClient = new Map<string, { sandbox: "py" | "js"; post: (m: unknown, transfer?: Transferable[]) => void; runMsgId: number; principal: string; fakeKey: string; calls: Map<number, string> }>();   // state: plumbing — one in-flight cell each
+
+/**
+ * What a cell reads when the service worker never answered its `ml` call: the relay's message was rejected because the
+ * worker stopped (an eviction, a reload) while the call was in flight, whether it waited on a card or was running. This
+ * document cannot tell which, nor whether the call's effect already happened, so the text says only that, and never
+ * Chrome's own transport message (ASYNC_CALLS.md, "After a worker eviction").
+ * @param call the member the cell called (`fetch`, `sh`, …)
+ */
+export const restartedCallText = (call: string): string => `ml.${call}: the extension restarted before this call answered. It may not have run.`;
 
 /**
  * Unbind a Python cell's wire handle at its end, whichever end it is (a result, a kill, a timeout): the entry is the
@@ -584,21 +594,22 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
             // Another principal's id has no wire here: the sender is answered as a cell with none, and the victim's stamp is never used.
             const entry = own(e.data.id, "ml-call");
             const wire = entry?.wire;
-            const { seq, call, args } = e.data.mlCall as { seq: number; call: string; args: unknown[] };
+            const { seq, call, args, site } = e.data.mlCall as { seq: number; call: string; args: unknown[]; site?: unknown };
+            const placed = askSiteOf(site);   // display only: a bad one is dropped here, and the worker checks it again
             if (!wire || wireByClient.get(wire.client)?.sandbox !== "py") {
                 w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Refused", message: "this cell has no ml wire" } } } });
                 return;
             }
             wireByClient.get(wire.client)?.calls.set(seq, String(call));
-            chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args: args ?? [] })
+            chrome.runtime.sendMessage({ type: "ML_CALL", client: wire.client, run: wire.run, seq, call, args: args ?? [], ...(placed ? { site: placed } : {}) })
                 .then((answer: { seq?: number; ask?: unknown } | undefined) => {
                     // An `ask` first answer is NOT final: the cell suspends, and the later `ML_ANSWER` push
                     // (matched by client) is what resolves it. Hold here; do not post `mlAnswer` yet.
                     if (answer && typeof answer === "object" && "ask" in answer) return;
                     return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
-                })
-                .catch((err: unknown) => {
-                    w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: String((err as Error)?.message || err) } } } });
+                }, () => {
+                    // Only the MESSAGE rejected: the worker stopped before it answered. Chrome's transport text never reaches the cell.
+                    w.postMessage({ id: e.data.id, mlAnswer: { seq, answer: { seq, error: { code: "Failed", message: restartedCallText(String(call)) } } } });
                 });
             return;
         }
@@ -620,7 +631,8 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (entry?.wire?.run) {
             const runId = entry.wire.run;
             if (result.bench) {
-                runNsVars.set(runId, { id: result.bench.id, vars: result.bench.vars });
+                // Name and type ONLY: a variable's repr is the bench tab's, and this manifest is what the model's state inspector reads.
+                runNsVars.set(runId, { id: result.bench.id, vars: result.bench.vars.map(({ name, type }) => ({ name, type })) });
                 if (entry.principal) (runPrincipals.get(runId) ?? runPrincipals.set(runId, new Set()).get(runId)!).add(entry.principal);
             }
             // A cell refused as outside the dialect is discarded and asked again outside it: the line waits for that one.
@@ -826,9 +838,9 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         if (wire?.run) (runPrincipals.get(wire.run) ?? runPrincipals.set(wire.run, new Set()).get(wire.run)!).add(principal);
         // THE `ml` WIRE: the handle stays HERE. The worker is told only that this run has a wire and which
         // run's namespace it is — never `client` (LANE_1_PR2_DESIGN.md, "Who stamps the handle").
-        if ((inside && Array.isArray(libraries?.libraries) && libraries.libraries.length) || libraries?.library) libraryPrincipals.add(principal);
         if (wire && wireByClient.get(wire.client)?.sandbox !== "js") wireByClient.set(wire.client, { sandbox: "py", post: (m, transfer) => { try { w.postMessage(m, transfer ?? []); } catch { /* worker gone */ } }, runMsgId: id, principal, fakeKey: fakeKeyOf(wire, wire.client), calls: new Map() });
         // A leased cell always streams to this document, which keeps its tail; the chunks go on only for a `streamId`.
+        try {
         w.postMessage({ id, code, image, hardened, stream: stream || cell !== undefined, ...(wire ? { wire: true, run: wire.run } : {}), ...(env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(bench?.persist ? { persist: true } : {}), ...(bench?.reset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}),
             // The person's approved tier 3 libraries ride an inside run; a library op (its card's shape, its load after
             // approval) is its own message. Only the service worker sends either (PY_RUN is not in HANDLE_MAP).
@@ -838,6 +850,18 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
             ...(libraries?.library ? { library: libraries.library } : {}),
             // A run's installs (python_install): the ones this worker lacks, with their bytes (`wheelsForCell`).
             ...(wheels.length ? { wheels } : {}) }, [...transfer, ...wheels.map((x) => x.bytes)]);
+        } catch {
+            // The worker never got the cell: answer it now and take back what this call armed. The worker and its namespace are
+            // untouched, and the mark-before-post order in ensureWorker stays as it was.
+            if (timer) clearTimeout(timer);
+            pending.delete(id);
+            unbindPyWire(id, wire);
+            armReap(principal);   // ensureWorker stopped the idle clock for this cell, and only a cell's answer restarts it
+            resolve({ ok: false, stdout: "", error: CELL_NOT_SENT });
+            return;
+        }
+        // Marked only once the worker has the library: a post that threw handed it nothing, and a removal must not restart it.
+        if ((inside && Array.isArray(libraries?.libraries) && libraries.libraries.length) || libraries?.library) libraryPrincipals.add(principal);
         // Whether THIS post set the mark: the service worker writes the run log's record of it from the result. Only a
         // run's own worker is told: no other principal has a run log.
         if (!wasMarked && outsideMarks.has(w) && principal.startsWith("run:")) pending.get(id)!.markSet = true;
@@ -910,8 +934,7 @@ const jsHost = new JsHost({   // state: plumbing — its workers die with this d
             .then((answer: { seq?: number; ask?: unknown } | undefined) => {
                 if (answer && typeof answer === "object" && "ask" in answer) return;   // the later ML_ANSWER resolves it
                 return postWireAnswer(wire.client, seq, answer ?? { seq, error: { code: "Failed", message: "the wire returned no answer" } });
-            })
-            .catch((err: unknown) => failed(String((err as Error)?.message || err)));
+            }, () => failed(restartedCallText(call)));   // only the MESSAGE rejected: the worker stopped before it answered
     },
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
@@ -923,7 +946,8 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
     if (msg?.type === "JS_RUN" && typeof msg.run === "string" && msg.run && typeof msg.script === "string") {
         const wire = msg.wire && typeof msg.wire.client === "string" ? { client: String(msg.wire.client), run: msg.run } : undefined;
-        void jsHost.runCell(msg.run, msg.script, wire).then(sendResponse);
+        // A rejection (a post that threw outside the cell's own guard) still answers once, in the answer's shape, with no browser text.
+        void jsHost.runCell(msg.run, msg.script, wire).then(sendResponse, () => sendResponse({ ok: false, stop: "crashed", message: CELL_NOT_SENT, logs: [], droppedLogChars: 0, broken: false }));
         return true;
     }
     if (msg?.type === "JS_END_RUN" && typeof msg.run === "string") jsHost.endRun(msg.run);
