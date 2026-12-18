@@ -328,7 +328,7 @@ test("run log: on_ask \"refuse\" writes one task-ask-refused record, cause optio
         const log = await consentLog(c.runId);
         assert.equal(log.length, 1, "one record for the one settled ask, not a task-ask beside it");
         assert.equal(o.note, OPTION_REFUSED, "cause option: the cell read the on_ask sentence");
-        assert.deepEqual([log[0].kind, log[0].reason, log[0].level], ["task-ask-refused", "option", "warn"]);
+        assert.deepEqual([log[0].kind, log[0].reason, log[0].level, log[0].ms], ["task-ask-refused", "option", "warn", 0], "born settled: it waited 0 ms");
         assert.deepEqual(log[0].detail, { kind: "fetch", seq: c.seq, cause: "option" }, "no URL, policy, argument or call text");
     } finally { c.unhost(); }
 });
@@ -343,7 +343,7 @@ test("run log: after Deny the rest the person's answer stays task-ask denied, an
         const N = 3;
         for (let i = 0; i < N; i++) assert.equal((await settledNow(call(c, c.id, `https://api.example/${i + 2}`))).note, REST_REFUSED, "cause rest: the cell read the Deny the rest sentence");
         const log = await consentLog(c.runId);
-        assert.deepEqual(log.map((e) => [e.kind, e.reason]), [["task-ask", "denied"], ...Array.from({ length: N }, () => ["task-ask-refused", "rest"])]);
+        assert.deepEqual(log.map((e) => [e.kind, e.reason, e.level]), [["task-ask", "denied", "warn"], ...Array.from({ length: N }, () => ["task-ask-refused", "rest", "warn"])]);
         for (const e of log.slice(1)) assert.deepEqual(e.detail, { kind: "fetch", seq: c.seq, cause: "rest" });
     } finally { c.unhost(); }
 });
@@ -356,7 +356,7 @@ test("run log: a 9th task's call refused for the run's 8 waiting writes task-ask
         await flush();
         assert.equal((await settledNow(call(c, task(c.runId)))).note, WAITING_REFUSED, "cause limit: the cell read the 8-waiting sentence");
         const refused = await refusedLog(c.runId);
-        assert.deepEqual(refused.map((e) => [e.reason, e.detail]), [["limit", { kind: "fetch", seq: c.seq, cause: "limit" }]]);
+        assert.deepEqual(refused.map((e) => [e.reason, e.level, e.detail]), [["limit", "warn", { kind: "fetch", seq: c.seq, cause: "limit" }]]);
         for (const k of keysOf(c.runId)) resolveApproval(k, { approved: false, source: "user" });
         await Promise.all(waiting);
     } finally { c.unhost(); }
@@ -375,7 +375,7 @@ test("run log: the person's plain Deny is task-ask denied, never task-ask-refuse
     } finally { c.unhost(); }
 });
 
-test("run log: the person's Approve is task-ask allowed at level info, never task-ask-refused", async () => {
+test("run log: the person's Approve is one task-ask allowed record, whole object by equality: level info, ms the wait", async () => {
     const c = run();
     try {
         const o = call(c);
@@ -383,8 +383,8 @@ test("run log: the person's Approve is task-ask allowed at level info, never tas
         resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
         assert.equal((await o).allowed, true);
         const log = await consentLog(c.runId);
-        assert.deepEqual(log.map((e) => [e.kind, e.reason, e.level ?? "info"]), [["task-ask", "allowed", "info"]]);
-        assert.deepEqual(log[0].detail, { kind: "fetch", seq: c.seq });
+        assert.equal(log.length, 1);
+        assert.deepEqual(log[0], { t: log[0].t, run: c.runId, origin: "worker", subsystem: "consent", kind: "task-ask", reason: "allowed", ms: 0, detail: { kind: "fetch", seq: c.seq } }, "the whole record: no level (info), ms the wait, never task-ask-refused");
     } finally { c.unhost(); }
 });
 
@@ -407,7 +407,7 @@ test("run log: a refused cause that is not option, rest or limit never becomes a
     assert.deepEqual(taskAskLogOf("allowed", undefined), { kind: "task-ask", reason: "allowed" });
 });
 
-test("run log, as the model reads it (ml.current.log): the whole task-ask-refused record by equality, with no key, tab or origin", async () => {
+test("run log, as the model reads it (ml.current.log): the whole task-ask-refused record by equality, with no key, tab, origin or run", async () => {
     const c = run("refuse");
     try {
         await settledNow(call(c));
