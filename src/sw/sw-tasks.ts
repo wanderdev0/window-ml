@@ -910,11 +910,21 @@ export function taskRowsOf(runId: string): StoredTask[] {
 export function noteTaskAsk(runId: string, id: string, change: { askWaiting: StepAsk } | { cleared: string } | { rest: true }): void {
     const t = tasks.get(runId)?.get(id);
     if (!t) return;
-    if ("cleared" in change) { if (t.askWaiting?.id !== change.cleared) return; t.askWaiting = undefined; }
+    // An ask read back from storage is the sweep's alone ({@link takeStoredTaskAsks}).
+    if ("cleared" in change) { if (t.askRead || t.askWaiting?.id !== change.cleared) return; t.askWaiting = undefined; }
     else if (t.status !== "running") return;
     else if ("rest" in change) t.rest = true;
     else { t.askWaiting = { ...change.askWaiting }; t.askRead = undefined; }
     persist(runId);
+}
+
+/**
+ * Whether a run's table holds a waiting ask read back from storage that no sweep has taken yet.
+ * @param runId the run
+ */
+export function storedTaskAsksLeft(runId: string): boolean {
+    for (const t of tasks.get(runId)?.values() ?? []) if (t.askRead) return true;
+    return false;
 }
 
 /**

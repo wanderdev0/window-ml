@@ -24,7 +24,7 @@ import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
 import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
-import { noteTaskAsk, onTaskEnd, takeStoredTaskAsks, taskRowsOf, type TaskEndKind } from "./sw-tasks";
+import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeStoredTaskAsks, taskRowsOf, type TaskEndKind } from "./sw-tasks";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -311,6 +311,8 @@ const taskRuns = new Map<string, TaskAskRun>();   // state: plumbing — the run
 const taskStates = new Map<string, TaskAskState>();   // state: plumbing — each task's asks by `${runId}:${taskId}`: the showing one, the queue, Deny the rest; dies with the worker (the durable copy is the task row's `rest` and `askWaiting`, sw-tasks.ts)
 const taskEnders = new Map<string, (state: "ended", note: string) => void>();   // state: plumbing — how each waiting task ask is ended without the person, by its key; apart from `enders`, which a turn's end sweeps
 
+const sweeping = new Map<string, Promise<number>>();   // state: plumbing — a run's sweep in flight, so a second caller and a task's call wait for the same one
+
 let hearingEnds = false;   // state: plumbing — whether this module listens for task ends yet (from the first hosted run)
 
 /**
@@ -342,6 +344,8 @@ const NOBODY_ANSWERED = "nobody answered in time";
 export function hostTaskAsks(run: TaskAskRun): () => void {
     hearTaskEnds();
     taskRuns.set(run.runId, run);
+    // What an earlier worker left waiting settles before this one serves anything of the run's task asks.
+    void sweepTaskAsks(run.runId);
     return () => {
         if (taskRuns.get(run.runId) === run) taskRuns.delete(run.runId);
         for (const [key, end] of [...taskEnders]) if (key.startsWith(`${run.runId}:`)) end("ended", "the run is not running here");
@@ -356,7 +360,9 @@ export function hostTaskAsks(run: TaskAskRun): () => void {
  * @param ask the request
  * @param task the task, and when its call arrived
  */
-function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }): Promise<AskOutcome> {
+function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: string; arrivedAt: number }, swept = false): Promise<AskOutcome> {
+    // A stored ask not swept yet is settled first, so a new card never takes its place on the row.
+    if (!swept && taskRuns.has(runId) && storedTaskAsksLeft(runId)) return sweepTaskAsks(runId).then(() => raiseTaskAsk(runId, seq, ask, task, true));
     const facts = plainCopy(ask.facts);
     return withKept(taskRuns.get(runId), { facts, why: ask.why ? { ...ask.why } : undefined }, { facts: FACTS_WITHHELD, why: undefined },
         (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)) as Promise<AskOutcome>;
@@ -479,25 +485,28 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
 /**
  * Settle each task ask an earlier worker left waiting (ASYNC_CALLS.md, "After a worker eviction"): `ended`, with `taskEnd`
  * `ask-lost` when its task survived and `restart` when it did not, each once, one event each, and nothing performed. The
- * run must be hosted ({@link hostTaskAsks}): one that is not keeps its stored asks for when it is.
+ * run must be hosted: {@link hostTaskAsks} starts it, and a task's call waits for it; a run not hosted keeps its stored asks
+ * for when it is. A second call while one runs gets the same answer.
  * @param runId the run
  * @returns how many it settled
  */
-export async function sweepTaskAsks(runId: string): Promise<number> {
-    if (!taskRuns.has(runId)) return 0;
-    const taken = await takeStoredTaskAsks(runId);
-    const run = taskRuns.get(runId);
-    for (const { ask, end } of taken) {
-        const answeredAt = Date.now();
-        const copy: StepAsk = { ...ask, state: "ended", taskEnd: end, answeredAt };
-        run?.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
-        recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end } });
-    }
-    return taken.length;
+export function sweepTaskAsks(runId: string): Promise<number> {
+    if (!taskRuns.has(runId)) return Promise.resolve(0);
+    const inFlight = sweeping.get(runId);
+    if (inFlight) return inFlight;
+    const p = takeStoredTaskAsks(runId).then((taken) => {
+        const run = taskRuns.get(runId);
+        for (const { ask, end } of taken) {
+            const answeredAt = Date.now();
+            const copy: StepAsk = { ...ask, state: "ended", taskEnd: end, answeredAt };
+            run?.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
+            recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end } });
+        }
+        return taken.length;
+    }).finally(() => { sweeping.delete(runId); });
+    sweeping.set(runId, p);
+    return p;
 }
-
-/** Forget every task ask this worker holds, as an evicted worker does (the stored rows stay): for tests. */
-export function dropAllTaskAskMemory(): void { taskRuns.clear(); taskStates.clear(); taskEnders.clear(); }
 
 /**
  * How many of a run's task asks are waiting for the person now: one at most per task.
