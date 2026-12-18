@@ -441,3 +441,81 @@ test("Stop while a sandbox cell runs: JS_END_RUN goes out before the turn's resu
         assert.equal(resultSeenAtEnd, 0, "JS_END_RUN was sent before the turn's result");
     });
 });
+
+// --- where noTabExec's own scrub cut: the step's pills and the execution log's record ---
+
+// noTabExec scrubs a cell's value, error and log lines before it composes the result (each whole, before the clip), so
+// the loop's `forModel` hook finds nothing left to cut: the step's `redactions` and the `tool/scrubbed` record are owed
+// by noTabExec itself (SECRET_HANDLES.md, "Cuts made inside a tool").
+const MARK = "[REDACTED:ACME_TOKEN]";
+const REGISTERED = { local: { ml_secret_registry: [{ name: "ACME_TOKEN", value: CELL_SECRET }] } };
+const POPUP = { url: "chrome-extension://test/popup.html" };
+/** Every offset of `needle` in `text`. */
+const offsetsOf = (text, needle) => { const at = []; for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + 1)) at.push(i); return at; };
+/** The exec step's finished event on the session channel: the one with its result. */
+const doneStep = (env) => env.port.messages.map((m) => m.message?.event).filter((e) => e?.tool === "exec" && !e.pending && typeof e.result === "string").at(-1);
+/** The run's execution log, read as the popup reads it; a read that does not answer fails the row. */
+const runLog = (env, run) => Promise.race([
+    env.bg.send({ type: "DUMP_RUN_LOG", payload: { run } }, POPUP),
+    new Promise((_, rej) => setTimeout(() => rej(new Error("DUMP_RUN_LOG was not answered within 5 s")), 5000)),
+]);
+/** One registered-secret cell, run to its end: the model's result for it and the step's finished event. */
+async function cutRun(env, task) {
+    const r = await env.start(task, [exec(OUTSIDE)]);
+    await r.wait();
+    assert.equal(env.jsRuns.length, 1, "control: the cell ran in the sandbox");
+    const out = r.results();
+    assert.equal(out.length, 1, "control: one tool result reached the model");
+    assert.ok(await until(() => doneStep(env)), "control: the step's finished event reached the session channel");
+    return { r, out: out[0], step: doneStep(env) };
+}
+
+test("noTabExec's cuts: a cell's error, after a log line, carries a pill at each marker, offsets in the model's text", T, () => withBoot({ ...REGISTERED, gates: ALWAYS, sandbox: () => ({ ok: false, message: `boom ${CELL_SECRET} boom`, logs: [{ text: `saw ${CELL_SECRET}` }], droppedLogChars: 0, broken: false }) }, async (env) => {
+    const { out, step } = await cutRun(env, "probe");
+    const at = offsetsOf(out, MARK);
+    assert.equal(at.length, 2, `control: the log line and the error are each cut once: ${out}`);
+    assert.ok(out.slice(at[1]).startsWith(`${MARK} boom`), `control: the second marker is the error's: ${out}`);
+    assert.deepEqual(plain(step.redactions), at.map((s) => [s, "ACME_TOKEN"]), `the step's redactions: ${JSON.stringify(step.redactions)} in ${out}`);
+}));
+
+test("noTabExec's cuts: a cell's value and two log lines carry a pill at each marker, offsets in the model's text", T, () => withBoot({ ...REGISTERED, gates: ALWAYS, sandbox: () => ({ ok: true, value: `v=${CELL_SECRET}`, logs: [{ text: "first line" }, { text: `key ${CELL_SECRET} end` }], droppedLogChars: 0, broken: false }) }, async (env) => {
+    const { out, step } = await cutRun(env, "probe");
+    const at = offsetsOf(out, MARK);
+    assert.equal(at.length, 2, `control: the second log line and the value are each cut once: ${out}`);
+    assert.ok(out.startsWith("console:\nfirst line\nkey "), `control: the console comes first: ${out}`);
+    assert.ok(out.includes(`value: v=${MARK}`), `control: the value follows it: ${out}`);
+    assert.deepEqual(plain(step.redactions), at.map((s) => [s, "ACME_TOKEN"]), `the step's redactions: ${JSON.stringify(step.redactions)} in ${out}`);
+}));
+
+test("noTabExec's cuts: a value whose second marker the model's clip runs through keeps the first cut and drops the second", T, () => withBoot({ ...REGISTERED, gates: ALWAYS, sandbox: () => ({ ok: true, value: `${CELL_SECRET} ${"a".repeat(470)}${CELL_SECRET}`, logs: [], droppedLogChars: 0, broken: false }) }, async (env) => {
+    const { out, step } = await cutRun(env, "probe");
+    assert.ok(out.startsWith(`${MARK} ${"a".repeat(470)}[REDACTE…`), `control: the clip ends inside the second marker: ${out.slice(0, 520)}`);
+    assert.ok(!out.slice(1).includes(MARK), `control: the second marker is not whole in the model's text: ${out.slice(0, 520)}`);
+    assert.deepEqual(plain(step.redactions), [[0, "ACME_TOKEN"]], `the step's redactions: ${JSON.stringify(step.redactions)}`);
+}));
+
+test("noTabExec's cuts: the execution log gets ONE tool/scrubbed record, the hook's own, for a registered secret and for the config's key", T, async () => {
+    for (const [kind, opts] of SECRET_KINDS) await withBoot({ ...opts, gates: ALWAYS, sandbox: () => ({ ok: false, message: `boom ${CELL_SECRET} boom`, logs: [], droppedLogChars: 0, broken: false }) }, async (env) => {
+        const { r } = await cutRun(env, "probe");
+        const log = await runLog(env, r.hash);
+        const recs = (log?.data?.events ?? []).filter((e) => e.subsystem === "tool" && e.kind === "scrubbed");
+        assert.equal(recs.length, 1, `${kind}: one record: ${JSON.stringify(recs)}`);
+        const [rec] = recs;
+        assert.equal(rec.level, "warn", kind);
+        const registered = kind === "a registered secret";
+        assert.equal(rec.reason, registered ? "registered-secret" : "config-secret", kind);
+        assert.deepEqual(plain(rec.detail), registered ? { tool: "exec", names: "ACME_TOKEN" } : { tool: "exec" }, kind);
+        // The key is the text as the tool wrote it, for the person: the backend's own secret kept, a registered value never.
+        assert.ok(String(rec.key).includes("Error: boom "), `${kind}: the key is the step's text: ${rec.key}`);
+        assert.equal(String(rec.key).includes(CELL_SECRET), !registered, `${kind}: the key ${registered ? "never carries the registered value" : "keeps the backend's key for the person"}: ${rec.key}`);
+    });
+});
+
+test("noTabExec's cuts: a cell with no secret in it gets no redactions and no tool/scrubbed record", T, () => withBoot({ ...REGISTERED, gates: ALWAYS, sandbox: () => ({ ok: true, value: "plain value", logs: [{ text: "plain line" }], droppedLogChars: 0, broken: false }) }, async (env) => {
+    const { r, out, step } = await cutRun(env, "probe");
+    assert.ok(out.includes("value: plain value"), `control: the value reached the model: ${out}`);
+    assert.equal(step.redactions, undefined, `no redactions: ${JSON.stringify(step.redactions)}`);
+    const log = await runLog(env, r.hash);
+    assert.ok(log?.data, `control: the log was read: ${JSON.stringify(log).slice(0, 200)}`);
+    assert.deepEqual((log.data.events ?? []).filter((e) => e.kind === "scrubbed"), [], "no scrubbed record");
+}));
