@@ -310,6 +310,19 @@ test("Python: control: after a library cell that was sent, removing a library re
     assert.equal(w.terminated, true);
 });
 
+test("Python: a later library cell whose entry post throws keeps the mark an earlier sent library cell set", async () => {
+    const answer = send({ type: "PY_RUN", code: "", hardened: true, tables: null, principal: "run:p-keep", library: { op: "load", lib: { name: "x" } }, wire: { client: "c-p-keep", run: "p-keep" } });
+    await settle();
+    const w = pyWorkers().at(-1);
+    w.reply({ id: w.posts.at(-1).id, ok: true, stdout: "" });
+    await answer;
+    w.throwOn = isEntry;
+    const r = await answerNow(send({ type: "PY_RUN", code: "", hardened: true, tables: null, principal: "run:p-keep", library: { op: "load", lib: { name: "y" } }, wire: { client: "c-p-keep", run: "p-keep" } }));
+    assert.equal(r.error, NOT_SENT);
+    assert.deepEqual(await send({ type: "PY_DROP_LIBRARIES" }), { ok: true, restarted: 1 });
+    assert.equal(w.terminated, true);
+});
+
 // --- JavaScript: the run's worker could not be made ---
 
 test("JS: a js-worker that cannot be constructed answers JS_RUN exactly once, with CELL_NOT_SENT and no raw text", async () => {
