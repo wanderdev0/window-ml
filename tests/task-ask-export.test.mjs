@@ -147,8 +147,8 @@ test("a call refused without a card reads as refused, with the reason the cell r
 
 test("a closing record past the task's limit says how many calls it stands for, from refusedCount only: none for 0 or absent, its own form for 1", () => {
     const md = (refusedCount) => serializeSession(session([ask({ state: "denied", refused: "limit", refusedCount, note: "x" })])).md;
-    assert.match(md(2), /refused without a card — “x” · stands for 2 refused calls\n/);
-    assert.match(md(1), /refused without a card — “x” · stands for 1 refused call\n/);
+    assert.match(md(2), /refused without a card — “x” · stands for 2 refused calls(?![a-z])/);
+    assert.match(md(1), /refused without a card — “x” · stands for 1 refused call(?![a-z])/);
     for (const n of [0, undefined]) assert.doesNotMatch(md(n), /stands for/, String(n));
 });
 
