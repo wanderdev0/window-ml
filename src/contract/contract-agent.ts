@@ -322,7 +322,8 @@ export type ApprovalDecision =
          *  Only read with `approved: false`. */
         rest?: boolean;
         /** With `source` "policy" only: the label of the policy that answered, as the worker's re-judge read it from the
-         *  store (`rejudgePending`). Read by a nested ask to set its `by`; ignored with any other `source`. */
+         *  store (`rejudgePending`). Read by the ask waiting on this decision, a detached task's or a running step's, to set
+         *  its `by`; never honoured on a decision the worker did not make itself, and ignored with any other `source`. */
         policy?: string;
         /** python_install: the rows the approving surface showed, as SET_APPROVAL carried them. Untrusted: the worker
          *  rebuilds and compares them with the rows it froze, and denies on any difference or when they are absent. */
