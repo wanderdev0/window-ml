@@ -154,7 +154,7 @@ export function filesLostHeld(runId: string, written?: Promise<unknown> | (() =>
 }
 
 /**
- * The turn failed: the entries its drained line named stay parked, and the next turn reads the line again.
+ * The turn failed and kept no history: the entries its drained line named stay parked, and the next turn reads the line again.
  * @param runId the run
  */
 export function filesLostKept(runId: string): void {

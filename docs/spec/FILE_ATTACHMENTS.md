@@ -1031,7 +1031,7 @@ preview, like any other exec value.
   goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the model is told which file was not
   written: it reads a line naming the file at its next step when a turn is live, else at the start of the next turn
   (BUILT 2026-12-18; `src/sw/sw-files-lost.ts`). Its parked entries leave storage only once the line is stored (the
-  step's snapshot, or a turn's last step's saved history), so the line can be read twice if the worker dies between the
+  step's snapshot, or the history a turn saves when it ends or fails), so the line can be read twice if the worker dies between the
   step that reads it and that write, and is lost only with a browser restart. Nothing is half-written. An open that truncates (Python's `w`, `w+`)
   replaces the file at its writer's close too, never at the open: a cell that dies between the two leaves the file as it
   was (BUILT; the mount holds the open's truncate for the writer, `src/python/files-mount.ts`). BUILT: each discard is a

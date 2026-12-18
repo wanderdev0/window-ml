@@ -2681,7 +2681,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // AFTER this one's steps rather than colliding with them.
                 saveRunHistory(runId, { messages, payload: resumeP, sub: snapSub() });
                 // A line the turn's last step drained is in no snapshot (the last step has no checkpoint): its entries leave
-                // storage once this history is written. A turn that failed keeps them parked, and its next turn reads the line again.
+                // storage once this history is written; a failed turn does the same with the history it reached (below).
                 void filesLostHeld(runId, historiesWritten);
                 let answerMedia = runAnswerMedia.length ? runAnswerMedia : undefined;
                 // Close the inbox FIRST: a message sent from here to the end of the turn must not be reported as a steer into
@@ -2717,13 +2717,14 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // that failed was in no `bgRuns`, and its Retry was refused as a page that is gone. That history holds every
                 // finished step and not the call that failed, so Retry asks that call again and runs no tool twice.
                 const reached = resumableHistory((err as TurnFailure | undefined)?.turnHistory);
-                filesLostKept(runId);   // a line drained in the failed step stays parked, for the next turn
                 if (reached) {
                     const resumeP = { ...storedP(), stepBase: stepBase + runMaxStep, seqBase: seqBase + runMaxSeq };
                     bgRuns.set(runId, { p: resumeP, tabId, messages: reached, sub: snapSub(), ...keptOnRebuild(runId) });
                     firstTurnLeftTabs.delete(runId);
                     saveRunHistory(runId, { messages: reached, payload: resumeP, sub: snapSub() });
-                }
+                    // The history it reached holds a line its steps drained: its entries leave storage once that history is.
+                    void filesLostHeld(runId, historiesWritten);
+                } else filesLostKept(runId);   // no history kept: a line drained in the failed turn stays parked, for the next turn
                 // A fatal loop error — surface it to the off-mode card (the page's bus is dormant there,
                 // so injected can't), then reject the round-trip (injected re-throws → ml.agent rejects).
                 emitLifecycle({
