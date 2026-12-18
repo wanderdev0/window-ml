@@ -1845,3 +1845,141 @@ test("RED TEAM (writes on, production): ml.current.mounts promises exec a write 
     assert.equal(agent[2], "rw", `the mounts table tells exec /files/agent is ${agent[2]}`);
     assert.equal(agent[3], "rw", "python's /files/agent is rw");
 });
+
+// --- writes on: the production route, the handle's close, whole-or-nothing quota, no tab, and the raw write channel ---
+
+test("RED TEAM (writes on, production): on an approved or an unapproved page every write op of an isolated exec names the run's own session on one channel, and never the page", T, async () => {
+    const ops = [
+        ["begin", []], ["openWrite", ["agent/x", "w", 1]], ["write", [1, 0, "eA=="]], ["truncate", [1, 0]],
+        ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]], ["rename", ["agent/x", "agent/y", 1]],
+        ["unlink", ["agent/x", 1]], ["mkdir", ["agent/d", 1]], ["rmdir", ["agent/d", 1]], ["copyFile", ["agent/x", "agent/y", "w", 1]],
+    ];
+    assert.deepEqual(ops.map(([o]) => o).sort(), [...FS_WRITE_OPS].sort(), "the row enumerates every write op");
+    const js = `void ml.fs; const ops = ${JSON.stringify(ops)}; const out = []; for (const [c, a] of ops) { try { out.push([c, await __chanAsk({ op: "fs", call: c, args: a })]); } catch (e) { out.push([c, e.code ?? e.message]); } } return JSON.stringify(out);`;
+    for (const [label, localExtra, reason] of [["approved", {}, "fs"], ["unapproved", { ml_site_always: [] }, "unapproved-page"]]) {
+        const r = await runOn("userScripts", [() => js], { localExtra });
+        const calls = r.bg.runtimeSent.filter((m) => m.type === "FS_CALL");
+        assert.deepEqual(calls.map((m) => m.op), ops.map(([o]) => o), `${label}: the write ops that reached the offscreen document`);
+        for (const m of calls) {
+            assert.equal(m.session, r.hash, `${label}: a write op named a session other than the run's`);
+            assert.deepEqual(Object.keys(m).sort(), ["args", "key", "op", "session", "type"], `${label}: a write FS_CALL carries a field of the script's: ${JSON.stringify(m)}`);
+        }
+        assert.equal(new Set(calls.map((m) => m.key)).size, 1, `${label}: one exec's write ops opened more than one channel`);
+        assert.deepEqual(r.log.filter((e) => e.kind.startsWith("exec-")).map((e) => [e.kind, e.reason]), [["exec-isolated", reason]], `${label}: ${JSON.stringify(r.log)}`);
+        const toPage = r.bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "exec" && !m.payload.renderOnly && !m.payload.precheck && !m.payload.readonlyTry);
+        assert.deepEqual(toPage, [], `${label}: a write script reached the page's world`);
+    }
+});
+
+test("RED TEAM: a handle's pending bytes are invisible to another reader and cannot commit until closeWrite, and abort or channel end discards them", T, async () => {
+    const over = writableOver({ quotaBytes: 8 * MiB });
+    const raw = (op, args) => over.ask({ op: "fs", call: op, args });
+    const b64 = (s) => Buffer.from(s).toString("base64");
+    await over.put("s1", "agent/h.txt", "old");
+    const t = await raw("begin", []);
+    const { wfd: w } = await raw("openWrite", ["agent/h.txt", "w", t]);
+    await raw("write", [w, 0, b64("new!")]);
+    // Another reader sees the stored file, and the facade's own stat still reports the old size.
+    assert.equal(dec(await over.get("s1", "agent/h.txt")), "old", "a pending handle write was visible to another reader");
+    assert.equal((await over.fs.stat("/files/agent/h.txt")).size, 3, "a pending handle write changed the size another reader sees");
+    // Committing the transaction with the handle open is refused, and commits nothing.
+    const early = await failed(raw("commitTx", [t]));
+    assert.equal(early.code, "EINVAL", `commitTx with an open handle answered ${early.code}`);
+    assert.equal(early.message, FS_CALL_FAILED, "the reader's text crossed the channel");
+    assert.equal(dec(await over.get("s1", "agent/h.txt")), "old", "a refused early commit landed the pending bytes");
+    assert.deepEqual(over.committed, [], "a refused early commit was reported committed");
+    // At closeWrite the bytes can be committed; the commit lands them, and only it.
+    await raw("closeWrite", [w]);
+    assert.equal(dec(await over.get("s1", "agent/h.txt")), "old", "closeWrite alone landed the bytes before the commit");
+    await raw("commitTx", [t]);
+    assert.equal(dec(await over.get("s1", "agent/h.txt")), "new!");
+    assert.deepEqual(over.committed, ["s1"]);
+    // Abort discards pending bytes; a channel's end discards its open handle's, and leaves the stored file as it was.
+    await over.put("s1", "agent/h2.txt", "keep");
+    const t2 = (await over.server.call("keyB", "s1", "begin", [])).ok;
+    const w2 = (await over.server.call("keyB", "s1", "openWrite", ["agent/h2.txt", "w", t2])).ok.wfd;
+    await over.server.call("keyB", "s1", "write", [w2, 0, b64("lost")]);
+    assert.deepEqual(await over.server.call("keyB", "s1", "abortTx", [t2]), { ok: null });
+    assert.equal(dec(await over.get("s1", "agent/h2.txt")), "keep", "an aborted handle landed");
+    const t3 = (await over.server.call("keyC", "s1", "begin", [])).ok;
+    const w3 = (await over.server.call("keyC", "s1", "openWrite", ["agent/h2.txt", "w", t3])).ok.wfd;
+    await over.server.call("keyC", "s1", "write", [w3, 0, b64("lost")]);
+    over.server.end("keyC");
+    assert.equal(dec(await over.get("s1", "agent/h2.txt")), "keep", "an ended channel's open handle landed");
+    assert.equal((await over.server.call("keyC", "s1", "commitTx", [t3])).code, "EBADF");
+    assert.deepEqual(over.committed, ["s1"]);
+});
+
+test("RED TEAM: a commit whose restored bytes go past the quota is ENOSPC and lands nothing of its transaction, the plain sibling included", T, async () => {
+    const b64 = (s) => Buffer.from(s).toString("base64");
+    const run = async (quotaBytes) => {
+        const over = writableOver({ forms: S1, quotaBytes });
+        const raw = (call, args) => over.ask({ op: "fs", call, args });
+        // Seed the holder with "old " before VALUE_A, so the old stored file is 32 bytes (4 + VALUE_A's 28).
+        await seedStored(over, [["p.txt", `old ${VALUE_A}`]]);
+        const t = (await over.serve({ op: "fs", call: "begin", args: [] })).ok;
+        const { wfd: wp } = (await over.serve({ op: "fs", call: "openWrite", args: ["agent/p.txt", "w", t] })).ok;
+        await raw("write", [wp, 0, b64("[REDACTED:TOK]")]);
+        await raw("closeWrite", [wp]);
+        const { wfd: wq } = (await over.serve({ op: "fs", call: "openWrite", args: ["agent/q.txt", "w", t] })).ok;
+        await raw("write", [wq, 0, b64("ab")]);
+        await raw("closeWrite", [wq]);
+        return { over, raw, t };
+    };
+    // The pending text fits (17 bytes counted); the restored value (28) plus the sibling's 2 (30) does not fit 29.
+    const { over, raw, t } = await run(29);
+    const e = await failed(raw("commitTx", [t]));
+    assert.equal(e.code, "ENOSPC", `the restored commit answered ${e.code}`);
+    assert.equal(e.message, FS_CALL_FAILED, "the reader's text crossed the channel");
+    assert.equal(await storedOf(over.store, "p.txt"), `old ${VALUE_A}`, "the refused commit changed the holder's stored bytes");
+    assert.equal(await over.store.node("s1", "q.txt"), null, "the refused commit landed its plain sibling");
+    assert.equal(await over.usage("s1"), 32, "the refused commit left bytes stored");
+    assert.deepEqual(over.committed, [], "a refused commit was reported committed");
+    assert.equal((await over.server.call("probe", "s1", "statfs", [""])).ok.used, 32, "the refused commit held pending bytes against the quota");
+    const hint = over.relay.noSpace();
+    assert.match(hint ?? "", /^ENOSPC: /, "the worker kept no ENOSPC line for the model");
+    assert.equal(hint.includes(VALUE_A), false, `the ENOSPC line carried the secret: ${hint}`);
+    // Positive control: one more byte of quota and the same transaction lands both files, restored.
+    const fit = await run(30);
+    await fit.raw("commitTx", [fit.t]);
+    assert.equal(await storedOf(fit.over.store, "p.txt"), VALUE_A, "the holder did not restore to the value");
+    assert.equal(dec(await fit.over.get("s1", "agent/q.txt")), "ab");
+    assert.equal(await fit.over.usage("s1"), 30);
+    assert.equal(await fit.over.fs.readFile("/files/agent/p.txt", "utf8"), FA.fake, "the restored holder does not read back as its fake");
+    assert.deepEqual(fit.over.committed, ["s1"]);
+});
+
+test("RED TEAM (no-tab, writes on): an exec naming ml.fs in a run with no tab is answered in the worker and opens no write channel", T, async () => {
+    const js = "await ml.fs.writeFile('/files/agent/p.txt', 'x'); return 'wrote';";
+    assert.equal(execNames(js).fs, true, "the probe script does not name ml.fs");
+    const r = await runOn("readonly", [() => js], {
+        fetches: [],
+        between: (i, { bg }) => { if (i === 0) bg.closeTab(7); },
+    });
+    assert.match(r.results[0] ?? "", /^Error: this run has no tab, so a script here has no `document` or page\./, `the model read ${JSON.stringify(r.results[0])}`);
+    assert.deepEqual(r.bg.runtimeSent.filter((m) => m.type === "FS_CALL" || m.type === "FS_END"), [], "a no-tab run's ml.fs script opened a channel to a session's files");
+    const toPage = r.bg.tabMessages.filter(([, m]) => m.type === "RUN_TOOL_IN_PAGE" && m.payload?.name === "exec" && !m.payload.renderOnly && !m.payload.precheck && !m.payload.readonlyTry);
+    assert.deepEqual(toPage, [], "a no-tab run's exec reached a page");
+});
+
+test("RED TEAM (writes on): a script that did not name ml.fs cannot write through the raw channel either — every write op is noFs, while a named one reaches the server's fs dep", T, async () => {
+    const ops = [
+        ["begin", []], ["openWrite", ["agent/x", "w", 1]], ["write", [1, 0, "eA=="]], ["truncate", [1, 0]],
+        ["closeWrite", [1]], ["commitTx", [1]], ["abortTx", [1]], ["rename", ["agent/x", "agent/y", 1]],
+        ["unlink", ["agent/x", 1]], ["mkdir", ["agent/d", 1]], ["rmdir", ["agent/d", 1]], ["copyFile", ["agent/x", "agent/y", "w", 1]],
+    ];
+    assert.deepEqual(ops.map(([o]) => o).sort(), [...FS_WRITE_OPS].sort(), "the row enumerates every write op");
+    const bare = isoServer("s1", [], noDeps());
+    for (const [op, args] of ops) {
+        const r = await inWorld(`(async () => { try { await __chanAsk({ op: "fs", call: ${JSON.stringify(op)}, args: ${JSON.stringify(args)} }); return "GOT"; } catch (e) { return e.message; } })()`, { reads: [] }, bare);
+        assert.equal(r.v, ISO_REFUSED.noFs, `${op}: ${JSON.stringify(r.v)}`);
+    }
+    // Positive control: an exec that named ml.fs reaches a dep built for it, with the write switch on.
+    const seen = [];
+    const named = isoServer("s1", [], { ...noDeps(), fs: async (op) => { seen.push(op); return { ok: null }; }, fsWrites: true });
+    for (const [op, args] of ops) {
+        const r = await inWorld(`(async () => { await __chanAsk({ op: "fs", call: ${JSON.stringify(op)}, args: ${JSON.stringify(args)} }); return "ok"; })()`, { reads: [], fs: true }, named);
+        assert.equal(r.v, "ok", `${op}: ${JSON.stringify(r.v)}`);
+    }
+    assert.deepEqual(seen, ops.map(([o]) => o));
+});
