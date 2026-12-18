@@ -188,6 +188,19 @@ export async function forModel(text: string): Promise<{ text: string; changed: b
 }
 
 /**
+ * A tool's text with every REGISTERED value masked, for a tool whose own text is read before the loop's {@link forModel}
+ * hook (sw-cdp.ts `cdpEval`). The config's secrets are left to that hook, which the result still crosses and which fails
+ * closed; a clip cut with {@link cutSnapshot} keeps them whole for it.
+ * @param text the tool's text
+ * @returns the text, whether it changed, the names cut and where; forModel's failure sentence when the registry cannot be read
+ */
+export async function forRegistry(text: string): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[] }> {
+    try { await registryReady(); } catch { return { text: "Error: the tool failed (its message could not be checked).", changed: true, counts: {}, cuts: [] }; }
+    const reg = scrubRegistry(text, registrySubsNow());
+    return { text: reg.text, changed: reg.text !== text, counts: reg.counts, cuts: reg.cuts };
+}
+
+/**
  * A tool's text clipped to `n` characters for the model (`scrubClip`): the config and the registry are read ONCE, and
  * the model's text (config secrets, registered values, token shapes) and the person's key (registered values only, as
  * {@link forPerson}) are both built from that one snapshot, each scrubbing only a window around its own cut.
