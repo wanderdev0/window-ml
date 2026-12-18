@@ -380,11 +380,12 @@ test("run log: the person's Approve is one task-ask allowed record, whole object
     try {
         const o = call(c);
         await flush();
+        mock.timers.tick(1234);   // the person answers after 1234 ms, so a record writing 0 in place of the wait fails
         resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
         assert.equal((await o).allowed, true);
         const log = await consentLog(c.runId);
         assert.equal(log.length, 1);
-        assert.deepEqual(log[0], { t: log[0].t, run: c.runId, origin: "worker", subsystem: "consent", kind: "task-ask", reason: "allowed", ms: 0, detail: { kind: "fetch", seq: c.seq } }, "the whole record: no level (info), ms the wait, never task-ask-refused");
+        assert.deepEqual(log[0], { t: log[0].t, run: c.runId, origin: "worker", subsystem: "consent", kind: "task-ask", reason: "allowed", ms: 1234, detail: { kind: "fetch", seq: c.seq } }, "the whole record: no level (info), ms the 1234 ms wait, never task-ask-refused");
     } finally { c.unhost(); }
 });
 
