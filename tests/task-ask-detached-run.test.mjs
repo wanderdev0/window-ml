@@ -258,9 +258,9 @@ test("a detached cell's ml.fetch of the run's own page asks with the tab open an
     }
 });
 
-// --- the run hosts its task asks once, for its life: a later turn does not host again ---
+// --- the run hosts its task asks for its life: a later turn hosts again, and that ends nothing ---
 
-test("a task ask waiting between turns survives the next turn: the run hosts once, so the follow-up turn neither ends nor re-raises it, and it is answered after", T, async () => {
+test("a task ask waiting between turns survives the next turn: hosting again at that turn neither ends nor re-raises it, and it is answered after", T, async () => {
     const run = await detachedRun();
     const ch = sessionChannel(run.bg, run.hash);
     const call = wireCall(run.bg, run.first, "fetch", [OTHER]);

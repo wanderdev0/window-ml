@@ -169,11 +169,12 @@ async function withShCalls(runId: string, seq: number | undefined, tool: () => P
 
 const STREAM_EMIT_MS = 90;   // min gap between live `agent-stream` deltas — smooth enough to read, not a flood
 
-// A run's detached tasks' asks (docs/spec/ASYNC_CALLS.md, "Asks from a detached cell") are hosted once per run per worker,
-// from its first turn here until the run ends (its session released, the person's Stop and a closed tab's grace included),
-// never per turn: hosting again sweeps what is stored, which would settle an ask still waiting. A worker started since
-// has none, and the run's next turn hosts again, whose sweep settles what the old worker left.
-const taskAskHosts = new Map<string, () => void>();   // state: plumbing — each run's task-ask host by run id, until its release; dies with the worker, and the next turn hosts again
+// A run's detached tasks' asks (docs/spec/ASYNC_CALLS.md, "Asks from a detached cell") are hosted from the run's first
+// turn here until the run ends (its session released, the person's Stop and a closed tab's grace included), between turns
+// too. Each turn hosts again with what it knows, which replaces the host and nothing else: an ask waiting stays waiting,
+// and the sweep a host starts settles only what an earlier worker stored. A worker started since has no host, and the
+// run's next turn hosts it, whose sweep settles what the old worker left.
+const taskAskHosts = new Map<string, () => void>();   // state: plumbing — each run's latest task-ask host by run id, for its release to end; dies with the worker, and the next turn hosts again
 onSessionRelease((runId) => {
     const end = taskAskHosts.get(runId);
     if (!end) return;
@@ -182,15 +183,14 @@ onSessionRelease((runId) => {
 });
 
 /**
- * Host a run's detached tasks' asks, unless this worker already does. Each task ask is its own event, fanned to the
+ * Host a run's detached tasks' asks, or host them again with this turn's facts. Each task ask is its own event, fanned to the
  * surfaces that show the run, kept by the session index and replayed after a navigation, inside a turn or between turns;
  * never to the page's window (content.ts keeps `ML_DEBUG_TO_PAGE` for the extension's own shell).
  * @param runId the run
- * @param o what the run's first turn here knew: its routing, whether nobody is attached, the tab it ran on (the run's
- *   tab now is read at each event), the site that started it, whether it replays across pages, and whether the worker built it
+ * @param o what this turn knows: its routing, whether nobody is attached, the tab it runs on (the run's tab now is read at
+ *   each event), the site that started it, whether it replays across pages, and whether the worker built it
  */
 function hostRunTaskAsks(runId: string, o: { routing: "ui" | "both" | "external"; unattended: boolean; tabId: number; origin?: string; crossPage: boolean; byWorker: () => boolean }): void {
-    if (taskAskHosts.has(runId)) return;
     taskAskHosts.set(runId, hostTaskAsks({
         runId, routing: o.routing, unattended: o.unattended, keep: forStored,
         emit: (ev, live) => {
