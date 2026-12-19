@@ -254,6 +254,14 @@ test("a press begun on card B after the person moved to it, with B settled by a 
     assert.equal(sent().length, 0);
 });
 
+test("a keyboard click (detail 0, no pointerdown) on the shown card's Approve posts one approval under task.seq and its ask id", async () => {
+    const w = await detached("tdk17", [ask(1)]);
+    const sent = posts(w);
+    btn(w, "yes").dispatchEvent(ev(w, "click", { detail: 0 }));
+    await settle(w);
+    assert.deepEqual(sent().map((m) => [m.hash, m.seq, m.decision, m.ask]), [["tdk17", 7, true, aid(1)]]);
+});
+
 // --- expiry ---
 
 test("at the shown card's expiresAt its buttons and time left go, the expiry line stays, and the worker's timeout leaves the foot line", async () => {
