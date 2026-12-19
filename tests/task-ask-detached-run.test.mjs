@@ -1,0 +1,363 @@
+// task-ask-detached-run.test.mjs — a detached python cell's calls in a real worker-built run (docs/spec/ASYNC_CALLS.md,
+// "The contract"): the cell's code is marked with its task at the detach, so what it asks is its task's ask, inside a
+// turn and between turns; and what the run cannot give a cell between turns, stated as it is.
+//
+// The built worker in node:vm (tests/ml-wire-harness.mjs `wireRun`). The run's model calls python_exec with a small
+// `expect_ms`; the fake offscreen document says PY_STARTED for the leased cell and holds it, so the lease passes and the
+// cell detaches into a task while its wire client stays open. The model's next answer ends the turn; a follow-up turn
+// is sent with the worker's own test entry, as the sidebar's send does.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { wireRun, wireCall, plain, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
+import { fakeNativeHost } from "./fake-native-host.mjs";
+import { ML_READONLY_METHODS } from "../src/readonly-exec/policy.ts";
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+// The CommonJS build, so its key range matches the one helpers.js puts in the realm (as tests/ml-wire-harness.mjs).
+const { IDBFactory } = require("fake-indexeddb");
+
+const T = { timeout: 60000 };
+const ON = { shellEnabled: true, shellRoots: ["/w/proj"] };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(10); } };
+const OTHER = "https://other.example/data.json";
+
+/**
+ * A worker-built run whose first python_exec cell detaches and stays open. `later` is the model's script after the
+ * detach (default: none, so the turn ends with "done"); `beforeModel(n, bg, first)` runs before the model's `n`th answer
+ * with the detached cell's wire, while the turn is live.
+ * @param o `idb` (an IndexedDB the run's worker stores in, its session kept, so a second worker can read it back), `tabs` beside the run's, `host` (fakeNativeHost), `first` (the model's calls before the cell), `beforeModel`, `later`, `onEvent`, `config` over the run's settings, `respond` for
+ *   the server's own endpoints
+ * @returns the run, the first cell's wire and a release for it, and every event its tab was sent
+ */
+async function detachedRun(o = {}) {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    let first, bgOf;
+    const events = [];
+    const openTabs = [SITE, ...(o.tabs ?? [])];
+    const calls = [...(o.first ?? []), { name: "python_exec", args: { code: "await long_job()", expect_ms: 30 } }, ...(o.later ?? [])];
+    const r = await wireRun(async (wire, bg, msg) => {
+        bgOf = bg;
+        if (!first) {
+            first = wire;
+            await bg.send({ type: "PY_STARTED", cell: msg.cell, client: wire.client, startedAt: Date.now() }, { ...OFFSCREEN });
+            await held;
+            return;
+        }
+    }, { calls, openTabs, ...(o.idb ? { idb: o.idb, keep: true } : {}), bodies: { [OTHER]: '{"n":42}', [SITE.url]: "the report", [`${SITE.url}?page=2`]: "page two" }, configExtra: { ...ON, ...(o.config ?? {}) }, ...(o.respond ? { respond: o.respond } : {}), onNative: (o.host ?? fakeNativeHost()).onNative, ...(o.beforeModel ? { beforeModel: (n, bg) => o.beforeModel(n, bg, first) } : {}), onEvent: (e) => { events.push(e); o.onEvent?.(e, bgOf); } });
+    return { ...r, calls, first, release, events, closeTab: () => { openTabs.length = 0; r.bg.closeTab(SITE.id); }, taskAsks: () => events.filter((e) => e.kind === "agent-task-ask"), stepAsks: () => events.filter((e) => e.kind === "agent-step" && (e.asks ?? []).length) };
+}
+
+/** Allow every pending task ask, keyed as the card answers it: under the task's seq. */
+function allowTaskAsks(e, bg) {
+    const a = e.kind === "agent-task-ask" ? e.ask : null;
+    if (a?.state === "pending") void bg.send({ type: "SET_APPROVAL", payload: { runId: e.id, seq: a.task.seq, ask: a.id, decision: true } });
+}
+
+// --- a detached cell's calls between turns ---
+
+test("STATED LIMIT: between turns a detached cell has no ml.sh and no ml.sh.put; the call answers Absent, raises no ask and reaches no host", T, async () => {
+    const host = fakeNativeHost();
+    const run = await detachedRun({ host });
+    const rows = (await run.bg.send({ type: "TASK_LIST" }, { ...OFFSCREEN })).data?.rows ?? [];
+    assert.ok(rows.some((x) => x.owner?.run === run.hash && x.kind === "python"), `the cell detached into a task (${JSON.stringify(rows.map((x) => x.kind))})`);
+    const sh = await wireCall(run.bg, run.first, "sh.run", [["python3", "x.py"]]);
+    const put = await wireCall(run.bg, run.first, "sh.put", ["@file:x", "/w/proj/x"]);
+    // The text the cell receives: the exact prefix, then the members this client has at that moment. The list is
+    // checked against what the wire answers, not as a literal, so a lane that adds a member does not turn this red.
+    const named = [];
+    for (const [name, r] of [["sh.run", sh], ["sh.put", put]]) {
+        assert.equal(r.error?.code, "Absent", JSON.stringify(r));
+        const prefix = `ml.${name} is not available here: this code has `;
+        assert.ok(r.error.message.startsWith(prefix), JSON.stringify(r.error.message));
+        named.push(r.error.message.slice(prefix.length).split(", ").map((m) => m.replace(/^ml\./, "")));
+    }
+    assert.deepEqual(named[0], named[1], "both calls name the same members");
+    const members = named[0];
+    assert.ok(members.includes("fetch") && members.includes("table"), `a live fetch and the sheet are there between turns (${members})`);
+    assert.ok(!members.some((m) => m.startsWith("sh")), `no ml.sh member is named (${members})`);
+    // Every member the wire can have (sw-ml-wire.ts membersFor: the read-only methods, then table, fetch, dynamicTools and
+    // the three sh members), each called: named in the text exactly when the wire answers it.
+    for (const m of [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools", "sh.run", "sh.read", "sh.put"]) {
+        const answered = (await wireCall(run.bg, run.first, m, [])).error?.code !== "Absent";
+        assert.equal(members.includes(m), answered, `ml.${m}: ${answered ? "the wire answers it" : "the wire has no such member"}, and the text ${members.includes(m) ? "names" : "does not name"} it`);
+    }
+    assert.ok(members.every((m) => [...ML_READONLY_METHODS, "table", "fetch", "dynamicTools"].includes(m)), `the text names only members the wire can have (${members})`);
+    assert.deepEqual(run.taskAsks(), [], "no task ask");
+    assert.equal(host.calls.filter((c) => c.call === "spawn").length, 0, "nothing reached the host");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("between turns a detached cell's ml.fetch of another site raises its task's ask, never a step ask, and runs once it is allowed", T, async () => {
+    let run;
+    run = await detachedRun({ onEvent: allowTaskAsks });
+    const before = run.stepAsks().length;
+    const r = await wireCall(run.bg, run.first, "fetch", [OTHER]);
+    console.log("FETCH between:", JSON.stringify(r).slice(0, 300));
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    const asks = run.taskAsks().filter((e) => e.ask.kind === "fetch");
+    assert.ok(asks.length >= 1, "a task ask was raised");
+    assert.equal(asks[0].ask.task?.id, (await run.bg.send({ type: "TASK_LIST" }, { ...OFFSCREEN })).data.rows.find((x) => x.owner?.run === run.hash)?.id, "it names the cell's task");
+    assert.equal(run.stepAsks().length, before, "no step ask");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+const SHEET = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit";
+const TOOLS_URL = "http://host/api/v1/tools/";
+const EXEC_URL = "http://host/api/v1/tools/id/srv1/execute";
+const SPECS = [{ id: "srv1", name: "Search", meta: { description: "" }, specs: [{ name: "search", description: "Search.", parameters: { type: "object", properties: { q: { type: "string" } } } }] }];
+/** The server's tool list and its execute endpoint, as dynamic-tools-run.test.mjs plays them. */
+const server = (c) => c.url === TOOLS_URL ? new Response(JSON.stringify(SPECS), { status: 200, headers: { "content-type": "application/json" } })
+    : c.url === EXEC_URL ? new Response(JSON.stringify({ tool_id: "srv1", name: c.body?.name, result: "R" }), { status: 200, headers: { "content-type": "application/json" } }) : undefined;
+
+test("between turns a detached cell's ml.table of a Google Sheet raises its task's ask, never a step ask", T, async () => {
+    const run = await detachedRun();
+    const before = run.stepAsks().length;
+    const call = wireCall(run.bg, run.first, "table", [SHEET]);
+    await until(() => run.taskAsks().some((e) => e.ask.kind === "sheet"));
+    const [a] = run.taskAsks().filter((e) => e.ask.kind === "sheet");
+    const row = (await run.bg.send({ type: "TASK_LIST" }, { ...OFFSCREEN })).data.rows.find((x) => x.owner?.run === run.hash);
+    assert.equal(a.ask.task?.id, row.id, "it names the cell's task");
+    assert.equal(run.stepAsks().length, before, "no step ask");
+    void run.bg.send({ type: "SET_APPROVAL", payload: { runId: a.id, seq: a.ask.task.seq, ask: a.ask.id, decision: false } });
+    const r = await call;
+    assert.equal(r.error?.code, "Denied", JSON.stringify(r));
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("between turns a detached cell's server tool call raises its task's ask, never a step ask, and runs once it is allowed", T, async () => {
+    const run = await detachedRun({ config: { functionSurface: true, commanderServerTools: ["srv1"] }, respond: server, onEvent: allowTaskAsks });
+    const before = run.stepAsks().length;
+    const r = await wireCall(run.bg, run.first, "dynamicTools", ["srv1", "search", { q: "from code" }]);
+    console.log("SERVER between:", JSON.stringify(r).slice(0, 300));
+    const asks = run.taskAsks().filter((e) => e.ask.kind !== "fetch" && e.ask.kind !== "sheet");
+    assert.ok(asks.length >= 1, `a task ask was raised (${JSON.stringify(run.taskAsks().map((e) => e.ask.kind))})`);
+    assert.equal(run.stepAsks().length, before, "no step ask");
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+// --- the same calls inside a turn: the control for the limit ---
+
+test("inside a live turn a detached cell's ml.sh.run raises its task's ask, not the live step's", T, async () => {
+    let run, sh;
+    const host = fakeNativeHost();
+    run = await detachedRun({ host,
+        beforeModel: async (n, bg, first) => { if (n === 1) sh = await wireCall(bg, first, "sh.run", [["python3", "x.py"]]); },
+        onEvent: allowTaskAsks });
+    await until(() => sh !== undefined);
+    assert.notEqual(sh?.error?.code, "Absent", "inside a turn the cell has ml.sh");
+    const asks = run.taskAsks().filter((e) => e.ask.kind === "sh");
+    assert.ok(asks.length >= 1, "a task ask was raised");
+    assert.ok(!run.stepAsks().some((e) => e.asks.some((a) => a.kind === "sh")), "no step ask for sh");
+    assert.equal(sh?.value?.approvedBy, "person", JSON.stringify(sh));
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+// --- what ends a waiting task ask: today's Stop, and the run's end ---
+
+/** One session command over an extension page's port, and its answer. */
+async function command(bg, c) {
+    const port = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    port.send({ type: "sessions" });
+    const id = Math.floor(Math.random() * 1e9);
+    port.send({ type: "cmd", id, command: c });
+    await until(() => port.messages.some((m) => m.id === id && m.type !== "index"));
+    return port.messages.find((m) => m.id === id && m.type !== "index");
+}
+
+test("TODAY: the person's Stop between turns (session.release) ends the run's detached task and its waiting task ask, which the cell's call reads as refused", T, async () => {
+    const run = await detachedRun();
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => run.taskAsks().some((e) => e.ask.state === "pending"));
+    const ok = await command(run.bg, { type: "session.release", session: { runtime: "local", hash: run.hash } });
+    assert.equal(ok.result?.ok ?? ok.ok, true, JSON.stringify(ok));
+    const r = await call;
+    console.log("STOP call:", JSON.stringify(r).slice(0, 300), JSON.stringify(run.taskAsks().map((e) => [e.ask.state, e.ask.reason ?? e.ask.why ?? null])));
+    assert.ok(r.error, `the cell's call is refused (${JSON.stringify(r)})`);
+    assert.ok(run.taskAsks().at(-1).ask.state !== "pending", "the ask ended");
+    assert.ok(run.bg.runtimeSent.some((m) => m.type === "PY_CANCEL"), "the detached cell was cancelled");
+    assert.equal(run.bg.pyDeletes.at(-1)?.reason, "person");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+// --- the run's tab closes while a task ask waits (TODAY), and the run's own page ---
+// Once the tab is gone the run's events no longer reach it: the surface left is the session channel the chat page and
+// the panel read (an extension page's `ml-sessions` port), which shows the ask and answers it with approval.answer.
+
+/** Watch the run's session channel as the chat page does: its task asks, and an answer keyed on the task's seq. */
+function sessionChannel(bg, hash) {
+    const port = bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    port.send({ type: "sessions" });
+    port.send({ type: "events", sub: 1, hash });
+    let id = 7000;
+    const asks = () => port.messages.map((m) => (m.type === "stream" && m.message?.type === "event" ? m.message.event : null)).filter((e) => e?.kind === "agent-task-ask").map((e) => e.ask);
+    const answer = async (a, decision) => {
+        const n = ++id;
+        port.send({ type: "cmd", id: n, command: { type: "approval.answer", session: { runtime: "local", hash }, seq: a.task.seq, ask: a.id, decision } });
+        await until(() => port.messages.some((m) => m.type === "result" && m.id === n));
+        return port.messages.find((m) => m.type === "result" && m.id === n).result;
+    };
+    return { asks, answer, pending: () => asks().filter((a) => a.state === "pending" && !asks().some((b) => b.id === a.id && b.state !== "pending")) };
+}
+
+test("TODAY: a task ask outlives its run's tab: it waits at most its five minutes, the session channel shows it, and the chat page's approval.answer under the task's seq answers it", T, async () => {
+    const run = await detachedRun();
+    const ch = sessionChannel(run.bg, run.hash);
+    run.closeTab();
+    await sleep(50);
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => ch.pending().length === 1);
+    const [a] = ch.pending();
+    assert.ok(a.expiresAt - a.raisedAt <= 5 * 60_000, "its wait is bounded by the ask's five minutes");
+    const res = await ch.answer(a, "approve");
+    assert.equal(res.data?.resolved, true, JSON.stringify(res));
+    const r = await call;
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+// A task's own end (done, cancelled, its cap) settles its waiting ask through onTaskEnd whether or not the run has a tab:
+// tests/task-ask-ends.test.mjs pins that. This vm's offscreen document does not play a leased cell's end, so it is not
+// repeated here.
+
+test("a detached cell's ml.fetch of the run's own page asks with the tab open and with it closed; approved it runs, and the same origin's ?page=2 asks again; the model's own fetch_url of that page asks nothing", T, async () => {
+    for (const closed of [false, true]) {
+        const run = await detachedRun({ first: [{ name: "fetch_url", args: { url: SITE.url } }] });
+        const fetched = run.events.filter((e) => e.kind === "agent-step" && e.tool === "fetch_url");
+        assert.ok(fetched.length > 0, "positive control: the model's fetch_url step ran and its events were seen");
+        assert.deepEqual(fetched.filter((e) => e.awaitingApproval || (e.asks ?? []).length), [], `the model's fetch_url of the page its tab is on asks nothing (tab ${closed ? "later closed" : "open"})`);
+        const ch = sessionChannel(run.bg, run.hash);
+        if (closed) { run.closeTab(); await sleep(50); }
+        const fetchAllowing = async (url) => {
+            const call = wireCall(run.bg, run.first, "fetch", [url]);
+            const asked = await until(() => ch.pending().length > 0, 1500).then(() => true, () => false);
+            if (asked) await ch.answer(ch.pending()[0], "approve");
+            return { r: await call, asked };
+        };
+        const page = await fetchAllowing(SITE.url);
+        const other = await fetchAllowing(`${SITE.url}?page=2`);
+        const tab = closed ? "closed" : "open";
+        assert.equal(page.asked, true, `tab ${tab}: code's fetch of the run's own page asks (Shane, 2026-12-14: the current page is not free to code)`);
+        assert.equal(page.r.error, undefined, JSON.stringify(page.r));
+        assert.equal(other.asked, true, `tab ${tab}: the approval covered that exact URL only`);
+        assert.equal(other.r.error, undefined, JSON.stringify(other.r));
+        run.release();
+        await run.bg.context.__mlCancelAllRunsForTest();
+    }
+});
+
+// --- the run hosts its task asks once, for its life: a later turn does not host again ---
+
+test("a task ask waiting between turns survives the next turn: the run hosts once, so the follow-up turn neither ends nor re-raises it, and it is answered after", T, async () => {
+    const run = await detachedRun();
+    const ch = sessionChannel(run.bg, run.hash);
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => ch.pending().length === 1);
+    const [a] = ch.pending();
+    const chats = () => run.bg.calls.filter((c) => c.url.includes("/chat/completions")).length;
+    const before = chats();
+    await run.bg.context.__mlUserRunActionForTest(run.hash, "send", { text: "anything else?", surface: "hud" });
+    await until(() => chats() > before && !run.bg.context.__mlRunStateForTest().controllers.includes(run.hash));
+    await sleep(50);
+    assert.deepEqual(ch.pending().map((x) => x.id), [a.id], "the same ask still waits after the follow-up turn");
+    assert.equal(ch.asks().filter((x) => x.id === a.id && x.state !== "pending").length, 0, "the turn ended nothing");
+    const res = await ch.answer(a, "approve");
+    assert.equal(res.data?.resolved, true, JSON.stringify(res));
+    const r = await call;
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+// --- a python task's ask is runtime-bound: a navigation or a move leaves it waiting ---
+// A same-tab navigation and a move end the run's PAGE-bound tasks (sw-tasks.ts cancelPageTasks: an isolated exec, its ask
+// ended page-left); a python cell runs in the extension's own document, so its task and its waiting ask stay.
+
+const OTHER_TAB = { id: 8, windowId: 1, active: false, url: "https://elsewhere.example/doc", title: "Doc" };
+const HUD_URL = "chrome-extension://test/hud.html";
+
+for (const [how, act] of [
+    ["a same-tab navigation", async (run) => { run.bg.commit(SITE.id, { documentId: "doc-next", url: "https://site.example/next" }); }],
+    ["the person's move to another tab", async (run) => {
+        const moved = await run.bg.send({ type: "MOVE_RUN", payload: { runId: run.hash } }, { tab: { id: OTHER_TAB.id, url: OTHER_TAB.url }, url: HUD_URL, frameId: 1 });
+        assert.ok(!moved?.error, JSON.stringify(moved));
+    }],
+]) test(`a python task's waiting ask survives ${how}, and is answered after it`, T, async () => {
+    const run = await detachedRun({ tabs: [OTHER_TAB] });
+    const ch = sessionChannel(run.bg, run.hash);
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => ch.pending().length === 1);
+    const [a] = ch.pending();
+    await act(run);
+    await sleep(100);
+    assert.deepEqual(ch.pending().map((x) => x.id), [a.id], "the ask still waits");
+    const rows = (await run.bg.send({ type: "TASK_LIST" }, { ...OFFSCREEN })).data.rows.filter((x) => x.owner?.run === run.hash);
+    assert.deepEqual(plain(rows.map((x) => x.status)), ["running"], "the python task runs on");
+    const res = await ch.answer(a, "approve");
+    assert.equal(res.data?.resolved, true, JSON.stringify(res));
+    const r = await call;
+    assert.equal(r.error, undefined, JSON.stringify(r));
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+// --- a restarted worker hosts the run again at its next turn ---
+// A worker that is evicted loses every task-ask host with its memory. The next worker hosts the run when its next turn
+// starts (sw-run-host.ts hostTurn), and that host's first sweep settles what the old worker left waiting on the row
+// (tests/task-ask-restart.test.mjs pins the sweep's ends; this row pins that the run is hosted again at all).
+
+/** A run whose detached cell's ask waits, then a new worker over its storage; `then(bg2, command)` is what happens first there. */
+async function restartedWithWaitingAsk(then) {
+    const idb = new IDBFactory();
+    const run = await detachedRun({ idb });
+    const call = wireCall(run.bg, run.first, "fetch", [OTHER]);
+    await until(() => run.taskAsks().some((e) => e.ask.state === "pending"));
+    await until(() => (run.bg.sessionStore[`ml_tasks:${run.hash}`] ?? []).some((t) => t.askWaiting));
+    void call;
+    await sleep(300);
+    // The new worker: the same storage, nothing in memory (an eviction; adopt-by-run.test.mjs "evicted").
+    const local = structuredClone(run.bg.localStore);
+    for (const k of Object.keys(local)) if (k.startsWith("ml_bgrun_")) delete local[k];
+    let turns = 0;
+    const bg2 = loadBackground({
+        config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApprovePython: true, cdp: true, ...ON },
+        siteGate: true, openTabs: [SITE], indexedDB: idb, local, session: structuredClone(run.bg.sessionStore),
+        onFetch: async (c) => {
+            if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
+            if (!c.url.includes("/chat/completions")) return jsonResponse({});
+            turns++;
+            return jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => (msg.type === "ADOPT_RUN_NOW" ? { pageInfo: "" } : msg.type === "RUN_TOOL_IN_PAGE" ? { result: "" } : undefined),
+    });
+    const waiting = () => (bg2.sessionStore[`ml_tasks:${run.hash}`] ?? []).filter((t) => t.askWaiting).length;
+    const port = bg2.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    port.send({ type: "sessions" });
+    await until(() => port.messages.some((m) => m.type === "index" && JSON.stringify(m).includes(run.hash)));
+    assert.equal(waiting(), 1, "before any turn the old worker's ask is still waiting on its row: nothing has hosted the run");
+    await then(bg2, () => turns, run.hash);
+    await until(() => waiting() === 0, 3000);
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+    await bg2.context.__mlCancelAllRunsForTest();
+}
+
+test("after a restart the run's next turn hosts it again: the ask the old worker left waiting on the task row is settled by that turn's host", T, () =>
+    restartedWithWaitingAsk(async (bg2, turns, hash) => {
+        const resumed = await command(bg2, { type: "session.resume", session: { runtime: "local", hash }, target: { kind: "tab", tabId: SITE.id } });
+        assert.equal(resumed.result?.ok, true, JSON.stringify(resumed));
+        await bg2.context.__mlUserRunActionForTest(hash, "send", { text: "still there?", surface: "hud" });
+        await until(() => turns() > 0 && !bg2.context.__mlRunStateForTest().controllers.includes(hash));
+    }));
