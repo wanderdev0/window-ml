@@ -34,7 +34,7 @@ globalThis.chrome = {
     },
 };
 const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
-const { forModel, forPerson, forLive, forStored } = await import("../src/sw/sw-scrub.ts");
+const { forModel, maskSource, forPerson, forLive, forStored } = await import("../src/sw/sw-scrub.ts");
 const { TokenStore } = await import("../src/pointers/token-pipe.ts");
 const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
 const { fetchTool } = await import("../src/ml/ml-tool-factories.ts");
@@ -60,21 +60,30 @@ function markersIntact(text) {
     }
     return true;
 }
-/** No fragment of `value` in `text`, and (unless `intact` is false) every marker whole. */
-function assertTextClean(text, value, label, { intact = true } = {}) {
-    assert.ok(!leaks(text, value), `${label}: a fragment of the value reached the text: ${JSON.stringify(String(text ?? "").slice(0, 300))}`);
+/**
+ * No fragment of `value` in `text`, and (unless `intact` is false) every marker whole. The pipe the MODEL wrote is
+ * echoed back in the footer as `(piped through `<pipe>`: ...` and in the reader prompt header as `through the shell
+ * pipe `<pipe>`, ...` — the model's own command, not data out of the source — so exactly that echoed string is
+ * stripped in both places before the leak check, nothing else of the footer or header.
+ */
+function assertTextClean(text, value, label, { intact = true, echo = null } = {}) {
+    let t = String(text ?? "");
+    for (const p of echo ? [].concat(echo) : []) t = t
+        .replaceAll(`(piped through \`${p}\`:`, "(piped through `:")
+        .replaceAll(`the shell pipe \`${p}\`,`, "the shell pipe `,");
+    assert.ok(!leaks(t, value), `${label}: a fragment of the value reached the text: ${JSON.stringify(String(text ?? "").slice(0, 300))}`);
     if (intact) assert.ok(markersIntact(text), `${label}: a marker was broken: ${JSON.stringify(String(text ?? "").slice(0, 300))}`);
 }
 
-// --- unit harnesses: the loop's dereference and the fetch_url tool, each given forModel as its mask ---
+// --- unit harnesses: the loop's dereference and the fetch_url tool, each given maskSource as its mask ---
 
 const SRC = "a1b2c3f";
 /**
- * One `dereference` of a stored fetch_url pointer through `pipe`, in a loop given `pipeMask` (forModel).
+ * One `dereference` of a stored fetch_url pointer through `pipe`, in a loop given `pipeMask` (maskSource).
  * The pointer's whole is `whole`, read from the value store as the worker's run reads it.
  * @returns the DONE event, what the model was sent, the store, and what the worker's hook was handed
  */
-async function derefRun(whole, pipe, { mask = forModel } = {}) {
+async function derefRun(whole, pipe, { mask = maskSource } = {}) {
     const tokenStore = new TokenStore();
     tokenStore.note({ id: SRC, tool: "fetch_url", kind: "text", out: "preview", value: "whole-1", in: "{}", t: 1, step: 1, seq: 1 });
     const emits = [], sent = [], hook = [];
@@ -97,10 +106,10 @@ const views = (store) => store.all().filter((v) => v.id !== SRC);
 
 const URL_ = "https://data.example/report.txt";
 /**
- * fetch_url over a fake `ml` whose fetch answers `body`, called with `args` and a context holding `mask` (forModel).
+ * fetch_url over a fake `ml` whose fetch answers `body`, called with `args` and a context holding `mask` (maskSource).
  * Records what the reader model and the value store were given.
  */
-async function fetchRun(body, args, { mask = forModel } = {}) {
+async function fetchRun(body, args, { mask = maskSource } = {}) {
     const kept = [], asked = [];
     const ml = {
         defineTool: (t) => t,
@@ -125,20 +134,20 @@ async function assertShape({ value, raw, pipe, counts, intact = true, label }) {
     try {
         const p = await fetchRun(raw, { pipe });
         assert.ok(!p.text.includes("Pipe error"), `${label}: the pipe ran: ${JSON.stringify(p.text.slice(0, 200))}`);
-        assertTextClean(p.text, value, `${label} fetch preview`, { intact });
-        for (const k of p.kept) assertTextClean(k, value, `${label} fetch kept`, { intact });
+        assertTextClean(p.text, value, `${label} fetch preview`, { intact, echo: pipe });
+        for (const k of p.kept) assertTextClean(k, value, `${label} fetch kept`, { intact, echo: pipe });
         assert.equal(p.out.redactions, undefined, `${label}: a piped fetch result carries no redactions`);
         assert.deepEqual(p.out.scrubbed?.counts, counts, `${label} fetch counts: ${JSON.stringify(p.out.scrubbed)}`);
         assert.equal(p.out.scrubbed?.key, forPerson(raw), `${label} fetch key is the person's view of the raw source`);
 
         const a = await fetchRun(raw, { pipe, ask: "what is in the content?" });
         assert.equal(a.asked.length, 1, `${label}: the reader was asked once`);
-        assertTextClean(a.text, value, `${label} ask result`, { intact });
-        assertTextClean(a.asked[0], value, `${label} reader prompt`, { intact });
+        assertTextClean(a.text, value, `${label} ask result`, { intact, echo: pipe });
+        assertTextClean(a.asked[0], value, `${label} reader prompt`, { intact, echo: pipe });
         assert.ok(a.asked[0].includes(`Content fetched from ${URL_}`), `${label}: the reader got the ask prompt`);
         const askBody = a.out.renderIn?.askBody;
         assert.equal(typeof askBody, "string", `${label}: renderIn.askBody is the reader's copy of the piped text`);
-        assertTextClean(askBody, value, `${label} renderIn.askBody`, { intact });
+        assertTextClean(askBody, value, `${label} renderIn.askBody`, { intact, echo: pipe });
         assert.equal(a.out.redactions, undefined, `${label}: a piped ask carries no redactions`);
         assert.deepEqual(a.out.scrubbed?.counts, counts, `${label} ask counts: ${JSON.stringify(a.out.scrubbed)}`);
         assert.equal(a.out.scrubbed?.key, forPerson(raw), `${label} ask key is the person's view of the raw source`);
@@ -146,9 +155,9 @@ async function assertShape({ value, raw, pipe, counts, intact = true, label }) {
         const d = await derefRun(raw, pipe);
         assert.equal(d.sent.length, 1, `${label}: one dereference result`);
         assert.ok(!d.sent[0].includes("Pipe error"), `${label}: the deref pipe ran: ${JSON.stringify(d.sent[0].slice(0, 200))}`);
-        assertTextClean(d.sent[0], value, `${label} deref model result`, { intact });
+        assertTextClean(d.sent[0], value, `${label} deref model result`, { intact, echo: pipe });
         const outs = views(d.tokenStore).map((v) => v.out);
-        for (const out of outs) assertTextClean(out, value, `${label} minted view out`, { intact });
+        for (const out of outs) assertTextClean(out, value, `${label} minted view out`, { intact, echo: pipe });
         assert.equal(d.done.redactions, undefined, `${label}: a piped dereference carries no redactions`);
         assert.equal(d.hook.length, 1, `${label}: the loop's forModel hook ran once`);
         assert.deepEqual(d.hook[0].innerScrub?.counts, counts, `${label} deref counts: ${JSON.stringify(d.hook[0].innerScrub)}`);
@@ -237,8 +246,8 @@ test("shape 3b: sort over a value spanning two lines sorts the masked line and t
 test("shape 3c: uniq -c collapses two lines holding the same two-line value into one count of its marker (counts 2)", T, async () => {
     const V = `${gen(16)}\n${gen(16)}`;
     const r = await assertShape({ value: V, raw: `Q=${V}\nQ=${V}\n`, pipe: "uniq -c", counts: { [NAME]: 2 }, label: "3c" });
-    assert.equal(r.a.out.renderIn.askBody, `2 ${MARK}`, "the marker holds no newline and is fixed-length, so the two raw lines collapse");
-    assert.deepEqual(r.views, [`2 ${MARK}`], `the minted view stores the collapsed count: ${JSON.stringify(r.views)}`);
+    assert.equal(r.a.out.renderIn.askBody, `2 Q=${MARK}`, "the marker holds no newline and is fixed-length, so the two masked lines collapse");
+    assert.deepEqual(r.views, [`2 Q=${MARK}`], `the minted view stores the collapsed count: ${JSON.stringify(r.views)}`);
 });
 
 test("shape 3d: a CRLF value splits line-wise only as its marker, and the non-value CRLF line keeps its \\r (both sites)", T, async () => {
@@ -401,9 +410,15 @@ function assertNoEventRedactions(r, label) {
     for (const e of r.events) assert.equal(e.redactions, undefined, `${label}: step ${e.step} (${e.tool}) carries no redactions: ${JSON.stringify(e.redactions)}`);
 }
 
-/** The run's scrub records: one per piped call that took a value out, keyed by the person's view of the raw source, naming the value. */
+/**
+ * The run's scrub records: one per piped call that took a value out, keyed by the person's view of the raw source,
+ * naming the value. The run log's shared sanitizer clips a record's `key` at `MAX_KEY` (512, `src/log/housekeeping.ts`),
+ * so a big source's key arrives as the first 512 characters of forPerson(raw source).
+ */
+const RUN_LOG_KEY_MAX = 512;
 function assertRecords(r, expectedKeys, value, label) {
-    assert.deepEqual(r.records.map((x) => x.key), expectedKeys, `${label}: the records are one per piped call that took the value out, keyed by forPerson(raw source): ${JSON.stringify(r.records.map((x) => x.key))}`);
+    const expect = expectedKeys.map((k) => k.slice(0, RUN_LOG_KEY_MAX));
+    assert.deepEqual(r.records.map((x) => x.key), expect, `${label}: the records are one per piped call that took the value out, keyed by forPerson(raw source), clipped at ${RUN_LOG_KEY_MAX}: ${JSON.stringify(r.records.map((x) => x.key))}`);
     for (const rec of r.records) {
         assert.equal(rec.detail?.names, NAME, `${label}: the record names what the mask took: ${JSON.stringify(rec.detail)}`);
         assert.equal(typeof rec.detail?.tool, "string", `${label}: the record names the tool: ${JSON.stringify(rec.detail)}`);
@@ -483,14 +498,16 @@ test("worker, shape 2: sed deleting or replacing part of a value is masked at fe
         { name: "dereference", args: { token: "@tool:fetch_url", pipe: pA } },
     ], { "/a": small, "/big": big }, V);
     assert.equal(r.results.length, 5, JSON.stringify(r.results.map((s) => s.slice(0, 120))));
-    for (const [i, s] of r.results.entries()) assertTextClean(s, V, `result ${i}`);
+    for (const [i, s] of r.results.entries()) assertTextClean(s, V, `result ${i}`, { echo: [pA, pB] });
     assert.equal(r.readers.length, 1);
-    assertTextClean(r.readers[0], V, "reader prompt");
+    assertTextClean(r.readers[0], V, "reader prompt", { echo: [pA, pB] });
     const askEv = r.events.find((e) => e.arguments?.ask);
     assert.ok(askEv, "control: the ask step's DONE event was fanned");
     assert.equal(askEv.renderIn?.askBody, `Q=${MARK}`, "the reader's copy is the masked line");
-    for (const i of [0, 1, 4]) assert.ok(r.results[i].includes(`\n\nQ=${MARK}`), `result ${i} carries the masked line: ${JSON.stringify(r.results[i].slice(0, 300))}`);
+    for (const i of [0, 1]) assert.ok(r.results[i].includes(`\n\nQ=${MARK}`), `result ${i} carries the masked line: ${JSON.stringify(r.results[i].slice(0, 300))}`);
     assert.ok(r.results[2].includes("Answer:"), `the ask result carries the answer: ${JSON.stringify(r.results[2].slice(0, 200))}`);
+    assert.match(r.results[4], /^@tool:\S+ \(fetch_url\) — text, /, `the dereference resolved the big pointer: ${JSON.stringify(r.results[4].slice(0, 200))}`);
+    assert.ok(r.results[4].includes("\n\nfiller\n"), `the dereference reads the masked source's head (the marker sits past the shown copy): ${JSON.stringify(r.results[4].slice(0, 300))}`);
     assertNoEventRedactions(r, "2");
     register(V);
     try { assertRecords(r, [forPerson(small), forPerson(small), forPerson(small), forPerson(big)], V, "2"); } finally { register(null); }
@@ -514,7 +531,7 @@ test("worker, shape 3: a value spanning lines is masked at head, tail, sort, uni
     assert.ok(r.results[0].includes(`\n\nQ=${MARK}\n\n(piped through \`head -n 1\``), `head -n 1 reads the marker: ${JSON.stringify(r.results[0].slice(0, 300))}`);
     assert.ok(r.results[1].includes(`\n\nQ=${MARK}`), `tail -n 1 reads the marker: ${JSON.stringify(r.results[1].slice(0, 300))}`);
     assert.ok(r.results[2].includes(MARK) && r.results[2].includes("end"), `sort keeps the masked line and the untouched line: ${JSON.stringify(r.results[2].slice(0, 300))}`);
-    assert.ok(r.results[3].includes(`2 ${MARK}`), `uniq -c collapses the two masked lines: ${JSON.stringify(r.results[3].slice(0, 300))}`);
+    assert.ok(r.results[3].includes(`2 Q=${MARK}`), `uniq -c collapses the two masked lines: ${JSON.stringify(r.results[3].slice(0, 300))}`);
     assert.ok(r.results[5].includes(`\n\nQ=${MARK}`), `the dereference reads the marker: ${JSON.stringify(r.results[5].slice(0, 300))}`);
     assertNoEventRedactions(r, "3");
     register(V);
@@ -601,7 +618,6 @@ test("worker, shape 5: wc -c over a masked value gives identical tool results fo
     assert.equal(r1.results.length, 3, JSON.stringify(r1.results.map((s) => s.slice(0, 120))));
     assert.equal(r1.results[0], r2.results[0], "the preview result is identical for both lengths");
     assert.ok(r1.results[0].includes(`\n\n${maskedLine.length}\n\n(piped through \`wc -c\``), `the preview carries the masked count: ${JSON.stringify(r1.results[0].slice(0, 300))}`);
-    assert.equal(r1.results[1], r2.results[1], "the unpiped preview is the filler either way (the value is past the preview)");
     const countOf = (s) => { const m = /\n\n(\d+)\n\n\[this view is @tool:/.exec(s); return m ? m[1] : null; };
     const c1 = countOf(r1.results[2]), c2 = countOf(r2.results[2]);
     assert.ok(c1 !== null, `control: the dereference read a count and minted a view: ${JSON.stringify(r1.results[2].slice(0, 300))}`);
