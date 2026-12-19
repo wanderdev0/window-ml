@@ -376,8 +376,12 @@ there was no set a person-started run could read. The new member `ml.offerTools(
 - **What is held.** Five fields per tool: `name`, `description`, `parameters`, `summary`, `capabilities`.
   `requiresApproval` is accepted and never held. A refused offer, a duplicate name included (`tools[j].name repeats
   tools[i].name`), holds nothing and clears the previous set. A navigation to another document drops it; a
-  same-document `pushState` or hash change keeps it. Only the top frame has the member. A page tool carrying a
-  builtin's or a server tool's name is held and lives only under `"@page"`, shadowing nothing.
+  same-document `pushState` or hash change keeps it. Once the worker hides the page (`PRESENCE_HIDE`), the held set
+  is dropped and a later offer is not answered. Only the top frame has the member. A page tool carrying a builtin's or
+  a server tool's name is held and lives only under `"@page"`, shadowing nothing.
+- **Whose check counts.** The content script's: a page can post the request without `ml.offerTools`, so every shape is
+  refused there with a check text, clears the held set and leaves the next request answered. `ml.offerTools` checks
+  the nesting first only so that a value too deep to post is refused rather than overflowing the page's own clone.
 - **The pull.** Once, at person-started assembly: the worker reads the tab's top frame (`webNavigation.getFrame`,
   frame 0), checks that document's origin is approved and the tab is not privacy-covered, then asks that document
   only (`documentId`) for the set and checks it again. The pull runs no page code and tells the page nothing. A set is
