@@ -2325,6 +2325,23 @@ test("raise-floor refuses when this copy differs from origin/main's or the check
     assert.match(copyAtMain(repo), /could not check scripts\/test-slot\.mjs against origin\/main.*origin\/main/);
 });
 
+const cliAtMain = copyAtMain(ROOT);
+
+test(`raise-floor CLI: at main it raises and exits 0; not at main it refuses with exit 2 and writes nothing (this checkout: ${cliAtMain === null ? "equals origin/main, raising branch" : "differs from origin/main, refusal branch"})`, () => {
+    const dir = tmpDir();
+    const c = spawnSync(process.execPath, [SLOT, "raise-floor"], { cwd: ROOT, env: slotEnv(dir), encoding: "utf8", timeout: 10_000 });
+    if (cliAtMain === null) {
+        assert.equal(c.status, 0, c.stderr);
+        assert.equal(c.stdout, `test-slot: script-version floor 0 -> ${SCRIPT_VERSION}\n`);
+        assert.equal(fs.readFileSync(floorFile(dir), "utf8"), `${SCRIPT_VERSION}\n`);
+    } else {
+        assert.equal(c.status, 2, `a copy that differs from origin/main must refuse: ${c.stdout}${c.stderr}`);
+        assert.match(c.stderr, /^test-slot\.mjs: raise-floor refused: /);
+        assert.equal(c.stdout, "");
+        assert.equal(fs.existsSync(floorFile(dir)), false, "nothing written on a refusal");
+    }
+});
+
 test("two versions racing on the floor file: raise-floor holds the queue lock, the higher wins, no temp file is left", async () => {
     // The lock is taken before the floor is read: a holder that writes 7 then releases is read as old 7, not old 0.
     {
