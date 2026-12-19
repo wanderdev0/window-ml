@@ -1,0 +1,156 @@
+// compile-view-host.test.mjs — `compile_view` in a whole worker-built run (isolated-harness runOn over the built
+// worker): not offered by default, and then a name outside the run's tools whose text no call pays; offered (the
+// bundle's OFFER_COMPILE_VIEW flipped, as PR 6 will), answered by the run host at its own step with the same compile
+// `ml.view.compile` reaches (docs/spec/PROVENANCE_TEMPLATES.md, "The function form", "The compile step", "How the model
+// learns of it"). The tool's own rows are in compile-view-tool.test.mjs.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+
+// The built worker reads OFFER_COMPILE_VIEW = false; `offer` sets it per test, before the run's worker is loaded.
+const realRead = fs.readFileSync;
+let offer = false;
+fs.readFileSync = function (p, ...rest) {
+    const text = realRead.call(this, p, ...rest);
+    if (typeof text === "string" && String(p).endsWith(path.join("dist", "background.js"))) {
+        const patched = text.replace(/var OFFER_COMPILE_VIEW = (true|false);/, `var OFFER_COMPILE_VIEW = ${offer};`);
+        if (patched === text && !text.includes(`var OFFER_COMPILE_VIEW = ${offer};`)) throw new Error("compile-view-host.test: dist/background.js has no `var OFFER_COMPILE_VIEW = ...;` (rebuild dist/)");
+        return patched;
+    }
+    return text;
+};
+
+const { runOn } = await import("./isolated-harness.mjs");
+const { COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE } = await import("../src/tools/compile-view-tool.ts");
+
+const HT = { timeout: 60000 };
+/** The ceiling on compile_view's definition, ~tokens per call as sent (the loop's own `title` parameter included; the
+ *  schema with empty texts is ~67 of it). PROPOSED to the coordinator in place of the plan's 80, which no text fits. */
+const BUDGET = 150;
+const DATA = "https://data.example/v.json";
+const T = "({ data }) => <Text>{data.a}</Text>";
+/** A secret-free marker in the value: an answer that carries it carries a value. */
+const MARK = "ZQXVALUE";
+/** An exec's answer: its returned value, the isolated-world note after it dropped. */
+const answerOf = (text) => JSON.parse(String(text).split("\n\n(Ran in an isolated world")[0]);
+/** A whole run with the offer set to `on`: fetch `value` as JSON, then `steps` (a tool step's `args` may be a function of the fetch's id). */
+async function run(on, value, steps, opts = {}) {
+    offer = on;
+    try {
+        return await runOn("userScripts", steps, { fetches: [{ url: DATA, token: "v" }], bodies: { [DATA]: JSON.stringify(value) }, types: { [DATA]: "application/json" }, ...opts });
+    } finally { offer = false; }
+}
+/** The tool definitions the run's first model call carried. */
+const toolsSent = (r) => r.bg.calls.find((c) => c.url.includes("/chat/completions")).body.tools ?? [];
+const cv = (args) => ({ name: "compile_view", args });
+
+// --- not offered (slice 1, PR 5): the name is outside the run's tools, and no call pays its text ---
+
+test("NOT OFFERED: a default worker-built run's model calls carry no compile_view text: 0 tokens added per call", HT, async () => {
+    const r = await run(false, { a: MARK }, []);
+    const sent = toolsSent(r);
+    assert.ok(sent.length > 0, "the run's call carried its tools");
+    assert.ok(!JSON.stringify(sent).includes("compile_view"), "no definition, and no other tool's text, names compile_view");
+    assert.ok(!sent.some((t) => (t.function?.name ?? t.name) === "compile_view"));
+});
+
+test("NOT OFFERED: a model naming compile_view is answered the loop's own 'no tool named' and nothing is compiled", HT, async () => {
+    const r = await run(false, { a: MARK }, [cv((id) => ({ template: T, tokens: [`@tool:${id}`] }))]);
+    assert.equal(r.results[0], 'Error: no tool named "compile_view".');
+    assert.ok(!r.results.join("\n").includes("@view:"), "no view was minted");
+});
+
+// --- offered (as PR 6 will): the run host answers, at the call's own step ---
+
+test("OFFERED: the would-be figure: compile_view's definition adds at most BUDGET tokens to every call", HT, async () => {
+    const r = await run(true, { a: MARK }, []);
+    const def = toolsSent(r).find((t) => (t.function?.name ?? t.name) === "compile_view");
+    assert.ok(def, "offered, the definition is sent");
+    const est = (t) => Math.ceil(JSON.stringify(t).length / 4);   // the repo's ~4 characters per token (estTokens, export.ts)
+    const tokens = est(def);
+    // For the record the PR reports: every offered tool's figure beside it.
+    console.log(`tool definitions, ~tokens per call: ${toolsSent(r).map((t) => `${t.function?.name ?? t.name} ${est(t)}`).join(", ")}`);
+    assert.ok(tokens <= BUDGET, `~${tokens} tokens: over the budget of ${BUDGET}`);
+});
+
+test("OFFERED: the tool compiles the fetch's JSON pointer and answers the same shape and outline as ml.view.compile, at another id", HT, async () => {
+    const r = await run(true, { a: MARK }, [
+        cv((id) => ({ template: T, tokens: [`@tool:${id}`] })),
+        (id) => `const r = await ml.view.compile(${JSON.stringify(T)}, "@tool:${id}"); return r;`,
+        cv((id) => ({ template: T, tokens: [`@tool:${id}`] })),
+    ]);
+    const [first, fromCode, again] = r.results;
+    const lines = String(first).split("\n");
+    assert.match(lines[0], new RegExp(`^compiled @view:[0-9a-f]{7} for @tool:${r.id}$`), first);
+    const fn = answerOf(fromCode);
+    assert.equal(lines[1], `requires ${fn.requires}`, "the same required shape");
+    assert.equal(lines[2], `draws ${fn.draws}`, "the same outline");
+    const toolId = lines[0].split(" ")[1];
+    assert.notEqual(toolId, fn.view, "another step, another place: another id");
+    assert.notEqual(String(again).split("\n")[0].split(" ")[1], toolId, "a later step's same compile mints at its own place");
+    for (const t of [first, again]) assert.ok(!String(t).includes(MARK), "no value in the answer");
+});
+
+test("OFFERED: the refusals reach the model through the host, and a handle the run does not hold answers 'unknown handle'", HT, async () => {
+    const forged = "@tool:abc1234";
+    const r = await run(true, { a: MARK }, [
+        cv(() => ({ template: T, tokens: [] })),
+        cv((id) => ({ template: T, tokens: [`@tool:${id}`, `@tool:${id}`] })),
+        cv((id) => ({ template: T, tokens: [`@tool:${id} | head -1`] })),
+        cv((id) => ({ template: T, tokens: [`@view:${id}`] })),
+        cv(() => ({ template: T, tokens: [forged] })),
+    ]);
+    assert.deepEqual(r.results.slice(0, 4), [COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_BARE_HANDLE]);
+    assert.match(String(r.results[4]), new RegExp(`^not compiled, \\d+ errors?\\n.*unknown handle ${forged}`, "s"));
+});
+
+test("OFFERED: two compiles in two turns, each its turn's second step, mint two ids: the mint's seq carries the run's seq base", HT, async () => {
+    // Turn 1: the fetch, then the compile. Turn 2 restarts the per-turn count: a refusal, then the same compile. Only the
+    // seq base keeps the second compile from the first one's place, and so from its id.
+    const compile = cv((id) => ({ template: T, tokens: [`@tool:${id}`] }));
+    const r = await run(true, { a: MARK }, [compile, { end: true }, cv(() => ({ template: T, tokens: [] })), compile]);
+    const ids = r.results.filter((t) => /^compiled @view:/.test(String(t))).map((t) => String(t).split(" ")[1]);
+    assert.equal(ids.length, 2, `two compiles answered: ${JSON.stringify(r.results).slice(0, 2000)}`);
+    for (const v of ids) assert.match(v, /^@view:[0-9a-f]{7}$/);
+    assert.notEqual(ids[0], ids[1], "the second turn's compile is at another place");
+});
+
+test("OFFERED: a compile that throws with the server URL, the API key and the model filter in its message answers the model with none of them", HT, async () => {
+    const KEY = `sk-live-${"Rt5".repeat(10)}`, FILTER = "^default-mo.*$";   // a key long enough to be a key (MIN_KEY); a filter the run's model passes
+    // The double of view-from-code.test.mjs's scrub row: the worker realm's Object.keys throws for the one value marked
+    // `__boom`, which only the compile's faking walks. This pins that the host's catch scrubs what reaches the model.
+    // armed when the compile step is scripted, after the fetch: the fetch's own reading of the value must not throw
+    let armed = false;
+    const r = await run(true, { __boom: 1 }, [cv((id) => { armed = true; return { template: "({ data }) => <Text>{data.__boom}</Text>", tokens: [`@tool:${id}`] }; })], {
+        configExtra: { apiKey: KEY, modelFilter: FILTER },
+        // before the run starts: a tool call is no exec script, so `between` does not fire for it
+        onBg: (bg) => {
+            // A registered value, so the compile's faking walks the value (with no forms there is nothing to fake).
+            bg.setLocal({ ml_secret_registry: [{ name: "other", value: `sk_live_${"Qw9".repeat(10)}` }] });
+            const RealmObject = vm.runInContext("Object", bg.context), keys = RealmObject.keys;
+            RealmObject.keys = function (o) { if (armed && o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, "__boom")) throw new Error(`boom at http://host/api/chat/completions with ${KEY} under ${FILTER}`); return keys(o); };
+        },
+    });
+    const text = String(r.results[0]);
+    assert.match(text, /^Error: .*boom/s, text);
+    for (const secret of ["http://host", KEY, FILTER]) assert.ok(!text.includes(secret), `the answer carries ${secret}: ${text}`);
+    // Every result is scrubbed again where it crosses into the model's context (forModel, which logs a `scrubbed` record
+    // when it cuts). The catch's own scrub hands that layer clean text, so no such record names compile_view: a catch that
+    // passed the raw message on would still be cut there, and would log it.
+    const scrubbed = (await r.bg.context.__mlRunLog.all()).filter((x) => x.run === r.hash && x.subsystem === "tool" && x.kind === "scrubbed" && x.detail?.tool === "compile_view");
+    assert.deepEqual(JSON.parse(JSON.stringify(scrubbed)), [], "the catch scrubbed the message before the model layer had to");
+});
+
+// --- the docs: served only to a run that has the tool ---
+
+test("DOCS: agent_api_docs serves no Views section and no compile_view reference to a run without the tool, and both to one with it", HT, async () => {
+    const asks = [{ name: "agent_api_docs", args: {} }, { name: "agent_api_docs", args: { tool: "compile_view" } }];
+    const off = await run(false, { a: MARK }, asks), on = await run(true, { a: MARK }, asks);
+    assert.ok(!String(off.results[0]).includes("## Views") && !String(off.results[0]).includes("compile_view"), "the default view names nothing of it");
+    assert.match(String(off.results[1]), /^No tool reference for `compile_view`\./);
+    assert.ok(!String(off.results[1]).includes("A view is"));
+    assert.match(String(on.results[0]), /Views/, "the default view lists the Views section");
+    assert.match(String(on.results[1]), /^## Tool reference: `compile_view`/);
+});
