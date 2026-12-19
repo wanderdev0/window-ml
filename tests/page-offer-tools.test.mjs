@@ -155,6 +155,27 @@ test("a direct OFFER_TOOLS_REQUEST of every refused shape is refused with a chec
     assert.deepEqual(await w.ml.offerTools([SITE_TOOL()]), { offered: 1 }, "the content script still answers after every refused post");
 });
 
+test("once the worker hides the page, what it held is dropped and a later offer, by ml.offerTools or posted directly, is not answered", T, async () => {
+    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
+    await flush();
+    const answers = [];
+    w.fromContent((e) => { if (e?.data?.type === "OFFER_TOOLS_RESPONSE") answers.push(e.data); });
+    assert.deepEqual(await w.ml.offerTools([SITE_TOOL()]), { offered: 1 }, "control: held before the hide");
+    const before = await w.fireRuntimeMessage({ type: "PAGE_TOOLS_READ" });
+    assert.deepEqual(JSON.parse(JSON.stringify(before.tools)).map((t) => t.name), ["lookup"], "control: the read sees it");
+    await w.fireRuntimeMessage({ type: "PRESENCE_HIDE" });
+    const read = await w.fireRuntimeMessage({ type: "PAGE_TOOLS_READ" });
+    assert.deepEqual(JSON.parse(JSON.stringify(read?.tools ?? null)), [], "the held set survived the hide");
+    const n0 = answers.length;
+    w.asInjected({ type: "OFFER_TOOLS_REQUEST", requestId: "after-hide", payload: { tools: [SITE_TOOL()] } });
+    const late = await Promise.race([w.ml.offerTools([SITE_TOOL()]).then(() => "answered", () => "answered"), new Promise((r) => setTimeout(() => r("unanswered"), 300))]);
+    await flush();
+    assert.equal(late, "unanswered", "ml.offerTools was answered after the hide");
+    assert.equal(answers.length, n0, `a post after the hide was answered: ${JSON.stringify(answers.slice(n0))}`);
+    const again = await w.fireRuntimeMessage({ type: "PAGE_TOOLS_READ" });
+    assert.deepEqual(JSON.parse(JSON.stringify(again?.tools ?? null)), [], "an offer after the hide was held");
+});
+
 // --- the worker's pull: a person-started run on tab 7 ---
 
 const SITE = { id: 7, windowId: 1, active: true, url: "https://site.example/report", title: "Report" };
