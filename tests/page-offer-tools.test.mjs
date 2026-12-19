@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
 const { offerToolsError, RUN_PAYLOAD_LIMITS: L } = await import("../src/sw/run-payload-check.ts");
+const { MAX_DETAIL_STRING } = await import("../src/log/housekeeping.ts");
 
 const T = { timeout: 30000 };
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -68,13 +69,22 @@ test("every refusal of an offer names a path, an index and a bound and carries n
         assert.equal(typeof text, "string", `${why}: refused`);
         assert.ok(n > before, `${why}: the case carries markers`);
         assert.ok(!/MK\d+X/.test(text), `${why}: the check text quotes the page: ${text.slice(0, 200)}`);
-        assert.ok(text.length <= 200, `${why}: the check text is a sentence, not a copy: ${text.length} chars`);
+        assert.ok(text.length <= MAX_DETAIL_STRING, `${why}: the check text fits the run log's detail uncut: ${text.length} chars`);
     }
 });
 
 test("a repeated name is refused as tools[j].name repeats tools[i].name", () => {
     const a = marked();
     assert.equal(offerToolsError([a, marked(), marked(), { ...marked(), name: a.name }]), "tools[3].name repeats tools[0].name");
+});
+
+test("a __proto__ key under arrays nested to the depth bound gives a check text that fits the run log's detail uncut", () => {
+    let v = JSON.parse(`{"__proto__":{"${mk()}":1}}`);
+    for (let i = 0; i < L.depth - 4; i++) v = [v];
+    const tools = [...Array.from({ length: L.tools - 1 }, (_, i) => ({ name: `t${i}`, capabilities: [] })), { name: "last", capabilities: [], parameters: { type: "object", x: v } }];
+    const text = offerToolsError(tools);
+    assert.match(text, /__proto__/);
+    assert.ok(text.length <= MAX_DETAIL_STRING, `${text.length} chars: ${text.slice(0, 120)}`);
 });
 
 // --- requiresApproval: accepted from the page, held nowhere ---
