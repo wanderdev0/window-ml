@@ -3527,10 +3527,9 @@ html[data-focus] .action-verb { font-weight: 500; }
 .task-ask-deck { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; outline-offset: 2px; }
 /* The deck's head row: previous, "i of m", next. */
 .task-ask-deck-head { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--fg-dim); font-size: 0.84em; }
-/* The deck's previous and next controls: quiet icon buttons; the previous one is the chevron turned to point left. */
+/* The deck's previous and next controls: quiet icon buttons; the chevron points right, so previous turns it round. */
 .task-ask-deck-prev, .task-ask-deck-next { background: none; border: 0; padding: 2px 4px; color: inherit; cursor: pointer; display: inline-flex; }
-.task-ask-deck-prev svg { transform: rotate(90deg); }
-.task-ask-deck-next svg { transform: rotate(-90deg); }
+.task-ask-deck-prev svg { transform: rotate(180deg); }
 .task-ask-deck-prev:disabled, .task-ask-deck-next:disabled { opacity: 0.35; cursor: default; }
 /* The deck's "i of m". */
 .task-ask-deck-count { font-variant-numeric: tabular-nums; }
