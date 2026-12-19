@@ -23,7 +23,7 @@ import { useDismissAt } from "../sidebar/use-dismiss";
 
 /** Which row's menu is open, and where: ONE for the whole list, so opening a second closes the first. Local state per
  *  row let every `⋮` think it was the only one, and a click on another row's `⋮` counted as a click inside a menu. */
-const openMenu = signal<{ key: string; top: number; left: number; up: boolean } | null>(null);
+const openMenu = signal<{ key: string; top: number; left: number; up: boolean; max?: number } | null>(null);
 
 /** The session a delete is waiting to be confirmed for, or null. One at a time, drawn by `DeleteConfirm`. */
 const confirming = signal<{ s: SessionSummary; rt: RuntimeInfo; title: string } | null>(null);
@@ -115,7 +115,7 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
     const key = `${s.id.runtime}:${s.id.hash}`;
     const m = openMenu.value;
     const at = m?.key === key ? m : null;
-    const setAt = (v: { top: number; left: number; up: boolean } | null) => { openMenu.value = v ? { key, ...v } : (openMenu.value?.key === key ? null : openMenu.value); };
+    const setAt = (v: { top: number; left: number; up: boolean; max?: number } | null) => { openMenu.value = v ? { key, ...v } : (openMenu.value?.key === key ? null : openMenu.value); };
     const btn = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     useEffect(() => {
@@ -146,14 +146,19 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
     };
     // THE MENU'S REAL HEIGHT DECIDES WHICH WAY IT OPENS. The guess above took every menu as 110px; one with a greyed
     // row's reason, or the groups, is taller, and on a row just above that line it opened down past the window's foot.
-    // Measured before paint, so it never shows in the wrong place; flipped only when the other side has more room.
+    // Measured before paint, so it never shows in the wrong place; flipped only when the other side has more room. Where
+    // it fits on NEITHER side it takes the roomier one and is capped to it, scrolling inside the window (`max`). The
+    // height is the content's (`scrollHeight`), which the cap does not change, so this settles in one pass.
     useLayoutEffect(() => {
         if (!at || !menu.current || !btn.current) return;
-        const h = menu.current.getBoundingClientRect().height;
+        const m = menu.current;
+        const h = m.scrollHeight + (m.offsetHeight - m.clientHeight);
         const r = btn.current.getBoundingClientRect();
         const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
         const up = at.up ? !(h > above && below > above) : h > below && above > below;   // move only when this side does not fit and the other has more room
-        if (up !== at.up) setAt({ top: up ? r.top - 4 : r.bottom + 4, left: at.left, up });
+        const room = Math.floor(up ? above : below);
+        const max = h > room ? room : undefined;
+        if (up !== at.up || max !== at.max) setAt({ top: up ? r.top - 4 : r.bottom + 4, left: at.left, up, max });
     }, [at?.top, at?.up]);
     const { at: shown, closing } = useDismissAt(at);
     return (
@@ -163,7 +168,7 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
                 <IconMore />
             </button>
             {shown ? (
-                <div ref={menu} class={`chat-menu chat-row-menu${shown.up ? " up" : ""}${closing ? " leaving" : ""}`} role="menu" style={`top:${shown.top}px;left:${shown.left}px`}>
+                <div ref={menu} class={`chat-menu chat-row-menu${shown.up ? " up" : ""}${closing ? " leaving" : ""}`} role="menu" style={`top:${shown.top}px;left:${shown.left}px${shown.max != null ? `;max-height:${shown.max}px` : ""}`}>
                     <SessionActions store={store} s={s} rt={rt} title={title} onPicked={() => setAt(null)} withGroups />
                 </div>
             ) : null}
