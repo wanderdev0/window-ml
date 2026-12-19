@@ -15,7 +15,9 @@ When the runs exist, `crash-arms.ipynb` and its `make-crash-arms.py` go here, re
 | Arm B's sentence, built in only by `--define __CRASH_ERROR_HINT__='"on"'` (what ships appends nothing) | `src/sw/page-reachable.ts` `CRASH_HINT`, `build.mjs` |
 | The spec: four tasks, `model` × `arm`, `crashAt: 2`, `maxSteps: 12`, `surface: "hud"` | `tests/e2e/bench/specs/crash-arms.bench.ts` |
 | The pages the tasks run on, every answer in the HTML so `fetch_url` can still read it | `examples/crash-table.html`, `crash-links.html`, `crash-form.html`, `crash-list.html` |
-| What counts as a page call, the watcher that fires `Page.crash`, and the refusals | `tests/e2e/bench/crash-arm.mjs`, `tests/e2e/run-once.mjs` (`crashAt`, `crashHint`, `maxSteps`) |
+| What counts as a page call, the arm that crashes the tab at the page on call N, and the refusals | `tests/e2e/bench/crash-arm.mjs` (`armPageCrash`, `pageCallCounter`), `tests/e2e/run-once.mjs` (`crashAt`, `crashHint`, `maxSteps`) |
+| The crash at call N in the built extension, both arms, at the fake's pace and a model's, and the harness fault | `tests/e2e/crash-arm.spec.mjs` |
+| A fake model for a dry pass of the spec | `tests/e2e/bench/crash-dry-fake.mjs` |
 | One record per run, classed F, R, K, C or O | `tests/e2e/bench/crash-extract.mjs` |
 | The rule, its counts and spread, and the hand-check file | `tests/e2e/bench/check-crash.mjs` |
 | Unit rows for all of the above | `tests/bench-crash.test.mjs` |
@@ -23,12 +25,21 @@ When the runs exist, `crash-arms.ipynb` and its `make-crash-arms.py` go here, re
 How a run goes:
 
 1. The run is worker-hosted (`surface: "hud"`): a console run's loop lives in the page the crash kills.
-2. The harness counts page tool calls as they START (the loop's pending `agent-step`, one per `seq`). When the 2nd
-   starts, it sends CDP `Page.crash` to the run's tab, so the crash lands while that call is in flight (the path
-   page-health.spec.mjs C2 measured).
+2. The harness counts page tool calls AT THE PAGE: a listener beside the content script's, in the tab's top frame,
+   sees each request the worker sends there (`pageCallCounter`). On the 2nd call it holds the page at a `debugger`
+   pause and sends CDP `Page.crash`, so that call is in flight when the renderer dies and it answers with the crash
+   error itself (the path page-health.spec.mjs C2 measured). A call refused before it reaches the page (a pre-check
+   that fails) is not counted there; the classifier still counts it, from the run's events.
+   - The first version fired from the run's events. Those reach the harness late and in batches, so call 2 answered
+     normally and the crash landed after it: over 9 fake runs, call 2 answered normally in all 9, and in 3 the crash
+     landed after the run's last page call, so those runs never met it. It never ran against a model.
+   - A crash that does not take (`Page.crash` fails, or the page has not crashed 5 s after it) is a harness fault: the
+     held call is released and the run's record fails, with the reason in `crash.json`. It is never a run that
+     "did not meet the crash".
 3. "Page tool" means every builtin of realm `page` except `chat_metadata` (the loop answers it), plus `look` and
    `locate` (worker tools that take their pixels from the tab). The classifier uses the same set.
-4. The run writes `crash.json`: the arm, whether the crash fired, and on which call.
+4. The run writes `crash.json`: the arm, whether the crash fired and on which call, any harness fault, the page calls
+   counted at the page (`pageCalls`) and from the events (`eventCalls`).
 
 What the harness refuses, rather than measure something else:
 
@@ -113,6 +124,23 @@ node tests/e2e/bench/check-crash.mjs <sweep dir> --full [--pilot-failed A]
 
 `check-crash.mjs` writes `crash-handcheck.md` into the sweep: every F, and 20 runs that were not F, drawn at random.
 Exit 0 once the rule could be applied, 2 while a cell is incomplete.
+
+### A dry pass on the fake, before any model runs
+
+The spec's cells name a model (`backend: { model }`), and the bench merges that into the run's backend
+(`cells.mjs` `runConfig`), so run-once sees a backend and starts no fake of its own. With no server set, the
+extension calls its default URL and every run fails before step 1. A dry pass therefore runs against a stand-in model
+that is served the way a real one is:
+
+```sh
+node tests/e2e/bench/crash-dry-fake.mjs [--delay 400]        # prints FAKE_URL <url>; --delay paces it like a model
+E2E_BACKEND=<url> E2E_MODEL=fake-model CRASH_MODELS=fake-model node scripts/test-slot.mjs run --kind e2e -- \
+    node --import tsx tests/e2e/bench/run.mjs tests/e2e/bench/specs/crash-arms.bench.ts --repeats 1 --only task=read-table --no-cache --no-sync
+```
+
+It calls `pageInfo` three times and stops. Each run's `crash.json` should show the crash fired on call 2 with no fault,
+and call 2 itself should have answered with the crash error. It checks the plumbing (both arm builds, the
+task page, the crash, `check-crash.mjs` reading the sweep), not the measurement.
 
 ### What the crash costs a run in wall time
 
