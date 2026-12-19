@@ -39,6 +39,18 @@ async function detached(hash, asks = []) {
 }
 const settle = async (w) => { await w.tick(); await w.tick(); };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Polls the world until `pred` holds, up to `ms`: the deck redraws on its own timer, and a fixed wait races it on a slow runner. */
+async function until(w, pred, what, ms = 4000) {
+    const end = Date.now() + ms;
+    for (;;) {
+        await settle(w);
+        if (pred()) return;
+        if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
+        await wait(20);
+    }
+}
+/** Waits past the hold and until the deck has redrawn its answers as live. */
+const untilUnheld = async (w) => { await wait(HOLD); await until(w, () => held(w).every((b) => b.getAttribute("aria-disabled") === null), "the hold to end"); };
 const deck = (w) => w.shadow.querySelector(".task-ask-deck");
 const cards = (w) => [...w.shadow.querySelectorAll(".task-ask-deck .task-ask-card")];
 const shown = (w) => w.shadow.querySelector(".task-ask-deck .task-ask-card");
@@ -185,8 +197,7 @@ test("after the shown card is answered, the next card's buttons are held for 400
     }
     await press(w, btn(w, "yes"));
     assert.equal(sent().length, 1, "a click inside the hold posts nothing");
-    await wait(HOLD);
-    await settle(w);
+    await untilUnheld(w);
     for (const b of held(w)) {
         assert.equal(b.getAttribute("aria-disabled"), null);
         assert.ok(!b.classList.contains("held"));
@@ -223,7 +234,7 @@ test("a press begun on card A, with A settled and another task's ask arriving be
     await w.dispatch(taskAsk("tdk9", ask(3)));
     await settle(w);
     assert.notEqual(shownId(w), aid(1));
-    await wait(HOLD);   // past the hold, so only the pointerdown's card can refuse
+    await untilUnheld(w);   // past the hold, so only the pointerdown's card can refuse
     await clickOnly(w, btn(w, "yes"));
     assert.equal(sent().length, 0, "no other task's card answers under the pressed button");
 });
@@ -238,7 +249,7 @@ test("a press begun on card B after the person moved to it, with B settled by a 
     await w.dispatch(taskAsk("tdk10", { ...bAsk, state: "timeout", answeredAt: Date.now() }));
     await settle(w);
     assert.notEqual(shownId(w), idB);
-    await wait(HOLD);
+    await untilUnheld(w);
     await clickOnly(w, btn(w, "yes"));
     assert.equal(sent().length, 0);
 });
@@ -249,8 +260,7 @@ test("at the shown card's expiresAt its buttons and time left go, the expiry lin
     const w = await detached("tdk11", [ask(1, { expiresAt: Date.now() + 250 }), ask(2)]);
     assert.ok(btn(w, "yes"));
     assert.ok(shown(w).querySelector(".task-ask-left"));
-    await wait(450);
-    await settle(w);
+    await until(w, () => shown(w).querySelectorAll(".appr-btn").length === 0, "the expired card's answers to go");
     const c = shown(w);
     assert.equal(c.getAttribute("data-ask-id"), aid(1), "the card stays until the worker settles it");
     assert.equal(c.querySelectorAll(".appr-btn").length, 0);
