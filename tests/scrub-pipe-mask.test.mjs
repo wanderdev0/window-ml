@@ -46,6 +46,8 @@ const leaks = (s) => [...String(s)].some((c) => ALPHABET.includes(c));
  *  the characters the model typed, which are not the page's. */
 const beyond = (text, pipe) => String(text).split(pipe).join("");
 const register = (value = VALUE) => _setRegistryForTest([{ name: NAME, value }]);
+/** Runs `f` with `value` registered in place of VALUE, restoring VALUE after. */
+const under = async (value, f) => { register(value); try { return await f(); } finally { register(); } };
 register();
 
 /** The registry and the config made unreadable for `f`, then restored. */
@@ -340,10 +342,11 @@ const headerOf = (sent) => {
     return m ? { chars: Number(m[1]), lines: Number(m[2]), more: more ? Number(more[1]) : 0 } : null;
 };
 /** What the read returned under its header: the text between the header and the loop's own lines. */
-const bodyOf = (sent) => sent.split("\n\n").slice(1).join("\n\n");
+/** The read's text: after the header, before the bracketed notes the loop appends (a view's pointer, the step budget). */
+const bodyOf = (sent) => sent.split("\n\n").slice(1).join("\n\n").split("\n\n[")[0];
 
 test("unpiped read: two lengths of value give the same header (chars, lines, MORE) and the same text", T, async () => {
-    const [a, b] = [await derefRun(bodyWith(VALUE), ""), await derefRun(bodyWith(SHORT), "")];
+    const [a, b] = [await derefRun(bodyWith(VALUE), ""), await under(SHORT, () => derefRun(bodyWith(SHORT), ""))];
     assert.ok(headerOf(a.sent[0]), a.sent[0]);
     assert.deepEqual(headerOf(a.sent[0]), headerOf(b.sent[0]), `${a.sent[0].split("\n")[0]} | ${b.sent[0].split("\n")[0]}`);
     assert.equal(a.sent[0], b.sent[0]);
@@ -368,7 +371,7 @@ test("one text: the header's chars and lines are what `type` and `wc -c` read, a
 
 test("unpiped read: a whole past the clip counts its note over the masked text, and a value across the raw clip point leaves no fragment", T, async () => {
     const at = (value) => `${"x".repeat(12000 - 5)}${value}\n${"filler\n".repeat(50)}`;
-    const [a, b] = [await derefRun(at(VALUE), ""), await derefRun(at(SHORT), "")];
+    const [a, b] = [await derefRun(at(VALUE), ""), await under(SHORT, () => derefRun(at(SHORT), ""))];
     assert.ok(!leaks(a.sent[0]) && !leaks(b.sent[0]), `no fragment: ${JSON.stringify(a.sent[0].slice(11950, 12100))}`);
     const note = (s) => s.match(/\[first \d+ of (\d+) chars\]/)?.[1];
     assert.ok(note(a.sent[0]), "the read is clipped");
@@ -438,7 +441,7 @@ test("attached file, unpiped: masked before the clip, so a value across the raw 
     assert.ok(!leaks(r.sent[0]), JSON.stringify(r.sent[0].slice(11950, 12150)));
     assert.deepEqual(r.hook[0].innerScrub?.counts, { [NAME]: 1 });
     const note = (s) => s.match(/\[first \d+ of (\d+) chars\]/)?.[1];
-    assert.equal(note(r.sent[0]), note((await fileRun(text.replace(VALUE, SHORT), "")).sent[0]), "the clip note counts the masked file");
+    assert.equal(note(r.sent[0]), note((await under(SHORT, () => fileRun(text.replace(VALUE, SHORT), ""))).sent[0]), "the clip note counts the masked file");
 });
 
 test("attached file, unpiped: secrets that cannot be read fail the read closed", T, async () => {
@@ -448,7 +451,7 @@ test("attached file, unpiped: secrets that cannot be read fail the read closed",
 
 test("fetch_url, unpiped past its preview: the stored whole's length it reports is the masked length, and the whole is kept raw", T, async () => {
     const big = (value) => `${"filler line\n".repeat(600)}the key is ${value}\n`;
-    const [a, b] = [await fetchRun(big(VALUE), {}), await fetchRun(big(SHORT), {})];
+    const [a, b] = [await fetchRun(big(VALUE), {}), await under(SHORT, () => fetchRun(big(SHORT), {}))];
     assert.equal(typeof a.out.textChars, "number");
     assert.equal(a.out.textChars, b.out.textChars, "two lengths of value report one length");
     assert.equal(a.out.textChars, big(VALUE).replace(VALUE, MARK).length);
