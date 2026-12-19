@@ -259,6 +259,14 @@ test("HOST: a 10,000-character bundle id asks by subscript; an id sharing its fi
     assert.equal(JSON.stringify(sent), JSON.stringify([{ name: "search", arguments: { q: 10_000 }, stream: true }]), "only the exact id's call was sent");
 });
 
+test("HOST: the \"@page\" set is empty on a functionSurface run until the site-tool build: a call answers \"not one of this run's tools\", with no card and nothing sent", HT, async () => {
+    const js = `try { await ml.dynamicTools["@page"].search({ q: "x" }); return "ran"; } catch (e) { return [e.code, e.message]; }`;
+    const { text, asked, sent } = await isoRun(js);
+    assert.deepEqual(answerOf(text), ["Denied", `ml.dynamicTools: ${JSON.stringify("@page.search")} is not one of this run's tools`], text);
+    assert.equal(asked.length, 0, "no card");
+    assert.equal(sent.length, 0, "nothing sent");
+});
+
 test("HOST: a registered value in the tool's answer reaches the script as the session's fake", HT, async () => {
     const SECRET = "orchid-lantern-meridian-4471";
     const { text } = await isoRun(`const r = await ml.dynamicTools.srv1.search({ q: "x" }); return { raw: r.includes(${JSON.stringify(SECRET.slice(0, 10))} + ${JSON.stringify(SECRET.slice(10))}), fake: /^pass=RDCT[A-Za-z0-9]+$/.test(r) };`, {
