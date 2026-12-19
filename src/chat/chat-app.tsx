@@ -49,7 +49,7 @@ import { categoryOf } from "./dock-layout";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
 import { PageChip, PagePick, tabFocus } from "./page-chip";
-import { pagePickState } from "./page-pick";
+import { pagePickState } from "./page-pick-state";
 import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { useNarrow } from "./narrow";

@@ -1,8 +1,7 @@
 // page-pick.ts — what the composer's page chip says and may do for a session, as data: the chat page draws it with
-// `PagePick` (page-chip.tsx) and the phone gets it in `SessionChrome.pagePick`, so the two ask one question.
-
-import type { Principal, RuntimeInfo, SessionKey, SessionSummary } from "../session/session-host";
-import { mayCommand } from "./grants";
+// `PagePick` (page-chip.tsx) and the phone gets it in `SessionChrome.pagePick`, so the two ask one question. The phone
+// bundles this file, so it imports nothing outside the folders mobile/metro.config.js reads; the state itself is
+// worked out page-side (page-pick-state.ts).
 
 /** The longest page label the chip carries. A page title is the page's own text, of any length. */
 export const PAGE_LABEL_MAX = 80;
@@ -19,29 +18,6 @@ export interface PagePickState {
     canPick: boolean;
     /** The runtime can detach a run from its tab (`capabilities.detachTab`): the picker offers "No tab" to a run on one. */
     detachTab: boolean;
-}
-
-/**
- * The composer's page chip for a session, or null where there is none: an agent run on a runtime that runs one with no
- * tab (`capabilities.detachedResume`), or a run on a tab that the runtime can detach (`capabilities.detachTab`).
- * @param rt the session's runtime
- * @param key the session
- * @param summary its row
- * @param self this device
- */
-export function pagePickState(rt: RuntimeInfo | undefined, key: SessionKey, summary: SessionSummary | undefined, self: Principal | undefined): PagePickState | null {
-    if (!rt || !summary || summary.kind !== "agent") return null;
-    const onTab = summary.page?.tabId != null;
-    const detachTab = !!rt.capabilities.detachTab;
-    if (!rt.capabilities.detachedResume && !(detachTab && onTab)) return null;
-    const name = onTab ? summary.page!.title || hostOf(summary.page!.url) : "none";
-    return {
-        onTab,
-        label: name.length > PAGE_LABEL_MAX ? `${name.slice(0, PAGE_LABEL_MAX - 1)}…` : name,
-        busy: summary.status === "running" || summary.status === "waiting",
-        canPick: mayCommand(rt, "session.resume", { key, summary }, self),
-        detachTab,
-    };
 }
 
 /** A page's host, which is what tells two of someone's tabs apart in one line. Falls back to the whole string,

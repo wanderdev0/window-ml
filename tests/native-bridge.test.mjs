@@ -449,7 +449,8 @@ test("what a runtime keeps is worded PAGE-side, in binary units, so the app conv
 
 // --- the composer's page chip on the phone (`pagePick`) and a resume with no tab ---
 
-const { pagePickState, resumeBarShown, PAGE_LABEL_MAX } = await import("../src/chat/page-pick.ts");
+const { resumeBarShown, PAGE_LABEL_MAX } = await import("../src/chat/page-pick.ts");
+const { pagePickState } = await import("../src/chat/page-pick-state.ts");
 const { resumeTarget } = await import("../src/native/snapshot.ts");
 
 /** A runtime that runs an agent with no tab, and (`detach`) can take a run off its tab. */

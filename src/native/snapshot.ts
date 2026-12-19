@@ -6,7 +6,7 @@ import type { AgentTarget, Principal, RuntimeInfo, SessionKey, SessionSummary, S
 import { formatBytes } from "../resource/resource-model";
 import { mayCommand, mayStart, resumableHere } from "../chat/grants";
 import { noTabText, mayBringHere } from "../chat/no-tab";
-import { pagePickState } from "../chat/page-pick";
+import { pagePickState } from "../chat/page-pick-state";
 import type { AttentionRow, RuntimeStorageView, SessionChrome } from "./bridge";
 import { attentionCount, attentionItems, certItems, revokerItems, type CertState, type RevokerState } from "../chat/attention";
 
