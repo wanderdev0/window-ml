@@ -182,6 +182,20 @@ test("one array object at two places is two places: level 2 checks exactly what 
     assert.deepEqual(g2.children, [{ cls: "capped", chain: "g.items", drawn: 0, of: 100 }], "B is skipped, and says so");
 });
 
+test("a place is the whole path of bindings: item 0 of p.b under p#0 and under p#1 are two places, so the second spends the cap's remainder", () => {
+    // reviews-3's value (comment 7866202432): level 2 checks 150 + 50 of the two c's, so c[60] of the second is never
+    // checked; a place key without its outer place would give both q's one place and draw the second c whole
+    const bad = items(150, (i) => ({ v: i }));
+    bad[60] = { v: { not: "a scalar" } };
+    const v = { a: [{ b: [{ c: items(150, (i) => ({ v: i })) }] }, { b: [{ c: bad }] }] };
+    const { l2, drawn } = run(DEEP, v);
+    assert.deepEqual(l2.errors, []);
+    assert.match(l2.draws, /Text per q\.c \(200 of 300\)/);
+    const second = drawn.children[1].children[0];
+    assert.equal(second.children.filter((c) => !capped(c)).length, 50);
+    assert.deepEqual(second.children.at(-1), { cls: "capped", chain: "q.c", drawn: 50, of: 150 });
+});
+
 // --- the upgrade: a view compiled before the cap, drawn by this code ---
 
 test("upgrade: a run's view compiled before the cap (its answer said 50000) draws 200 and says 200 of 50000", () => {
