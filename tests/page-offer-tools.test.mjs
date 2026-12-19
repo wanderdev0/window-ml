@@ -108,6 +108,53 @@ test("requiresApproval true and false are both accepted by ml.offerTools and nei
     for (const t of read.tools) assert.deepEqual(Object.keys(t).sort(), HELD, `held fields of ${t.name}`);
 });
 
+// --- a direct post to the content script: its own check is the authority, whatever ml.offerTools filters first ---
+
+/** A payload nested `levels` objects deep, built without recursion. */
+const deep = (levels) => { let v = { leaf: 1 }; for (let i = 0; i < levels; i++) v = { a: v }; return v; };
+/** A list holding itself. */
+const cyclic = () => { const t = { name: "loop", capabilities: [] }; t.parameters = { self: t }; const l = [t]; t.parameters.list = l; return l; };
+/** Every payload a page can post past `ml.offerTools`: the posted `payload` field as it is. */
+const DIRECT = {
+    // 2,000 levels: about as deep as a post's structured clone carries; a deeper one overflows in the page's own postMessage.
+    "a tool nested 2,000 levels deep": { tools: [{ name: "deep", capabilities: [], parameters: deep(2_000) }] },
+    "a list nested 2,000 levels deep": { tools: (() => { let v = []; for (let i = 0; i < 2_000; i++) v = [v]; return v; })() },
+    "a __proto__ key in parameters": { tools: [{ name: "proto", capabilities: [], parameters: JSON.parse('{"__proto__":{"polluted":1}}') }] },
+    "a __proto__ key at a tool's root": { tools: [JSON.parse('{"name":"proto","capabilities":[],"__proto__":{"polluted":1}}')] },
+    "a list that holds itself": { tools: cyclic() },
+    "tools not a list": { tools: 5 },
+    "no tools": {},
+    "a payload that is a number": 5,
+    "a payload that is a string": "tools",
+    "no payload": undefined,
+};
+
+test("control: a post nested 50,000 levels deep never leaves the page: its own structured clone overflows", () => {
+    assert.throws(() => structuredClone(deep(50_000)), RangeError);
+    assert.doesNotThrow(() => structuredClone(deep(2_000)));
+});
+
+test("a direct OFFER_TOOLS_REQUEST of every refused shape is refused with a check text, clears what was held, and the next offer is still answered", T, async () => {
+    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
+    await flush();
+    const answers = [];
+    w.fromContent((e) => { if (e?.data?.type === "OFFER_TOOLS_RESPONSE") answers.push(e.data); });
+    let i = 0;
+    for (const [why, payload] of Object.entries(DIRECT)) {
+        assert.deepEqual(await w.ml.offerTools([SITE_TOOL()]), { offered: 1 }, `${why}: control, a valid offer is held before`);
+        const requestId = `direct${i++}`;
+        w.asInjected({ type: "OFFER_TOOLS_REQUEST", requestId, ...(payload === undefined ? {} : { payload }) });
+        assert.ok(await until(() => answers.some((a) => a.requestId === requestId)), `${why}: the content script answered`);
+        const a = answers.find((x) => x.requestId === requestId);
+        assert.equal(a.result, undefined, `${why}: accepted: ${JSON.stringify(a.result)}`);
+        assert.equal(typeof a.error, "string", `${why}: refused with a check text`);
+        assert.ok(a.error.length > 0 && a.error.length <= 200, `${why}: ${a.error}`);
+        const read = await w.fireRuntimeMessage({ type: "PAGE_TOOLS_READ" });
+        assert.deepEqual(JSON.parse(JSON.stringify(read?.tools ?? null)), [], `${why}: what was held before is cleared`);
+    }
+    assert.deepEqual(await w.ml.offerTools([SITE_TOOL()]), { offered: 1 }, "the content script still answers after every refused post");
+});
+
 // --- the worker's pull: a person-started run on tab 7 ---
 
 const SITE = { id: 7, windowId: 1, active: true, url: "https://site.example/report", title: "Report" };
@@ -165,6 +212,15 @@ test("a tab's answer carrying requiresApproval true is taken with the five field
     assert.equal(r.snap.p.pageTools?.origin, "https://site.example");
     assert.deepEqual(r.snap.p.pageTools.tools.map((t) => t.name), ["lookup", "lookup2"]);
     for (const t of r.snap.p.pageTools.tools) assert.deepEqual(Object.keys(t).sort(), HELD, `held fields of ${t.name}`);
+});
+
+test("an empty read stores no pageTools and writes no page-tools record: absent is the empty set", T, async () => {
+    const bg = worker({ answer: { tools: [] } });
+    const r = await started(bg);
+    bg.release();
+    assert.equal(r.reads, 1, "control: the worker read the tab once");
+    assert.equal("pageTools" in r.snap.p, false, `an empty read stored ${JSON.stringify(r.snap.p.pageTools)}`);
+    assert.deepEqual(r.records, []);
 });
 
 // --- a covered tab: no read, no record ---
