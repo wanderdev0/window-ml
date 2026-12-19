@@ -313,6 +313,10 @@ export async function serveWireCall(req: Partial<MlWireRequest> | null | undefin
  *  opened without one would match any document on the tab. */
 export type WireFrom = { kind: "offscreen" };
 
+/** A call from a detached task's code: the task the worker marked its client with ({@link markWireTask}), and when the
+ *  call reached the worker (epoch ms, the worker's clock). */
+export type CallTask = { id: string; arrivedAt: number };
+
 /** One open client: who may speak for it, the run it is for, its realm, and the page its `config()` describes. */
 export interface WireClient {
     from: WireFrom;
@@ -336,6 +340,10 @@ export interface WireClient {
     deadline?: { at: number; limitMs: number };
     /** Whether {@link anchorDeadline} has moved `deadline` to the cell's start: it moves once. */
     anchored?: boolean;
+    /** The detached task its code now runs as, set by the worker at the detach ({@link markWireTask}) and never by a
+     *  message: a nested ask from a marked client is that task's ask (sw-asks.ts `AskRequest.task`), not its step's. The
+     *  client is one cell's and closes when the cell returns, so the mark ends with it. */
+    task?: string;
 }
 
 const clients = new Map<string, WireClient>();   // state: plumbing — one in-flight cell each
@@ -366,6 +374,20 @@ export function openWireClient(c: { from: WireFrom; run: string | null; realm: W
     const calls = new Map<string, number>();
     clients.set(handle, { from: c.from, run: c.run, realm: c.realm, tabUrl: c.tabUrl ?? (() => ""), ...(c.run && c.step ? { step: { seq: c.step.seq, local: { ...c.step.local } } } : {}), budget: { left: STEP_BUDGET }, calls, ...(!c.run && c.tables ? { tables: c.tables } : {}), ...(c.deadline ? { deadline: { ...c.deadline } } : {}) });
     return { handle, close: () => { clients.delete(handle); }, calls: () => [...calls].map(([member, n]) => ({ member, calls: n })) };
+}
+
+/**
+ * Mark an open client as the code of a detached task: its later nested asks are that task's. Called only by the worker's
+ * own detach (a leased cell becoming a task), never for anything a message says; a client is marked once.
+ * @param handle the client the detached cell's calls carry
+ * @param task the task's id, as `detachTask` made it
+ * @returns whether it was marked: false for an unknown or closed handle, or one already marked
+ */
+export function markWireTask(handle: string, task: string): boolean {
+    const c = clients.get(handle);
+    if (!c || c.task !== undefined) return false;
+    c.task = task;
+    return true;
 }
 
 /**

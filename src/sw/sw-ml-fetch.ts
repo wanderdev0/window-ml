@@ -14,7 +14,7 @@
 // - No Markdown twin is requested (declared or derived): `markdown` is the asked URL's own body, negotiated or converted.
 // - Only a plain fetch: credentials, rendered and fresh are absent here, each needing its own consent path.
 
-import { WireError, type WireClient, type WireMember } from "./ml-wire-serve";
+import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { isWorkerRun } from "./sw-runs";
 import { raiseAsk } from "./sw-asks";
 import { judgeCall, fetchFacts } from "./sw-policies";
@@ -39,6 +39,8 @@ export interface FetchCallCtx {
     deadline?: { at: number; limitMs: number };
     /** Where in the cell's code the call was made, for the ask it raises (`AskSite`): display only. */
     site?: import("../ask-site").SiteOfCall;
+    /** The detached task the call is from, when its code's client is marked: its ask is that task's. */
+    task?: import("./ml-wire-serve").CallTask;
     /** Charge the answer's size to the code's one budget. */
     charge(chars: number): void;
 }
@@ -50,11 +52,12 @@ export type FetchAnswer = Pick<FetchResult, "url" | "status" | "ok" | "type" | "
  * The `fetch` member this client has, or undefined when it has none: only a client bound to a run the worker built.
  * @param client the wire client
  * @param charge its budget's meter
+ * @param task the detached task the call is from, when the client is marked
  */
-export function fetchMemberFor(client: WireClient, charge: (chars: number) => void): WireMember | undefined {
+export function fetchMemberFor(client: WireClient, charge: (chars: number) => void, task?: CallTask): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run)) return undefined;
-    const ctx = (): FetchCallCtx => ({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), charge });
+    const ctx = (): FetchCallCtx => ({ runId: run, realm: client.realm, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), charge });
     return { run: (url: unknown, opts?: unknown) => fetchCall(ctx(), [url, opts]), at: (site, url: unknown, opts?: unknown) => fetchCall({ ...ctx(), site: { ...site, call: "ml.fetch" } }, [url, opts]) };
 }
 
@@ -141,7 +144,7 @@ export async function fetchCall(ctx: FetchCallCtx, args: readonly unknown[]): Pr
     let askedNow = false;
     if (!cellFetchCovered(ctx.runId, url, spelled)) {
         if (!ctx.step) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) needs the person's approval, and this code has no step to ask on`);
-        const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}) });
+        const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: "fetch", consumer: "fetch", facts: fetchFacts(url, { spelled }), ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
         if (!o.allowed) throw new WireError("Denied", `ml.fetch(${JSON.stringify(url.slice(0, 200))}) was ${o.state === "denied" ? "declined" : `not approved (${o.note ?? o.state})`}`);
         grantRunFetch(ctx.runId, url, false);
         askedNow = true;

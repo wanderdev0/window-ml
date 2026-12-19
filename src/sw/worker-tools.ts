@@ -36,6 +36,7 @@ import { FILE_PREFIX } from "../pointers/token-prefixes";
 import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } from "../dom/dom";
 import { runPython } from "./sw-python";
 import { leaseCell, pyKernelBusy, type PyDetached } from "./sw-python-task";
+import { markWireTask } from "./ml-wire-serve";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
@@ -609,6 +610,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     // The person's cap on a detached task (DevTools Settings), read at the call and sent with the cell.
     const detachedMaxMs = leased ? await detachedCapMs() : undefined;
     let attached = true;
+    // The cell's wire client, marked as the task's at the detach: its later asks are the task's, not the step's.
+    let wireHandle: string | undefined;
     const onStdout = opts.onStdout && ((chunk: string, ts?: number) => { if (attached) opts.onStdout!(chunk, ts); });
     // The call's own grant, kept: the facts of its cell land on it, and a late answer's on a grant no step reads any more.
     const pyCall = ctx.pyCall;
@@ -623,7 +626,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         ...(onStdout ? { stream: onStdout } : {}),
         ...(ctx.pyCall?.inside ? { inside: true } : {}),
         ...(ctx.pyCall?.bridges ? { bridges: true } : {}),
-        ...(leased ? { cell: requestId, detachedMaxMs } : {}),
+        ...(leased ? { cell: requestId, detachedMaxMs, onWire: (h: string) => { wireHandle = h; } } : {}),
         ...(pyCall ? { onCellFacts: (f: { wire: { member: string; calls: number }[]; markSet: boolean }) => { pyCall.facts = { ...pyCall.facts, wire: f.wire, ...(f.markSet ? { markSet: true } : {}) }; } } : {}),
     });
     // What the cell answered, as the tool reads it. A late one's (once detached) is read with the call's grant gone, so
@@ -632,7 +635,7 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
     if (!leased) return shape(await call);
     const expectMs = typeof opts.expectMs === "number" && Number.isFinite(opts.expectMs) && opts.expectMs > 0 ? Math.floor(opts.expectMs) : null;
     const late = opts.late!;
-    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: () => { attached = false; },
+    const r = await leaseCell({ runId: ctx.runId, cell: requestId, code, ...(pyCall?.step ? { seq: pyCall.step.seq } : {}), expectMs, ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}), call, onDetach: (task) => { attached = false; if (wireHandle) markWireTask(wireHandle, task); },
         late: async (x) => { let res: Record<string, unknown>; try { res = shape(x); } catch (e) { return { status: "failed", text: (e as Error)?.message || String(e), result: null }; } return late(res); } });
     return (r as PyDetached).detached ? r as PyDetached : shape(r as Awaited<typeof call>);
 }

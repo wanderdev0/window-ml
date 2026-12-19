@@ -78,7 +78,7 @@ import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cel
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
-import { WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
+import { onSessionRelease, WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
@@ -104,7 +104,7 @@ import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerV
 import { topDocument } from "./worker-vision";
 import { capPageAnswer, capPageContext } from "./page-answer-caps";
 import { firstUserTurn } from "../agent/run-assembly";
-import { hostAsks, raiseAsk, stepAsks, type StepAsk } from "./sw-asks";
+import { hostAsks, hostTaskAsks, raiseAsk, stepAsks, type StepAsk } from "./sw-asks";
 import { ARRIVAL_ASK, ARRIVAL_DENIED } from "../contract";
 import { arrivalAnsweredText, arrivalNoBackText, arrivalDeniedText, clickDeniedText, arrivalWaitingText, arrivalHold, arrivalLine, arrivalSettled, arrivalVerdict, clearArrival, holdArrival, judgeTurnStart, unfragmented, watchArrivals, watchBetweenTurns } from "./nav-arrival";
 import { adoptOnTab } from "./adopt-run";
@@ -168,6 +168,42 @@ async function withShCalls(runId: string, seq: number | undefined, tool: () => P
 }
 
 const STREAM_EMIT_MS = 90;   // min gap between live `agent-stream` deltas — smooth enough to read, not a flood
+
+// A run's detached tasks' asks (docs/spec/ASYNC_CALLS.md, "Asks from a detached cell") are hosted once per run per worker,
+// from its first turn here until the run ends (its session released, the person's Stop and a closed tab's grace included),
+// never per turn: hosting again sweeps what is stored, which would settle an ask still waiting. A worker started since
+// has none, and the run's next turn hosts again, whose sweep settles what the old worker left.
+const taskAskHosts = new Map<string, () => void>();   // state: plumbing — each run's task-ask host by run id, until its release; dies with the worker, and the next turn hosts again
+onSessionRelease((runId) => {
+    const end = taskAskHosts.get(runId);
+    if (!end) return;
+    taskAskHosts.delete(runId);
+    end();
+});
+
+/**
+ * Host a run's detached tasks' asks, unless this worker already does. Each task ask is its own event, fanned to the
+ * surfaces that show the run, kept by the session index and replayed after a navigation, inside a turn or between turns;
+ * never to the page's window (content.ts keeps `ML_DEBUG_TO_PAGE` for the extension's own shell).
+ * @param runId the run
+ * @param o what the run's first turn here knew: its routing, whether nobody is attached, the tab it ran on (the run's
+ *   tab now is read at each event), the site that started it, whether it replays across pages, and whether the worker built it
+ */
+function hostRunTaskAsks(runId: string, o: { routing: "ui" | "both" | "external"; unattended: boolean; tabId: number; origin?: string; crossPage: boolean; byWorker: () => boolean }): void {
+    if (taskAskHosts.has(runId)) return;
+    taskAskHosts.set(runId, hostTaskAsks({
+        runId, routing: o.routing, unattended: o.unattended, keep: forStored,
+        emit: (ev, live) => {
+            const tabId = bgRuns.get(runId)?.tabId ?? o.tabId;
+            const event = { ...ev, id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 } };
+            const shown = { ...event, ask: live };
+            toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event: shown });
+            relayDebugEvent(tabId, shown, event);
+            ingestSessionEvent(event, { tabId, trusted: true, hosts: o.byWorker(), ...(o.origin ? { origin: o.origin } : {}) });
+            if (o.crossPage) bufferReplay(tabId, event);
+        },
+    }));
+}
 
 /**
  * Wait for a `navigate`'s destination to re-adopt the run, and say whether it stalled: nothing re-adopted within
@@ -1171,6 +1207,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             code: (seq) => cellCodeOf(lastStepEv.get(seq - seqBase)),
         });
         unhostAsks = () => { unhostTurnAsks(); if (stepsByRun.get(runId) === stepsOf) stepsByRun.delete(runId); };
+        // Its detached tasks' asks: hosted once for the run's life, not for this turn.
+        hostRunTaskAsks(runId, { routing: p.approvalRouting || "ui", unattended: !!p.unattended, tabId, ...(site ? { origin: site.origin } : {}), crossPage: p.crossPage !== false, byWorker });
         // Arrivals (nav-arrival.ts, docs/spec/POLICIES.md "judged on arrival"): every page the tab commits while this turn
         // runs is judged as the `fetch` consumer in its interactive mode, before the run re-adopts there. A hold is answered
         // by the person on a card raised under the step running then, or under the next call's step if none is.
@@ -1809,12 +1847,17 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const expectMs = execExpectMs((args as { expect_ms?: unknown }).expect_ms);
                             const canDebug = route.how === "cdp" || (!!(await getConfig()).cdp && await hasDebuggerPermission());
                             const docNow = execDoc;
-                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, how: route.how, canDebug, onStream,
+                            // The task this exec became at its detach, set by the lease alone: a served call after it asks as that
+                            // task's (sw-asks.ts `AskRequest.task`), stamped when it reached the worker.
+                            let isoTask: string | undefined;
+                            const taskNow = (): { task?: { id: string; arrivedAt: number } } => isoTask !== undefined ? { task: { id: isoTask, arrivedAt: Date.now() } } : {};
+                            const leased = await leaseExec<Awaited<ReturnType<typeof runIsolatedExec>>>({ runId, tabId, code: js, ...(call ? { seq: seqBase + call.seq } : {}), expectMs, how: route.how, canDebug, onStream, onDetach: (task) => { isoTask = task; },
                                 late: (r) => ({ status: r.result.startsWith("Error:") ? "failed" : "done", text: r.result, result: null }),
                                 run: async (ctl) => {
                             let shWaited = 0;
                             const sh = shCtx ? async (c: "run" | "read" | "put", a: unknown[]) => {
-                                const r = await ctl.inner(() => c === "run" ? shRun(shCtx, a) : c === "put" ? shPut(shCtx, a) : shRead(shCtx, a));
+                                const ctx = { ...shCtx, ...taskNow() };
+                                const r = await ctl.inner(() => c === "run" ? shRun(ctx, a) : c === "put" ? shPut(ctx, a) : shRead(ctx, a));
                                 // The script's world shares the page's DOM: an error's text crosses scrubbed, as a page's would.
                                 if ("error" in r) return { ...r, error: (await forPage({ error: r.error })).error };
                                 const w = "ok" in r ? (r.ok as { waitedMs?: unknown } | null)?.waitedMs : undefined;
@@ -1839,6 +1882,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // answer crosses faked, its error scrubbed, as ml.sh's does.
                             const dynOn = namesDynamicTools(js) && !!call && p.builtBy === "worker" && p.functionSurface === true && await getConfig().then((c) => c.functionSurface === true, () => false);
                             const dyn = dynOn && call ? async (a: [string, string, Record<string, unknown>]): Promise<IsoAnswer> => {
+                                const at = taskNow();
                                 // The switch at the CALL, as the wire reads it (sw-ml-wire.ts): turned off while the exec runs, no
                                 // card is raised and nothing is sent. A setting that cannot be read is off.
                                 if (!await getConfig().then((c) => c.functionSurface === true, () => false)) return { error: ISO_DYN_OFF, code: ISO_DYN_OFF };
@@ -1846,7 +1890,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                     // A run resumed after a worker restart holds its server tools' descriptors only: rebuilt here,
                                     // as a top-level call rebuilds them (python_exec, a worker tool, has them rebuilt before its cell).
                                     await ensureLocalTools(runId, p, tabId, tabUrlNow, pyMedia).catch(() => { /* the call answers that the tool is not the run's */ });
-                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, charge: () => {} }, a));
+                                    const text = await ctl.inner(() => dynamicToolCall({ runId, step: { seq: seqBase + call.seq }, ...at, charge: () => {} }, a));
                                     if (!forms) return { error: FORMS_UNREADABLE };
                                     return { ok: fakeValue(text, forms, true) };
                                 } catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error, ...(typeof (e as { code?: unknown })?.code === "string" ? { code: (e as { code: string }).code } : {}) }; }

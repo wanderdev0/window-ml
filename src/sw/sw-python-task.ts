@@ -179,8 +179,8 @@ export interface LeasedCell<R> {
     detachedMaxMs?: number;
     /** The cell's run in the sandbox, already sent. */
     call: Promise<R>;
-    /** Stop live output reaching the step, once it has detached. */
-    onDetach?: () => void;
+    /** Told the task's id once it has detached: stop live output reaching the step, and mark the cell's wire client. */
+    onDetach?: (task: string) => void;
     /** The result as the task's outcome, through the tool's own formatter. */
     late: (r: R) => Promise<TaskOutcome>;
 }
@@ -224,7 +224,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
                 tailAbsent: "", settled,
             } });
             holdKernel(o.runId, task, settled);
-            o.onDetach?.();
+            o.onDetach?.(task);
             recordRunLog(o.runId, { subsystem: "python", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}) } });
             const ring = await tailPyCell(o.cell).catch(() => null);
             const scrubbed = ring ? await forModel(pyTailText(ring, 20, OUTPUT_CAP.exec.default).text) : null;
