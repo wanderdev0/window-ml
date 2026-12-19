@@ -165,6 +165,14 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
         return;
     }
+    if (ev.kind === "agent-crashed") {
+        // The worker's word that the run's tab crashed (or, `crashed: false`, that it is no longer so). Only the worker
+        // may say it: `WORKER_ONLY_KINDS` keeps a page's copy from ever reaching this reducer (shell and worker both ask).
+        if (!s) return;
+        if (ev.crashed && typeof ev.tabId === "number") s.crashed = { tabId: ev.tabId }; else delete s.crashed;
+        s.lastTs = Math.max(s.lastTs, ev.ts); rev.value++;
+        return;
+    }
     if (!s) { queueOrphan(key, ev as unknown as MlDebugEvent); return; }
     if (ev.kind === "agent-site") s.site = ev.site;
     else if (ev.kind === "agent-person") s.person = true;
@@ -209,6 +217,8 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     const key = runtime ? `${runtime}:${input.session.hash}` : input.session.hash;
     if (WORKER_ONLY_KINDS.has(input.kind as SiteRunEvent["kind"])) { onSiteRunEvent(input as SiteRunEvent, key, runtime); return; }
     const ev = input as MlDebugEvent;
+    // A new turn's first sign of life (or a resume) ends what a crash said: the run is going again.
+    if (ev.kind === "agent" || ev.kind === "agent-step" || ev.kind === "session-resumed") { const c = sessionMap.get(key); if (c?.crashed) { delete c.crashed; rev.value++; } }
     // --- ml.agent runs (own session kind) ---
     if (ev.kind === "agent") {
         const prev = sessionMap.get(key);

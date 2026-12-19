@@ -21,6 +21,7 @@ import { STEP_BUDGETS } from "../../agent/step-budget";
 import { toHost } from "../parent-channel";
 import { imagesRefusal, promptLine } from "../../contract/contract-run";
 import { BringHereList, type Bringable } from "./card-bring";
+import { MOVE_SESSION_LABEL } from "./move-label";
 import { TurnChips, useTurnScan } from "../transcript/turn-scan-ui";
 
 // The composer's model control: a chip showing the run's model (the per-call pick, else the default) that
@@ -277,7 +278,7 @@ export function ComposerCard({ bring }: { bring?: { rows: Bringable[]; now?: num
                         <button type="button" role="tab" class={`card-mode-tab${bringing ? "" : " on"}`} aria-selected={!bringing}
                             onClick={() => setBringing(false)}>New task</button>
                         <button type="button" role="tab" class={`card-mode-tab card-mode-bring${bringing ? " on" : ""}`} aria-selected={bringing}
-                            onClick={() => setBringing(true)}>Move session</button>
+                            onClick={() => setBringing(true)}>{MOVE_SESSION_LABEL}</button>
                     </div>
                 ) : (
                     <span class="card-head-txt" title={appendRun ? (appendRun.title || promptLine(appendRun.task || "", appendRun.taskDisplay)) : undefined}>
