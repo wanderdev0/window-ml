@@ -46,7 +46,7 @@ export function scalarText(v: string | number | boolean | null): string {
  */
 export function renderView(tree: ViewNode, data: unknown): Drawn {
     const env = new Map<string, unknown>([["data", data]]);
-    const out = draw(tree, env, new Map());
+    const out = draw(tree, env, new Map([["data", ""]]), new Map());
     if (out.length !== 1) throw new Error("a view draws one root element");
     return out[0];
 }
@@ -66,26 +66,29 @@ function drawAttr(a: ViewAttr, env: Map<string, unknown>): DrawnAttr {
     return { cls: "verbatim", text: r.v, chain: a.chain.text };
 }
 
-/** Each `.map` node's share of VIEW_MAX_ITEMS: how many it has handed out, and how many each source array got. */
-type Budget = Map<ViewNode, { used: number; byArray: Map<unknown, number> }>;
+/** Each `.map` node's share of VIEW_MAX_ITEMS: how many it has handed out, and how many each place got. */
+type Budget = Map<ViewNode, { used: number; byPlace: Map<string, number> }>;
 
 /**
- * How many items of `arr` a `.map` node draws: the walk's own allotment (view-value.ts `checkAgainst`), which takes
- * items in document order until the node has VIEW_MAX_ITEMS in all, each source array once. An array drawn again (a
- * chain from `data` inside an outer iteration) draws the same items again.
+ * How many items a `.map` node draws at one place: the walk's own allotment (view-value.ts `checkAgainst`), which takes
+ * items in document order until the node has VIEW_MAX_ITEMS in all, each place once. A place is the binding of the
+ * iterated chain's root (`data` is one place, each item a `.map` drew is another), never the array's identity: the
+ * same array at two places counts twice, as the walk counts it, and a place drawn again (a chain from `data` inside an
+ * outer iteration) draws the same items again.
  */
-function allot(budget: Budget, n: ViewNode, arr: unknown[]): number {
+function allot(budget: Budget, n: ViewNode, place: string, length: number): number {
     let b = budget.get(n);
-    if (!b) budget.set(n, b = { used: 0, byArray: new Map() });
-    const had = b.byArray.get(arr);
+    if (!b) budget.set(n, b = { used: 0, byPlace: new Map() });
+    const had = b.byPlace.get(place);
     if (had !== undefined) return had;
-    const take = Math.min(arr.length, VIEW_MAX_ITEMS - b.used);
+    const take = Math.min(length, VIEW_MAX_ITEMS - b.used);
     b.used += take;
-    b.byArray.set(arr, take);
+    b.byPlace.set(place, take);
     return take;
 }
 
-function draw(n: ViewNode, env: Map<string, unknown>, budget: Budget): Drawn[] {
+/** `places` maps each bound root (`data`, a `.map` parameter) to the place of its binding, beside `env`. */
+function draw(n: ViewNode, env: Map<string, unknown>, places: Map<string, string>, budget: Budget): Drawn[] {
     switch (n.k) {
         case "lit": return [{ cls: "literal", text: n.text }];
         case "slot": {
@@ -99,15 +102,17 @@ function draw(n: ViewNode, env: Map<string, unknown>, budget: Budget): Drawn[] {
         case "map": {
             const r = resolve(n.over, env);
             if ("absent" in r || !Array.isArray(r.v)) throw new Error(`${n.over.text}: not an array (the level-2 check did not pass)`);
-            const take = allot(budget, n, r.v);
-            const drawn = r.v.slice(0, take).flatMap(item => draw(n.body, new Map(env).set(n.param, item), budget));
+            const at = places.get(n.over.root) ?? "";
+            const take = allot(budget, n, at, r.v.length);
+            const drawn = r.v.slice(0, take).flatMap((item, k) =>
+                draw(n.body, new Map(env).set(n.param, item), new Map(places).set(n.param, `${at}/${n.over.text}#${k}`), budget));
             // never the cap drawn as the whole: a place cut, or skipped once the node's cap was spent, says so here
             return take < r.v.length ? [...drawn, { cls: "capped", chain: n.over.text, drawn: take, of: r.v.length }] : drawn;
         }
         case "el": {
             const attrs: Record<string, DrawnAttr> = {};
             for (const [k, a] of Object.entries(n.attrs)) attrs[k] = drawAttr(a, env);
-            const children = n.children.flatMap(c => draw(c, env, budget));
+            const children = n.children.flatMap(c => draw(c, env, places, budget));
             // a root fragment lays its children out as a Stack does (view-compile.ts)
             return [{ name: n.name === "<>" ? "Stack" : n.name, attrs, children }];
         }

@@ -58,12 +58,20 @@ test(`${CAP + 1} items draw ${CAP} and say "${CAP} of ${CAP + 1}" in the outline
     assert.deepEqual(drawn.children.at(-1), { cls: "capped", chain: "data.items", drawn: CAP, of: CAP + 1 });
 });
 
-test("a top-level N is the array's true length, read once: 50000 walks 200 items and says 200 of 50000", () => {
-    let reads = 0;
-    const arr = new Proxy(items(50000), { get(t, k, r) { if (typeof k === "string" && /^\d+$/.test(k)) reads++; return Reflect.get(t, k, r); } });
-    const l2 = checkAgainst(checkTemplate(FLAT), { items: arr });
-    assert.match(l2.draws, /Text per data\.items \(200 of 50000\)/);
-    assert.ok(reads <= CAP, `the walk read ${reads} items, past the cap`);
+/** An array that counts EVERY property get the walk makes on it (`length` and symbols included), not only index reads. */
+const counted = (arr, bump) => new Proxy(arr, { get(t, k, r) { bump(); return Reflect.get(t, k, r); } });
+
+test("a top-level N is the array's true length: 50000 walks 200 items and says 200 of 50000, with the gets of 201", () => {
+    const gets = (n) => {
+        let g = 0;
+        const l2 = checkAgainst(checkTemplate(FLAT), { items: counted(items(n), () => g++) });
+        return { g, l2 };
+    };
+    const small = gets(CAP + 1), big = gets(50000);
+    assert.match(big.l2.draws, /Text per data\.items \(200 of 50000\)/);
+    // the walk's work does not grow with N: every get counted, 50000 costs what 201 costs
+    assert.equal(big.g, small.g, `the walk made ${big.g} gets at 50000 against ${small.g} at ${CAP + 1}`);
+    assert.ok(big.g <= 3 * CAP, `the walk made ${big.g} gets, past 3 x the cap`);
 });
 
 // --- level 2 checks exactly the items drawn ---
@@ -116,17 +124,34 @@ test("(b) a later parent that truly has no children draws empty, with no capped 
 
 test("(c) depth 3 over wide arrays: the walk binds at most the cap per node, by count", () => {
     let reads = 0;
-    const wide = (n, f) => new Proxy(items(n, f), { get(t, k, r) { if (typeof k === "string" && /^\d+$/.test(k)) reads++; return Reflect.get(t, k, r); } });
+    const wide = (n, f) => counted(items(n, f), () => reads++);
     const v = { a: wide(60, () => ({ b: wide(60, () => ({ c: wide(60, (i) => ({ v: i })) })) })) };
     const l1 = checkTemplate(DEEP);
     const l2 = checkAgainst(l1, v);
     assert.deepEqual(l2.errors, []);
     for (const c of l2.counts.values()) assert.ok(c.n <= CAP, `a node bound ${c.n} items`);
     assert.deepEqual([...l2.counts.values()].map((c) => c.n), [60, 200, 200]);
-    assert.ok(reads <= 3 * CAP, `the walk read ${reads} array items for three nodes`);
+    // every get counted: at most 4 x the cap per node (one length per place, the loop's lengths, the items bound)
+    assert.ok(reads <= 3 * 4 * CAP, `the walk made ${reads} gets for three nodes`);
     assert.match(l2.draws, /Stack per data\.a \(60\)/);
     assert.match(l2.draws, /Stack per p\.b \(200 of 3600\)/);
     assert.match(l2.draws, /Text per q\.c \(200 of 12000\+\)/);
+});
+
+test("(c) depth 3 past the cap at every level: the walk's gets do not grow with the width", () => {
+    // one array per level shared by every item, so a width of 5000 is three arrays, not 5000 cubed objects
+    const gets = (n) => {
+        let g = 0;
+        const c = counted(items(n, (i) => ({ v: i })), () => g++);
+        const b = counted(items(n, () => ({ c })), () => g++);
+        const l2 = checkAgainst(checkTemplate(DEEP), { a: counted(items(n, () => ({ b })), () => g++) });
+        assert.deepEqual(l2.errors, []);
+        return { g, l2 };
+    };
+    const at250 = gets(250), at5000 = gets(5000);
+    assert.equal(at5000.g, at250.g, `the walk made ${at5000.g} gets at width 5000 against ${at250.g} at 250`);
+    assert.ok(at5000.g <= 3 * 4 * CAP, `the walk made ${at5000.g} gets for three nodes`);
+    assert.match(at5000.l2.draws, /Text per q\.c \(200 of 1000000\+\)/);
 });
 
 test("an array named from data inside an iteration draws the same items in every place", () => {
@@ -138,6 +163,23 @@ test("an array named from data inside an iteration draws the same items in every
         assert.equal(texts(row).length, 200);
         assert.deepEqual(row.children.at(-1), { cls: "capped", chain: "data.tags", drawn: 200, of: 250 });
     }
+});
+
+test("one array object at two places is two places: level 2 checks exactly what renderView draws, and a later parent past the cap is not drawn unchecked", () => {
+    // JSON.parse never shares an object, but a value from code may: groups [A, A, B] holds A twice
+    const A = { items: items(150) };
+    const B = { items: items(100) };
+    B.items[0] = { sku: { not: "a scalar" } };
+    const v = { groups: [A, A, B] };
+    const { l2, drawn } = run(NESTED, v);
+    assert.deepEqual(l2.errors, [], "B's items are past the node's cap: neither checked nor drawn");
+    assert.match(l2.draws, /Text per g\.items \(200 of 400\)/);
+    const [g0, g1, g2] = drawn.children;
+    assert.equal(texts(g0).length, 150);
+    assert.equal(g0.children.filter(capped).length, 0);
+    assert.equal(texts(g1).length, 50, "the second place of A takes what the cap has left");
+    assert.deepEqual(g1.children.at(-1), { cls: "capped", chain: "g.items", drawn: 50, of: 150 });
+    assert.deepEqual(g2.children, [{ cls: "capped", chain: "g.items", drawn: 0, of: 100 }], "B is skipped, and says so");
 });
 
 // --- the upgrade: a view compiled before the cap, drawn by this code ---
