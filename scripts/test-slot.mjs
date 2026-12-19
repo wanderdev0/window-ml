@@ -8,6 +8,7 @@
 //   node scripts/test-slot.mjs wait <ticket>                            block until it ends; its log's tail, its exit code
 //   node scripts/test-slot.mjs status                                   what runs, what waits, the last finished jobs
 //   node scripts/test-slot.mjs cancel <ticket>                          take a job out of the queue, or stop it
+//   node scripts/test-slot.mjs raise-floor                              write this copy's SCRIPT_VERSION as the queue's floor (never lowers; only from a copy equal to origin/main)
 //   node scripts/test-slot.mjs run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…>   wait for the slot in the FOREGROUND, then run it here
 //
 // Why: on 2026-11-08 nine `node --import tsx --test` runners from different sessions ran at once, 34 workers between
@@ -89,6 +90,7 @@ import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
+const REPO = path.resolve(path.dirname(SELF), "..");
 const GB = 1024 ** 3;
 /** A run's fixed memory before any run was measured: the runner, the loader and what every worker shares. */
 export const BASE_DEFAULT = GB;
@@ -151,6 +153,10 @@ const MEASURE_MIN_MS = 10_000;
 const ENV_NAMES = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "TERM", "TMPDIR", "FORCE_COLOR", "NO_COLOR", "NODE_OPTIONS", "DISPLAY"];
 const ENV_PREFIXES = ["E2E_", "BENCH_", "PW_", "PLAYWRIGHT_", "USE_ENV", "DEBUG"];
 const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
+/** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
+ *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
+ *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
+export const SCRIPT_VERSION = 1;
 
 /** The queue's folder: `TEST_SLOT_DIR`, else `~/.cache/window-ml/test-queue`. */
 export const slotDir = (env = process.env) => env.TEST_SLOT_DIR || path.join(os.homedir(), ".cache", "window-ml", "test-queue");
@@ -457,6 +463,71 @@ function writeState(dir, state) {
     fs.renameSync(tmp, file);
 }
 
+/** The queue folder's script-version floor: a plain non-negative integer, separate from queue.json because an old copy
+ *  rewrites queue.json without reading it. */
+const FLOOR_FILE = "script-version";
+
+// Queue folders whose unreadable or malformed floor has been named, once per process and folder.
+const floorWarned = new Set();
+
+/** The floor stored in `dir`: 0 when the file is missing (silently), unreadable or not a usable non-negative integer
+ *  (one warning per folder per process). A missing, unreadable or malformed floor never blocks a run. */
+export function readFloor(dir, warn = console.error) {
+    const file = path.join(dir, FLOOR_FILE);
+    const warnOnce = (why) => { if (floorWarned.has(dir)) return; floorWarned.add(dir); warn(`test-slot: ${why}; treating the floor as 0`); };
+    let text;
+    try { text = fs.readFileSync(file, "utf8"); }
+    catch (e) {
+        if (e?.code === "ENOENT") return 0;
+        warnOnce(`the queue's script-version floor at ${file} cannot be read (${e?.message ?? e})`);
+        return 0;
+    }
+    const t = text.trim(), n = /^\d+$/.test(t) ? Number(t) : NaN;
+    if (!Number.isSafeInteger(n)) {
+        warnOnce(`the queue's script-version floor at ${file} is not a non-negative integer (${JSON.stringify(text.slice(0, 40))})`);
+        return 0;
+    }
+    return n;
+}
+
+/** The line a copy below the queue's floor prints instead of queueing: this copy's version, the floor, and the one
+ *  command that updates the copy (merge main, not a re-clone). */
+export const versionRefusal = (floor, own = SCRIPT_VERSION) =>
+    `this copy of scripts/test-slot.mjs is version ${own}, below the queue's script-version floor of ${floor}: at least version ${floor} is required. Update it with \`git fetch origin && git merge origin/main\` (merge main into this clone, do not re-clone), then retry.`;
+
+/** Whether the working tree's `scripts/test-slot.mjs` equals origin/main's: null when it does, else why not. */
+export function copyAtMain(repo = REPO, run = execFileSync) {
+    try {
+        run("git", ["-C", repo, "diff", "--quiet", "origin/main", "--", "scripts/test-slot.mjs"], { stdio: ["ignore", "ignore", "pipe"] });
+        return null;
+    } catch (e) {
+        if (e?.status === 1) return `scripts/test-slot.mjs in ${repo} differs from origin/main's; merge main first and run raise-floor from a copy at main`;
+        const why = e?.stderr != null && String(e.stderr).trim() ? String(e.stderr).trim() : e?.message ?? String(e);
+        return `could not check scripts/test-slot.mjs against origin/main (git diff --quiet origin/main -- scripts/test-slot.mjs): ${why}`;
+    }
+}
+
+/** The line `raise-floor` prints: the old and new floor, or that the floor stays and nothing was written. */
+export const raiseFloorLine = (r, version = SCRIPT_VERSION) =>
+    r.written ? `test-slot: script-version floor ${r.old} -> ${r.now}` : `test-slot: script-version floor stays ${r.old} (this copy is version ${version}): nothing written`;
+
+/** Raise the queue's script-version floor to `version` (this copy's SCRIPT_VERSION), never lowering it, under the
+ *  queue's lock and by tmp+rename. Runs only from a copy equal to origin/main's: a branch's bump must merge before it
+ *  may refuse other lanes. Returns `{ old, now, written }`; when the check fails, `{ refused }` and nothing is written. */
+export function raiseFloor({ dir = slotDir(), version = SCRIPT_VERSION, repo = REPO, run = execFileSync, warn = console.error } = {}) {
+    const refused = copyAtMain(repo, run);
+    if (refused) return { refused };
+    fs.mkdirSync(dir, { recursive: true });
+    return withFileLock(path.join(dir, "queue.lock"), () => {
+        const old = readFloor(dir, warn);
+        if (version <= old) return { old, now: old, written: false };
+        const file = path.join(dir, FLOOR_FILE), tmp = `${file}.${process.pid}`;
+        fs.writeFileSync(tmp, `${version}\n`);
+        fs.renameSync(tmp, file);
+        return { old, now: version, written: true };
+    });
+}
+
 /** Every parsable line of the queue's prune archive, oldest first: one per pruned record. */
 function readPruned(dir) {
     let lines = [];
@@ -511,6 +582,20 @@ function warnLost(state, dir, warn = console.error) {
     warn(`test-slot: the record of ticket ${lost.ticket}, which ended ${age(lost.at)} ago, is gone from the queue. A clone whose test-slot.mjs is older than #2294 deleted it: that copy keeps only the newest ${KEEP_DONE} finished records, by submission order, so a record that ended minutes ago can be deleted. Merge main in that clone. An old copy prints 0 for: grep -c PRUNE_AGE_MS scripts/test-slot.mjs`);
 }
 
+/** Tickets already named as written by an unversioned copy, so each is named once per process. */
+const unversionedWarned = new Set();
+
+/** Name each LIVE ticket written by a copy with no integer `sv` (one that predates the version check), once per
+ *  process: that copy cannot refuse itself, so this one says so, naming the ticket and its clone. Nothing is refused,
+ *  cancelled or signalled; the queue is reaped as ever. */
+function warnUnversioned(state, dir, warn = console.error) {
+    for (const j of state.jobs) {
+        if (!["queued", "running"].includes(j.state) || Number.isInteger(j.sv) || unversionedWarned.has(j.ticket)) continue;
+        unversionedWarned.add(j.ticket);
+        warn(`test-slot: ticket ${j.ticket} (${j.state}) was written by an unversioned copy of scripts/test-slot.mjs, which predates the version check and will not notice the floor. Nothing is refused, cancelled or signalled. Merge main in ${j.clone ? home(j.clone) : "that clone"}.`);
+    }
+}
+
 /** Run `fn(state)` with the queue locked, reaping dead holders and starting the head job on the way out. A queue
  *  holding a stale writer's mark is reaped as ever, after {@link warnStale} names it once. */
 function withQueue(dir, fn, deps = {}) {
@@ -519,6 +604,7 @@ function withQueue(dir, fn, deps = {}) {
         const state = readState(dir);
         warnStale(state, dir, deps.warn);
         warnLost(state, dir, deps.warn);
+        warnUnversioned(state, dir, deps.warn);
         const out = fn(state);
         const reaped = reap(state, deps.probe, deps, dir);
         const started = startNext(state, dir, deps);
@@ -853,11 +939,15 @@ export function batchRefusal(state, want, dir, deps = {}, shape = null, cls = un
  * Put a job in the queue. A detached job with the same clone, command, head, working-tree hash and recorded environment
  * (`jobEnv`; and, for batch, the same declared workers) as one still QUEUED gets that one's ticket (`shared: true`): two
  * sessions asking for the same check get one run, with the longest `maxTimeMs` either asked for. A batch job
- * `batchRefusal` refuses is not queued: `{ refused }`, no ticket. `maxTimeMs` replaces the job's default cap
- * (`timeCapFor`).
+ * `batchRefusal` refuses is not queued: `{ refused }`, no ticket. A copy whose SCRIPT_VERSION is below the queue
+ * folder's `script-version` floor is refused the same way before the queue is read or written. `maxTimeMs` replaces the
+ * job's default cap (`timeCapFor`).
  * @param {{ cmd: string[], cwd?: string, kind?: "unit" | "e2e" | "batch", workers?: number, maxTimeMs?: number, mode?: "attached" | "detached", env?: object, dir?: string, deps?: object, tree?: object, runner?: object }} o
  */
 export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, maxTimeMs = null, mode = "detached", env = process.env, dir = slotDir(env), deps = {}, tree = treeState(cwd), runner = null }) {
+    // A copy below the queue's floor refuses before reading or writing the queue: nothing queued, nothing reaped.
+    const floor = readFloor(dir, deps.warn);
+    if (floor > SCRIPT_VERSION) return { refused: versionRefusal(floor), reaped: [] };
     // The environment a job will RUN with is part of what it is: two submits that differ only in E2E_MODEL run different
     // things, and sharing answered the second with the first's result (the join line only said "the same tree and
     // command"). `jobEnv` is the subset a detached job is actually given, secrets excluded; sorted, so the hash does not
@@ -880,7 +970,7 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
         if (same) { if (maxTimeMs) same.maxTimeMs = Math.max(same.maxTimeMs ?? 0, maxTimeMs); return { job: same, shared: true }; }
         const refused = kind === "batch" ? batchRefusal(state, workers, dir, deps, shape, cls) : null;
         if (refused) return { refused };
-        const job = { ticket, mode, kind, cmd, shape, ...(cls ? { class: cls } : {}), cwd, key, clone: tree.clone, head: tree.head, dirty: tree.dirty, by, state: "queued", submittedAt: new Date().toISOString(),
+        const job = { ticket, mode, kind, cmd, shape, ...(cls ? { class: cls } : {}), cwd, key, clone: tree.clone, head: tree.head, dirty: tree.dirty, by, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString(),
             ...(kind === "batch" ? { want: workers } : {}), ...(maxTimeMs ? { maxTimeMs } : {}),
             ...(mode === "detached" ? { env: jobEnv(env), log: path.join(dir, `${ticket}.log`) } : {}) };
         state.jobs.push(job);
@@ -1160,7 +1250,7 @@ async function runJob(ticket) {
 
 function printStatus(dir = slotDir()) {
     const { state } = withQueue(dir, () => undefined);
-    const row = (j) => `  ${j.ticket}  ${j.state.padEnd(9)} ${j.kind.padEnd(4)} ${j.mode.padEnd(8)} ${home(j.clone)}  ${cmdText(j.cmd)}`;
+    const row = (j) => `  ${j.ticket}  ${j.state.padEnd(9)} ${j.kind.padEnd(4)} ${j.mode.padEnd(8)} ${Number.isInteger(j.sv) ? "" : "unversioned copy  "}${home(j.clone)}  ${cmdText(j.cmd)}`;
     const running = state.jobs.filter((j) => j.state === "running"), queued = state.jobs.filter((j) => j.state === "queued");
     const done = state.jobs.filter((j) => !["queued", "running"].includes(j.state)).slice(-10);
     const slow = (j) => { const u = usualMsFor(j.kind, dir), ran = Date.now() - new Date(j.grantedAt).getTime(); return u && ran > SLOW_FACTOR * u ? `, SLOW: past ${SLOW_FACTOR}× its kind's usual ${mins(u)}` : ""; };
@@ -1203,5 +1293,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF) {
         const was = cancel(rest[0]);
         console.log(was ? `cancelled ${rest[0]} (was ${was})` : `no queued or running job ${rest[0]}`);
     } else if (op === "status") printStatus();
-    else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…> | wait <ticket> | status | cancel <ticket>"); process.exit(2); }
+    else if (op === "raise-floor") {
+        const r = raiseFloor();
+        if (r.refused) { console.error(`test-slot.mjs: raise-floor refused: ${r.refused}`); process.exit(2); }
+        console.log(raiseFloorLine(r));
+    } else { console.error("usage: test-slot.mjs submit|run [--kind unit|e2e|batch [--workers N]] [--max-time MIN] -- <command…> | wait <ticket> | status | cancel <ticket> | raise-floor"); process.exit(2); }
 }
