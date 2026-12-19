@@ -635,3 +635,29 @@ test("when the budget runs out partway, the file that pays is the later one in M
     assert.equal(stat(plain), "budget", "masked order: the secret-named file is read first, so the later one pays");
     ch.dispose();
 });
+
+test("two files whose names mask to one form: entries come in the order the cell first touched them, and the second one touched pays the budget, whatever the real paths sort as", { timeout: 30000 }, async () => {
+    const LOW = "sk-live-aaaaaaaaaaaaaaaa", HIGH = "sk-live-zzzzzzzzzzzzzzzz", MASKED = "[REDACTED:K]";
+    const r = rig({ forms: [{ find: LOW, put: MASKED }, { find: HIGH, put: MASKED }] });
+    const ch = r.chan();
+    const low = `${LOW}.txt`, high = `${HIGH}.txt`;
+    assert.ok(low < high, "the fixture: the real order is low, high");
+    // Fillers sort before the masked form (`A` < `[`), so the pair is read last: the eighth file fits, the ninth pays.
+    const filler = Array.from({ length: 7 }, (_, i) => `A${i}.txt`);
+    const half = BEFORE_FILE_MAX / 2 - 1024;
+    assert.ok(8 * 2 * half <= BEFORE_CELL_MAX && 9 * 2 * half > BEFORE_CELL_MAX, "the fixture: the ninth file read is the one the budget runs out on");
+    // The cell touches `high` first, then `low`: the reverse of the real order. Their sizes tell them apart in the line.
+    const sizes = { [high]: half, [low]: half - 100 };
+    const touched = [...filler, high, low];
+    for (const nm of touched) await write(ch, [[nm, body(sizes[nm] ?? half)]]);
+    const scope = ch.cellOpen();
+    for (const nm of touched) await write(ch, [[nm, "x".repeat((sizes[nm] ?? half) - 1) + "\n"]]);
+    const edits = await ch.cellClose(scope);
+    const pair = edits.files.filter((f) => f.path.includes(MASKED));
+    assert.equal(pair.length, 2, JSON.stringify(edits.files.map((f) => [f.path, f.stat])));
+    assert.equal(pair[0].path, pair[1].path, "the fixture: one masked name");
+    assert.deepEqual(pair.map((f) => f.after), [sizes[high], sizes[low]], "first touched first: `high` before `low`, against the real order");
+    assert.deepEqual(pair.map((f) => f.stat), [undefined, "budget"], "the second one touched pays");
+    assert.equal(edits.files.filter((f) => f.stat === "budget").length, 1);
+    ch.dispose();
+});

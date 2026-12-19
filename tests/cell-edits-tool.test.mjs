@@ -16,6 +16,9 @@ const PY = [{ name: "python_exec", args: { code: "print(1)" } }];
 /** The python_exec tool message the model was handed. */
 const toolText = (r) => r.toolResults.at(-1) ?? assert.fail("no tool result");
 
+/** The offscreen document's answer to a PY_RUN: `edits` ride on it only when the message asked (`msg.edits === true`, src/offscreen.ts), as the real one does. */
+const offscreenAnswer = (answer, edits = EDITS) => (msg) => (msg.edits === true ? { ...answer, edits } : answer);
+
 /** python_exec over a fake `ml` whose pythonExec answers `answer`. */
 function pyTool(answer) {
     const seen = {};
@@ -29,24 +32,37 @@ test("the pure line for the fixture is the one the rows below expect (guards the
     assert.equal(cellEditsLine(EDITS), LINE);
 });
 
-test("a worker python_exec whose offscreen answer carries edits: the content is the value, a blank line and the line, and no `edits` key is stored in the result or args", T, async () => {
-    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: 7, stdout: "", edits: EDITS }) });
+test("a worker python_exec whose offscreen answer carries edits: the content is the value, a blank line and the line, and no `edits` key is in the model's text, the step's stored result or the args", T, async () => {
+    const evs = [];
+    const r = await wireRun(async () => {}, { calls: PY, onEvent: (e) => evs.push(e), pyAnswer: offscreenAnswer({ ok: true, value: 7, stdout: "" }) });
     const t = toolText(r);
     // The host appends its own notes (a cell outside the dialect says it asked) after the tool's content: the line follows the value.
     assert.ok(t.startsWith(`7\n\n${LINE}`), t);
     assert.ok(!t.includes('"edits"'), "the raw edits are not in what the model reads");
     assert.ok(!JSON.stringify(r.asked).includes('"edits"'));
+    // The step's stored result (the `agent-step` event that carries it) is the text the model read: no key of the raw edits beside it.
+    const done = evs.filter((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.result !== undefined);
+    assert.equal(done.length, 1, "the fixture: one finished python_exec step");
+    assert.equal(typeof done[0].result, "string");
+    assert.ok(done[0].result.includes(LINE), "the fixture: the stored result is the one with the line");
+    assert.ok(!("edits" in done[0]) && !JSON.stringify(done[0]).includes('"edits"'), JSON.stringify(done[0]));
+});
+
+test("a worker python_exec asks for its cell's edits: the PY_RUN carries `edits: true` (the answer reads edits only when asked, as offscreen does)", T, async () => {
+    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: offscreenAnswer({ ok: true, value: 7, stdout: "" }) });
+    assert.equal(r.pyRuns.at(-1).edits, true);
+    assert.ok(toolText(r).includes(LINE), "and so the line is there");
 });
 
 test("the same on the error path: `Python error: boom` and the line", T, async () => {
-    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: false, error: "boom", stdout: "", edits: EDITS }) });
+    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: offscreenAnswer({ ok: false, error: "boom", stdout: "" }) });
     const t = toolText(r);
     assert.ok(t.startsWith("Python error: boom"), t);
     assert.ok(t.indexOf(`\n\n${LINE}`) > t.indexOf("boom"), t);
 });
 
 test("a None value, with edits, carries the line", T, async () => {
-    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: null, stdout: "", edits: EDITS }) });
+    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: offscreenAnswer({ ok: true, value: null, stdout: "" }) });
     assert.ok(toolText(r).includes(`\n\n${LINE}`), toolText(r));
 });
 
@@ -59,7 +75,7 @@ test("CONTROL (passes before the change): an answer with no `edits` gives conten
 
 test("an answer whose edits name no file the model may be told of gives content byte-identical to one with no edits", T, async () => {
     const a = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: 7, stdout: "" }) });
-    const b = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: 7, stdout: "", edits: { files: [] } }) });
+    const b = await wireRun(async () => {}, { calls: PY, pyAnswer: offscreenAnswer({ ok: true, value: 7, stdout: "" }, { files: [] }) });
     assert.equal(toolText(b), toolText(a));
 });
 
