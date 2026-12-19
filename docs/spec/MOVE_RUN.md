@@ -176,6 +176,33 @@ the tab through `rekeyRunInbox`: the inbox, so the person's answer to a gate (SE
 (INJECT_MESSAGE) from the restored tab reach the run (`background.ts` checks both against it), and the turn's tab cell,
 so its next page call, its events and its settle go to the restored tab. `tests/move-run.test.mjs` pins all of it.
 
+## A crash ends the turn
+
+Decided (Shane, 2026-12-19) on the crash pilot ([`crash-arms.ipynb`](../../notebooks/move-run/crash-arms/crash-arms.ipynb)):
+with one more sentence in the crash error telling the model to stop and tell the person (arm B), gemma4:31b still
+clearly failed act-form, as it did with today's error (arm A), so no wording of the error is relied on. The worker ends
+the turn at the first crash error and offers the person the move.
+
+- **The first crash error** is the first `PageUnreachable` of state `crashed` (`page-reachable.ts`) a turn's page call
+  meets, from whichever of its three places raises it: the refusal before a send (`refuseIfCrashed`), a send whose
+  channel went with a tab that reads unloaded (`delegateSend`), and the watch over a call in flight
+  (`watchWhileWaiting`). A crash of the Python or JavaScript sandbox is not one: no page is lost, and it keeps its own
+  handling.
+- **What the model is told.** The call that met the crash is answered with the crash error as today
+  (`reachabilityNote`), and that is the last thing the turn adds to the model's history: the loop asks the model for no
+  further step. The next turn adds nothing about the crash. If the person moved the run, the move's note (step 2 above)
+  is the only new line; if they reloaded the tab, the page context of that turn is the reloaded page's.
+- **A call already in flight.** Calls of the same step that were already sent settle as they would have: a page call on
+  the crashed tab meets the crash error itself, at once, and a call that never reaches the page (a fetch, a Python
+  cell) runs to its end and its answer is kept. A call of that step not yet sent is not sent; it is answered with one
+  fixed sentence saying the turn ended because the page crashed. The build PR names the row that pins that sentence.
+- **What the person sees.** The turn ends with the crash said on the person's surfaces for the session (the chat page,
+  a panel showing the run), with two actions: reload the tab, and move the run to another tab (the move above, from the
+  same picker). The crashed tab shows the browser's own crash page, not ours. Reloading does not start a turn; the run
+  waits for the person's next message, on the reloaded tab or wherever they moved it.
+- **A run with no tab** has no page to crash and is unchanged. A detached task of a run whose page crashed is the
+  build plan's to state before code.
+
 ## Security
 
 - **A page can never start a move.** Not a page that wants a run's context pulled onto itself, and not one that wants a
@@ -194,8 +221,8 @@ so its next page call, its events and its settle go to the restored tab. `tests/
 
 ## Open
 
-- Whether a crash ends the turn, or offers a move (the hook: the crashed branch in `delegate-send.ts` and
-  `page-reachable.ts`'s watch). To be decided on how models behave against the failing tool.
+- ~~Whether a crash ends the turn, or offers a move~~ **Decided** (2026-12-19): both, the turn ends and the move is
+  offered ([A crash ends the turn](#a-crash-ends-the-turn)); not yet built.
 - A move between runtimes (another browser through the hub), after this exists.
 - ~~A move from NO tab~~ **Built** (2026-11-25; [`TABLESS_RUN.md`](TABLESS_RUN.md), §As built, part 3): from the sentinel
   `NO_TAB` a move, between turns or between steps, skips the source tab's three steps (the leave note to its card and
