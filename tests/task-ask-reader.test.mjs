@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { foldTaskAsk, taskAsksAt, taskAskLook, KNOWN_TASK_ENDS } = await import("../src/task-asks.ts");
+const { foldTaskAsk, taskAsksAt, taskAskLook, taskAskLine, KNOWN_TASK_ENDS, TASK_ASK_ENDED } = await import("../src/task-asks.ts");
 
 const T0 = 1_766_000_000_000;
 const task = (id = "t1", step = 4) => ({ id, step, localStep: step, detachedAt: T0 - 1000 });
@@ -70,8 +70,11 @@ for (const [name, bad] of [
     ["a task step that is not an integer", ask({ task: { ...task(), step: 4.5 } })],
     ["a negative task step", ask({ task: { ...task(), step: -1 } })],
     ["a task step as a string", ask({ task: { ...task(), step: "4" } })],
-    ["an unknown state", ask({ state: "approved" })],
+    ["a state that is not a string", ask({ state: 7 })],
     ["no state", ask({ state: undefined })],
+    ["an empty state", ask({ state: "" })],
+    ["a state named like a prototype member (hasOwnProperty)", ask({ state: "hasOwnProperty" })],
+    ["a state named like a prototype member (valueOf)", ask({ state: "valueOf" })],
 ]) {
     test(`not held: ${name}`, () => {
         const held = new Map();
@@ -83,8 +86,30 @@ for (const [name, bad] of [
 test("a bad record does not disturb one already held under its id", () => {
     const held = new Map();
     foldTaskAsk(held, ask());
-    foldTaskAsk(held, ask({ state: "nonsense" }));
+    foldTaskAsk(held, ask({ state: 7 }));
     assert.equal(held.get("a1").state, "pending");
+});
+
+// --- a state this reader does not know: held, and drawn as ended ---
+
+// AskState is @unstable: a newer runtime may add a state. A record that vanished would hide that the ask happened, so
+// it is held and reads "Ended." with no buttons; every other refusal stays (a prototype-shaped state among them:
+// tests/redteam-task-ask-reader.test.mjs).
+test("an unknown state is held, and reads ended with no buttons even while its run is live and before its expiresAt", () => {
+    const held = new Map();
+    assert.equal(foldTaskAsk(held, ask({ state: "withdrawn" })), true);
+    const a = held.get("a1");
+    assert.equal(a.state, "withdrawn", "the raw state is kept, not normalised");
+    assert.equal(taskAskLook(a, { live: true, now: T0 }), "ended");
+    assert.equal(taskAskLine(a, "ended"), TASK_ASK_ENDED);
+});
+
+test("an unknown state settles a waiting ask under its id, and a replayed waiting record does not reopen it", () => {
+    const held = new Map();
+    foldTaskAsk(held, ask());
+    assert.equal(foldTaskAsk(held, ask({ state: "withdrawn" })), true);
+    assert.equal(foldTaskAsk(held, ask()), false);
+    assert.equal(held.get("a1").state, "withdrawn");
 });
 
 // --- the mark at the task's step, derived when read ---

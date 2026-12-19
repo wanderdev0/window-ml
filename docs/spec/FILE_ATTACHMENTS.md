@@ -1041,7 +1041,8 @@ preview, like any other exec value.
   and eviction are not a session's files' lifetime, and its `sha256` would read a whole file into memory. A file's
   version is minted at each commit. A transaction commits as ONE IndexedDB transaction over the files' nodes and bytes.
   A session's files are deleted with the session (the person deletes it, or the store evicts it with nothing archived),
-  kept when it is archived, and never at a run's end.
+  kept when it is archived, and never at a run's end. Files no session holds are swept ("The sweep of unheld files",
+  below).
 - **Two writers of one path: the last commit wins.** A commit applies its writes and name changes in order against
   what is stored when it commits, not when its files were opened. So two channels writing one path each replace it in
   turn, and the later commit's bytes stand; a pending write whose path another transaction renames or unlinks first
@@ -1062,10 +1063,8 @@ preview, like any other exec value.
   `agent_api_docs` is built from the JSDoc, which no switch filters, so the text and the value change together
   (`tests/ml-fs-names.test.mjs`).
   (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: BUILT 2026-12-18, a line
-  in the run's inbox (see "A worker evicted mid-file", above). (4) A sweep of files no session holds. It is not built
-  on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
-  files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
-  when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).
+  in the run's inbox (see "A worker evicted mid-file", above). (4) A sweep of files no session holds. BUILT
+  2026-12-18: "The sweep of unheld files", below.
 - **The name changes** (BUILT 2026-12-16, switched on with the file writes; `src/ml/ml-fs-names.ts`). `mkdir`,
   `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp` and `mkdtemp` are members with Node's signatures, options and
   error codes (`tests/ml-fs-names.test.mjs` runs one corpus on Node and on `ml.fs`). Each call is ONE transaction on
@@ -1082,6 +1081,59 @@ preview, like any other exec value.
   pending bytes count in the session's room (`statfs`'s `used` includes them) until `abortTx`, the exec's end
   (`FS_END`), a session switch, or the idle sweep (`FS_IDLE_MS`, 10 minutes, `src/session/fs-serve.ts`), which runs
   only at the next `ml.fs` call. The members above never leave one open: each aborts its own on failure.
+
+#### The sweep of unheld files
+
+A session's files are deleted with the session, but three paths can leave them behind: a delete whose files were not
+forgotten (the worker stopped between the two), an eviction whose forget is not awaited, and a run that ends with no
+saved session (a run never saved, a snapshot dropped at a browser restart). The sweep is the backstop for those; it
+changes none of them.
+
+- **When.** At most once a day, at worker start or on the hourly alarm (`files.sweep`, `defineJob`). The day's stamp
+  (`ml_files_sweep_at`, `chrome.storage.local`) is written when a pass STARTS, so a pass that is skipped or cut off is
+  not retried at every worker start that day.
+- **Only after the worker has loaded what it knows.** A pass waits for the saved runs, the session store and the
+  session index to load (`hydrationDone`). A source that cannot be awaited skips the pass.
+- **Which sessions are held.** A session is held when any of these says so: `liveHeldSessions` (a chat this worker
+  hosts, a saved session, a run the worker holds, starts or restored, an open tab's page), a row in the session index,
+  a run with a detached task (`taskRunIdsStrict`), or a Python worker the offscreen document keeps for it. The first
+  three are asked in the worker; a task table it cannot read, the list of tables or one run's, skips the pass
+  (`tasks-unknown`). The last is one message to the offscreen document, which answers run ids only, and only to a
+  sender that is this extension and has no tab (`sender.id === chrome.runtime.id && !sender.tab`). The sweep never
+  creates the offscreen document to ask: a pass that reaches that step has already opened it to read the archive.
+- **Archived sessions are held.** Their files stay local as the only copy. The archive is asked for every session it
+  holds (`hashes`), whole or not at all: no paging and no cap, and a partial or failed answer sweeps nothing. It is
+  asked twice, once after the candidates are chosen and again just before the deletes, so a session a backup restore
+  adds in between is kept.
+- **An age belt.** A session is swept only if nothing under it changed for 7 days: the newest of its files' and
+  folders' `mtimeMs` and of its lost entries' times of loss. The store sets both. A renamed file or folder gets the
+  rename's time; what was under a renamed folder keeps its own times, so the session's newest time still moves.
+- **The order.** Candidates are the sessions with files or lost entries that are not held. A pass with none reads no
+  archive and asks the offscreen document nothing; it has still written the day's stamp. Otherwise the archive is
+  read, the age is checked, the archive is read again and the offscreen document is asked once. Then, before EACH
+  delete, the worker's own terms are asked again, fresh (`liveHeldSessions`, the index row, `taskRunIdsStrict`), so a
+  session that becomes held between two deletes of one pass keeps its files. A held session is never a candidate, so a
+  session being archived (written to the archive before it leaves the store) or brought back (written to the store
+  before it leaves the archive) is held at every check.
+- **What it records.** `files/sweep` when a pass starts; `files/swept` per session deleted, ONE record and no
+  `files/delete` beside it (the sweep deletes through the store, not through `forgetAgentFiles`), with the session's
+  id as `key` the way `run-state/drop` and `files/delete` name a run's id, and its node count and bytes; then
+  `files/sweep-done`, with a count of sessions whose delete failed, or `files/sweep-skipped` with a reason slug
+  (`no-store`, `not-hydrated`, `archive-unavailable`, `archive-late`, `py-unknown`, `tasks-unknown`). No path, file
+  name, label or error text.
+
+Limits:
+
+- **A browser whose archive cannot open never sweeps.** Without the archive an archived session cannot be told from an
+  ended one.
+- **An archive that opens empty** (its storage was reset) reads as nothing archived, and the files of those sessions
+  go. The sessions themselves are already gone then.
+- **A removal does not reset the age.** A session whose last change was a removal ages from its newest remaining file.
+  The age is a belt, not the rule that keeps a session's files.
+- **One delete wide.** A session a backup restore adds to the archive after the second read and before its own delete
+  loses its local files.
+- **The test seed** (`seedAgentFilesForTest`) writes files before the run is registered as starting. It runs only in
+  tests.
 
 #### Space and mounts
 

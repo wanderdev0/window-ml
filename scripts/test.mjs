@@ -91,7 +91,7 @@ const GENRES = {
     // offscreen document's source for it, the synchronous channel Python's mount is served over, and the mount itself.
     files: {
         about: "/files: the ranged reader and its write side, the store of run-made files and its own hide check, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, and a session's own folder on the host",
-        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs", "agent-files-hide.test.mjs", "ranged-reader-names.test.mjs", "ranged-reader-rename-hidden.test.mjs", "ranged-reader-splice.test.mjs", "ranged-reader-store-hide.test.mjs", "hide-snapshot.test.mjs", "files-lost-line.test.mjs"],
+        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs", "agent-files-hide.test.mjs", "ranged-reader-names.test.mjs", "ranged-reader-rename-hidden.test.mjs", "ranged-reader-splice.test.mjs", "ranged-reader-store-hide.test.mjs", "hide-snapshot.test.mjs", "files-lost-line.test.mjs", "files-sweep.test.mjs", "files-sweep-offscreen.test.mjs", "files-sweep-tasks.test.mjs"],
     },
     // Backup and restore (docs/dev/backup.md): the file format and the keys, the storage-key inventory held to the sources,
     // the settings collect/preview/apply, the backup file over the archive's SQLite, and the sequence that drives them.
@@ -199,7 +199,7 @@ const GENRES = {
     // runner never sees; what is here is what runs without a device.
     mobile: {
         about: "the phone app (mobile/): its list, its attachments, its drafts, which sheet owns Back, the native bridge and search, its update check",
-        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-drafts.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs", "mobile-sheet-open.test.mjs",
+        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-backup.test.mjs", "mobile-drafts.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs", "mobile-sheet-open.test.mjs",
             "native-bridge.test.mjs", "native-search.test.mjs", "tap-feedback.test.mjs"],
     },
     // THE SESSION CONTRACT and the worker's side of it: what a runtime answers, what the index records, what a

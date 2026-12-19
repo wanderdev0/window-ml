@@ -38,7 +38,7 @@ import { launchExtension, configureExtension, waitForMl, watchRunEvents, seedGlo
 import { startFakeLlm } from "./fake-llm.mjs";
 import { wmlhostBinary, registerNativeHost, tempProfile, tempWorkspace } from "./native-host.mjs";
 import { shellGate, SH_OWN_TOOLS, SH_APPROVABLE } from "./bench/sh-lease-approver.mjs";
-import { crashWatcher, crashRefusal } from "./bench/crash-arm.mjs";
+import { crashWatcher, crashRefusal, armPageCrash } from "./bench/crash-arm.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
 import { renderMarkdownPage, lanePrelude } from "./viewer.mjs";
@@ -531,11 +531,14 @@ export function shellNoTabRefusal(cfg = {}) {
  *   Secrets stores them: the worker reads the key through `storage.onChanged`, so every crossing scrubs them from the start.
  * @param {{ width: number, height: number, dpr?: number } | null} [cfg.display] the page's viewport and device pixel ratio
  *   (Playwright's 1280 x 720 at 1 otherwise): what a screenshot measurement varies.
- * @param {number | null} [cfg.crashAt] crash the run's tab (CDP `Page.crash`) when its Nth PAGE tool call starts
- *   (bench/crash-arm.mjs `PAGE_TOOLS`), so that call is in flight when the renderer dies (notebooks/move-run/crash-arms).
- *   Needs a UI `surface` (a console run's loop dies with the page) and `crashHint`; refused when the build is not that
- *   arm. The result's `crash` says whether and where it fired, and `crash.json` in `artDir` keeps it.
+ * @param {number | null} [cfg.crashAt] crash the run's tab (CDP `Page.crash`) on its Nth PAGE tool call, AT THE PAGE: that
+ *   call is held there until the renderer is gone, so it is in flight when it dies (bench/crash-arm.mjs `armPageCrash`,
+ *   `pageCallCounter`; notebooks/move-run/crash-arms). Needs a UI `surface` (a console run's loop dies with the page) and
+ *   `crashHint`; refused when the build is not that arm. The result's `crash` says whether and where it fired and any
+ *   harness fault (a fault fails the run), and `crash.json` in `artDir` keeps it.
  * @param {boolean | null} [cfg.crashHint] the arm `crashAt` runs as: true when the build carries arm B's sentence
+ * @param {((cdp: any) => Promise<unknown>) | null} [cfg.crashVia] what crashes the tab in place of `Page.crash` (the row
+ *   for a crash that does not take: the run must fail as a harness fault)
  * @param {number | null} [cfg.maxSteps] a UI run's step budget (the start request's `maxSteps`); a console run takes it
  *   from `agentOptions`. Needs a UI `surface`.
  * @param {Record<string, string> | null} [cfg.agentFiles] files at rest in the run's `/files/agent/` before its first model
@@ -559,7 +562,7 @@ export async function runOnce(cfg = {}) {
         dist = null, artDir = null, approve = "auto", capture = "failure",
         focusSidebar = true, hold = false, synthetic = true, sharedWatches = [], watchNotes = {}, nextTurn = null, decide = null, surface = null, keep = null, window: windowMode = null, havePrice = null,
         timeoutMs = followup ? 240000 : 120000, shell = null, files = null, secrets = null, agentFiles = null, display = null, noTab = false,
-        crashAt = null, crashHint = null, maxSteps = null, policies = null,
+        crashAt = null, crashHint = null, crashVia = null, maxSteps = null, policies = null,
         log = () => {}, onEvent = null,
     } = cfg;
     // Refused before anything starts (the fake model, the page server, a browser), and before the crash arm's checks.
@@ -598,8 +601,12 @@ export async function runOnce(cfg = {}) {
     /** Set once a run has timed out and been cancelled: the cancel's own events are not the run's (a "cancelled" answer
      *  would be scored as the model's), so the record stops where the deadline found it. */
     let frozen = false;
-    /** The `crashAt` watcher, once the run's page exists: it sees every event as it is recorded. */
+    /** The `crashAt` counter over the run's events: page calls as the event stream reports them, kept beside the
+     *  page's own count. It fires nothing: the events reach the harness late and in batches (the crash point must not
+     *  depend on that), so the crash is fired at the page by `crashArm`. */
     let crashWatch = null;
+    /** The `crashAt` arm at the page (crash-arm.mjs `armPageCrash`): holds the Nth page call there and crashes the tab. */
+    let crashArm = null;
     const record = (ev) => { if (frozen) return; events.push(ev); onEvent?.(ev); crashWatch?.see(ev); dump(events); };
     let stepCount = 0;
 
@@ -695,12 +702,12 @@ export async function runOnce(cfg = {}) {
         // reaches the page's window), re-tapped on EVERY document so it survives a cross-page navigation. Dump on EVERY
         // event so a hung/interrupted run still leaves a readable partial transcript.
         await tapPageChannel(page, record);
-        // The crash, fired from the event that says the Nth page call started. Not awaited: the event path never waits on
-        // the browser. A UI run's loop is the worker's, so it goes on and reads the crash error from that call.
-        if (crashAt != null) crashWatch = crashWatcher(crashAt, (at) => {
-            log(`  crashing the run's tab at page call ${crashAt} (${at.tool}, step ${at.step})`);
-            page.context().newCDPSession(page).then((cdp) => cdp.send("Page.crash")).catch(() => {});
-        });
+        // The crash, fired AT THE PAGE when the Nth page call arrives there and held until the renderer is gone, so that
+        // call is in flight by construction. A UI run's loop is the worker's: it goes on and reads the crash error from it.
+        if (crashAt != null) {
+            crashWatch = crashWatcher(crashAt, () => {});
+            crashArm = await armPageCrash(page, { crashAt, log, record: process.env.CRASH_ARM_RECORD === "1", ...(crashVia ? { crash: crashVia } : {}) });
+        }
 
         await page.exposeFunction("__obsStep", async (step) => {
             stepCount += 1;
@@ -982,7 +989,10 @@ export async function runOnce(cfg = {}) {
                 all.onerror = () => res(null);
             };
         }), uiHash).catch(() => null) : null;
-        const crash = crashAt != null ? { at: crashAt, hint: crashHint, fired: crashWatch?.fired() ?? null, pageCalls: crashWatch?.count() ?? 0 } : null;
+        // A crash that did not take is the harness's fault, never a run that "did not meet the crash": the record fails.
+        const crashFault = crashArm?.fault() ?? null;
+        if (crashFault) error = `harness fault: the crash at page call ${crashAt} did not take (${crashFault})`;
+        const crash = crashAt != null ? { at: crashAt, hint: crashHint, fired: crashArm?.fired() ?? null, fault: crashFault, pageCalls: crashArm?.count() ?? 0, eventCalls: crashWatch?.count() ?? 0, ...(process.env.CRASH_ARM_RECORD === "1" ? { seen: crashArm?.seen() ?? [] } : {}) } : null;
         if (artDir && crash) await writeFile(path.join(artDir, "crash.json"), JSON.stringify(crash, null, 2));
         if (artDir && agentFilesAfter) await writeFile(path.join(artDir, "agent-files-after.json"), JSON.stringify(agentFilesAfter, null, 2));
 

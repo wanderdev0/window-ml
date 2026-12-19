@@ -158,11 +158,13 @@ export class AgentFiles {
         return b;
     }
 
-    /** Every session that has files here, for the orphan sweep. */
+    /** Every session that has files or discard notes here, for the sweep of unheld files: those with files first, in key order. */
     async sessions(): Promise<string[]> {
         const db = await this.open();
-        const keys = await done(db.transaction(NODES).objectStore(NODES).getAllKeys()) as unknown as [string, string][];
-        return [...new Set(keys.map((k) => k[0]))];
+        const tx = db.transaction([NODES, LOST]);
+        const keys = await done(tx.objectStore(NODES).getAllKeys()) as unknown as [string, string][];
+        const lost = await done(tx.objectStore(LOST).getAll()) as LostWrite[];
+        return [...new Set([...keys.map((k) => k[0]), ...lost.map((l) => l.session)])];
     }
 
     /**
@@ -281,15 +283,25 @@ export class AgentFiles {
 
     /** Delete every file and folder of a session: the session was deleted. Returns how many nodes went. */
     async forgetSession(session: string): Promise<number> {
+        return (await this.forgetSessionSized(session)).nodes;
+    }
+
+    /**
+     * Delete every file, folder and discard note of a session, as ONE transaction, and say what went: how many nodes, and
+     * the bytes of its files as stored, read in the same transaction as the delete.
+     * @param session the session
+     */
+    async forgetSessionSized(session: string): Promise<{ nodes: number; bytes: number }> {
         const db = await this.open();
         const tx = db.transaction([NODES, BLOBS, LOST], "readwrite");
         const nodes = tx.objectStore(NODES);
         const all = await done(nodes.index("session").getAll(session)) as AgentNode[];
-        for (const n of all) { if (n.blob) tx.objectStore(BLOBS).delete(n.blob); nodes.delete([session, n.path]); }
+        let bytes = 0;
+        for (const n of all) { if (n.kind === "file") bytes += n.size; if (n.blob) tx.objectStore(BLOBS).delete(n.blob); nodes.delete([session, n.path]); }
         const lost = tx.objectStore(LOST);
         for (const k of await done(lost.index("session").getAllKeys(session))) lost.delete(k);
         await committed(tx);
-        return all.length;
+        return { nodes: all.length, bytes };
     }
 
     /** Note a discarded write, keeping at most {@link LOST_KEPT} per session (the oldest go). */

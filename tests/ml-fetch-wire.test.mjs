@@ -79,14 +79,14 @@ let n = 0;
  * A run the worker built, with asks hosted and worker-tool state on a tab at {@link TAB}. `ctx(over)` is a caller as the
  * wire member builds it; `charged` holds what each answer was charged.
  */
-function run() {
+function run({ running = () => true } = {}) {
     const runId = `fetch-run-${++n}`;
     const ctl = new AbortController();
     runControllers.set(runId, ctl);
     turnByRun.set(runId, () => ({ origin: {} }));
     workerRunsStarting.add(runId);
     ensureRunState(runId, 3, () => TAB);
-    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running: () => true, waitMs: 5000 });
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 1, running, waitMs: 5000 });
     const charged = [];
     const ctx = (over = {}) => ({ runId, realm: "full", step: { seq: SEQ }, charge: (c) => charged.push(c), ...over });
     const close = () => { unhost(); ctl.abort(); runControllers.delete(runId); turnByRun.delete(runId); workerRunsStarting.delete(runId); dropWorkerTools(runId); };
@@ -150,6 +150,24 @@ test("code with no step to ask on is refused, never asked, and nothing is reques
         assert.match(a.message, /no step to ask on/);
         assert.equal(cards(r.runId), 0);
         assert.ok(!requests.includes(url));
+    } finally { r.close(); }
+});
+
+test("a card approved after its step ended fetches nothing; the code is refused with the raise-time note (the shape of e3's F2)", async () => {
+    let live = true;
+    const r = run({ running: () => live });
+    try {
+        const url = served("late.csv");
+        const p = outcome(fetchCall(r.ctx(), [url]));
+        for (let i = 0; i < 400 && !cards(r.runId); i++) await tick(5);
+        assert.equal(cards(r.runId), 1, "positive control: the card was raised while the step ran");
+        live = false;
+        await answerCard(r.runId, true);
+        const a = await p;
+        assert.equal(a.code, "Denied", JSON.stringify(a));
+        assert.match(a.message, /not approved \(no step of this run is running under that seq\)$/);
+        assert.ok(!requests.includes(url), "the URL was requested after its step ended");
+        assert.deepEqual(stepAsks(r.runId, SEQ).map((x) => x.state), ["ended"]);
     } finally { r.close(); }
 });
 
