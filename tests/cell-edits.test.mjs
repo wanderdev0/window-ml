@@ -102,6 +102,13 @@ test("a middle over the cap on one side only (a 500-line block replaced by one l
     assert.equal(f.stat, "lines");
 });
 
+test("a one-line file replaced by more than DIFF_MAX_LINES lines is stat-only 'lines', not an unbounded row list", () => {
+    const f = only(run([input("agent/a", side("old\n"), side(lines(3000)))]));
+    assert.equal(f.stat, "lines");
+    assert.equal(f.rows, undefined);
+    assert.equal(f.model, undefined);
+});
+
 test("a middle of exactly DIFF_MAX_LINES lines on each side still diffs", () => {
     const head = lines(10), tail = lines(10, (i) => `tail ${i}`);
     const a = lines(DIFF_MAX_LINES, (i) => `old ${i}`), b = lines(DIFF_MAX_LINES, (i) => `new ${i}`);
@@ -164,6 +171,19 @@ test("the model's counts are of the fake-masked sides", () => {
     const f = only(run([input("agent/c", side(`token=${SECRET}\nn=1\n`), side(`token=${SECRET}\nn=2\n`))]));
     assert.deepEqual(f.model, { added: 1, removed: 1 });
     assert.ok(!JSON.stringify(f.model).includes(SECRET));
+});
+
+test("the model's counts come from the fake form, not the star form: one registered value replaced by another of the same length is a change to the model", async () => {
+    const OTHER = "hunter3-very-secret-value";
+    assert.equal(OTHER.length, SECRET.length);
+    const [F1, F2] = await deriveFakes(key, [
+        { name: "PW", index: 0, find: SECRET, marker: "[REDACTED:PW]", put: "[REDACTED:PW]" },
+        { name: "PW2", index: 1, find: OTHER, marker: "[REDACTED:PW2]", put: "[REDACTED:PW2]" },
+    ]);
+    const f = only(run([input("agent/c", side(`token=${SECRET}\n`), side(`token=${OTHER}\n`))], { forms: [F1, F2] }));
+    assert.deepEqual(f.model, { added: 1, removed: 1 }, "the fakes differ");
+    assert.ok(!f.rows.some((r) => r.kind === "add" || r.kind === "del"), "the person's `*` form reads both as the same stars");
+    assert.ok(!JSON.stringify(f).includes(SECRET) && !JSON.stringify(f).includes(OTHER));
 });
 
 test("a form under FAKE_MIN reads `*` in both forms, so a change of only that value is still a change", () => {

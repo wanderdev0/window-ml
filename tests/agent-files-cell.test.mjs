@@ -129,6 +129,22 @@ test("rows are per session: another session's scope of the same id reads nothing
     assert.deepEqual(await store.cellRead("other", "A"), []);
 });
 
+test("a folder renamed in one cell: every file under it shows as gone at the old path and new at the new one", T, async () => {
+    const { store } = setup();
+    await store.commit("s", [{ op: "mkdir", path: "d" }, put("d/a", "aa"), put("d/b", "bbb")]);
+    await store.commit("s", [{ op: "rename", from: "d", to: "e" }], { scopes: ["A"] });
+    const m = byPath(await store.cellRead("s", "A"));
+    assert.deepEqual(Object.keys(m).sort(), ["d/a", "d/b", "e/a", "e/b"]);
+    for (const [p, size] of [["a", 2], ["b", 3]]) {
+        assert.equal(m[`d/${p}`].before.existed, true);
+        assert.equal(m[`d/${p}`].before.size, size);
+        assert.equal(m[`d/${p}`].after.existed, false);
+        assert.equal(m[`e/${p}`].before.existed, false);
+        assert.equal(m[`e/${p}`].after.existed, true);
+        assert.equal(m[`e/${p}`].after.size, size);
+    }
+});
+
 // --- what is kept: BEFORE_FILE_MAX and BEFORE_CELL_MAX ---
 
 test("a replaced file at BEFORE_FILE_MAX is kept; one byte over is not: its row is stat-only and its blob is deleted", T, async () => {

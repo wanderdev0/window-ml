@@ -7,6 +7,7 @@
 // controls that pin the gate while the store and the channel are built.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 
 const listeners = [];
 const workers = [];
@@ -27,6 +28,20 @@ globalThis.chrome = {
         sendMessage: () => Promise.resolve(undefined),
     },
 };
+// A crashed document's leftovers: a scope's BEFORE and CELLS rows seeded into the database the document will open at its start.
+const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
+globalThis.indexedDB = new IDBFactory();
+{
+    const { AgentFiles } = await import("../src/session/agent-files.ts");
+    const seed = new AgentFiles({ idb: globalThis.indexedDB });
+    await seed.commit("s", [{ op: "put", path: "a", data: new Blob(["old"]) }], { hidden: () => false });
+    await seed.commit("s", [{ op: "put", path: "a", data: new Blob(["new"]) }], { hidden: () => false, scopes: ["dead"] });
+}
+const rowsIn = async (name) => {
+    const db = await new Promise((res, rej) => { const r = globalThis.indexedDB.open("ml-agent-files"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    try { return await new Promise((res, rej) => { const r = db.transaction(name).objectStore(name).count(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); } finally { db.close(); }
+};
+const seeded = { before: await rowsIn("before"), cells: await rowsIn("cells") };
 await import("../src/offscreen.ts");
 const { setFilesReader } = await import("../src/python/files-host.ts");
 
@@ -66,6 +81,15 @@ async function cell(extra, sender = SW, { started = true } = {}) {
     return await answer;
 }
 const reset = () => { calls.open = 0; calls.close = []; calls.dispose = 0; };
+
+// --- a dead document's rows ---
+
+test("the document's start drops the BEFORE and CELLS rows a crashed document left", async () => {
+    assert.ok(seeded.before > 0 && seeded.cells > 0, `the seed left rows: ${JSON.stringify(seeded)}`);
+    await settle();
+    assert.equal(await rowsIn("before"), 0);
+    assert.equal(await rowsIn("cells"), 0);
+});
 
 // --- who may arm a scope ---
 

@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fsOver } from "./ml-fs-harness.mjs";
-import { BEFORE_CELL_MAX } from "../src/session/agent-files.ts";
+import { BEFORE_CELL_MAX, BEFORE_FILE_MAX } from "../src/session/agent-files.ts";
 
 const T = { timeout: 15000 };
 const enc = new TextEncoder();
@@ -130,6 +130,19 @@ test("a value the session holds is not in the edits the close builds", T, async 
     ch.dispose();
 });
 
+test("a file hidden after the cell wrote it, while the scope was open, is left out whole at the close", T, async () => {
+    let hide = false;
+    const r = rig({ hidden: (_s, p) => hide && p.includes("x") });
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["x", "one\n"], ["y", "two\n"]]);
+    hide = true;
+    const edits = await ch.cellClose(scope);
+    assert.deepEqual(edits.files.map((f) => f.path), ["agent/y"]);
+    assert.ok(!JSON.stringify(edits).includes("agent/x"), "no field names the hidden path");
+    ch.dispose();
+});
+
 // --- bounds: BEFORE_CELL_MAX across both sides ---
 
 test("a cell writing 9 MiB over many small files: cellClose returns, reads at most BEFORE_CELL_MAX from the store, and the surplus files are stat-only 'budget'", T, async () => {
@@ -163,6 +176,39 @@ test("the budget counts both sides: a cell that edits files whose before and aft
     assert.ok(edits);
     assert.ok(r.counted.bytes <= BEFORE_CELL_MAX, `read ${r.counted.bytes}`);
     assert.ok(edits.files.some((f) => f.stat === "budget"));
+    ch.dispose();
+});
+
+test("a small file grown to 2 MiB in one cell is stat-only 'large' and its after side is never read", T, async () => {
+    const r = rig();
+    await r.put(S, "agent/grow.txt", "small\n");
+    const ch = r.chan();
+    const scope = ch.cellOpen();
+    await write(ch, [["grow.txt", "g".repeat(2 * 1024 * 1024 - 1) + "\n"]]);
+    const edits = await ch.cellClose(scope);
+    const f = byPath(edits)["agent/grow.txt"];
+    assert.equal(f.stat, "large");
+    assert.equal(f.model, undefined);
+    assert.ok(r.counted.bytes < BEFORE_FILE_MAX, `read ${r.counted.bytes} bytes, the cap is ${BEFORE_FILE_MAX}`);
+    ch.dispose();
+});
+
+test("nine existing 1 MiB files overwritten in one cell: the ones past the 8 MiB budget are stat 'budget', never a diff from empty", T, async () => {
+    const r = rig();
+    const names = Array.from({ length: 9 }, (_, i) => `h${i}.txt`);
+    const line = (c) => c.repeat(BEFORE_FILE_MAX - 1) + "\n";
+    const ch = r.chan();
+    for (const nm of names) await write(ch, [[nm, line("o")]]);   // outside any scope; r.put writes one chunk, over FILES_CHUNK
+    const scope = ch.cellOpen();
+    // Small after sides, so the budget left when the ninth file (whose before copy was not kept) comes would still cover its after side.
+    for (const nm of names) await write(ch, [[nm, "n\n"]]);
+    const edits = await ch.cellClose(scope);
+    assert.equal(edits.files.length, 9);
+    assert.ok(edits.files.some((f) => f.stat === "budget"), "some file is over the budget");
+    for (const f of edits.files) {
+        if (f.stat) continue;
+        assert.ok(f.model.removed > 0, `${f.path} diffs from an empty before side: ${JSON.stringify(f.model)}`);
+    }
     ch.dispose();
 });
 
