@@ -91,6 +91,7 @@ import { pythonPrewarm, pythonExec, pythonInterrupt, relayPyStdout, deletePython
 import { focusLineFor } from "./sw/sw-focus";
 import { chatHashFor, openChatPage } from "./sw/sw-open-chat";
 import { eventSession, pageMayWrite, withoutPageWhy, WORKER_ONLY_KINDS, type WorkerClaim } from "./event-admission";   // what a page may add to a session the worker speaks for
+import { withoutStepEdits } from "./session/step-edits";   // a page's dump carries no step's `edits`
 import { fetchUrlFor, pageFetchCaller } from "./sw/sw-fetch-url";
 import { watchRedirects } from "./sw/sw-redirects";
 import { fetchImageDataUrl } from "./sw/sw-image-fetch";
@@ -1508,7 +1509,8 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 capturedAt: Date.now(),
                 tabId: tabId ?? null,
                 // Nor a start card's notice: it names the ask a decision is keyed by, which is the person's to answer.
-                debug: tabId != null ? (debugBuffer.get(tabId) || []).filter((ev) => workerClaimOf(ev) !== "owns" && !WORKER_ONLY_KINDS.has((ev as { kind?: string })?.kind as SiteRunEvent["kind"])) : [],
+                // Nor a step's `edits`, the person's diff rows of their files (step-edits.ts): a page gets nothing of them.
+                debug: tabId != null ? (debugBuffer.get(tabId) || []).filter((ev) => workerClaimOf(ev) !== "owns" && !WORKER_ONLY_KINDS.has((ev as { kind?: string })?.kind as SiteRunEvent["kind"])).map(withoutStepEdits) : [],
                 frames: recentFrames(),
                 stream: resourceStreamStatus(),
                 ps: await listLoadedModels().catch(() => null),

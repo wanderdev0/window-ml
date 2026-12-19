@@ -1163,6 +1163,10 @@
             "type": "number"
           }
         },
+        "edits": {
+          "description": "The person's rows of what a python_exec cell changed under `/files/agent/`, as the step stored them: each file's masked path (relative to `/files/`), its change, its sizes in bytes, and either its diff rows or why it shows sizes only (`stat`: the close's reason, `long` past the step's byte or row bound, `many` past the files that keep rows), and `more`, how many further files the cell changed. Paths and rows are masked as `/files` shows them, and a file hidden later keeps the rows it was stored with. The model never read these: it read the `[files:]` line at the end of modelResult (or `result`). Absent when the cell changed nothing, and in exports of steps stored before it was recorded (2026-12-19).",
+          "$ref": "#/$defs/StepEdits"
+        },
         "streamOutput": {
           "description": "Output the tool streamed as it worked, when it streamed.",
           "type": "string"
@@ -2787,6 +2791,171 @@
       "required": [
         "step",
         "seq"
+      ],
+      "additionalProperties": true
+    },
+    "StepEdits": {
+      "type": "object",
+      "description": "A python_exec step's `edits` field: the entries in masked-path order, and how many more the cell changed.",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepEdit"
+          }
+        },
+        "more": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "additionalProperties": true
+    },
+    "StepEdit": {
+      "type": "object",
+      "description": "One stored entry: the close's entry without the model's counts (the person's row counts its own rows).",
+      "properties": {
+        "path": {
+          "description": "Relative to `/files/` (`agent/a.py`), its names masked as `/files` shows them.",
+          "type": "string"
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "new",
+            "edited",
+            "deleted"
+          ]
+        },
+        "before": {
+          "description": "Sizes in bytes, of the side that exists.",
+          "type": "number"
+        },
+        "after": {
+          "type": "number"
+        },
+        "stat": {
+          "description": "Why there is no diff; absent when there is one.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "shared",
+                "binary",
+                "large",
+                "lines",
+                "budget",
+                "nocopy"
+              ]
+            },
+            {
+              "type": "string",
+              "const": "long"
+            },
+            {
+              "type": "string",
+              "const": "many"
+            }
+          ]
+        },
+        "rows": {
+          "description": "The person's rows, from the masked form, collapsed.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "same"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "a": {
+                    "type": "number"
+                  },
+                  "b": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text",
+                  "a",
+                  "b"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "del"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "a": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text",
+                  "a"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "add"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "b": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "text",
+                  "b"
+                ],
+                "additionalProperties": true
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "gap"
+                  },
+                  "skipped": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "skipped"
+                ],
+                "additionalProperties": true
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "path",
+        "change"
       ],
       "additionalProperties": true
     },

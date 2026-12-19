@@ -365,6 +365,10 @@ export interface DebugAgentStep extends DebugBase {
      *  line of names beside the output, never in its text. Same trust as `redactions` (SECRET_HANDLES.md, "Where no
      *  position can be carried"). */
     strippedInside?: Record<string, number>;
+    /** The person's rows of what a python_exec cell changed under `/files/agent/` (step-edits.ts; FILE_ATTACHMENTS.md, "A
+     *  cell's edits as diffs"), cut once when the step is stored. Only the worker writes it; a page's event has it removed
+     *  (event-admission.ts), a hub's wire and a page's dump never carry it, and no model reads it. */
+    edits?: import("../session/step-edits").StepEdits;
     /** LIVE partial output streamed by the tool as it runs (`ctx.stream` — console.log / print), for the
      *  in-flight Jupyter-style Out. A delta emit carries ONLY `{ step, seq, streamOutput }` (no `tool`) so the
      *  reducer patches it additively onto the pending row; the DONE (with `result`) supersedes it. */

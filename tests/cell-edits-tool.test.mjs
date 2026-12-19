@@ -136,7 +136,8 @@ test("the stored step carries the person's `edits`: every entry as the close gav
     await wireRun(async () => {}, { calls: PY, onEvent: (e) => evs.push(e), pyAnswer: offscreenAnswer({ ok: true, value: 7, stdout: "" }, WITH_ROWS) });
     const [st] = pySteps(evs);
     assert.ok(st, "the fixture: one finished python_exec step");
-    assert.deepEqual(st.edits, { files: [{ path: "agent/a.py", change: "edited", before: 3, after: 4, rows: ROWS }, { path: "agent/b.bin", change: "edited", before: 5, after: 6, stat: "binary" }] });
+    // As plain data: the event's objects were made in the worker's realm.
+    assert.deepEqual(JSON.parse(JSON.stringify(st.edits ?? null)), { files: [{ path: "agent/a.py", change: "edited", before: 3, after: 4, rows: ROWS }, { path: "agent/b.bin", change: "edited", before: 5, after: 6, stat: "binary" }] });
 });
 
 test("the rows never reach the model: no row text in any message of any model call, while the step stores them", T, async () => {

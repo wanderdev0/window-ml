@@ -42,6 +42,9 @@ import { annotatedConfig, resolveModel, shownModel } from "../model";
 import { askOutcomeLines, unaskedCalls, unaskedLines } from "../../shell/sh-call";
 import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
+import { type StepEdits } from "../../session/step-edits";
+import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
+import type { DiffRow } from "../../diff";
 import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
 import { settingValueLines } from "../../setting-text";
@@ -283,6 +286,25 @@ function attachedRows(display?: PromptDisplay): [string, string][] {
 
 /** What the sidebar says under a call whose result the resume wrote, word for word (the transcript and both exports). */
 const RESUME_RESULT_NOTE = "No result: the run stopped while this call ran, and the resume told the model so. It may or may not have taken effect.";
+/** A python_exec step's stored `edits` (step-edits.ts): each file the cell changed, with its diff or its sizes and why, in
+ *  the sidebar row's words. The `[files:]` line the model read stays in the Out above, unchanged. */
+function stepEditsBlock(st: { edits?: StepEdits }, d: Sink): void {
+    const e = st.edits;
+    if (!e?.files?.length) return;
+    d.details(stepEditsLabel(e), () => {
+        for (const f of e.files) {
+            // The path is outside text, and a masked name holds `*`: it goes in the code value, never the bold label.
+            d.inline("File", `${f.path} · ${stepEditNote(f)}`, { code: true });
+            if (f.rows?.length) d.code(diffText(f.rows), "diff");
+        }
+        if (e.more) d.note(`and ${e.more} more`, true);
+    });
+}
+
+/** Diff rows as unified-diff text: a sign and the line, a gap as a note of how many lines it skips. */
+const diffText = (rows: DiffRow[]): string => rows.map((r) => r.kind === "gap" ? `@@ ${r.skipped} unchanged line${r.skipped === 1 ? "" : "s"} @@`
+    : `${r.kind === "add" ? "+" : r.kind === "del" ? "-" : " "}${r.text}`).join("\n");
+
 /** The calls of a cut reply that never started, as a labelled block: tool names come from outside, so they are text in a block and never read as markdown. */
 function neverStartedBlock(st: { neverStarted?: string[] }, d: Sink): void {
     if (st.neverStarted?.length) d.block("Never started — not sent to the model after the resume", st.neverStarted.join("\n"));
@@ -590,6 +612,7 @@ function writeAgent(s: Session, d: Sink): void {
         // The AGENTS raw-view rule: when the model was fed MORE than the clean Out (an appended `@tool:<id>`
         // token line), the exact text it saw must stay recoverable — a collapsed disclosure beside the clean Out.
         if (st.modelResult && st.modelResult !== st.result) d.details("Out · raw (as the model saw it)", () => d.block("", st.modelResult!));
+        stepEditsBlock(st, d);
         // The result above is the line the RESUME gave the model, not the tool's: said beside it, with the calls that never started.
         if (st.resumeResult) d.note(RESUME_RESULT_NOTE);
         neverStartedBlock(st, d);

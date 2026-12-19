@@ -6,12 +6,14 @@
 // Rows: A the debug dump; B the four admission points of a page-sent event (ML_DEBUG_EVENT, ML_SESSION_EVENT, the sidebar
 // shell, the replay of a page's held events when its START_RUN registers the run); C a tripwire on the router's page-event
 // entry points; D the page-hosted loop's own step emit (a control). The extension-page reader's control (A2) needs a step the
-// worker wrote with `edits`, which only the slice's emit can produce, so it is a todo.
+// worker wrote with `edits`: a worker-built run's python_exec step, read back through the panel's replay.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import { withoutPageCuts } from "../src/event-admission.ts";
+import { withoutStepEdits } from "../src/session/step-edits.ts";
+import { wireRun, SITE } from "./ml-wire-harness.mjs";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground, pageKey, FakeMessageChannel, FakeMessageEvent } = require("./helpers");
@@ -62,8 +64,35 @@ test("DUMP_EVENTS: a page's answer carries no `edits` on any event", T, async ()
     for (const e of dump.data.debug) assert.equal("edits" in e, false, `an event of the dump carries \`edits\` (${e.kind})`);
 });
 
-test("DUMP_EVENTS: an extension page's reader of the buffer still gets `edits` of a step the worker wrote", { todo: "needs the slice's emit: only the worker can write a step with edits, and no test hook feeds the buffer one" }, () => {
-    assert.fail("write once python_exec's step event carries `edits`: run it on a worker-built run, read the panel's replay, expect the canary row");
+test("CONTROL: an extension page's reader of the buffer (the DevTools panel's replay) still gets `edits` of a step the worker wrote", T, async () => {
+    const answer = (msg) => (msg.edits === true ? { ok: true, value: 7, stdout: "", edits: EDITS } : { ok: true, value: 7, stdout: "" });
+    const { bg } = await wireRun(async () => {}, { calls: [{ name: "python_exec", args: { code: "print(1)" } }], pyAnswer: answer });
+    const panel = openPanel(bg, SITE.id);
+    await flush();
+    const replay = panel.messages.find((m) => Array.isArray(m?.replay))?.replay ?? assert.fail("no replay reached the panel");
+    const st = replay.find((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.result !== undefined);
+    assert.ok(st, "the fixture: the worker's finished python_exec step is in the tab's buffer");
+    assert.ok(JSON.stringify(st.edits ?? null).includes(CANARY), "the panel's replay lost the step's `edits`");
+});
+
+test("DUMP_EVENTS: the answer to a page maps every event it keeps through withoutStepEdits (the strip at the answer, beside the one at admission)", () => {
+    // No committed fixture puts a worker-written step with `edits` into a page's dump (the row above's run is the worker's
+    // own, which the dump leaves out), so the answer's strip is pinned here at its source and by the pure row below.
+    const src = read("src/background.ts");
+    const block = src.slice(src.indexOf('message.type === "DUMP_EVENTS"'), src.indexOf('message.type === "HOUSEKEEPING_REPORT"'));
+    assert.ok(block.length > 0, "the fixture: the DUMP_EVENTS block was found");
+    assert.match(block, /debug: tabId != null \? \(debugBuffer\.get\(tabId\) \|\| \[\]\)\.filter\([^\n]*\)\.map\(withoutStepEdits\)/, "the page's dump no longer strips `edits`");
+});
+
+test("withoutStepEdits removes a top-level `edits` and keeps the rest; it never edits the event it was given, and leaves a nested `edits`", () => {
+    const e = stepWithEdits("aaaa0009", { nested: { edits: 1 } });
+    const out = withoutStepEdits(e);
+    assert.equal("edits" in out, false);
+    assert.equal(out.result, "RESULT-KEPT");
+    assert.deepEqual(out.nested, { edits: 1 });
+    assert.deepEqual(e.edits, EDITS, "the given event was changed");
+    const none = ev("aaaa0010", "agent-step");
+    assert.equal(withoutStepEdits(none), none, "an event with no `edits` is passed through as it is");
 });
 
 // --- B: a page-sent step is admitted without `edits`, at each point it is admitted ---
