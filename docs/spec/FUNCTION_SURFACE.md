@@ -12,7 +12,8 @@ default; the rest PLANNED, its section below).
 `change_setting` and the person is always asked. A change never adds to the offer of a run already built: its top-level
 tools, and whether it has `ml.dynamicTools`, are those the worker assembled it with, kept on the run's record through
 every turn, resume and worker restart (a record with no value reads as off). Turning the switch off ends
-`ml.dynamicTools` at once for every run; the top-level offer stays as assembled.
+`ml.dynamicTools` at once for every run; the top-level offer stays as assembled. The switch is read at call entry
+(coordinator, 2026-12-19): a call whose card is already up when the switch goes off is still sent once allowed.
 
 ## What it is
 
