@@ -1586,7 +1586,9 @@ each settle writes one record, level `warn` unless allowed:
   `task-ask-refused` `limit`. A run's refusal records share the 200 per-run cap with its other records.
 
 The model reads these records through `ml.current.log`, without `key`, tab, origin or run (`currentLogRecords`); the
-cause it reads there is the one its cell's error already named.
+cause it reads there is the one its cell's error already named. Its view of the `ended` record has no `end`: `taskEnd`
+reaches the card and the export only, so the model reads `{ kind }`; the raw record the person's Execution log and the
+export read keeps `end`.
 
 A log written before `task-ask-refused` existed records a no-card refusal as `task-ask` `denied`, which cannot be told
 from a person's Deny. It is not migrated.
