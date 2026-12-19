@@ -10,10 +10,12 @@ defineState({
     describe: "The tab whose renderer crashed under one of this turn's page tool calls, which ends the turn after that step. Recorded only while the turn runs; cleared at its settle.",
     read: ({ runId }) => (runId ? crashedRuns.get(runId) : undefined),
 });
-/** The runs whose turn is running now: a crash is recorded only for one of them, so a send its turn left watched (a page
- *  read answered slow) that rejects after the turn settled latches nothing into the next turn, which may be on another
- *  tab. Same lifetime as the turn. */
-const liveTurns = new Set<string>();   // state: plumbing
+/** The turn each run is running now, by a number every turn's start takes afresh: a crash is recorded only for the turn
+ *  its send started in, so a send its turn left watched (a page read answered slow) that rejects after the turn settled
+ *  latches nothing into the next turn, which may be on another tab, even when that turn has already begun. Same
+ *  lifetime as the turn. */
+const liveTurns = new Map<string, number>();   // state: plumbing
+let turnCount = 0;   // state: plumbing
 
 /**
  * Whether a delegated message is one of a turn's page calls, so a crash under it ends the turn: a tool call (a `name`),
@@ -31,13 +33,25 @@ export function pageCallRun(msg: unknown): string | undefined {
 }
 
 /**
- * Record that a page call of a run met a crashed renderer on its tab, while that run's turn is live ({@link beginTurn}).
+ * The turn a delegated message is sent in, read when its send starts, for {@link noteCrash}.
+ * @param msg the delegated message
+ * @returns the live turn of the page call's run, or undefined when it is not a page call or its run has no live turn
+ */
+export function sendTurn(msg: unknown): number | undefined {
+    const runId = pageCallRun(msg);
+    return runId ? liveTurns.get(runId) : undefined;
+}
+
+/**
+ * Record that a page call of a run met a crashed renderer on its tab, when the turn its send started in
+ * ({@link sendTurn}) is still the run's live turn ({@link beginTurn}).
  * @param msg the delegated message (a page call, by {@link pageCallRun}; anything else is ignored)
  * @param tabId the tab that crashed
+ * @param turn the turn the send started in
  */
-export function noteCrash(msg: unknown, tabId: number): void {
+export function noteCrash(msg: unknown, tabId: number, turn: number | undefined): void {
     const runId = pageCallRun(msg);
-    if (runId && liveTurns.has(runId)) crashedRuns.set(runId, tabId);
+    if (runId && turn !== undefined && liveTurns.get(runId) === turn) crashedRuns.set(runId, tabId);
 }
 
 /**
@@ -51,7 +65,7 @@ export const crashedThisTurn = (runId: string): number | undefined => crashedRun
  * Start recording crashes for a run's turn, with none recorded: at the turn's start.
  * @param runId the run
  */
-export const beginTurn = (runId: string): void => { crashedRuns.delete(runId); liveTurns.add(runId); };
+export const beginTurn = (runId: string): void => { crashedRuns.delete(runId); liveTurns.set(runId, ++turnCount); };
 
 /**
  * Stop recording crashes for a run and forget its crash: at the turn's settle, after its result has gone out.
