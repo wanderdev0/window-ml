@@ -103,11 +103,15 @@ async function waiting(c, opts, callOpts) {
 const endedRecords = async (runId) => (await runLog.forRun(runId)).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended");
 /** Wait for the settle to land: the row cleared of its ask, or the time runs out. */
 async function settledOff(runId, id) { for (let i = 0; i < 40 && storedRow(runId, id)?.askWaiting; i++) await flush(); return !storedRow(runId, id)?.askWaiting; }
-/** A run whose task has an ask showing, then a restart: the new worker's sw-asks, nothing hosted. */
+/** A run whose task has an ask showing, then a restart: the new worker's sw-asks, nothing hosted. The old worker's rows
+ *  are moved to a run id no live copy of sw-asks has seen, as an eviction leaves them: the old copy stays loaded in this
+ *  process, and its end listener would otherwise settle the ask live. */
 async function leftWaiting(opts) {
-    const c = run();
-    const t = await waiting(c, opts);
-    const W = await restart(c);   // the old worker's host dies with it, unended, as an eviction leaves it
+    const old = run();
+    const t = await waiting(old, opts);
+    const c = { ...old, runId: `run-r-${++n}` };
+    session[`ml_tasks:${c.runId}`] = structuredClone(session[`ml_tasks:${old.runId}`]);
+    const W = await restart(old);
     return { c, t, W };
 }
 
@@ -160,8 +164,6 @@ test("read-back that orphans a Python cell past its cap settles its stored ask e
 test("UPGRADE: a row stored ENDED with an ask still waiting (as the code before this left it) is settled when it is read back, with no host", async () => {
     tailAnswer = { running: true, text: "" };
     const { c, t } = await leftWaiting();
-    await endTasks(c.runId);
-    await settledOff(c.runId, t.id);
     // The fixture: the old code's row, ended, its ask still on it.
     const rows = stored(c.runId);
     const ask = { id: "a" + "0".repeat(24), kind: "fetch", facts: FACTS, state: "pending", raisedAt: Date.now(), expiresAt: Date.now() + ASK_WAIT_MS, task: { id: t.id, seq: 4, step: 4, localStep: 4, detachedAt: Date.now() } };

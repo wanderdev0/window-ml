@@ -22,9 +22,10 @@ import type { ApprovalDecision, AskState, StepAsk } from "../contract";
 export type { AskState, StepAsk };
 import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
-import { recordRunLog } from "./sw-run-log";
+import { recordRunLog, runLog } from "./sw-run-log";
+import { flatDetail } from "../log/run-log";
 import { forStored } from "./sw-scrub";
-import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
+import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn } from "../ask-site";
 import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
@@ -558,12 +559,33 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
         const answeredAt = Date.now();
         const copy: StepAsk = { ...ask, state: "ended", taskEnd: end, answeredAt };
         try {
-            recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end } });
+            recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end, ask: ask.id } });
             run?.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
         } catch { /* the surface's failure loses its own event, never the caller's turn: the record is written first */ }
     }
     return taken.length;
 }
+
+/**
+ * Settle stored asks on rows that have ended, hosted or not, each once: an ask a record already names (an earlier
+ * worker's settle that died before its clear) is skipped. The records are flushed before this answers, so the caller
+ * clears the asks only once their records are kept.
+ * @param runId the run
+ * @param taken what was taken
+ * @returns how many were settled now
+ */
+async function settleEndedStored(runId: string, taken: StoredTaskAsk[]): Promise<number> {
+    const done = new Set((await runLog.forRun(runId)).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended").map((e) => flatDetail(e)?.ask).filter((a): a is string => typeof a === "string"));
+    const fresh = taken.filter((x) => !done.has(x.ask.id));
+    settleStored(runId, fresh);
+    await runLog.flush();
+    return fresh.length;
+}
+
+// An ended row's read-back asks are settled where the row is written, in sw-tasks, which cannot import this module. Registered
+// once the import cycle between the two has finished loading (sw-tasks may be mid-load as this runs, its slot not yet made):
+// no message is handled before then, and an empty slot settles and clears nothing.
+void Promise.resolve().then(() => settleEndedAsksWith(settleEndedStored));
 
 /**
  * Settle each task ask an earlier worker left waiting (ASYNC_CALLS.md, "After a worker eviction"): `ended`, with `taskEnd`
@@ -581,7 +603,7 @@ export function sweepTaskAsks(runId: string): Promise<number> {
     if (inFlight) return inFlight;
     // Hosted or not is decided when the read-back is done, not only now: the read can wait on the sandbox, and an unhost
     // meanwhile leaves the stored asks on their rows for the next host instead of closing them with no event.
-    const p = hydrateTasks(runId).then(() => (taskRuns.has(runId) ? settleStored(runId, takeReadTaskAsks(runId)) : 0), () => 0).finally(() => { sweeping.delete(runId); });
+    const p = hydrateTasks(runId).then(() => endedAsksSettled(runId)).then((ended) => ended + (taskRuns.has(runId) ? settleStored(runId, takeReadTaskAsks(runId)) : 0), () => 0).finally(() => { sweeping.delete(runId); });
     sweeping.set(runId, p);
     return p;
 }

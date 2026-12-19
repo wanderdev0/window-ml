@@ -334,6 +334,7 @@ async function restartedWithWaitingAsk(then) {
     const bg2 = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApprovePython: true, cdp: true, ...ON },
         siteGate: true, openTabs: [SITE], indexedDB: idb, local, session: structuredClone(run.bg.sessionStore),
+        onPyTail: () => ({ running: true, text: "" }),   // the cell runs on in the sandbox: the row is attached again, its ask waits
         onFetch: async (c) => {
             if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
             if (!c.url.includes("/chat/completions")) return jsonResponse({});
@@ -362,15 +363,16 @@ test("after a restart the run's next turn hosts it again: the ask the old worker
         await until(() => turns() > 0 && !bg2.context.__mlRunStateForTest().controllers.includes(hash));
     }));
 
-test("after a restart, the person's release before any turn settles the ask the old worker left waiting: no host is needed for it", T, () =>
+test("after a restart, the person's release before any turn clears the ask the old worker left waiting from its row, with its record: no host is needed for it", T, () =>
     restartedWithWaitingAsk(async (bg2, _turns, hash) => {
         const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
         const ok = await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
         assert.equal(ok.result?.ok ?? ok.ok, true, JSON.stringify(ok));
-        // No surface is fed it, and an answer to it finds nothing to run.
+        // The stored row no longer holds it (the helper waits for that), and an answer to it finds nothing to run.
         const ch = sessionChannel(bg2, hash);
-        await sleep(100);
-        assert.deepEqual(ch.pending(), [], "the session channel shows no waiting ask");
+        await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
+        const ended = (bg2.sessionStore.ml_run_log ?? []).filter((e) => e.kind === "task-ask" && e.reason === "ended" && e.detail?.ask === ask.id);
+        assert.equal(ended.length, 1, "one ended record names the ask");
         const answered = await ch.answer(ask, "approve");
         assert.equal(answered.data?.resolved, false, JSON.stringify(answered));
     }));

@@ -586,6 +586,7 @@ function persist(runId: string): void {
     const mine = tasks.get(runId);
     if (!mine) return;
     announceCounts(runId);
+    settleEndedReadAsks(runId);
     // Rows no read has got yet are never written over: this persist tries the read once more, and waits on it. The read
     // writes the union when it merges, or logs that the persists waiting on it were skipped.
     if (unread.has(runId) && !reading.has(runId)) void hydrateTasks(runId);
@@ -728,7 +729,8 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             ...(r.rest === true && r.status === "running" ? { rest: true as const } : {}),
             ...(storedAsk(r.askWaiting, r.id) ? { askWaiting: storedAsk(r.askWaiting, r.id)!, askRead: true as const } : {}) };
         if (r.status !== "running") {
-            // Ended: as it was. Its executor has nothing left to do.
+            // Ended: as it was. Its executor has nothing left to do. A waiting ask it kept is settled as the merge writes it.
+            if (base.askWaiting) changed = true;
             mine.set(r.id, { ...base, exec: { cancel: async () => ({ confirmed: true, text: "it had already ended." }), tail: () => null, tailAbsent: "", settled: new Promise<TaskOutcome>(() => { /* ended: never settles */ }) } });
             continue;
         }
@@ -908,6 +910,17 @@ export async function endTasks(runId: string, reason = "session-release", opts: 
     // is cancelled and not left to run to its ceiling with no run to take its result.
     if (!tasks.has(runId)) await hydrateTasks(runId);
     const mine = tasks.get(runId);
+    // A waiting ask an earlier worker stored goes with its row: settled `cancelled` (the run's end) or with its ended row's
+    // end, its record kept before the rows are removed.
+    const readAsks: StoredTaskAsk[] = [];
+    for (const t of endedAskSettler ? mine?.values() ?? [] : []) {
+        if (!t.askWaiting || !t.askRead || settlingAsks.has(t.askWaiting.id)) continue;
+        readAsks.push({ taskId: t.id, ask: t.askWaiting, end: t.status === "running" ? "cancelled" : storedAskEnd(t) });
+        t.askWaiting = undefined;
+        t.askRead = undefined;
+    }
+    if (readAsks.length && endedAskSettler) await endedAskSettler(runId, readAsks).catch(() => 0);
+    await endedAsksSettled(runId);   // the read-back's own settle of its ended rows, kept before the rows go too
     const kept = new Map<string, Task>();
     if (opts.keepUndelivered && mine) {
         const at = Date.now();
@@ -1028,12 +1041,70 @@ export function noteTaskAsk(runId: string, id: string, change: { askWaiting: Ste
     persist(runId);
 }
 
+let endedAskSettler: ((runId: string, taken: StoredTaskAsk[]) => Promise<number>) | undefined;   // state: plumbing — sw-asks' settle of ended rows' read-back asks, registered as it loads
+
+/**
+ * Register how an ended row's read-back asks are settled: sw-asks does, as it loads, since it imports this module and
+ * this one may not import it back.
+ * @param settle records each ask not yet recorded, flushed, and answers how many
+ */
+export function settleEndedAsksWith(settle: (runId: string, taken: StoredTaskAsk[]) => Promise<number>): void {
+    endedAskSettler = settle;
+}
+
+const settlingAsks = new Set<string>();   // state: plumbing — ids of read-back asks on ended rows whose settle is in flight, until it clears them
+const endedSettles = new Map<string, Promise<number>>();   // state: plumbing — each run's settle of ended rows' read-back asks in flight, for its sweep to wait on
+
+/**
+ * Settle each waiting ask read back on a row that has ended, at the write that keeps the ended row: hosted or not, before
+ * any turn, so no stored row is left ended with an ask a card still shows. The run-log record is written and flushed
+ * first, then the ask is cleared and the row written again, so a cleared ask always has its record; a record already
+ * naming the ask (an earlier worker's settle that died before its clear) is not written twice. A running row's ask is
+ * the host's sweep's ({@link takeReadTaskAsks}).
+ * @param runId the run
+ */
+function settleEndedReadAsks(runId: string): void {
+    const settle = endedAskSettler;
+    if (!settle) return;
+    const taken: StoredTaskAsk[] = [];
+    for (const t of tasks.get(runId)?.values() ?? []) {
+        if (!t.askWaiting || !t.askRead || t.status === "running" || settlingAsks.has(t.askWaiting.id)) continue;
+        settlingAsks.add(t.askWaiting.id);
+        taken.push({ taskId: t.id, ask: t.askWaiting, end: storedAskEnd(t) });
+    }
+    if (!taken.length) return;
+    const prior = endedSettles.get(runId) ?? Promise.resolve(0);
+    const p: Promise<number> = prior.then(() => settle(runId, taken)).then((n) => {
+        let cleared = false;
+        for (const { taskId, ask } of taken) {
+            const t = tasks.get(runId)?.get(taskId);
+            if (t?.askRead && t.askWaiting?.id === ask.id) { t.askWaiting = undefined; t.askRead = undefined; cleared = true; }
+        }
+        // Written again only when something was cleared, so a settle that clears nothing ends here.
+        if (cleared) persist(runId);
+        return n;
+    }, () => 0).finally(() => {
+        for (const { ask } of taken) settlingAsks.delete(ask.id);
+        if (endedSettles.get(runId) === p) endedSettles.delete(runId);
+    });
+    endedSettles.set(runId, p);
+}
+
+/**
+ * The settle of a run's ended rows' read-back asks in flight, or nothing: what the host's sweep waits on before it takes
+ * the running rows' asks, so an ended row's ask is settled once, by that settle.
+ * @param runId the run
+ */
+export function endedAsksSettled(runId: string): Promise<number> {
+    return endedSettles.get(runId) ?? Promise.resolve(0);
+}
+
 /**
  * Whether a run's table holds a waiting ask read back from storage that no sweep has taken yet.
  * @param runId the run
  */
 export function storedTaskAsksLeft(runId: string): boolean {
-    for (const t of tasks.get(runId)?.values() ?? []) if (t.askRead) return true;
+    for (const t of tasks.get(runId)?.values() ?? []) if (t.askRead && t.status === "running") return true;
     return false;
 }
 
@@ -1065,7 +1136,7 @@ function storedAskEnd(t: Task): StoredTaskAsk["end"] {
 export function takeReadTaskAsks(runId: string): StoredTaskAsk[] {
     const out: StoredTaskAsk[] = [];
     for (const t of tasks.get(runId)?.values() ?? []) {
-        if (!t.askWaiting || !t.askRead) continue;
+        if (!t.askWaiting || !t.askRead || t.status !== "running") continue;
         out.push({ taskId: t.id, ask: t.askWaiting, end: storedAskEnd(t) });
         t.askWaiting = undefined;
         t.askRead = undefined;
