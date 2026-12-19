@@ -25,6 +25,7 @@ node scripts/test-slot.mjs submit [--kind unit|e2e|batch] [--workers N] [--max-t
 node scripts/test-slot.mjs wait <ticket>                            # block until it ends; prints the log's tail, exits with its code
 node scripts/test-slot.mjs status                                   # what runs, what waits, the last finished jobs
 node scripts/test-slot.mjs cancel <ticket>                          # take a queued job out, or stop a running one
+node scripts/test-slot.mjs raise-floor                              # owner only, from a clone at main: write this copy's SCRIPT_VERSION as the queue's floor
 node scripts/test-slot.mjs run [--kind unit|e2e|batch] [--workers N] [--max-time MIN] -- <command…>      # wait in the FOREGROUND, then run the command here
 ```
 
@@ -100,6 +101,14 @@ group is stopped. Old records with no `pgid` are read as `pgid = pid` for a deta
 spawned `__job` detached), under the same guards as any `pgid`; an old attached record with no `pgid` is signalled by
 its recorded leader pid alone.
 
+## The script-version floor
+
+`scripts/test-slot.mjs` carries `SCRIPT_VERSION` at its top; the queue folder stores a floor in `script-version`, a plain non-negative integer in its own file (never a field of `queue.json`, which an old copy rewrites without reading it). A copy whose `SCRIPT_VERSION` is below the floor refuses to queue: `submit` and `run` exit 2, `acquire` throws `TEST_SLOT_REFUSED`, and the line names this copy's version, the floor, and the update command — `git fetch origin && git merge origin/main` (merge main into that clone, do not re-clone) — then says to retry. `submit` never writes the floor file.
+
+The floor is raised only by an explicit `node scripts/test-slot.mjs raise-floor`, run by the owner of the script from a clone at main after the version bump has merged. A branch copy must not raise it before merging: it would refuse every lane with no way to comply, and an abandoned branch would leave it raised. `raise-floor` refuses, writing nothing, when the working tree's copy differs from origin/main's (`git diff --quiet origin/main -- scripts/test-slot.mjs` exits 1) or when that check cannot run (says why); otherwise it takes the queue's lock, writes its `SCRIPT_VERSION` when above the stored floor by tmp+rename, never lowers, and prints old and new floor (`test-slot: script-version floor 0 -> 1`; at or below the floor it writes nothing and says `stays N`).
+
+A missing floor file means floor 0, silently; an unreadable or malformed one warns once per folder per process and is read as 0, so it never blocks a run. Only a well-formed integer above this copy's version refuses. `wait`, `cancel` and `status` never check the floor, so a stale copy can always cancel its ticket. Every job submitted by a versioned copy carries `sv`; a live ticket without an integer `sv` (written by a copy that predates the check) is named once in a warning and every such row is tagged `unversioned copy` in `status`, but nothing is refused, cancelled or signalled.
+
 ## Opt-outs
 
 - `CI` or `GITHUB_ACTIONS` set: no queue (the runner is a VM whose only job is the suite).
@@ -111,7 +120,7 @@ its recorded leader pid alone.
 ## State and sizing
 
 State lives in `~/.cache/window-ml/test-queue/` (`TEST_SLOT_DIR` overrides): `queue.json`, `<ticket>.log` per job,
-`footprints.jsonl` (each line has `runs`, the most runs that shared the machine with it, and `shape`, the command with the clone's path made
+`script-version` (the floor), `footprints.jsonl` (each line has `runs`, the most runs that shared the machine with it, and `shape`, the command with the clone's path made
 relative, so `scripts/test.mjs core` is one shape in every clone, and past 200 characters whole arguments ending `…+<n> #<hash>`;
 `class`, read from the whole command at submit; `perWorker` is still written, for comparison).
 
@@ -169,11 +178,12 @@ The process group stops everything that stays in the job's group. A descendant t
 session (setsid, a detached child — Playwright launches its Chromium detached) is outside the recorded group and is not
 reached, yet a cancel still ends Playwright's browsers because Playwright closes them on SIGTERM, measured gone at
 1.5 s and 4.5 s after the cancel. It covers only the runners above, in clones that have pulled it. A direct `node --import tsx --test <file>` does not
-queue, and a runner in a clone whose copy predates 2026-11-22 does worse than ignore the queue: it reaps this machine's
-queue under its own locale, reads live jobs as a reused pid and frees their slots (2026-11-29 14:07:28Z: two running
-suites `lost`, three waiting tickets `abandoned`, a run granted while both suites still ran). Before either, check
-`pgrep -f 'node --import tsx --test'` and wait if another run is going. A current copy names such a writer once per
-queue folder, and `grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must pull.
+queue. A copy below the script-version floor refuses to submit (see that section); one that predates the check and
+the 2026-11-22 fix does worse than ignore the queue: it reaps this machine's queue under its own locale, reads live
+jobs as a reused pid and frees their slots (2026-11-29 14:07:28Z: two running suites `lost`, three waiting tickets
+`abandoned`, a run granted while both suites still ran). Before either, check `pgrep -f 'node --import tsx --test'`
+and wait if another run is going, and merge main in that clone; a current copy names such a writer once per queue
+folder (`grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must pull).
 
 The zone does not travel in a record's `started` or its key: both are the writer's INHERITED-zone `ps` read (what every
 copy before 2026-12-03 compares them as — `started` as text before #2207, `startedKey` after), and `startedUtcKey`

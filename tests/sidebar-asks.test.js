@@ -275,3 +275,45 @@ test("the raw-argv toggle sits in the command block's toolbar beside copy, and s
     assert.match(block().textContent, /\["find","build","-name","a b"\]/, "the block now shows the argv as the model sent it");
     assert.equal(toggle().textContent, "command");
 });
+
+// --- `by`: a call a policy allowed while it waited ---
+
+test("by: a call a policy allowed while it waited names the policy on its row, as text; a malformed by reads as before", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("askby", "check the repo"));
+    const label = "<img src=x id=by-img> **git** is fine";
+    await w.dispatch(running("askby", [
+        ask({ state: "allowed", answeredAt: 4000, by: { policy: label } }),
+        ask({ id: "a1123456789abcdef01234567", state: "allowed", answeredAt: 4000, by: { policy: 7 } }),
+    ]));
+    await open(w);
+    await openStep(w);
+    const [named, odd] = [...w.shadow.querySelectorAll(".shc-entry .shc-row")];
+    assert.ok(named.textContent.includes(`allowed by the policy "${label}" after 3 s`), named.textContent);
+    assert.equal(w.shadow.querySelector("#by-img"), null, "the label is text, never markup");
+    assert.match(odd.textContent, /git.*allowed after 3 s/);
+    assert.doesNotMatch(odd.textContent, /policy/);
+});
+
+test("by: an answered non-call ask a policy allowed names it on its line under the step, as text, never markup", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("askbyf", "read the page"));
+    const label = "<img id=x> p";
+    await w.dispatch(running("askbyf", [ask({ kind: "fetch", facts: { url: "https://site.example/a" }, state: "allowed", answeredAt: 4000, by: { policy: label } })]));
+    await open(w);
+    const done = w.shadow.querySelector(".astep-ask-done");
+    assert.ok(done, "positive control: the answered ask draws its line");
+    assert.ok(done.textContent.includes(`allowed by the policy "${label}"`), done.textContent);
+    assert.equal(w.shadow.querySelector("#x"), null, "the label is text, never markup");
+});
+
+test("by: a denied ask that carries a `by` keeps the denied word on its line and names no policy", async () => {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart("askbyd", "read the page"));
+    await w.dispatch(running("askbyd", [ask({ kind: "fetch", facts: { url: "https://site.example/a" }, state: "denied", answeredAt: 4000, by: { policy: "no fetches" } })]));
+    await open(w);
+    const done = w.shadow.querySelector(".astep-ask-done");
+    assert.ok(done, "positive control: the answered ask draws its line");
+    assert.match(done.textContent, /: denied after 3 s/);
+    assert.doesNotMatch(done.textContent, /policy|no fetches/);
+});

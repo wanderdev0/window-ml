@@ -199,6 +199,63 @@ export async function screencast(/** @type {any} */ context, onFrame, { maxWidth
     };
 }
 
+/** The longest the new worker may take to appear after {@link seedGlobalPolicies} stops the old one. */
+const POLICY_SEED_WORKER_MS = 20000;
+
+/**
+ * Seed GLOBAL policies into a freshly launched extension, as the worker will read them: write `ml_policies_global`, stop the
+ * worker (the way DevTools' Stop does), wake a new one and point `ext.sw` at it. The worker reads storage once at its start, so
+ * the restart is what makes the seed count. Nothing is validated here: a malformed rule is written as given and the worker's
+ * own `validList` drops it, which the read-back (the POLICIES `list` op, the policy page's own read) then shows.
+ * Call it only on a profile the harness made itself, never a person's.
+ * @param {{ context: import("@playwright/test").BrowserContext, sw: any, extensionId: string }} ext the launch; `ext.sw` is replaced
+ * @param {{ consumer: string, effect: string, source: string, label: string }[] | null | undefined} rules the rules, in the order they are listed; none: nothing is touched
+ * @param {{ log?: (line: string) => void }} [opts]
+ * @returns {Promise<{ index: number, label: string, kept: boolean, id: string }[]>} one row per rule, by its position
+ * @throws {Error} `PolicySeedWorkerTimeout` when no working new worker appears within {@link POLICY_SEED_WORKER_MS}
+ */
+export async function seedGlobalPolicies(ext, rules, { log = () => {} } = {}) {
+    // No rules: no write and no restart, so a run without policies starts exactly as before the option.
+    if (!rules?.length) return [];
+    const now = Date.now();
+    // The id form the worker makes (`pol-<time base 36>-<seq base 36>`), with an `s` marking the harness's own.
+    const records = rules.map((r, i) => ({ id: `pol-${now.toString(36)}-s${i.toString(36)}`, scope: "global", consumer: r.consumer, effect: r.effect, source: r.source, label: r.label, origin: "person", created: now }));
+    await ext.sw.evaluate((/** @type {object[]} */ list) => chrome.storage.local.set({ ml_policies_global: list }), records);
+    // A marker in the live worker's memory: the new worker is the one that lacks it. (Playwright may hand back the SAME Worker
+    // object for the restarted worker, so identity cannot tell them apart.)
+    await ext.sw.evaluate(() => { /** @type {any} */ (globalThis).__seedRestartMark = true; });
+    const page = await ext.context.newPage();
+    try {
+        const cdp = await ext.context.newCDPSession(page);
+        await cdp.send("ServiceWorker.enable");
+        await cdp.send("ServiceWorker.stopAllWorkers");
+        // A stopped worker answers nothing until an extension page wakes it: load one (its own start-up talks to the worker).
+        await page.goto(`chrome-extension://${ext.extensionId}/popup.html`);
+        const deadline = Date.now() + POLICY_SEED_WORKER_MS;
+        let fresh = null, seen = "no worker listed";
+        while (!fresh && Date.now() < deadline) {
+            page.evaluate(() => chrome.runtime.sendMessage({ type: "POLICIES", payload: { op: "list" } })).catch(() => {});
+            for (const w of ext.context.serviceWorkers()) {
+                if (!w.url().startsWith(`chrome-extension://${ext.extensionId}/`)) continue;
+                const marked = await Promise.race([w.evaluate(() => /** @type {any} */ (globalThis).__seedRestartMark === true).catch((e) => `error: ${String(e).slice(0, 80)}`), new Promise((r) => setTimeout(() => r("no answer in 2 s"), 2000))]);
+                seen = `last answer ${marked}`;
+                if (marked === false) { fresh = w; break; }
+            }
+            if (!fresh) await new Promise((r) => setTimeout(r, 250));
+        }
+        if (!fresh) throw new Error(`PolicySeedWorkerTimeout: no restarted service worker answered within ${POLICY_SEED_WORKER_MS} ms of stopping the old one (${seen}); the run does not start`);
+        ext.sw = fresh;
+        // The worker's own read, awaited by the op: what it kept is what it lists.
+        const view = await page.evaluate(() => chrome.runtime.sendMessage({ type: "POLICIES", payload: { op: "list" } }));
+        // A read that failed says nothing about what was kept: never log every rule DROPPED on it.
+        if (!Array.isArray(view?.data?.global)) throw new Error(`PolicySeedReadBack: the restarted worker's policy list did not answer (${JSON.stringify(view)?.slice(0, 120)}); the run does not start`);
+        const held = new Set((view?.data?.global ?? []).map((/** @type {{ id: string }} */ p) => p.id));
+        const rows = records.map((r, index) => ({ index, label: String(rules[index]?.label ?? "").slice(0, 80), kept: held.has(r.id), id: r.id }));
+        for (const row of rows) log(`  seeded global policy [${row.index}] ${row.kept ? `KEPT ${records[row.index].effect} ${records[row.index].consumer}` : "DROPPED"} "${row.label}"`);
+        return rows;
+    } finally { await page.close().catch(() => {}); }
+}
+
 /** Write the extension's non-secret config (chatUrl / apiFormat / model / debugMode …) via the SW. */
 export async function configureExtension(/** @type {any} */ sw, /** @type {Record<string, unknown>} */ config) {
     await sw.evaluate((/** @type {any} */ cfg) => new Promise((r) => chrome.storage.sync.set(cfg, () => r(undefined))), config);

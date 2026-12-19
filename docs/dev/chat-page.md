@@ -856,6 +856,12 @@ retention and eviction, and it reaches every device as an upsert, so a pin made 
 back rather than left claiming a pin the runtime refused. A runtime with no `session.pin` keeps the device's pin
 alone.
 
+**Session groups** (`session-groups.ts`, `session-groups-ui.tsx`, `group-box.tsx`; spec
+[`SESSION_GROUPS.md`](../spec/SESSION_GROUPS.md), BUILT). A named, coloured, foldable bundle of sessions between
+Pinned and the runtimes, stored on this device only (`view.sessionGroups`, declared `never` in the state registry) and
+drawn with the tab picker's group box. Where a row is drawn is `homeOf` (needs you, pinned, group, runtime); dragging
+is `pin-reorder.ts` with a `Cross` option, so there is one drag system.
+
 **A session with news you have not seen is UNREAD** (`read-marks.ts` `isUnread`, `readState`, `view.read`): its title is
 bold in the list, and nothing else changes (the dot slot says what the run is doing, and an accent dot there was the
 same colour as a running one; there is no count, because the number of events a run emits is not one anybody wants read

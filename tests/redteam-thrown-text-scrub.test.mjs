@@ -7,7 +7,7 @@
 // any value the cut split. Each row here registers a generated value (never a literal) and asserts no whole value and
 // no fragment of it reaches the key or the model's text. A value at every offset across both cuts is enumerated for
 // one caller, not sampled.
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
@@ -23,6 +23,10 @@ const SECRET_NAME = "REG";
 const KEY_CUT = 200;
 const MODEL_CUT = 300;
 const THREW = /failed inside the extension/;
+
+/** The `ml-sessions` ports this file opens; an after() disconnects any a red row left open. */
+const openPorts = new Set();
+after(() => { for (const p of openPorts) p.disconnect(); openPorts.clear(); });
 
 /** A generated value of `len` characters from `alphabet` (no literal secret lives in this file). */
 function generatedValue(alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", len = 28) {
@@ -140,6 +144,7 @@ async function runDetachedExecThrow(value, offset) {
     bg.commit?.(7, { documentId: "doc-7", url: SITE_URL });
     bg.commit?.(8, { documentId: "doc-8", url: OTHER_URL });
     const port = bg.connect("ml-sessions", PAGE);
+    openPorts.add(port);
     port.send({ type: "sessions" });
     port.send({ type: "cmd", id: 900, command: { type: "agent.start", runtime: "local", task: "probe", maxSteps: 6, target: { kind: "detached" } } });
     assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 900)), "agent.start with no tab is answered");
@@ -150,16 +155,22 @@ async function runDetachedExecThrow(value, offset) {
     assert.ok(await until(() => !live() && bg.calls.filter((c) => c.url.includes("/chat/completions")).length >= 1), "the first turn ends");
     const sync = bg.context.chrome.storage.sync;
     const get = sync.get.bind(sync);
-    sync.get = (...a) => {
-        if (!armed || !/\btryReadonly\b/.test(new Error().stack)) return get(...a);
-        armed = false;
-        return Promise.reject(new Error(msg));
-    };
-    script.push({ name: "exec", args: { js: "1 + 1" } });
-    port.send({ type: "cmd", id: 1, command: { type: "session.send", session: { runtime: "local", hash }, text: "go on" } });
-    assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 1)), "the send is answered");
-    assert.ok(await until(() => !live()), "the second turn ends");
-    sync.get = get;
+    try {
+        sync.get = (...a) => {
+            if (!armed || !/\btryReadonly\b/.test(new Error().stack)) return get(...a);
+            armed = false;
+            return Promise.reject(new Error(msg));
+        };
+        script.push({ name: "exec", args: { js: "1 + 1" } });
+        port.send({ type: "cmd", id: 1, command: { type: "session.send", session: { runtime: "local", hash }, text: "go on" } });
+        assert.ok(await until(() => port.messages.some((m) => m.type === "result" && m.id === 1)), "the send is answered");
+        assert.ok(await until(() => !live()), "the second turn ends");
+    } finally {
+        // Restore the swap on a red row too; an earlier failure after `connect` is closed by the after() hook.
+        sync.get = get;
+        openPorts.delete(port);
+        port.disconnect();
+    }
     const log = JSON.parse(JSON.stringify((await bg.context.__mlRunLog.all()).filter((r) => r.run === hash)));
     return { log, bg, hash };
 }

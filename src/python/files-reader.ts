@@ -18,12 +18,24 @@ export const PATH_SHOWN_MAX = 200;
  * chose (a page's text it copied, say) can neither forge a second line nor step out of the quote and speak as the
  * worker. Past {@link PATH_SHOWN_MAX} characters the path is cut, and the line says how long it was.
  * @param p the path, as written
+ * @param max the most characters the whole quoted text may take, its count of a cut path included; absent, the cut is
+ *   {@link PATH_SHOWN_MAX} characters of the path, as errors quote one. Cut by character, never inside an escape.
+ * @param whole with `max`, how many characters the whole path has when `p` is only its start (a path stored cut)
  */
-export function quotedPath(p: string): string {
+export function quotedPath(p: string, max?: number, whole?: number): string {
     const chars = [...p];
-    const shown = (chars.length > PATH_SHOWN_MAX ? chars.slice(0, PATH_SHOWN_MAX).join("") : p)
-        .replace(PATH_ESCAPED, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`);
-    return chars.length > PATH_SHOWN_MAX ? `'${shown}'... (${chars.length} characters)` : `'${shown}'`;
+    const esc = (c: string): string => c.replace(PATH_ESCAPED, (x) => `\\u{${(x.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`);
+    if (max === undefined) {
+        const shown = (chars.length > PATH_SHOWN_MAX ? chars.slice(0, PATH_SHOWN_MAX).join("") : p).replace(PATH_ESCAPED, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`);
+        return chars.length > PATH_SHOWN_MAX ? `'${shown}'... (${chars.length} characters)` : `'${shown}'`;
+    }
+    const count = Math.max(whole ?? 0, chars.length);
+    const all = `'${chars.map(esc).join("")}'`;
+    if (count === chars.length && all.length <= max) return all;
+    const tail = `'... (${count} characters)`;
+    let shown = "";
+    for (const c of chars) { const e = esc(c); if (1 + shown.length + e.length + tail.length > max) break; shown += e; }
+    return `'${shown}${tail}`;
 }
 
 /** A Node-shaped file system error: what every refused call of the reader rejects with, and nothing else. */
@@ -150,6 +162,12 @@ export interface FilesChannel {
     abortTx(txn: Txn): Promise<void>;
     /** The channel's end (a kernel death, the worker gone): every descriptor closes and every open txn aborts. */
     dispose(): void;
+    /** Open a cell's edit scope on this channel: every commit through it while open keeps what it replaces for the
+     *  cell's diff (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). Returns the scope's id. */
+    cellOpen?(): string;
+    /** Close a scope: its edits, read and masked, then its rows dropped, however the close ends; null when this channel
+     *  did not open the scope under a session (it has no store, no session, or another channel opened it). */
+    cellClose?(scope: string): Promise<import("../session/cell-edits").CellEdits | null>;
 }
 
 /** The chunk bound: no single read or write between the reader and a front end moves more than this. */

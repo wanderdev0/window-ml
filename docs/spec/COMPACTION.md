@@ -22,6 +22,8 @@ assumption about it.
 
 The model can do part of this itself: [`AGENT_COMPACTION.md`](AGENT_COMPACTION.md) sketches a `collapse` operation over
 pointers, with the same stub format and a different trigger.
+[`TYPED_OUTPUT.md`](TYPED_OUTPUT.md) (a brainstorm) keeps tool output typed, so a view's text is rendered from the log's
+segments and a seen-ledger rather than copied from frozen strings.
 
 **Compaction manages the register only** (SESSION_HISTORY_STORE.md, "3a. The log and the register"): it writes a
 view of what the model is sent and never changes the session's log, what the person reads.

@@ -8,12 +8,7 @@ import type { RuntimeInfo, SessionSummary } from "../session/session-host";
 import { cursorTipOn } from "../sidebar/ui-kit";
 import type { ChatStore } from "./chat-store";
 import { mayCommand } from "./grants";
-
-/** A page's host, which is what tells two of someone's tabs apart in one line. Falls back to the whole string,
- *  because a runtime's `page.url` is untrusted input and may not parse. */
-function hostOf(url: string): string {
-    try { return new URL(url).host || url; } catch { return url; }
-}
+import { hostOf } from "./page-pick";
 
 /**
  * THE TAB A RUN IS DRIVING, said wherever that run is listed or opened.

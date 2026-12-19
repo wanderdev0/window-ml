@@ -38,6 +38,8 @@ export interface IsolatedBindings { reads: readonly PreRead[]; current?: ExecCur
     fs?: boolean;
     /** `ml.view` is bound: the call's server compiles its views against the run's own handles (sw-view-compile.ts). */
     view?: boolean;
+    /** `ml.dynamicTools` is bound: the call's server asks for and performs the run's server tools (sw-ml-dynamic.ts). */
+    dynamicTools?: boolean;
     /** `ml.settings()`'s entries, read for this exec (sw-change-setting.ts `settingEntries`); only in a run the worker built. */
     settings?: Record<string, unknown> }
 
@@ -47,16 +49,20 @@ export type IsolatedResult = { ok: true; value: string; logs: string[]; dropped:
 /** The read-only helpers an isolated exec is given, the page's own functions from the kit (isolated-kit.ts `helpers`). */
 export const ISOLATED_HELPERS = ["queryAll", "a11y", "pipe", "schema", "range"] as const;
 
+/** The code the worker answers an `ml.dynamicTools` call with once the switch is off in an exec that started with it on:
+ *  the world then throws the sentence for a member it lacks, naming the members it still has. */
+export const ISO_DYN_OFF = "FunctionSurfaceOff";
+
 /** The `ml` members an isolated exec is given; anything else throws a sentence saying so. */
-export const ISOLATED_ML_MEMBERS = ["current", "settings", "dereference", ...ISOLATED_HELPERS, "sh", "fs", "view"] as const;
+export const ISOLATED_ML_MEMBERS = ["current", "settings", "dereference", ...ISOLATED_HELPERS, "sh", "fs", "view", "dynamicTools"] as const;
 
 /**
- * The members one isolated exec is given: `current` only when it was read for it (or failed to be), `settings`, `sh`, `fs` and `view`
- * only when the worker bound them.
+ * The members one isolated exec is given: `current` only when it was read for it (or failed to be), `settings`, `sh`, `fs`,
+ * `view` and `dynamicTools` only when the worker bound them.
  * @param b what was bound
  */
 export const isolatedMembers = (b: IsolatedBindings): string[] =>
-    ISOLATED_ML_MEMBERS.filter((m) => (m !== "current" || b.current || b.currentError) && (m !== "settings" || b.settings) && (m !== "sh" || b.sh) && (m !== "fs" || b.fs) && (m !== "view" || b.view));
+    ISOLATED_ML_MEMBERS.filter((m) => (m !== "current" || b.current || b.currentError) && (m !== "settings" || b.settings) && (m !== "sh" || b.sh) && (m !== "fs" || b.fs) && (m !== "view" || b.view) && (m !== "dynamicTools" || b.dynamicTools));
 
 // Live console lines, keyed by the call's nonce: the user-script world posts them through `onUserScriptMessage`, which
 // only a world this extension configured can reach. The nonce is the second check, the tab the first.
@@ -125,7 +131,7 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     const __split = (${splitStages.toString()});
     const __stages = (p) => Array.isArray(p) ? p.filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim()) : (typeof p === "string" && p.trim() ? __split(p) : []);
     const __reads = new Map(__B.reads.map((r, i) => [JSON.stringify([r.ref, r.pipe]), { r, i }]));
-    const __no = (k) => { throw new Error("ml." + k + " is not available in this exec, which runs in an isolated world: it has ml." + __B.members.join(", ml.") + "." + (k === "fetch" ? " Read the URL with the fetch_url tool." : " Do the rest in another call.")); };
+    const __no = (k, gone) => { throw new Error("ml." + k + " is not available in this exec, which runs in an isolated world: it has ml." + __B.members.filter((m) => !gone || m !== k).join(", ml.") + "." + (k === "fetch" ? " Read the URL with the fetch_url tool." : " Do the rest in another call.")); };
     const __freeze = (o) => { if (o && typeof o === "object" && !Object.isFrozen(o)) { Object.freeze(o); for (const k of Object.keys(o)) __freeze(o[k]); } return o; };
     const __cur = __B.current ? __freeze({ ...__B.current.current, log: Object.assign([...__B.current.current.log], { text: __B.current.logText }) }) : undefined;
     // The page's pointer value (deref-read.ts DerefText), from the kit; a re-pipe or a stored table's columns ask the
@@ -157,6 +163,20 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         const p = Object.getOwnPropertyDescriptor(d, "token");
         return p && "value" in p && typeof p.value === "string" ? p.value : null;
     };
+    // ml.dynamicTools: \`ml.dynamicTools.<bundle>.<fn>(args)\`, each call ONE request carrying the bundle, the function and the
+    // arguments as data; the worker holds it to the run's own tools and asks the person (sw-ml-dynamic.ts). A function is
+    // frozen and has nothing under it, so a second dot reaches nothing.
+    const __dyn = __B.members.includes("dynamicTools") && __chanAsk ? new Proxy(Object.freeze(Object.create(null)), { get(_t, b) {
+        if (typeof b === "symbol" || b === "then" || b === "toJSON") return undefined;
+        return new Proxy(Object.freeze(Object.create(null)), { get(_u, f) {
+            if (typeof f === "symbol" || f === "then" || f === "toJSON") return undefined;
+            return Object.freeze((args) => {
+                if (args !== undefined && (args === null || typeof args !== "object" || Array.isArray(args))) return Promise.reject(new TypeError("ml.dynamicTools." + b + "." + f + " takes its arguments as one object"));
+                // Switched off since the exec started: the member is gone, and the call reads as one to a member it lacks.
+                return __chanAsk({ op: "dyn", args: [b, f, args === undefined ? {} : JSON.parse(JSON.stringify(args))] }).catch((e) => { if (e && e.code === ${JSON.stringify(ISO_DYN_OFF)}) __no("dynamicTools", true); throw e; });
+            });
+        }, set() { return false; } });
+    }, set() { return false; } }) : undefined;
     const __view = __B.members.includes("view") && __chanAsk ? Object.freeze({
         compile(template, data) { return __chanAsk({ op: "view", call: "compile", args: [template, __handleOf(data)] }); },
     }) : undefined;
@@ -181,6 +201,7 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
         if (k === "sh") return __sh ?? __no(k);
         if (k === "fs") return __fs ?? __no(k);
         if (k === "view") return __view ?? __no(k);
+        if (k === "dynamicTools") return __dyn ?? __no(k);
         // A fresh copy each call, so a script that edits what it read changes nothing it reads next.
         if (k === "settings") return __B.settings ? () => JSON.parse(JSON.stringify(__B.settings)) : __no(k);
         return k in t ? t[k] : __no(k);
@@ -431,6 +452,8 @@ export async function runIsolatedExec(o: {
     fs?: boolean;
     /** `ml.view` is bound: the server compiles its views for this exec's step. */
     view?: boolean;
+    /** `ml.dynamicTools` is bound: the server asks for and performs the run's server tools for this exec's step. */
+    dynamicTools?: boolean;
     /** Reads `ml.settings()`'s entries for a script that names it, in a run the worker built (undefined: none). */
     settings?: () => Promise<Record<string, unknown>>;
     /** The tag its sourceURL carries and who learns its CDP world's context: given by its lease (sw-exec-task.ts). */
@@ -446,7 +469,7 @@ export async function runIsolatedExec(o: {
         await tabCovered(o.tabId) ? { result: privacyRefusal("isolated-exec", { tabId: o.tabId, runId: o.runId }), renderIn } : null;
     const before = await refused();
     if (before) return before;
-    const b: IsolatedBindings = { reads: o.reads, ...(o.sh && o.serve ? { sh: true } : {}), ...(o.fs && o.serve ? { fs: true } : {}), ...(o.view && o.serve ? { view: true } : {}) };
+    const b: IsolatedBindings = { reads: o.reads, ...(o.sh && o.serve ? { sh: true } : {}), ...(o.fs && o.serve ? { fs: true } : {}), ...(o.view && o.serve ? { view: true } : {}), ...(o.dynamicTools && o.serve ? { dynamicTools: true } : {}) };
     // Not read, not bound: a script whose settings cannot be read is told ml.settings is not available.
     if (o.settings) b.settings = await o.settings().catch(() => undefined);
     if (o.current) {
@@ -456,7 +479,7 @@ export async function runIsolatedExec(o: {
         } catch (e) { b.currentError = `ml.current could not be read (${(e as Error)?.message || e}).`; }
     }
     const code = expandPointers(o.js).code;
-    const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.fs || b.view ? o.serve : undefined;
+    const serve = o.reads.some((r) => r.error === undefined) || b.sh || b.fs || b.view || b.dynamicTools ? o.serve : undefined;
     const hooks: IsoLeaseHooks = { ...(o.tag ? { tag: o.tag } : {}), ...(o.onContext ? { onContext: o.onContext } : {}) };
     const r = o.how === "userScripts" ? await runInUserScriptWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks) : await runInCdpWorld(o.tabId, o.documentId, o.runId, code, b, o.onStream, serve, hooks);
     // A tab covered while the world ran: its result is dropped. The script itself is not stopped (a user-scripts world

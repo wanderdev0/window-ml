@@ -184,12 +184,33 @@ defineState({
     read: ({ runId }) => (runId ? bgRuns.get(runId)?.p.startedBy : undefined),
 });
 
+/**
+ * Whether the worker assembled a run with the `functionSurface` setting on: its payload's `functionSurface`, written once
+ * at assembly (sw-run-start.ts) and carried as stored by every turn, resume and restore. The settled run's payload, or
+ * during its first turn the live one's. Anything but true reads as off: a run stored before the field existed, and a
+ * run this worker does not hold.
+ * @param runId the run
+ */
+export const runBuiltWithFunctionSurface = (runId: string): boolean =>
+    (bgRuns.get(runId)?.p ?? turnByRun.get(runId)?.().payload)?.functionSurface === true;
+defineState({
+    id: "run.function-surface", scope: "run", realm: "worker", audience: "model", lostOn: [],
+    describe: "Whether the function-surface setting was on when the worker assembled the run: ml.dynamicTools exists for it only while this holds and the setting is still on. Kept on the run's snapshot and the saved session's payload.",
+    read: ({ runId }) => (runId ? runBuiltWithFunctionSurface(runId) || undefined : undefined),
+});
+
 /** TEST-ONLY (`__mlEvictForTest`): forget the hand-overs held in memory, as an eviction does; storage keeps them. */
 export function dropHandedMemoryForTest(): void { handedToWorker.clear(); }
 
 /** The tools only a run the worker built offers: they ask the person to store or change something the model drafted
  *  (a policy, a program manifest, a hiding rule, a Python package, a setting change), so a page's run never becomes a way to ask for one. */
 export const WORKER_ONLY_TOOLS: ReadonlySet<unknown> = new Set(["propose_policy", "propose_manifest", "propose_files_rule", "python_install", "change_setting"]);
+
+/** Builtin names a page-built run cannot use, so a site's own tool of that name is dropped from the run: offered, it could
+ *  only refuse, costing the model turns and telling it something false, and the extension's own details for the name
+ *  (TOOL_DETAILS, `agent_api_docs`) would be served for the site's tool. `compile_view` compiles against the worker's
+ *  values, which only a run the worker built holds (PROVENANCE_TEMPLATES.md, slice 1). */
+export const PAGE_RUN_UNUSABLE_BUILTINS: ReadonlySet<unknown> = new Set(["compile_view"]);
 
 /** A run's tools without the {@link WORKER_ONLY_TOOLS}: what a page-built run keeps when it is handed to the worker, in
  *  every copy of it that is stored (here, and `storedP` in sw-run-host.ts). */
@@ -292,8 +313,9 @@ defineState({
 const EXT_VERSION: string = (() => { try { return chrome.runtime?.getManifest?.().version || ""; } catch { return ""; } })();
 
 /** Snapshot a live run to storage so a worker evicted mid-run can resume it: called before the first step and
- *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. */
-export const persistRun = (runId: string, snap: BgRunSnap): void => {
+ *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. Returns the
+ *  write, for what must wait until the snapshot is stored (none with no storage). */
+export const persistRun = (runId: string, snap: BgRunSnap): Promise<void> | undefined => {
     // Stamp version + a fresh timestamp on every write so hydrate can tell a live (evicted-seconds-ago) run
     // from a zombie (bgRunResumable), and reject a cross-version snapshot outright; and the browser session's token, so a
     // tab id it names is never restored in another browser session. Taken now; written once the token is known (the same
@@ -304,9 +326,10 @@ export const persistRun = (runId: string, snap: BgRunSnap): void => {
         const storage = chrome.storage?.local;
         if (!storage) return;
         const known = sessionTokenNow();
-        if (known) void storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: known } });
-        else void sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: token } })).catch(() => { /* storage unavailable */ });
+        if (known) return storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: known } }).catch(() => { /* storage unavailable */ });
+        return sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: token } })).catch(() => { /* storage unavailable */ });
     } catch { /* storage unavailable */ }
+    return undefined;
 };
 
 /**
@@ -455,7 +478,7 @@ export const hydrationDone: Promise<void> = (typeof chrome !== "undefined" && ch
 // Per-run steering inbox (a.say() mid-run): the SW-side twin of the page loop's control.inbox. INJECT_MESSAGE
 // pushes here (only the owning tab may); the run's loop drains it at each step boundary (deps.drainInbox).
 // Present only while a run is live (set at start, deleted in finally).
-export const runInboxes = new Map<string, { tabId: number; queue: { id?: string; text: string; origin?: import("../contract/contract-run").PromptOrigin; images?: string[]; /** A detached call's result (sw-tasks.ts), not a person's message: only sw-tasks.ts sets it. */ task?: string; /** That result's stored whole, cut from its text, and its length. */ value?: string; chars?: number; /** "json" when that whole was kept as JSON (fetch_url's textKind). */ kind?: "json" }[] }>();
+export const runInboxes = new Map<string, { tabId: number; queue: { id?: string; text: string; origin?: import("../contract/contract-run").PromptOrigin; images?: string[]; /** A detached call's result (sw-tasks.ts), not a person's message: only sw-tasks.ts sets it. */ task?: string; /** That result's stored whole, cut from its text, and its length. */ value?: string; chars?: number; /** "json" when that whole was kept as JSON (fetch_url's textKind). */ kind?: "json"; /** A line the worker says, no one's message: "files" is the discarded writes' line, set only by sw-files-lost.ts. */ notice?: "files"; /** The parked entries that line names, which leave storage when a step reads it. */ lost?: import("./sw-files-lost").LostEntry[] }[] }>();
 defineState({
     id: "run.mailbox", scope: "run", realm: "worker", audience: "human", lostOn: ["worker-eviction", "turn-end"],
     describe: "Messages sent to the run that it has not read yet; it reads them at its next step.",
@@ -626,6 +649,12 @@ export const execReads = new Map<string, import("../pointers/named-reads").PreRe
  *  state inspector read while a turn runs. A per-TURN closure like `derefByRun`, dropped with it in `untrackRun`;
  *  between turns `run.messages` reads the history `bgRuns` kept instead. */
 export const contextByRun = new Map<string, (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => CurrentSnapshot>();
+
+/** The live turn's step numbers per background-hosted run: for one of its calls' OFFSET seq, the cumulative `step` its
+ *  step event carries (the transcript's reveal key) and the per-turn `localStep` the person sees. What a call detached in
+ *  this turn is stamped with ({@link import("./sw-tasks").detachTask}); a seq of another turn reads undefined. Set beside
+ *  the turn's hosted asks and dropped at the turn's end. */
+export const stepsByRun = new Map<string, (seq: number) => { step: number; localStep: number } | undefined>();   // state: plumbing
 
 /** What the live TURN holds that lives only in `hostRun`'s closure: what it was asked, and what it was allowed this
  *  turn without asking again. Set at the turn's start and dropped with it in `untrackRun`, like `contextByRun`. */

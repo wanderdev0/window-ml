@@ -9,6 +9,7 @@
 // one feature instead of misreading each other. Every message carries the bridge version `v`; a different major is
 // refused whole.
 
+import type { PagePickState } from "../chat/page-pick";
 import type { Reminder } from "../chat/reminders";
 import type { HostStatus, ListedSession, ModelChoice, RuntimeInfo, SessionKind, SessionStatus, SessionSummary, TabGroupInfo, TabInfo } from "../session/session-host";
 
@@ -27,6 +28,9 @@ export interface BridgeTheme {
      *  its Settings screen — and the page applies it, like the scheme above. Absent keeps the page's default. */
     codeSize?: number;
 }
+
+/** Where `resumeRun` picks a saved run back up: an open tab, a new one, or no tab (`fromTab`: off the tab it is on). */
+export type ResumeTarget = { kind: "tab"; tabId: number } | { kind: "blank"; url?: string } | { kind: "detached"; fromTab?: true };
 
 /** What the open session's native chrome (header, composer, waiting bar) needs, and nothing the transcript draws. */
 export interface SessionChrome {
@@ -62,6 +66,9 @@ export interface SessionChrome {
     noTabText?: string;
     /** this device may bring a no-tab run to a page (`mayBringHere`), which the banner offers as a button */
     canBringHere: boolean;
+    /** the composer's page chip, on a runtime that runs an agent with no tab (`pagePickState`): the composer stays and
+     *  the chip opens the resume sheet in place of the resume bar. Absent from an older page, which keeps the bar. */
+    pagePick?: PagePickState;
 }
 
 /** What a runtime keeps, for the phone's Runtimes screen: figures already in WORDS, because the page owns how a size
@@ -183,8 +190,9 @@ export type ToWeb =
     | { type: "send"; id: string; key: string; text: string; images?: string[] }
     /** Start a session. An agent's `target` is where it runs: an open tab, or a new one (at `url`, or the runtime's start page). */
     | { type: "start"; id: string; runtime: string; kind: "chat" | "agent"; text: string; model?: string; images?: string[]; target?: { kind: "tab"; tabId: number } | { kind: "blank"; url?: string } }
-    /** Pick a saved run back up on a page (`session.resume`): the same target as a new agent's, answered by `sent`. */
-    | { type: "resumeRun"; id: string; key: string; target: { kind: "tab"; tabId: number } | { kind: "blank"; url?: string } }
+    /** Pick a saved run back up (`session.resume`): a new agent's targets, or with no tab (`detached`, where the chrome
+     *  has `pagePick`; `fromTab` detaches a run from its tab), answered by `sent`. */
+    | { type: "resumeRun"; id: string; key: string; target: ResumeTarget }
     /** The runtime's open tabs, for an agent's target: answered by `tabsResult`. */
     | { type: "tabs"; id: string; runtime: string }
     /** What a runtime keeps (`storage.stats`), for the Runtimes screen: answered by `storageResult`. */

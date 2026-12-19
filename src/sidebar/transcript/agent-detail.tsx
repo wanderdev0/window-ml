@@ -16,6 +16,7 @@ import { resolveOutputCap } from "../../contract/contract-pointers";
 import { jsBridgeLine } from "../../python/bridge-names";
 import { runStats, fmtTokPerSec, runStatsProvenance } from "../../contract/contract-chat";
 import { externalSheetIds } from "../../dom/dom";
+import { NoticeSayLine } from "./notice-line";
 import { TaskResultLine } from "./task-line";
 import { surface, view, rev, sessionMap, turnsRun, atBottom, showStatsTokens, showStatsTps, laneLitSeqs, focusMode, groupAllTools } from "../store";
 import type { Session, AgentStep, Status } from "../store";
@@ -38,6 +39,8 @@ import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
+import { TaskAskStepLines } from "./task-ask-card";
+import { TaskAskDeck } from "./task-ask-deck";
 import { ShCalls } from "./sh-calls";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
@@ -709,6 +712,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). Below
                 the step, open or not, like the step's own gate: a card for each waiting; the answered ones are the footer below them. */}
             <AskList st={st} hash={hash ?? undefined} live={live} />
+            {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
+            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} /> : null}
         </div>
     );
 }
@@ -1165,7 +1170,10 @@ export function AgentRunView({ s }: { s: Session }) {
         // The newest answer waits out the pause after a collapse, like the stream it came from (live-hold.tsx): a model that finishes inside the fold would draw it over the motion.
         ...(s.answers || []).map((a, i) => ({ pos: a.atStep + 0.5, ts: a.ts, el: answer(a, `a${i}`, i), held: i === (s.answers?.length ?? 0) - 1 && foldWait > 0 })).filter((it) => !it.held),
         // A task's result is drawn twice and CSS shows one: the calm line, or the dev view's labelled bubble (task-line.tsx).
-        ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.task
+        // A line the worker said to the model is the worker's: a quiet note that shows the exact text (notice-line.tsx).
+        ...(s.says || []).map((sy, i) => ({ pos: sy.atStep + 0.5, ts: sy.ts, el: sy.notice !== undefined
+            ? <NoticeSayLine key={`s${i}`} source={sy.notice} text={sy.text} />
+            : sy.task
             ? <div key={`s${i}`} class="task-say"><TaskResultLine task={sy.task} text={sy.text} end={sy.taskEnd} /><div class="task-dev"><UserBubble pin={`s${i}`} text={sy.text} ts={sy.ts} task={sy.task} /></div></div>
             : <UserBubble key={`s${i}`} pin={`s${i}`} text={sy.text} ts={sy.ts} images={sy.images} steer={sy.id ? { seen: sy.seen } : undefined} display={sy.display} site={sy.site} omitted={sy.omitted} /> })),
         // The worker's quiet lines (a start a page this run opened asked for, Q17).
@@ -1184,6 +1192,8 @@ export function AgentRunView({ s }: { s: Session }) {
             {drawn.map(it => it.el)}
             {runLive ? <HeldLive ls={s.liveStream} final={s.liveLast} landed={(step) => callsLanded(s, step)} render={(ls, rest, leaving) => <LiveStream ls={ls} s={s} rest={rest} leaving={leaving} />} /> : null}
             <StartAskCard s={s} />
+            {/* A DETACHED CELL'S WAITING ASKS, one deck below everything the run has done: it is asking now, whatever step it came from. */}
+            {s.taskAsks?.length ? <TaskAskDeck asks={s.taskAsks} hash={s.hash} live={runLive} /> : null}
             <SiteWaitPrompt s={s} />
             {/* THE RUN SAYS HOW IT ENDED, or the transcript simply stops. A run that died without a terminal event
                 leaves nothing after its last step, so the page went on claiming it was running — and when the

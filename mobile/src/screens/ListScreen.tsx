@@ -3,16 +3,17 @@
 // drawn as a native list: a large title, round buttons for a new chat and settings, a section per runtime, rows you tap
 // (and long-press for a session's actions, session-actions.tsx).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, RefreshControl, SectionList, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { Plus } from "lucide-react-native";
-import { IconCompose, IconGear, IconInbox, IconSearch } from "../icons";
+import { IconCompose, IconGear, IconInbox, IconPencil, IconSearch } from "../icons";
 import * as Haptics from "expo-haptics";
 import type { RuntimeInfo, SessionSummary } from "../../../src/session/session-host";
 import type { SessionChrome } from "../../../src/native/bridge";
+import { draftKeys, draftsNotSaved, onDraftsChanged, onDraftsNotSaved } from "../drafts";
 import { useEmbed } from "../embed";
 import { useUpdateRow } from "../app-update";
 import { ago, approvalsPending, keyOf, needsYou, pinnedOf, sections, STATUS_LABEL, STATUS_TONE } from "../format";
@@ -93,6 +94,10 @@ export function ListScreen() {
         setActing({ chrome, approval });
         actions.current?.present();
     };
+    // One line when what is typed cannot be kept (drafts.ts): the reason is a text node, never markup.
+    const notSaved = useSyncExternalStore(onDraftsNotSaved, draftsNotSaved, draftsNotSaved);
+    // Which sessions hold something typed and not sent (DRAFTS.md G1): a pencil before the row's time.
+    const drafts = useSyncExternalStore(onDraftsChanged, draftKeys, draftKeys);
     const status = e.status.state === "online" ? null : e.status.state === "connecting" ? "Connecting…" : "Offline, retrying";
 
     return (
@@ -105,7 +110,11 @@ export function ListScreen() {
                     habit. The inbox is there only when a runtime reports something, and carries a number only for
                     problems, never for suggestions, so a set-up account shows no badge (attention.ts). */}
                 <IconButton label="Search sessions" icon={(c) => <IconSearch color={c} />} onPress={() => nav.navigate("Search")} />
-                <IconButton label="New session" icon={(c) => <IconCompose color={c} />} onPress={() => nav.navigate("NewChat")} />
+                {/* The new-session screen's box holding a draft (`start`) is said here, as a row says its own. */}
+                <View>
+                    <IconButton label={drafts.has("start") ? "New session, unsent draft" : "New session"} icon={(c) => <IconCompose color={c} />} onPress={() => nav.navigate("NewChat")} />
+                    {drafts.has("start") ? <View pointerEvents="none" style={[s.startDraft, { backgroundColor: p.fgFaint, borderColor: p.bg }]} /> : null}
+                </View>
                 {/* A newer build of this app counts toward the badge although it is a suggestion: it is the one item
                     nobody would otherwise hear about, and putting it away in the inbox clears it until the next build. */}
                 {e.attention.items.length || update ? (
@@ -128,6 +137,7 @@ export function ListScreen() {
                         <View style={s.headMeta}>
                             {status ? <Text style={{ color: p.fgDim, fontSize: SIZE.small }}>{status}</Text> : null}
                             {e.demo ? <Text style={{ color: p.fgFaint, fontSize: SIZE.small }}>Demo data</Text> : null}
+                            {notSaved ? <Text numberOfLines={1} style={{ color: p.fgDim, fontSize: SIZE.small }}>Drafts are not being saved: {notSaved}</Text> : null}
                         </View>
                     </View>
                 }
@@ -172,14 +182,14 @@ export function ListScreen() {
                         onOrder={(keys) => setPinnedOrder(keys, unpinned())}
                         onActions={(key) => void actOn(key, false)}
                         row={(x, moveBy) => (
-                            <Row s={x} unread={isUnread(marks, keyOf(x), x.status, x.lastTs, x.lastTs, keyOf(x) === layer.key)} read={endingSeen(marks, keyOf(x), x.status, x.lastTs)} runtimeName={e.runtimes.length > 1 ? names.get(x.id.runtime) : undefined} moveBy={moveBy}
+                            <Row s={x} draft={drafts.has(keyOf(x))} unread={isUnread(marks, keyOf(x), x.status, x.lastTs, x.lastTs, keyOf(x) === layer.key)} read={endingSeen(marks, keyOf(x), x.status, x.lastTs)} runtimeName={e.runtimes.length > 1 ? names.get(x.id.runtime) : undefined} moveBy={moveBy}
                                 onPress={() => layer.open(keyOf(x), false)}
                                 onLongPress={() => void actOn(keyOf(x), false)} />
                         )} />
                 ) : (
                     // A pinned row opens ON its approval: that is what it is pinned for. It also names its runtime,
                     // since up here it is out of its machine's section.
-                    <Row s={item} unread={isUnread(marks, keyOf(item), item.status, item.lastTs, item.lastTs, keyOf(item) === layer.key)} read={endingSeen(marks, keyOf(item), item.status, item.lastTs)} runtimeName={section.runtime === null ? names.get(item.id.runtime) : undefined}
+                    <Row s={item} draft={drafts.has(keyOf(item))} unread={isUnread(marks, keyOf(item), item.status, item.lastTs, item.lastTs, keyOf(item) === layer.key)} read={endingSeen(marks, keyOf(item), item.status, item.lastTs)} runtimeName={section.runtime === null ? names.get(item.id.runtime) : undefined}
                         onPress={() => layer.open(`${item.id.runtime}:${item.id.hash}`, section.runtime === null)}
                         onLongPress={() => void actOn(`${item.id.runtime}:${item.id.hash}`, section.runtime === null)} />
                 )}
@@ -192,7 +202,9 @@ export function ListScreen() {
 
 /** One session in the list: its title, where it stands, and when it last moved. `runtimeName` for a row out of its
  *  runtime's section (the pinned "needs you" group). */
-function Row({ s: x, unread, read, runtimeName, onPress, onLongPress, moveBy }: { s: SessionSummary; runtimeName?: string; onPress: () => void; onLongPress: () => void;
+function Row({ s: x, unread, read, draft, runtimeName, onPress, onLongPress, moveBy }: { s: SessionSummary; runtimeName?: string; onPress: () => void; onLongPress: () => void;
+    /** this session's box holds something not sent yet (drafts.ts): a pencil before the time */
+    draft?: boolean;
     /** news this phone has not shown you (read-marks.ts): the title goes bold, and nothing else changes */
     unread?: boolean;
     /** a bad ending this phone has already shown you (`endingSeen`): its words stay, its dot goes */
@@ -207,7 +219,7 @@ function Row({ s: x, unread, read, runtimeName, onPress, onLongPress, moveBy }: 
     // A bad ending already shown keeps its words and loses its dot (`endingSeen`).
     const dot = read ? "transparent" : tone === "busy" ? p.notice : tone === "err" ? p.err : tone === "stopped" ? p.warn : "transparent";
     return (
-        <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityHint="Long press for this session's actions" onPress={onPress} onLongPress={onLongPress}
+        <Pressable accessibilityRole="button" accessibilityLabel={draft ? `${title}, unsent draft` : title} accessibilityHint="Long press for this session's actions" onPress={onPress} onLongPress={onLongPress}
             accessibilityActions={[{ name: "longpress", label: "Session actions" }, ...(moveBy ? [{ name: "up", label: "Move up" }, { name: "down", label: "Move down" }] : [])]}
             onAccessibilityAction={(ev) => { const a = ev.nativeEvent.actionName; if (a === "longpress") onLongPress(); else if (a === "up") moveBy?.(-1); else if (a === "down") moveBy?.(1); }}
             style={({ pressed }) => [s.row, pressed && { backgroundColor: p.panel }]}>
@@ -233,7 +245,11 @@ function Row({ s: x, unread, read, runtimeName, onPress, onLongPress, moveBy }: 
                 </View>
             </View>
             <View style={s.rowEnd}>
-                <Text style={[s.metaText, { color: p.fgFaint }]}>{ago(x.lastTs)}</Text>
+                {/* SOMETHING TYPED HERE AND NOT SENT (DRAFTS.md G1): before the time, as on the web list (session-list.tsx). */}
+                <View style={s.rowTime}>
+                    {draft ? <IconPencil color={p.fgFaint} /> : null}
+                    <Text style={[s.metaText, { color: p.fgFaint }]}>{ago(x.lastTs)}</Text>
+                </View>
             </View>
         </Pressable>
     );
@@ -262,8 +278,9 @@ const s = StyleSheet.create({
     tag: { fontSize: 11.5, borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, overflow: "hidden" },
     // "N older on this runtime", under a section.
     older: { fontSize: 12.5, paddingHorizontal: SIZE.gutter + 18, paddingTop: 4 },
-    // A session row: 64pt, a status mark, the body, the time and badge at the end.
-    row: { flexDirection: "row", alignItems: "center", minHeight: 64, paddingVertical: 10, paddingLeft: SIZE.gutter - 8, paddingRight: SIZE.gutter, marginHorizontal: 8, borderRadius: SIZE.radius },
+    // A session row: at least 48 (Android's touch minimum; a two-line row grows to fit, a title-only row is not held
+    // at two lines' height, as 64 did), a status mark, the body, the time and badge at the end.
+    row: { flexDirection: "row", alignItems: "center", minHeight: 48, paddingVertical: 10, paddingLeft: SIZE.gutter - 8, paddingRight: SIZE.gutter, marginHorizontal: 8, borderRadius: SIZE.radius },
     // A small mark at the row's start for a session that is busy or stopped short; nothing for a finished one.
     rowDot: { width: 6, height: 6, borderRadius: 3, marginRight: 10 },
     // Title and meta, taking the row's width.
@@ -280,6 +297,10 @@ const s = StyleSheet.create({
     metaText: { fontSize: 13 },
     // The time over the approvals badge, at the row's end.
     rowEnd: { alignItems: "flex-end", gap: 5, marginLeft: 10 },
+    // The draft pencil, then the time, on one line.
+    rowTime: { flexDirection: "row", alignItems: "center", gap: 5 },
+    // The new-session button's draft dot, over its corner like the inbox's count.
+    startDraft: { position: "absolute", top: 6, right: 6, width: 8, height: 8, borderRadius: 4, borderWidth: 2 },
     // No runtimes: what to do about it.
     empty: { padding: SIZE.gutter, fontSize: SIZE.text, lineHeight: 22 },
 });

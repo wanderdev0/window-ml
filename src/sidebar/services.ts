@@ -47,7 +47,7 @@ export interface SidebarServices {
      *  approval, where there is nothing to explain. */
     /** Answer the gate of step `seq`, or the nested ask `ask` inside it. `files`: on approving a python_install card, the
      *  rows it showed, which the worker compares with the rows it froze (a surface that cannot carry them denies). */
-    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[]): void;
+    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[], rest?: boolean): void;
     /** Answer a site's start card (docs/spec/SITE_ACCESS_SLICE3.md 1.1). Only the surfaces that may show the card have
      *  it: the HUD card, the overlay and the DevTools panel (Q7). Absent elsewhere, and the card is then not drawn. */
     answerStart?(requestId: string, decision: "allow" | "always" | "deny"): void;
@@ -75,6 +75,9 @@ export interface SidebarServices {
     acceptsFiles(session: string): boolean;
     /** Does that runtime read a PDF sent with a message (`capabilities.attachPdf`)? Read during render. */
     acceptsPdf(session: string): boolean;
+    /** Does this host carry a "Deny the rest" answer (`rest: true`) to the worker? Absent means no: the deck then draws
+     *  no rest answer, since a host that drops the field would send a plain deny under that label. Read during render. */
+    answersRest?(session: string): boolean;
     cancelSession(session: string): void;
     /** continue a run stopped at its step cap, or retry a failed one. `maxSteps` is a budget chosen for this
      *  continuation; omitted keeps the run's own. A retry never carries one — it is the same turn again. */

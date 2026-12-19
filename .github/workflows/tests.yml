@@ -802,6 +802,10 @@ jobs:
       - if: env.PHONE == 'true'
         run: npm ci
         working-directory: mobile
+      # Drafts must stay out of the OS's backups (docs/spec/DRAFTS.md, "OS backups"): the app.json key and the rules
+      # expo-secure-store ships, which only exclude AsyncStorage while they include nothing but `sharedpref`.
+      - if: env.PHONE == 'true'
+        run: node mobile/scripts/check-backup.mjs
       # The page the WebView loads: `sync-embed` writes it into a generated module the app imports, so without it the
       # bundle is of a different app than the one that ships.
       - if: env.PHONE == 'true'
@@ -839,6 +843,28 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: ""
+      # THE TWO NDKS GRADLE DOWNLOADS ON EVERY RUN. The runner image does not ship either version, and on 2026-12-18
+      # the ~664 MB download from Google's SDK repository arrived truncated for ~35 min, reddening three main runs with
+      # a ZipException before any build started. Kept separately from Gradle's cache: the SDK installs them under
+      # /usr/local/lib/android/sdk/ndk, outside ~/.gradle. Same key in android-flows.yml, which builds the same two.
+      # Retire a bad entry by bumping the `-v1` suffix.
+      - name: Cache the NDKs Gradle installs
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/ndk/27.0.12077973
+          key: ndk-Linux-27.1.12297006-27.0.12077973-v1
+      # A cached tree missing source.properties is not an NDK: remove it so Gradle installs it as it does on a miss.
+      - name: Drop an incomplete restored NDK
+        run: |
+          for v in 27.1.12297006 27.0.12077973; do
+            d="/usr/local/lib/android/sdk/ndk/$v"
+            if [ -d "$d" ] && [ ! -f "$d/source.properties" ]; then
+              echo "removing incomplete restored NDK $v"
+              sudo rm -rf "$d"
+            fi
+          done
       - run: npm ci
       - run: npm ci
         working-directory: mobile
@@ -893,12 +919,14 @@ jobs:
               exit "$rc"
             fi
             echo "assembleRelease attempt $attempt: failed with status code 429 (exit $rc)"
+            # Two observed 429 windows on main outlasted 60 s + 240 s (both still 429 about 5m44s after the first
+            # failure; its upper bound is unknown), so space the retries wider. One job, so no jitter.
             if [ "$attempt" -eq 1 ]; then
-              echo "waiting 60 s before attempt 2"
-              sleep 60
+              echo "waiting 360 s before attempt 2"
+              sleep 360
             elif [ "$attempt" -eq 2 ]; then
-              echo "waiting 240 s before attempt 3"
-              sleep 240
+              echo "waiting 600 s before attempt 3"
+              sleep 600
             fi
           done
           echo "assembleRelease: all 3 attempts failed with status code 429"
@@ -923,10 +951,22 @@ jobs:
           arm64-v8a only.
           EOF
           )"
-          # One rolling tag, deleted and remade so it points at the commit the APK was actually built from. A second
-          # main run can land between the delete and the create (or the delete's tag cleanup can 404 because the
-          # release went away mid-call), and that used to redden the whole run on a publish race: 1 of 8 main runs
-          # died with `cleaning up draft failed: HTTP 404`. Retry the cycle once rather than blaming the push.
+          # Only the current tip of main publishes: a rerun of an older run raced the newer run's publish on
+          # 2026-12-18 and could have moved android-latest backwards. If main's tip cannot be read, publish as
+          # before; if it moved past this commit, say so and leave the publish to the newer run.
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" || tip=""
+          if [ -z "$tip" ]; then
+            echo "could not read main's tip; publishing $GITHUB_SHA as before"
+          elif [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "main is at $tip; not publishing $GITHUB_SHA"
+            exit 0
+          fi
+          # One rolling tag, deleted and remade so it points at the commit the APK was actually built from. The tip
+          # guard stops an older run or rerun from racing the newer one, but leaves the release at the older commit
+          # if the newer run fails, which is truthful. A second main run can still land between the delete and the
+          # create (or the delete's tag cleanup can 404 because the release went away mid-call), and that used to
+          # redden the whole run on a publish race: 1 of 8 main runs died with `cleaning up draft failed: HTTP 404`.
+          # Retry the cycle once rather than blaming the push.
           publish() {
             gh release delete android-latest --yes --cleanup-tag || true
             gh release create android-latest window-ml.apk --prerelease --target "$GITHUB_SHA" \

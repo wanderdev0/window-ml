@@ -101,6 +101,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
     session("ml_tasks:", "run-state", "a run's detached tasks (ids, timings, parked result text), memory-lifetime", { prefix: true }),
     session("ml_bench_stop_grace_ms", "run-state", "a TEST's lengthened bench Stop grace (offscreen.ts BENCH_GRACE_KEY): not a setting, written only by an e2e, so a backup must not carry it to another machine"),
     session("ml_release_due:", "run-state", "when a run whose tab closed is released (`{ due, closedAt }`), memory-lifetime", { prefix: true }),
+    session("ml_files_lost:", "run-state", "a run's writes discarded unsaved that its model has not yet been told of (FILE_ATTACHMENTS.md, \"A worker evicted mid-file\"), memory-lifetime: the session's stored note keeps the record", { prefix: true }),
     session("ml_task_chain:", "run-state", "how many turns finished tasks started in a row for a run, memory-lifetime", { prefix: true }),
     local("ml_run_models", "run-state", "the model a run was switched to"),
     local("ml_handed_to_worker", "run-state", "runs handed from a page to the worker"),
@@ -136,6 +137,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
     local("ml_hub_alive", "log", "a heartbeat"),
     local("ml_storage_history", "log", "the storage report's history"),
     local("ml_load_records", "log", "model load records for the predictor"),
+    local("ml_files_sweep_at", "cache", "when the sweep of unheld files last started (FILE_ATTACHMENTS.md, \"The sweep of unheld files\"): another machine sweeps its own files on its own day"),
     local("ml_res_window", "cache", "the resource chart's live window; the preference is ml_res_window_pref"),
     local("ml_res_seen_cards", "cache", "which resource cards were shown"),
     local("ml_bench_env", "cache", "the sandbox's versions, learned on first use"),
@@ -170,6 +172,7 @@ export const OTHER_STORES: readonly { name: string; backup: "yes" | "never"; why
     { name: "ml-values", backup: "never", why: "fetched tables a run holds; refetchable" },
     { name: "ml-archive-folder", backup: "never", why: "a handle to a folder on this machine" },
     { name: "ml-backup-keyring", backup: "never", why: "the backup data key, non-extractable; the backup file carries its wrapped copies instead" },
+    { name: "ml-agent-files", backup: "never", why: "a session's run-made files under /files/agent/, which no backup file carries today; a cell's before copies in it are scratch, dropped when the cell ends, and never carried" },
 ];
 
 /** The config's one secret: in a backup only when it is encrypted, or the person ticked the box. */

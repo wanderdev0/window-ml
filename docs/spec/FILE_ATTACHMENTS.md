@@ -1028,8 +1028,11 @@ preview, like any other exec value.
   The reader's write side stays a transaction that commits atomically over all of
   its files, so committing every write of a cell together when it succeeds stays one switch away.
 - **A worker evicted mid-file.** A commit is atomic: an uncommitted file's pending part is discarded when its writer
-  goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the next turn's start message
-  says which file was not written (NOT BUILT). Nothing is half-written. An open that truncates (Python's `w`, `w+`)
+  goes (a worker evicted, a kernel killed, a tab closed), the previous version stands, and the model is told which file was not
+  written: it reads a line naming the file at its next step when a turn is live, else at the start of the next turn
+  (BUILT 2026-12-18; `src/sw/sw-files-lost.ts`). Its parked entries leave storage only once the line is stored (the
+  step's snapshot, or the history a turn saves when it ends or fails), so the line can be read twice if the worker dies between the
+  step that reads it and that write, and is lost only with a browser restart. Nothing is half-written. An open that truncates (Python's `w`, `w+`)
   replaces the file at its writer's close too, never at the open: a cell that dies between the two leaves the file as it
   was (BUILT; the mount holds the open's truncate for the writer, `src/python/files-mount.ts`). BUILT: each discard is a
   run log record (`files` `discarded`, its path) and a stored note of the path and the time, the newest 50 per session,
@@ -1038,7 +1041,8 @@ preview, like any other exec value.
   and eviction are not a session's files' lifetime, and its `sha256` would read a whole file into memory. A file's
   version is minted at each commit. A transaction commits as ONE IndexedDB transaction over the files' nodes and bytes.
   A session's files are deleted with the session (the person deletes it, or the store evicts it with nothing archived),
-  kept when it is archived, and never at a run's end.
+  kept when it is archived, and never at a run's end. Files no session holds are swept ("The sweep of unheld files",
+  below).
 - **Two writers of one path: the last commit wins.** A commit applies its writes and name changes in order against
   what is stored when it commits, not when its files were opened. So two channels writing one path each replace it in
   turn, and the later commit's bytes stand; a pending write whose path another transaction renames or unlinks first
@@ -1058,11 +1062,9 @@ preview, like any other exec value.
   (`src/tools/secrets-docs-arm.ts`) and the `PROMPT_BUDGET.md` entry. A model never reads of a write it cannot make:
   `agent_api_docs` is built from the JSDoc, which no switch filters, so the text and the value change together
   (`tests/ml-fs-names.test.mjs`).
-  (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: the
-  discard is recorded (above) but no message tells the model. (4) A sweep of files no session holds. It is not built
-  on `liveHeldSessions`, because that counts an archived session as ended, so a sweep built on it would delete the
-  files an archived session keeps; it needs a check against the archive first. Until then a session's files go only
-  when the session is deleted or evicted with nothing archived (`forgetAgentFiles`).
+  (2) `cp("@tool:…")`, a `@tool:` value written to a file. (3) The turn-start line naming a file not written: BUILT 2026-12-18, a line
+  in the run's inbox (see "A worker evicted mid-file", above). (4) A sweep of files no session holds. BUILT
+  2026-12-18: "The sweep of unheld files", below.
 - **The name changes** (BUILT 2026-12-16, switched on with the file writes; `src/ml/ml-fs-names.ts`). `mkdir`,
   `rmdir`, `rm`, `unlink`, `rename`, `copyFile`, `cp` and `mkdtemp` are members with Node's signatures, options and
   error codes (`tests/ml-fs-names.test.mjs` runs one corpus on Node and on `ml.fs`). Each call is ONE transaction on
@@ -1079,6 +1081,59 @@ preview, like any other exec value.
   pending bytes count in the session's room (`statfs`'s `used` includes them) until `abortTx`, the exec's end
   (`FS_END`), a session switch, or the idle sweep (`FS_IDLE_MS`, 10 minutes, `src/session/fs-serve.ts`), which runs
   only at the next `ml.fs` call. The members above never leave one open: each aborts its own on failure.
+
+#### The sweep of unheld files
+
+A session's files are deleted with the session, but three paths can leave them behind: a delete whose files were not
+forgotten (the worker stopped between the two), an eviction whose forget is not awaited, and a run that ends with no
+saved session (a run never saved, a snapshot dropped at a browser restart). The sweep is the backstop for those; it
+changes none of them.
+
+- **When.** At most once a day, at worker start or on the hourly alarm (`files.sweep`, `defineJob`). The day's stamp
+  (`ml_files_sweep_at`, `chrome.storage.local`) is written when a pass STARTS, so a pass that is skipped or cut off is
+  not retried at every worker start that day.
+- **Only after the worker has loaded what it knows.** A pass waits for the saved runs, the session store and the
+  session index to load (`hydrationDone`). A source that cannot be awaited skips the pass.
+- **Which sessions are held.** A session is held when any of these says so: `liveHeldSessions` (a chat this worker
+  hosts, a saved session, a run the worker holds, starts or restored, an open tab's page), a row in the session index,
+  a run with a detached task (`taskRunIdsStrict`), or a Python worker the offscreen document keeps for it. The first
+  three are asked in the worker; a task table it cannot read, the list of tables or one run's, skips the pass
+  (`tasks-unknown`). The last is one message to the offscreen document, which answers run ids only, and only to a
+  sender that is this extension and has no tab (`sender.id === chrome.runtime.id && !sender.tab`). The sweep never
+  creates the offscreen document to ask: a pass that reaches that step has already opened it to read the archive.
+- **Archived sessions are held.** Their files stay local as the only copy. The archive is asked for every session it
+  holds (`hashes`), whole or not at all: no paging and no cap, and a partial or failed answer sweeps nothing. It is
+  asked twice, once after the candidates are chosen and again just before the deletes, so a session a backup restore
+  adds in between is kept.
+- **An age belt.** A session is swept only if nothing under it changed for 7 days: the newest of its files' and
+  folders' `mtimeMs` and of its lost entries' times of loss. The store sets both. A renamed file or folder gets the
+  rename's time; what was under a renamed folder keeps its own times, so the session's newest time still moves.
+- **The order.** Candidates are the sessions with files or lost entries that are not held. A pass with none reads no
+  archive and asks the offscreen document nothing; it has still written the day's stamp. Otherwise the archive is
+  read, the age is checked, the archive is read again and the offscreen document is asked once. Then, before EACH
+  delete, the worker's own terms are asked again, fresh (`liveHeldSessions`, the index row, `taskRunIdsStrict`), so a
+  session that becomes held between two deletes of one pass keeps its files. A held session is never a candidate, so a
+  session being archived (written to the archive before it leaves the store) or brought back (written to the store
+  before it leaves the archive) is held at every check.
+- **What it records.** `files/sweep` when a pass starts; `files/swept` per session deleted, ONE record and no
+  `files/delete` beside it (the sweep deletes through the store, not through `forgetAgentFiles`), with the session's
+  id as `key` the way `run-state/drop` and `files/delete` name a run's id, and its node count and bytes; then
+  `files/sweep-done`, with a count of sessions whose delete failed, or `files/sweep-skipped` with a reason slug
+  (`no-store`, `not-hydrated`, `archive-unavailable`, `archive-late`, `py-unknown`, `tasks-unknown`). No path, file
+  name, label or error text.
+
+Limits:
+
+- **A browser whose archive cannot open never sweeps.** Without the archive an archived session cannot be told from an
+  ended one.
+- **An archive that opens empty** (its storage was reset) reads as nothing archived, and the files of those sessions
+  go. The sessions themselves are already gone then.
+- **A removal does not reset the age.** A session whose last change was a removal ages from its newest remaining file.
+  The age is a belt, not the rule that keeps a session's files.
+- **One delete wide.** A session a backup restore adds to the archive after the second read and before its own delete
+  loses its local files.
+- **The test seed** (`seedAgentFilesForTest`) writes files before the run is registered as starting. It runs only in
+  tests.
 
 #### Space and mounts
 
@@ -1395,8 +1450,9 @@ unmeasured).
   temp file beside it and renames it into place (H5; the host's PROTOCOL.md). So it costs the file's size on disk
   and in the worker, and it is bounded by H1's 64 MiB whole-file ceiling: a larger file answers `EFBIG` before a byte
   moves. The shelf (`/files/`) takes a write in chunks of at most 512 KiB and composes the new version from ranges
-  over stored chunks without copying bytes ("Writes"); it keeps a before copy only of a file under the diff's cap
-  (1 MiB), and a larger file gets its size and hash before and after, no copy. A program run through `ml.sh` writes
+  over stored chunks without copying bytes ("Writes"); it keeps a before copy only of a file of at most 1 MiB
+  (`BEFORE_FILE_MAX`), and of at most 8 MiB in all per cell (`BEFORE_CELL_MAX`); any other file gets its size before
+  and after and whether it changed (from its version), no copy and no hash. A program run through `ml.sh` writes
   the file itself: nothing of ours copies it and nothing undoes it (its snapshot is the host's question, "A cell's
   edits as diffs" below). So nothing built today makes a second copy of a file over 64 MiB.
 - What the rule constrains when the ceiling is raised or an undo is built. Each is to be measured by the host lane
@@ -1429,10 +1485,27 @@ at cell start against the file at cell end.
 - A host mount: the before bytes are what the open fetched, so the diff costs nothing extra. Writes made by an `ml.sh`
   process are not seen this way; a snapshot of the workspace before the call is the host's question (an overlay
   filesystem's upper layer in a container, a copy-on-write clone on macOS, `git diff` for tracked files; guesses).
-- The model gets one line in the cell's result, never the diff:
-  `edited a.py (+3 −1); wrote out.csv (new, 2.1 KB); deleted old.log`.
+- The model gets one line at the end of the cell's result, never the diff. Built (slice 2, `sw-cell-edits-line.ts`)
+  for a run's own `python_exec` cell under `/files/agent/`:
+  `[files: edited '/files/agent/a.py' (+3 -1); wrote '/files/agent/out.csv' (new); deleted '/files/agent/old.log']`.
+  Each path is quoted as the discard line quotes one; past ten entries the line ends `; and N more]`. A file shown by
+  its sizes only says why: `changed 'P' (no line counts: …)`, over 1 MiB (`BEFORE_FILE_MAX`), the cell's files over
+  8 MiB before and after (`BEFORE_CELL_MAX`), binary, over `DIFF_MAX_LINES` changed lines, or no earlier copy; a
+  file another writer touched while the cell was open reads `changed 'P' (also changed outside this cell)`. The counts
+  come from the fakes, never from real bytes. Entries are in the order of their MASKED paths, ties in the order the
+  cell first touched them.
+- A hidden path is no part of the line, and nothing the line says depends on the size, order or existence of a path
+  hidden as its bytes left it: at the drop the store keeps no before copy of such a path and counts none of its bytes;
+  at the close a path the rule hides now is left out before anything is read. A path hidden as its bytes left it but
+  visible at the close reads `no earlier copy`. One limit: a file visible as its bytes left it and hidden at the close
+  has no entry at all, though the cell changed it, and its kept copy still counts toward the cell's 8 MiB, so a
+  visible file may read the budget reason when the visible files alone fit. A hidden file's size is no secret from
+  the model (a listing shows it, with `hidden: true`), so this discloses nothing the listing does not.
+- A file whose only change is a registered secret value reads as edited, as the change is found on the real bytes;
+  the value itself never shows, since both sides are masked before they are diffed.
 - The person gets a collapsed `edited 2 files` row on the step that opens to the diff, in the sidebar and both
-  exports. A binary file, or one over a size cap, shows its size and hash before and after, no diff.
+  exports. A binary file, one past a cap below, or one another open cell also wrote ("also changed by another cell")
+  shows its size before and after and that it changed, no diff and no hash.
 
 **To measure first** (the Pyodide lane, through the coordinator): route A's Stop latency during a blocked read, the
 cost of one round trip, an `os.walk` and an `import` over a mounted real workspace, opening a file of several GB
@@ -1511,9 +1584,14 @@ the coordinator's value, Shane may override).
   action, and the run's banner a chip per mount. The model is told the mounts and their modes in one line. A cell's
   mount list names each mount by its real path, unscrubbed: a cell cannot expand `~`, and a path the model cannot open
   is worse than the username; everywhere else a path under the home is written as `~`.
-- The diff's cap. A text file of up to 1 MiB on both sides gets a diff, shown to 400 changed lines with "show all"
-  beyond; a larger or binary file gets its size and hash before and after. The shelf keeps a before copy only of files
-  under the cap, which also bounds what it holds during a cell. The row is collapsed and has no setting to turn it off.
+- The diff's cap. A text file of at most 1 MiB on both sides, whose differing region (after the lines common to both
+  ends are set aside) is at most `DIFF_MAX_LINES` (400) lines on each side, gets a diff, collapsed to its changes with
+  context; any other file gets its size before and after and whether it changed. There is no second cap: one file's
+  diff is at most 2·`DIFF_MAX_LINES` rows plus context. The shelf keeps a before copy only of a file of at most 1 MiB,
+  and at most 8 MiB per cell in all, which also bounds what the cell's close reads; past either, the file is
+  stat-only. A hidden path gets no row, no name and no size. Each side is masked whole before the two are compared,
+  never after, and line numbers are those of the file as the model reads it (after masking). The row is collapsed and
+  has no setting to turn it off.
 - Paths in an export. A real host path carries the person's username (`/Users/sb/...`), and the exports are shared.
   Both exports write the home directory as `~` (`~/git/window-ml/README.md`) by default, and say so in their header
   (`the home directory is written as ~`), since an export carries what the model saw (`docs/dev/export.md`) and a

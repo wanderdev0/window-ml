@@ -65,7 +65,7 @@ export const extensionServices: SidebarServices = {
     sideCalls: () => !!config.value.utilityModel.trim(),
     bench: true,
     // The shell forwards it to the background as SET_APPROVAL, having checked it came from this iframe.
-    answerApproval: (hash, seq, decision, persist, feedback, ask, files) => toHost({ __mlSidebarApp: "approval", hash, seq, decision, persist, feedback, ...(ask !== undefined ? { ask } : {}), ...(files !== undefined ? { files } : {}) }),
+    answerApproval: (hash, seq, decision, persist, feedback, ask, files, rest) => toHost({ __mlSidebarApp: "approval", hash, seq, decision, persist, feedback, ...(ask !== undefined ? { ask } : {}), ...(files !== undefined ? { files } : {}), ...(rest === true ? { rest: true } : {}) }),
     // The shell, or the DevTools panel, forwards it as SET_START_APPROVAL, having checked it came from this frame.
     answerStart: (requestId, decision) => toHost({ __mlSidebarApp: "startDecision", requestId, decision }),
     // Written here, by the person's click in this extension frame: never through change_setting or a message a page can send.
@@ -80,6 +80,8 @@ export const extensionServices: SidebarServices = {
     // a page's, which frames no file.
     acceptsFiles: (hash) => sessionMap.get(hash)?.kind === "agent",
     acceptsPdf: (hash) => sessionMap.get(hash)?.kind === "agent",
+    // The panel's approval message forwards `rest` (answerApproval above).
+    answersRest: () => true,
     sendToSession: async (hash, text, images, files, _progress, asIs) => { toHost({ __mlSidebarApp: "sessionSend", hash, text, images, ...(files?.length ? { files } : {}), ...(asIs?.length ? { asIs } : {}) }); return { ok: true }; },
     // This frame is an extension page, so the worker answers it (SCAN_TURN is an extension sender's only).
     scanTurn: (texts) => askScan(texts),

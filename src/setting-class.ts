@@ -77,7 +77,7 @@ export const SETTING_CLASSES: Readonly<{ [K in keyof MlConfig]: SettingDecl }> =
     priceSnapshotUrl: { class: "secret", reason: "the price list is fetched from this address" },
     pageApprovalDomains: { class: "secret", reason: "the old self-approval whitelist: its sites are migrated into the self-approval list, which grants use" },
 
-    functionSurface: { class: "guarded", reason: "changes which tools the agent is offered, from the next run it starts (an experiment)" },
+    functionSurface: { class: "guarded", reason: "changes which tools the agent is offered, from the next run it starts; turning it off also stops the function calls it added in runs already going (an experiment)" },
     autoApproveReadonly: { class: "gate", reason: "runs read-only page surveys without asking" },
     autoApprovePython: { class: "gate", reason: "runs Python without asking" },
     autoApproveSelfSource: { class: "gate", reason: "reads the agent's own source without asking" },

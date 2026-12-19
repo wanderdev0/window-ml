@@ -6,6 +6,7 @@
 // host's resolution (`HostFacts`) and the program's manifest, never from what the script says about its call: the
 // script supplies the argv, the cwd and the environment additions, and nothing else.
 
+import { serverOutcomeLines } from "../tools/server-ask";
 import type { CallDescription, Flavour, ProgramManifest } from "./program-manifest";
 import { CREDENTIAL_PROVIDERS, describeCall, flavourOf, hardenArgv, revealsRefusal } from "./program-manifest";
 import { claimsTopLevelName, type EffectsData, type Resource } from "../effects";
@@ -979,6 +980,7 @@ export function wireCodeOf(hostCode: string): "Refused" | "BadRequest" | "TooLar
  */
 export function askOutcomeLines(a: StepAsk): ShCardLine[] {
     if (a.kind === "put" && a.state === "allowed") { const w = putWrote(a.outcome); return w ? [w] : []; }
+    if (a.kind === "server") return a.state === "allowed" ? serverOutcomeLines(a.outcome) : [];
     if (a.kind !== "sh" || a.state !== "allowed" || !a.outcome) return [];
     try { return shOutcomeLines(a.outcome as unknown as ShOutcome); } catch { return []; }
 }

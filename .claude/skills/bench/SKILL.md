@@ -261,6 +261,9 @@ A task (or a cell, through `apply`) can set `surface: "hud"` to start the run th
 kit and prompt a UI run gets) instead of a console `ml.agent`; `tools`, `python`, `toolTokens`, `agentOptions` and
 `seed` are console knobs and do not apply to it. `sharedWatches`/`watchNotes` go to `ml.current` as in observe.
 
+A task's `policies: { global: [{ consumer, effect, source, label }] }` seeds GLOBAL policies before the run (the worker is restarted
+to read them; each rule is logged KEPT or DROPPED); it is part of the task's hash.
+
 A `surface` task can also seed the run's files and secrets, each part of the task's hash: `files` attaches files to the
 first message as the HUD does (`/files/attached/`); `agentFiles` puts files at rest in `/files/agent/` before the first
 model call (a state no attachment makes, such as a hidden `.env`); `secrets` fills the secret registry, so every crossing

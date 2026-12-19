@@ -9,6 +9,7 @@ import type { ShCallSpan, StepAsk } from "../contract";
 import { askOutcomeLines, scriptOf, shCardLines, unaskedLines, type ShCardLine, type ShFacts } from "./sh-call";
 export { scriptOf };
 import { putCardLines, putSubject, type PutFacts } from "./sh-put";
+import { answeredByPolicy } from "../task-asks";
 
 /** What became of a call: it ran (asked or not), the person said no, or it never got an answer. */
 export type ShVerdict = "ran" | "denied" | "stopped";
@@ -47,6 +48,17 @@ export const ASK_DONE: Record<StepAsk["state"], string> = {
     pending: "waiting", allowed: "allowed", denied: "denied", cancelled: "cancelled", timeout: "nobody answered in time",
     unattended: "refused: nobody to ask", ended: "the turn ended first", limit: "refused: asked too often",
 };
+
+/**
+ * How an answered ask reads on its row: its state's word, or, for a call a policy allowed while it waited, that policy
+ * by its label (`StepAsk.by`). A policy's denial keeps the word: its note already names the policy.
+ * @param a the ask
+ */
+export function saidOf(a: Pick<StepAsk, "state" | "by">): string {
+    const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
+    if (policy !== undefined) return `allowed by the policy "${policy}"`;
+    return Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state);
+}
 
 /** The ask kinds a footer holds: the `ml.sh` calls and writes. An arrival's ask (a run held at a page) and a kind this
  *  build does not know are not calls, and stay the lines they were. */
@@ -108,7 +120,7 @@ export function shEntries(st: { asks?: readonly StepAsk[]; shCalls?: readonly Sh
             idx: span ? calls.indexOf(span) : undefined,
             e: {
                 key: a.id, verdict: a.state === "allowed" ? "ran" : a.state === "denied" ? "denied" : "stopped", how: "asked",
-                said: `${Object.hasOwn(ASK_DONE, a.state) ? ASK_DONE[a.state] : String(a.state)}${waited(a)}`,
+                said: `${saidOf(a)}${waited(a)}`,
                 program: a.kind === "put" ? "ml.sh.put" : argv.length ? programOf(argv) : a.kind,
                 argv, script: a.kind === "put" ? null : scriptOf(argv),
                 ...(span ? { durationMs: span.durationMs } : {}),

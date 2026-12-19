@@ -79,6 +79,7 @@ Declared today:
 | Price snapshot refresh | `sw-prices.ts` `startRefresh` | `prices/refresh` → `refresh-done` / `refresh-failed` | running |
 | Archive screenshot compaction | `sw-image-compact.ts` `archiveImageCompactor` | `archive/image-compact` → `image-compact-done` / `image-compact-failed` | running, archived PNGs waiting (known once a pass has asked), the quiet timer's due time |
 | Python pre-warm | `sw-python.ts` | none: each `pyodide/prewarm` | none |
+| Unheld files sweep | `sw-agent-files.ts` `sweepAgentFiles` | `files/sweep` → `sweep-done` / `sweep-skipped`, each deleted session a `files/swept` | running, the next due time |
 
 `blocked` is a live field for work that waits on a person (a folder whose permission lapsed); the row says what to do
 in place of a countdown. A `reason` must be a lowercase slug or the log DROPS it (`sanitizeReport`), so prose and error

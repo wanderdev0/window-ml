@@ -291,6 +291,26 @@ test("a nested ask exports as a note naming what it would run and how it ended, 
     assert.match(md, /"sandboxed": true/, "the facts it was judged on are in the export");
 });
 
+test("a server call from code exports as its card's sentence and, once it ran, its span; a failed one says so; both exports carry the span", async () => {
+    const { askNote } = await import("../src/sidebar/export/export.ts");
+    const { exportedAsks } = await import("../src/sidebar/export/export-json.ts");
+    const { askOutcomeLines } = await import("../src/shell/sh-call.ts");
+    const card = { type: "action", verb: "Send", input: "q=cats", target: "to search on Search", note: "off this machine, to the configured server", offMachine: "Search" };
+    const ran = { id: "a1", kind: "server", facts: { bundle: "srv1", fn: "search", args: { q: "cats" }, card }, state: "allowed", raisedAt: 1000, answeredAt: 3000, outcome: { server: { ms: 120, chars: 42 } } };
+    const failed = { ...ran, id: "a2", outcome: { server: { ms: 80, error: "quota exceeded" } } };
+    assert.equal(askNote(ran), "asked (server: Send q=cats to search on Search): allowed by user after 2 s");
+    assert.deepEqual(askOutcomeLines(ran), [{ label: "Ran", value: "120 ms, answered 42 characters" }]);
+    assert.deepEqual(askOutcomeLines(failed), [{ label: "Failed", value: "after 80 ms: quota exceeded", warn: true }]);
+    assert.deepEqual(askOutcomeLines({ ...ran, state: "denied" }), [], "a call that never ran reports nothing");
+    const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", turns: [], task: "t",
+        steps: [{ step: 1, seq: 1, ts: 1, tool: "python_exec", arguments: { code: "x" }, result: "0", approval: "user", asks: [ran, failed] }], answers: [] };
+    const { md } = serializeSession(s);
+    assert.match(md, /asked \(server: Send q=cats to search on Search\): allowed by user after 2 s/);
+    assert.match(md, /Ran: 120 ms, answered 42 characters/);
+    assert.match(md, /Failed: after 80 ms: quota exceeded/);
+    assert.deepEqual(exportedAsks([ran]).map((a) => a.outcome), [{ server: { ms: 120, chars: 42 } }], "the JSON export carries the span");
+});
+
 test("a waiting ask's facts are left out of the Markdown export too: the note says it waits, and no registered value is written", () => {
     const a = { id: "a1", kind: "sh", facts: { argv: ["curl", "-H", "Authorization: Bearer tok-9f8e7d6c5b4a3210"] }, state: "pending", raisedAt: 1000 };
     const s = { hash: "abc", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "running", turns: [], task: "t",

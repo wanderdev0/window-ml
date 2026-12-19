@@ -37,6 +37,7 @@ import { MenuItem } from "./menu";
 import { SessionModelPicker } from "./model-picker";
 import { ChatSeesImages } from "./sees-images";
 import { DeleteConfirm, RenameDialog, SessionActions, usePeek } from "./row-menu";
+import { GroupDialog } from "./session-groups-ui";
 import { SessionSummaryDialog, summaryFor, summaryTab } from "./session-summary";
 import { TasksPage, tasksPreset } from "./task-list";
 import { GearMenu, Rail, mainView, openSession } from "./nav";
@@ -48,6 +49,7 @@ import { categoryOf } from "./dock-layout";
 import type { ChatExtras } from "./extras";
 import { clientUi, lightboxSrc, type ClientPlatform } from "./platform";
 import { PageChip, PagePick, tabFocus } from "./page-chip";
+import { pagePickState } from "./page-pick-state";
 import { FilesButton, filesButtonShown, FilesPanel, filesOpen, loadFilesOpen, setFilesOpen } from "./files-panel";
 import { SessionList } from "./session-list";
 import { useNarrow } from "./narrow";
@@ -131,10 +133,9 @@ function useHashRoute(): void {
 function composerTools(store: ChatStore, rt: RuntimeInfo | undefined, summary: SessionSummary | undefined, sessionKey: SessionKey, modelBelow: boolean, onPick: () => void) {
     if (!rt || !summary) return undefined;
     const eye = summary.kind === "chat" ? <ChatSeesImages store={store} rt={rt} model={summary.model ?? null} /> : null;
-    const busy = summary.status === "running" || summary.status === "waiting";
-    const page = summary.kind === "agent" && (rt.capabilities.detachedResume || (rt.capabilities.detachTab && summary.page?.tabId != null))
-        ? <PagePick page={summary.page} busy={busy} detachTab={!!rt.capabilities.detachTab} onPick={mayCommand(rt, "session.resume", { key: sessionKey, summary }, store.host.self) ? onPick : undefined} />
-        : null;
+    // The phone asks the same question (snapshot.ts `pagePick`).
+    const pick = pagePickState(rt, sessionKey, summary, store.host.self);
+    const page = pick ? <PagePick page={summary.page} busy={pick.busy} detachTab={pick.detachTab} onPick={pick.canPick ? onPick : undefined} /> : null;
     const picker = modelBelow && summary.model ? <ModelTop store={store} rt={rt} model={summary.model} sessionKey={sessionKey} summary={summary} quiet /> : null;
     return eye || page || picker ? <>{eye}{page}{picker}</> : undefined;
 }
@@ -212,7 +213,7 @@ function SessionMenu({ store, s, rt, title, sessionKey, partial, floating }: {
                     {/* CALM VIEW IS NOT HERE. It is how the whole page reads, not something done to this session, and
                         it already lives in the gear's menu — where it was duplicated behind a condition on the window's
                         width, so whether the item existed depended on how wide the window was. */}
-                    {s && rt ? <SessionActions store={store} s={s} rt={rt} title={title || "Session"} onPicked={() => setAt(null)}
+                    {s && rt ? <SessionActions store={store} s={s} rt={rt} title={title || "Session"} withGroups onPicked={() => setAt(null)}
                         onExport={sessionKey ? () => (exportingChat.value = { key: sessionKey, title: title || "Session", partial, store }) : undefined} /> : null}
                 </div>
             ) : null}
@@ -863,6 +864,7 @@ export function ChatApp({ store, platform, extras }: { store: ChatStore; platfor
             <Lightbox platform={platform} />
             <DeleteConfirm store={store} />
             <RenameDialog store={store} />
+            <GroupDialog />
             <SessionSummaryDialog store={store} extras={extras} />
             <ExportChat />
         </div>

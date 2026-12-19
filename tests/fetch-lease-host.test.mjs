@@ -23,8 +23,8 @@ const BIG_JSON = JSON.stringify(Array.from({ length: 400 }, (_, i) => ({ id: i, 
 const call = (name, args) => ({ content: null, tool_calls: [{ id: `c-${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }] });
 
 /**
- * A run the worker built on tab 7. `steps[i](messages)` answers the model's i-th request: a `{ name, args }` tool call, or
- * a string. The data host's answer is held until `release()`. Every card is approved.
+ * A run the worker built on tab 7. `steps[i](messages)` answers the model's i-th request: a `{ name, args }` tool call, a
+ * list of them (one round), or a string. The data host's answer is held until `release()`. Every card is approved.
  */
 async function hostRun(steps, { body = "REPORT", type = "text/plain" } = {}) {
     const tab = { id: 7, windowId: 3, active: true, url: START, title: "Site" };
@@ -42,6 +42,8 @@ async function hostRun(steps, { body = "REPORT", type = "text/plain" } = {}) {
             seen.push(c.body);
             const step = await steps[seen.length - 1]?.(c.body.messages);
             if (step === undefined || typeof step === "string") return jsonResponse({ choices: [{ message: { content: step ?? "done" } }] });
+            // Several calls in one round: one model reply, one step, a seq for each.
+            if (Array.isArray(step)) return jsonResponse({ choices: [{ message: { content: null, tool_calls: step.map((c, i) => ({ id: `c-${c.name}-${i}`, type: "function", function: { name: c.name, arguments: JSON.stringify(c.args) } })) } }] });
             return jsonResponse({ choices: [{ message: call(step.name, step.args) }] });
         },
         onTabMessage: async (_t, msg) => {
@@ -64,6 +66,8 @@ async function hostRun(steps, { body = "REPORT", type = "text/plain" } = {}) {
         navigate: (url) => { tab.url = url; docN++; bg.commit(7, { documentId: `doc-${docN}`, url }); },
         events: () => bg.tabMessages.filter(([t, m]) => t === 7 && m?.type === "ML_DEBUG_TO_PAGE").map(([, m]) => m.event),
         log: async () => (await bg.context.__mlRunLog.all()).filter((e) => e.run === hash),
+        rows: () => bg.sessionStore[`ml_tasks:${hash}`] ?? [],
+        send: (text) => bg.context.__mlUserRunActionForTest(hash, "send", { text, surface: "hud" }),
         userTexts: (i) => (seen[i]?.messages ?? []).filter((m) => m.role === "user").map((m) => String(m.content)),
         toolResults: (i) => (seen[i]?.messages ?? []).filter((m) => m.role === "tool").map((m) => String(m.content)),
     };
@@ -156,4 +160,48 @@ test("a same-tab navigation while the fetch is detached leaves it running: the r
     assert.doesNotMatch(all, /ran in the page this run left/, "FAILS if the fetch is page-bound: the navigation cancelled it");
     const row = (await r.bg.send({ type: "TASK_LIST" }, EXT)).data.rows.find((x) => x.kind === "fetch_url");
     assert.equal(row.status, "done");
+});
+
+// --- the step a detached call came from: the task row's numbers are its step event's ---
+
+/** The fetch_url step event, and the fetch's task row once it is stored. */
+async function fetchStepAndRow(r) {
+    await until(() => r.rows().some((x) => x.tool === "fetch_url"));
+    const ev = r.events().find((e) => e?.kind === "agent-step" && e.tool === "fetch_url" && e.seq != null);
+    return { ev, row: r.rows().find((x) => x.tool === "fetch_url") };
+}
+
+test("a call detached as the second of two calls in one round: its row keeps the call's seq, and its step event's step and local step", T, async () => {
+    const r = await hostRun([() => [BOGUS, FETCH], () => "done", () => "done"]);
+    try {
+        await until(() => r.seen.length >= 2);
+        const { ev, row } = await fetchStepAndRow(r);
+        assert.notEqual(ev.seq, ev.step, "positive control: two calls in one round, so the fetch's seq is not its step");
+        assert.equal(row.step, ev.seq, "the row's seq is the call's");
+        assert.deepEqual([row.stepNo, row.localStep], [ev.step, ev.localStep], "FAILS without the stamp at detach: the row names no step, and its ask would name the seq");
+    } finally { r.release(); await until(() => !r.live()); }
+});
+
+test("a call detached in a run's second turn: the row's stepNo is the transcript's cumulative step (the reveal key), its localStep the turn's own", T, async () => {
+    const r = await hostRun([() => BOGUS, () => "first turn done", () => FETCH, () => "done", () => "done"]);
+    try {
+        await until(() => r.seen.length >= 2 && !r.live());
+        await r.send("now read the report");
+        await until(() => r.seen.length >= 4);
+        const { ev, row } = await fetchStepAndRow(r);
+        assert.ok(ev.step > ev.localStep, "positive control: a continued turn, so the cumulative step is past the turn's own");
+        assert.deepEqual([row.step, row.stepNo, row.localStep], [ev.seq, ev.step, ev.localStep], "FAILS without the stamp, or stamped with the turn's own number as the reveal key");
+    } finally { r.release(); await until(() => !r.live()); }
+});
+
+test("the turn's step lookup goes with the turn: a call detached under its seq once the turn has settled is stamped with nothing", T, async () => {
+    let r, during;
+    const seqOf = () => r.events().find((e) => e?.kind === "agent-step" && e.tool === "dereference" && e.seq != null)?.seq;
+    r = await hostRun([() => BOGUS, () => { during = r.bg.context.__mlDetachTaskForTest(r.hash, "ml.sh", undefined, { step: seqOf() }); return "done"; }]);
+    await until(() => r.seen.length >= 2 && !r.live());
+    const after = r.bg.context.__mlDetachTaskForTest(r.hash, "ml.sh", undefined, { step: seqOf() });
+    await until(() => r.rows().some((x) => x.id === after.id));
+    const of = (id) => { const x = r.rows().find((y) => y.id === id); return [x.step, x.stepNo, x.localStep]; };
+    assert.deepEqual(of(during.id), [seqOf(), 1, 1], "positive control: detached while the turn ran, the same seq is stamped");
+    assert.deepEqual(of(after.id), [seqOf(), undefined, undefined], "FAILS when the lookup outlives its turn: a settled turn's numbers stamp a later detach");
 });

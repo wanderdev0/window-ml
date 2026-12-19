@@ -12,6 +12,7 @@ import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { loadDrafts } from "./src/drafts";
+import { loadEach } from "./src/start-loads";
 import { loadPinnedModels } from "./src/pinned-models";
 import { loadPinnedOrder } from "./src/pinned-order";
 import { loadReadMarks } from "./src/read-marks";
@@ -42,7 +43,10 @@ export default function App() {
     const [loaded, setLoaded] = useState(false);
     const [choice, setChoiceState] = useState<ThemeChoice>("system");
     useEffect(() => {
-        void Promise.all([loadDrafts(), loadPinnedModels(), loadPinnedOrder(), loadReadMarks(), loadCodeSize(), AsyncStorage.getItem(THEME_KEY)]).then(([, , , , , t]) => {
+        // Each load is caught on its own (start-loads.ts): a storage failure leaves that feature empty, never the app blank.
+        void loadEach([loadDrafts, loadPinnedModels, loadPinnedOrder, loadReadMarks, loadCodeSize, () => AsyncStorage.getItem(THEME_KEY)],
+            (err, i) => console.warn(`start: load ${i} failed`, err)).then((r) => {
+            const t = r[5];
             if (t === "light" || t === "dark" || t === "system") setChoiceState(t);
             setLoaded(true);
         });

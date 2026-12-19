@@ -765,3 +765,20 @@ the text is in `agent_api_docs`, paid only by a call that returns it. Characters
 
 `tests/ml-fs-names.test.mjs` pins the `ml.fs` text by hash, and `tests/secrets-docs-arm.test.mjs` pins the section
 as sweep 1's with exactly text (a)'s two edits.
+
+## 2026-12-18: the line naming a write that was discarded unsaved (`filesLostLine`, `src/sw/sw-files-lost.ts`)
+
+When a file a run was writing under `/files/agent/` is discarded unsaved (its writer went before the close), the worker
+parks an entry for the run and puts one line in the run's inbox, as a user message no surface or person sent. One file
+is named in full; several are counted and up to 10 are named. Each path is quoted with `quotedPath` and cut to 120
+characters. Before, the discard reached only the run log and a stored note, and the model was not told.
+
+| Text | Characters | Tokens (÷4) |
+| --- | --- | --- |
+| `[files: '/files/agent/out.csv' was not saved: it was opened for writing and never closed. Nothing of that write was kept.]` (one path) | 122 | ~31 |
+| `[files: 2 files were not saved: each was opened for writing and never closed. Nothing of those writes was kept: '/files/agent/a.csv', '/files/agent/b.csv'.]` (two paths, typical) | 156 | ~39 |
+| the same line with 10 paths of 120 characters named (fixed text 146 + 10 × 120) | 1,346 | ~337 |
+
+Paid only by a run that had a write discarded, as the line the model reads at its next step or at the start of the
+next turn (twice if the worker dies between the step that reads it and the snapshot that stores it); nothing is added to the system prompt or the tool definitions. `tests/files-lost-line.test.mjs` pins the
+rows.

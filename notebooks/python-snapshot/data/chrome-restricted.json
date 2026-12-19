@@ -1,0 +1,2310 @@
+{
+  "commit": "2bc39811283ca6e8e09c502af043650d5ce3e0ef",
+  "extracted_at": "2026-12-18T20:34:34+00:00",
+  "rows": {
+    "env": {
+      "coi": false,
+      "cores": 15,
+      "deviceMemory": 16,
+      "sab": true,
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/151.0.0.0 Safari/537.36"
+    },
+    "item": "restricted",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "load1": 9.14,
+      "memGB": 24,
+      "platform": "darwin"
+    },
+    "pids": 1,
+    "runs": [
+      {
+        "job": {
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "product": true,
+          "restricted": true,
+          "restrictedProbe": true,
+          "restrictedState": true,
+          "seed": 0,
+          "seq": true,
+          "takeAt": "between"
+        },
+        "kind": "restricted-between",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "probes": {
+              "binding": "[0, 1, 4, 9, 16, 25, 36, 49, 64, 81]",
+              "cellBudgetOk": "ok: None",
+              "cellBudgetTrip": "NotInDialect: not in dialect: the step budget (1000) ran out",
+              "cellDepthOk": "ok: None",
+              "cellDepthTrip": "NotInDialect: not in dialect: recursion past the depth (10 frames)",
+              "cellInside": "ok: None",
+              "cellLiftedGlob": "ok: None",
+              "cellListdir": "ok: None",
+              "cellMemoryTrip": "NotInDialect: not in dialect: the cell's memory cap (100000 bytes) ran out",
+              "cellRefusedOpen": "NotInDialect: not in dialect: call on builtin_function_or_method",
+              "cellRefusedRemove": "NotInDialect: not in dialect: attribute 'remove' of module",
+              "frames": "3",
+              "plainPathSurvived": "True",
+              "topDepth": "0",
+              "topLoop": "200000",
+              "topPlain": "2",
+              "topWrite": "x"
+            },
+            "restricted": {
+              "ok": true,
+              "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "dialectReady": "",
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "2968f456dd249955",
+            "immortals": 2,
+            "keys": 14,
+            "kinds": {
+              "boot": 10,
+              "empty": 4
+            }
+          },
+          "hiwireNow": {
+            "hash": "76c63e1b7b7e30a4",
+            "kinds": [
+              [
+                "null",
+                5
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 21
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": true,
+            "restrictedProbe": true,
+            "restrictedState": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "r",
+            "takeAt": "between"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 210501632,
+          "ok": true,
+          "restrictedState": {
+            "build": {
+              "ok": true,
+              "value": "{\"jit\": \"False\", \"specialization\": \"False\", \"specialization_ft\": \"False\", \"tier2\": \"False\"}"
+            },
+            "changedBelowHeapBase": 866762,
+            "changedBytes": 18190247,
+            "changedPages4k": 38486,
+            "growth": 0,
+            "heapBase": 14543632,
+            "hiwireAdded": 0
+          },
+          "size": {
+            "gzip": 49028671,
+            "raw": 210501632
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 780.2,
+            "copy": 14.1,
+            "gzip": 1927.2,
+            "load": 2045.5,
+            "lockdown": 29,
+            "setup": 1835.6,
+            "total": 6937.9
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "probes": {
+                  "binding": "[0, 1, 4, 9, 16, 25, 36, 49, 64, 81]",
+                  "cellBudgetOk": "ok: None",
+                  "cellBudgetTrip": "NotInDialect: not in dialect: the step budget (1000) ran out",
+                  "cellDepthOk": "ok: None",
+                  "cellDepthTrip": "NotInDialect: not in dialect: recursion past the depth (10 frames)",
+                  "cellInside": "ok: None",
+                  "cellLiftedGlob": "ok: None",
+                  "cellListdir": "ok: None",
+                  "cellMemoryTrip": "NotInDialect: not in dialect: the cell's memory cap (100000 bytes) ran out",
+                  "cellRefusedOpen": "NotInDialect: not in dialect: call on builtin_function_or_method",
+                  "cellRefusedRemove": "NotInDialect: not in dialect: attribute 'remove' of module",
+                  "frames": "3",
+                  "plainPathSurvived": "True",
+                  "topDepth": "0",
+                  "topLoop": "200000",
+                  "topPlain": "2",
+                  "topWrite": "x"
+                },
+                "restricted": {
+                  "ok": true,
+                  "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 14
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "restricted": true,
+                "restrictedProbe": true,
+                "restrictedState": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "r",
+                "takeAt": "between"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 703,
+                "check": 34.6,
+                "decompress": 238.9,
+                "load": 1994,
+                "lockdown": 27.3,
+                "overwrite": 11.8,
+                "total": 3269.8
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | probes EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "probes": {
+                  "binding": "[0, 1, 4, 9, 16, 25, 36, 49, 64, 81]",
+                  "cellBudgetOk": "ok: None",
+                  "cellBudgetTrip": "NotInDialect: not in dialect: the step budget (1000) ran out",
+                  "cellDepthOk": "ok: None",
+                  "cellDepthTrip": "NotInDialect: not in dialect: recursion past the depth (10 frames)",
+                  "cellInside": "ok: None",
+                  "cellLiftedGlob": "ok: None",
+                  "cellListdir": "ok: None",
+                  "cellMemoryTrip": "NotInDialect: not in dialect: the cell's memory cap (100000 bytes) ran out",
+                  "cellRefusedOpen": "NotInDialect: not in dialect: call on builtin_function_or_method",
+                  "cellRefusedRemove": "NotInDialect: not in dialect: attribute 'remove' of module",
+                  "frames": "3",
+                  "plainPathSurvived": "True",
+                  "topDepth": "0",
+                  "topLoop": "200000",
+                  "topPlain": "2",
+                  "topWrite": "x"
+                },
+                "restricted": {
+                  "ok": true,
+                  "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 14
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "restricted": true,
+                "restrictedProbe": true,
+                "restrictedState": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "r",
+                "takeAt": "between"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 650,
+                "check": 34.9,
+                "decompress": 220,
+                "load": 1929.5,
+                "lockdown": 26.4,
+                "overwrite": 11.4,
+                "total": 3132.6
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | probes EQUAL"
+          }
+        ],
+        "stage": "r",
+        "verdict": [
+          "EQUAL | probes EQUAL",
+          "EQUAL | probes EQUAL"
+        ]
+      },
+      {
+        "job": {
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "product": true,
+          "restricted": true,
+          "restrictedProbe": true,
+          "restrictedState": false,
+          "seed": 0,
+          "seq": true,
+          "takeAt": "inForce"
+        },
+        "kind": "restricted-inForce",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "probes": {
+              "binding": "[0, 1, 4, 9, 16, 25, 36, 49, 64, 81]",
+              "cellBudgetOk": "ok: None",
+              "cellBudgetTrip": "NotInDialect: not in dialect: the step budget (1000) ran out",
+              "cellDepthOk": "ok: None",
+              "cellDepthTrip": "NotInDialect: not in dialect: recursion past the depth (10 frames)",
+              "cellInside": "ok: None",
+              "cellLiftedGlob": "ok: None",
+              "cellListdir": "ok: None",
+              "cellMemoryTrip": "NotInDialect: not in dialect: the cell's memory cap (100000 bytes) ran out",
+              "cellRefusedOpen": "NotInDialect: not in dialect: call on builtin_function_or_method",
+              "cellRefusedRemove": "NotInDialect: not in dialect: attribute 'remove' of module",
+              "frames": "3",
+              "plainPathSurvived": "True",
+              "topDepth": "0",
+              "topLoop": "200000",
+              "topPlain": "2",
+              "topWrite": "x"
+            },
+            "restricted": {
+              "ok": true,
+              "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "dialectReady": "",
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "2968f456dd249955",
+            "immortals": 2,
+            "keys": 14,
+            "kinds": {
+              "boot": 10,
+              "empty": 4
+            }
+          },
+          "hiwireNow": {
+            "hash": "76c63e1b7b7e30a4",
+            "kinds": [
+              [
+                "null",
+                5
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 21
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": true,
+            "restrictedProbe": true,
+            "restrictedState": false,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "r",
+            "takeAt": "inForce"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 210501632,
+          "ok": true,
+          "size": {
+            "gzip": 49025977,
+            "raw": 210501632
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 665.3,
+            "copy": 0,
+            "gzip": 1945.2,
+            "load": 1905.6,
+            "lockdown": 24.6,
+            "setup": 1224,
+            "total": 6044.1
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          },
+          "takeCell": {
+            "ok": true,
+            "value": "None"
+          },
+          "takeInHook": {
+            "copyMs": 17.7,
+            "heap": 210501632,
+            "steps": 896
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "error": "PythonError: Error in sys.excepthook:\nTraceback (most recent call last):\n  File \"/lib/python314.zip/traceback.py\", line 119, in print_exception\n_restricted.NotInDialect: not in dialect: the step budget (20000) ran out\n\nOriginal exception was:\nTraceback (most recent call last):\n  File \"<exec>\", line 79, in set_lift\n_restricted.NotInDialect: not in dialect: the step budget (20000) ran out\n\n  at new_error (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:568637)\n  at chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.wasm:wasm-function[275]:0x657fe\n  at chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.wasm:wasm-function[276]:0x658c6\n  at callPyObjectKwargs (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:623486)\n  at Module.callPyObject (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:624695)\n  at Object.callPyObject (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:2598:21)\n  at Function.apply (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:640998)\n  at Object.apply (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:637419)\n  at Object.bridges (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:11785:7)\n  at checks (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:13048:22)\n  at run (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:13249:26)\n  at async chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:13269:15",
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 14
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "restricted": true,
+                "restrictedProbe": true,
+                "restrictedState": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "r",
+                "takeAt": "inForce"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": false,
+              "t": {
+                "boot": 642,
+                "decompress": 224.8,
+                "load": 1945.8,
+                "lockdown": 24,
+                "overwrite": 10.5
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "no checks: PythonError: Error in sys.excepthook:\nTraceback (most recent call last):\n  File \"/lib/python314.zip/traceback.py\", line 119, in print_exception\n_restricted.NotInDialect: not in dialect: the step budget (20000) ran out\n\nOriginal exception was:\nTraceback (most recent call last):\n  File \"<ex"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "error": "PythonError: Error in sys.excepthook:\nTraceback (most recent call last):\n  File \"/lib/python314.zip/traceback.py\", line 119, in print_exception\n_restricted.NotInDialect: not in dialect: the step budget (20000) ran out\n\nOriginal exception was:\nTraceback (most recent call last):\n  File \"<exec>\", line 79, in set_lift\n_restricted.NotInDialect: not in dialect: the step budget (20000) ran out\n\n  at new_error (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:568637)\n  at chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.wasm:wasm-function[275]:0x657fe\n  at chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.wasm:wasm-function[276]:0x658c6\n  at callPyObjectKwargs (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:623486)\n  at Module.callPyObject (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:624695)\n  at Object.callPyObject (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:2598:21)\n  at Function.apply (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:640998)\n  at Object.apply (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/pyodide/pyodide.asm.mjs:1:637419)\n  at Object.bridges (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:11785:7)\n  at checks (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:13048:22)\n  at run (chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:13249:26)\n  at async chrome-extension://lokdlbmfobhclajpolchbfhpecgccbla/snap-worker.js:13269:15",
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 14
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "restricted": true,
+                "restrictedProbe": true,
+                "restrictedState": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "r",
+                "takeAt": "inForce"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": false,
+              "t": {
+                "boot": 647.9,
+                "decompress": 221.6,
+                "load": 1911.2,
+                "lockdown": 24.9,
+                "overwrite": 9.4
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "no checks: PythonError: Error in sys.excepthook:\nTraceback (most recent call last):\n  File \"/lib/python314.zip/traceback.py\", line 119, in print_exception\n_restricted.NotInDialect: not in dialect: the step budget (20000) ran out\n\nOriginal exception was:\nTraceback (most recent call last):\n  File \"<ex"
+          }
+        ],
+        "stage": "r",
+        "verdict": [
+          "no checks: PythonError: Error in sys.excepthook:\nTraceback (most recent call last):\n  File \"/lib/python314.zip/traceback.py\", line 119, in print_exception\n_restricted.NotInDialect: not in dialect: the step budget (20000) ran out\n\nOriginal exception was:\nTraceback (most recent call last):\n  File \"<ex",
+          "no checks: PythonError: Error in sys.excepthook:\nTraceback (most recent call last):\n  File \"/lib/python314.zip/traceback.py\", line 119, in print_exception\n_restricted.NotInDialect: not in dialect: the step budget (20000) ran out\n\nOriginal exception was:\nTraceback (most recent call last):\n  File \"<ex"
+        ]
+      },
+      {
+        "job": {
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "product": true,
+          "restricted": true,
+          "restrictedProbe": true,
+          "restrictedState": false,
+          "seed": 0,
+          "seq": true,
+          "takeAt": "lifted"
+        },
+        "kind": "restricted-lifted",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "probes": {
+              "binding": "[0, 1, 4, 9, 16, 25, 36, 49, 64, 81]",
+              "cellBudgetOk": "ok: None",
+              "cellBudgetTrip": "NotInDialect: not in dialect: the step budget (1000) ran out",
+              "cellDepthOk": "ok: None",
+              "cellDepthTrip": "NotInDialect: not in dialect: recursion past the depth (10 frames)",
+              "cellInside": "ok: None",
+              "cellLiftedGlob": "ok: None",
+              "cellListdir": "ok: None",
+              "cellMemoryTrip": "NotInDialect: not in dialect: the cell's memory cap (100000 bytes) ran out",
+              "cellRefusedOpen": "NotInDialect: not in dialect: call on builtin_function_or_method",
+              "cellRefusedRemove": "NotInDialect: not in dialect: attribute 'remove' of module",
+              "frames": "3",
+              "plainPathSurvived": "True",
+              "topDepth": "0",
+              "topLoop": "200000",
+              "topPlain": "2",
+              "topWrite": "x"
+            },
+            "restricted": {
+              "ok": true,
+              "value": "{\"cellBinding\": [0, 1, 4, 9, 16, 25, 36, 49, 64, 81], \"fileSurvived\": true, \"inside\": 12, \"osRemoveRefused\": \"NotInDialect: not in dialect: attribute 'remove' of module\", \"outsideRefused\": \"NotInDialect: not in dialect: call on builtin_function_or_method\", \"plainPathUnrestricted\": true}"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "dialectReady": "",
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "2968f456dd249955",
+            "immortals": 2,
+            "keys": 14,
+            "kinds": {
+              "boot": 10,
+              "empty": 4
+            }
+          },
+          "hiwireNow": {
+            "hash": "76c63e1b7b7e30a4",
+            "kinds": [
+              [
+                "null",
+                5
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 21
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "restricted": true,
+            "restrictedProbe": true,
+            "restrictedState": false,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "r",
+            "takeAt": "lifted"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 210501632,
+          "ok": true,
+          "size": {
+            "gzip": 49047707,
+            "raw": 210501632
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 668.4,
+            "copy": 0,
+            "gzip": 1910.5,
+            "load": 1882,
+            "lockdown": 23.3,
+            "setup": 1171.3,
+            "total": 5930.5
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          },
+          "takeCell": {
+            "ok": true,
+            "value": "None"
+          },
+          "takeInHook": {
+            "copyMs": 14.2,
+            "heap": 210501632,
+            "steps": 896
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "after",
+                  "ok": false
+                },
+                "filesDead": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "files-dead",
+                  "ok": false
+                },
+                "filesFresh": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "files-fresh",
+                  "ok": false
+                },
+                "filesList": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "files-list",
+                  "ok": false
+                },
+                "lockdownHolds": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "lockdown-holds",
+                  "ok": false
+                },
+                "probes": {
+                  "binding": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellBudgetOk": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellBudgetTrip": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellDepthOk": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellDepthTrip": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellInside": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellLiftedGlob": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellListdir": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellMemoryTrip": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellRefusedOpen": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellRefusedRemove": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "frames": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "plainPathSurvived": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "topDepth": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "topLoop": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "topPlain": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "topWrite": "Cannot read properties of undefined (reading 'callKwargs')"
+                },
+                "restricted": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "restricted",
+                  "ok": false
+                },
+                "stage": {
+                  "error": "memory access out of bounds",
+                  "fatal": true,
+                  "label": "check",
+                  "ok": false
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 14
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "restricted": true,
+                "restrictedProbe": true,
+                "restrictedState": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "r",
+                "takeAt": "lifted"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 647.6,
+                "check": 5.7,
+                "decompress": 220.8,
+                "load": 1915.9,
+                "lockdown": 24.1,
+                "overwrite": 9.4,
+                "total": 3077.4
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "crash (fatal): memory access out of bounds"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "after",
+                  "ok": false
+                },
+                "filesDead": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "files-dead",
+                  "ok": false
+                },
+                "filesFresh": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "files-fresh",
+                  "ok": false
+                },
+                "filesList": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "files-list",
+                  "ok": false
+                },
+                "lockdownHolds": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "lockdown-holds",
+                  "ok": false
+                },
+                "probes": {
+                  "binding": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellBudgetOk": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellBudgetTrip": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellDepthOk": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellDepthTrip": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellInside": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellLiftedGlob": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellListdir": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellMemoryTrip": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellRefusedOpen": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "cellRefusedRemove": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "frames": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "plainPathSurvived": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "topDepth": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "topLoop": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "topPlain": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "topWrite": "Cannot read properties of undefined (reading 'callKwargs')"
+                },
+                "restricted": {
+                  "error": "Cannot read properties of undefined (reading 'callKwargs')",
+                  "fatal": false,
+                  "label": "restricted",
+                  "ok": false
+                },
+                "stage": {
+                  "error": "memory access out of bounds",
+                  "fatal": true,
+                  "label": "check",
+                  "ok": false
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 14
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "restricted": true,
+                "restrictedProbe": true,
+                "restrictedState": false,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "r",
+                "takeAt": "lifted"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 652.8,
+                "check": 9.8,
+                "decompress": 221.7,
+                "load": 1933.9,
+                "lockdown": 26.1,
+                "overwrite": 9.7,
+                "total": 3108.7
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "crash (fatal): memory access out of bounds"
+          }
+        ],
+        "stage": "r",
+        "verdict": [
+          "crash (fatal): memory access out of bounds",
+          "crash (fatal): memory access out of bounds"
+        ]
+      },
+      {
+        "job": {
+          "coroSuspended": true,
+          "early": true,
+          "files": true,
+          "lazy": true,
+          "lockdown": true,
+          "product": true,
+          "seed": 0,
+          "seq": true
+        },
+        "kind": "coro-suspended",
+        "make": {
+          "bootHiwire": {
+            "hash": "6be0f3821c45dff3",
+            "kinds": [
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "null",
+                1
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 17
+          },
+          "bootHiwireCount": 17,
+          "bootIds": "[14798624, 15797984, 14812384]",
+          "checks": {
+            "after": {
+              "ok": true,
+              "value": "45"
+            },
+            "coro": {
+              "ok": true,
+              "value": "{\"first\": \"suspended\", \"rawResume\": 42, \"taskDone\": true, \"taskDoneBefore\": false, \"taskResult\": 42}"
+            },
+            "filesDead": {
+              "ok": true,
+              "value": "1,1.5\n"
+            },
+            "filesFresh": {
+              "ok": true,
+              "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+            },
+            "filesList": {
+              "ok": true,
+              "value": "['agent', 'attached']"
+            },
+            "lockdownHolds": {
+              "ok": true,
+              "value": "ImportError"
+            },
+            "stage": {
+              "ok": true,
+              "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+            }
+          },
+          "coroSetup": {
+            "ok": true,
+            "value": "undefined"
+          },
+          "filesMounted": true,
+          "filesSetup": {
+            "ok": true,
+            "value": "0,0\n"
+          },
+          "harnessPtr": 134047360,
+          "hiwire": {
+            "hash": "2968f456dd249955",
+            "immortals": 2,
+            "keys": 14,
+            "kinds": {
+              "boot": 10,
+              "empty": 4
+            }
+          },
+          "hiwireNow": {
+            "hash": "76c63e1b7b7e30a4",
+            "kinds": [
+              [
+                "null",
+                5
+              ],
+              [
+                "obj:DedicatedWorkerGlobalScope",
+                5
+              ],
+              [
+                "obj:Object",
+                3
+              ],
+              [
+                "fn:?",
+                3
+              ],
+              [
+                "undefined",
+                2
+              ],
+              [
+                "fn:clearInterval",
+                1
+              ],
+              [
+                "fn:schedule",
+                1
+              ],
+              [
+                "fn:clearTimeout",
+                1
+              ]
+            ],
+            "n": 21
+          },
+          "hiwireSerializerError": "Unexpected hiwire entry at index 2",
+          "job": {
+            "coroSuspended": true,
+            "early": true,
+            "files": true,
+            "lazy": true,
+            "lockdown": true,
+            "product": true,
+            "role": "make",
+            "seed": 0,
+            "seq": true,
+            "stage": "x"
+          },
+          "layout": {
+            "heap": 146145280,
+            "layoutHash": "4251efab37d932aa",
+            "libs": 200,
+            "mainDict": 15797984,
+            "orderHash": "5f81516d9916ce81",
+            "table": 106837
+          },
+          "loadOrder": [
+            "numpy",
+            "pillow",
+            "six",
+            "python-dateutil",
+            "pytz",
+            "pandas",
+            "scipy",
+            "mpmath",
+            "sympy",
+            "soupsieve",
+            "typing-extensions",
+            "beautifulsoup4",
+            "webencodings",
+            "html5lib",
+            "pyodide-unix-timezones",
+            "pyarrow",
+            "contourpy",
+            "cycler",
+            "fonttools",
+            "kiwisolver",
+            "packaging",
+            "pyparsing",
+            "matplotlib",
+            "parso",
+            "jedi"
+          ],
+          "memBefore": 146145280,
+          "ok": true,
+          "size": {
+            "gzip": 35017663,
+            "raw": 146145280
+          },
+          "streams": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "t": {
+            "boot": 710.4,
+            "copy": 11,
+            "gzip": 1422.8,
+            "load": 1987.7,
+            "lockdown": 32.7,
+            "setup": 37.6,
+            "total": 4534
+          },
+          "tableAdded": {
+            "n": 0,
+            "named": 0,
+            "unknown": 0
+          }
+        },
+        "restores": [
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "coro": {
+                  "ok": true,
+                  "value": "{\"first\": \"suspended\", \"rawResume\": 42, \"taskDone\": true, \"taskDoneBefore\": false, \"taskResult\": 42}"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 14
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "coroSuspended": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 647.3,
+                "check": 65.8,
+                "decompress": 160,
+                "load": 1941.3,
+                "lockdown": 24.7,
+                "overwrite": 3.2,
+                "total": 3094
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | coro EQUAL"
+          },
+          {
+            "out": {
+              "bootHiwire": {
+                "hash": "6be0f3821c45dff3",
+                "kinds": [
+                  [
+                    "obj:DedicatedWorkerGlobalScope",
+                    5
+                  ],
+                  [
+                    "obj:Object",
+                    3
+                  ],
+                  [
+                    "fn:?",
+                    3
+                  ],
+                  [
+                    "undefined",
+                    2
+                  ],
+                  [
+                    "null",
+                    1
+                  ],
+                  [
+                    "fn:clearInterval",
+                    1
+                  ],
+                  [
+                    "fn:schedule",
+                    1
+                  ],
+                  [
+                    "fn:clearTimeout",
+                    1
+                  ]
+                ],
+                "n": 17
+              },
+              "bootHiwireSame": true,
+              "bootIds": "[14798624, 15797984, 14812384]",
+              "bootIdsSame": true,
+              "checks": {
+                "after": {
+                  "ok": true,
+                  "value": "45"
+                },
+                "coro": {
+                  "ok": true,
+                  "value": "{\"first\": \"suspended\", \"rawResume\": 42, \"taskDone\": true, \"taskDoneBefore\": false, \"taskResult\": 42}"
+                },
+                "filesDead": {
+                  "ok": true,
+                  "value": "1,1.5\n"
+                },
+                "filesFresh": {
+                  "ok": true,
+                  "value": "k,v\n0,0\n1,1.5\n2,3\n3,4.5\n4,6\n5,7.5\n6,9\n0,"
+                },
+                "filesList": {
+                  "ok": true,
+                  "value": "['agent', 'attached']"
+                },
+                "lockdownHolds": {
+                  "ok": true,
+                  "value": "ImportError"
+                },
+                "stage": {
+                  "ok": true,
+                  "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+                }
+              },
+              "fdsTaken": [
+                3
+              ],
+              "filesMounted": true,
+              "harnessPtr": 134047360,
+              "harnessPtrSame": true,
+              "hiwireRepaired": {
+                "dead": 0,
+                "kept": 10,
+                "slots": 14
+              },
+              "immortals": {
+                "here": 2,
+                "image": 2
+              },
+              "job": {
+                "coroSuspended": true,
+                "early": true,
+                "files": true,
+                "keepBoot": true,
+                "lazy": true,
+                "lockdown": true,
+                "product": true,
+                "role": "restore",
+                "seed": 0,
+                "seq": true,
+                "stage": "x"
+              },
+              "layout": {
+                "heap": 146145280,
+                "layoutHash": "4251efab37d932aa",
+                "libs": 200,
+                "mainDict": 15797984,
+                "orderHash": "5f81516d9916ce81",
+                "table": 106837
+              },
+              "layoutDiff": null,
+              "loadOrder": [
+                "numpy",
+                "pillow",
+                "six",
+                "python-dateutil",
+                "pytz",
+                "pandas",
+                "scipy",
+                "mpmath",
+                "sympy",
+                "soupsieve",
+                "typing-extensions",
+                "beautifulsoup4",
+                "webencodings",
+                "html5lib",
+                "pyodide-unix-timezones",
+                "pyarrow",
+                "contourpy",
+                "cycler",
+                "fonttools",
+                "kiwisolver",
+                "packaging",
+                "pyparsing",
+                "matplotlib",
+                "parso",
+                "jedi"
+              ],
+              "ok": true,
+              "t": {
+                "boot": 650.3,
+                "check": 68.9,
+                "decompress": 157.4,
+                "load": 1948.6,
+                "lockdown": 24.1,
+                "overwrite": 9.7,
+                "total": 3097
+              },
+              "tableRepaired": {
+                "slots": 0,
+                "unknown": 0
+              }
+            },
+            "verdict": "EQUAL | coro EQUAL"
+          }
+        ],
+        "stage": "x",
+        "verdict": [
+          "EQUAL | coro EQUAL",
+          "EQUAL | coro EQUAL"
+        ]
+      }
+    ]
+  },
+  "source": {
+    "item": "restricted",
+    "raw": "$SNAP_SCRATCH/raw/chrome-restricted.json",
+    "script": "notebooks/python-snapshot/chrome-harness.mjs"
+  }
+}

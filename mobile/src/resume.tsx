@@ -1,7 +1,8 @@
 // resume.tsx — PICKING A SAVED RUN BACK UP ON A PAGE, when the tab it ran on has closed (`SessionChrome.canResume`, the
 // page's `resumableHere`). The runtime's tabs in the new-agent screen's own sheet (tab-sheet.tsx), led by what a resume
 // does NOT carry over, said before it happens as the page's resume form says it. Picking a tab, or a new one at the
-// runtime's start page, resumes: the same run, keeping its hash and its history.
+// runtime's start page, resumes: the same run, keeping its hash and its history. It is also where the composer's page
+// chip goes (`SessionChrome.pagePick`), whose run may still be on a tab: then "No tab" leads, and detaches it.
 
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import type { BottomSheetModal } from "@gorhom/bottom-sheet";
@@ -12,6 +13,7 @@ import { TabSheet, type TabList } from "./tab-sheet";
 // The SAME reading the chat page makes of the runtime's answer (src/chat/blank-start.ts): a resume lands on a page
 // like any other run, so a machine that may not open the blank one cannot resume onto it either.
 import { blankBlockedReason, blankStartState } from "../../src/chat/blank-start";
+import { noTabTipDetach } from "../../src/chat/page-pick";
 
 /** The sheet's handle: show it for a session. */
 export interface ResumeHandle { present(): void }
@@ -33,11 +35,11 @@ export const ResumeSheet = forwardRef<ResumeHandle, { chrome: SessionChrome | nu
             void e.tabs(c.runtime).then(setList);
         },
     }), [c?.runtime]);
-    const pick = async (where: number | "blank") => {
+    const pick = async (where: number | "blank" | "none") => {
         if (!c || busy) return;
         setBusy(true);
         // A refusal is the page's notice, in its words; the sheet stays so another page can be picked.
-        const r = await e.resumeRun(c.key, where === "blank" ? { kind: "blank" } : { kind: "tab", tabId: where });
+        const r = await e.resumeRun(c.key, where === "none" ? { kind: "detached", fromTab: true } : where === "blank" ? { kind: "blank" } : { kind: "tab", tabId: where });
         setBusy(false);
         if (r.ok) { void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success); sheet.current?.dismiss(); }
     };
@@ -46,6 +48,9 @@ export const ResumeSheet = forwardRef<ResumeHandle, { chrome: SessionChrome | nu
     // access. Saying so on the row beats taking the tap and failing after it.
     const rt = e.runtimes.find((r) => r.id === c?.runtime);
     const why = blankBlockedReason(blankStartState(rt, false));
+    // The page chip on a run that HAS a tab, where the runtime can detach it: "No tab" leaves the tab (page-pick.ts).
+    const detach = !!(c?.pagePick?.onTab && c.pagePick.detachTab);
     return <TabSheet ref={sheet} list={list} value={null} title={busy ? "Resuming…" : "Resume this run on…"} lede={LOST}
-        blankDetail="At the runtime's start page" blankBlocked={why} onPick={(w) => void pick(w)} />;
+        blankDetail="At the runtime's start page" blankBlocked={why} onPick={(w) => void pick(w)}
+        {...(detach ? { onNoTab: () => void pick("none"), noTabDetail: noTabTipDetach(rt?.capabilities.releaseGraceMin) } : {})} />;
 });

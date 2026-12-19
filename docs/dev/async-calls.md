@@ -65,6 +65,9 @@ result reaches the model through the run inbox at the next step boundary, or thr
   words. A result an `await` took between the queue and the drain is dropped from the inbox, so the model never reads
   it twice and the transcript never shows a result the model did not read. A task message has no surface or client,
   and leaves `ml.current.client` the latest person's.
+- **The inbox also carries a files notice.** When a file a run was writing is discarded unsaved, `sw-files-lost.ts` puts
+  one line naming it in the run's inbox (shown as `agent-notice-say`, source `files`). It starts no turn: a live turn
+  reads it at its next step, and otherwise it waits for the start of the next turn the person starts.
 - **A task outlives its turn (rule 4b, slice A).** The run host's `settle` calls `closeTurnTasks`: it drops the turn's
   sink and any await and leaves the tasks running. A result that lands with no turn live stays in the task table,
   undelivered, and is logged `task`/`parked`; no inbox is kept between turns (`runInboxes` means "the turn is live").
@@ -79,7 +82,8 @@ result reaches the model through the run inbox at the next step boundary, or thr
   system prompt (`lifetimesClause`, `prompts.ts`). The HUD's per-run task mark is `task-mark.tsx`. Not built yet: the
   no-tab state on the chat page.
 - **The `task` tool** (`task-tool.ts`, a worker builtin offered with `ml.sh` or `python_exec`, not gated, not citable): `await` (with
-  its own `timeout_ms`, capped at `TASK_AWAIT_MAX_MS`), `cancel`, `tail`. It is keyed by the loop's run id, so another
+  its own `timeout_ms`, capped at `TASK_AWAIT_MAX_MS`, 150 s; past it the answer says what comes next, from
+  `wakesOnFinish` and `turnBound`), `cancel`, `tail`. It is keyed by the loop's run id, so another
   run's id and an invented one read the same `UnknownTask`. `ml.current.tasks` is computed at the snapshot's instant by
   `withTasks`, beside `withPolicies`. Python has no `ml.current` yet.
 - **Rendering.** The dev view draws a task's result as a labelled `UserBubble` (speaker `task <id>`); the calm surfaces

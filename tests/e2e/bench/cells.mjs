@@ -130,6 +130,7 @@ export function runConfig(cell, env, dir, extra = {}) {
         ...(t.files ? { files: t.files } : {}),
         ...(t.secrets ? { secrets: t.secrets } : {}),
         ...(t.agentFiles ? { agentFiles: t.agentFiles } : {}),
+        ...(t.policies ? { policies: t.policies } : {}),
         // The crash measurement: the arm is read from the cell's define, so run-once can refuse a build that is not it.
         ...(t.crashAt != null ? { crashAt: t.crashAt, crashHint: e.defines?.__CRASH_ERROR_HINT__ === JSON.stringify("on") } : {}),
         ...(t.maxSteps != null ? { maxSteps: t.maxSteps } : {}),
@@ -172,7 +173,7 @@ export function cellKey(cell, fingerprint) {
             script: cell.task.script ? String(cell.task.script) : null,
             agentOptions: cell.task.agentOptions ?? null,
             // Only when set, so adding these fields left every cache written before them valid.
-            ...Object.fromEntries(["asks", "surface", "sharedWatches", "watchNotes", "incognito", "shell", "display", "crashAt", "maxSteps", "noTab"]
+            ...Object.fromEntries(["asks", "surface", "sharedWatches", "watchNotes", "incognito", "shell", "display", "crashAt", "maxSteps", "noTab", "policies"]
                 .filter((k) => cell.task[k] != null).map((k) => [k, cell.task[k]])),
             ...(cell.task.files ? { files: cell.task.files.map((f) => ({ name: f.name, type: f.type, sha: createHash("sha256").update(f.text).digest("hex") })) } : {}),
             ...(cell.task.agentFiles ? { agentFiles: Object.fromEntries(Object.entries(cell.task.agentFiles).map(([k, v]) => [k, createHash("sha256").update(v).digest("hex")])) } : {}),

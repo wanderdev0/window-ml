@@ -371,7 +371,11 @@ function interfaceToSchema(name, iface, ctx) {
     const required = [];
     for (const m of membersOf(name, iface, ctx)) {
         const node = typeToSchema(m.type, ctx);
-        properties[m.name] = m.doc ? { description: m.doc, ...node } : node;
+        // An inlined @unstable alias brings the note as its own `description`; spreading it after the field's
+        // JSDoc overwrote that JSDoc. Join the two, the field's own first.
+        const { description: note, ...rest } = node;
+        const description = [m.doc, note].filter(Boolean).join(" ");
+        properties[m.name] = description ? { description, ...rest } : node;
         if (!m.optional) required.push(m.name);
     }
     const unstable = ctx.unstable.has(name);

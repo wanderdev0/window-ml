@@ -126,7 +126,7 @@ export function rejudgePending(): number {
         const j = judgeCall(d.runId, d.consumer, d.facts, d.placement);
         if (!j.by || j.by === "builtin" || (j.decision !== "allow" && j.decision !== "deny")) continue;
         const said = `the policy "${j.by.label}" ${j.decision === "deny" ? "refuses" : "allows"} it`;
-        if (resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said } : { approved: true, source: "policy" })) n++;
+        if (resolveApproval(key, j.decision === "deny" ? { approved: false, source: "policy", feedback: said, policy: j.by.label } : { approved: true, source: "policy", policy: j.by.label })) n++;
     }
     return n;
 }

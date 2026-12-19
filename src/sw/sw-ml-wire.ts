@@ -19,11 +19,13 @@ import { pipeStages } from "../pointers/token-pipe";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
 import type { PipeLimits } from "../pointers/text-pipe";
 import { MAX_STRING, PIPE_CHARS_PER_STEP, STEP_BUDGET } from "../readonly-exec/limits";
-import { derefByRun, isWorkerRun, runControllers, sessionTokens, turnByRun } from "./sw-runs";
+import { derefByRun, isWorkerRun, runBuiltWithFunctionSurface, runControllers, sessionTokens, turnByRun } from "./sw-runs";
 import { shPut, shRead, shRun, type ShAnswer, type ShCallContext } from "./sw-shell-call";
 import { forPage } from "./sw-scrub";
 import { tableMemberFor } from "./sw-ml-table";
 import { fetchMemberFor } from "./sw-ml-fetch";
+import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
+import { getConfig } from "./sw-llm";
 import { isOffscreenSender } from "./sw-offscreen";
 import { serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter } from "./ml-wire-serve";
 
@@ -46,9 +48,12 @@ function senderIs(from: WireFrom, sender: chrome.runtime.MessageSender): boolean
  * other gated members (a live fetch, `chat`, `click`) come with the consent path, each with its own gate.
  * @param client the client
  * @param forms its forms with their fakes, for the members that answer what the worker holds (null: they answer nothing)
+ * @param functionSurface the `functionSurface` setting as this call read it, and as the client's run was assembled with it
+ *   (`runBuiltWithFunctionSurface`): off either way, `dynamicTools` is not a member at all,
+ *   so every answer (an Absent's list of members included) is as it was before the member existed
  * @returns its members, by name
  */
-function membersFor(client: WireClient, forms: readonly FakedForm[] | null): Record<string, WireMember> {
+function membersFor(client: WireClient, forms: readonly FakedForm[] | null, functionSurface = false): Record<string, WireMember> {
     const deref = client.run ? derefByRun.get(client.run) : undefined;
     // `ml.settings`: only for a client bound to a run the worker built. The run is the handle's, which the worker opened.
     const host = workerReadonlyMl(client.tabUrl(), deref, client.run ?? "", forms, !!client.run && isWorkerRun(client.run));
@@ -68,6 +73,9 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null): Rec
     // ml.fetch: a run the worker built; judged and performed here, its answer charged to the code's one budget (sw-ml-fetch.ts).
     const fetch = fetchMemberFor(client, meterOf(client).charge!);
     if (fetch) out.fetch = fetch;
+    // ml.dynamicTools: with the function surface on, a full client of a run the worker built (sw-ml-dynamic.ts).
+    const dynamic = functionSurface ? dynamicMemberFor(client, meterOf(client).charge!) : undefined;
+    if (dynamic) out[DYNAMIC_MEMBER] = dynamic;
     const sh = shContextFor(client);
     if (sh) {
         out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a), at: (site, ...a) => shMember(shRun, { ...sh, site: { ...site, call: "ml.sh.run" } }, a) };
@@ -187,8 +195,10 @@ export function onMlCall(message: Partial<MlWireRequest>, sender: chrome.runtime
     // WHAT CODE IS SERVED IS FAKED (ruling 133): the members that answer what the worker holds, and every answer as it
     // leaves, with the fakes of the client's run's session, or of the client itself when it has no run (a cell a page
     // started), whose key no session hash can equal. Forms that cannot be read fail every answer.
-    sessionFakeForms(fakeKeyOf(client, handle)).catch(() => null)
-        .then((forms) => serveWireCall(message, { run: client.run, members: membersFor(client, forms), argsMeter: argsMeterOf(client), later: (a) => deliverLater(handle, a), isOpen: () => wireClient(handle) !== undefined, scrub, fake: wireFake(forms), onCall: (n) => client.calls.set(n, (client.calls.get(n) ?? 0) + 1) }))
+    // The function surface as the settings say now AND as the run was assembled: turning it on never adds the member to a
+    // run already built; turning it off ends it at once. A setting that cannot be read is off.
+    Promise.all([sessionFakeForms(fakeKeyOf(client, handle)).catch(() => null), getConfig().then((c) => c.functionSurface === true && !!client.run && runBuiltWithFunctionSurface(client.run), () => false)])
+        .then(([forms, fnSurface]) => serveWireCall(message, { run: client.run, members: membersFor(client, forms, fnSurface), argsMeter: argsMeterOf(client), later: (a) => deliverLater(handle, a), isOpen: () => wireClient(handle) !== undefined, scrub, fake: wireFake(forms), onCall: (n) => client.calls.set(n, (client.calls.get(n) ?? 0) + 1) }))
         .then(sendResponse, async (e) => sendResponse({ seq, error: { code: "Failed", message: await scrub(String((e as Error)?.message || e)) } }));
     return true;
 }

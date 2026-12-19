@@ -20,6 +20,7 @@ import { anchorDeadline, fakeKeyOf, openWireClient } from "./ml-wire-serve";
 import { hoistKey, tableOpts } from "../python/table-answer";
 import type { HoistedAnswer, TableAnswer, TableReadOpts } from "../python/table-answer";
 import { recordRunLog } from "./sw-run-log";
+import { lostEntry, parkFilesLost } from "./sw-files-lost";
 import { hydrateTasks, rehydratedCellTask } from "./sw-tasks";
 import { plainPyOutcome } from "./sw-python-late";
 import { dialectLibraries } from "./sw-libraries";
@@ -144,6 +145,10 @@ export interface PythonCaller {
     /** A run the worker drives, whose own gate decided an inside-the-dialect cell (autoApprovePython or the person): no tab grant
      *  is asked for it. Absent: a page-started cell, which runs only under a grant. */
     runGated?: boolean;
+    /** Ask the offscreen document for the cell's edits to the session's files (FILE_ATTACHMENTS.md, "A cell's edits as
+     *  diffs"): a run's own python_exec, set only by workerPython. Honoured only with `wireRun` and `runGated`, never for
+     *  a completion. */
+    edits?: boolean;
     /** Whether this caller may read a stored table held by `holders`. Absent: a run hosted on its tab, or the tab the
      *  key was disclosed to. */
     valueOk?: (holders: string[], key: string) => boolean;
@@ -349,7 +354,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     // The lift, only for the exact code the person approved, and only outside the dialect (an inside cell needs none).
     const bridges = outside && caller.bridges === true && !!caller.pyCodeOk?.(String(payload?.code ?? ""));
     if (keep && !keptRuns.has(caller.wireRun!)) { keptRuns.add(caller.wireRun!); recordRunLog(caller.wireRun!, { subsystem: "python", kind: "keep" }); }
-    const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
+    const run = { type: "PY_RUN", principal, ...(wire ? { wire: { client: wire.handle, run: caller.wireRun ?? null } } : {}), ...(valueBudget ? { valueBudget } : {}), code: payload?.code, image: payload?.image ?? null, hardened: true, stream: !!streamId, streamId, ...(noTimeout ? { noTimeout: true } : {}), ...(payload?.env ? { env: true } : {}), ...(complete ? { complete } : {}), ...(persist ? { persist: true } : {}), ...(benchReset ? { benchReset: true } : {}), ...(inside ? { inside: true } : {}), ...(keep ? { keep: true } : {}), ...(bridges ? { bridges: true } : {}), ...(caller.edits && caller.wireRun && caller.runGated && !complete ? { edits: true } : {}), ...(cell ? { cell, ...(typeof caller.detachedMaxMs === "number" ? { detachedMaxMs: caller.detachedMaxMs } : {}) } : {}) };
     // A cell inside the dialect may import the person's approved tier 3 libraries: they ride every inside run, and the
     // sandbox loads each pin once.
     if (inside) { const libraries = await dialectLibraries(); if (libraries.length) Object.assign(run, { libraries }); }
@@ -558,7 +563,8 @@ export async function filesQuota(sender: chrome.runtime.MessageSender): Promise<
  * FILES_LOST: the offscreen document discarded a file a run was writing, because the channel it came over ended with
  * the file still open (FILE_ATTACHMENTS.md, "A worker evicted mid-file"). Recorded in the session's run log; the
  * document keeps the readable note itself (agent-files.ts). Only from the offscreen document. The path is recorded
- * with its secrets masked, as `/files` lists it.
+ * with its secrets masked, as `/files` lists it, and parked for the run's model, which reads a line naming it at its
+ * next step (sw-files-lost.ts).
  * @param message `{ session, path, at, reason }`
  * @param sender who sent it
  */
@@ -569,6 +575,7 @@ export async function filesLost(message: any, sender: chrome.runtime.MessageSend
     let path: string;
     try { path = maskName(message.path, await secretFormsNow()); } catch { path = "agent/…"; }
     recordRunLog(message.session, { subsystem: "files", kind: "discarded", level: "error", reason: "channel-ended", detail: { path: path.slice(0, 512) } });
+    await parkFilesLost(message.session, lostEntry(path, Number.isFinite(message.at) ? message.at : Date.now()));
 }
 
 /** The leased cells this worker sent and is still waiting on, and the last ones it settled: a `PY_DONE` naming neither

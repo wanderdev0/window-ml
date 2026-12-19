@@ -265,6 +265,12 @@ export interface StartRunPayload {
      *  (`PAGE_STRIPPED_KEYS`). Absent: a page's run, a hand-over from one, or a run stored before this field existed.
      *  Read by `runStartedBy` (sw-runs.ts), never `builtBy`, which a hand-over rewrites. */
     startedBy?: "person";
+    /** true: the `functionSurface` setting was on when the worker assembled this run (sw-run-start.ts), the one place it is
+     *  written. `ml.dynamicTools` exists for the run only while this is true AND the setting is on at the call
+     *  (`runBuiltWithFunctionSurface`, sw-runs.ts), so turning the setting on never adds the member to a run already built.
+     *  Anything but true, absent included (a run stored before this field existed), reads as off. A page's START_RUN
+     *  cannot set it (`PAGE_STRIPPED_KEYS`). */
+    functionSurface?: boolean;
 }
 
 /** The serializable state a fresh document needs to rebuild a background-hosted run's BUILTIN toolset after
@@ -309,6 +315,8 @@ export interface SetApprovalPayload {
     /** On approving a python_install card: the rows it showed (src/python/pkg-card.ts). The worker approves only when
      *  they equal the rows it froze, field by field; absent or different, the answer is a denial. */
     files?: import("./contract-render").PkgRow[] | null;
+    /** The person's "Deny the rest" for a detached task's ask (ASYNC_CALLS.md, "The contract"); read only on a denial. */
+    rest?: true;
 }
 
 /** CANCEL_RUN payload — abort a background-hosted run by id (the HUD's "Cancel agent run"). Harmless
@@ -469,6 +477,8 @@ export interface PageToolEnvelope {
     textKind?: "json";
     /** Where a scrub inside the tool cut (ToolResult.redactions). Same trust as `textValue`. */
     redactions?: import("../secret-registry").RedactionCut[];
+    /** What a mask inside the tool took before its pipe (ToolResult.scrubbed). Same trust as `textValue`. */
+    scrubbed?: import("./contract-agent").PipeScrub;
     /** Mint and name this step's pointer (ToolResult.cite). Same trust as `textValue`. */
     cite?: string;
 }

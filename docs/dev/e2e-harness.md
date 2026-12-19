@@ -39,6 +39,10 @@ as in AGENTS.md — they are all under `src/`.
     `hint.synthetic: true` and a patched Ollama keeps them out of what it learns from (the timing is the
     harness's: instant approvals, scripted follow-ups, a killed browser). `SYNTHETIC=0` is for a run a person
     actually drives (`WATCH=1 APPROVE=hold`), which is real use. `runOnce({ synthetic })` underneath.
+  - **`POLICIES=<json>`** — GLOBAL policies in place before the run, a JSON list of `{consumer, effect, source,
+    label}` (`runOnce({ policies: { global } })`; a bench task's `policies` is the same, part of its hash). The
+    harness writes `ml_policies_global`, restarts the worker so its own read judges them, and logs each rule KEPT
+    or DROPPED by index and label (never a dropped rule's source). Only on the temporary profile it makes itself.
   - **`APPROVE=<policy>`** — how the built-in approval poller resolves a gate the run halts on (via the
     SW-only `__mlApprovals` channel; the run passes `approvalRouting:"both"`): `auto` (default, approve
     all), `deny`, `readonly` (approve exec + readonly python, deny the rest), `hold` (log but DON'T

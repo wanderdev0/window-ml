@@ -240,15 +240,22 @@ export function logText(records: readonly CurrentLogRecord[]): string {
     ].join(" ")).join("\n");
 }
 
-/** Execution-log records as the model reads them in `ml.current.log`, oldest first: never `key`, `tab` or `origin`. Also
- *  what the state inspector shows for `run.log`, so the panel draws the model's view, not a fuller one. */
+/** Detail keys the model's view of a record leaves out, by `subsystem/kind`; the raw record (the Execution log panel, the
+ *  export) keeps them. A stored task ask's `end` is its `taskEnd`, which reaches the card and the export only
+ *  (docs/spec/ASYNC_CALLS.md, "The contract"). */
+const MODEL_WITHHELD: ReadonlyMap<string, readonly string[]> = new Map([["consent/task-ask", ["end"]]]);   // state: fixed
+
+/** Execution-log records as the model reads them in `ml.current.log`, oldest first: never `key`, `tab` or `origin`, nor a
+ *  detail key {@link MODEL_WITHHELD} names. Also what the state inspector shows for `run.log`, so the panel draws the
+ *  model's view, not a fuller one. */
 export function currentLogRecords(log: readonly RunLogEvent[]): CurrentLogRecord[] {
     // NEVER MODEL-FACING (docs/spec/CELL_FACTS.md, rule 1): a cell's recorded facts are for the person and the export.
     // The one place every model-facing view of the log passes (`ml.current.log`, its `.text`, the state inspector).
-    return log.filter((e) => !isCellFactsRecord(e)).map((e): CurrentLogRecord => ({
-        ts: e.t, level: e.level ?? "info", subsystem: e.subsystem, kind: e.kind, reason: e.reason ?? null,
-        detail: e.detail && typeof e.detail === "object" ? structuredClone(e.detail) as Record<string, unknown> : null,
-    })).sort((a, b) => a.ts - b.ts);
+    return log.filter((e) => !isCellFactsRecord(e)).map((e): CurrentLogRecord => {
+        const detail = e.detail && typeof e.detail === "object" ? structuredClone(e.detail) as Record<string, unknown> : null;
+        for (const k of (detail && MODEL_WITHHELD.get(`${e.subsystem}/${e.kind}`)) || []) delete detail![k];
+        return { ts: e.t, level: e.level ?? "info", subsystem: e.subsystem, kind: e.kind, reason: e.reason ?? null, detail };
+    }).sort((a, b) => a.ts - b.ts);
 }
 
 /** Assemble a snapshot. `recorded` may be shorter than `messages` (a host appended outside the loop's pushes), and

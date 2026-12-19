@@ -188,7 +188,21 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
    finished task with no turn running starts the run's next turn through the person's Continue path (`startTurnFor`,
    `sw-tasks.ts`), unless `taskNotifyOnly` is on, `taskTurnChainMax` (default 5) turns were already started in a row, the run is
    page-built, busy, has no tab or sits on an extension page; each parks the result and logs `task`/`not-started` with its
-   reason, and notify-only and the cap also say a transcript line. Completions that arrive while the turn starts coalesce into
+   reason, and notify-only and the cap also say a transcript line. What a detached call is told follows the same checks
+   (`wakesOnFinish`, `sw-tasks.ts`, four terms: the run is worker-built, it has a tab, `taskNotifyOnly` is off, and the
+   chain is under `taskTurnChainMax`; the tab is the live turn's, else the settled run's, so a worker-started run's first
+   turn counts). When all four hold, a `python_exec` or `ml.sh` Detached text opens with ending the
+   turn ("while this tab stays open its finish starts your next turn"); otherwise it opens with "its finish does not start
+   a turn in this run", the result read at the person's next message. An `exec` or `fetch_url` task gets neither: the
+   answer cancels it (`turnBound`), so its text opens with that. Known limits, where the text said a turn would start and
+   none does: privacy mode covers the tab at the finish (the person reads the privacy line); the tab is on a page the
+   extension owns at the finish; another task finished first and took the chain's last slot. In each the result parks and
+   is read at the person's next message, as the no-wake text says. A result that finishes while a turn is live or starting
+   is not a limit: it goes to that turn's inbox, and the model reads it at the turn's next step. An await waits at most
+   `TASK_AWAIT_MAX_MS` (150 s, `PY_LEASE_MAX_MS`, the ceiling an attached call runs for); past it the answer says so and,
+   by the task's kind, to end the turn (a wake), to await again (no wake), or that it ends with the answer (`turnBound`).
+   The await is never stored (a waiter and a timer in the worker), so an await under way when the worker stops ends with
+   it; the task row is untouched. Completions that arrive while the turn starts coalesce into
    it, and a person's message sent meanwhile is steered into that turn: a starting resume no longer answers "busy" and
    loses it. A turn started for a task never runs on an empty inbox: if its result was read elsewhere while the page was
    adopted, nothing starts, the chain count is given back and `task`/`not-started` logs `empty-inbox`. The check runs in
@@ -542,7 +556,7 @@ until the person approves or the code expires (`internal/authflow/flow.go`). It 
 open a browser on the host: both happen only with a terminal. The `ml.sh` tail carries stderr, labelled
 (`sh-tail.ts`), so the model reads both lines. Step 1's argv needs no other flag. Step 1 matters: an `ml.sh` call
 that names no `timeoutMs` keeps the host's 120 s default (rule 4b, "The cap"), and a device code usually lasts longer
-than that. The cap clamps it to `detachedTaskMaxMin`. Checked: `TASK_AWAIT_MAX_MS` is 10 min (`TASK_AWAIT_MAX_MS`, `sw-tasks.ts`). An
+than that. The cap clamps it to `detachedTaskMaxMin`. Checked: `TASK_AWAIT_MAX_MS` is 150 s (`PY_LEASE_MAX_MS`, `sw-tasks.ts`). An
 await inside the turn would hold the answer, and so the link, from the person, which is why step 5 says not to.
 Under `taskNotifyOnly` or at the chain cap, the result parks and the person's next message (step 4's "tell me")
 starts the turn that reads it.
@@ -1454,7 +1468,7 @@ that one, and Deny the rest on one task leaves the other task's waiting ask aski
 | Hold | runs on ("A hold holds delivery, not work") | keeps waiting; an answer resumes the cell, not the session |
 | Archive, delete, release | cancelled by `endTasks` | settles `ended`, `taskEnd: "run-ended"` |
 | The run's page changes | cancelled by `cancelPageTasks` (or `orphaned`, its cancel not confirmed) | settles `ended`, `taskEnd: "page-left"`, in both |
-| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below) |
+| The worker is evicted, the task survives | runs on (its kernel is in the offscreen document) | the cell's call fails at once with the restart text; the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start (below); `cancelled` when the row says the person stopped it (the read-back sends the cancel again) |
 | The worker is evicted, the task ended or is gone (as its row reads back, the probe's answer first) | as read back | settles `ended` with the task's end as the row reads back: `finished` for done, `cancelled` for cancelled (a cancel the page's change or the run's end made included), `restart` for anything else (failed, orphaned at rehydration, a cell that ended unheard) |
 
 An Approve that arrives after the ask settled runs nothing: `SET_APPROVAL` for a settled or unknown ask id is refused
@@ -1485,6 +1499,15 @@ Slice 1, for a task ask:
   dropped at read-back. Absent `onAsk` reads as `ask`, absent `rest` as not denied; only the person's click sets `rest`,
   and only the task's end clears it. No alarm and no wire
   client fields: the cell is already answered by the relay.
+- **The task row keeps its step's numbers (`stepNo`, `localStep`).** Beside `step`, the offset seq of the call that
+  detached it, the row keeps that step's cumulative number and its per-turn number, read at detach from the turn's own
+  step events (`stepsByRun`, worker memory: a call is detached only by the worker hosting its step, which drew that
+  step's event, so a task detached after an eviction, mid-turn or not, gets the numbers); a later step or a later turn
+  does not change them. They are read back only as two whole numbers, or not at all. A row without them (stored before
+  them, or detached by a call whose seq was not one of the turn's steps) names its seq for `task.seq`, `task.step` and
+  `task.localStep`, as the code before them did: for such a row the card's step number and its link may name the call's
+  seq, not its step. Stored before them, that can only be a task detached before this change and still running after it,
+  as task rows live in session storage and end with their task.
 - **The sweep.** A worker start by any cause settles each stored waiting task ask `ended`, with the task's end as the
   row reads back (the table above), before the worker serves stored events or an answer: an Approve on a card whose
   worker died wakes the worker, the sweep runs first, the ask settles `ask-lost` while its task runs on, and nothing is
@@ -1497,8 +1520,10 @@ Slice 1, for a task ask:
   the stored asks already read back, so a new card never takes a stored ask's place, and leaves to the sweep a row not
   read yet. An Approve that reaches a fresh worker before the sweep finds no gate and runs nothing.
 - **Readers without the sweep** (the archive, a restored backup, an export opened later) draw a task ask whose run is
-  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data. A reader that meets a `taskEnd`
-  value it does not know (an older reader, a newer value) shows the ask as ended, with no invented wording.
+  not live as lost, never with live buttons, and invent no `taskEnd` in the stored data: "This question can no longer
+  be answered." A waiting ask past its `expiresAt` reads the same in every reader, the live sidebar included. An export
+  is read with no live run, so a waiting ask reads lost there too. A reader that meets a `taskEnd` value it does not
+  know (an older reader, a newer value) shows the ask as ended, "Ended.", with no invented wording.
 
 **The wall, a bound and not a guarantee.** Chrome stops a worker whose message event has been pending about six minutes:
 measured with no debugger attached, a pending `sendResponse` was stopped at about 360 s and the late answer lost (A0,
@@ -1529,12 +1554,15 @@ the model reads changes for it.
 
 Optional fields on `StepAsk` (`src/contract/contract-debug.ts`); no new `AskState` value.
 
-- `task?: { id: string; step: number; localStep: number; detachedAt: number }`: only on an ask a detached task raised.
-  `step` is the cumulative step number (`DebugAgentStep.step`), the key `reveal` takes and the step whose
-  `arguments.code` the card draws; `localStep` is the per-turn number the card shows; `detachedAt` is epoch ms. There is
-  no `task.code`: a task is the one call of one step and never re-runs, so its source is always that step's
-  `arguments.code` (`python_exec` passes it to the kernel unchanged, `sw-python.ts`; an `exec` is site-checked as an
-  attached ask of that step is).
+- `task?: { id: string; seq?: number; step: number; localStep: number; detachedAt: number }`: only on an ask a detached
+  task raised. `seq` is the offset seq of the call that detached the task, as its task row keeps it: the ask is keyed
+  `${runId}:${seq}#${askId}` and a card answers under it. Where the row has one, the seq the cell's call passes is not
+  used: a task is the one call of one step, and the row is the worker's own record of which. `step` is the cumulative
+  step number (`DebugAgentStep.step`), the key `reveal` takes and the step whose `arguments.code` the card draws;
+  `localStep` is the per-turn number the card shows; both are the detaching step's, as that step's event carries them.
+  `detachedAt` is epoch ms. `seq` is absent on an ask stored before it. There is no `task.code`: a task is the one call
+  of one step and never re-runs, so its source is always that step's `arguments.code` (`python_exec` passes it to the
+  kernel unchanged, `sw-python.ts`; an `exec` is site-checked as an attached ask of that step is).
 - `by?: { policy: string }`: a policy answered the ask; `state` says which way (`allowed` or `denied`). Attached asks too.
 - `rest?: true`: the person answered with Deny the rest; `state` is `denied`.
 - `taskEnd?: "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost"`: only with `state: "ended"`
@@ -1570,12 +1598,26 @@ tagged: a stated limit.
 
 ### The run log
 
-Subsystem `ask` (lowercase slugs, or the record is dropped):
-- `task-ask`: a task ask was raised (the task id, the kind, the step).
-- `task-ask-answered`: it settled (its `state`, and `by`, `rest` or `taskEnd` when set).
-- `task-ask-refused`: a call refused with no card, with `cause` `rest` or `option`.
+Subsystem `consent`, the attached ask's (lowercase slugs, or the record is dropped). Raising a task ask writes nothing;
+each settle writes one record, level `warn` unless allowed:
+- `task-ask`: a task ask settled, `reason` its `state`, `detail` `{ kind, seq }`, `ms` how long it waited. A person's
+  Deny is `task-ask` `denied`.
+- `task-ask` with `reason` `ended`: a stored ask settled at the next worker start, `detail` `{ kind, end }`, `end` its
+  `taskEnd` (rows 23, 24).
+- `task-ask-refused`: a call refused with no card, `reason` and `detail.cause` the ask's `refused`, verbatim: `option`
+  (row 5), `rest` (row 6) or `limit` (the run's 8 waiting, row 31); `detail` `{ kind, seq, cause }`. N later calls
+  refused give N records. An unknown cause is never written: the record falls back to `task-ask` with the state.
+- Past a task's 64, the first refused call writes one `task-ask` `limit`, when the task's closing ask is made; later
+  refused calls write nothing and count only in its `refusedCount` (row 32). The kind tells it from the 8-waiting
+  `task-ask-refused` `limit`. A run's refusal records share the 200 per-run cap with its other records.
 
-A policy that decides a task's call without a card is recorded as it is for an attached call.
+The model reads these records through `ml.current.log`, without `key`, tab, origin or run (`currentLogRecords`); the
+cause it reads there is the one its cell's error already named. Its view of the `ended` record has no `end`: `taskEnd`
+reaches the card and the export only, so the model reads `{ kind }`; the raw record the person's Execution log and the
+export read keeps `end`.
+
+A log written before `task-ask-refused` existed records a no-card refusal as `task-ask` `denied`, which cannot be told
+from a person's Deny. It is not migrated.
 
 ### The card (slice 2, the small-fixes lane)
 
@@ -1587,8 +1629,8 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
 - Buttons, their tips through `cursorTipOn`:
   - "Approve": "Run this call. The cell carries on."
   - "Deny": "Refuse this call. The cell gets an error it can handle, and carries on."
-  - "Deny the rest": "Refuse this call and any later call from this cell that would ask you. Calls your policies allow
-    still run, and other tasks are not affected."
+  - "Deny the rest of step {localStep}'s cell" (its label names the task by its step): "Refuse this call and any later
+    call from this cell that would ask you. Calls your policies allow still run, and other tasks are not affected."
 - Settled lines, never with a button:
   - Approved: "Approved."
   - Denied: "Denied."
@@ -1596,13 +1638,57 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
   - Nobody answered: "No one answered in time: denied."
   - `taskEnd` `finished`, `cancelled`, `run-ended`: "The cell ended before you answered: it {finished | was cancelled |
     stopped with the run}."
-  - `taskEnd` `page-left` (a placeholder, which slice 2 finalises and brings to the coordinator): "The cell ended before
-    you answered: the page this run used changed."
+  - `taskEnd` `page-left`: "The cell ended before you answered: it was stopped when the run left the page it was
+    using."
   - A policy: "Answered by a policy: the policy \"{label}\" {allows | refuses} it." These are the re-judge's words today;
     if the attached card's change, this line changes with them.
   - `taskEnd` `restart`: "The extension restarted, and this cell's task did not survive it."
   - `taskEnd` `ask-lost`: "The extension restarted while this waited, and the question was lost. The cell kept running;
     this call was refused."
+
+#### The deck (slice 2b-B; decided by the person 2026-12-19)
+
+A run's waiting task asks are ONE container at the bottom of the run, not a list: one card per task, one card shown.
+
+- At most MAX_WAITING_TASK_ASKS cards (the worker's bound). A task shows one waiting ask at a time; its later ask queues
+  in the worker and takes the same card when the first settles.
+- Order, `deckOrder` (task-ask-deck.ts), in this precedence:
+  1. the shown card stays shown while it still waits: an arrival never displaces it, whatever its time left;
+  2. an arrival goes to the BACK, and only the count changes;
+  3. only when the shown card leaves (answered, settled by the worker, its task ended) does the least `expiresAt` pick
+     the next shown card; ties go by raise order (`raisedAt`, then id).
+  A reloaded panel has no shown card and starts from rule 3. The deck keeps no state the worker's events cannot rebuild.
+- The hold: when the shown card changes by anything but the person's own move, its answers ignore input for
+  DECK_INPUT_HOLD_MS (400 ms) and look it (`aria-disabled`). A press answers only the card it began on (the ask id at
+  pointerdown); a keyboard press is on the card it belongs to. The person's own move (previous, next, the arrow keys, a
+  swipe) starts no hold.
+- Each card shows its time left from its own `expiresAt`, with one timer per deck; never negative, never "0 s left"
+  while its answers are live. Past `expiresAt` the answers and the time left go and the expiry line ("If no one
+  answers by {HH:MM}, this call does not run.", with the date when the day differs) stays until the worker's event
+  settles the ask (no "lost" on a timer).
+- A card that leaves without an answer from this surface leaves one line at the deck's foot, so the count never changes
+  unexplained. The full record stays on the step that detached the cell (the settled lines above).
+- Navigation: previous and next buttons, ArrowLeft and ArrowRight while the deck has focus, a horizontal touchpad
+  swipe (one card per gesture). An arrival is announced to screen readers without moving focus.
+- The subline's "step {localStep}" is a link that reveals the detaching step through `task.step`; answers key on
+  `task.seq`.
+- The rest answer is drawn only where the surface's host carries `rest` to the worker: the sidebar and the DevTools
+  panel draw it; the chat page, in the extension or on the web, draws Approve and Deny alone until slice 2c gives
+  `approval.answer` a `rest` field.
+- Asks from a step still running stay drawn inside that step (the attached ask card), never in the deck.
+- With the chat page (2c), not here: the touch swipe on the phone, and the calm view's arrival animation in `mobile/`.
+
+Strings (accepted by the coordinator 2026-12-19):
+- "{i} of {m}"
+- Time left: "{n} min left" (whole minutes, rounded up, from a minute up), "{n} s left" (under a minute).
+- "Previous call waiting", "Next call waiting" (the buttons' labels and tips).
+- The live region, on an arrival: "Another call is waiting for you: {m} in all."
+- The foot: "Step {localStep}'s cell stopped waiting: {the settled line, its first letter lower-cased}", for example
+  "Step 2's cell stopped waiting: no one answered in time: denied."
+- "Deny the rest of step {localStep}'s cell"
+- The expiry line, on every card: "If no one answers by {HH:MM}, this call does not run." (`taskClock`: the date is
+  added when the day differs).
+- The deck's region label: "Calls from earlier cells waiting for you"
 
 ### Rows owed
 
@@ -1617,13 +1703,14 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 3. The same after the turn ended (the run gone from the asks' map): the card still shows.
 4. A detached isolated-world `exec`'s call that asks, inside its turn (after the step's DONE): the card shows.
 5. `on_ask: "refuse"`: a call that would ask is refused with "refused without asking: this task was detached with
-   on_ask \"refuse\"", no card, one born-settled record (`refused: "option"`), and one `task-ask-refused` record with
-   `cause: "option"`.
+   on_ask \"refuse\"", no card, one born-settled record (`refused: "option"`), and one run-log record, `consent`
+   `task-ask-refused`, `reason` and `detail.cause` `option`.
 6. Deny the rest: this call and a later would-ask call of the same task are refused, the later one with "refused: the
    person denied this task's remaining calls that need approval", no card, `cause: "rest"`; another task's call still
    asks.
-7. Deny the rest, then an `allow` policy added: the next call the policy covers runs, with `by`; a call it does not
-   cover is still refused.
+7. Deny the rest, then an `allow` policy added: the next call the policy covers runs (an `ml.sh` call's unasked line
+   names the policy; an `ml.fetch` call's run names it nowhere, a stated limit); a call it does not cover is still
+   refused.
 8. An `always reject` added while a task ask waits: the card settles with `by`, `state: "denied"`, and the code reads
    the attached reason for the same call and policy, byte-identical.
 9. An `allow` added while a task ask waits: the call runs, the card settles with `by`, `state: "allowed"`.
@@ -1641,7 +1728,9 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 19. Past 64 asks, one task's next call settles `limit`.
 20. The `on_ask` parameter is offered only where `expect_ms` is; elsewhere the tool definitions are byte-identical.
 21. The detach texts carry the one sentence for each value, and nothing else changes.
-22. The run log holds `task-ask` and `task-ask-answered` for rows 1 and 2.
+22. The run log holds one `consent` `task-ask` record per settled ask, `reason` its state (row 2's Deny: `denied`);
+    rows 5, 6 and 31 each hold `task-ask-refused` with their cause, one per refused call, and a person's Deny never
+    does; read through `ml.current.log`, the record carries no `key`, tab, origin or run.
 23. Evict the worker while a task ask waits: the cell reads "ml.<name>: the extension restarted before this call
     answered. It may not have run." within 5 s and carries on (the relay's text, the fix PR's row for an attached
     cell), and the stored ask settles `ended`, `taskEnd: "ask-lost"`, at the next worker start.
@@ -1656,8 +1745,21 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 30. The export joins each task ask to its task, by the first message carrying `task: <id>` or the `task` step naming it.
 31. With 8 task asks waiting in a run, a ninth task's call is refused `limit` with `WAITING_REFUSED` and no card; a
     queued call and a refusing task are not counted.
-32. Past a task's 64 the cell reads `TASK_LIMIT_REFUSED` each time and one closing record carries `refusedCount`; that
-    count, `expiresAt` and `taskEnd` reach no model surface, a row for each.
+32. Past a task's 64 the cell reads `TASK_LIMIT_REFUSED` each time and one closing record carries `refusedCount`,
+    logged once as `task-ask` `limit` however many calls it counts; that count, `expiresAt` and `taskEnd` reach no
+    model surface, a row for each.
+33. `deckOrder`: the shown card stays shown while it waits, whatever an arrival's time left.
+34. `deckOrder`: an arrival goes to the back, behind the shown card, in raise order.
+35. `deckOrder`: when the shown card leaves, the least `expiresAt` is shown next; ties by `raisedAt`, then id.
+36. A reloaded panel fed the same events shows the card rule 3 picks, and the same "{i} of {m}".
+37. After the shown card changes by anything but the person's move, a press at 399 ms answers nothing and its answers
+    are `aria-disabled`; at 400 ms one press answers once.
+38. A press that began on a card that has since left answers nothing.
+39. The person moves to a card and that card expires in the same frame: the move started no hold, and the press that
+    began on the card that left answers nothing.
+40. Past `expiresAt` no answer is live and the time left is gone; nothing reads "lost" before the worker's event.
+41. A card that left without an answer from this surface leaves its foot line; one answered here leaves none.
+42. A queued ask of the same task takes the same card when the first settles: same position, the count unchanged, held.
 
 The red-team pass asks, among others: can a page or the cell's code answer its own card, clear Deny the rest, raise an
 ask under another task's id, or make the card render its text as ours.

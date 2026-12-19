@@ -651,7 +651,9 @@ test("a value or its percent-encoded form split by a clip (start < D < end) is d
 
 test("clipForModel: a registered value straddling the cut is masked in the model's text and the key; a config secret stays in the key only", async () => {
     const VALUE = oddValue(28, 2);
-    const CONFIG_KEY = `sk-${oddValue(24, 4)}`;
+    // The key's body is alphanumeric, disjoint from ODD: the person's key keeps the config's key by design, so a 4-gram
+    // shared with VALUE would read as a leak of VALUE.
+    const CONFIG_KEY = `sk-${tokenBody(24)}`;
     _setRegistryForTest([{ name: SEC, value: VALUE }]);
     clipState.sync = { chatUrl: "http://host.example/api/chat/completions", apiKey: CONFIG_KEY };
     for (const side of ["head", "tail"]) {
@@ -679,7 +681,8 @@ test("clipForModel: a registered value straddling the cut is masked in the model
 
 test("clipForModel: one config read per call, for both ends; a read that fails gives the failure sentence and the key still masks the registered value", async () => {
     const VALUE = oddValue(28, 6);
-    const CONFIG_KEY = `sk-${oddValue(24, 7)}`;
+    // Alphanumeric, disjoint from ODD, for the same reason as the row above.
+    const CONFIG_KEY = `sk-${tokenBody(24)}`;
     _setRegistryForTest([{ name: SEC, value: VALUE }]);
     clipState.sync = { chatUrl: "http://host.example/api/chat/completions", apiKey: CONFIG_KEY };
     const raw = `key ${CONFIG_KEY} then ${VALUE} ${"b".repeat(500)}`;

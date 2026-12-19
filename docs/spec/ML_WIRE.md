@@ -96,9 +96,14 @@ optional ask id under today's origin check, drawn as a card inside the running s
 with a note), showing the resolved facts and never the script, recorded in the run log and both exports. The ask's
 `facts` IS the policy's `c` object, one shape for the card, `judgeCall` and the log, so a pending ask is re-judged when
 a policy changes with no extra plumbing. An unattended run refuses an ask at once; one unanswered past the wall-clock cap
-is denied; cancelling the run denies its pending asks with that reason. A nested ask rides the same approval event the
-chat page and the phone render, or the phone could not answer it. Rejected: a synthetic sub-step with its own `seq`,
-because `seq` is the model's call index and nothing may put a call the model never made into it.
+is denied; cancelling the run denies its pending asks with that reason. An approve that lands after the ask's step has
+ended (code that started the call and returned without awaiting it) settles the ask `ended` with the note "no step of
+this run is running under that seq", and the call is not made; a deny or a cancel keeps its own outcome. The arrival
+cards are the exception (`outlivesStep`, `sw-run-host.ts`): each is raised under the step running when the tab committed
+and is answered while the next call waits on it, so its answer stands whichever step of that turn is running; when the
+run's turn ends it ends as every ask does. A nested ask rides the same approval event the chat page and the phone
+render, or the phone could not answer it. Rejected: a synthetic sub-step with its own `seq`, because `seq` is the
+model's call index and nothing may put a call the model never made into it.
 
 **Where the cell paused (`site`, display only).** A Python cell's request may carry `site`, the span of the call in the cell's
 own text (`AskSite`: 1-based lines, 0-based UTF-16 columns, the end exclusive), which the facade reads off the cell's frame

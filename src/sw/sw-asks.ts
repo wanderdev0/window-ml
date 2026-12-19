@@ -18,7 +18,7 @@
 // the live fans (sw-run-host.ts `emitStep`), and are dropped when it settles. A policy judges the raw facts.
 
 import type { EffectsData, Placement } from "../effects";
-import type { AskState, StepAsk } from "../contract";
+import type { ApprovalDecision, AskState, StepAsk } from "../contract";
 export type { AskState, StepAsk };
 import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
@@ -26,7 +26,10 @@ import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
 import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn } from "../ask-site";
+import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
+// The caps live in task-asks.ts; re-exported for the tests that destructure them from this module's namespace.
+export { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
  *  taken after the wait is not simultaneous with one taken before. A refusal that waited for nobody (`unattended`, and
@@ -55,10 +58,6 @@ export function deadlineNote(limitMs: number, raised: boolean): string {
         ? `not answered before this cell's time limit (${limit}) was near; nobody declined it`
         : `not asked: this cell's time limit (${limit}) was too near to wait for an answer; nobody declined it`;
 }
-
-/** The most asks one step may raise. Each waits for the person in turn, so a script looping over a call would otherwise
- *  stack cards without end; past it the call is refused without one. */
-export const MAX_ASKS_PER_STEP = 64;
 
 /** The reason a step's call is refused past {@link MAX_ASKS_PER_STEP}. */
 export const LIMIT_REFUSED = `this step already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one step`;
@@ -92,6 +91,7 @@ export interface AskRun {
 const runs = new Map<string, AskRun>();   // state: plumbing — the runs a turn is hosting now; a consumer finds its run here, and an evicted worker has none, so an ask then cannot be raised (fails closed)
 const enders = new Map<string, (state: "ended", note: string) => void>();   // state: plumbing — how each pending ask is ended without the person, by its key
 const asksByStep = new Map<string, StepAsk[]>();   // state: plumbing — each running step's asks, history included, so a re-emit carries them all; pending ones are `run.approvals`, and the history is on the step event
+const limitLogged = new Set<string>();   // state: plumbing — each step (`runId:seq`) whose refusal past MAX_ASKS_PER_STEP is already in the run log: a script past the cap writes one record, not one per call
 const rawFacts = new WeakMap<StepAsk, Record<string, unknown>>();   // state: plumbing — a waiting ask's facts before the stored scrub, for the live card; deleted when it settles
 
 /** What an ask keeps when the stored scrub itself failed: no fact at all. */
@@ -107,6 +107,9 @@ async function scrubbed<T>(keep: (v: T) => Promise<T>, v: T, withheld: T): Promi
     try { return await keep(v); } catch { return withheld; }
 }
 
+/** What a note or a label on an ask becomes when the scrub that keeps it throws. */
+const WITHHELD = "[withheld: the registered secrets could not be read]";
+
 /**
  * Do `then` with a value as the step's event keeps it: at once when the run keeps values as given, or once the scrub
  * answers.
@@ -118,6 +121,16 @@ async function scrubbed<T>(keep: (v: T) => Promise<T>, v: T, withheld: T): Promi
 function withKept<T, R>(run: Pick<AskRun, "keep"> | undefined, v: T, withheld: T, then: (kept: T) => R): R | Promise<R> {
     const keep = run?.keep;
     return keep ? scrubbed((x: T) => keep(x), v, withheld).then(then) : then(v);
+}
+
+/**
+ * Which policy answered an ask, from the answer: only a policy's own (`source` "policy"), which only the worker's re-judge
+ * gives, and only with a label it read from the store.
+ * @param o the answer
+ * @returns the label, or undefined
+ */
+function answeringPolicy(o: Exclude<ApprovalDecision, boolean>): string | undefined {
+    return o.source === "policy" && typeof o.policy === "string" ? o.policy : undefined;
 }
 
 /**
@@ -139,6 +152,7 @@ export function hostAsks(run: AskRun): () => void {
         if (runs.get(run.runId) === run) runs.delete(run.runId);
         for (const [key, end] of [...enders]) if (key.startsWith(`${run.runId}:`)) end("ended", "the run's turn ended before anyone answered");
         for (const k of [...asksByStep.keys()]) if (k.startsWith(`${run.runId}:`)) asksByStep.delete(k);
+        for (const k of [...limitLogged]) if (k.startsWith(`${run.runId}:`)) limitLogged.delete(k);
     };
 }
 
@@ -168,10 +182,17 @@ export type AskRequest = { kind: string; placement?: Placement; why?: import("..
     /** The call comes from a DETACHED task's cell: the task (its id, which worker code marked on the cell's wire client
      *  at detach, never one a frame named) and when its call reached the worker (epoch ms), from which its wait counts.
      *  Set: the ask goes to the run's task asks ({@link hostTaskAsks}), not to a running step. */
-    task?: { id: string; arrivedAt: number } } & (
+    task?: { id: string; arrivedAt: number };
+    /** The ask may be answered after the step it was raised under has ended: only the arrival cards (sw-run-host.ts), which
+     *  the next call's step waits on, set it, as a literal. Any other ask approved once its step is no longer running
+     *  settles `ended` with {@link STEP_NOT_RUNNING} and its call is not made (docs/spec/ML_WIRE.md, "Per-call asking"). */
+    outlivesStep?: true } & (
     | { consumer: PolicyConsumer; facts: Record<string, unknown> & { effects: EffectsData } }
     | { consumer?: undefined; facts: Record<string, unknown> }
 );
+
+/** Why a step ask ends with no answer when no step of its run runs under its seq: at its raise, or at a late approve. */
+export const STEP_NOT_RUNNING = "no step of this run is running under that seq";
 
 /**
  * Raise one nested ask on a running step and wait for the person. Never throws: every way it can end is an outcome.
@@ -202,15 +223,16 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
     const run = runs.get(runId);
     const ended = (state: AskOutcome["state"], note: string): AskOutcome => ({ allowed: false, state, note, raisedAt, answeredAt: raisedAt, waitedMs: 0 });
     if (!run || run.signal.aborted) return Promise.resolve(ended("ended", "the run is not running here"));
-    if (!run.running(seq)) return Promise.resolve(ended("ended", "no step of this run is running under that seq"));
+    if (!run.running(seq)) return Promise.resolve(ended("ended", STEP_NOT_RUNNING));
     const stepKey = `${runId}:${seq}`;
     const list = asksByStep.get(stepKey) ?? [];
     asksByStep.set(stepKey, list);
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
     const site = askSiteIn(run.code?.(seq), ask.site);
     const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt, ...(site ? { site } : {}), ...(run.routing === "external" ? { external: true as const } : {}) };
-    const settle = (e: StepAsk, state: AskOutcome["state"], note?: string, instant = false): AskOutcome => {
+    const settle = (e: StepAsk, state: AskOutcome["state"], note?: string, instant = false, by?: string): AskOutcome => {
         e.state = state;
+        if (by !== undefined) e.by = { policy: by };
         // An instant refusal answers at the raise time, as `ended()` does: there was no wait to measure, and a
         // second `Date.now()` is not simultaneous with the first, so measuring one would report a phantom millisecond.
         e.answeredAt = instant ? raisedAt : Date.now();
@@ -221,8 +243,12 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
         return { allowed: state === "allowed", state, ...(e.note ? { note: e.note } : {}), raisedAt, answeredAt: e.answeredAt, waitedMs: e.answeredAt - raisedAt, askId: e.id };
     };
     if (list.length >= MAX_ASKS_PER_STEP) {
-        // Not recorded on the step: a script past the cap would otherwise grow the event without end.
-        recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "ask", reason: "limit", detail: { kind: entry.kind, seq } });
+        // Not recorded on the step: a script past the cap would otherwise grow the event without end. Logged once per step,
+        // for the same reason: every later call is refused with the same words and writes nothing.
+        if (!limitLogged.has(stepKey)) {
+            limitLogged.add(stepKey);
+            recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "ask", reason: "limit", detail: { kind: entry.kind, seq } });
+        }
         return Promise.resolve(ended("limit", LIMIT_REFUSED));
     }
     // The caller's kill comes before the person could answer: refused at once, with no card and nothing on the step.
@@ -237,15 +263,16 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
     const key = `${stepKey}#${id}`;
     return new Promise<AskOutcome>((resolve) => {
         let done = false;
-        const finish = (state: AskOutcome["state"], note?: string): void => {
+        const finish = (state: AskOutcome["state"], note?: string, by?: string): void => {
             if (done) return;
             done = true;
             clearTimeout(timer);
             run.signal.removeEventListener("abort", onAbort);
             enders.delete(key);
             if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
-            // The note is the person's words or ours; the event keeps it through the same scrub as the facts.
-            void withKept(run, note, note && "[withheld: the registered secrets could not be read]", (n) => resolve(settle(entry, state, n)));
+            // The note is the person's words or ours, the policy's label the person's: the event keeps both through the
+            // same scrub as the facts.
+            void withKept(run, { note, by }, { note: note && WITHHELD, by: by && WITHHELD }, (k) => resolve(settle(entry, state, k.note, false, k.by)));
         };
         const onAbort = (): void => finish("cancelled", "the run was cancelled");
         const wait = run.waitMs ?? ASK_WAIT_MS;
@@ -268,7 +295,10 @@ function raiseKept(runId: string, seq: number, ask: AskRequest, facts: Record<st
             resolve: (d) => {
                 const o = typeof d === "object" && d ? d : { approved: !!d };
                 if (o.cancelled) return finish("cancelled", o.feedback || "the run was cancelled");
-                finish(o.approved ? "allowed" : "denied", o.approved ? undefined : o.feedback);
+                // An approve after the step ended (code that started the call and returned) performs nothing: the arrival
+                // cards alone are answered for a later step. A deny keeps its own outcome.
+                if (o.approved && ask.outlivesStep !== true && !run.running(seq)) return finish("ended", STEP_NOT_RUNNING);
+                finish(o.approved ? "allowed" : "denied", o.approved ? undefined : o.feedback, answeringPolicy(o));
             },
         });
         // Shown only once it can be answered: an approver that answers at once (an external one, a surface on the same
@@ -303,9 +333,6 @@ export interface TaskAskRun {
  *  settles the showing one when it does. `closed`: its run's task asks ended (the run is not hosted here any more), so a
  *  queued ask settles as the showing one did, `ended` with no `taskEnd`, and none shows. */
 interface TaskAskState { showing: boolean; queue: (() => void)[]; rest: boolean; count: number; closing?: StepAsk; ended?: TaskEndKind; closed?: true; ender?: (end: TaskEndKind) => void }
-
-/** The most task asks one run may have waiting for the person at once, across its tasks: a refused one is not waiting. */
-export const MAX_WAITING_TASK_ASKS = 8;
 
 /** The reason a detached task's call is refused past its own {@link MAX_ASKS_PER_STEP}. */
 export const TASK_LIMIT_REFUSED = `this task already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one task`;
@@ -378,6 +405,20 @@ function raiseTaskAsk(runId: string, seq: number, ask: AskRequest, task: { id: s
         (k) => raiseTaskKept(runId, seq, ask, { id: String(task.id), arrivedAt: task.arrivedAt }, facts, k.facts, k.why)) as Promise<AskOutcome>;
 }
 
+/** The `refused` causes a no-card task-ask refusal records, each the StepAsk's own `refused` value, verbatim. */
+const REFUSED_CAUSES: ReadonlySet<string> = new Set<NonNullable<StepAsk["refused"]>>(["option", "rest", "limit"]);
+
+/**
+ * The run-log kind and reason of a settled task ask (ASYNC_CALLS.md, "The run log"): a refusal made with no card is
+ * `task-ask-refused` with its cause, anything else `task-ask` with its state. A cause that is not one of the three
+ * falls back to `task-ask`, so a free-text cause never reaches the log (which keeps only slugs) or the model.
+ * @param state the ask's settled state
+ * @param refused the StepAsk's `refused`, when it was refused with no card
+ */
+export function taskAskLogOf(state: string, refused: unknown): { kind: "task-ask-refused"; reason: string; cause: string } | { kind: "task-ask"; reason: string } {
+    return typeof refused === "string" && REFUSED_CAUSES.has(refused) ? { kind: "task-ask-refused", reason: refused, cause: refused } : { kind: "task-ask", reason: state };
+}
+
 /**
  * {@link raiseTaskAsk}, once the facts are kept.
  * @param runId the run
@@ -399,6 +440,9 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     if (storedTaskAsksLeft(runId)) settleStored(runId, takeReadTaskAsks(runId));
     const row = taskRowsOf(runId).find((r) => r.id === task.id);
     if (!row || row.status !== "running") return Promise.resolve(ended("ended", "the run is not running here"));
+    // The ask is keyed, logged and answered under the seq the task was detached in, as its row keeps it: a task is the one
+    // call of one step, and the row is the worker's own record of which, where the caller's seq is only what it passed.
+    seq = row.step ?? seq;
     // The wait counts from the call's arrival, which the worker stamped; a stamp from the future or none counts from now.
     const arrivedAt = Number.isFinite(task.arrivedAt) && task.arrivedAt <= raisedAt ? task.arrivedAt : raisedAt;
     const expiresAt = arrivedAt + (run.waitMs ?? ASK_WAIT_MS);
@@ -409,19 +453,22 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     if (st.ended || taskEndDecided(runId, task.id)) return Promise.resolve(ended("ended", "the run is not running here"));
     if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) return Promise.resolve(pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt));
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-    const step = row.step ?? seq;
+    const step = row.stepNo ?? seq;
     const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt,
         ...(run.routing === "external" ? { external: true as const } : {}),
-        task: { id: task.id, step, localStep: step, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
+        task: { id: task.id, seq, step, localStep: row.localStep ?? seq, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
     const emit = (): void => { const copy = { ...entry }; const raw = entry.state === "pending" ? rawFacts.get(entry) : undefined; run.emit({ kind: "agent-task-ask", ask: copy }, raw ? { ...copy, facts: raw } : { ...copy }); };
-    const settle = (state: AskOutcome["state"], note?: string, instant = false, taskEnd?: TaskEndKind): AskOutcome => {
+    const settle = (state: AskOutcome["state"], note?: string, instant = false, taskEnd?: TaskEndKind, by?: string): AskOutcome => {
         entry.state = state;
         if (taskEnd) entry.taskEnd = taskEnd;
+        if (by !== undefined) entry.by = { policy: by };
         entry.answeredAt = instant ? raisedAt : Date.now();
         if (note) entry.note = note.slice(0, 2000);
         rawFacts.delete(entry);
         emit();
-        recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: "task-ask", reason: state, ms: entry.answeredAt - raisedAt, detail: { kind: entry.kind, seq } });
+        const log = taskAskLogOf(state, entry.refused);
+        recordRunLog(runId, { ...(state === "allowed" ? {} : { level: "warn" as const }), subsystem: "consent", kind: log.kind, reason: log.reason, ms: entry.answeredAt - raisedAt,
+            detail: log.kind === "task-ask-refused" ? { kind: entry.kind, seq, cause: log.cause } : { kind: entry.kind, seq } });
         return { allowed: state === "allowed", state, ...(entry.note ? { note: entry.note } : {}), raisedAt, answeredAt: entry.answeredAt, waitedMs: entry.answeredAt - raisedAt, askId: entry.id };
     };
     /** Settled with no card: one event, never pending. */
@@ -458,7 +505,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
             rawFacts.set(entry, facts);
             const key = `${runId}:${seq}#${id}`;
             let done = false;
-            const finish = (state: AskOutcome["state"], note?: string, rest = false, taskEnd?: TaskEndKind): void => {
+            const finish = (state: AskOutcome["state"], note?: string, rest = false, taskEnd?: TaskEndKind, by?: string): void => {
                 if (done) return;
                 done = true;
                 clearTimeout(timer);
@@ -467,7 +514,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                 if (pendingApprovals.get(key)?.descriptor === descriptor) pendingApprovals.delete(key);
                 noteTaskAsk(runId, task.id, { cleared: id });
                 if (rest) { entry.rest = true; st.rest = true; noteTaskAsk(runId, task.id, { rest: true }); }
-                void withKept(run, note, note && "[withheld: the registered secrets could not be read]", (n) => { resolve(settle(state, n, false, taskEnd)); advance(); });
+                void withKept(run, { note, by }, { note: note && WITHHELD, by: by && WITHHELD }, (k) => { resolve(settle(state, k.note, false, taskEnd, k.by)); advance(); });
             };
             const ender = (end: TaskEndKind): void => finish("ended", "the run is not running here", false, end);
             st.ender = ender;
@@ -485,9 +532,9 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                 resolve: (d) => {
                     const o = typeof d === "object" && d ? d : { approved: !!d };
                     if (o.cancelled) return finish("cancelled", o.feedback || "the run was cancelled");
-                    if (o.approved) return finish("allowed");
+                    if (o.approved) return finish("allowed", undefined, false, undefined, answeringPolicy(o));
                     // Only the person's answer denies the rest: a policy's, the worker's or an external one denies this call.
-                    finish("denied", o.feedback, o.rest === true && o.source === "user");
+                    finish("denied", o.feedback, o.rest === true && o.source === "user", undefined, answeringPolicy(o));
                 },
             });
             emit();
@@ -551,7 +598,8 @@ function waitingOf(runId: string): number {
 
 /**
  * A task's call past its {@link MAX_ASKS_PER_STEP}: refused for the limit, every time, and recorded only as the task's ONE
- * closing record, whose `refusedCount` is every call refused past the limit (the coordinator's ruling of 2026-12-18).
+ * closing record, whose `refusedCount` is every call refused past the limit (the coordinator's ruling of 2026-12-18), and
+ * one run-log record, written when that closing record is made.
  * @param run the run's task asks
  * @param st the task's asks
  * @param runId the run
@@ -562,14 +610,16 @@ function waitingOf(runId: string): number {
  */
 function pastLimit(run: TaskAskRun, st: TaskAskState, runId: string, seq: number, taskId: string, kind: string, raisedAt: number): AskOutcome {
     const row = taskRowsOf(runId).find((r) => r.id === taskId);
-    const step = row?.step ?? seq;
+    const step = row?.stepNo ?? seq;
+    const first = !st.closing;
     const closing = st.closing ?? (st.closing = { id: `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`, kind: String(kind), facts: {}, state: "denied", raisedAt,
         answeredAt: raisedAt, note: TASK_LIMIT_REFUSED, refused: "limit", refusedCount: 0, ...(run.routing === "external" ? { external: true as const } : {}),
-        task: { id: taskId, step, localStep: step, detachedAt: row ? row.startedMs + row.leaseMs : raisedAt } });
+        task: { id: taskId, seq, step, localStep: row?.localStep ?? seq, detachedAt: row ? row.startedMs + row.leaseMs : raisedAt } });
     closing.refusedCount = (closing.refusedCount ?? 0) + 1;
     const copy = { ...closing };
     run.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
-    recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "limit", detail: { kind: closing.kind, seq } });
+    // Logged once, when the closing ask is made: a later refusal only raises its count.
+    if (first) recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "limit", detail: { kind: closing.kind, seq } });
     return { allowed: false, state: "denied", note: TASK_LIMIT_REFUSED, raisedAt, answeredAt: raisedAt, waitedMs: 0, askId: closing.id };
 }
 
