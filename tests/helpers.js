@@ -1103,6 +1103,8 @@ async function loadSidebarWorld({ sync = {}, local = {}, models = [], ollamaMode
     // half second" — and speeding them up would make those assertions meaningless rather than fast.
     const realSetInterval = win.setInterval;
     win.setInterval = (fn, ms, ...rest) => realSetInterval.call(win, fn, Math.min(ms || 0, 120), ...rest);
+    // jsdom has no structuredClone; every extension page does, and the reducer copies what it holds with it (foldTaskAsk).
+    if (typeof win.structuredClone !== "function") win.structuredClone = structuredClone;
     _sidebarWins.push(win);   // closed in an after() hook — the VRAM panel's setInterval keeps the event loop alive otherwise
     const syncStore = { debugMode: "overlay", theme: "auto", ...sync };
     // The event LANE is collapsed by default in the product. Most sidebar tests that touch it are about what
