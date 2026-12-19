@@ -551,10 +551,13 @@ the state lives and the environment a detached job gets: the `test-slot` skill. 
 ledger as kind `tests`, and each sizes itself from free memory less what the other has admitted and not yet started, so a
 sweep and a suite starting together do not count the same room. The limit: it covers only those runners, in clones that
 have pulled it, so before a direct `node --test` or a full suite in an older clone, check
-`pgrep -f 'node --import tsx --test'`. A clone that HAS the queue but predates 2026-11-22 is worse than one outside it:
-it reaps the shared queue under its own locale, reads live jobs as a reused pid and frees their slots (on 2026-11-29
-one read marked five records and over-admitted two runs). Pull before any queued run; a current copy names such a
-writer once per queue folder, and `grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that must.
+`pgrep -f 'node --import tsx --test'`. A copy below the queue's `script-version` floor refuses to submit and names
+`git fetch origin && git merge origin/main`; the floor is raised only by the owner's `node scripts/test-slot.mjs
+raise-floor` from a clone at main (the `test-slot` skill). A clone that HAS the queue but predates 2026-11-22 is worse
+than one outside it: it reaps the shared queue under its own locale, reads live jobs as a reused pid and frees their
+slots (on 2026-11-29 one read marked five records and over-admitted two runs). Pull before any queued run; a current
+copy names such a writer once per queue folder, and `grep -c sameStart scripts/test-slot.mjs` is 0 on a clone that
+must.
 
 ## Scratch files go in your session's scratchpad, never in `/tmp`
 

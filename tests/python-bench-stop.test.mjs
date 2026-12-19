@@ -44,6 +44,14 @@
 // answer, so a stop consumed and not raised fails at its own 15 s line, slots included, instead of reading as a
 // landing. The CI state itself (default handler seen locally, hang in CI) is still unexplained; the slots name it
 // when it recurs.
+//
+// The loop row's own window (2026-12-07, #2260 run 47896269674 job 146901604467): the row failed at "control reached
+// the loop's first iteration" while getsig and prep passed. The beacon was printed BEFORE the loop, so the writer's
+// stop could land between the beacon print and the loop's first iteration and end the script there; the row then
+// asserted a loop marker in a run the stop had legally ended before it. The beacon is now printed inside the loop's
+// first iteration, after WML-IN-LOOP, so the stop is written only once the loop has been reached. The kill line
+// loses the "beacon printed, loop not reached" reading (beacon=1 now implies loop=1); `beacon=0 loop=0` still names
+// a run that never got to the beacon, and `prep` still says whether the pre-loop print ran.
 import { test, before, after } from "node:test";
 import assert from "node:assert";
 import path from "node:path";
@@ -64,11 +72,11 @@ import { armFileGuard } from "./helpers-fileguard.mjs";
  *  interrupt buffer, stores 0 back, and only THEN calls `PyErr_SetInterruptEx`, which trips a Python signal only when
  *  `get_handler(SIGINT)` is neither ignore nor default (signalmodule.c:1898). So the slot leaves 2 whenever the
  *  interpreter LOOKS at it. The loop row's script therefore records, through the chunk hook, what the kill line needs
- *  to tell the cases apart: the SIGINT handler it saw before the beacon (`getsig`), that the beacon print returned
- *  (`prep`), that control reached the loop (`loop`), and whether its own unraisablehook saw a dropped signal
- *  (`unraisable`). `wipes` counts the runtime's own store of 0 (`python-worker.ts` `clearInterrupt` at run()'s start,
- *  `endInterrupt` in its finally — the only writers of 0 in the product): a hang with `wipes=1` is a hang with no
- *  wipe of its own. */
+ *  to tell the cases apart: the SIGINT handler it saw before the loop (`getsig`), that the pre-loop print ran
+ *  (`prep`), that control reached the loop's first iteration and printed the beacon (`loop`), and whether its own
+ *  unraisablehook saw a dropped signal (`unraisable`). `wipes` counts the runtime's own store of 0 (`python-worker.ts`
+ *  `clearInterrupt` at run()'s start, `endInterrupt` in its finally — the only writers of 0 in the product): a hang
+ *  with `wipes=1` is a hang with no wipe of its own. */
 const PROGRESS = new Int32Array(new SharedArrayBuffer(4 * 10));
 const P = { handler: 0, beacon: 1, getsig: 2, prep: 3, loop: 4, unraisable: 5, stop: 6, left2ms: 7, answer: 8, wipes: 9 };
 const progress = { slots: PROGRESS, names: ["handler", "beacon", "getsig", "prep", "loop", "unraisable", "stop", "left2ms", "answer", "wipes"] };
@@ -111,7 +119,8 @@ const skip = missingWheels.length === 0 ? false
         : missingWheels.includes("pyodide-lock.json") ? "no dist/pyodide/pyodide-lock.json — run `npm run fetch-pyodide` to enable"
             : `dist/pyodide is missing the boot's wheels (${missingWheels.join(", ")}) — run \`npm run fetch-pyodide\` to copy pyodide-wheels/ in`;
 
-/** The mark a script prints as its blocking section begins: the moment a stop may safely be written. */
+/** The mark a script prints inside its blocking section (the loop's first iteration): the moment a stop may safely be
+ *  written. */
 const BEACON = "WML-STOP-BEACON";
 
 let shim = null;
@@ -274,8 +283,9 @@ async function cell(code) {
  * Python, where the offscreen document stands to the worker. Exactly one write is the whole point: `run()`'s start
  * wipe erases anything earlier (a re-armed stream only survives it by writing into the END wipe's window too), and
  * anything after the end wipe lands in the run's own `cancel` and fails the file. The beacon is printed inside the
- * script, after the start wipe; the write lands within a 5 ms tick, while the script's blocking section holds
- * (an infinite loop, or a C call far longer than the tick), so it cannot be after the end wipe either.
+ * script, after the start wipe and inside the blocking section (the loop's first iteration, or a C call far longer
+ * than the tick); the write lands within a 5 ms tick while that section holds, so it cannot be after the end wipe
+ * either, and it cannot end the script before the loop has been reached.
  *
  * The same thread WATCHES: if the script never reached its beacon, or the stop never ended it, `failAfterMs` later
  * it `SIGKILL`s the PROCESS — its deadline is `Date.now()` checked inside an `Atomics.wait` sleep, not a `setTimeout`,
@@ -413,8 +423,9 @@ test("a stop written while a Python loop runs ends it with KeyboardInterrupt, an
     try {
         t0 = Date.now();
         // The CI shape (`while True: pass`) plus what the kill line needs to tell its cases apart, all through the
-        // chunk hook: the SIGINT handler the script sees, the beacon, the print that follows it, and the loop's
-        // first iteration. The unraisablehook is the only way to SEE the interpreter drop a tripped signal (the
+        // chunk hook: the SIGINT handler the script sees, the pre-loop print, and the loop's first iteration, where
+        // the beacon is printed AFTER the loop marker so the stop cannot end the script before the loop is reached
+        // (#2260). The unraisablehook is the only way to SEE the interpreter drop a tripped signal (the
         // default hook would write into the cell's captured stderr, which a hang never returns).
         r = await cell([
             "import signal, sys",
@@ -424,13 +435,13 @@ test("a stop written while a Python loop runs ends it with KeyboardInterrupt, an
             // the KeyboardInterrupt passes through the finally and the hang path is SIGKILLed whole.
             "try:",
             "    print('WML-GETSIG', repr(signal.getsignal(signal.SIGINT)), flush=True)",
-            `    print('${BEACON}', flush=True)`,
             "    print('WML-PRE-LOOP', flush=True)",
             "    _i = 0",
             "    while True:",
             "        _i += 1",
             "        if _i == 1:",
             "            print('WML-IN-LOOP', flush=True)",
+            `            print('${BEACON}', flush=True)`,
             "finally:",
             "    sys.unraisablehook = sys.__unraisablehook__",
         ].join("\n"));
@@ -440,8 +451,8 @@ test("a stop written while a Python loop runs ends it with KeyboardInterrupt, an
     assert.match(text(r), /KeyboardInterrupt/, JSON.stringify(r).slice(0, 400));
     assert.ok(Date.now() - t0 < 10000, "the loop ended on the stop, not on anything slower");
     // The instrument, on the row that hangs in CI: any of these failing names the state a recurrence is in.
-    assert.equal(Atomics.load(PROGRESS, P.getsig), 1, "the SIGINT handler at the beacon was default_int_handler, the one PyErr_SetInterruptEx can trip");
-    assert.equal(Atomics.load(PROGRESS, P.prep), 1, "the beacon print returned: the pre-loop print ran");
+    assert.equal(Atomics.load(PROGRESS, P.getsig), 1, "the SIGINT handler before the loop was default_int_handler, the one PyErr_SetInterruptEx can trip");
+    assert.equal(Atomics.load(PROGRESS, P.prep), 1, "the pre-loop print ran");
     assert.equal(Atomics.load(PROGRESS, P.loop), 1, "control reached the loop's first iteration");
     assert.equal(Atomics.load(PROGRESS, P.unraisable), 0, "no signal was dropped as unraisable during the spin");
     assert.equal(Atomics.load(PROGRESS, P.wipes), 2, "run()'s start and end wipes are the only zeros the slot saw");
