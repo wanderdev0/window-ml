@@ -72,17 +72,15 @@ const held = (w) => [".appr-btn.yes", ".appr-btn.no", ".task-ask-rest"].map((s) 
 
 // --- the deck's shape ---
 
-test("a waiting task ask draws one deck after the run's last step: region, 1 of 1, nav disabled, one card with its lines and three buttons", async () => {
+test("a waiting task ask draws one deck after the run's last step: region, no count and no arrows at one card, one card with its lines and three buttons", async () => {
     const w = await detached("tdk1", [ask(1)]);
     const d = deck(w);
     assert.ok(d, "no .task-ask-deck");
     assert.equal(d.getAttribute("role"), "region");
     assert.equal(d.getAttribute("aria-label"), "Calls from earlier cells waiting for you");
-    assert.equal(count(w), "1 of 1");
-    assert.equal(w.shadow.querySelector(".task-ask-deck-prev").disabled, true);
-    assert.equal(w.shadow.querySelector(".task-ask-deck-next").disabled, true);
-    assert.equal(w.shadow.querySelector(".task-ask-deck-prev").getAttribute("aria-label"), "Previous call waiting");
-    assert.equal(w.shadow.querySelector(".task-ask-deck-next").getAttribute("aria-label"), "Next call waiting");
+    assert.equal(w.shadow.querySelector(".task-ask-deck-count"), null);
+    assert.equal(w.shadow.querySelector(".task-ask-deck-prev"), null);
+    assert.equal(w.shadow.querySelector(".task-ask-deck-next"), null);
     assert.equal(cards(w).length, 1);
     const steps = [...w.shadow.querySelectorAll(".astep.tool")];
     assert.ok(steps.length && steps.every((st) => st.compareDocumentPosition(d) & 4), "after every step");
