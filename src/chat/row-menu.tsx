@@ -152,7 +152,7 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
         const h = menu.current.getBoundingClientRect().height;
         const r = btn.current.getBoundingClientRect();
         const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
-        const up = at.up ? h > above && below > above : !(h > below && above > below);
+        const up = at.up ? !(h > above && below > above) : h > below && above > below;   // move only when this side does not fit and the other has more room
         if (up !== at.up) setAt({ top: up ? r.top - 4 : r.bottom + 4, left: at.left, up });
     }, [at?.top, at?.up]);
     const { at: shown, closing } = useDismissAt(at);
