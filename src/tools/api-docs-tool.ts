@@ -227,6 +227,22 @@ export function programsSetupSection(): string {
     ].join("\n");
 }
 
+/** The Views section's gloss in the default view's list. */
+export const VIEWS_GLOSS = "showing a tool output's values in your answer, marked as copied";
+
+/**
+ * The default view's Views section: how to show a tool output's values in an answer, for a run that has `compile_view`
+ * (PROVENANCE_TEMPLATES.md, "How the model learns of it"); empty for one that does not, so the list drops it.
+ * @param hasTool whether the run has a tool by that name
+ * @returns the section, or "" without the tool
+ */
+export function viewsSection(hasTool: (n: string) => boolean): string {
+    if (!hasTool("compile_view")) return "";
+    return ["## Views",
+        "To show values from a tool output in your answer, copied and marked by the extension, compile a view first: " +
+        "compile_view, or ml.view.compile in an exec. The language: agent_api_docs({ tool: \"compile_view\" })."].join("\n");
+}
+
 /**
  * The "sign-in prompts" section of agent_api_docs: the worked example for a detached call whose output asks the person to
  * sign in (a device-flow login), written once for every executor that detaches. Each detached text points here
@@ -346,6 +362,8 @@ export function apiDocsTool(define: typeof defineTool, src: DocsSource): MlTool 
                     { name: "Your settings", body: settingsLinksSection(), gloss: "the person's settings and how to link to one" },
                     { name: "Running programs", body: programsSetupSection(), gloss: "running programs on the person's machine" },
                     { name: "Sign-in prompts", body: signInPromptsSection(), gloss: "how to show a sign-in prompt" },
+                    // Only for a run that has compile_view: empty, so dropped, in one that does not.
+                    { name: "Views", body: viewsSection((n) => !!ctx?.hasTool?.(n)), gloss: VIEWS_GLOSS },
                     // Only in a bench variant (secrets-docs-arm.ts): empty, so dropped, in what ships.
                     { name: "Secrets", body: secretsSectionInBuild(), gloss: SECRETS_GLOSS },
                 ].filter(e => e.body)

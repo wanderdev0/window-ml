@@ -61,7 +61,7 @@ const GENRES = {
     // `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and `ml.fs`"): the ranged reader over the shelf, the
     // offscreen document's source for it, the synchronous channel Python's mount is served over, and the mount itself.
     files: {
-        about: "/files: the ranged reader and its write side, the store of run-made files and its own hide check, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, and a session's own folder on the host",
+        about: "/files: the ranged reader and its write side, the store of run-made files and its own hide check, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, a session's own folder on the host, and a cell's edits as diffs",
         files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs", "agent-files-hide.test.mjs", "ranged-reader-names.test.mjs", "ranged-reader-rename-hidden.test.mjs", "ranged-reader-splice.test.mjs", "ranged-reader-store-hide.test.mjs", "hide-snapshot.test.mjs", "files-lost-line.test.mjs", "files-sweep.test.mjs", "files-sweep-offscreen.test.mjs", "files-sweep-tasks.test.mjs"],
     },
     // Backup and restore (docs/dev/backup.md): the file format and the keys, the storage-key inventory held to the sources,
@@ -211,7 +211,7 @@ const GENRES = {
     // subject, five files by name prefix.
     runner: {
         about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
-        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"],
+        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs", "agent-files-cell.test.mjs", "cell-edits.test.mjs", "offscreen-cell-edits.test.mjs", "ranged-reader-cell.test.mjs"],
     },
     live: { about: "opt-in (LIVE=1, set by asking for this genre), hits the configured backend", files: ["live.test.js"] },
 };

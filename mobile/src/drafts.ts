@@ -30,6 +30,10 @@ interface Held { id: string; text: string; emptied?: boolean }
 const listeners = new Set<(key: string) => void>();
 // state: plumbing
 const reasonListeners = new Set<() => void>();
+// state: plumbing (who hears that a key gained or lost its draft: the list's marker)
+const markListeners = new Set<() => void>();
+// state: cache (the keys that hold a draft; replaced, never mutated, so a reader can compare it by identity)
+let marked: ReadonlySet<string> = new Set();
 /** The write queue's tail per storage key: the next write for that key waits for it. */
 // state: plumbing
 const tails = new Map<string, Promise<boolean>>();
@@ -105,6 +109,8 @@ export async function loadDrafts(): Promise<void> {
         return;
     }
     for (const [k, v] of pairs) if (k.startsWith(DRAFT) && v) drafts.set(k.slice(DRAFT.length), v);
+    marked = new Set([...marked, ...drafts.keys()].filter(hasDraft));
+    tellMarks();
     for (const [k, v] of pairs) {
         if (!k.startsWith(SENDING) || !v) continue;
         const key = k.slice(SENDING.length);
@@ -112,6 +118,7 @@ export async function loadDrafts(): Promise<void> {
         try { unsent = JSON.parse(v); } catch { /* unreadable: nothing to restore */ }
         if (!Array.isArray(unsent)) unsent = [];
         if (unsent.length) drafts.set(key, joinDraft(unsent.map((u) => u.text).join("\n\n"), drafts.get(key) ?? ""));
+        remark(key);
         // The draft first: the held record goes only once its text is safely a draft, so a failed write loses nothing.
         if (!unsent.length || await persist(key)) await enqueue(k, () => AsyncStorage.removeItem(k));
     }
@@ -140,6 +147,42 @@ function persistHeld(key: string): Promise<boolean> {
     });
 }
 
+/** Whether `key` holds a draft: non-blank text or a send with no answer yet (DRAFTS.md G1). */
+const hasDraft = (key: string): boolean => !!drafts.get(key)?.trim() || !!held.get(key)?.length;
+
+const tellMarks = (): void => { for (const cb of markListeners) { try { cb(); } catch { /* a listener's fault is its own */ } } };
+
+/** Bring `key`'s mark up to date, and tell the listeners if it flipped. */
+function remark(key: string): void {
+    const on = hasDraft(key);
+    if (on === marked.has(key)) return;
+    const next = new Set(marked);
+    if (on) next.add(key); else next.delete(key);
+    marked = next;
+    tellMarks();
+}
+
+/** The keys that hold a draft (DRAFTS.md G1), for the list's pencil mark. The same set until a key's mark flips, so
+ *  `useSyncExternalStore` can compare it by identity. */
+export const draftKeys = (): ReadonlySet<string> => marked;
+
+/** Hear when a key gains or loses its draft (a save, a send held or answered, the startup read, `forgetDraft`).
+ *  Returns the unsubscribe. */
+export function onDraftsChanged(cb: () => void): () => void {
+    markListeners.add(cb);
+    return () => { markListeners.delete(cb); };
+}
+
+/** Drop the text and held sends kept for `key`: a session deleted on this phone, whose draft would otherwise sit in
+ *  storage with no row to show it. */
+export function forgetDraft(key: string): void {
+    drafts.delete(key);
+    held.delete(key);
+    void persist(key);
+    void persistHeld(key);
+    remark(key);
+}
+
 /** The box's text for `key`. */
 export const draftOf = (key: string): string => drafts.get(key) ?? "";
 
@@ -147,6 +190,7 @@ export const draftOf = (key: string): string => drafts.get(key) ?? "";
 export function saveDraft(key: string, text: string): void {
     if (text) drafts.set(key, text); else drafts.delete(key);
     void persist(key);
+    remark(key);
 }
 
 /** Hear when drafts.ts itself changed a box for a key: emptied it after a send was held, or put failed text back. Returns the unsubscribe. */
@@ -184,6 +228,7 @@ export async function sendHeld(key: string, text: string, send: () => Promise<{ 
     const id = `${Date.now()}-${++seq}`;
     const entry: Held = { id, text };
     held.set(key, [...(held.get(key) ?? []), entry]);
+    remark(key);
     const wrote = await persistHeld(key);
     let emptied = wrote && emptyIfSame(key, text);
     entry.emptied = emptied;
@@ -192,6 +237,7 @@ export async function sendHeld(key: string, text: string, send: () => Promise<{ 
     try { r = await send(); } catch (e) { r = { ok: false, error: e instanceof Error ? e.message : String(e) }; }
     held.set(key, (held.get(key) ?? []).filter((h) => h.id !== id));
     if (!held.get(key)!.length) held.delete(key);
+    remark(key);
     await persistHeld(key);
     if (r.ok) {
         // It arrived: a box that kept the text (the held write failed) lets it go now, if it is still that text.

@@ -459,7 +459,7 @@ same thing with the tab left open.
   cell refused as outside the dialect does not use the line up. A second release writes a new record, told again. A
   resume with no tab names an untold record in its note ("Its Python namespace was not kept (reset at <ISO>: <words>):
   …") and sets `nsToldAt`, so the next cell does not say it again; a run already told gets the plain clause.
-- **The detach tip states the figure.** The "No tab" row's tip (tab-picker.tsx `noTabTipDetach`) reads the release
+- **The detach tip states the figure.** The "No tab" row's tip (page-pick.ts `noTabTipDetach`) reads the release
   grace from `capabilities.releaseGraceMin` (the person's `closedRunGraceMin`, 0 to 1440, re-sent to every client when
   the setting changes): "If no one talks to it for 10 minutes, …", "… let go at once; …" for 0, and the old "for a
   while" when a runtime does not report it.

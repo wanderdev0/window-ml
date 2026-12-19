@@ -172,6 +172,7 @@ export const OTHER_STORES: readonly { name: string; backup: "yes" | "never"; why
     { name: "ml-values", backup: "never", why: "fetched tables a run holds; refetchable" },
     { name: "ml-archive-folder", backup: "never", why: "a handle to a folder on this machine" },
     { name: "ml-backup-keyring", backup: "never", why: "the backup data key, non-extractable; the backup file carries its wrapped copies instead" },
+    { name: "ml-agent-files", backup: "never", why: "a session's run-made files under /files/agent/, which no backup file carries today; a cell's before copies in it are scratch, dropped when the cell ends, and never carried" },
 ];
 
 /** The config's one secret: in a backup only when it is encrypted, or the person ticked the box. */

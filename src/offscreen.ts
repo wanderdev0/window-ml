@@ -46,7 +46,8 @@ import { createPdfHost } from "./pdf/pdf-host";
 import { type PdfMessage, type PdfReadReply, type PdfRenderReply } from "./pdf/pdf-wire";
 import { b64ToBytes, bytesToB64 } from "./contract/bytes-b64";
 import { importTestCode } from "./python/pkg-install-test";
-import { attachFiles, detachFiles, filesMessage, readWholeFile, setFilesReader } from "./python/files-host";
+import { attachFiles, beginCellEdits, detachFiles, endCellEdits, filesMessage, readWholeFile, setFilesReader } from "./python/files-host";
+import type { CellEdits } from "./session/cell-edits";
 import { ML_TABLE_FILE_MAX, tableAnswerBytes } from "./python/table-answer";
 import { fakeKeyOf } from "./sw/ml-wire-serve";
 import type { FakedForm } from "./secret-fake";
@@ -112,6 +113,8 @@ const filesReader = new RangedReader({ hidden: filesHide.rule, hiddenWhy: filesH
 const committed = (session: string): void => {
     try { chrome.runtime.sendMessage({ type: "FILES_COMMITTED", session }).catch(() => { /* no worker listening */ }); } catch { /* context gone */ }
 };
+// A cell's before copies live only while this document holds the cell open: any found now are a dead document's.
+void agentFiles.cellDropAll().catch(() => { /* the next document tries again */ });
 // A commit through Python's channel changed the session's files.
 setFilesReader(() => notifyingCommits(filesReader.openChannel("files"), committed));
 // ml.fs (fs-serve.ts): a channel per isolated exec on the same reader, its session the worker's word; a commit through it is
@@ -159,7 +162,7 @@ async function storeReturnedTable(r: PyResult & { ipc?: ArrayBuffer; valueKey?: 
 // `bootMs`/`runMs` come from the WORKER, which is the executor — anything measured downstream of it is
 // measuring the message bus as well. See python-worker.ts.
 type PyEnv = { python: string; pyodide: string; packages: { name: string; version?: string }[] };
-type PyResult = { stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
+type PyResult = { edits?: CellEdits; stopped?: "restarted"; prewarm?: "started" | "already" | "warm" | "starting"; ok: boolean; env?: PyEnv; completions?: { name: string; type: string; complete: string }[]; bench?: { id: string; vars: { name: string; type: string; repr?: string }[] }; value?: unknown; stdout: string; error?: string; table?: { columns: string[]; rows: (string | number | null)[][] }; render?: "latex" | "img" | "figure"; bootMs?: number; runMs?: number; nsReset?: string; nsResetAt?: number; dropped?: { count: number; afterCell: number }; fatal?: boolean; notInDialect?: string;
     /** This document's word, never the worker's: the inside try was refused by the outside mark (py-mark.ts). */
     marked?: true;
     /** This document's word, never the worker's: this cell's post set the outside mark. */
@@ -231,7 +234,7 @@ type WireStamp = { client: string; run: string | null; worker?: true };
 // service worker, its cap is the detached ceiling, its output is kept in `ring` for `task tail`, and a cancel reaches it
 // by that id. `stopOnStart` is a cancel that came before the cell started, done when it does. `cancel` answers that
 // cancel early when the run ended on its own before the kill: the run's own result is still on its way and is kept.
-const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; detachedMaxMs?: number; ring?: string; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void }>();   // state: plumbing
+const pending = new Map<number, { resolve: (r: PyResult) => void; timer: ReturnType<typeof setTimeout>; streamId?: string; armOnStart?: boolean; principal: string; wire?: WireStamp; spending?: boolean; bench?: boolean; started?: boolean; stopping?: boolean; stopWhy?: CellCancelWhy; cell?: string; detachedMaxMs?: number; ring?: string; stopOnStart?: () => void; markSet?: boolean; cancel?: (a: CellCancelAnswer) => void; edits?: boolean; scope?: string }>();   // state: plumbing
 /** One pending run, as `pending` holds it. */
 type PendingEntry = typeof pending extends Map<number, infer E> ? E : never;
 // THE `ml` WIRE (ML_WIRE.md): which worker a client handle's answers go back to. The handle is this
@@ -568,6 +571,8 @@ function ensureWorker(principal: string, readonly: boolean): Worker {
         if (e.data?.started) {
             const entry = own(e.data.id, "started");
             if (entry) entry.started = true;   // the one a bench Stop may interrupt (`PY_INTERRUPT`)
+            // The cell's edit scope opens as its own code starts, on its run's channel: a worker runs one cell at a time.
+            if (entry?.edits && entry.scope === undefined) entry.scope = beginCellEdits(principal);
             // Read BEFORE the kill timer is set below, so the cell is killed no earlier than `startedAt` + its limit: the
             // worker moves the cell's ask deadline to this stamp (`anchorDeadline`, ml-wire-serve.ts), never past the kill.
             const startedAt = Date.now();
@@ -798,7 +803,7 @@ async function installTest(run: string, refs: WheelRef[], modules: string[], sco
  *   ends there wedges the single Pyodide instance for every later call with nobody watching. In the bench a
  *   person is sitting in front of it, chose this, and can close the panel.
  */
-function runInWorker(code: string, image: string | null, hardened: boolean, stream?: boolean, streamId?: string, env?: boolean, noTimeout?: boolean, complete?: { line: number; column: number; bench?: string }, bench?: { persist?: boolean; reset?: boolean }, transfer: ArrayBuffer[] = [], principal = hardened ? "own" : "full", wire?: WireStamp, inside = false, libraries?: { libraries?: unknown; library?: unknown }, bridges = false, cell?: string, detachedMaxMs?: number, wheels: WheelBytes[] = []): Promise<PyResult> {
+function runInWorker(code: string, image: string | null, hardened: boolean, stream?: boolean, streamId?: string, env?: boolean, noTimeout?: boolean, complete?: { line: number; column: number; bench?: string }, bench?: { persist?: boolean; reset?: boolean }, transfer: ArrayBuffer[] = [], principal = hardened ? "own" : "full", wire?: WireStamp, inside = false, libraries?: { libraries?: unknown; library?: unknown }, bridges = false, cell?: string, detachedMaxMs?: number, wheels: WheelBytes[] = [], edits = false): Promise<PyResult> {
     // `hardened` is the mode (true = readonly, the locked-down sandbox); `principal` is WHOSE sandbox.
     // A readonly run gets one worker per principal so a patch one principal left cannot reach the next;
     // `full` is its own worker and is never locked.
@@ -816,7 +821,15 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
     }
     const wasMarked = mark !== undefined;
     const id = nextId++;
-    return new Promise((resolve) => {
+    return new Promise((settle) => {
+        // Every way the cell ends (its result, a kill, a refused post) closes its edit scope first, so its rows go
+        // with it; the edits ride on the result.
+        const resolve = (r: PyResult): void => {
+            const scope = own.scope;
+            if (scope === undefined) { settle(r); return; }
+            void endCellEdits(principal, scope).then((e) => settle(e ? { ...r, edits: e } : r), () => settle(r));
+        };
+        let own: { scope?: string } = {};
         // A COMPLETION NEVER ARMS THE WATCHDOG. The timer starts when a message is POSTED, not when it runs,
         // and a completion asked for while a long script is running waits behind it in the worker's queue —
         // so its timer would fire mid-run and KILL THE WORKER, taking the script you were running with it,
@@ -830,9 +843,11 @@ function runInWorker(code: string, image: string | null, hardened: boolean, stre
         // START bound, and the worker's `started` (the user's cell is about to run) swaps in the script's cap.
         const timer = noTimeout || complete || bench?.reset ? (0 as unknown as ReturnType<typeof setTimeout>)
             : killAfter(id, PY_START_TIMEOUT_MS, `The Python sandbox did not start within ${PY_START_TIMEOUT_MS / 1000}s and was terminated.`, "start-timeout");
-        pending.set(id, { resolve, timer, streamId, armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
+        const entry: Parameters<typeof pending.set>[1] = { resolve, timer, streamId, ...(edits ? { edits: true } : {}), armOnStart: !(noTimeout || complete || bench?.reset), principal, wire, ...(bench?.persist && principal === "own" ? { bench: true } : {}),
             // The cap (the person's `detachedTaskMaxMin`, from the worker) is kept only for a leased cell: `cell` is the worker's alone.
-            ...(cell !== undefined ? { cell, ring: "", ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}) } : {}) });   // streamId → the background can key live stdout chunks
+            ...(cell !== undefined ? { cell, ring: "", ...(detachedMaxMs !== undefined ? { detachedMaxMs } : {}) } : {}) };   // streamId → the background can key live stdout chunks
+        own = entry;
+        pending.set(id, entry);
         // The worker creates the run's dict BEFORE the cell runs, so the principal is recorded at the post, not only from
         // a returned manifest: a cell that throws or is killed still leaves a dict the delete must reach.
         if (wire?.run) (runPrincipals.get(wire.run) ?? runPrincipals.set(wire.run, new Set()).get(wire.run)!).add(principal);
@@ -1062,7 +1077,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
                 typeof msg.cell === "string" && !sender.tab && wireStamp?.run && msg.principal === `run:${wireStamp.run}` ? msg.cell : undefined,
                 // The cap rides with the cell: `runInWorker` keeps it only for a cell, so a tab's PY_RUN naming one has none.
                 msg.detachedMaxMs,
-                wheels);
+                wheels,
+                // A cell's edits as diffs (FILE_ATTACHMENTS.md): only the service worker asks, and only for its run's own cell.
+                msg.edits === true && ownLive && sender.id === chrome.runtime.id);
             if (w) noteWheels(w, sent, !(r as { installFailed?: boolean }).installFailed);
             return storeReturnedTable(r, msg.valueBudget);
         })
