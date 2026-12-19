@@ -4,6 +4,8 @@
 // elements" (the four classes of what is excluded) and "Slices" (slice 1 holds Stack, Row, Text, List, Li, Link and
 // Image). Nothing here evaluates anything; it is the closed lists the parser and the level-1 check walk against.
 
+import { RENDER_TABLE_ROWS } from "../table/table-data";
+
 /** The longest template the parser reads, in characters. PROVISIONAL (the spec's "Caps"): past it, one error and no parse. */
 export const VIEW_MAX_CHARS = 8000;
 
@@ -19,6 +21,17 @@ export const VIEW_MAX_KEYS = 20;
 /** How many UTF-16 code units of one key name an error's key list shows before it cuts the name and counts the rest: a key
  *  can be a hostile page's text (a prompt), and the count cap alone would pass it whole. PROVISIONAL (the spec's "Caps"). */
 export const VIEW_MAX_KEY_CHARS = 64;
+
+/** How many items one `.map` walks and draws, in total over every place it iterates; past it the outline and the drawn
+ *  view say "n of N". The same figure as `RENDER_TABLE_ROWS`, the rows of a value the panel draws for a person, which
+ *  bounds the same thing; it also bounds the compile's walk, which stops here. PROVISIONAL (the spec's "Caps"). */
+export const VIEW_MAX_ITEMS = RENDER_TABLE_ROWS;
+
+/**
+ * One `.map` node's count: `n` items walked (at most `VIEW_MAX_ITEMS`) of `of` at the places walked. `atLeast` when an
+ * enclosing iteration was itself capped, so places past its cap were not visited and `of` is a lower bound.
+ */
+export interface MapCount { n: number; of: number; atLeast: boolean }
 
 /** What a component's children may be: text and slots, other components, `Li` only, or nothing. */
 export type ChildRule = "cells" | "blocks" | "items" | "none";

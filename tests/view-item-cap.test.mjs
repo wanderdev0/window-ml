@@ -1,0 +1,177 @@
+// view-item-cap.test.mjs — the iteration cap: a `.map` walks and draws at most VIEW_MAX_ITEMS items in total over every
+// place it iterates, in document order; the outline says "n of N" past it, "n of N+" when N is a lower bound; the
+// drawn view says so in each place it cut or skipped; and level 2 checks exactly the items drawn
+// (docs/spec/PROVENANCE_TEMPLATES.md, "Caps" and the red-team row "A huge array").
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const { checkTemplate } = await import("../src/view/view-compile.ts");
+const { checkAgainst } = await import("../src/view/view-value.ts");
+const { renderView } = await import("../src/view/view-render.ts");
+const { countText } = await import("../src/view/view-outline.ts");
+const { VIEW_MAX_ITEMS } = await import("../src/view/view-node.ts");
+const { RENDER_TABLE_ROWS } = await import("../src/table/table-data.ts");
+
+const CAP = VIEW_MAX_ITEMS;
+const FLAT = "({ data }) => <Stack>{data.items.map(item => <Text>{item.sku}</Text>)}</Stack>";
+const NESTED = "({ data }) => <Stack>{data.groups.map(g => <Stack>{g.items.map(x => <Text>{x.sku}</Text>)}</Stack>)}</Stack>";
+const DEEP = "({ data }) => <Stack>{data.a.map(p => <Stack>{p.b.map(q => <Stack>{q.c.map(r => <Text>{r.v}</Text>)}</Stack>)}</Stack>)}</Stack>";
+
+/** Level 1 and level 2 of an accepted template, and the drawn view. */
+function run(tpl, value) {
+    const l1 = checkTemplate(tpl);
+    assert.deepEqual(l1.errors, [], `level 1 accepts: ${tpl}`);
+    const l2 = checkAgainst(l1, value);
+    return { l2, drawn: l2.errors.length ? null : renderView(l1.tree, value) };
+}
+const items = (n, f = (i) => ({ sku: i })) => Array.from({ length: n }, (_, i) => f(i));
+const capped = (c) => c.cls === "capped";
+const texts = (el) => el.children.filter((c) => !capped(c));
+
+// --- the figure ---
+
+test("the cap is RENDER_TABLE_ROWS, the rows of a value the panel draws for a person: 200", () => {
+    assert.equal(CAP, RENDER_TABLE_ROWS);
+    assert.equal(CAP, 200);
+});
+
+test("countText: the whole count alone, n of N past the cap, a + where N is a lower bound", () => {
+    assert.equal(countText({ n: 3, of: 3, atLeast: false }), "3");
+    assert.equal(countText({ n: 200, of: 50000, atLeast: false }), "200 of 50000");
+    assert.equal(countText({ n: 200, of: 4100, atLeast: true }), "200 of 4100+");
+    assert.equal(countText({ n: 0, of: 0, atLeast: false }), "0");
+});
+
+// --- one level, at the bound and one past ---
+
+test(`${CAP} items draw whole: the count alone and no capped cell`, () => {
+    const { l2, drawn } = run(FLAT, { items: items(CAP) });
+    assert.match(l2.draws, new RegExp(`Text per data\\.items \\(${CAP}\\)`));
+    assert.equal(texts(drawn).length, CAP);
+    assert.equal(drawn.children.filter(capped).length, 0);
+});
+
+test(`${CAP + 1} items draw ${CAP} and say "${CAP} of ${CAP + 1}" in the outline and in the drawn view`, () => {
+    const { l2, drawn } = run(FLAT, { items: items(CAP + 1) });
+    assert.match(l2.draws, new RegExp(`Text per data\\.items \\(${CAP} of ${CAP + 1}\\)`));
+    assert.equal(texts(drawn).length, CAP);
+    assert.deepEqual(drawn.children.at(-1), { cls: "capped", chain: "data.items", drawn: CAP, of: CAP + 1 });
+});
+
+test("a top-level N is the array's true length, read once: 50000 walks 200 items and says 200 of 50000", () => {
+    let reads = 0;
+    const arr = new Proxy(items(50000), { get(t, k, r) { if (typeof k === "string" && /^\d+$/.test(k)) reads++; return Reflect.get(t, k, r); } });
+    const l2 = checkAgainst(checkTemplate(FLAT), { items: arr });
+    assert.match(l2.draws, /Text per data\.items \(200 of 50000\)/);
+    assert.ok(reads <= CAP, `the walk read ${reads} items, past the cap`);
+});
+
+// --- level 2 checks exactly the items drawn ---
+
+test("level 2 checks the items it draws: a wrong kind at the last drawn index is an error", () => {
+    const v = { items: items(CAP + 5) };
+    v.items[CAP - 1] = { sku: { not: "a scalar" } };
+    const { l2 } = run(FLAT, v);
+    assert.equal(l2.errors.length, 1);
+    assert.match(l2.errors[0].text, new RegExp(`item ${CAP - 1} of data\\.items`));
+});
+
+test("level 2 does not check past what it draws: a wrong kind at the first undrawn index compiles, and is not drawn", () => {
+    const v = { items: items(CAP + 5) };
+    v.items[CAP] = { sku: { not: "a scalar" } };
+    const { l2, drawn } = run(FLAT, v);
+    assert.deepEqual(l2.errors, []);
+    assert.equal(texts(drawn).length, CAP);
+    assert.equal(texts(drawn).some((t) => JSON.stringify(t).includes("not")), false);
+});
+
+// --- nested: the cap is per node, spent in document order, and each place says what it did not draw ---
+
+test("(a) the cap spent inside the first parent: a later parent with children shows a capped cell, never an empty list", () => {
+    const v = { groups: [{ items: items(250) }, { items: items(3) }] };
+    const { l2, drawn } = run(NESTED, v);
+    // every parent was walked, so N is the true total and carries no +
+    assert.match(l2.draws, /Text per g\.items \(200 of 253\)/);
+    const [g0, g1] = drawn.children;
+    assert.equal(texts(g0).length, 200);
+    assert.deepEqual(g0.children.at(-1), { cls: "capped", chain: "g.items", drawn: 200, of: 250 });
+    assert.deepEqual(g1.children, [{ cls: "capped", chain: "g.items", drawn: 0, of: 3 }]);
+});
+
+test("(a) under a capped parent N is a lower bound and the outline says n of N+", () => {
+    const v = { groups: items(300, () => ({ items: items(1) })) };
+    const { l2, drawn } = run(NESTED, v);
+    assert.match(l2.draws, /Stack per data\.groups \(200 of 300\)/);
+    assert.match(l2.draws, /Text per g\.items \(200 of 200\+\)/);
+    assert.equal(drawn.children.filter((c) => !capped(c)).length, 200);
+    assert.deepEqual(drawn.children.at(-1), { cls: "capped", chain: "data.groups", drawn: 200, of: 300 });
+});
+
+test("(b) a later parent that truly has no children draws empty, with no capped cell", () => {
+    const v = { groups: [{ items: items(250) }, { items: [] }] };
+    const { l2, drawn } = run(NESTED, v);
+    assert.match(l2.draws, /Text per g\.items \(200 of 250\)/);
+    assert.deepEqual(drawn.children[1].children, []);
+});
+
+test("(c) depth 3 over wide arrays: the walk binds at most the cap per node, by count", () => {
+    let reads = 0;
+    const wide = (n, f) => new Proxy(items(n, f), { get(t, k, r) { if (typeof k === "string" && /^\d+$/.test(k)) reads++; return Reflect.get(t, k, r); } });
+    const v = { a: wide(60, () => ({ b: wide(60, () => ({ c: wide(60, (i) => ({ v: i })) })) })) };
+    const l1 = checkTemplate(DEEP);
+    const l2 = checkAgainst(l1, v);
+    assert.deepEqual(l2.errors, []);
+    for (const c of l2.counts.values()) assert.ok(c.n <= CAP, `a node bound ${c.n} items`);
+    assert.deepEqual([...l2.counts.values()].map((c) => c.n), [60, 200, 200]);
+    assert.ok(reads <= 3 * CAP, `the walk read ${reads} array items for three nodes`);
+    assert.match(l2.draws, /Stack per data\.a \(60\)/);
+    assert.match(l2.draws, /Stack per p\.b \(200 of 3600\)/);
+    assert.match(l2.draws, /Text per q\.c \(200 of 12000\+\)/);
+});
+
+test("an array named from data inside an iteration draws the same items in every place", () => {
+    const tpl = "({ data }) => <Stack>{data.rows.map(r => <Stack>{data.tags.map(t => <Text>{t.n}</Text>)}</Stack>)}</Stack>";
+    const v = { rows: items(3), tags: items(250, (i) => ({ n: i })) };
+    const { l2, drawn } = run(tpl, v);
+    assert.match(l2.draws, /Text per data\.tags \(200 of 250\)/);
+    for (const row of drawn.children) {
+        assert.equal(texts(row).length, 200);
+        assert.deepEqual(row.children.at(-1), { cls: "capped", chain: "data.tags", drawn: 200, of: 250 });
+    }
+});
+
+// --- the upgrade: a view compiled before the cap, drawn by this code ---
+
+test("upgrade: a run's view compiled before the cap (its answer said 50000) draws 200 and says 200 of 50000", () => {
+    // what the old code wrote for this call, in the run log and both exports; the text stays as it was written
+    const old = { template: FLAT, handle: "@tool:3c9e41a", answer: "compiled @view:5d1e0a2 for @tool:3c9e41a\nrequires { items: { sku: number }[] }\ndraws Stack[Text per data.items (50000): item.sku]" };
+    const value = { items: items(50000) };
+    const l1 = checkTemplate(old.template);
+    const drawn = renderView(l1.tree, value);
+    assert.equal(texts(drawn).length, 200);
+    assert.deepEqual(drawn.children.at(-1), { cls: "capped", chain: "data.items", drawn: 200, of: 50000 });
+    assert.match(checkAgainst(l1, value).draws, /\(200 of 50000\)/, "a new compile of the same call says the cap");
+});
+
+// --- the "+": printed exactly when N is a lower bound ---
+
+test("the outline prints + exactly when an enclosing place was not fully visited, and never when every one was", () => {
+    const g = (n, k) => ({ groups: items(n, () => ({ items: items(k) })) });
+    const inner = (v) => /Text per g\.items \(([^)]*)\)/.exec(run(NESTED, v).l2.draws)[1];
+    assert.equal(inner(g(CAP, 1)), `${CAP}`, "every parent visited, the cap not reached: the count alone");
+    assert.equal(inner(g(2, CAP)), `${CAP} of ${2 * CAP}`, "every parent visited, the cap reached: exact, no +");
+    assert.equal(inner(g(CAP + 1, 1)), `${CAP} of ${CAP}+`, "a parent past the outer cap was not visited: +");
+    // a lower bound passes down: under an exact middle level whose own parent was capped, the leaf count is marked
+    const deep = { a: items(CAP + 1, () => ({ b: items(1, () => ({ c: items(1, (i) => ({ v: i })) })) })) };
+    const d = run(DEEP, deep).l2.draws;
+    assert.match(d, new RegExp(`Stack per p\\.b \\(${CAP} of ${CAP}\\+\\)`));
+    assert.match(d, new RegExp(`Text per q\\.c \\(${CAP} of ${CAP}\\+\\)`));
+    const flat = run(FLAT, { items: items(CAP + 1) }).l2.draws;
+    assert.equal(flat.includes("+"), false, "a top-level count is never a lower bound");
+});
+
+test("no outline count has a run of two spaces", () => {
+    for (const v of [{ items: items(3) }, { items: items(CAP + 1) }]) assert.equal(/ {2}/.test(run(FLAT, v).l2.draws), false);
+    assert.equal(/ {2}/.test(run(NESTED, { groups: items(CAP + 1, () => ({ items: items(1) })) }).l2.draws), false);
+    for (const c of [{ n: 1, of: 1, atLeast: false }, { n: 2, of: 9, atLeast: false }, { n: 2, of: 9, atLeast: true }]) assert.equal(/ {2}/.test(countText(c)), false);
+});

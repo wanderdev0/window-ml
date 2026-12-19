@@ -7,7 +7,7 @@
 // names, counts, item positions), never a value. Pure: the worker hands in the value it resolved from a handle.
 
 import {
-    type Chain, type ChainNeed, type ChainUse, type Level1, type ViewError, type ViewNode,
+    VIEW_MAX_ITEMS, type Chain, type ChainNeed, type ChainUse, type Level1, type MapCount, type ViewError, type ViewNode,
 } from "./view-node";
 import { formatKeyList, outlineOf, requiresOf, stepsKey } from "./view-outline";
 import { isHttpUrl } from "./view-compile";
@@ -17,6 +17,9 @@ const SLICE6 = " (slice 6 draws it as COMPUTED)";
 /** One place a chain's root stands: the value there, and where it came from (`item 3 of data.items`), for an error. */
 interface Binding { v: unknown; where: string }
 
+/** The bindings of one `.map` parameter, capped, with what they were taken from. */
+interface Walked { list: Binding[]; of: number; atLeast: boolean }
+
 /** What a chain resolved to at one binding: a value, ABSENT through an optional link, or why it failed. */
 type Resolved = { ok: true; v: unknown } | { ok: true; absent: true } | { ok: false; why: string };
 
@@ -24,8 +27,8 @@ type Resolved = { ok: true; v: unknown } | { ok: true; absent: true } | { ok: fa
 export interface Level2 {
     /** Level 1's errors and level 2's, in position order. */
     errors: ViewError[];
-    /** Each `.map` node's item count over every place it iterates (a nested iteration counts its items in all). */
-    counts: Map<ViewNode, number>;
+    /** Each `.map` node's items over every place it iterates (a nested iteration counts its items in all). */
+    counts: Map<ViewNode, MapCount>;
     /** The required shape with the value's own kind at each leaf; present when there are no errors. */
     requires?: string;
     /** The outline with each iteration's count; present when there are no errors. */
@@ -138,25 +141,31 @@ function misfit(text: string, need: ChainNeed, v: unknown): string | null {
  */
 export function checkAgainst(l1: Level1, value: unknown): Level2 {
     const errors: ViewError[] = [];
-    const memo = new Map<string, Binding[]>();
-    /** Every binding of a chain's root: `data` once, a `.map` parameter once per item of every place it iterates. */
-    const rootBindings = (use: { chain: Chain; scope: ChainUse["scope"] }): Binding[] => {
-        if (use.chain.root === "data") return [{ v: value, where: "" }];
+    const memo = new Map<string, Walked>();
+    /** Every binding of a chain's root: `data` once, a `.map` parameter once per item of every place it iterates, up to
+     *  VIEW_MAX_ITEMS in all, in document order (the order renderView draws them in). */
+    const walk = (use: { chain: Chain; scope: ChainUse["scope"] }): Walked => {
+        if (use.chain.root === "data") return { list: [{ v: value, where: "" }], of: 1, atLeast: false };
         const i = use.scope.map(s => s.param).lastIndexOf(use.chain.root);
-        if (i < 0) return [];
+        if (i < 0) return { list: [], of: 0, atLeast: false };
         const over = use.scope[i].over;
         const key = `${i}|${over.line}:${over.col}|${over.text}`;
         const hit = memo.get(key);
         if (hit) return hit;
-        const out: Binding[] = [];
-        for (const b of rootBindings({ chain: over, scope: use.scope.slice(0, i) })) {
+        const outer = walk({ chain: over, scope: use.scope.slice(0, i) });
+        const list: Binding[] = [];
+        let of = 0;
+        for (const b of outer.list) {
             const r = resolveFrom(b, over);
             if (!r.ok || "absent" in r || !Array.isArray(r.v)) continue; // the iterated chain's own use reports it
-            r.v.forEach((v, k) => out.push({ v, where: `item ${k} of ${over.text}${b.where ? ` in ${b.where}` : ""}` }));
+            of += r.v.length;
+            for (let k = 0; k < r.v.length && list.length < VIEW_MAX_ITEMS; k++) list.push({ v: r.v[k], where: `item ${k} of ${over.text}${b.where ? ` in ${b.where}` : ""}` });
         }
+        const out = { list, of, atLeast: outer.atLeast || outer.list.length < outer.of };
         memo.set(key, out);
         return out;
     };
+    const rootBindings = (use: { chain: Chain; scope: ChainUse["scope"] }): Binding[] => walk(use).list;
     const kinds = new Map<string, Set<string>>();
     for (const use of l1.chains) {
         let failed: string | null = null;
@@ -177,20 +186,20 @@ export function checkAgainst(l1: Level1, value: unknown): Level2 {
         }
     }
     const all = [...l1.errors, ...errors].sort((a, b) => a.line - b.line || a.col - b.col);
-    const counts = new Map<ViewNode, number>();
-    if (l1.tree) countMaps(l1.tree, [], counts, rootBindings);
+    const counts = new Map<ViewNode, MapCount>();
+    if (l1.tree) countMaps(l1.tree, [], counts, walk);
     if (all.length || !l1.tree) return { errors: all, counts };
     const leafKinds = new Map([...kinds].map(([k, s]) => [k, [...s].sort().join(" | ")]));
     return { errors: all, counts, requires: requiresOf(l1.chains, leafKinds).text, draws: outlineOf(l1.tree, counts) };
 }
 
-/** Count each `.map` node's items over every place it iterates. */
-function countMaps(n: ViewNode, scope: ChainUse["scope"], counts: Map<ViewNode, number>,
-    rootBindings: (u: { chain: Chain; scope: ChainUse["scope"] }) => Binding[]): void {
+/** Count each `.map` node's items over every place it iterates, as far as the cap walked them. */
+function countMaps(n: ViewNode, scope: ChainUse["scope"], counts: Map<ViewNode, MapCount>,
+    walk: (u: { chain: Chain; scope: ChainUse["scope"] }) => Walked): void {
     if (n.k === "map") {
         const inner = [...scope, { param: n.param, over: n.over }];
-        counts.set(n, rootBindings({ chain: { ...n.over, root: n.param, parts: [] }, scope: inner }).length);
-        countMaps(n.body, inner, counts, rootBindings);
-    } else if (n.k === "el") for (const c of n.children) countMaps(c, scope, counts, rootBindings);
+        const w = walk({ chain: { ...n.over, root: n.param, parts: [] }, scope: inner });
+        counts.set(n, { n: w.list.length, of: w.of, atLeast: w.atLeast });
+        countMaps(n.body, inner, counts, walk);
+    } else if (n.k === "el") for (const c of n.children) countMaps(c, scope, counts, walk);
 }
-

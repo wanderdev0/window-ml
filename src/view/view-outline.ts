@@ -5,7 +5,7 @@
 // `schema` stage's notation, with the template-only leaf kinds of the coordinator's ruling B (2026-12-05): `scalar`
 // where a slot draws text, `url` at an `href` or `src`. The value's own kinds are the level-2 check's to print.
 
-import { VIEW_MAX_ERRORS, VIEW_MAX_KEY_CHARS, VIEW_MAX_KEYS, type Chain, type ChainNeed, type ChainUse, type ViewError, type ViewNode } from "./view-node";
+import { VIEW_MAX_ERRORS, VIEW_MAX_KEY_CHARS, VIEW_MAX_KEYS, type Chain, type ChainNeed, type ChainUse, type MapCount, type ViewError, type ViewNode } from "./view-node";
 
 type Step = { t: "key"; key: string; opt: boolean } | { t: "idx"; opt: boolean } | { t: "each"; opt: boolean };
 type At = { line: number; col: number };
@@ -108,14 +108,26 @@ function render(n: RNode | null, leafKinds?: Map<string, string>): string {
 }
 
 /**
+ * An iteration's count as the outline says it: `N` when every item was walked, else `n of N`, with `+` when N is a
+ * lower bound.
+ *
+ * @param {MapCount} c The count.
+ * @returns {string} The text inside the parentheses.
+ */
+export function countText(c: MapCount): string {
+    return c.n === c.of && !c.atLeast ? `${c.of}` : `${c.n} of ${c.of}${c.atLeast ? "+" : ""}`;
+}
+
+/**
  * An outline of what a checked template draws: components, LITERAL text as `lit`, each slot as its chain, each
  * iteration as `<El> per <chain>`, with a count after the chain where `counts` gives one (the level-2 check's).
  *
  * @param {ViewNode} tree The checked tree.
- * @param {Map<ViewNode, number>} [counts] Each iteration's item count, by its node.
+ * @param {Map<ViewNode, MapCount>} [counts] Each iteration's items, by its node: `(N)`, or `(n of N)` past the cap,
+ *   `(n of N+)` when an enclosing iteration was capped too.
  * @returns {string} The outline, one line.
  */
-export function outlineOf(tree: ViewNode, counts?: Map<ViewNode, number>): string {
+export function outlineOf(tree: ViewNode, counts?: Map<ViewNode, MapCount>): string {
     const head = (n: Extract<ViewNode, { k: "el" }>): string => {
         const a = n.attrs.href ?? n.attrs.src;
         if (n.name === "Link" || n.name === "Image") return `${n.name}(${a ? (a.k === "chain" ? a.chain.text : "lit") : ""})`;
@@ -135,7 +147,7 @@ export function outlineOf(tree: ViewNode, counts?: Map<ViewNode, number>): strin
             case "map": {
                 const c = counts?.get(n);
                 const b = n.body;
-                const label = `${b.k === "el" ? head(b) : one(b)} per ${n.over.text}${c === undefined ? "" : ` (${c})`}`;
+                const label = `${b.k === "el" ? head(b) : one(b)} per ${n.over.text}${c === undefined ? "" : ` (${countText(c)})`}`;
                 const body = b.k === "el" ? inner(b) : null;
                 return body === null || body === "" ? label : `${label}: ${body}`;
             }

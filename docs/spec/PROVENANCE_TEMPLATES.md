@@ -908,6 +908,27 @@ them, and the bench may move them under [`PROMPT_BUDGET.md`](PROMPT_BUDGET.md). 
 | `VIEW_MAX_ERRORS`, errors listed in one answer | 10 | the rest counted, `+N more` |
 | `VIEW_MAX_KEYS`, key names in one error's key list | 20 | the rest counted, `+N more` |
 | `VIEW_MAX_KEY_CHARS`, one listed key name, in UTF-16 code units | 64 | quoted and cut (never inside a surrogate pair), `…(+N chars)` |
+| `VIEW_MAX_ITEMS`, items one `.map` walks and draws, in total over every place it iterates | 200, `RENDER_TABLE_ROWS` itself | the outline says `(n of N)`; the drawn view says so in each place it cut |
+
+`VIEW_MAX_ITEMS` is not a figure of its own: it is `RENDER_TABLE_ROWS` (`table-data.ts`), the rows of a value the panel
+draws for a person, because a view's iteration draws the same thing. It is a cap per `.map` node, not per array: a cap
+per array would let nested iterations multiply (200 per level, and the depth cap is 24), so the node's 200 items are
+taken in document order, the first parent's items before the second's. The rules
+(`tests/view-item-cap.test.mjs`):
+
+- Level 2 checks exactly the items the view draws, no more and no fewer. An item past the cap is neither checked nor
+  drawn, so a wrong kind there compiles; one inside it is an error.
+- The compile's walk stops at the cap, so its time is bounded by the template and the cap, never by the data: a node
+  reads at most 200 array items, at any depth.
+- N in the outline is the number of items at the places the walk visited. At the top level that is the array's true
+  length, one read. Under an iteration that was itself capped, the places past its cap were not visited, so N is a
+  lower bound and the outline writes `(n of N+)`. N is never made exact by walking further, since that walk is the
+  unbounded one the cap exists to stop.
+- The drawn view says it in place: each array the node cut, or skipped because its 200 were spent on earlier parents,
+  draws its items so far and then the renderer's own capped note, "n of N drawn" for that array (`n` may be 0). An
+  array that is truly empty draws empty, with no note. A later parent never reads as having no items when it has
+  some.
+- An array named from `data` inside an iteration is one place, drawn the same in every repetition.
 
 ### Applying a compiled view
 
@@ -1981,7 +2002,7 @@ Requirement on whoever builds it: it is not checked whether today's fetch gate a
 | Markup in data | drawn as text; no element, attribute or URL is created from it |
 | A URL built from two sources | no rule builds one; a template that tries (a template literal or a concatenation in `href`) is a level-1 error |
 | A template that hides the mark by layout | the frame and the provenance toggle sit outside the template's box; no component takes style, size or position; a template that is all LITERAL draws with the frame saying "0 values from data" |
-| A huge array | iteration stops at a cap and says "n of N"; compile time is bounded by the shape walk, which stops at the cap |
+| A huge array | iteration stops at `VIEW_MAX_ITEMS` per `.map` node and says "n of N" ([Caps](#caps-provisional)); compile time is bounded by the shape walk, which stops at the cap, at any depth |
 | The compile answer as an oracle | errors and outline carry kinds, key names and array lengths, never a value. The residue (key names, lengths, kinds) is acceptable only because the same model can read the same pointer with `dereference \| keys`; a handle it may not hold reveals nothing. Key names can be data (an object keyed by email address), so the key list is capped and the test asserts no value string appears in any compile answer |
 | An unknown or evicted view id | the generic render plus the frame's line; never an empty frame |
 | Raw template text in an answer | drawn as text, never interpreted |

@@ -6,12 +6,14 @@
 // (tests/view-render.test.mjs). Pure: it draws only a template level 2 accepted against this value, and throws on
 // anything else, since drawing past a failed check is the bug the check exists to prevent.
 
-import type { Chain, ViewAttr, ViewNode } from "./view-node";
+import { VIEW_MAX_ITEMS, type Chain, type ViewAttr, type ViewNode } from "./view-node";
 import { resolveChain } from "./view-value";
 
-/** A drawn cell: LITERAL text the model wrote, a VERBATIM leaf of the value (with its chain), or the ABSENT marker. */
+/** A drawn cell: LITERAL text the model wrote, a VERBATIM leaf of the value (with its chain), the ABSENT marker, or the
+ *  renderer's own CAPPED note where an iteration drew `drawn` of this place's `of` items (`drawn` may be 0). */
 export type DrawnCell =
     | { cls: "literal"; text: string }
+    | { cls: "capped"; chain: string; drawn: number; of: number }
     | { cls: "verbatim"; text: string; chain: string; scalar: "string" | "number" | "boolean" | "null" }
     | { cls: "absent"; chain: string };
 
@@ -44,7 +46,7 @@ export function scalarText(v: string | number | boolean | null): string {
  */
 export function renderView(tree: ViewNode, data: unknown): Drawn {
     const env = new Map<string, unknown>([["data", data]]);
-    const out = draw(tree, env);
+    const out = draw(tree, env, new Map());
     if (out.length !== 1) throw new Error("a view draws one root element");
     return out[0];
 }
@@ -64,7 +66,26 @@ function drawAttr(a: ViewAttr, env: Map<string, unknown>): DrawnAttr {
     return { cls: "verbatim", text: r.v, chain: a.chain.text };
 }
 
-function draw(n: ViewNode, env: Map<string, unknown>): Drawn[] {
+/** Each `.map` node's share of VIEW_MAX_ITEMS: how many it has handed out, and how many each source array got. */
+type Budget = Map<ViewNode, { used: number; byArray: Map<unknown, number> }>;
+
+/**
+ * How many items of `arr` a `.map` node draws: the walk's own allotment (view-value.ts `checkAgainst`), which takes
+ * items in document order until the node has VIEW_MAX_ITEMS in all, each source array once. An array drawn again (a
+ * chain from `data` inside an outer iteration) draws the same items again.
+ */
+function allot(budget: Budget, n: ViewNode, arr: unknown[]): number {
+    let b = budget.get(n);
+    if (!b) budget.set(n, b = { used: 0, byArray: new Map() });
+    const had = b.byArray.get(arr);
+    if (had !== undefined) return had;
+    const take = Math.min(arr.length, VIEW_MAX_ITEMS - b.used);
+    b.used += take;
+    b.byArray.set(arr, take);
+    return take;
+}
+
+function draw(n: ViewNode, env: Map<string, unknown>, budget: Budget): Drawn[] {
     switch (n.k) {
         case "lit": return [{ cls: "literal", text: n.text }];
         case "slot": {
@@ -78,12 +99,15 @@ function draw(n: ViewNode, env: Map<string, unknown>): Drawn[] {
         case "map": {
             const r = resolve(n.over, env);
             if ("absent" in r || !Array.isArray(r.v)) throw new Error(`${n.over.text}: not an array (the level-2 check did not pass)`);
-            return r.v.flatMap(item => draw(n.body, new Map(env).set(n.param, item)));
+            const take = allot(budget, n, r.v);
+            const drawn = r.v.slice(0, take).flatMap(item => draw(n.body, new Map(env).set(n.param, item), budget));
+            // never the cap drawn as the whole: a place cut, or skipped once the node's cap was spent, says so here
+            return take < r.v.length ? [...drawn, { cls: "capped", chain: n.over.text, drawn: take, of: r.v.length }] : drawn;
         }
         case "el": {
             const attrs: Record<string, DrawnAttr> = {};
             for (const [k, a] of Object.entries(n.attrs)) attrs[k] = drawAttr(a, env);
-            const children = n.children.flatMap(c => draw(c, env));
+            const children = n.children.flatMap(c => draw(c, env, budget));
             // a root fragment lays its children out as a Stack does (view-compile.ts)
             return [{ name: n.name === "<>" ? "Stack" : n.name, attrs, children }];
         }
