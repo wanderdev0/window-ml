@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, realpathSync, writeFileSync, mkdirSync, utimesSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, writeFileSync, mkdirSync, utimesSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -193,4 +193,25 @@ test("no transcript content reaches stdout or stderr, on a failing run or a pass
         assert.equal(p.status, 0);
         assert.doesNotMatch(p.stdout + p.stderr, new RegExp(marker));
     } finally { rmSync(bad.root, { recursive: true, force: true }); rmSync(good.root, { recursive: true, force: true }); }
+});
+
+test("the two explicit refusals have their exact one-line reasons", () => {
+    const fx = fixture({ iiiiiiii: [line(1, 5, 0)] });
+    try {
+        assert.equal(cli(fx, ["--project", join(fx.dir, "iiiiiiii.jsonl")]).stderr, "context-usage: --project must name a folder, not a file\n");
+        assert.equal(cli(fx, ["--file", fx.dir]).stderr, `context-usage: no such transcript file ${fx.dir.split("/").pop()}\n`);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("an unreadable transcript is one line with the error code and no path", { skip: process.getuid?.() === 0 ? "running as root: chmod 000 does not stop root reading" : false }, () => {
+    const fx = fixture({ jjjjjjjj: [line(1, 5, 0)] });
+    const f = join(fx.dir, "jjjjjjjj.jsonl");
+    try {
+        chmodSync(f, 0);
+        const r = cli(fx, ["--file", f]);
+        assert.equal(r.status, 1);
+        assert.equal(r.stderr.trim().split("\n").length, 1);
+        assert.match(r.stderr, /\(EACCES\)/);
+        assert.ok(!r.stderr.includes(fx.root) && !r.stderr.includes("jjjjjjjj"), r.stderr);
+    } finally { chmodSync(f, 0o644); rmSync(fx.root, { recursive: true, force: true }); }
 });
