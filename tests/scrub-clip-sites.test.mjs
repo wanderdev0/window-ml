@@ -29,7 +29,10 @@ const leaks = (text) => [...text].some((c) => ALPHABET.includes(c));
 const VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
 const VALUE_NL = "§¶¤¦©®\n°±µ§¶¤";
 const VALUE_CRLF = "©®°±µ§\r\n¶¤¦©®°";
-_setRegistryForTest([{ name: "SEC", value: VALUE }, { name: "SEC_NL", value: VALUE_NL }, { name: "SEC_CRLF", value: VALUE_CRLF }]);
+/** Values that END in a line separator: at the end of a ring, that separator is the one a tail drops. */
+const VALUE_END_NL = "°±µ§¶¤¦©®\n";
+const VALUE_END_CRLF = "µ§¶¤¦©®°\r\n";
+_setRegistryForTest([{ name: "SEC", value: VALUE }, { name: "SEC_NL", value: VALUE_NL }, { name: "SEC_CRLF", value: VALUE_CRLF }, { name: "SEC_END_NL", value: VALUE_END_NL }, { name: "SEC_END_CRLF", value: VALUE_END_CRLF }]);
 
 // --- site 6: a task's tail over a ring the worker holds (exec, python_exec, a shell call's peek) ---
 
@@ -81,6 +84,23 @@ for (const [name, tail] of TAILS) {
         const out = forPerson(tail(ring, 2, 5000, cut).text);
         assert.ok(!leaks(out), `the tail carries no fragment: ${JSON.stringify(out)}`);
         assert.ok(out.includes("later one"), `the line after the value is kept: ${JSON.stringify(out)}`);
+    });
+
+    test(`${name}: a value that ends in the ring's last line separator keeps it, so no fragment is left when the tail drops that separator`, async () => {
+        const cut = await cutSnapshot();
+        // The control holds for one value at least: a peek joins its streams with "\n", which re-forms VALUE_END_NL whole.
+        let plainLeaks = false;
+        for (const value of [VALUE_END_NL, VALUE_END_CRLF]) {
+            const ring = `before\nlast ${value}`;
+            const got = tail(ring, 20, 5000, cut);
+            for (const [what, text] of Object.entries(got)) {
+                if (typeof text !== "string") continue;
+                assert.ok(!leaks(forPerson(text)), `${JSON.stringify(value)}: ${what} carries no fragment: ${JSON.stringify(forPerson(text))}`);
+            }
+            assert.ok(forPerson(got.text).includes("last "), `${JSON.stringify(value)}: the line around the value is kept`);
+            plainLeaks ||= leaks(forPerson(tail(ring, 20, 5000).text));
+        }
+        assert.ok(plainLeaks, "control: the plain tail drops the separator and leaves the rest of a value");
     });
 
     test(`${name}: with nothing registered in the ring, the cut changes nothing`, async () => {
