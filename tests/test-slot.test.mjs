@@ -8,14 +8,17 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+// Read through createRequire so both this file and scripts/test-slot.mjs share one loaded instance under tsx.
+const { ALL, GENRES } = createRequire(import.meta.url)("../scripts/test-genres.mjs");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -250,6 +253,180 @@ test("a job's class is read from its WHOLE command, so a long file run whose pat
     assert.equal(job.sizing.from, "default", "priced as a file run with no history, not from the suites");
 });
 
+// --- booking: the files and jobs a unit command names ---
+
+const TEST_MJS_PATH = path.join(ROOT, "scripts", "test.mjs");
+const testMjs = (...args) => [process.execPath, TEST_MJS_PATH, ...args];
+const runOf = (cmd, opts = {}) => runShape(cmd, { cwd: ROOT, ...opts });
+
+test("runShape: --files counts the distinct test files named, with or without the tests/ prefix and in any order", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "a.test.mjs", "b.test.mjs")), { files: 2, jobs: null }, "tests/a.test.mjs and a.test.mjs are one file, as the runner's node --test dedupes them");
+    assert.deepEqual(runOf(["node", "scripts/test.mjs", "--files", "tests/a.test.mjs", "tests/b.test.mjs"]), { files: 2, jobs: null }, "the relative runner path from the repo root");
+});
+
+test("runShape: --files counts a path the runner refuses as missing, and a -- before or between files keeps the count", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/zz-no-such.test.mjs")), { files: 1, jobs: null }, "named, so the job is booked for 1 worker; the runner exits before running it");
+    assert.deepEqual(runOf(testMjs("--files", "--", "tests/a.test.mjs", "tests/b.test.mjs")), { files: 2, jobs: null });
+    assert.deepEqual(runOf(testMjs("--", "--files", "tests/a.test.mjs")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--", "tests/b.test.mjs")), { files: 2, jobs: null });
+});
+
+test("runShape: --test-name-pattern beside files leaves the count at the file count", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs", "--test-name-pattern=foo")), { files: 2, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--test-name-pattern", "foo")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "--test-name-pattern", "foo", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs", "--test-name-pattern=x"]), { files: null, jobs: null }, "an option after a file is an order the parser does not vouch for");
+});
+
+test("runShape: a genre expands through the GENRES table, no argument is all of tests/, and a bare number or unknown name is unknown", () => {
+    assert.deepEqual(runOf(testMjs("runner")), { files: 5, jobs: null });
+    assert.deepEqual(GENRES.runner.files, ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"], "the runner genre holds the runner's five tests, not files another genre owns");
+    assert.deepEqual(runOf(testMjs("live")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("core", "live", "core")), { files: new Set([...GENRES.core.files, ...GENRES.live.files]).size, jobs: null }, "genres union their files; a repeated genre adds none");
+    assert.deepEqual(runOf(testMjs()), { files: ALL.length, jobs: null });
+    assert.deepEqual(runOf(testMjs("2")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("no-such-genre")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("core", "--test-timeout=5")), { files: null, jobs: null }, "an option the runner does not have is not placed");
+});
+
+test("runShape: --jobs N and --jobs=N is a ceiling, alone or beside --files; a value that is not a positive whole number is unknown", () => {
+    for (const a of [["--jobs", "1"], ["--jobs=1"]]) assert.deepEqual(runOf(testMjs(...a, "core")), { files: GENRES.core.files.length, jobs: 1 }, a.join(" "));
+    assert.deepEqual(runOf(testMjs("--jobs=4", "--files", "tests/a.test.mjs")), { files: 1, jobs: 4 }, "a ceiling above the file count keeps both figures");
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--jobs", "3")), { files: 1, jobs: 3 });
+    assert.deepEqual(runOf(testMjs("--jobs", "2")), { files: ALL.length, jobs: 2 });
+    for (const bad of ["0", "-1", "x", "1.5", ""]) assert.deepEqual(runOf(testMjs(`--jobs=${bad}`, "core")), { files: null, jobs: null }, `--jobs=${bad}`);
+});
+
+test("runShape: node --test counts its explicit test files, the coverage shape included, with --test-concurrency as its ceiling", () => {
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--import", "tsx", "--test", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.js"]), { files: 3, jobs: null });
+    const coverage = ["node", "--import", "tsx", "--import", "./tests/no-cdn-fetch.mjs", "--test", "--enable-source-maps", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=coverage/lcov.info", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-concurrency=1", "tests/a.test.js", "tests/b.test.mjs"];
+    assert.deepEqual(runOf(coverage), { files: 2, jobs: 1 });
+    assert.deepEqual(runOf(["node", "--test", "--", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--import", "tsx", "--test", "--test-timeout=20000", "--test-concurrency", "2", "tests/a.test.mjs"]), { files: 1, jobs: 2 });
+});
+
+test("runShape: npm test unwraps to the runner, npm test -- passes its arguments, and other npm forms are unknown", () => {
+    assert.deepEqual(runOf(["npm", "test"]), { files: ALL.length, jobs: null });
+    assert.deepEqual(runOf(["npm", "test", "--", "--files", "tests/a.test.mjs", "tests/b.test.mjs"]), { files: 2, jobs: null });
+    assert.deepEqual(runOf(["npm", "test", "--", "--jobs", "1", "--files", "tests/a.test.mjs"]), { files: 1, jobs: 1 });
+    assert.deepEqual(runOf(["npm", "run", "test", "--", "--files", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["npm", "run", "test:core"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["npm", "test"], { cwd: tmpDir() }), { files: null, jobs: null }, "npm test outside this repo's root is not this runner");
+});
+
+test("runShape: an unknown shape answers unknown: no files, a glob, a directory, a script, another kind, a runner in another clone", () => {
+    assert.deepEqual(runOf(["node", "--test"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/*.test.mjs"]), { files: null, jobs: null }, "an unexpanded glob");
+    assert.deepEqual(runOf(["node", "--test", "tests"]), { files: null, jobs: null }, "a directory is expanded by node, not by this parser");
+    assert.deepEqual(runOf(["node", "build.mjs"]), { files: null, jobs: null });
+    assert.deepEqual(runOf([process.execPath, "-e", "0"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["npx", "playwright", "test"], { kind: "e2e" }), { files: null, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs"], { kind: "e2e" }), { files: null, jobs: null }, "another kind is never booked by files");
+    assert.deepEqual(runOf(testMjs("core"), { kind: "batch" }), { files: null, jobs: null });
+    assert.deepEqual(runOf([process.execPath, "/work/other-clone/scripts/test.mjs", "core"]), { files: null, jobs: null }, "a runner path outside this clone");
+    assert.deepEqual(runOf(testMjs("--files")), { files: null, jobs: null }, "--files with nothing after it");
+    assert.deepEqual(runOf(testMjs("--files", "not-a-test.txt")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--test-timeout=5")), { files: null, jobs: null }, "an option the runner itself does not know is not passed on");
+});
+
+test("runShape: an extglob argument is unknown, not one file", () => {
+    for (const p of ["@(t1|t2).test.mjs", "+(t1|t2).test.mjs", "!(t9).test.mjs"]) {
+        assert.deepEqual(runOf(["node", "--test", p]), { files: null, jobs: null }, `node --test ${p}`);
+        assert.deepEqual(runOf(testMjs("--files", p)), { files: null, jobs: null }, `--files ${p}`);
+    }
+});
+
+test("a broken genres file leaves status and cancel working, and a runner shape books the kind cap", () => {
+    // A copy of scripts/ in a temp repo whose test-genres.mjs lists live twice, so loading it throws.
+    // realpath: Node resolves the entry script's import.meta.url through /private/var, and the CLI guard compares it
+    // with argv[1], so an unresolved tmpdir path would make the copy print nothing.
+    const base = fs.realpathSync(tmpDir()), scripts = path.join(base, "scripts");
+    fs.mkdirSync(scripts, { recursive: true });
+    for (const name of fs.readdirSync(path.join(ROOT, "scripts"))) {
+        if (name === "test-slot.mjs" || name === "test-genres.mjs") continue;
+        fs.symlinkSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    }
+    fs.copyFileSync(SLOT, path.join(scripts, "test-slot.mjs"));
+    fs.symlinkSync(path.join(ROOT, "tests"), path.join(base, "tests"));
+    const src = fs.readFileSync(path.join(ROOT, "scripts", "test-genres.mjs"), "utf8"), anchor = "    live: {";
+    assert.ok(src.includes(anchor), "the probe anchor exists in scripts/test-genres.mjs");
+    fs.writeFileSync(path.join(scripts, "test-genres.mjs"), src.replace(anchor, '    live: { about: "duplicate probe", files: [] },\n' + anchor));
+    const brokenSlot = path.join(scripts, "test-slot.mjs");
+    // status and cancel run in a child process: neither may load the broken table.
+    const dir = tmpDir(), started = startTime(process.pid);
+    const running = holder(process.pid, started, { ticket: "20261219T000000-r00001", sizing: { base: 0, slope: GB } });
+    const queued = { ticket: "20261219T000000-q00001", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k1", clone: "/c", by: { pid: process.pid, started }, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString() };
+    writeQueue(dir, [running, queued]);
+    const env = slotEnv(dir);
+    const st = spawnSync(process.execPath, [brokenSlot, "status"], { cwd: base, env, encoding: "utf8" });
+    assert.equal(st.status, 0, st.stderr);
+    assert.ok(!/GENRES lists/.test(`${st.stdout}${st.stderr}`), "status never loaded the broken table");
+    assert.match(st.stdout, new RegExp(queued.ticket));
+    const c = spawnSync(process.execPath, [brokenSlot, "cancel", queued.ticket], { cwd: base, env, encoding: "utf8" });
+    assert.equal(c.status, 0, c.stderr);
+    assert.match(c.stdout, new RegExp(`cancelled ${queued.ticket}`));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.find((j) => j.ticket === queued.ticket).state, "cancelled");
+    // submit in the broken copy: the genre run is unknown because the table throws, so it books the kind cap.
+    const dir2 = tmpDir();
+    const probe = `
+        const m = await import(${JSON.stringify(pathToFileURL(brokenSlot).href)});
+        const cmd = [process.execPath, "scripts/test.mjs", "core"];
+        const shape = m.runShape(cmd, { cwd: ${JSON.stringify(base)} });
+        const deps = { memory: () => ({ available: 40 * ${GB}, coming: 0, total: 48 * ${GB}, cores: 15 }), maxRuns: 1, resident: () => 0, joinBench: () => {} };
+        const out = m.submit({ cmd, mode: "attached", cwd: ${JSON.stringify(base)}, dir: ${JSON.stringify(dir2)}, deps, tree: { clone: ${JSON.stringify(base)}, head: "h", dirty: null } });
+        console.log(JSON.stringify({ shape, ticket: out.ticket ?? null, refused: out.refused ?? null }));
+    `;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: base, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split("\n").pop());
+    assert.deepEqual(out.shape, { files: null, jobs: null }, "a genre run is unknown while the table cannot load");
+    const job = JSON.parse(fs.readFileSync(path.join(dir2, "queue.json"), "utf8")).jobs.find((j) => j.ticket === out.ticket);
+    assert.equal("files" in job, false);
+    assert.equal("workerCap" in job, false);
+    assert.equal(job.jobs, 8, "booked at the kind cap, not a file count");
+});
+
+test("test.mjs and test-slot.mjs read one GENRES table: every genre the runner lists matches the table and test-slot's count, enumerated", async () => {
+    // A temp copy with a snapshot tests/ of symlinks: genre-claims.test.mjs writes probe rows into the real tests/
+    // while another test file runs beside it, so both readings come from a directory no one is writing to.
+    // The probe names are excluded from the snapshot; they are never part of the tree the table describes.
+    const base = fs.realpathSync(tmpDir()), scripts = path.join(base, "scripts"), tests = path.join(base, "tests");
+    fs.mkdirSync(scripts, { recursive: true });
+    fs.mkdirSync(tests, { recursive: true });
+    for (const name of fs.readdirSync(path.join(ROOT, "scripts"))) {
+        if (name === "test-slot.mjs" || name === "test-genres.mjs" || name === "test.mjs") continue;
+        fs.symlinkSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    }
+    for (const name of ["test-slot.mjs", "test-genres.mjs", "test.mjs"]) fs.copyFileSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    fs.copyFileSync(path.join(ROOT, ".nvmrc"), path.join(base, ".nvmrc"));
+    for (const name of fs.readdirSync(path.join(ROOT, "tests"))) {
+        if (/zz-(?:genre|python)-probe\.test\.mjs$/.test(name)) continue;
+        fs.symlinkSync(path.join(ROOT, "tests", name), path.join(tests, name));
+    }
+    const out = spawnSync(process.execPath, [path.join(scripts, "test.mjs"), "--list"], { cwd: base, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    const listed = new Map();
+    let name = null;
+    for (const line of out.stdout.split("\n")) {
+        const header = line.match(/^(\S+) — .* \((\d+) files\)$/);
+        if (header) { name = header[1]; listed.set(name, new Set()); continue; }
+        if (name && line.startsWith("  ")) for (const f of line.trim().split(/\s+/)) if (f) listed.get(name).add(f);
+    }
+    // Imported from the temp copy, and runShape called on it, so the table and the count both come from that copy.
+    const slot = await import(pathToFileURL(path.join(scripts, "test-slot.mjs")).href);
+    const table = createRequire(path.join(scripts, "test-slot.mjs"))("./test-genres.mjs");
+    assert.deepEqual([...listed.keys()].sort(), Object.keys(table.GENRES).sort(), "the runner lists exactly the table's genres");
+    for (const [g, files] of listed) {
+        assert.deepEqual([...files].sort(), [...new Set(table.GENRES[g].files)].sort(), `${g}: the runner's --list expansion equals the table's`);
+        assert.deepEqual(slot.runShape([process.execPath, path.join(scripts, "test.mjs"), g], { cwd: base }), { files: files.size, jobs: null }, `${g}: test-slot counts that same expansion`);
+    }
+    assert.equal(slot.runShape([process.execPath, path.join(scripts, "test.mjs")], { cwd: base }).files, table.ALL.length, "no argument is ALL");
+    // The real tree's table is the copy's, apart from the excluded probes.
+    assert.deepEqual(Object.keys(table.GENRES).sort(), Object.keys(GENRES).sort());
+});
+
 test("the worker cap follows the reading's cores, not the machine the queue runs on", () => {
     // Review of #1953: the grant took its cap from os.cpus(), so a 15-core reading got 2 workers on a 4-vCPU runner.
     for (const cores of [1, 2, 3, 4, 8, 10, 15, 32]) {
@@ -325,6 +502,150 @@ test("a run the alone rule started below its kind's floor says so on the grant l
     const e2e = look(e.ticket, { dir: e2eDir, deps }).job;
     assert.equal(e2e.jobs, 1);
     assert.doesNotMatch(grantLine(e2e), /started alone/);
+});
+
+// --- booking: a grant no wider than the files and worker ceiling the command names ---
+
+const bookDeps = (available = 20 * GB) => ({ ...laptop(available), resident: () => 0, joinBench: () => {} });
+
+test("booking: a one-file unit job is granted 1 worker alone and beside another run (floor 1); a two-file job beside it still needs 2", () => {
+    const alone = { ...laptop(20 * GB), resident: () => 0 }, dir0 = tmpDir();
+    const t1 = submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "attached", dir: dir0, deps: alone, tree: tree() });
+    const j1 = look(t1.ticket, { dir: dir0, deps: alone }).job;
+    assert.deepEqual([j1.files, j1.workerCap, j1.jobs], [1, 1, 1], "alone, a one-file job is booked for its one file, not the kind's 8");
+    assert.match(grantLine(j1), /^test-slot: 1 worker \(~1\.0 GB for the run: 1\.0 GB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t1.ticket)?.planned, priceAt(priceOfSizing(j1.sizing), 1), "the ledger's planned figure is the granted 1 worker's");
+    assert.equal(ledger().find((e) => e.ticket === t1.ticket)?.planned, GB);
+    finish(t1.ticket, 0, { dir: dir0, deps: alone });
+
+    // 11 GB free, 6 reserved: 5 GB of room. The holder takes 4, leaving 1 GB: enough for a one-file job's floor of 1,
+    // not for a two-file job's floor of 2.
+    const dir = tmpDir(), deps = bookDeps(11 * GB);
+    const holderJob = submit({ kind: "batch", workers: 4, cmd: ["four"], mode: "attached", dir, deps, tree: tree() });
+    assert.equal(look(holderJob.ticket, { dir, deps }).job.jobs, 4, "the holder runs on 4 workers");
+    const one = submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const oneJob = look(one.ticket, { dir, deps }).job;
+    assert.deepEqual([oneJob.state, oneJob.jobs], ["running", 1], "1 GB of room starts a one-file job beside another run");
+    assert.doesNotMatch(grantLine(oneJob), /started alone/);
+    const two = submit({ cmd: testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const twoJob = look(two.ticket, { dir, deps }).job;
+    assert.deepEqual([twoJob.state, twoJob.jobs, twoJob.workerCap], ["queued", undefined, 2], "a two-file job waits for its 2-worker floor");
+});
+
+test("booking: a one-worker unit booking is never below what a node:test tree measures (the shape floor)", () => {
+    // The shape's flat history at 7-8 workers: slope clamps to SLOPE_MIN (0.1 GB) and base is 0, which priced a
+    // one-worker booking at 102 MB against a 408 MB tree.
+    const dir = tmpDir(), shape = "node scripts/test.mjs --files tests/test-slot.test.mjs";
+    const line = (jobs) => JSON.stringify({ at: "2026-12-19T10:00:00Z", kind: "unit", jobs, peakRss: 428048384, durationMs: 25_000, exit: 0, shape, class: "suite:tests/test-slot.test.mjs", ticket: "t", runs: 1 });
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), Array.from({ length: 10 }, (_, i) => line(i % 2 ? 7 : 8)).join("\n") + "\n");
+    const deps = { memory: () => ({ available: 20 * GB, coming: 0, total: 24 * GB, cores: 15 }), maxRuns: MAX_RUNS, resident: () => 0, startTime: () => startTime(process.pid) };
+    const t = submit({ cmd: testMjs("--files", "tests/test-slot.test.mjs"), mode: "attached", dir, deps, tree: { clone: ROOT, head: "h", dirty: null } }).ticket;
+    const job = look(t, { dir, deps }).job;
+    assert.deepEqual([job.sizing.from, job.sizing.slope, job.jobs], ["shape", SLOPE_MIN, 1], "the flat sample's slope is clamped to SLOPE_MIN and the job books 1 worker");
+    assert.equal(job.sizing.base, UNIT_ONE_WORKER_MIN - SLOPE_MIN, "base is raised so base + slope reaches the tree floor");
+    assert.equal(priceAt(priceOfSizing(job.sizing), job.jobs), UNIT_ONE_WORKER_MIN, "the one-worker booking is the floor, not 0.1 GB");
+    assert.ok(priceAt(priceOfSizing(job.sizing), job.jobs) >= 0.5 * GB, "never below 0.5 GB, the measured node:test tree floor");
+    assert.match(grantLine(job), /~512 MB for the run: 410 MB \+ 102 MB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t)?.planned, UNIT_ONE_WORKER_MIN, "the ledger's planned figure is the floored booking");
+    finish(t, 0, { dir, deps });
+});
+
+test("booking: a three-file job is granted 3 workers, not the kind's 8; its grant line and the ledger's planned figure use the 3", () => {
+    const dir = tmpDir(), deps = { ...laptop(20 * GB), resident: () => 0 };
+    const t = submit({ cmd: testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const job = look(t.ticket, { dir, deps }).job;
+    assert.deepEqual([job.files, job.workerCap, job.jobs], [3, 3, 3]);
+    assert.match(grantLine(job), /^test-slot: 3 workers \(~3\.0 GB for the run: 1\.0 GB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t.ticket)?.planned, priceAt(priceOfSizing(job.sizing), 3));
+    assert.equal(ledger().find((e) => e.ticket === t.ticket)?.planned, 3 * GB);
+    finish(t.ticket, 0, { dir, deps });
+});
+
+test("booking: genre runs, no argument, node --test and npm test -- --files are each booked for their file count (or kind cap)", () => {
+    const coverage = ["node", "--import", "tsx", "--import", "./tests/no-cdn-fetch.mjs", "--test", "--enable-source-maps", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=coverage/lcov.info", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-concurrency=1", "tests/a.test.js", "tests/b.test.mjs"];
+    const cases = [
+        [testMjs("runner"), [5, 5, 5]],
+        [testMjs("live"), [1, 1, 1]],
+        [testMjs(), [ALL.length, 8, 8]],
+        [["node", "--import", "tsx", "--test", "tests/a.test.mjs"], [1, 1, 1]],
+        [["node", "--import", "tsx", "--test", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"], [3, 3, 3]],
+        [coverage, [2, 1, 1]],
+        [["npm", "test", "--", "--files", "tests/a.test.mjs", "tests/b.test.mjs"], [2, 2, 2]],
+        [["npm", "test"], [ALL.length, 8, 8]],
+    ];
+    for (const [cmd, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const job = look(submit({ cmd, mode: "attached", dir, deps, tree: tree() }).ticket, { dir, deps }).job;
+        assert.deepEqual([job.files, job.workerCap, job.jobs], want, cmd.join(" "));
+    }
+    // A detached job is booked the same at submit: the record itself carries the files and effective cap.
+    const dir = tmpDir();
+    submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "detached", dir, deps: bookDeps(), tree: tree(), env: {} });
+    const rec = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs[0];
+    assert.deepEqual([rec.mode, rec.files, rec.workerCap], ["detached", 1, 1]);
+});
+
+test("booking: --jobs and --test-concurrency are ceilings below the file count, above it and above the kind's cap", () => {
+    const cases = [
+        [testMjs("--jobs", "1", "--files", "tests/a.test.mjs", "tests/b.test.mjs"), [2, 1, 1]],
+        [testMjs("--jobs=2", "--files", "tests/a.test.mjs"), [1, 1, 1]],
+        [testMjs("--jobs=4", "--files", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"), [3, 3, 3]],
+        [testMjs("--jobs=1", "core"), [GENRES.core.files.length, 1, 1]],
+        [testMjs("--jobs=12", "core"), [GENRES.core.files.length, 8, 8]],
+        [["node", "--test", "--test-concurrency=2", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"], [3, 2, 2]],
+        [["node", "--test", "--test-concurrency", "6", "tests/a.test.mjs", "tests/b.test.mjs"], [2, 2, 2]],
+    ];
+    for (const [cmd, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const job = look(submit({ cmd, mode: "attached", dir, deps, tree: tree() }).ticket, { dir, deps }).job;
+        assert.deepEqual([job.files, job.workerCap, job.jobs], want, cmd.join(" "));
+    }
+    // The kind's cap from the READING still holds below the command's own ceiling: --jobs=5 on 4 cores (cap 2).
+    const dir = tmpDir(), four = { memory: () => ({ available: 40 * GB, coming: 0, total: 48 * GB, cores: 4 }), maxRuns: MAX_RUNS, resident: () => 0, joinBench: () => {}, startTime: () => startTime(process.pid) };
+    const job = look(submit({ cmd: testMjs("--jobs=5", "core"), mode: "attached", dir, deps: four, tree: tree() }).ticket, { dir, deps: four }).job;
+    assert.deepEqual([job.workerCap, job.jobs], [2, 2], "booked 2 by the 4-core reading, below its --jobs=5 ceiling");
+});
+
+test("booking: an unknown shape records neither files nor workerCap and keeps today's cap and floor; admit takes a floor", () => {
+    const cases = [
+        [["node", "--test"], "unit", 8],
+        [["node", "build.mjs"], "unit", 8],
+        [["scripts/test.mjs"], "unit", 8],
+        [["node", "--test", "tests/*.test.mjs"], "unit", 8],
+        [["x"], "batch", 1],
+        [["npx", "playwright", "test"], "e2e", 7],
+    ];
+    for (const [cmd, kind, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const t = submit({ cmd, kind, ...(kind === "batch" ? { workers: 1 } : {}), mode: "attached", dir, deps, tree: tree() });
+        const job = look(t.ticket, { dir, deps }).job;
+        assert.equal("files" in job, false, `${kind} ${cmd.join(" ")} has no files`);
+        assert.equal("workerCap" in job, false, `${kind} ${cmd.join(" ")} has no workerCap`);
+        assert.equal(job.jobs, want, `${kind} ${cmd.join(" ")} keeps the kind's cap`);
+    }
+    const args = { kind: "unit", running: 1, workers: 4, room: GB, price: { base: 0, slope: GB }, cap: 1, maxWorkers: 13 };
+    assert.equal(admit({ ...args, floor: 1 }).jobs, 1, "floor 1 starts beside another run on 1 GB");
+    assert.equal(admit(args).jobs, 0, "with no floor the kind's minimum of 2 still applies");
+});
+
+test("upgrade: a version-1 record with no files or workerCap, running or queued, is read by version 2 as it was booked", () => {
+    const deps = bookDeps(13 * GB); // 13 GB free, 6 reserved: 7 GB above the reserve
+    const dir = tmpDir(), started = startTime(process.pid);
+    const by = { pid: process.pid, started, startedKey: startKey(started), startedUtcKey: startKey(started) };
+    const cmd = testMjs("--files", "tests/a.test.mjs");
+    // A running record written by version 1: perWorker only, no files or workerCap, jobs 4.
+    const running = { ...holder(process.pid, started, { ticket: "20261219T000000-v10000", jobs: 4, sizing: { available: 20 * GB, coming: 0, total: 24 * GB, perWorker: GB, runs: 1, workers: 4 } }), sv: 1 };
+    delete running.workerCap; delete running.files;
+    // A queued record written by version 1 whose command version 2 would parse as a ONE-file run.
+    const queued = { ticket: "20261219T000000-v10001", mode: "attached", kind: "unit", cmd, shape: shapeOf(cmd, "/c"), class: "files", cwd: ROOT, key: "k1", clone: "/c", head: "h", dirty: null, by, state: "queued", sv: 1, submittedAt: "2026-12-19T00:00:00.000Z" };
+    assert.equal("workerCap" in queued, false, "the v1 record carries no file count or effective cap");
+    writeQueue(dir, [running, queued]);
+    const q = look(queued.ticket, { dir, deps });
+    assert.equal(q.job.jobs, 3, "7 GB above the reserve, less the running v1 record's 4 GB plan: 3 workers by the kind's cap and floor, not the 1 file its command names (version 2 does not re-read old records)");
+    assert.equal("workerCap" in q.job, false, "reading the v1 record writes no workerCap into it");
+    assert.equal(q.job.sizing.from ?? null, null, "its price came from the kind's default, not a shape");
+    const kept = q.state.jobs.find((j) => j.ticket === running.ticket);
+    assert.deepEqual([kept.state, kept.jobs, "workerCap" in kept], ["running", 4, false], "the running v1 record is untouched and still counted");
 });
 
 // --- admission: a few runs at once under the budget ---
@@ -825,6 +1146,7 @@ test("an attached run past its cap: its stderr says it was stopped at the cap, t
     await until(() => (look(null, { dir }), code !== null), 8000, "the run to be stopped at its cap");
     assert.equal(code, 143, stderr);
     assert.match(stderr, /test-slot: stopped: this run passed its cap of 0 min; TEST_SLOT_MAX_TIME=<minutes> gives it longer/);
+    assert.doesNotMatch(stderr, /test-slot: cancelled:/, "a cap stop is not reported as a cancel");
     assert.equal(look(ticket, { dir }).job.state, "timedout");
 });
 
@@ -1743,7 +2065,7 @@ test("cancel: a dead leader with a child still in its group keeps the ticket run
     }
 });
 
-test("cancel: an attached run's record ends cancelled", { timeout: 15_000 }, async () => {
+test("cancel: an attached run's record ends cancelled, and its stderr says cancelled rather than stopped at its cap", { timeout: 15_000 }, async () => {
     const dir = tmpDir();
     let P = null, ticket = null, pgid = null;
     try {
@@ -1752,7 +2074,9 @@ test("cancel: an attached run's record ends cancelled", { timeout: 15_000 }, asy
         assert.equal(cancel(ticket, { dir }), "running");
         await until(() => { const j = look(ticket, { dir }).job; return j && !["running", "queued"].includes(j.state); }, 5000, "the record to end");
         assert.equal(look(ticket, { dir }).job.state, "cancelled");
-        await P.exited;
+        const end = await P.exited;
+        assert.match(end.err, /test-slot: cancelled: this run was cancelled/, end.err);
+        assert.doesNotMatch(end.err, /passed its cap/, "a cancel is not reported as a cap stop");
     } finally {
         killGroupIfSafe(pgid);
         if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }
