@@ -14,7 +14,7 @@
 // terminate; no pause → our script was idle at an await. Unarmed, nothing is ever sent: a terminate that is not answered
 // lands on the next script on the thread, whoever's it is. Every verdict also refuses the script's further `ml.*` calls.
 
-import { detachTask, firstLine, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
+import { detachTask, firstLine, TASK_AWAIT_MAX_MS, type TaskExecutor, type TaskOutcome } from "./sw-tasks";
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
 import { runControllers, runInboxes } from "./sw-runs";
@@ -69,12 +69,12 @@ export const EXEC_EXPECT_PARAM = `Your estimate of this script's run time in ms.
  */
 export function execDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = EXEC_DETACHED_MAX_MS): string {
     const why = expectMs === null
-        ? `no expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
+        ? `No expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
         : expectMs > EXEC_LEASE_MAX_MS
-            ? `you expected ~${secs(expectMs)}, and an exec runs attached for at most ${secs(EXEC_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
-            : `you expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
-    return `Detached: exec detached as task ${id} after ${secs(leaseMs)}; ${why} use the task tool (await, tail, cancel). Its result arrives as a [task ${id} …] message. `
-        + `It ends when you answer, so await it first if you need its result: if still running then, it is cancelled, as it is if the page navigates or the tab closes, and at ${capText(capMs)} at the latest.`
+            ? `You expected ~${secs(expectMs)}, and an exec runs attached for at most ${secs(EXEC_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
+            : `You expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
+    return `Detached: exec detached as task ${id} after ${secs(leaseMs)}. It ends when you answer, so await it before you answer if you need its result; an await waits at most ${secs(TASK_AWAIT_MAX_MS)}. `
+        + `If still running then, it is cancelled, as it is if the page navigates or the tab closes, and at ${capText(capMs)} at the latest. ${why} use the task tool (await, tail, cancel). Its result arrives as a [task ${id} …] message.`
         + (tail ? `\nOutput so far:\n${tail}` : "");
 }
 
