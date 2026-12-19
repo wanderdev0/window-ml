@@ -604,7 +604,7 @@ test("booking: --jobs and --test-concurrency are ceilings below the file count, 
     // The kind's cap from the READING still holds below the command's own ceiling: --jobs=5 on 4 cores (cap 2).
     const dir = tmpDir(), four = { memory: () => ({ available: 40 * GB, coming: 0, total: 48 * GB, cores: 4 }), maxRuns: MAX_RUNS, resident: () => 0, joinBench: () => {}, startTime: () => startTime(process.pid) };
     const job = look(submit({ cmd: testMjs("--jobs=5", "core"), mode: "attached", dir, deps: four, tree: tree() }).ticket, { dir, deps: four }).job;
-    assert.deepEqual([job.workerCap, job.jobs], [5, 2], "booked at most 5 by its --jobs, 2 by the 4-core reading");
+    assert.deepEqual([job.workerCap, job.jobs], [2, 2], "booked 2 by the 4-core reading, below its --jobs=5 ceiling");
 });
 
 test("booking: an unknown shape records neither files nor workerCap and keeps today's cap and floor; admit takes a floor", () => {

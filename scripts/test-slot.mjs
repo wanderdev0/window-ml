@@ -1088,7 +1088,8 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
     // What the command names for a unit run: the files it runs and any explicit worker ceiling, so the grant is no
     // more workers than it can use. Unknown shapes carry neither field and are booked by the kind's cap and floor.
     const run = runShape(cmd, { cwd, kind });
-    const workerCap = run.files == null && run.jobs == null ? null : Math.max(1, Math.min(capFor(kind), run.files ?? Infinity, run.jobs ?? Infinity));
+    const workerCap = run.files == null && run.jobs == null ? null
+        : Math.max(1, Math.min(capFor(kind, ((deps.memory ?? readMemory)()).cores ?? os.cpus().length), run.files ?? Infinity, run.jobs ?? Infinity));
     // `started` and `startedKey` are the INHERITED-zone read: a copy from before #2207 compares `started` as text with
     // its own local read, and one from #2207 on compares `startedKey` with its local read, so the writer's zone must be
     // the one written. `startedUtcKey` is the same instant under the pin, for copies that have it; one without falls
