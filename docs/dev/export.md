@@ -153,6 +153,16 @@ registered values the worker's scrub took out of what crossed into the step's sc
 secret `result` does not show (SECRET_HANDLES.md, "Where no position can be carried"). Absent when there were none and on
 every step stored before it. The Markdown export does not draw it. `tests/redaction-inner-cuts.test.mjs`.
 
+**Schema widening, 2026-12-19, a cell's edits slice 3 (no version bump).** `ExportStep.edits` is new and optional: the
+person's rows of what a python_exec cell changed under `/files/agent/`, as the step stored them (`step-edits.ts`), each
+file's masked path, its change, its sizes and either its diff rows or why it has none (`stat`, with the store's own
+`long` and `many`), and `more`, how many further files the cell changed. Absent when the cell changed nothing and on
+every step stored before it. The model never read it: it read the `[files:]` line at the end of the result, which both
+exports keep as it was. The Markdown/PDF export draws it after the Out, as a collapsed `edited N files` block in the
+sidebar row's words (`step-edits-words.ts`), each file a line and a fenced `diff`, then `and N more`. The rows are a
+snapshot of what was visible at the close: an export does not filter them by today's hide rule. It only accepts more,
+so `x-schemaVersion` stays 1. `tests/step-edits-export.test.mjs`.
+
 **A resume is in every surface, and it is not a step.** A session picked up again on a different page
 (`session.resume`) shows as a divider in the log, a `---` + `**→ resumed on …**` in `run.md`, and
 `session.resumes[]` in `run.json`. It is a fact about the SESSION rather than something in a turn, so it is
