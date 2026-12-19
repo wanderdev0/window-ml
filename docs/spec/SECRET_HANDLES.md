@@ -2103,4 +2103,9 @@ The rule: mask the source whole before any transform.
   mask took from the source (`shownCounts`), so a stage that repeats a marker does not raise it and a name with no
   marker left has no line. Limit: a source holding a real value and a forged marker of the same name, piped down to the
   forged one, prints a count of 1, since the count does not follow which marker is the mask's through the pipe.
+- **Left as they were:** the two pipes that run in the page, `verifyPipe` (run-delegation.ts, over the destination
+  page's Markdown) and `sampleText`'s `pipe` (tools.ts, over the sampled lines). Each reads the page's own text and
+  is scrubbed after the pipe.
+- **Known limit, until the size-header PR:** the dereference header ("N chars", the MORE line) and the unpiped cut
+  line ("@tool:… holds N chars of this output") still count the raw source's length, not the masked one's.
 - **Rows:** `tests/scrub-pipe-mask.test.mjs`.
