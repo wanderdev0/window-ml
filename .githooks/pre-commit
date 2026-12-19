@@ -104,10 +104,10 @@ fi
 #    these two shell out to git and print a list, so running them for a README edit is noise.
 # A SUBSYSTEM ACCUMULATING IN `core`. Cheap (it reads a table, runs nothing), and it catches the drift that makes
 # the genres useless: thirteen hub files and nine session ones had landed there one at a time.
-if echo "$staged" | grep -qE '^tests/.*\.(test|spec)\.(m?js|ts)$|^scripts/test\.mjs$'; then
+if echo "$staged" | grep -qE '^tests/.*\.(test|spec)\.(m?js|ts)$|^scripts/test\.mjs$|^scripts/test-genres\.mjs$'; then
     if ! node scripts/test.mjs --check-genres; then
         echo ""
-        echo "pre-commit: give it a genre in the GENRES table of scripts/test.mjs, with a sentence"
+        echo "pre-commit: give it a genre in the GENRES table of scripts/test-genres.mjs, with a sentence"
         echo "            saying what it covers. \`core\` is everything unclaimed, and it is meant to stay"
         echo "            the fast majority rather than the place subsystems go to be un-runnable."
         exit 1

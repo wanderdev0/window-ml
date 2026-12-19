@@ -1,0 +1,234 @@
+// test-genres.mjs — the GENRES table scripts/test.mjs runs by name and scripts/test-slot.mjs expands to count a job's files.
+//
+// The table lives here, not in scripts/test.mjs, because the queue reads it too: a test run is booked for no more
+// workers than the files it will run (scripts/test-slot.mjs). This module imports nothing that starts a runner.
+
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { duplicateObjectKeys } from "./js-scan.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const ALL = readdirSync(path.join(ROOT, "tests"))
+    .filter((f) => /\.test\.(js|mjs)$/.test(f)).sort();
+
+// The named genres. Membership is by FILE because the thing that makes a file slow (a jsdom document, a
+// node:vm extension world, a real CPython) is not visible in what it imports — cdp-stream is 20 seconds
+// with no marker at all, it simply awaits a lot.
+const GENRES = {
+    panel: {
+        about: "the sidebar UI, against a real jsdom document",
+        files: ["sidebar-agent-run.test.js", "bench-vars-reach.test.mjs", "sidebar-agent-step.test.js", "sidebar-live-call.test.js", "sidebar-answer.test.js",
+            "sidebar-approval.test.js", "sidebar-card.test.js", "sidebar-event-lane.test.js",
+            "sidebar-export.test.js", "sidebar-output.test.js", "sidebar-resource.test.js",
+            "sidebar-session.test.js", "sidebar-settings.test.js", "sidebar-vram.test.js",
+            "sidebar-asks.test.js", "sidebar-render-kinds.test.js", "sidebar-start-card.test.js",
+            "output-cell.test.mjs", "pointer-gone.test.mjs", "code-tools.test.mjs", "legend.test.mjs",
+            "context-container.test.mjs", "sidebar-prompt-display.test.js", "fold-badges.test.mjs", "tooltip-layer.test.mjs", "tip.test.mjs", "code-diff.test.mjs", "views.test.mjs",
+            "json-tree.test.mjs", "json-tree-strings.test.mjs", "json-tree-theme.test.mjs", "live-hold.test.mjs", "step-settle.test.mjs", "raw-view.test.mjs", "run-state-view.test.mjs", "run-state-console-editor.test.mjs", "run-state-console-live.test.mjs", "run-log-view.test.mjs", "chart-gestures.test.mjs", "stacked-area.test.mjs", "sidebar-bench-stop.test.js"],
+    },
+    // The repo's own checks (scripts/check-*.mjs): broken doc links, JSDoc that contradicts its code, the prompt
+    // review's age, and notebooks committed without the evidence they were run.
+    checks: {
+        about: "the repo's own checks: doc links, JSDoc, the prompt review's age, notebooks run as committed, the build's pin refusal",
+        files: ["check-doc-links.test.mjs", "check-jsdoc.test.mjs", "check-notebooks.test.mjs", "check-prompt-review.test.mjs", "build-pin.test.mjs"],
+    },
+    // The session archive: the SQL both surfaces run (src/archive/db.ts), the same statements proven under a second
+    // SQLite build, the bridge the phone keeps its copy over, and the Settings section that manages the folder.
+    archive: {
+        about: "the session archive: its SQL under two SQLite builds, the phone's bridge to it, and the folder section",
+        files: ["archive-db.test.mjs", "archive-portable.test.mjs", "archive-bridge.test.mjs", "archive-section.test.mjs"],
+    },
+    // Reading a PDF (docs/dev/pdf.md): the page measurements and the classifier, the reader over pdf.js's legacy build and
+    // the synthetic fixtures, the host over a fake worker.
+    pdf: {
+        about: "reading a PDF: page measurements, the classifier, the reader on the synthetic fixtures, the worker host",
+        files: ["pdf-measure.test.mjs", "pdf-classify.test.mjs", "pdf-read.test.mjs", "pdf-fixtures.test.mjs", "pdf-host.test.mjs"],
+    },
+    // The view language (PROVENANCE_TEMPLATES.md): what a template admits and refuses, its type-check as TSX, and its
+    // LITERAL text against tsc's own emit.
+    view: {
+        about: "the view language: what level 1 admits and refuses, level 2 against a value, the reference render against tsc's emit, the TSX type-check, and LITERAL text against tsc's emit",
+        files: ["view-grammar.test.mjs", "view-refusals.test.mjs", "view-value.test.mjs", "view-render.test.mjs", "view-conformance.test.mjs", "view-tsx-parity.test.mjs"],
+    },
+    // Secrets (SECRET_HANDLES.md, site-access.md): the registry of values held as secrets, the scrub that keeps them out
+    // of what a page or the model reads, as each crossing applies it and over a ranged read, and the input that takes one.
+    secrets: {
+        about: "secrets: the registry, the scrub at each crossing, the length-preserving mask, and the secret input",
+        files: ["secret-registry.test.mjs", "secret-scrub-crossings.test.mjs", "secret-input.test.mjs", "secret-mask.test.mjs", "code-reads-fakes.test.mjs"],
+    },
+    // `/files` (FILE_ATTACHMENTS.md, "`/files/` read by range, and `ml.fs`"): the ranged reader over the shelf, the
+    // offscreen document's source for it, the synchronous channel Python's mount is served over, and the mount itself.
+    files: {
+        about: "/files: the ranged reader and its write side, the store of run-made files and its own hide check, its source over the shelf, the channel, the Python mount, files.list with its files-changed hint, and a session's own folder on the host",
+        files: ["session-folder.test.mjs", "files-list-serve.test.mjs", "files-list-command.test.mjs", "ranged-reader.test.mjs", "files-attached.test.mjs", "deref-file-names.test.mjs", "text-file-at-rest.test.mjs", "files-channel-fake.test.mjs", "files-host.test.mjs", "files-mount-py.test.mjs", "files-mount-real.test.mjs", "ranged-reader-write.test.mjs", "agent-files.test.mjs", "sw-agent-files.test.mjs", "ml-fs.test.mjs", "ml-fs-parity.test.mjs", "agent-files-hide.test.mjs", "ranged-reader-names.test.mjs", "ranged-reader-rename-hidden.test.mjs", "ranged-reader-splice.test.mjs", "ranged-reader-store-hide.test.mjs", "hide-snapshot.test.mjs", "files-lost-line.test.mjs", "files-sweep.test.mjs", "files-sweep-offscreen.test.mjs", "files-sweep-tasks.test.mjs"],
+    },
+    // Backup and restore (docs/dev/backup.md): the file format and the keys, the storage-key inventory held to the sources,
+    // the settings collect/preview/apply, the backup file over the archive's SQLite, and the sequence that drives them.
+    backup: {
+        about: "backup and restore: the file format, the key inventory against the sources, settings preview and apply, the file, the keyring",
+        files: ["backup-format.test.mjs", "backup-inventory.test.mjs", "backup-settings.test.mjs", "backup-file.test.mjs", "backup-keyring.test.mjs", "backup-run.test.mjs", "chat-record.test.mjs"],
+    },
+    // Detached tasks (docs/spec/ASYNC_CALLS.md, docs/dev/async-calls.md): a detached call's result as the run reads and
+    // shows it, a finished task starting the run's next turn, and a session's task counts on its index row.
+    task: {
+        about: "detached tasks: the result the run reads, a finished task starting a turn, the counts on a session's row, an isolated exec's lease, a detached cell's asks",
+        files: ["exec-lease.test.mjs", "task-ask-queue.test.mjs", "task-ask-expires.test.mjs", "task-ask-refusals.test.mjs", "task-ask-ends.test.mjs", "task-ask-restart.test.mjs", "task-ask-reader.test.mjs", "task-ask-export.test.mjs", "task-ask-reduce.test.mjs", "task-ask-step.test.mjs", "task-readback-unread.test.mjs", "task-readback-stop.test.mjs", "ask-by.test.mjs", "exec-expect-note.test.mjs", "task-say.test.mjs", "task-turn.test.mjs", "task-starts-turn.test.mjs", "task-row.test.mjs", "task-feed.test.mjs", "task-tail-pointer.test.mjs", "sign-in-docs.test.mjs"],
+    },
+    // Tables (docs/dev/wire-and-fetch.md, docs/plan/repl/ML_TABLE.md): the one table type and its parsers, a table's
+    // summary, the `ml.table("…")` literals a cell names, and an `ml.table` answer made ready for the sandbox.
+    table: {
+        about: "tables: the parsers and the one table type, summaries, ml.table's literal scan and its answer's bytes",
+        files: ["table-data.test.mjs", "table-summary.test.mjs", "table-literals.test.mjs", "table-answer.test.mjs", "table-file-names.test.mjs"],
+    },
+    // The function surface (docs/spec/FUNCTION_SURFACE.md): the switch that offers the survey tools as exec functions,
+    // and the result hints worded from a run's offer (survey-hints.ts) at every site that words one.
+    "function-surface": {
+        about: "the function surface switch and the survey hints worded from a run's offer",
+        files: ["function-surface.test.mjs", "function-surface-dialect.test.mjs", "function-surface-runs.test.mjs",
+            "survey-hints.test.mjs", "survey-hints-sites.test.mjs", "survey-hints-worker.test.mjs", "survey-hints-host.test.mjs"],
+    },
+    // The read-only exec dialect: the parser and mediated evaluator, and each member a survey may call for free
+    // (`ml.pipe`, `ml.jsonPath`, `ml.current`). Four files, so a change to the dialect has its own suite; its rule
+    // (adversarial + halting + failure tests on every extension) is in AGENTS.md.
+    readonly: {
+        about: "the read-only exec dialect (src/readonly-exec.ts) and the free members a survey calls",
+        files: ["readonly-exec.test.mjs", "readonly-pipe.test.mjs", "readonly-jsonpath.test.mjs", "readonly-current.test.mjs",
+            "readonly-stream.test.mjs", "readonly-globals.test.mjs", "readonly-dates.test.mjs", "readonly-idioms.test.mjs", "readonly-soundness.test.mjs", "readonly-while.test.mjs", "readonly-convert.test.mjs",
+            "readonly-tokenlist.test.mjs", "readonly-sh.test.mjs", "sw-survey-sh.test.mjs", "readonly-ml-table.test.mjs"],
+    },
+    // The run's curated answer: the set and its tool's core, the pointers it designates and their dedup against the
+    // prose, and the worker-held set's page-side view (`AnswerLog`) with the replay of what a page-side script reports.
+    answer: {
+        about: "the run's curated answer (answer-set.ts): the set, its designated outputs, and the worker-held set's page-side log",
+        files: ["answer-set.test.mjs", "answer-tokens.test.mjs", "answer-dedup.test.mjs", "answer-log.test.mjs"],
+    },
+    // The worker's half of a run's vision (site-access part 3): its masked capture, the geometry-only host look and
+    // locate run over, the verify after an action, and the answer's media and python's image cropped there.
+    "worker-vision": {
+        about: "the worker's vision: its capture, its geometry-only host, the verify, and the answer's media and python's image",
+        files: ["worker-vision.test.mjs", "worker-vision-host.test.mjs", "worker-verify.test.mjs", "worker-media.test.mjs", "review-media.test.mjs"],
+    },
+    // The resource panel's pure model: /api/info and /api/ps into bands, the events the lane draws, whose each model
+    // was, and what a plot keeps of a run at the width it is drawn. The UI over it is `panel`'s.
+    card: {
+        about: "the HUD card in the page: its composer and draft, the fit to the page, bringing a session, search",
+        files: ["card-bring.test.mjs", "card-composer-draft.test.mjs", "card-fit.test.mjs", "card-search.test.mjs"],
+    },
+    resource: {
+        about: "the resource panel's pure model: bands, events, ownership, and thinning a run to the plot's width",
+        files: ["resource-model.test.mjs", "resource-events.test.mjs", "resource-ownership.test.mjs", "resource-decimate.test.mjs"],
+    },
+    // Everything named `fetch-*`, which is two subjects the filename prefix alone joins: the page's fetch
+    // machinery (the cache's budget, the ladder's presentation both sinks share, a relative URL resolved against
+    // its page, a fetched JSON body kept as JSON) and the release-download scripts the CI gates fetch binaries
+    // with (fetch-hub's retry and fallback, fetch-host's pin).
+    fetch: {
+        about: "the fetch surface: the page's cache and the ladder's presentation, a relative URL resolved against its page, a fetched JSON body kept as JSON, and the release downloads fetch-hub and fetch-host retry and pin",
+        files: ["fetch-cache.test.mjs", "fetch-ladder.test.mjs", "fetch-target.test.mjs", "fetch-json-kind.test.mjs", "fetch-hub-asset.test.mjs", "fetch-host-pin.test.mjs", "local-address.test.mjs", "fetch-canon.test.mjs", "fetch-canon-host.test.mjs", "fetch-lease.test.mjs", "fetch-lease-host.test.mjs"],
+    },
+    ext: {
+        about: "the extension's own worlds — background, relay, CDP, the page loop",
+        files: ["background.test.js", "relay.test.js", "agent.test.js", "cdp-stream.test.mjs",
+            "delegation.test.mjs", "isolated-pointer.test.mjs", "ml-wire.test.mjs", "pipe-backtracking.test.mjs", "trusted-input.test.mjs", "dom-query.test.mjs",
+            "tools-shadow.test.mjs", "bgrun.test.mjs", "replay.test.mjs", "vision-characterize.test.mjs", "vision-host.test.mjs"],
+    },
+    // What a hostile page must NOT get: the red-team pass for every tool, member and page-started message. Each
+    // property is a test with a positive control, and the suite is the one to run after any security-relevant change.
+    // Membership is a GLOB, not a list: every `tests/redteam-*.test.mjs` that no other genre names is this genre's,
+    // so a new row file needs no edit here (five PRs went dirty this week over exactly that line). A row another
+    // genre names keeps that genre's home — the CPython gate (`python`, `python-host`) is the case in the tree —
+    // and a file claimed by two genres runs twice. The two names the glob cannot see stay explicit.
+    redteam: {
+        about: "what a hostile page must NOT get: every tool, member and page-started message, each property a test",
+        get files() {
+            const others = new Set(Object.entries(GENRES)
+                .filter(([n]) => n !== "redteam" && n !== "core")
+                .flatMap(([, g]) => g.files));
+            return ALL.filter((f) => /^redteam-.*\.test\.mjs$/.test(f) && !others.has(f))
+                .concat(["redteam.test.js", "lapsed-ask-redteam.test.mjs"]);
+        },
+    },
+    // The chat page's own logic (the client store, the view prefs, the local host) and the check that its web build
+    // never reaches `chrome`. Its browser half is Playwright: `npm run test:chat` runs both.
+    chat: {
+        about: "the chat page (src/chat/): store, hosts, view prefs, and the web bundle's no-chrome check",
+        files: ["chat-core.test.mjs", "chat-restyle.test.mjs", "chat-web-bundle.test.mjs", "task-rows.test.mjs", "dock-layout.test.mjs", "local-host.test.mjs", "drafts.test.mjs", "session-groups.test.mjs", "native-bridge.test.mjs"],
+    },
+    // The hub is its own world — HPKE, certificates, sealed commands, the replay window — and thirteen files of it
+    // sat in `core`, where "run the hub tests" meant running a hundred and twenty-three. Named for the same reason
+    // panel and ext are: a subsystem you can change on its own is one you should be able to test on its own.
+    hub: {
+        about: "the hub client (src/hub/): HPKE, seals, keyring, pairing, revocation, streams",
+        files: ["hub-client.test.mjs", "hub-connection.test.mjs", "hub-host.test.mjs", "hub-hpke.test.mjs",
+            "hub-keyring-vault.test.mjs", "hub-pair-flow.test.mjs", "hub-pairing.test.mjs", "hub-revocation.test.mjs",
+            "hub-runtime.test.mjs", "hub-seal.test.mjs", "hub-stream.test.mjs", "hub-support.test.mjs",
+            "pairing-client.test.mjs"],
+    },
+    // The phone app's own logic and the bridge it speaks. Its SCREENS are Maestro's (tests/mobile/), which this
+    // runner never sees; what is here is what runs without a device.
+    mobile: {
+        about: "the phone app (mobile/): its list, its attachments, its drafts, which sheet owns Back, the native bridge and search, its update check",
+        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-backup.test.mjs", "mobile-drafts.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs", "mobile-sheet-open.test.mjs",
+            "native-bridge.test.mjs", "native-search.test.mjs", "tap-feedback.test.mjs"],
+    },
+    // THE SESSION CONTRACT and the worker's side of it: what a runtime answers, what the index records, what a
+    // relay forwards. Nine files that are one subject, and they were spread through `core` where nothing said so.
+    session: {
+        about: "the session contract (src/session-*.ts, sw-sessions): commands, index, relay, store, titles, and the namespace a page's sessions are filed under",
+        files: ["session-commands.test.mjs", "session-host.test.mjs", "session-index.test.mjs",
+            "session-publisher.test.mjs", "session-relay.test.mjs", "session-storage-stats.test.mjs",
+            "session-store.test.mjs", "python-ns-dropped-sw.test.mjs", "session-title.test.mjs", "shell-session-relay.test.mjs",
+            "background-sessions.test.js", "sw-chat.test.mjs", "reducer-runtime-key.test.mjs",
+            "page-session-key.test.mjs", "page-session-upgrade.test.mjs", "page-session-origin.test.mjs", "reducer-seal.test.mjs", "run-seal.test.mjs"],
+    },
+    // The model's proposal tools: a policy or a manifest or library it drafts, the card the person sees, what is stored.
+    propose: {
+        about: "propose_policy, propose_manifest (a program manifest or a tier 3 library) and propose_files_rule (a hiding rule): the drafts, their cards, what is stored on approval",
+        files: ["files-rule-proposal.test.mjs", "propose-library.test.mjs", "propose-library-redteam.test.mjs", "propose-manifest.test.mjs", "python-install.test.mjs", "propose-policy-redteam.test.mjs", "propose-policy.test.mjs"],
+    },
+    // The policy store's own tests by name prefix: the worker's ask over a policy, a policy lifted from a call, the model's proposals of one, and the effective view of a session.
+    policy: {
+        about: "the policy store's consumers and views: asks over a policy, the lifter, proposals, and a session's effective rows",
+        files: ["policy-ask-worker.test.mjs", "policy-lift.test.mjs", "policy-proposals.test.mjs", "policy-effective-view.test.mjs", "policies-session-view-handler.test.mjs"],
+    },
+    thumb: { about: "files.thumbnail's offscreen side: the image header and its EXIF orientation, the server's bounds and read cap, the image workers' slots and their wiring, the drawing host's queue, and what may reach it", files: ["thumb-host.test.mjs", "thumb-image-header.test.mjs", "thumb-image-workers.test.mjs", "thumb-orientation.test.mjs", "thumb-reach.test.mjs", "thumb-worker-slot.test.mjs"] },
+    electricity: { about: "the price of a box's electricity: flat, two-rate and dynamic (hourly spot) prices, a stretch's energy split by hour, the guard, and old records read by new code", files: ["electricity-price.test.mjs", "electricity-dynamic.test.mjs", "electricity-guard.test.mjs", "electricity-upgrade.test.mjs", "energy-stretch.test.mjs"] },
+    privacy: { about: "privacy mode: the switch and its restart match, every worker choke point, the order a run's start and end take under it, and the session rows that never name a covered page", files: ["privacy-mode.test.mjs", "privacy-mode-gates.test.mjs", "privacy-run-order.test.mjs", "privacy-session-rows.test.mjs", "privacy-session-rows-sw.test.mjs"] },
+    nav: { about: "a run's tab moving: the navigation barrier, the hand-over off an approved site, and the arrival judgement on every commit", files: ["nav-barrier.test.mjs", "nav-handover.test.mjs", "handover-offer.test.mjs", "nav-arrival.test.mjs", "nav-arrival-host.test.mjs", "nav-navigate-redteam.test.mjs"] },
+    bench: {
+        about: "the benchmark harness (tests/e2e/bench/): its spec matrix, metrics, viewer, server, page, sweep log, scoreboard, memory readings, the box's event stream and the held runs' screens",
+        files: ["bench-policies.test.mjs", "bench-descriptor.test.mjs", "bench-metrics.test.mjs", "bench-serve.test.mjs",
+            "bench-specs.test.mjs", "bench-viewer.test.mjs", "bench-files.test.mjs", "bench-page.test.mjs",
+            "bench-scores.test.mjs", "bench-sweeps.test.mjs", "bench-memory.test.mjs", "bench-box.test.mjs", "bench-lanes.test.mjs", "bench-sync.test.mjs", "bench-stream.test.mjs", "bench-regress.test.mjs", "bench-spend.test.mjs", "bench-cost.test.mjs", "bench-live-spend.test.mjs", "bench-memory-budget.test.mjs", "bench-memory-card.test.mjs", "bench-status.test.mjs", "bench-memory-limit.test.mjs", "bench-spend-predict.test.mjs", "bench-cli-help.test.mjs", "bench-electricity.test.mjs", "bench-crash.test.mjs", "bench-no-tab.test.mjs"],
+    },
+    // The Python sandbox's host side with no Pyodide: the offscreen document's routing and the idle reap through fake
+    // Workers, the prelude's environment and the table sources. Fast; `python` below is the real interpreter.
+    "python-host": { about: "the Python sandbox's host side without Pyodide: offscreen routing, the idle reap, the env, table sources, the install verdict and its candidate, the platform scan's note, a cell's lease and detach, the outside mark, what the bench's variables tab reaches", files: ["python-outside-mark.test.mjs", "redteam-python-outside-mark.test.mjs", "pkg-verdict.test.mjs", "pkg-card.test.mjs", "pkg-index.test.mjs", "pkg-mirror.test.mjs", "pkg-archive.test.mjs", "pkg-pep.test.mjs", "pkg-scan-note.test.mjs", "redteam-pkg-scan-note.test.mjs", "pkg-install-offscreen.test.mjs", "python-env.test.mjs", "python-reap.test.mjs", "python-ns-dropped.test.mjs", "python-entry-post.test.mjs", "python-run-namespace.test.mjs", "python-table-sources.test.mjs", "redteam-python-keep.test.mjs", "python-keep-fixes.test.mjs", "python-lease.test.mjs", "python-lease-offscreen.test.mjs", "redteam-python-lease.test.mjs", "bench-vars-reach.test.mjs"] },
+    python: { about: "real CPython in Pyodide (self-skips without dist/pyodide)", files: ["python.test.mjs", "python-outside-plant.test.mjs", "pkg-install-py.test.mjs", "pkg-scan-py.test.mjs", "pkg-install-fatal-worker.test.mjs", "pyodide-no-cdn.test.mjs", "redteam-python-sandbox.test.mjs", "redteam-python-regex-backtrack.test.mjs", "python-lockdown.test.mjs", "python-run-namespace-py.test.mjs", "python-dialect-vectors-wasm.test.mjs", "regex-corpus-core.test.mjs", "regex-cost-core.test.mjs", "python-matplotlib.test.mjs", "python-dialect-inside.test.mjs", "python-os-inside.test.mjs", "redteam-python-os-subset.test.mjs", "python-table-charge.test.mjs", "python-dialect-buffer-args.test.mjs", "python-dialect-out-args.test.mjs", "python-dialect-str-kind.test.mjs", "redteam-python-dialect-buffer-args.test.mjs", "python-dialect-vocab.test.mjs", "redteam-python-dialect-vocab.test.mjs", "redteam-python-inside.test.mjs", "python-dialect-library.test.mjs", "python-dialect-library-redteam.test.mjs", "redteam-python-lockdown.test.mjs", "redteam-hard-python-lockdown.test.mjs", "redteam-hard-python-realm.test.mjs", "redteam-hard-python-cancel.test.mjs", "python-spend-queue.test.mjs", "python-worker-bridges.test.mjs", "python-bench-stop.test.mjs", "python-bench-values.test.mjs", "python-bench-vars-monitoring.test.mjs", "python-kernel-death.test.mjs", "redteam-python-kernel-death.test.mjs", "redteam-python-table.test.mjs", "redteam-python-hold.test.mjs", "python-read-csv-inside.test.mjs", "python-read-csv-worker.test.mjs", "redteam-python-read-csv.test.mjs", "redteam-python-dialect-coverage.test.mjs", "local-address-py.test.mjs", "shared-packages-py.test.mjs", "shared-packages-full-py.test.mjs", "redteam-shared-packages.test.mjs", "redteam-shared-packages-window.test.mjs", "redteam-shared-packages-realm.test.mjs"] },
+    // The runner's own tools: the queue, the test finders, the timing warnings and the live rows' opt-in gate. One
+    // subject, five files by name prefix.
+    runner: {
+        about: "the test runner's own tools: the machine-wide queue, test-index, test-cover, the timing warnings, and the live rows' LIVE=1 gate",
+        files: ["test-slot.test.mjs", "test-index.test.mjs", "test-cover.test.mjs", "test-times.test.mjs", "live-rows.test.mjs"],
+    },
+    live: { about: "opt-in (LIVE=1, set by asking for this genre), hits the configured backend", files: ["live.test.js"] },
+};
+const claimed = new Set(Object.values(GENRES).flatMap((g) => g.files));
+GENRES.core = {
+    about: "everything else: pure modules, fast",
+    get files() { return ALL.filter((f) => !claimed.has(f)); },
+};
+
+// AN OBJECT LITERAL HIDES A DUPLICATE KEY: the later entry wins and the earlier one is dead. GENRES once listed
+// `fetch` twice — the first entry named fetch-target.test.mjs — so that file ran in no named genre and nothing
+// said so. Read from the SOURCE, since the runtime object has already collapsed the pair.
+const duplicated = duplicateObjectKeys(readFileSync(fileURLToPath(import.meta.url), "utf8"), "GENRES");
+if (duplicated.length) {
+    console.error(`scripts/test-genres.mjs: GENRES lists ${duplicated.length} genre key(s) more than once: ${duplicated.join(", ")}`);
+    console.error("Merge each into one entry — an object literal keeps only the last, so the earlier entry's files are dropped.");
+    process.exit(1);
+}
+
+export { ALL, GENRES };
