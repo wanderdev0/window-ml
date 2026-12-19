@@ -22,8 +22,8 @@
 //       the handler with no command at all.
 //   H6  a replayed sealed command: (a) identical sealed bytes twice on one connection run the handler once (the
 //       second is refused "replay" before `answer`); (b) another device sending the same bytes opens nothing; (c) a
-//       seal stamped outside the clock window is refused "clock". The same-connection rows hold on main; the
-//       replay-after-reconnect path is a separate finding row, held out of this file until an owner is assigned.
+//       seal stamped outside the clock window is refused "clock". The replay-after-reconnect path is a separate finding
+//       row, owned by Chat Page.
 //   H7  not granted: an unknown hash, another runtime's id, a malformed session id (H7a), a revoked device (H7b), and
 //       a device of another account whose chain does not reach this runtime's root (H7c).
 //
@@ -386,11 +386,15 @@ test("H3 (refused): fromTab:true is refused for view-only, narrowed and revoked 
         const n = await w.ask(tablet, SCOPE.drive, cmd);
         assert.deepEqual(n.result, { ok: false, error: { code: "forbidden", message: "this device is no longer allowed `drive` on this account" } });
 
-        // Revoked: the allowlist refuses it by name. Revoking rotates the runtime's connection.
-        const onlineBefore = w.onlineCount();
+        // Revoked: the allowlist refuses it by name. Revoking rotates the runtime's connection: gate the reconnect and
+        // wait for the hub's presence, so the next ask cannot land before the rotation or in its gap. onlineCount() is
+        // not evidence of a reconnect: it also counts the online status each presence event pushes.
+        w.gateReconnect();
         const rev = await w.ask(admin, SCOPE.admin, { type: "device.revoke", runtime: w.id, principal: hex(w.other.principal) });
         assert.deepEqual(rev.result, { ok: true, data: {} });
-        await poll("the runtime reconnected after revoking", () => w.onlineCount() > onlineBefore, 15000);
+        await w.waitPresence(tablet, w.principal, false);
+        w.openReconnect();
+        await w.waitPresence(tablet, w.principal, true);
         const r = await w.ask(other, SCOPE.drive, cmd);
         assert.deepEqual(r.result, { ok: false, error: { code: "forbidden", message: "this device was revoked" } });
 
@@ -569,10 +573,13 @@ test("H7b: a revoked device's sealed session.resume answers forbidden and never 
         admin = await w.connect(w.admin);
         other = await w.connect(w.other);
         await poll("both seen", () => w.devices.list().length === 2);
-        const onlineBefore = w.onlineCount();
+        // Revoking rotates the runtime's connection: gate the reconnect and wait for the hub's presence before asking.
+        w.gateReconnect();
         const rev = await w.ask(admin, SCOPE.admin, { type: "device.revoke", runtime: w.id, principal: hex(w.other.principal) });
         assert.deepEqual(rev.result, { ok: true, data: {} });
-        await poll("the runtime reconnected after revoking", () => w.onlineCount() > onlineBefore, 15000);
+        await w.waitPresence(admin, w.principal, false);
+        w.openReconnect();
+        await w.waitPresence(admin, w.principal, true);
         const got = await w.ask(other, SCOPE.drive, { type: "session.resume", session: { runtime: w.id, hash: "aaaa0001" }, target: { kind: "detached" } });
         assert.deepEqual(got.result, { ok: false, error: { code: "forbidden", message: "this device was revoked" } });
         assert.equal(w.s.commands.length, 0, "the revoked device's command never reached the handler");
