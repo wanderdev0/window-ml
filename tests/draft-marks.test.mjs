@@ -91,6 +91,15 @@ test("page: a send a dead page left unconfirmed marks its key at load, and still
     assert.equal(D.draftKeys().has("rt:a"), true);
     assert.equal(D.loadDraft("rt:a"), "sent as the tab closed");
     assert.equal(D.draftKeys().has("rt:a"), true);
+    // An image-only send: the box takes back no text, only the images, and the key stays marked through it.
+    const A = await page();
+    void A.sendHeld("rt:i", "", [IMG], () => new Promise(() => {}));
+    await A.draftsSettled();
+    const E = await page();
+    assert.equal(E.draftKeys().has("rt:i"), true, "the dead send is marked at load");
+    assert.equal(E.loadDraft("rt:i"), "");
+    assert.deepEqual(E.loadDraftImages("rt:i"), [IMG], "its image is back in the box");
+    assert.equal(E.draftKeys().has("rt:i"), true, "and the key is still marked once the box holds it");
 });
 
 test("page: images restored from IndexedDB after a reload mark their key, and the listener hears it", async () => {
@@ -106,13 +115,26 @@ test("page: images restored from IndexedDB after a reload mark their key, and th
     assert.equal(c.n, 1);
 });
 
+/** Every record id in the page store's IndexedDB. */
+async function idbIds() {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open("ml-drafts", 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const all = await new Promise((res, rej) => { const r = db.transaction("images").objectStore("images").getAll(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    db.close();
+    return all.map((r) => `${r.id} (${r.key})`).sort();
+}
+
 test("page: forgetDraft (a deleted session) drops text, images, files and held sends, and unmarks the key", async () => {
+    // A page died while sending an image and a file for rt:a: their held records wait in IndexedDB for the box.
+    const A = await page();
+    void A.sendHeld("rt:a", "held with an image", [IMG], () => new Promise(() => {}), [FILE]);
+    await A.draftsSettled();
     const D = await page();
     D.saveDraft("rt:a", "typed");
     D.saveDraftImages("rt:a", [IMG]);
     D.saveDraftFiles("rt:a", [FILE]);
-    ls.set("wml-sending:rt:a", JSON.stringify([{ id: "deadpage:2", text: "held" }]));
+    ls.set("wml-sending:rt:a", JSON.stringify([...JSON.parse(ls.get("wml-sending:rt:a")), { id: "deadpage:2", text: "held" }]));
     D.saveDraft("rt:b", "another session");
+    D.saveDraftImages("rt:b", [IMG]);
     assert.equal(D.draftKeys().has("rt:a"), true);
     const c = counter(D);
     D.forgetDraft("rt:a");
@@ -126,6 +148,9 @@ test("page: forgetDraft (a deleted session) drops text, images, files and held s
     const E = await page();
     assert.deepEqual(E.loadDraftImages("rt:a"), [], "nor in IndexedDB");
     assert.deepEqual([...E.draftKeys()], ["rt:b"]);
+    const ids = await idbIds();
+    assert.equal(ids.length, 1, `IndexedDB holds only rt:b's image: ${ids.join(", ")}`);
+    assert.match(ids[0], /\(rt:b\)$/, "the dead send's held image and file records are gone too");
 });
 
 test("page: another tab's write marks or unmarks the key here (the window's storage event)", async () => {
@@ -193,6 +218,24 @@ test("phone: a held send keeps the mark while in flight; ok clears it, a failure
     D.saveDraft("rt:a", "again");
     await D.sendHeld("rt:a", "again", async () => ({ ok: false, error: "down" }));
     assert.equal(D.draftKeys().has("rt:a"), true);
+    // An image-only send (layer.tsx sends "" with the images): the box is already empty, so the held send is the mark.
+    D.saveDraft("rt:a", "");
+    let imageOnly;
+    await D.sendHeld("rt:i", "", async () => { imageOnly = D.draftKeys().has("rt:i"); return { ok: true }; });
+    assert.equal(imageOnly, true, "marked while the image-only send has no answer");
+    assert.equal(D.draftKeys().has("rt:i"), false);
+});
+
+test("phone: the set is the same object until a mark flips (useSyncExternalStore needs a stable snapshot)", async () => {
+    store.clear(); globalThis.__mobileDraftsHook = undefined;
+    const D = await start();
+    const before = D.draftKeys();
+    assert.equal(D.draftKeys(), before, "no change: same set");
+    D.saveDraft("rt:a", "x");
+    const on = D.draftKeys();
+    assert.notEqual(on, before);
+    D.saveDraft("rt:a", "xy");
+    assert.equal(D.draftKeys(), on, "still marked: same set");
 });
 
 test("phone: after a crash, a draft and a send the last run left unconfirmed are both marked at start", async () => {
@@ -218,6 +261,13 @@ test("phone: forgetDraft (a deleted session) drops the text and held sends from 
     store.clear(); globalThis.__mobileDraftsHook = undefined;
     store.set("wml-draft:rt:a", "typed");
     const D = await start();
+    // A send still in flight when the session is deleted (a crash-left one is folded into the draft at start instead):
+    // its held record is in storage until forgetDraft drops it.
+    let sending;
+    const called = new Promise((r) => { sending = r; });
+    void D.sendHeld("rt:a", "sent as the session was deleted", () => { sending(); return new Promise(() => {}); });
+    await called;
+    assert.ok(store.has("wml-sending:rt:a"), "the held send is in storage");
     D.saveDraft("rt:b", "kept");
     const c = counter(D);
     D.forgetDraft("rt:a");

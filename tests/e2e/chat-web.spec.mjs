@@ -5147,3 +5147,82 @@ test("UPGRADE: a draft and a held send a delete left behind before this change m
     expect(errors).toEqual([]);
     await page.close();
 });
+
+test("a folded group holding a session with a draft says so in its name and draws no mark on its header", async () => {
+    // Shane, 2026-12-19: the header's own badge row is busy enough; the count lives in the name a screen reader reads.
+    const page = await browser.newPage({ viewport: DESKTOP });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+        localStorage.setItem("wml-draft:laptop:beef1234", JSON.stringify("also check the return leg"));
+        localStorage.setItem("wml-chat:view.sessionGroups", JSON.stringify({ v: 1, groups: [{ id: "g1", name: "Fares", color: "green", folded: true, keys: ["laptop:beef1234"] }] }));
+    });
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await expect(page.locator("[aria-label^='Fares']").first()).toHaveAttribute("aria-label", /, 1 draft$/);
+    await expect(page.locator(".sg-attn")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the row menu's placement: it opens on the side it fits, and inside the window when it fits on neither ---
+
+test("desktop: a row's menu opens down with room below, up near the window's foot, and on the roomier side, inside the window, where it fits on neither", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const wraps = page.locator(".chat-row-wrap:has(.chat-row-more)");
+    const menu = page.locator(".chat-row-menu");
+    /** Open `wrap`'s menu, measure it at rest against its button, close it. */
+    const place = async (wrap) => {
+        const more = wrap.locator(".chat-row-more");
+        await wrap.hover();
+        await more.click();
+        await expect(menu).toBeVisible();
+        const cut = await popupCutoffs(page);   // also waits for the pop animation to land
+        const m = await menu.boundingBox(), b = await more.boundingBox();
+        const up = await menu.evaluate((e) => e.classList.contains("up"));
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+        return { up, m, b, cut };
+    };
+    /** The visible row whose ⋮ is nearest `y`, with its button's box. */
+    const nearest = async (y, pred = () => true) => {
+        let best = null;
+        for (let i = 0; i < await wraps.count(); i++) {
+            const b = await wraps.nth(i).locator(".chat-row-more").boundingBox();
+            if (!b || b.y < 0 || b.y + b.height > page.viewportSize().height || !pred(b)) continue;
+            const d = Math.abs(b.y + b.height / 2 - y);
+            if (!best || d < best.d) best = { wrap: wraps.nth(i), b, d };
+        }
+        return best;
+    };
+
+    // Room below: the first row's menu drops from its button.
+    const first = await place(wraps.first());
+    expect(first.up, "the first row opens down").toBe(false);
+    expect(first.m.y).toBeGreaterThanOrEqual(first.b.y + first.b.height - 1);
+    expect(first.cut).toEqual([]);
+    const h = first.m.height;
+
+    // Near the window's foot: the measured menu does not fit below but fits above, so it opens up (`.chat-row-menu.up`).
+    const low = await nearest(Infinity, (b) => b.y > h + 24);
+    expect(low, `a row with ${Math.round(h)}px of room above it`).not.toBeNull();
+    await page.setViewportSize({ width: DESKTOP.width, height: Math.round(low.b.y + low.b.height + h / 2) });
+    const near = await place(low.wrap);
+    expect(near.b.y + near.b.height + 8 + h, "the case is driven: no room below").toBeGreaterThan(page.viewportSize().height);
+    expect(near.up, "near the foot it opens up").toBe(true);
+    expect(near.m.y + near.m.height).toBeLessThanOrEqual(near.b.y + 1);
+    expect(near.cut).toEqual([]);
+
+    // A window too short for it on either side: it opens on the side with more room, and stays inside the window.
+    await page.setViewportSize({ width: DESKTOP.width, height: 300 });
+    const mid = await nearest(150);
+    expect(mid, "a row in the middle of a 300px window").not.toBeNull();
+    const above = mid.b.y - 8, below = 300 - (mid.b.y + mid.b.height) - 8;
+    const tall = Math.min(h, 0.7 * 300);
+    expect(tall > above && tall > below, `the case is driven: ${Math.round(tall)}px fits neither ${Math.round(above)}px above nor ${Math.round(below)}px below`).toBe(true);
+    const tight = await place(mid.wrap);
+    expect(tight.up, "the side with more room").toBe(above > below);
+    expect(tight.cut, "inside the window").toEqual([]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
