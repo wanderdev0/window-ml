@@ -1,0 +1,107 @@
+// CELL EDITS IN python_exec's RESULT (src/sw/worker-tools.ts `pythonShape`, src/python/python-tool.ts `format`;
+// FILE_ATTACHMENTS.md, "A cell's edits as diffs", slice 2): the offscreen answer's `edits` become one line at the end of the
+// result's content, on every path, for an attached cell and a leased one's late result; an answer without `edits` reads as before.
+// The built worker with a fake offscreen document (ml-wire-harness.mjs), and the tool over a fake `ml` for the late formatter.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { wireRun } from "./ml-wire-harness.mjs";
+import { cellEditsLine } from "../src/sw/sw-cell-edits-line.ts";
+import { buildPythonTool } from "../src/python/python-tool.ts";
+import { defineTool } from "../src/ml/ml-tool-factories.ts";
+
+const T = { timeout: 30000 };
+const EDITS = { files: [{ path: "agent/a.py", change: "edited", before: 3, after: 4, model: { added: 3, removed: 1 } }] };
+const LINE = "[files: edited '/files/agent/a.py' (+3 -1)]";
+const PY = [{ name: "python_exec", args: { code: "print(1)" } }];
+/** The python_exec tool message the model was handed. */
+const toolText = (r) => r.toolResults.at(-1) ?? assert.fail("no tool result");
+
+/** python_exec over a fake `ml` whose pythonExec answers `answer`. */
+function pyTool(answer) {
+    const seen = {};
+    const ml = { defineTool, _queryAll: () => [], pythonExec: async (code, opts) => { seen.opts = opts; return answer; }, _mintToken: async () => "@pt:abcdef12" };
+    return { tool: buildPythonTool(ml), seen };
+}
+
+// --- the line at the end of the result ---
+
+test("the pure line for the fixture is the one the rows below expect (guards the fixture)", () => {
+    assert.equal(cellEditsLine(EDITS), LINE);
+});
+
+test("a worker python_exec whose offscreen answer carries edits: the content is the value, a blank line and the line, and no `edits` key is stored in the result or args", T, async () => {
+    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: 7, stdout: "", edits: EDITS }) });
+    const t = toolText(r);
+    // The host appends its own notes (a cell outside the dialect says it asked) after the tool's content: the line follows the value.
+    assert.ok(t.startsWith(`7\n\n${LINE}`), t);
+    assert.ok(!t.includes('"edits"'), "the raw edits are not in what the model reads");
+    assert.ok(!JSON.stringify(r.asked).includes('"edits"'));
+});
+
+test("the same on the error path: `Python error: boom` and the line", T, async () => {
+    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: false, error: "boom", stdout: "", edits: EDITS }) });
+    const t = toolText(r);
+    assert.ok(t.startsWith("Python error: boom"), t);
+    assert.ok(t.indexOf(`\n\n${LINE}`) > t.indexOf("boom"), t);
+});
+
+test("a None value, with edits, carries the line", T, async () => {
+    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: null, stdout: "", edits: EDITS }) });
+    assert.ok(toolText(r).includes(`\n\n${LINE}`), toolText(r));
+});
+
+test("CONTROL (passes before the change): an answer with no `edits` gives content with no files line and no trailing blank lines", T, async () => {
+    const r = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: 7, stdout: "", }) });
+    const t = toolText(r);
+    assert.ok(!t.includes("[files:"), t);
+    assert.equal(t, t.trimEnd());
+});
+
+test("an answer whose edits name no file the model may be told of gives content byte-identical to one with no edits", T, async () => {
+    const a = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: 7, stdout: "" }) });
+    const b = await wireRun(async () => {}, { calls: PY, pyAnswer: () => ({ ok: true, value: 7, stdout: "", edits: { files: [] } }) });
+    assert.equal(toolText(b), toolText(a));
+});
+
+// --- the tool's own formatter ---
+
+test("format appends the line to a value, to an error and to None, in the attached result", T, async () => {
+    for (const answer of [{ ok: true, stdout: "", value: 5 }, { ok: true, stdout: "", value: null }, { ok: false, stdout: "", error: "boom" }]) {
+        const { tool } = pyTool({ ...answer, filesLine: LINE });
+        const out = await tool.run({ code: "x" });
+        const text = typeof out === "string" ? out : out.content;
+        assert.ok(text.endsWith(`\n\n${LINE}`), text);
+    }
+});
+
+test("format with no filesLine, or an empty one, leaves the content untouched", T, async () => {
+    const plain = await pyTool({ ok: true, stdout: "", value: 5 }).tool.run({ code: "x" });
+    const empty = await pyTool({ ok: true, stdout: "", value: 5, filesLine: "" }).tool.run({ code: "x" });
+    assert.deepEqual(empty, plain);
+});
+
+// --- a leased cell's late result ---
+
+test("LEASED: a late result that carries a filesLine reads with the line at the end of its text", T, async () => {
+    const { tool, seen } = pyTool({ detached: { text: "Detached: python_exec detached as task t000001" } });
+    await tool.run({ code: "x" });
+    const ok = await seen.opts.late({ ok: true, stdout: "hi\n", value: 42, filesLine: LINE });
+    assert.equal(ok.status, "done");
+    assert.ok(ok.text.endsWith(`\n\n${LINE}`), ok.text);
+});
+
+test("LEASED: a late Python error that carries a filesLine reads `Python error: ...` and the line", T, async () => {
+    const { tool, seen } = pyTool({ detached: { text: "Detached: python_exec detached as task t000001" } });
+    await tool.run({ code: "x" });
+    const bad = await seen.opts.late({ ok: false, stdout: "", error: "boom", filesLine: LINE });
+    assert.equal(bad.status, "failed");
+    assert.match(bad.text, /Python error: boom/);
+    assert.ok(bad.text.endsWith(`\n\n${LINE}`), bad.text);
+});
+
+test("LEASED: a late result with no filesLine is unchanged", T, async () => {
+    const { tool, seen } = pyTool({ detached: { text: "Detached: python_exec detached as task t000001" } });
+    await tool.run({ code: "x" });
+    const ok = await seen.opts.late({ ok: true, stdout: "hi\n", value: 42 });
+    assert.ok(!ok.text.includes("[files:"));
+});
