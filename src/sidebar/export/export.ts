@@ -44,6 +44,7 @@ import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
 import { type StepEdits } from "../../session/step-edits";
 import { stepEditNote, stepEditsLabel } from "../../session/step-edits-words";
+import { quotedPath } from "../../python/files-reader";
 import type { DiffRow } from "../../diff";
 import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
@@ -173,6 +174,17 @@ function emitTokenBlock(step: AgentStep, slot: "in" | "out", d: Sink): void {
     if (raw) d.code(raw);
 }
 
+/** `text` as one Markdown code span: a delimiter one longer than its longest backtick run, and a space inside each end
+ *  where the text starts or ends with a backtick (CommonMark), so text from outside cannot close the span and speak as
+ *  markup. Text with no backtick reads exactly as a plain pair of backticks around it. */
+function codeSpan(text: string): string {
+    let n = 1;
+    for (const run of text.match(/`+/g) || []) n = Math.max(n, run.length + 1);
+    const f = "`".repeat(n);
+    const pad = /^`|`$/.test(text) ? " " : "";
+    return `${f}${pad}${text}${pad}${f}`;
+}
+
 // A fenced block whose fence is longer than any backtick run inside it.
 function fence(text: string, lang = ""): string {
     let n = 3;
@@ -214,7 +226,7 @@ function mdSink() {
         // `**User:**` (colon inside the bold) vs `**Assistant** (model):` — the
         // model attribution isn't part of the speaker's name.
         speech: (who, paren, t, muted) => o.push(paren ? `**${who}** (${paren}):` : `**${who}:**`, "", em(t, muted), ""),
-        inline: (label, v, opts) => o.push(`**${label}:** ${opts?.code ? `\`${v}\`` : em(v, opts?.muted)}`, ""),
+        inline: (label, v, opts) => o.push(`**${label}:** ${opts?.code ? codeSpan(v) : em(v, opts?.muted)}`, ""),
         image: (src, base, alt) => {
             const dec = dataUrlToBytes(src);
             if (!dec) { o.push(`_🖼️ ${alt} (image unavailable)_`, ""); return; }
@@ -293,8 +305,9 @@ function stepEditsBlock(st: { edits?: StepEdits }, d: Sink): void {
     if (!e?.files?.length) return;
     d.details(stepEditsLabel(e), () => {
         for (const f of e.files) {
-            // The path is outside text, and a masked name holds `*`: it goes in the code value, never the bold label.
-            d.inline("File", `${f.path} · ${stepEditNote(f)}`, { code: true });
+            // The path is the model's to choose, and a masked name holds `*`: it goes in the code value, never the bold label,
+            // quoted as the model's [files:] line quotes it (a newline or a bidi control as its escape), and whole.
+            d.inline("File", `${quotedPath(`/files/${f.path}`, Infinity)} · ${stepEditNote(f)}`, { code: true });
             if (f.rows?.length) d.code(diffText(f.rows), "diff");
         }
         if (e.more) d.note(`and ${e.more} more`, true);

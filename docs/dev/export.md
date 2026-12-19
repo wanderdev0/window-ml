@@ -159,7 +159,11 @@ file's masked path, its change, its sizes and either its diff rows or why it has
 `long` and `many`), and `more`, how many further files the cell changed. Absent when the cell changed nothing and on
 every step stored before it. The model never read it: it read the `[files:]` line at the end of the result, which both
 exports keep as it was. The Markdown/PDF export draws it after the Out, as a collapsed `edited N files` block in the
-sidebar row's words (`step-edits-words.ts`), each file a line and a fenced `diff`, then `and N more`. The rows are a
+sidebar row's words (`step-edits-words.ts`), each file a line and a fenced `diff`, then `and N more`. A file's line
+quotes its path as the model's `[files:]` line does (`quotedPath`: a newline or a bidi control as its escape), in a code
+span whose delimiter is longer than any backtick run in it: the name is the model's to choose, and a person reads the
+export. Every inline code value of the Markdown export takes that span (`codeSpan`); one with no backtick is written as
+before. The rows are a
 snapshot of what was visible at the close: an export does not filter them by today's hide rule. It only accepts more,
 so `x-schemaVersion` stays 1. `tests/step-edits-export.test.mjs`.
 
