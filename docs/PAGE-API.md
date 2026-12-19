@@ -116,8 +116,9 @@ Under rules of their own:
 - `ml.offerTools(tools)` offers tools to a run the person starts on this page: each `{ name, capabilities,
   description?, parameters?, summary? }` (`requiresApproval` is accepted and ignored). It resolves `{ offered: n }`.
   Each call replaces the last offer; `[]` withdraws it, and a refused offer clears it. The offer is held for this
-  document only, top frame only, and nothing is sent to the extension's worker until a person starts a run. No run
-  reads the offer in this build.
+  document only, top frame only, and nothing is sent to the extension's worker until a person starts a run. With the
+  setting "Survey the page from code instead of tools" on, a run the person starts stores the offer; nothing in this
+  build calls the tools.
 - `pythonExec`, a Google Sheet read, `execServerTool` and a reserved-element click are refused as direct page calls.
   They run through a run's tool that the person approves, or on a site that approves its own actions.
 
