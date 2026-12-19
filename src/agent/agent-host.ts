@@ -71,6 +71,8 @@ export interface RunAgentHostDeps {
     scrubStored?: AgentLoopDeps["scrubStored"];
     /** What an exec or python_exec cell did, once its step is final (agent-loop.ts `cellFacts`). */
     cellFacts?: AgentLoopDeps["cellFacts"];
+    /** Whether a page call of this turn met a crashed renderer (agent-loop.ts `pageCrashed`). */
+    pageCrashed?: AgentLoopDeps["pageCrashed"];
     // Self-introspection (chat_metadata): the run's model + its context window + capability list, from the
     // SW's caches. The loop supplies the token/message counts; this only adds the model facts. Optional.
     chatMeta?(): Promise<{ model: string | null; contextWindow: number | null; capabilities: string[] | null } | null>;
@@ -227,6 +229,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         scrubText: deps.scrubText,
         scrubStored: deps.scrubStored,
         cellFacts: deps.cellFacts,
+        pageCrashed: deps.pageCrashed,
         renderFor: deps.renderFor,
         precheck: deps.precheck,
         unrunnable: deps.unrunnable,
