@@ -450,3 +450,25 @@ test("the task tool's await line names the await's cap, the figure TASK_AWAIT_MA
     const { description } = taskTool((d) => d);
     assert.ok(description.includes(`await: wait up to timeout_ms (your estimate, at most ${TASK_AWAIT_MAX_MS / 1000} s) for its result; `), description);
 });
+
+// --- the await's cut text, whole: each of its three endings ---
+
+test("an await stopped at its cap says each ending word for word, as the fixture the panel interview shows holds it", T, async () => {
+    const { awaitCutHead, AWAIT_CUT_ENDINGS } = await import("./fixtures/await-cut-texts.mjs");
+    const cut = TASK_AWAIT_MAX_MS / 1000;
+    reset();
+    const w = world();
+    const a = detachAs(w.runId, "ml.sh");
+    assert.equal(await awaitOut(w.runId, a.id, 600_000), awaitCutHead(a.id, cut) + AWAIT_CUT_ENDINGS.wake);
+    reset(); sync.taskNotifyOnly = true;
+    const q = detachAs(w.runId, "python_exec");
+    assert.equal(await awaitOut(w.runId, q.id, 600_000), awaitCutHead(q.id, cut) + AWAIT_CUT_ENDINGS.none);
+    reset();
+    const e = detachAs(w.runId, "exec", true);
+    assert.equal(await awaitOut(w.runId, e.id, 600_000), awaitCutHead(e.id, cut) + AWAIT_CUT_ENDINGS.turnBound);
+    // At the cap itself the cut text does not apply: only an await asked for MORE than the cap was cut.
+    const f = detachAs(w.runId, "ml.sh");
+    assert.doesNotMatch(await awaitOut(w.runId, f.id, TASK_AWAIT_MAX_MS), /stopped there/);
+    a.end(); q.end(); e.end(); f.end();
+    await endTasks(w.runId);
+});
