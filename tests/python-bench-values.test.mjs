@@ -185,6 +185,8 @@ test("the cap and the placeholder are named exports of python-env", () => {
     assert.equal(typeof env.PY_VAR_REPR_MAX, "number");
     assert.ok(Number.isInteger(env.PY_VAR_REPR_MAX) && env.PY_VAR_REPR_MAX > 8);
     assert.equal(typeof env.PY_VAR_REPR_FAILED, "string");
+    // The grace is time a hostile repr runs unchecked after its deadline: kept short, and raising it is a decision made here.
+    assert.ok(env.PY_VAR_REPR_GRACE_MS > 0 && env.PY_VAR_REPR_GRACE_MS <= 10, `PY_VAR_REPR_GRACE_MS: ${env.PY_VAR_REPR_GRACE_MS}`);
 });
 
 test("the length cap: exactly the cap is shown whole, one more is cut with the ellipsis", { skip, timeout: 180000 }, async () => {
@@ -264,9 +266,11 @@ async function cutInside(setup, body, next, res = "None") {
     } finally { await reset(); } // the object would be cut again in every later listing
 }
 
-test("a pandas option_context inside a cut repr is restored: display.max_colwidth reads 10 after the listing", { skip, timeout: 180000 }, async () => {
+test("a pandas option_context inside a cut repr is restored: display.max_colwidth reads 10 after the listing", { skip, timeout: 180000, todo: GH_152375 }, async () => {
+    // The context manager is kept alive: an abandoned @contextmanager generator's finally runs when GC closes it, which would
+    // restore the option without the `with`'s exit ever running.
     const r = await cutInside("import pandas as pd\npd.set_option('display.max_colwidth', 10)",
-        "        import pandas as pd\n        with pd.option_context('display.max_colwidth', 7):\n            while True: pass",
+        "        import pandas as pd\n        cm = pd.option_context('display.max_colwidth', 7)\n        type(self).keep = cm\n        with cm:\n            while True: pass",
         "print('WIDTH', pd.get_option('display.max_colwidth'))");
     assert.match(r.stdout, /WIDTH 10\b/, JSON.stringify(r));
 });
@@ -276,6 +280,7 @@ test("a DataFrame whose own repr is cut at its deadline leaves pandas' display o
     try {
         const listed = await bench("import pandas as pd\npd.set_option('display.max_rows', 50000)\npd.set_option('display.max_colwidth', 10)\nframe = pd.DataFrame({'a': range(50000)})");
         assert.equal(listed.ok, true, JSON.stringify(listed));
+        assert.equal(byName(listed).frame.repr, PY_VAR_REPR_FAILED, "positive control: its repr was cut");
         const r = await bench("print('OPTS', pd.get_option('display.max_colwidth'), pd.get_option('display.max_rows'))");
         assert.match(r.stdout, /OPTS 10 50000\b/, JSON.stringify(r));
     } finally { await reset(); }
