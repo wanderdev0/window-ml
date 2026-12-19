@@ -16,7 +16,7 @@ import { workerReadonlyMl, derefWhole, fakedMember, fakeToken, FORMS_UNREADABLE 
 import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
-import { forModel, forModelHistory, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forModel, forModelHistory, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
@@ -654,8 +654,12 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
      *  reads itself (pageRead's caps, page-answer-caps.ts): its renders on every kind of run (a render becomes the step's
      *  pointer), its text clipped for the model only while the worker holds the run (`byWorker()` when the answer is in).
      *  Each cut is a `page`/`answer-capped` record in the run's execution log. Declared before `byWorker`, read after. */
-    const fromPage = <T>(env: T, tool: string, args: Record<string, unknown> | undefined): T => capPageAnswer(env, tool, args, (c) => recordRunLog(runId, { level: "warn", subsystem: "page", kind: "answer-capped", reason: c.what,
-        detail: { tool, slot: c.slot, field: c.field, from: c.from, to: c.to } }), byWorker());
+    const fromPage = async <T>(env: T, tool: string, args: Record<string, unknown> | undefined): Promise<T> => {
+        // The text clip cuts off any value it would split (`cutSnapshot`); the step's hook masks what is kept and records it.
+        const mine = byWorker();
+        return capPageAnswer(env, tool, args, (c) => recordRunLog(runId, { level: "warn", subsystem: "page", kind: "answer-capped", reason: c.what,
+            detail: { tool, slot: c.slot, field: c.field, from: c.from, to: c.to } }), mine, mine ? await cutSnapshot() ?? undefined : undefined);
+    };
     /** Whether the worker drives this run NOW: it built it, or was handed it, during this turn included (a navigation onto
      *  a site that may not use window.ml, nav-handover.ts; a person's message from such a site, `userRunAction`). Read at
      *  each decision, never from `p`, which is the turn's start payload: everything the worker does for a run it built
@@ -865,7 +869,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // Nor a stored-value key this run may not claim: the render it rides is read by key in the sidebar.
             const held = await withHeldValuesOnly(seen, runId, runMayClaim(byWorker() ? null : pageValueSession(tabId)));
             // Nor more than the worker takes from a page it reads itself (`fromPage`).
-            return fromPage(held, payload.name, payload.args);
+            return await fromPage(held, payload.name, payload.args);
         };
         if (byWorker() && runsInWorker(p, payload.name)) {
             await ensureLocalTools(runId, p, tabId, tabUrl, pyMedia).catch(() => { /* answered below */ });
@@ -1222,7 +1226,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const rebuild = runRebuilds.get(runId) ?? p.rebuild;
             if (p.crossPage === false || !rebuild) return undefined;
             const r = await adoptOnTab(tabId, runId, rebuild).catch(() => null);
-            return r?.pageInfo ? capPageContext(r.pageInfo, byWorker()) : undefined;
+            return r?.pageInfo ? capPageContext(r.pageInfo, byWorker(), await cutSnapshot() ?? undefined) : undefined;
         };
         /** End the run from its deny card, as Stop does: the controller, and any gate it waits at. */
         const endRun = (): void => {
@@ -1509,6 +1513,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             const shellOffered = byWorker() && !!p.shell;
             // What the survey's members serve reaches it faked (ruling 133), with this run's session's fakes.
             const surveyForms = await sessionFakeForms(runId).catch(() => null);
+            // Each clip of the result cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
+            const cut = await cutSnapshot();
             const w = await guardSurvey(sh, () => evalReadonlyInWorker(args, {
                 ...(snap ? { current: () => current ?? snap({ model: modelNow(), log }) } : {}),
                 // ml.settings: a free read, only in a run the worker built (decided from its record, never the script).
@@ -1516,6 +1522,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 live,
                 signal: abortCtl.signal,
                 ...(shellOffered ? { shell: true } : {}),
+                ...(cut ? { cut } : {}),
             }));
             if (w.kind === "stopped") {
                 recordRunLog(runId, { subsystem: "routing", kind: "readonly-sh-stopped", reason: w.why, detail: { tool: name, calls: sh?.started.length ?? 0 } });
@@ -1644,7 +1651,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // old tab. The model is told as a move between turns tells it, with the new page's context as an arrival's.
                     const liveMove = await applyLiveMove(runId, liveTurn);
                     if (liveMove) {
-                        const info = liveMove.pageInfo ? `\n\nYou are now on the new page:\n${capPageContext(liveMove.pageInfo, byWorker())}` : "";
+                        const info = liveMove.pageInfo ? `\n\nYou are now on the new page:\n${capPageContext(liveMove.pageInfo, byWorker(), await cutSnapshot() ?? undefined)}` : "";
                         (messages as { role: string; content: string }[]).push({ role: "system", content: liveMove.note + info });
                     }
                     // WHAT THIS REQUEST IS FOR: an agent step, in this run's session (see RequestHint).
@@ -1784,7 +1791,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             } : undefined;
                             // What the worker serves the script reaches it faked (ruling 133): its stored columns and settings.
                             const forms = await sessionFakeForms(runId).catch(() => null);
+                            // Each clip of the console cuts off any value it would split; the step's hook masks the model's text, `forStored` the render.
+                            const cut = await cutSnapshot();
                             const out = await runIsolatedExec({
+                                ...(cut ? { cut } : {}),
                                 tabId, runId, js, how: route.how, reason: route.reason, reads, onStream: ctl.stream, tag: ctl.tag, onContext: ctl.onContext, documentId: docNow, sh: !!sh, fs: !!fsCall, view: !!view,
                                 // What the world may ask for while it runs: re-pipes of what it was sent, those stored tables, ml.sh, ml.fs and ml.view.
                                 serve: ctl.guard(isoServer(runId, reads, { deref: wholeDerefFor(runId), holders: valueHolders, columns: (key, names, opts, plan) => readStoredColumns(key, names, opts, forms, plan), ...(sh ? { sh } : {}), ...(fsCall ? { fs: fsCall.fs, fsWrites: EXEC_FS_WRITES } : {}), ...(view ? { view } : {}) })),
@@ -1870,11 +1880,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         const sentTo = navBarrier.isNavigating(tabId) ? undefined : await documentOn(tabId);
                         if (name === "navigate") { const to = navDest(String((args as { url?: unknown }).url ?? "")); namedNav = to ? unfragmented(to.href) : undefined; }
                         /** The destination's pageInfo, unless it came from the document this call left. */
-                        const takeInfo = (): string | undefined => {
+                        const takeInfo = async (): Promise<string | undefined> => {
                             const r = readoptPageInfo.get(tabId); readoptPageInfo.delete(tabId);
                             // The destination's own text, folded into this call's result: held as the call's answer is.
                             if (!r || (sentTo !== undefined && r.doc === sentTo)) return undefined;
-                            const info = capPageContext(r.info, byWorker());
+                            const info = capPageContext(r.info, byWorker(), await cutSnapshot() ?? undefined);
                             if (info !== undefined && info !== r.info) recordRunLog(runId, { level: "warn", subsystem: "page", kind: "answer-capped", reason: "result",
                                 detail: { tool: "pageInfo", slot: "envelope", field: "pageInfo", from: r.info.length, to: UI_OUT_CAP } });
                             return info;
@@ -1898,8 +1908,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 // The page navigated out from under the call. Its pageInfo may already be here (a fast
                                 // re-adopt beat us); else engage the barrier and wait for it (bounded by the barrier's
                                 // own timeout, then a generic "still loading" note).
-                                let info = takeInfo();
-                                if (!info) { navBarrier.noteNavigating(tabId, sentTo); await navBarrier.whenReady(tabId); info = takeInfo(); }
+                                let info = await takeInfo();
+                                if (!info) { navBarrier.noteNavigating(tabId, sentTo); await navBarrier.whenReady(tabId); info = await takeInfo(); }
                                 const arrived = await passArrival(call ? seqBase + call.seq : undefined);
                                 if (arrived) info = arrived.text;
                                 hasNavigated = true;   // the run moved pages → the terminal result must fan to the new page
@@ -1921,7 +1931,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 addSub(v.subUsage);
                                 return { vres: v.content, vimg: v.image, vimgLabel: v.imageLabel, vfeedback: v.feedback };
                             }
-                            const venv = fromPage(await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, ...payload } }).catch(() => null), name, args) as Partial<import("../contract").PageToolEnvelope> | null;
+                            const venv = await fromPage(await delegateSend(tabId, { type: "RUN_TOOL_IN_PAGE", payload: { runId, ...payload } }).catch(() => null), name, args) as Partial<import("../contract").PageToolEnvelope> | null;
                             if (!venv) return { vres: "" };
                             addSub(venv.subUsage);
                             return { vres: venv.result || "", vimg: venv.image, vimgLabel: venv.imageLabel, vfeedback: venv.feedback };
@@ -1949,7 +1959,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 }
                                 // Where it landed may hold the run (nav-arrival.ts): the model reads the hold, or the person's answer.
                                 const arrived = stalled ? undefined : await passArrival(call ? seqBase + call.seq : undefined);
-                                const info = arrived || stalled ? undefined : takeInfo();
+                                const info = arrived || stalled ? undefined : await takeInfo();
                                 if (arrived) env.result = `${env.result || ""}\n\n${arrived.text}`;
                                 if (info) env.result = `${env.result || ""}\n\nYou are now on the new page:\n${info}`;
                                 // verify → fold a view of the DESTINATION page into the result, captured on the NEW
@@ -2117,11 +2127,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 // would wipe the output the user just watched stream in.
                                 const kept = r.logs.join("\n");
                                 const stdout = r.dropped ? `${kept}\n${ceilingNote(r.dropped)}` : kept;   // past the ceiling, its last line says so
-                                const seen = Math.min(kept.length, CDP_EXEC_CAP);
+                                // The panel's clips cut where they split no secret, as the console's clip in `cdpEval` did.
+                                const cut = (await cutSnapshot()) ?? undefined;
+                                const seen = kept.length > CDP_EXEC_CAP && cut ? cut(kept, CDP_EXEC_CAP, "head") : Math.min(kept.length, CDP_EXEC_CAP);
                                 // The main-world fallback never detaches either: an estimate it was given is said to be ignored.
                                 const ignored = byWorker() && execExpectMs((args as { expect_ms?: unknown }).expect_ms) !== null ? `\n\n${EXEC_EXPECT_IGNORED_NOTE}` : "";
-                                return { result: r.text + ignored, renderIn: env.renderIn,
-                                    renderOut: { type: "exec-out", stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(CDP_EXEC_CAP)), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP) } : {}), seen, value: r.value } };
+                                return { result: r.text + ignored, renderIn: env.renderIn, ...(r.redactions ? { redactions: r.redactions } : {}), ...(r.scrubbed ? { scrubbed: r.scrubbed } : {}),
+                                    renderOut: { type: "exec-out", stdout: clipHeadTail(stdout, UI_OUT_CAP, panelHead(CDP_EXEC_CAP), cut), ...(stdout.length > UI_OUT_CAP ? { capture: clipOut(stdout, UI_OUT_CAP, cut) } : {}), seen, value: r.value } };
                             }
                             // An error the page's world shaped (the script threw in it) carries the page-world heading like a result does.
                             const failure = `${env.result || ""}\n\n${r.error}`;

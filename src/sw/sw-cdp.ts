@@ -10,6 +10,8 @@ import { noteRunMechanic } from "./sw-runs";
 import { coveredBy, onPrivacyChange, PRIVACY_REFUSAL, privacyRefusal, tabCovered } from "./sw-privacy";
 import { cdpClickPlan, cdpTypePlan } from "../input-dispatch";
 import { topFrame } from "./top-frame";
+import { cutSnapshot, forModel, forPerson, redactedNote } from "./sw-scrub";
+import type { RedactionCut } from "../secret-registry";
 
 /** Is the `debugger` permission held? It's declared at INSTALL time (in `permissions`, not optional) —
  *  Chrome forbids `debugger` as a runtime-optional grant (`permissions.request` rejects it: "Only permissions
@@ -251,7 +253,7 @@ export async function mainWorldContext(tabId: number): Promise<number | undefine
  *  main-world context is resolved, the document checked after, and every evaluate names that context, so a navigation
  *  (the page can force this path, then navigate) never runs the approved code on another document. See
  *  docs/spec/EXEC_STRICT_CSP.md. */
-export async function cdpEval(tabId: number, documentId: string, source: string, onStream?: (text: string, ts?: number) => void): Promise<{ ok: true; value: string; logs: string[]; dropped: number; text: string } | { error: string; needsPermission?: true; pageShaped?: true }> {
+export async function cdpEval(tabId: number, documentId: string, source: string, onStream?: (text: string, ts?: number) => void): Promise<{ ok: true; value: string; logs: string[]; dropped: number; text: string; redactions?: RedactionCut[]; scrubbed?: { counts: Record<string, number>; key: string } } |{ error: string; needsPermission?: true; pageShaped?: true }> {
     const at = await ensureDebuggerAttached(tabId);   // reuses a live attachment; attach/detach is the dominant per-exec cost on a strict page
     // Privacy mode's refusal is the fixed text alone: wrapped, it would send the model looking for a DevTools window.
     if ("error" in at && at.error === PRIVACY_REFUSAL) return { error: at.error };
@@ -364,10 +366,16 @@ ${inner}
         const dropped = out && typeof out.dropped === "number" ? out.dropped : 0;
         // Prefix captured console output onto the value, exactly like the main-world path's `withLogs`; past the ceiling
         // the model is told after its clip.
-        const combined = pageWorldResult(logs.length ? `console:\n${clipOut(logs.join("\n"), CAP)}${dropped ? `\n${ceilingNote(dropped)}` : ""}\n\nvalue: ${value}` : value);
+        // The clip is cut where it splits no secret (`cutSnapshot`; none read, the plain clip), and `text` is masked here,
+        // since it is read before the loop's hook: in ONE pass over the config's secrets and the registry (`forModel`), so a
+        // registered value inside the API key or the server's URL cannot split it into pieces a later pass would not match.
+        // What this scrub cut rides to the hook (`redactions`, `scrubbed`), so the run log keeps one record for the call.
+        const cut = await cutSnapshot();
+        const combined = pageWorldResult(logs.length ? `console:\n${clipOut(logs.join("\n"), CAP, cut ?? undefined)}${dropped ? `\n${ceilingNote(dropped)}` : ""}\n\nvalue: ${value}` : value);
+        const s = await forModel(combined);
         // `logs`/`value` come back structurally too, so the caller can build the same rendered Out cell the
         // main-world exec produces (console / value sections) instead of leaving the CSP-blocked error render.
-        return { ok: true, value, logs, dropped, text: combined };
+        return { ok: true, value, logs, dropped, text: s.text + redactedNote(s.counts), ...(s.cuts.length ? { redactions: s.cuts } : {}), ...(s.changed ? { scrubbed: { counts: s.counts, key: forPerson(combined) } } : {}) };
     } catch (e) {
         if (e === CAPPED) return { error: CDP_EXEC_CAPPED_TEXT };
         return { error: `The CDP exec failed (${(e as Error)?.message || e}).` };

@@ -221,7 +221,18 @@ Each is a test or a row a builder writes.
    namespace comes back.
 4. **Truth to the model.** After a session resumes, the model is told in one line whether its namespace was restored or
    lost, true or absent. "Restored" only after a restore passed the MAC, the guard and the repairs, never on the cheap
-   check (below) alone. What is lost by design (open file objects, JS references, pending tasks) is stated once. The
+   check (below) alone. What is lost by design is stated once: JS references, pending tasks, and the filesystem
+   state Emscripten keeps in JS rather than in the heap. That last is: every file and directory a cell wrote outside
+   the files mount (`/tmp`, `/home/pyodide`, its working directory, the root), symlinks, the working directory itself
+   (it resets to `/home/pyodide`), and open file handles (dead after the restore, Conditions 8). Measured 2026-12-19
+   in Node on the shipped core, the slice 0 boot route: a whole-HEAP8 image restored into a fresh boot; files
+   written to `/tmp`, `/home/pyodide` and `/` were absent after it, and a 64 KiB marker written to `/tmp` had no
+   copy in the heap (the scripts are not committed). A package loaded after boot is lost the same way unless the
+   restoring boot loads it again: measured with pytz, pure Python, so the layout guard passed, `import pytz` worked
+   from the heap, and the first `pytz.timezone(…)` raised `UnknownTimeZoneError` and `import pytz.reference`
+   `ModuleNotFoundError`; with the same load replayed before the overwrite, both worked. So the binding's load list
+   (2), not the layout guard, is what makes the replay in (7) complete, and slice 0's harness replays only the
+   boot's fixed set, never a load made during the run. The
    facts the line carries: `restored` with the time the image was taken, or `lost` with one reason from a CLOSED,
    coarse set: `not-saved` (no image was taken), `refused` (an image existed and failed a check), `removed` (evicted,
    deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `memory`,

@@ -18,7 +18,7 @@ function cdpPage() {
     const names = ["log", "info", "warn", "error", "debug", "table", "dir", "group", "groupEnd", "count", "time", "timeEnd"];
     const ctx = vm.createContext({ console: Object.fromEntries(names.map((k) => [k, sink(k)])), setTimeout, Date });
     globalThis.chrome = {
-        storage: { local: { get: async () => ({}), set: async () => {} } },   // no privacy mode stored (sw-privacy.ts reads it; absent is off)
+        storage: { local: { get: async () => ({}), set: async () => {} }, sync: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {} } },   // no privacy mode stored (sw-privacy.ts reads it; absent is off); the default config, which cdpEval's scrub reads
         permissions: { contains: async () => true },
         webNavigation: { getFrame: async () => ({ documentId: "doc-7", frameId: 0 }) },
         debugger: {

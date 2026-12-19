@@ -215,7 +215,7 @@ const exec = { name: "exec", args: { js: PAGE_JS } };
  * @returns the worker, the run id, `turns()` (how many turns have ended), `pageCalls(tab)`, `lastBody()`, `script`, and
  *   `tabs` (the open tabs, which a test may close)
  */
-async function settled({ first = [exec], onExec, onAdopt, indexedDB, onTabsGet } = {}) {
+async function settled({ first = [exec], onExec, onAdopt, indexedDB, onTabsGet, local } = {}) {
     const script = [...first, null];
     let bg;
     const tabs = [
@@ -228,6 +228,7 @@ async function settled({ first = [exec], onExec, onAdopt, indexedDB, onTabsGet }
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off" },
         ...(indexedDB ? { indexedDB } : {}),
         ...(onTabsGet ? { onTabsGet } : {}),
+        ...(local ? { local } : {}),
         openTabs: tabs,
         onFetch: async (call) => {
             if (call.url.endsWith("/api/models")) return jsonResponse({ data: [{ id: "m" }] });
@@ -732,11 +733,11 @@ test("control, no move: once the run's tab leaves its start origin, a read of it
  * `release()`; the move is asked for while it is out.
  * @returns the run (as `settled`), the turn's promise, and `release`
  */
-async function heldTurn({ steps = [exec, exec], onAdopt } = {}) {
+async function heldTurn({ steps = [exec, exec], onAdopt, local } = {}) {
     let release;
     const held = new Promise((res) => { release = res; });
     let first = true;
-    const r = await settled({ first: [], onAdopt, onExec: (t) => (t === 7 && first ? (first = false, held.then(() => ({ result: "ran on 7" }))) : { result: `ran on ${t}` }) });
+    const r = await settled({ first: [], onAdopt, local, onExec: (t) => (t === 7 && first ? (first = false, held.then(() => ({ result: "ran on 7" }))) : { result: `ran on ${t}` }) });
     r.script.unshift(...steps);
     const turn = r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "go on", surface: "hud" });
     assert.ok(await until(() => r.pageCalls(7) === 1), "the turn's first page call is out on tab 7");
@@ -904,4 +905,25 @@ test("session.resume of a run whose turn is running is refused as a conflict, an
     assert.equal(res.result?.error?.code, "conflict", "refused: a running session is moved, not resumed");
     assert.equal(adopts(), 0, "nothing was adopted on the target");
     release(); await turn;
+});
+
+// --- the page context a live move lands with, clipped by the worker (sw-run-host.ts, the live move's note) ---
+
+const REGISTERED = "#$%&*()!~@^#$%&*()!~";
+/** Whether any character of {@link REGISTERED} (none of them in filler, a marker or a note) is in `text`. */
+const leaksRegistered = (text) => [...String(text)].some((c) => "#$%&*()!~@^".includes(c));
+
+test("a live move's page context leaves no fragment of a registered value its clip would split", T, async () => {
+    const head = `URL: ${OTHER_URL}\n`;
+    for (const d of [1, 10, REGISTERED.length - 1]) {
+        // The value starts `d` characters before the clip at UI_OUT_CAP (12,000).
+        const long = `${head}${"a".repeat(12000 - head.length - d)}${REGISTERED}${"b".repeat(60)}`;
+        const r = await heldTurn({ local: { ml_secret_registry: [{ name: "REG", value: REGISTERED }] }, onAdopt: (t) => ({ pageInfo: t === 8 ? long : "" }) });
+        await r.bg.send({ type: "MOVE_RUN", payload: { runId: r.hash } }, hudOn(8));
+        r.release();
+        await turnEnds(r);
+        const notes = (modelBodies(r.bg).at(-1)?.messages ?? []).filter((m) => m.role === "system" && /You are now on the new page:/.test(String(m.content)));
+        assert.equal(notes.length, 1, `d=${d}: control: the live move's page context reached the model`);
+        assert.ok(!leaksRegistered(notes[0].content), `d=${d}: no fragment: ${JSON.stringify(String(notes[0].content).slice(-200))}`);
+    }
 });
