@@ -73,12 +73,13 @@ const shape = (fields: Record<string, Check>, required: readonly string[] = []):
     return null;
 };
 
+/** Made at the first measure: the page script imports this module for the nesting check alone, never a byte count. */
+let utf8: TextEncoder | undefined;   // state: cache
 /** UTF-8 bytes of a string, or of a value as JSON (what the offer and the card are built from); a value JSON cannot
  *  write counts as over every bound. */
-const utf8 = new TextEncoder();
 const byteSize = (v: unknown): number => {
-    if (typeof v === "string") return utf8.encode(v).length;
-    try { const s = JSON.stringify(v); return s === undefined ? 0 : utf8.encode(s).length; } catch { return Infinity; }
+    if (typeof v === "string") return (utf8 ??= new TextEncoder()).encode(v).length;
+    try { const s = JSON.stringify(v); return s === undefined ? 0 : (utf8 ??= new TextEncoder()).encode(s).length; } catch { return Infinity; }
 };
 /** A check that also bounds the value's size in bytes. */
 const within = (max: number, check: Check): Check => (v, at) => check(v, at) ?? (byteSize(v) > max ? `${at} is longer than ${max} bytes` : null);
