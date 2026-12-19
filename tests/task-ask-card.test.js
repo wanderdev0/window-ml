@@ -34,6 +34,7 @@ async function detached(hash, asks = []) {
     await w.tick();
     return w;
 }
+// The command's copy button is part of the facts; "no buttons" means no answer.
 const cards = (w) => [...w.shadow.querySelectorAll(".task-ask-card:not(.leaving)")];
 const posts = (w) => { const p = []; w.window.postMessage = (d) => p.push(d); return () => p.filter((m) => m.__mlSidebarApp === "approval"); };
 
@@ -90,7 +91,7 @@ test("a task ask with no task.seq is drawn with no buttons and answers nothing: 
     const sent = posts(w);
     const [card] = cards(w);
     assert.ok(card, "still drawn, so the person sees what waits");
-    assert.equal(card.querySelectorAll("button").length, 0);
+    assert.equal(card.querySelectorAll(".appr-btn").length, 0);
     card.click();
     await w.tick();
     assert.equal(sent().length, 0);
@@ -98,7 +99,7 @@ test("a task ask with no task.seq is drawn with no buttons and answers nothing: 
 
 test("an ask with a malformed id is drawn with no buttons", async () => {
     const w = await detached("tac6", [ask({ id: "not-an-ask-id" })]);
-    assert.equal(cards(w)[0].querySelectorAll("button").length, 0);
+    assert.equal(cards(w)[0].querySelectorAll(".appr-btn").length, 0);
 });
 
 // --- several at once ---
@@ -146,7 +147,7 @@ test("past its expiry the card keeps its place and its expiry line, with no butt
     const w = await detached("tac9", [ask({ raisedAt: Date.now() - 400_000, expiresAt: Date.now() - 100_000 })]);
     const [card] = cards(w);
     assert.ok(card);
-    assert.equal(card.querySelectorAll("button").length, 0);
+    assert.equal(card.querySelectorAll(".appr-btn").length, 0);
     assert.match(card.textContent, /If no one answers by \d\d:\d\d, this call does not run\./);
     assert.doesNotMatch(card.textContent, /No one answered in time|can no longer be answered|Denied/);
 });
@@ -156,7 +157,7 @@ test("the card's own timer takes the buttons away at expiresAt", async () => {
     assert.ok(cards(w)[0].querySelector(".appr-btn.yes"), "before expiry it can be answered");
     await new Promise((r) => setTimeout(r, 400));
     await w.tick();
-    assert.equal(cards(w)[0].querySelectorAll("button").length, 0);
+    assert.equal(cards(w)[0].querySelectorAll(".appr-btn").length, 0);
 });
 
 test("a far expiresAt is not taken as already past", async () => {
