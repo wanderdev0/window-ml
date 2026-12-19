@@ -1,9 +1,9 @@
 // task-ask-deck-rules.test.mjs — the deck's pure rules (src/task-ask-deck.ts): which task's card is in front and in what
 // order the rest follow, when a press on a card's button may send, and the time left a card shows (docs/spec/ASYNC_CALLS.md,
-// "The card"; slice 2b-B). The deck itself, its navigation and its DOM are tests/task-ask-deck.test.js.
+// "The card"; slice 2b-B), and when the deck must next redraw on its own. The deck itself, its navigation and its DOM are tests/task-ask-deck.test.js.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-const { deckOrder, deckAccepts, deckTimeLeft, DECK_INPUT_HOLD_MS } = await import("../src/task-ask-deck.ts");
+const { deckOrder, deckAccepts, deckTimeLeft, deckWake, DECK_INPUT_HOLD_MS } = await import("../src/task-ask-deck.ts");
 
 const T0 = 1_766_137_200_000;
 let n = 0;
@@ -114,4 +114,52 @@ test("time left is never negative and never '0 s left': at or past expiresAt it 
 
 test("a malformed expiresAt shows no time left", () => {
     for (const bad of [undefined, "soon", NaN, Infinity]) assert.equal(deckTimeLeft(bad, T0), null);
+});
+
+// --- when the deck next redraws on its own ---
+
+// `deckWake` is read after a draw, at the effect's own clock: the draw decided whether the card's answers were open, and
+// a card drawn open whose expiresAt passed before the effect ran must redraw at once (main's run 50493888038: the first
+// card has no hold, the effect saw `due <= now`, armed nothing, and the expired card kept its buttons for good).
+
+test("a card drawn open whose expiresAt has passed by the effect's clock wakes at once: 0 ms, held or not", () => {
+    assert.equal(deckWake({ now: T0 + 5, due: T0, held: false, changedAt: -Infinity, drawnOpen: true }), 0);
+    assert.equal(deckWake({ now: T0, due: T0, held: false, changedAt: -Infinity, drawnOpen: true }), 0, "at expiresAt exactly");
+    assert.equal(deckWake({ now: T0 + 5, due: T0, held: true, changedAt: T0, drawnOpen: true }), 0);
+});
+
+test("a card drawn closed whose expiresAt has passed wakes for nothing", () => {
+    assert.equal(deckWake({ now: T0 + 5, due: T0, held: false, changedAt: -Infinity, drawnOpen: false }), undefined);
+});
+
+test("no 0 ms loop: the wake after a card drawn open past its due redraws it closed, and that draw wakes for nothing", () => {
+    const first = deckWake({ now: T0 + 5, due: T0, held: false, changedAt: -Infinity, drawnOpen: true });
+    assert.equal(first, 0);
+    // The redraw that wake causes: now >= due, so the card is drawn with no answers.
+    const second = deckWake({ now: T0 + 6, due: T0, held: false, changedAt: -Infinity, drawnOpen: T0 + 6 < T0 });
+    assert.equal(second, undefined);
+});
+
+test("the hold alone: a held card with no expiresAt wakes at the hold's end", () => {
+    assert.equal(deckWake({ now: T0 + 100, due: undefined, held: true, changedAt: T0, drawnOpen: true }), DECK_INPUT_HOLD_MS - 100);
+});
+
+test("under a minute the card wakes at the next whole second of time left, or at expiresAt if sooner", () => {
+    assert.equal(deckWake({ now: T0, due: T0 + 2500, held: false, changedAt: -Infinity, drawnOpen: true }), 500);
+    assert.equal(deckWake({ now: T0, due: T0 + 3000, held: false, changedAt: -Infinity, drawnOpen: true }), 1000);
+    assert.equal(deckWake({ now: T0, due: T0 + 250, held: false, changedAt: -Infinity, drawnOpen: true }), 250);
+});
+
+test("from a minute up the card wakes at the next whole minute of time left", () => {
+    assert.equal(deckWake({ now: T0, due: T0 + 125_000, held: false, changedAt: -Infinity, drawnOpen: true }), 5000);
+    assert.equal(deckWake({ now: T0, due: T0 + 120_000, held: false, changedAt: -Infinity, drawnOpen: true }), 60_000);
+});
+
+test("held with an expiresAt: the sooner of the hold's end and the time left's next change", () => {
+    assert.equal(deckWake({ now: T0 + 100, due: T0 + 100 + 2500, held: true, changedAt: T0, drawnOpen: true }), 300);
+    assert.equal(deckWake({ now: T0 + 100, due: T0 + 100 + 120, held: true, changedAt: T0, drawnOpen: true }), 120);
+});
+
+test("no expiresAt and no hold: nothing to wake for", () => {
+    assert.equal(deckWake({ now: T0, due: undefined, held: false, changedAt: -Infinity, drawnOpen: true }), undefined);
 });
