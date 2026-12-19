@@ -113,6 +113,16 @@ test("a host with no answersRest member draws no Deny-the-rest button", async ()
     });
 });
 
+test("a host whose answersRest returns a truthy non-true value (1, \"true\") draws no Deny-the-rest button", async () => {
+    for (const v of [1, "true"]) {
+        const host = { ...extensionServices, answersRest: () => v, answerApproval() {} };
+        await withHost(host, async (card) => {
+            assert.ok(card.querySelector(".appr-btn.no"), `Deny is still drawn (answersRest → ${JSON.stringify(v)})`);
+            assert.equal(card.querySelector(".task-ask-rest"), null, `answersRest → ${JSON.stringify(v)} drew Deny-the-rest`);
+        });
+    }
+});
+
 test("the extension's own services report answersRest(hash) === true", () => {
     assert.equal(typeof extensionServices.answersRest, "function", "answersRest is not a member of extensionServices");
     assert.equal(extensionServices.answersRest(HASH), true);
