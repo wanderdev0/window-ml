@@ -28,6 +28,8 @@ import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDe
 import { askSiteIn } from "../ask-site";
 import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
+// The caps live in task-asks.ts; re-exported for the tests that destructure them from this module's namespace.
+export { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
  *  taken after the wait is not simultaneous with one taken before. A refusal that waited for nobody (`unattended`, and
