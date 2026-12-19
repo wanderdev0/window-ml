@@ -23,7 +23,7 @@ import { expandPointers, execCodeIn } from "../pointers/pointer-macro";
 import { formatReadonlyExec } from "../agent/approval";
 import { descriptorFor } from "../tools/render-descriptor";
 import { outputCapEscalated } from "../contract/contract-pointers";
-import { errText } from "../dom/dom";
+import { errText, type RawCut } from "../dom/dom";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { MlTool } from "../contract/contract-agent";
 import type { RenderDescriptor } from "../contract/contract-render";
@@ -51,6 +51,9 @@ export interface WorkerReadonlyDeps {
     live?: LiveOutput;
     /** The run is offered `ml.sh` (the prompt's shell clause: the run's `shell`, set from `shellOffered` at its start): a budget trip names it. */
     shell?: boolean;
+    /** Where the scrub after the call would cut each clip of the result (sw-scrub.ts `cutSnapshot`): absent, the clips
+     *  cut at their caps. */
+    cut?: RawCut;
 }
 
 /** The outcome. `answered`: auto-approved, with the result the page path would have produced. `needs-page`: delegate
@@ -133,7 +136,7 @@ export async function evalReadonlyInWorker(args: Record<string, unknown>, deps: 
         const ro = await evalReadonly(code, null, deps.ml ?? {}, undefined, { realm: "worker", current,
             onLog: out ? out.push : undefined, signal: deps.signal, meter, ...(deps.shell ? { shell: true } : {}) });
         out?.settle();
-        const { result, render } = formatReadonlyExec(ro.value, ro.logs, ro.prints, ro.dropped, args.maxChars);
+        const { result, render } = formatReadonlyExec(ro.value, ro.logs, ro.prints, ro.dropped, args.maxChars, undefined, deps.cut);
         const { in: renderIn, out: renderOut } = descriptorFor(deps.tool, { result, render, ...(deps.tool ? {} : { renderIn: codeIn }) }, args);
         return { kind: "answered", result, renderIn, renderOut, cell: noteOf(meter) };
     } catch (e) {

@@ -17,6 +17,22 @@ export const REGISTRY_MIN_VALUE = 8;
 /** The most characters a value may have: the margins and the base64 forms grow with it. */
 export const REGISTRY_MAX_VALUE = 512;
 
+/** The longest form {@link valueForms} builds from a value {@link entryRefusal} admits ({@link REGISTRY_MAX_VALUE} code
+ *  points): its percent-encoding, twelve characters for each code point four UTF-8 bytes long. The floor of a clip's
+ *  window ({@link scrubClip}), so the window does not depend on what is registered. */
+export const REGISTRY_FORM_MAX = 12 * REGISTRY_MAX_VALUE;
+
+/**
+ * W for a clip: one less than the floor or, when longer, the longest thing any matcher matches now ({@link margin}: a
+ * config field, or a stored entry over the cap, which {@link registrySubs} does not recheck).
+ * @param subs the registered forms
+ * @param secrets the config fields' forms
+ * @returns W
+ */
+function clipW(subs: readonly RegistrySub[], secrets: readonly SecretSub[]): number {
+    return Math.max(REGISTRY_FORM_MAX, margin(subs, secrets)) - 1;
+}
+
 /** What a name looks like: it is written into model-facing text, so it is held to a plain slug. */
 export const REGISTRY_NAME = /^[A-Z0-9_]{1,40}$/;
 
@@ -491,6 +507,109 @@ export function scrubRange(window: string, from: number, to: number, subs: reado
     }
     if (pos < hi) out += window.slice(pos, hi);
     return { text: out, counts, tokens: tokenCount };
+}
+
+/** A clip of a text {@link scrubClip} made: the kept text, scrubbed, and where it came from in the raw text. */
+export interface ScrubClip {
+    /** what is kept, scrubbed, at most the clip's length */
+    text: string;
+    /** the raw span the kept text covers, [from, to): a clip note counts `to - from` of `whole` */
+    from: number;
+    to: number;
+    /** the raw text's length */
+    whole: number;
+    /** the raw window the scrub read, [start, end): bounded by the clip and W, never the whole of a long text */
+    read: [number, number];
+    /** how many kept merged spans named each registered name: the record names only what the kept text shows */
+    counts: Record<string, number>;
+    /** how many kept spans wrote the GitHub token's marker */
+    tokens: number;
+    /** where each named marker landed in `text` */
+    cuts: RedactionCut[];
+}
+
+/**
+ * A head or tail clip of `n` characters, scrubbed, that never leaves a fragment of a secret and never reads past a
+ * window around its cut, however long the text (the clip-before-scrub plan, slice A).
+ *
+ * W is one less than {@link REGISTRY_FORM_MAX}, or than the longest thing any matcher matches when that is longer
+ * ({@link margin}: a config field's form, known only now; a stored entry over the cap): never less than any match, and
+ * the same whatever an admitted value is (`clipW`). Whether
+ * a character is in a hit is decided by at most W characters after it, and, for a token, the 265 before it: so hits are
+ * found on a window W past the cut (a head) or W before it (a tail, which reads the lookbehind too), and are the hits the
+ * whole text has wherever they could reach the cut.
+ *
+ * Head: the cut D = min(n, M) moves back to the start of any merged hit group holding it, raw[0, D) is scrubbed, and
+ * the result is cut again at `n` scrubbed characters, before any group whose markers would cross it: a marker can be
+ * longer than its value. Nothing past D is read into the kept text, so a marker shorter than its value pulls nothing
+ * forward. Tail: the mirror, keeping raw[S, M).
+ * @param raw the text as the tool wrote it
+ * @param n the clip, in characters of the kept (scrubbed) text
+ * @param side which end is kept
+ * @param secrets the config fields' forms (`secretsOf`), or none (the person's key keeps them)
+ * @param subs the registered forms (`registrySubs`), from the same read as `secrets`
+ * @param tokens whether to match the GitHub token's shape
+ * @returns the kept text and its raw span
+ */
+export function scrubClip(raw: string, n: number, side: "head" | "tail", secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens = true): ScrubClip {
+    const M = raw.length, W = clipW(subs, secrets), cap = Math.max(0, Math.floor(n));
+    const lo = side === "head" ? 0 : Math.max(0, M - cap - W), hi = side === "head" ? Math.min(M, cap + W) : M;
+    const groups = mergeHits(shapeHits(raw.slice(lo, hi), secrets, subs, tokens)).map((g) => ({ ...g, start: g.start + lo, end: g.end + lo }));
+    // The raw span to scrub, moved off any group that holds its cut: dropped whole, never shown in part.
+    let a = 0, b = M;
+    if (side === "head") b = cutPastHits(Math.min(cap, M), groups);
+    else { a = Math.max(0, M - cap); for (const g of groups) if (g.start < a && a < g.end) a = g.end; }
+    // The span as pieces: raw text, or one group's markers, each with its raw span.
+    const pieces: { start: number; end: number; text: string; group?: Merged }[] = [];
+    let pos = a;
+    for (const g of groups) {
+        if (g.end <= a || g.start >= b) continue;
+        if (g.start > pos) pieces.push({ start: pos, end: g.start, text: raw.slice(pos, g.start) });
+        pieces.push({ start: g.start, end: g.end, text: g.writes.map((w) => w.put).join(""), group: g });
+        pos = g.end;
+    }
+    if (pos < b) pieces.push({ start: pos, end: b, text: raw.slice(pos, b) });
+    // The second cut, at `n` scrubbed characters: raw text is cut where it stands, a group is kept whole or not at all.
+    const kept: typeof pieces = [];
+    let room = cap;
+    for (const p of side === "head" ? pieces : [...pieces].reverse()) {
+        if (p.text.length <= room) { kept.push(p); room -= p.text.length; continue; }
+        if (!p.group && room > 0) kept.push(side === "head" ? { start: p.start, end: p.start + room, text: p.text.slice(0, room) } : { start: p.end - room, end: p.end, text: p.text.slice(p.text.length - room) });
+        break;
+    }
+    if (side === "tail") kept.reverse();
+    const counts: Record<string, number> = {};
+    const cuts: RedactionCut[] = [];
+    let text = "", tokenCount = 0;
+    for (const p of kept) {
+        if (!p.group) { text += p.text; continue; }
+        for (const w of p.group.writes) {
+            if (w.name && w.put === `[REDACTED:${w.name}]`) cuts.push([text.length, w.name]);
+            text += w.put;
+            if (w.name) counts[w.name] = (counts[w.name] ?? 0) + 1; else if (w.rank === 0) tokenCount++;
+        }
+    }
+    const from = kept.length ? kept[0].start : side === "head" ? 0 : M, to = kept.length ? kept[kept.length - 1].end : from;
+    return { text, from, to, whole: M, read: [lo, hi], counts, tokens: tokenCount, cuts };
+}
+
+/**
+ * The head and the tail of one text, each a {@link scrubClip}; when their windows meet, the whole text scrubbed once
+ * ({@link scrubAll}), which the caller clips as it did before (no value is then cut in part: every hit is whole).
+ * @param raw the text
+ * @param head the head's clip
+ * @param tail the tail's clip
+ * @param secrets the config fields' forms, or none
+ * @param subs the registered forms, from the same read
+ * @returns both ends, or the whole text scrubbed
+ */
+export function scrubClipEnds(raw: string, head: number, tail: number, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): { head: ScrubClip; tail: ScrubClip } | { whole: ScrubClip } {
+    const W = clipW(subs, secrets);
+    if (raw.length <= head + tail + 2 * W) {
+        const r = scrubAll(raw, secrets, subs);
+        return { whole: { text: r.text, from: 0, to: raw.length, whole: raw.length, read: [0, raw.length], counts: r.counts, tokens: r.tokens, cuts: r.cuts } };
+    }
+    return { head: scrubClip(raw, head, "head", secrets, subs), tail: scrubClip(raw, tail, "tail", secrets, subs) };
 }
 
 /**
