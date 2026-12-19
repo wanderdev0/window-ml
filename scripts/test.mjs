@@ -28,7 +28,8 @@ import { askedFrom, shouldArm } from "./test-live-arm.mjs";
 import { ALL, GENRES } from "./test-genres.mjs";
 import { acquire } from "./test-slot.mjs";
 import { watchRunner } from "./watch-runner.mjs";
-import { baselineCount, baselineRefusal, buildBaseline, finishRun, readBaseline, readHistory } from "./test-times.mjs";
+import { baselineCount, baselineRefusal, buildBaseline, finishRun, parseRun, readBaseline, readHistory } from "./test-times.mjs";
+import { flakeHintLines } from "./ci-flaky.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -243,12 +244,23 @@ function runFiles(list) {
     const reporterArgs = rfile ? ["--test-reporter=spec", "--test-reporter-destination=stdout",
         `--test-reporter=${path.join(ROOT, "scripts", "test-times-reporter.mjs")}`, `--test-reporter-destination=${rfile}`] : [];
     const genreOf = (f) => Object.entries(GENRES).find(([n, g]) => n !== "core" && g.files.includes(path.basename(f)))?.[0] ?? "core";
+    // After a failing run, the command that asks CI's history whether each failure is a known flake. Printed, never run: no network,
+    // no effect on the exit code (scripts/ci-flaky.mjs).
+    const flakeHint = (reporterText) => {
+        try {
+            const titles = [...parseRun(reporterText, ROOT, genreOf).values()].flatMap((f) => f.tests.filter((t) => !t.ok).map((t) => t.name));
+            const lines = flakeHintLines(titles);
+            if (lines.length) console.log("\n" + lines.join("\n"));
+        } catch { /* advice only */ }
+    };
     const timings = () => {
         if (!rfile) return;
         try {
             let head = "";
             try { head = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim(); } catch { /* no git */ }
-            finishRun({ reporterText: readFileSync(rfile, "utf8"), root: ROOT, genreOf, head });
+            const reporterText = readFileSync(rfile, "utf8");
+            finishRun({ reporterText, root: ROOT, genreOf, head });
+            flakeHint(reporterText);
         } catch { /* advice only */ }
         try { rmSync(tdir, { recursive: true, force: true }); } catch { /* left in tmp */ }
     };
