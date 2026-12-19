@@ -204,3 +204,32 @@ test("a run snapshot written without pageTools (the code before it) resumes with
     assert.ok(now?.p, "the resumed run's snapshot is there mid-turn");
     assert.equal((now.p.pageTools?.tools ?? []).length, 0, "no page tools held");
 });
+
+// --- a page's own START_RUN cannot claim page tools ---
+
+test("a page's START_RUN carrying pageTools, at the top level or inside rebuild, has it removed: only the worker's read writes it", async () => {
+    const deep = () => new Proxy(function () {}, { get: (_t, k) => (k === "then" ? undefined : k === Symbol.toPrimitive ? () => "" : deep()), apply: () => deep() });
+    const prev = globalThis.chrome;
+    globalThis.chrome = deep();
+    let host;
+    try { host = await import("../src/sw/sw-run-host.ts"); } finally { globalThis.chrome = prev; }
+    const forged = { origin: "https://other.example", tools: [SITE_TOOL()] };
+    const sender = { tab: { id: 7, url: SITE.url }, url: SITE.url, origin: "https://site.example", frameId: 0 };
+    const out = host.pageStartPayload({ runId: "r1", task: "t", tools: [], pageTools: forged, rebuild: { toolNames: ["exec"], pageTools: forged } }, sender, {});
+    assert.equal(out.task, "t", "control: the payload was read");
+    assert.equal(Object.hasOwn(out, "pageTools"), false, "top level");
+    assert.equal(Object.hasOwn(out.rebuild, "pageTools"), false, "inside rebuild");
+});
+
+// --- what a model reads: nothing of ml.offerTools ---
+
+test("the model's API reference holds no offerTools, in the whole text or in any section", async () => {
+    const { ML_API_DOCS, ML_API_PARTS } = await import("../src/api-docs.gen.ts");
+    assert.match(ML_API_DOCS, /requestAccess\(/, "control: the page members beside it are in the reference");
+    assert.doesNotMatch(ML_API_DOCS, /offerTools/);
+    const walk = (v, at) => {
+        if (typeof v === "string") assert.doesNotMatch(v, /offerTools/, at);
+        else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`);
+    };
+    walk(ML_API_PARTS, "ML_API_PARTS");
+});
