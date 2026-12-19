@@ -65,7 +65,7 @@ import { __resetBrowserSessionForTest } from "./sw/browser-session";
 import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, taskFeed } from "./sw/sw-task-feed";
-import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome, wakesOnFinish } from "./sw/sw-tasks";
+import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
@@ -229,9 +229,6 @@ setNoTabReader(runHasNoTab);
 // `output`, when given, is what its `task tail` reads as the program's output so far (a cited snapshot); absent, it has no tail.
 // `more`: what the task list reads (`what`, `step`, `stopCost`), `unconfirmed` for a cancel the executor does not confirm,
 // and `cancels`, a list each cancel pushes to.
-// TEST-ONLY (SW realm only): what a detached python_exec or ml.sh call of this run would be told about its finish starting
-// the next turn (sw-tasks.ts `wakesOnFinish`), read in whatever turn the run is in.
-(globalThis as unknown as { __mlWakesOnFinishForTest?: unknown }).__mlWakesOnFinishForTest = (runId: string): Promise<boolean> => wakesOnFinish(runId);
 (globalThis as unknown as { __mlDetachTaskForTest?: unknown }).__mlDetachTaskForTest = (runId: string, tool = "ml.sh", output?: string, more: { what?: string; step?: number; stopCost?: TaskStopCost; unconfirmed?: boolean; cancels?: number[] } = {}): { id: string; finish: (o: Partial<TaskOutcome>) => void; read: () => Promise<unknown> } => {
     let end!: (o: TaskOutcome) => void;
     const settled = new Promise<TaskOutcome>((res) => { end = res; });

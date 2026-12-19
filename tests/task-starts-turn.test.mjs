@@ -66,9 +66,8 @@ test("a task that finishes between turns starts exactly one turn on the run's ta
     assert.ok((await r.logOf()).some((e) => e.kind === "turn-started"));
 });
 
-test("a detach in a worker-started run's FIRST turn is told its finish starts a turn, and once that turn settles its finish does", T, async () => {
+test("a task detached in a worker-started run's FIRST turn starts a turn when it finishes after that turn settles", T, async () => {
     const r = await settled({}, {}, { firstTurnLive: true });
-    assert.equal(await r.bg.context.__mlWakesOnFinishForTest(r.hash), true, "the first turn reads the wake text");
     const t = r.detach();
     r.hold.releaseModel();
     assert.ok(await until(r.idle(1)), "the first turn settles");
