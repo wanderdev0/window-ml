@@ -314,6 +314,7 @@ test("attached file: grep over the line keeps the marker whole, and hands the wo
 
 test("attached file: secrets that cannot be read fail the read closed: the failure sentence, no pipe run", T, async () => {
     const r = await unreadable(() => fileRun(bodyWith(), "grep key"));
+    assert.equal(r.hook[0].result, FAILED, "the tool returned the failure sentence alone");
     assert.ok(r.sent[0].startsWith(FAILED), JSON.stringify(r.sent[0]));
     assert.ok(!leaks(r.sent[0]));
 });
