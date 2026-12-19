@@ -585,7 +585,8 @@ export class SessionIndex {
             // scrolled to no card, and answering some other gate could not clear it because it was never a gate.
             // A gate open when the worker died cannot be answered anyway — the loop that posted it is gone.
             // `background` is dropped the same way: a saved summary is not the task table, which is read again at startup.
-            const { background: _bg, ...kept } = summary;
+            // So is `crashed`: the crash latch lived in the dead worker's memory, and a crash it never saw is not shown.
+            const { background: _bg, crashed: _crashed, ...kept } = summary;
             const restored: SessionSummary = { ...kept, id: { runtime: this.runtime, hash }, status, saved: true, pendingApprovals: 0 };
             if (openTabs && restored.page?.tabId != null && !openTabs.has(restored.page.tabId)) {
                 const { tabId: _gone, ...page } = restored.page;
@@ -660,6 +661,22 @@ export class SessionIndex {
         if (JSON.stringify(cur ?? null) === JSON.stringify(next)) return null;
         if (next) s.summary.background = next;
         else delete s.summary.background;
+        this.refreshSummary(s);
+        return s.summary;
+    }
+
+    /**
+     * Set or clear the tab a page crash ended the session's last turn on (`SessionSummary.crashed`). Returns the changed
+     * row, or null when the session is not held or nothing changed.
+     */
+    setCrashed(hash: string, crashed: { tabId: number } | null): SessionSummary | null {
+        const s = this.sessions.get(hash);
+        if (!s) return null;
+        const cur = s.summary.crashed;
+        const curTab = cur && typeof cur === "object" ? cur.tabId : cur ? -1 : null;
+        if (curTab === (crashed?.tabId ?? null)) return null;
+        if (crashed) s.summary.crashed = { tabId: crashed.tabId };
+        else delete s.summary.crashed;
         this.refreshSummary(s);
         return s.summary;
     }

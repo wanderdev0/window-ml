@@ -209,7 +209,8 @@ loop the page hosts ends with its page, and is unchanged.
     page fed by the worker on a port keyed on the inspected tab (`src/sidebar/panel.ts`, lines 1-3); whether it stays
     attached to a crashed tab is not measured, and the build plan measures it before code. The side panel
     (`src/sidebar/sidepanel.ts`) is an extension document outside the page, enabled today only for a tab whose page may
-    not show our card (SITE_PRESENCE.md, step 4);
+    not show our card (SITE_PRESENCE.md, step 4). Measured (#2495): the panel stays attached to a crashed tab; the
+    line is drawn only when the crash names the surface's own tab;
   - **after a reload, the tab's in-page card**: it shows the ended turn, with the crash said and the move still
     offered;
   - **the phone and any other remote device**: the crash is said, with the move action, since the move is a command
@@ -234,6 +235,14 @@ loop the page hosts ends with its page, and is unchanged.
   Those two are what make this hold. The red-team row is e3's: a page's message that names a run and a tab moves
   nothing and is answered with nothing. It lands in the feature PR as e3's own commit on the move-run branch,
   touching only e3's file, before that PR merges (AGENTS.md: the change lands with its red-team tests passing).
+- **Only the person's own surfaces reload a crashed tab.** `RELOAD_CRASHED { session }` reloads only the tab the
+  session row's `crashed` field names (`sw-crash-reload.ts`). That field is the worker's own record, written at the
+  settle of the turn the crash ended; a tab named in the message is ignored. The worker serves the message only when
+  `sender.id` is this extension's and the exact pathname of `sender.url` is either `/chat.html`, as the top document
+  (frame 0) of one of our own tabs, or `/sidebar.html` with no tab, which is where the DevTools panel and the side
+  panel frame it. Every other sender is refused, the in-page overlay's `sidebar.html` included. The type is not listed
+  in `HANDLE_MAP` and is not a hub command. The overlay cannot reload, and needs no way to: it is a shell in the
+  crashed tab's own document, so it is gone before the offer exists.
 - **The per-tab grants stay behind** (step 1), and the old origin is not carried as the run's start (step 4).
 - **Moving a run to a page discloses the run to nothing.** The destination page learns no more than it does when a run
   the person started there runs on it: the presence rules (`docs/dev/site-access.md`, "Presence") hold unchanged.
@@ -242,7 +251,7 @@ loop the page hosts ends with its page, and is unchanged.
 ## Open
 
 - ~~Whether a crash ends the turn, or offers a move~~ **Decided** (2026-12-19): both, the turn ends and the move is
-  offered ([A crash ends the turn](#a-crash-ends-the-turn)); not yet built.
+  offered ([A crash ends the turn](#a-crash-ends-the-turn)); built (#2501 the turn's end, #<iii> the offer).
 - A move between runtimes (another browser through the hub), after this exists.
 - ~~A move from NO tab~~ **Built** (2026-11-25; [`TABLESS_RUN.md`](TABLESS_RUN.md), §As built, part 3): from the sentinel
   `NO_TAB` a move, between turns or between steps, skips the source tab's three steps (the leave note to its card and

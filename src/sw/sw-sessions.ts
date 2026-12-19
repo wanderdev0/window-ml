@@ -27,6 +27,7 @@ import type { NeutralMessage } from "../contract/contract-chat";
 import { cleanTitle, titleMessages } from "../session/session-title";
 import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
+import { bindCrashRows } from "./sw-crash-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
 import { keepOwnTabs, noteRowTab, rowTabsNow } from "./row-tabs";
@@ -848,6 +849,7 @@ export const sessionServer = new SessionServer(new SessionIndex({ runtime: local
 });
 
 bindTaskRows(sessionServer);
+bindCrashRows(sessionServer);
 bindTaskFeed(sessionServer, localRuntimeId, isLocalRuntime);
 bindRunRows(sessionServer);
 // A row withheld before the registry's first read, or sent before a value was registered, is sent again scrubbed.
