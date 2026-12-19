@@ -51,7 +51,7 @@ import { approveFilesRule, checkFilesRuleProposal, filesRuleCardFor } from "./sw
 import type { FilesProposal } from "./files-rule-proposal";
 import { approveLibrary, checkLibraryProposal, isLibraryDraft, precheckLibrary, type CheckedLibrary } from "./sw-library-proposal";
 import { senderSelfApproves, isExtensionSender } from "./sw-site-access";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { streamAgentTurn, fetchLLM, getConfig, modelCapabilities, residentModels, fetchOllamaInfo } from "./sw-llm";
 import { ensureLocalTools, noteLocalStep, runLocalTool, runsInWorker, workerTexts } from "./sw-local-tools";
 import { lookPreviewArgs, workerLook } from "./worker-look";
@@ -1129,7 +1129,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // of its events — the shell receives them over chrome.runtime and never re-forwards them as ML_DEBUG_EVENT, so
             // this can't double-relay. Gating on `surface === "devtools"` left an off/card run's panel (if the
             // user also has one open) stuck on the connect-time replay — the "panel stopped updating" bug.
-            relayDebugEvent(tabId, shown, event);
+            relayDebugEvent(tabId, BY_WORKER, shown, event);
             ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
             // Cross-page: remember this step so a fresh page after a nav can rebuild the card mid-run.
             if (p.crossPage !== false) bufferReplay(tabId, event);
@@ -1138,7 +1138,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
          *  re-adopting page's shell rebuilds the card from. */
         const siteNotice = (event: Record<string, unknown>): void => {
             toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-            relayDebugEvent(tabId, event);
+            relayDebugEvent(tabId, BY_WORKER, event);
             if (p.crossPage !== false) bufferReplay(tabId, event);
             // The site's mark and its turns reach the session index too (it takes them from the worker only), so the chat
             // page names the site on its turns as every other surface does.
@@ -1149,7 +1149,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
         const fanEvent = (event: Record<string, unknown>): void => {
             if (abortCtl.signal.aborted) return;
             toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-            relayDebugEvent(tabId, event);   // always feed a connected panel (see emitStep — no double, no-op if none)
+            relayDebugEvent(tabId, BY_WORKER, event);   // always feed a connected panel (see emitStep — no double, no-op if none)
             ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
             if (p.crossPage !== false) bufferReplay(tabId, event);
         };
@@ -1340,7 +1340,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             // We're the SOLE fanner in this branch (off, or overlay/devtools post-nav), so feed a connected panel
             // too — regardless of surface. Gating on `devtools` left an off/card run's answer never reaching a
             // connected panel (stuck on "running"). No double (page-side isn't fanning here); no-op without a panel.
-            relayDebugEvent(tabId, event);
+            relayDebugEvent(tabId, BY_WORKER, event);
             ingestSessionEvent(event, { tabId, trusted: true, hosts: byWorker(), ...(site ? { origin: site.origin } : {}) });
         };
         endSession = (error) => emitLifecycle({ kind: "agent-result", id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 }, summary: "", steps: 0, hitCap: false, error });

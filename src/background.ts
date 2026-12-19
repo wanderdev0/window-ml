@@ -70,7 +70,7 @@ import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, rese
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
-import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
+import { relayDebugEvent, resetDebug, debugBuffer, serveDevtoolsPort, pageWriter, pageMayRead, type WorkerEntryFacts } from "./sw/sw-debug";   // the DevTools panel's copy of the page debug stream
 import { startBackgroundRun, delegateStreams, hostRun } from "./sw/sw-run-host";
 import { pageInject } from "./sw/sw-page-turn";
 import { approvalFor, approvalsReady, navigationSettled, configureStartApproval, dropRevoked, openedByRun, claimPersonTurn, personClaimed, recordNotStarted, resolveStart, cancelStarts, cancelAllStarts, waitingStarts } from "./sw/sw-start-approval";
@@ -479,7 +479,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const claim = workerClaimOf(message.event);
         if (sender.tab?.id != null && pageMayWrite(message.event?.kind, claim)) {
             const ev = withoutPageWhy(message.event);
-            relayDebugEvent(sender.tab.id, ev);
+            relayDebugEvent(sender.tab.id, pageWriter(sender.origin), ev);
             indexPageEvent(ev, claim, sender);
         }
         return;
@@ -1509,7 +1509,7 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
                 capturedAt: Date.now(),
                 tabId: tabId ?? null,
                 // Nor a start card's notice: it names the ask a decision is keyed by, which is the person's to answer.
-                debug: tabId != null ? (debugBuffer.get(tabId) || []).filter((ev) => workerClaimOf(ev) !== "owns" && !WORKER_ONLY_KINDS.has((ev as { kind?: string })?.kind as SiteRunEvent["kind"])) : [],
+                debug: tabId != null ? await pageDebugDump(tabId, sender.origin) : [],
                 frames: recentFrames(),
                 stream: resourceStreamStatus(),
                 ps: await listLoadedModels().catch(() => null),
@@ -1827,6 +1827,29 @@ configureSessionCommands({
         deleteRun(hash); forgetRunModel(hash); forgetRunPolicies(hash); void forgetPageBuilt(hash);
     },
 });
+
+/**
+ * A tab's debug ring as a page may read it (`ml.__events()`): what a frame of the asking origin wrote, and what the
+ * worker wrote for a session a page of that origin built on this tab, judged from the live page-built record. A record
+ * that cannot be read answers nothing, and the worker's claim and worker-only kinds are left out as before.
+ * @param tabId the asking tab
+ * @param origin the asking frame's origin, as the browser stamped the message (`sender.origin`)
+ * @returns the events, oldest first
+ */
+async function pageDebugDump(tabId: number, origin: unknown): Promise<unknown[]> {
+    const ring = debugBuffer.get(tabId) || [];
+    const hashes = new Set<string>();
+    for (const e of ring) if ("worker" in e.by) { const h = eventSession(e.event); if (h) hashes.add(h); }
+    const builders = new Map<string, { tabId: number; origin: string } | undefined>();
+    for (const h of hashes) builders.set(h, await pageBuilder(h).catch(() => undefined));
+    const facts = (ev: unknown): WorkerEntryFacts => {
+        const hash = eventSession(ev);
+        return { hash, builder: hash ? builders.get(hash) : undefined, workerRun: isWorkerRun(hash) };
+    };
+    return ring.filter((e) => pageMayRead(e, { tabId, origin }, facts)
+        && workerClaimOf(e.event) !== "owns" && !WORKER_ONLY_KINDS.has((e.event as { kind?: string })?.kind as SiteRunEvent["kind"]))
+        .map((e) => e.event);
+}
 
 chrome.runtime.onConnect.addListener(serveDevtoolsPort);
 chrome.runtime.onConnect.addListener(servePanelPort);

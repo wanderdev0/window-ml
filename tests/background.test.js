@@ -5237,7 +5237,7 @@ test("PYTHON_PREWARM starts Pyodide in the offscreen document and logs it only w
 // start out of the ring — a late DevTools panel had nowhere to put the steps, and `ml.__events()` dumped no run at all.
 test("debug ring: streamed deltas are coalesced per step, so a long streamed run keeps its start event", async () => {
     const bg = loadBackground({ onFetch: () => jsonResponse({}) });
-    const sender = { tab: { id: 12, url: "https://site.example/" } };
+    const sender = { tab: { id: 12, url: "https://site.example/" }, origin: "https://site.example" };
     // Fire-and-forget, like the content script: ML_DEBUG_EVENT never answers, so its promise never settles. Relaying is synchronous.
     const send = (event) => { void bg.send({ type: "ML_DEBUG_EVENT", event }, sender); };
     await send({ kind: "agent", id: "r1", ts: 1, session: { hash: "r1", turn: 0 }, task: "t" });
