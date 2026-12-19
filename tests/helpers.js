@@ -188,6 +188,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
     const tabsCreated = [];     // chrome.tabs.create props, for the PDF-print tab flow
     const tabsRemoved = [];     // chrome.tabs.remove ids
     const tabsBack = [];        // chrome.tabs.goBack ids
+    const tabsReloaded = [];    // chrome.tabs.reload arg lists (a crashed tab reloaded from its session's offer)
     const tabsUpdated = [];     // chrome.tabs.update arg lists (a tab focused, or sent to a new hash)
     const windowsUpdated = [];  // chrome.windows.update arg lists (a window brought forward)
     const pyRuns = [];          // PY_RUN payloads relayed to the offscreen doc (for python_exec tests)
@@ -580,6 +581,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                     return { id };
                 },
                 remove: async (id) => { tabsRemoved.push(id); },
+                reload: async (...args) => { tabsReloaded.push(args); },
                 update: async (...args) => { tabsUpdated.push(args); return { id: args[0] }; },
                 // A tab `create` opened has one entry and no page to go back to: Chrome rejects, in these words.
                 goBack: async (id) => {
@@ -649,6 +651,7 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
         tabsCreated,
         tabsRemoved,
         tabsBack,
+        tabsReloaded,
         tabsUpdated,
         windowsUpdated,
         pyRuns,

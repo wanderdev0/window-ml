@@ -75,7 +75,7 @@ const WORKER_KINDS = new Set(["agent-site", "agent-site-say"]);
  *  `agent-notice-say` is a line the worker said to the model, and a page that could write one would speak as the worker;
  *  `agent-task-ask` is a state of a detached task's ask, and a page that could write one could draw a card the worker
  *  never raised, or show an ask answered that the person never answered. */
-const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-notice-say", "agent-task-ask"]);
+const WORKER_ONLY_KINDS = new Set(["agent-config", "agent-task-say", "agent-notice-say", "agent-task-ask", "agent-crashed"]);
 /** Kinds that describe a SESSION rather than a chat or a run. They never create one: a note about a session this
  *  index does not hold is not a session, and the kind-from-prefix rule below would have to guess what it was. */
 const SESSION_KINDS = new Set(["session-resumed"]);
