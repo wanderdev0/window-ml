@@ -25,7 +25,6 @@ import { NS_DROPPED_NAMES_MAX, STORE_MAX_SESSIONS, SessionStore, indexedDbBacken
 import { AGENT_START_PAGE, DEFAULT_CONFIG, modelFilterAllows } from "../contract/contract-config";
 import type { NeutralMessage } from "../contract/contract-chat";
 import { cleanTitle, titleMessages } from "../session/session-title";
-import { defineState } from "../state-registry";
 import { bindTaskRows, refreshTaskRow, syncTaskRows } from "./sw-task-rows";
 import { bindTaskFeed } from "./sw-task-feed";
 import { bindRunRows } from "./run-covered";
@@ -38,6 +37,8 @@ import { fileChunks } from "./sw-file-chunks";
 import { fetchLLM, streamLLM, streamAgentTurn, getConfig, listAvailableModels, modelCapabilities, modelCapabilitiesBatch, residentContextLength } from "./sw-llm";
 import { forModel, forModelMessages, forTurn, redactedNote, forRow, forRowText, forStored } from "./sw-scrub";
 import { workerMl } from "./worker-ml";
+import { createSendDedupe, type DedupeTable } from "../session/send-dedupe";
+import { defineState } from "../state-registry";
 import { ocrRequest } from "../ml/ml-vision";
 import { planImages } from "../image-gate";
 import { ensureOffscreen, forgetOffscreen, isOffscreenSender } from "./sw-offscreen";
@@ -272,9 +273,21 @@ export function runSessionCommand(command: Command, from: CommandFrom): Promise<
     return runCommand(command, from);
 }
 
+/** Where the dedupe table is kept: session storage, so a repeat after a worker eviction still finds the first try. */
+const DEDUPE_STORAGE_KEY = "ml_send_dedupe";
+defineState({
+    id: "commands.dedupe", scope: "browser", realm: "worker", audience: "never", lostOn: ["browser-restart"],
+    describe: "The idempotency keys of the sends and starts each device made in the last fifteen minutes, with the first answer to each, so a retry is answered and not run twice. Never the message.",
+});
+const dedupe = createSendDedupe({
+    get: async () => (await chrome.storage.session.get(DEDUPE_STORAGE_KEY))?.[DEDUPE_STORAGE_KEY] as DedupeTable | undefined,
+    set: (table) => chrome.storage.session.set({ [DEDUPE_STORAGE_KEY]: table }),
+});
+
 async function runCommand(command: Command, from: CommandFrom = THIS_BROWSER): Promise<CommandResult<CommandType>> {
-    if (!handler) return { ok: false, error: { code: "unavailable", message: "the extension's worker is still starting" } };
-    return handler(command, from);
+    const h = handler;
+    if (!h) return { ok: false, error: { code: "unavailable", message: "the extension's worker is still starting" } };
+    return dedupe(command, from, () => h(command, from));
 }
 
 const tabInfo = (t: chrome.tabs.Tab): TabInfo | null =>

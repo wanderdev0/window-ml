@@ -175,9 +175,13 @@ that types, attaches a photo, kills the app and relaunches (run:android-flows, o
    stored shape. run:android-flows. Sonnet-able.
 2. The marker (G1), both lists, after Shane picks the look.
 3. Phone photos (G2), after Shane's answer, in the cache directory (see "OS backups"). run:android-flows.
-4. The runtime's dedupe table plus the chip (G6), with e4's red-team rows. run:android-flows.
+4. G6, in two halves, by the coordinator's ruling of 2026-12-19:
+   - 4a. The runtime's dedupe table (`send-dedupe.ts`), with e4's red-team rows. Runtime only, and inert until 4b: no
+     client sends `idempotencyKey` before it. May open before 2 and 3, since it shares no code with them.
+   - 4b. The clients' keys, the outcome table, arrival by transcript order, and the chip, on the chat page and the
+     phone. After 2 and 3. run:android-flows.
 
-Every PR that changes what the phone does carries `run:android-flows`; one PR open at a time, in this order.
+Every PR that changes what the phone does carries `run:android-flows`; one PR open at a time, in this order (4a excepted).
 
 ## Out of scope
 
