@@ -280,8 +280,9 @@ test("runShape: --test-name-pattern beside files leaves the count at the file co
 });
 
 test("runShape: a genre expands through the GENRES table, no argument is all of tests/, and a bare number or unknown name is unknown", () => {
-    assert.deepEqual(runOf(testMjs("runner")), { files: 5, jobs: null });
-    assert.equal(GENRES.runner.files.length, 5);
+    const runnerFiles = new Set(GENRES.runner.files).size;
+    assert.deepEqual(runOf(testMjs("runner")), { files: runnerFiles, jobs: null });
+    assert.equal(GENRES.runner.files.length, runnerFiles, "runner names no file twice");
     assert.deepEqual(runOf(testMjs("live")), { files: 1, jobs: null });
     assert.deepEqual(runOf(testMjs("core", "live", "core")), { files: new Set([...GENRES.core.files, ...GENRES.live.files]).size, jobs: null }, "genres union their files; a repeated genre adds none");
     assert.deepEqual(runOf(testMjs()), { files: ALL.length, jobs: null });
@@ -564,7 +565,7 @@ test("booking: a three-file job is granted 3 workers, not the kind's 8; its gran
 test("booking: genre runs, no argument, node --test and npm test -- --files are each booked for their file count (or kind cap)", () => {
     const coverage = ["node", "--import", "tsx", "--import", "./tests/no-cdn-fetch.mjs", "--test", "--enable-source-maps", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=coverage/lcov.info", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-concurrency=1", "tests/a.test.js", "tests/b.test.mjs"];
     const cases = [
-        [testMjs("runner"), [5, 5, 5]],
+        [testMjs("runner"), [new Set(GENRES.runner.files).size, Math.min(new Set(GENRES.runner.files).size, 8), Math.min(new Set(GENRES.runner.files).size, 8)]],
         [testMjs("live"), [1, 1, 1]],
         [testMjs(), [ALL.length, 8, 8]],
         [["node", "--import", "tsx", "--test", "tests/a.test.mjs"], [1, 1, 1]],
@@ -799,6 +800,29 @@ test("a footprint records how many runs shared the machine with it", () => {
     backdate(c);
     finish(c, 0, { dir, deps, peak: GB });
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim().split("\n")[1]).runs, 1);
+});
+
+test("a footprint logs how late in the run the peak arrived (peakAtMs); a line without it still prices", () => {
+    const dir = tmpDir(), deps = laptop(20 * GB, { cap: 2 });
+    const backdate = (t) => { const s = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")); s.jobs.find((j) => j.ticket === t).grantedAt = new Date(Date.now() - 60_000).toISOString(); fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify(s)); };
+    const a = submit({ cmd: ["a"], mode: "attached", dir, deps, tree: tree() }).ticket;
+    backdate(a);
+    finish(a, 0, { dir, deps, peak: 2 * GB, peakAtMs: 12_000 });
+    assert.equal(look(a, { dir, deps }).job.peakAtMs, 12_000, "the record keeps the offset");
+    const lineA = JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim());
+    assert.equal(lineA.peakAtMs, 12_000, "the footprint carries the offset in ms from grantedAt");
+    const b = submit({ cmd: ["b"], mode: "attached", dir, deps, tree: tree() }).ticket;
+    backdate(b);
+    finish(b, 0, { dir, deps, peak: 2 * GB });
+    const lineB = JSON.parse(fs.readFileSync(path.join(dir, "footprints.jsonl"), "utf8").trim().split("\n")[1]);
+    assert.equal("peakAtMs" in lineB, false, "no offset passed: no field written");
+    assert.equal("peakAtMs" in look(b, { dir, deps }).job, false);
+    // An old footprint line with no peakAtMs is still a footprint for pricing.
+    const old = tmpDir();
+    fs.writeFileSync(path.join(old, "footprints.jsonl"), [...Array(3)].map((_, i) => JSON.stringify({ at: "2026-12-01T00:00:00Z", kind: "unit", jobs: 2, peakRss: 2 * GB, perWorker: GB, shape: "node scripts/test.mjs", runs: 1, durationMs: 60_000, exit: 0, ticket: "old" + i })).join("\n") + "\n");
+    const p = priceIn("unit", "node scripts/test.mjs", old, null);
+    assert.deepEqual([p.measured, p.from, p.slope], [3, "shape", SLOPE_DEFAULT], "old lines without peakAtMs price the shape as before");
+    assert.equal(p.base, 2 * GB - SLOPE_DEFAULT * 2, "base is the p90 of peak less slope times workers");
 });
 
 // --- batch jobs: not tests, after tests ---
