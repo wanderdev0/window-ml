@@ -139,12 +139,17 @@ export interface Session {
     // `endedStep`) unseals it. Without this the DevTools footer + composer stay stuck "running" post-cancel.
     ended?: boolean;
     endedStep?: number;
+    /** the sealing agent-result's `ts`: a step stamped at or before it is the run's own late step, not a new turn (run-seal.ts) */
+    endedTs?: number;
     // A multi-turn agent session renders as a CHAT LOG. Every user message — the initial task, a follow-up
     // run()'s task, and a mid-run say() — is a `say` (all rendered identically as "you"); every turn's final
     // answer is an `answer`. `atStep` is the cumulative step count when it arrived, so the render interleaves
     // them with the turn step-groups in order. (`summary` still holds the LATEST answer for the title/status.)
     /** A message in the conversation after the task. `site`: a turn the SITE sent, shown with its name (Q2a). */
-    says?: { text: string; ts: number; atStep: number; images?: string[]; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; id?: string; seen?: boolean; display?: import("../contract/contract-run").PromptDisplay; site?: string; /** a detached call's result (its task id), not the person's words */ task?: string; /** how that task ended, for the calm line */ taskEnd?: { status: string; ms: number; code: number | null } }[];
+    says?: { text: string; ts: number; atStep: number; images?: string[]; /** what a hub left out of this message (fit-event.ts) */ omitted?: string[] | "all"; id?: string; seen?: boolean; display?: import("../contract/contract-run").PromptDisplay; site?: string; /** a detached call's result (its task id), not the person's words */ task?: string; /** how that task ended, for the calm line */ taskEnd?: { status: string; ms: number; code: number | null }; /** a line the worker said to the model (`agent-notice-say`), and which: "files", or a source this build does not know */ notice?: string }[];
+    /** A detached task's asks, one per ask id, the latest, in first-arrival order (`foldTaskAsk`, task-asks.ts). Held on the
+     *  session and never on a step: the mark at the detach step is derived when read (`task.step`). */
+    taskAsks?: import("../task-asks").HeldTaskAsk[];
     /** The site that started this run, when a site did (docs/spec/SITE_ACCESS_SLICE3.md): its first task is shown with
      *  the site's name, and its tool gates take no focus and no Enter of their own (Q15). Written only by the worker. */
     site?: string;
@@ -472,7 +477,7 @@ export const benchTimeout = signal<boolean>(lsGet("ml_bench_timeout") !== "off")
 export const benchTimes = signal<boolean>(lsGet("ml_bench_times") !== "off");
 /** A kept-state bench namespace as the worker last reported it: its `id` (new whenever it is created afresh)
  *  and the variables the user has in it. */
-export interface BenchKept { id: string; vars: { name: string; type: string }[] }
+export interface BenchKept { id: string; vars: { name: string; type: string; /** the value, one bounded line from the sandbox; absent for a class of the person's own */ repr?: string }[] }
 /** The bench's KEPT STATE. Session-only: the namespace lives in the sandbox's worker, so this is a report of it,
  *  never a copy that could outlive it. */
 export const benchKept = signal<BenchKept | null>(null);

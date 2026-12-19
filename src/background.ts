@@ -25,7 +25,7 @@ import { browserInfo, cropDataUrl } from "./util";   // the fork's settings sche
 import { workerRaster } from "./raster";
 import { ensureDebuggerAttached, releaseDebugger, cdpClick, cdpScreenshot, cdpShadowResolve } from "./sw/sw-cdp";   // CDP/debugger layer (strict-CSP exec, trusted click/type, host-grant-free screenshot)
 import { CAPTURE_RETRIES, CAPTURE_RETRY_MS, captureOwnTab, captureShowingTab, NOT_SHOWING } from "./sw/sw-capture";
-import { placementRefusal, placementText, PrivacyRefused, sessionCovered } from "./sw/sw-privacy";
+import { placementRefusal, placementText, PrivacyRefused, sessionCovered, tabCovered } from "./sw/sw-privacy";
 import { PlacementRefused } from "./privacy-placement";
 import { buildWorkerTools, workerSpend, runChat } from "./sw/worker-tools";
 import { captureRunTab, workerShot, workerVisionChat, dropAllVisionMemory } from "./sw/worker-vision";   // the worker's vision pieces, test-only until a tool uses them
@@ -39,9 +39,10 @@ import { executeServerTool, serverToolResult } from "./sw/sw-tools";   // run ON
 import { fetchOllamaInfo, getConfig, fetchLLM, streamLLM, prepareRequest, observeRequests, modelCapabilities, listAvailableModels, listServerTools, setModel, listLoadedModels, unloadModels, modelCapabilitiesBatch, embedTexts } from "./sw/sw-llm";   // LLM request/response layer (config, per-format request build, chat calls, model plumbing)
 import { subscribeResourceEvents, recentFrames, resourceStreamStatus } from "./sw/sw-events";
 import { energyRequest, cutOpenStretches, watchPower, watchSpot } from "./sw/sw-energy";
-import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
+import { pythonNamespaceDropped, configureSessionCommands, filesCommitted, handleSessionTitle, ingestSessionEvent, sessionPageMoved, sessionPageGone, keepSession, liveHeldSessions, sessionsLoaded, saveChatSession, senderPage, serveSessionsPort, sessionServer, runOriginOf, sessionStorageStats, sessionStore, storageReport, workerClaimOf } from "./sw/sw-sessions";   // the cross-tab session index the chat page reads
 import { backupAction, backupFailure } from "./sw/sw-backup";   // backup and restore, for Settings
-import { folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
+import { archiveCall, folderAction } from "./sw/sw-archive";   // the session archive's folder, for Settings
+import { startFilesSweep } from "./sw/sw-agent-files";   // the sweep of run-made files no session holds
 import { ensureHubRuntime, hubDevices, hubLog, hubState, revokeHubDevice, stopHubRuntime } from "./sw/sw-hub";   // this browser as a runtime on a hub
 import { housekeeping, handleHousekeepingReport, handleHousekeepingDump, handleJobsDump, senderOrigin } from "./sw/sw-housekeeping";
 import { handleRunLogDump } from "./sw/sw-run-log";
@@ -61,9 +62,10 @@ import { checkDraft } from "./sw/sw-manifest-proposal";
 import { bringableSessions, bringHere } from "./sw/bring-here";
 import { detachRun } from "./sw/move-run";
 import { __resetBrowserSessionForTest } from "./sw/browser-session";
+import { __resetRowTabsForTest } from "./sw/row-tabs";
 import { isWorkerRun, withoutWorkerSession, makeWorkerRun, runStartedBy, dropHandedMemoryForTest, runControllers, runInboxes, bgRuns, activeRuns, runRebuilds, runReplayBuffer, replayedTo, hydratedRuns, resurrectedRuns, readoptPageInfo, hydratePersistedRuns, navBarrier, pageValueSession, hydrationDone, purgeAllBgRuns, bufferReplay, derefByRun, contextByRun, turnByRun, workerRunsStarting, execReads, deleteRun, releaseSessionTokens, tabPageUrl, switchRunModel, forgetRunModel, retabRuns, detachTabRuns, runHasNoTab, senderOwnsRun, reconcileTabPins, startingControllers, abortStart, startingOwnedBy } from "./sw/sw-runs";
 import { personCancel, taskFeed } from "./sw/sw-task-feed";
-import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, type TaskOutcome } from "./sw/sw-tasks";
+import { cancelPageTasks, type TaskStopCost, detachTask, dropAllTaskMemory, resetTaskChain, taskAction, taskRunIdsStrict, type TaskOutcome } from "./sw/sw-tasks";
 import { refreshTaskRow, setNoTabReader, setReleaseAtReader, syncTaskRows } from "./sw/sw-task-rows";
 import { onTabClosed, releaseAtOf, restoreReleases } from "./sw/sw-release";
 import { moveTabKey } from "./sw/tab-replaced";
@@ -123,7 +125,6 @@ const inflight = new Map<string, AbortController>();
         return resolveApproval(key, norm);
     },
 };
-
 // Resolves once the startup rehydrate is done — CONTENT_READY awaits it so a page loading right after an SW
 // respawn doesn't miss the in-flight run (the respawn race).
 // Logs this worker's start, and infers the previous one's eviction from a heartbeat it left in storage.session.
@@ -143,6 +144,14 @@ setReleaseAtReader(releaseAtOf);
 void hydrationDone.then(() => restoreReleases());
 // The value store's idle sweep: now, and on an alarm, since a worker evicted mid-run never releases what its session held.
 startValueSweeps(liveHeldSessions);   // its first pass releases held rows no session can end any more
+// The sweep of unheld run-made files: a backstop for the deletes a stopped worker never finished (FILE_ATTACHMENTS.md).
+startFilesSweep({
+    live: liveHeldSessions,
+    indexed: (s) => !!sessionServer.index.get(s),
+    tasks: taskRunIdsStrict,
+    ready: () => Promise.all([hydrationDone, sessionsLoaded]).then(([, loaded]) => loaded),
+    archived: () => archiveCall("hashes"),
+});
 
 // TEST-ONLY (reachable only from the SW realm via serviceWorker.evaluate, like __mlApprovals — no page can
 // reach it, and nothing in prod calls it): simulate an MV3 eviction by dropping all in-memory run state, then
@@ -158,6 +167,7 @@ startValueSweeps(liveHeldSessions);   // its first pass releases held rows no se
     dropHandedMemoryForTest();
     dropAllTaskMemory();
     __resetBrowserSessionForTest();
+    __resetRowTabsForTest();
     await hydratePersistedRuns();
     await syncTaskRows();
     await restoreReleases();
@@ -175,12 +185,14 @@ startValueSweeps(liveHeldSessions);   // its first pass releases held rows no se
     s.add(runId); activeRuns.set(tabId, s);
 };
 // TEST-ONLY (SW realm only, like the ones above): what the worker holds for runs, store by store, so a test can assert a
-// refused or failed START_RUN/RESUME_RUN left nothing behind (tests/redteam-run-payload.test.mjs).
+// refused or failed START_RUN/RESUME_RUN left nothing behind (tests/redteam-run-payload.test.mjs). pendingApprovals
+// counts every open gate, including default "ui" gates __mlApprovals.list() cannot show (the e2e per-test drain).
 (globalThis as unknown as { __mlRunStateForTest?: unknown }).__mlRunStateForTest = () => ({
     controllers: [...runControllers.keys()], inboxes: [...runInboxes.keys()], bgRuns: [...bgRuns.keys()],
     activeRuns: [...activeRuns.entries()].map(([tab, ids]) => [tab, [...ids]]), rebuilds: [...runRebuilds.keys()],
     replayTabs: [...runReplayBuffer.keys()], deref: [...derefByRun.keys()], context: [...contextByRun.keys()], turns: [...turnByRun.keys()],
     starting: [...new Set([...workerRunsStarting, ...startingControllers.keys()])], sessions: sessionServer.index.list().map((s) => s.id.hash),
+    pendingApprovals: pendingApprovals.size,
 });
 // TEST-ONLY (SW realm only, like the ones above): the worker's own answer to who started a run (`runStartedBy`), so a
 // red-team row can ask it after a REAL flow — a start, a hand-over, an eviction, a resume — with no message type that
@@ -646,6 +658,22 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         const tabId = sender.tab?.id;
         if (!isExtensionSender(sender) || tabId == null) { sendResponse({ error: "Refused: only the extension's own surface lists sessions." }); return; }
         void Promise.resolve(chrome.tabs.get(tabId)).then((t) => sendResponse({ data: bringableSessions(tabId, t?.url || "") }), () => sendResponse({ data: [] }));
+        return true;
+    }
+    // Where the HUD composer on this tab keeps its draft (drafts.ts, `hud:new:<key>`): the SHA-256 hex of the tab's origin
+    // and path, so neither reaches the store in the clear; query and fragment dropped. Null while privacy mode covers the
+    // tab, so a covered page leaves no draft at all. The same sender rule as MOVE_RUN: the extension's own frame, the tab
+    // it sits in, nothing read from the message. Never in HANDLE_MAP, so no page's message is relayed here.
+    if (message.type === "HUD_DRAFT_KEY") {
+        const tabId = sender.tab?.id;
+        if (!isExtensionSender(sender) || tabId == null) { sendResponse({ data: null }); return; }
+        void (async () => {
+            if (await tabCovered(tabId)) return null;
+            const u = new URL((await chrome.tabs.get(tabId))?.url || "");
+            if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+            const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(u.origin + u.pathname));
+            return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+        })().then((data) => sendResponse({ data }), () => sendResponse({ data: null }));
         return true;
     }
     // A document answered open that has heard no page script (content.ts): it loaded between its origin turning visible and

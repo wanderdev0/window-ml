@@ -135,6 +135,10 @@ if (!/^[1-9][0-9]*$/.test(DEFINES.__PY_LEASE_MS__))
 DEFINES.__EXEC_LEASE_MS__ ??= "15000";
 if (!/^[1-9][0-9]*$/.test(DEFINES.__EXEC_LEASE_MS__))
     throw new Error(`__EXEC_LEASE_MS__ must be a positive integer of milliseconds, got ${DEFINES.__EXEC_LEASE_MS__}`);
+// The same for a worker-built run's fetch_url (src/agent/fetch-lease.ts `FETCH_LEASE_MS`): `--define __FETCH_LEASE_MS__=5000`.
+DEFINES.__FETCH_LEASE_MS__ ??= "15000";
+if (!/^[1-9][0-9]*$/.test(DEFINES.__FETCH_LEASE_MS__))
+    throw new Error(`__FETCH_LEASE_MS__ must be a positive integer of milliseconds, got ${DEFINES.__FETCH_LEASE_MS__}`);
 // And the ceiling a detached cell runs under (`PY_DETACHED_MAX_MS`), in ms: the shipped 3600000 (60 min) unless a cell defines it.
 DEFINES.__PY_DETACHED_MAX_MS__ ??= "3600000";
 if (!/^[1-9][0-9]*$/.test(DEFINES.__PY_DETACHED_MAX_MS__))

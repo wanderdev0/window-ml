@@ -2,6 +2,7 @@
 // verify crop. It bridges vision→DOM: the model SEES the pixels and gets the SELECTORS (and boundary
 // flags) to act on them — no second round-trip — and for a verify crop it names what just APPEARED.
 // Pure DOM enumeration over a viewport box; testable standalone. Grouped lines, omitted when empty.
+import { SURVEY_HINTS, OFFERS_ALL, type HasTool } from "../tools/survey-hints";
 import { clickSelector, viewportRect, frameOffsetOf, sameOriginFrameDoc, deepQueryAll, truncate } from "./dom";
 import { INTERACTIVE_SEL, accessibleName, roleOf, styleHidden, isFaded } from "./a11y";
 
@@ -220,7 +221,7 @@ export function regionLegend(box: Box): RegionLegend {
  *  `seen` (a per-run set) dedups the BOUNDARIES line only: iframe/shadow notices are stable page facts, so
  *  re-appending the identical warning on every look/locate crop is noise — controls/media/text are
  *  crop-specific and never deduped. A genuinely new boundary (a different frame) still shows. */
-export function formatLegend(lg: RegionLegend, seen?: Set<string>): string {
+export function formatLegend(lg: RegionLegend, seen?: Set<string>, has: HasTool = OFFERS_ALL): string {
     const lines: string[] = [];
     const control = (c: RegionLegend["controls"][number]): string => (c.name ? quote(c.name) : c.role);
     const medium = (m: RegionLegend["media"][number]): string => (m.kind === "canvas" ? "canvas" : m.name ? `img ${quote(m.name)}` : "img");
@@ -231,5 +232,5 @@ export function formatLegend(lg: RegionLegend, seen?: Set<string>): string {
     const boundaries = seen ? all.filter(b => !seen.has(b)) : all;
     if (seen) boundaries.forEach(b => seen.add(b));
     if (boundaries.length) lines.push("• boundaries: " + boundaries.join(" · "));
-    return lines.length ? "\n\nDOM in view (use these selectors with click/type/findByText):\n" + lines.join("\n") : "";
+    return lines.length ? `\n\nDOM in view ${SURVEY_HINTS.legend(has)}:\n` + lines.join("\n") : "";
 }

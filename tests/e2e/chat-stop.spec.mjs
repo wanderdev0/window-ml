@@ -4,7 +4,7 @@
 // the same way: the runtime is sent `session.cancel`, nothing on screen is still live (no live call or answer, no
 // pending step, no caret, no stall clock), and with time passing nothing changes. The extension's half of the same
 // matrix, where the runtime itself has to stop, is tests/e2e/cancel-states.spec.mjs.
-import { test, expect, chromium } from "@playwright/test";
+import { test, expect, chromium } from "./fake-log-fixture.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { serveStatic } from "./static-server.mjs";

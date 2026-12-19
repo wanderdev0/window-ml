@@ -318,6 +318,13 @@ export type ApprovalDecision =
          *  the cancel channel that works even when the run's AbortController is gone (an evicted/re-adopted run),
          *  where aborting the signal can't reach the loop — resolving the gate cancelled still stops it. */
         cancelled?: boolean;
+        /** "Deny the rest" on a detached task's ask: a denial that also refuses the task's later calls that would ask.
+         *  Only read with `approved: false`. */
+        rest?: boolean;
+        /** With `source` "policy" only: the label of the policy that answered, as the worker's re-judge read it from the
+         *  store (`rejudgePending`). Read by the ask waiting on this decision, a detached task's or a running step's, to set
+         *  its `by`; never honoured on a decision the worker did not make itself, and ignored with any other `source`. */
+        policy?: string;
         /** python_install: the rows the approving surface showed, as SET_APPROVAL carried them. Untrusted: the worker
          *  rebuilds and compares them with the rows it froze, and denies on any difference or when they are absent. */
         files?: unknown };

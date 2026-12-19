@@ -366,6 +366,8 @@ spaces in the generated string (see `tests/token-pipe.test.mjs`, memoryFault).
   the one GLOB genre — every `tests/redteam-*.test.mjs` no other genre names lands there with no edit to the table —
   and `--check-genres` also refuses a `redteam-*python*` row that neither `python` nor `python-host` names. The
   `electricity-*` files reached four with the dynamic price and became the `electricity` genre, with `energy-stretch`.
+  `scripts/test.mjs` also refuses, at load, a genre key listed twice in the `GENRES` source (`duplicateObjectKeys`,
+  `scripts/js-scan.mjs`): an object literal hides the first entry, so its files would silently run in no named genre.
   **`--files a.test.mjs b.test.mjs`** runs exactly those, which is what `scripts/test-cover.mjs` prints.
   Still run the full `npm test` before you commit; CI runs everything regardless.
 - **Test timings: the runner warns, it never fails.** `scripts/test.mjs` runs a second reporter beside the spec one
@@ -527,9 +529,9 @@ each other while the machine ran three workers. The queue is FIFO among the admi
 waiting suite only while the suite cannot start), and with nothing running the head always starts. Each footprint
 records how many runs shared the machine (`runs`), for a later tuning. Work that is not a test run but wants the memory
 lock (probes, scans, notebook data runs) goes in as `--kind batch --workers N` (rule of 2026-11-09): after every test
-job, one at a time, all N workers or none (both caps hold even alone: a submit that could never fit exits 2), chunked to about five minutes, its footprints kept apart from the suites'. Every job has a wall-clock cap (rule of
+job, one at a time, all N workers or none (both caps hold even alone: a submit that could never fit exits 2), chunked to about five minutes, its footprints kept apart from the suites'. Every job owns a recorded process group: a detached job's `__job` leads its own group, and an attached job runs its command in a detached supervisor that leads the group (`pgid` recorded; stdio and exit status forwarded) and stops surviving members when the command ends; a waiting attached parent forwards SIGINT/SIGTERM/SIGHUP to the group and the supervisor ends the group when that parent dies (SIGKILL included). Only the recorded `pgid` is ever signalled, never a pattern, pid 0, 1 or the caller's own group; a reused pid (different start identity) is skipped, while a dead leader with living members in its group stops those members; an ended record is never signalled again, and the first read that finds its group empty records `groupGoneAt` (set by `finish` once the group is stopped); old records with no `pgid` are read as `pgid = pid` for a detached job while live under the same guards, and an old attached record with no `pgid` is signalled by its leader pid alone. A descendant that starts its own process group or session is not reached. Every job has a wall-clock cap (rule of
 2026-11-12): the longer of 50 minutes and 5× its kind's p90 duration, or `--max-time`. Past it, the queue stops the job's
-process group and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
+recorded group (SIGTERM, then SIGKILL 30 s later for anything left) and records it `timedout`. On 2026-11-11 a detached loop of direct `node --test` runs, which bypass
 test.mjs's watchdog, hung for 19.6 hours and held the queue. `--jobs N` still fixes the workers; CI, `TEST_SLOT=off` and a runner
 nested in a job skip it. `submit` and `wait` start a run without blocking the session. A finished record and its log are
 kept by when they ENDED — the newest 20, and anything that ended within the hour, whatever else finished — so a long

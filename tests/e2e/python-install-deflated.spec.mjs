@@ -5,7 +5,7 @@
 // in Chromium while every Node row passed). Driven through the install test python_install sends (PY_INSTALL_TEST):
 // the wheel is stored in the package mirror, then a candidate worker puts it in place after its lockdown and imports
 // it. Self-skips without the bundled Pyodide.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";

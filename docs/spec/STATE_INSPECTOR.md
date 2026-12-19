@@ -293,11 +293,13 @@ exactly the model half of the registry and `inspector` the rest.
    so it is always now (a real model read `at` as "when it was pinned"). Not yet: a page-hosted run's `ml.current` has
    no `debug`.
 3. **The read-only console.**
-   **Built** (2026-10-08): a `console` group under the watches. Enter runs the line ONCE in the worker, over the snapshot
+   **Built** (2026-10-08): a `console` group under the watches; since 2026-12-15 laid out as the Python bench is: the
+   console's input is the bench's code editor on top (Enter runs, Shift+Enter is a new line), the bench's divider, and
+   two tabs under it, `entries` (selected once something has run) and `state` (the watches and the groups). Enter runs the line ONCE in the worker, over the snapshot
    that read takes (`evalConsole`, `state-watch.ts`, sent as DUMP_RUN_STATE's `console`): the watch's language and roots
    (`inspector`, `ml.current` while a turn runs) as a program, so statements, `for…of` and `console.log` work, its value
    is the last expression, and lines printed before a throw are kept. No approval, since it cannot write, reach the page,
-   fetch or spend tokens. It completes as the watch input does (one `ExprInput` for both), the arrows recall what was
+   fetch or spend tokens. It completes as the watch input does (`completeWatch` for both), the arrows recall what was
    typed (kept on this device, `ml_runstate_console`, the last 50), an entry's eye pins it as a watch, and each run shows
    its own entries. Not yet: the second console, on the run's page (above, item 2).
 4. **Python per-run state**: the investigation above, then the design, then the Python group.

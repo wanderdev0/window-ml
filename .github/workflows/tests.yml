@@ -684,14 +684,20 @@ jobs:
       # for a window (the narrated demos, E2E_HEADFUL=1) so such a run fails on its assertion, not on DISPLAY.
       - name: Run E2E
         run: xvfb-run -a npm run test:e2e -- --shard=${{ matrix.shard }}/3
-      # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots. Without it
-      # a failure that only reproduces on CI is guesswork (the addresses test failed #235 three times and passed on
-      # this Mac every time). `gh run download <run> -n e2e-results-<shard>` fetches it.
+      # What a failing test SAW: Playwright's error-context snapshot of the page, its trace and screenshots, and the
+      # fake-LLM request log fake-log.mjs attaches (every chat request's body and arrival time, and the script step
+      # it took) to any test that failed or passed on retry. Uploaded on a flaky-pass run too, where the shard is
+      # green: `always()` with no files found ignored, so a clean shard uploads nothing. Without it a failure that
+      # only reproduces on CI is guesswork (the addresses test failed #235 three times and passed on this Mac every
+      # time). `gh run download <run> -n e2e-results-<shard>` fetches it.
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: always()
         with:
           name: e2e-results-${{ matrix.shard }}
-          path: test-results/
+          path: |
+            test-results/
+            !test-results/.last-run.json
+          if-no-files-found: ignore
           retention-days: 7
 
   # ONE `e2e` status for the three shards, so a PR still has a single e2e check to read (and to require). It
@@ -796,6 +802,10 @@ jobs:
       - if: env.PHONE == 'true'
         run: npm ci
         working-directory: mobile
+      # Drafts must stay out of the OS's backups (docs/spec/DRAFTS.md, "OS backups"): the app.json key and the rules
+      # expo-secure-store ships, which only exclude AsyncStorage while they include nothing but `sharedpref`.
+      - if: env.PHONE == 'true'
+        run: node mobile/scripts/check-backup.mjs
       # The page the WebView loads: `sync-embed` writes it into a generated module the app imports, so without it the
       # bundle is of a different app than the one that ships.
       - if: env.PHONE == 'true'
@@ -833,6 +843,28 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: ""
+      # THE TWO NDKS GRADLE DOWNLOADS ON EVERY RUN. The runner image does not ship either version, and on 2026-12-18
+      # the ~664 MB download from Google's SDK repository arrived truncated for ~35 min, reddening three main runs with
+      # a ZipException before any build started. Kept separately from Gradle's cache: the SDK installs them under
+      # /usr/local/lib/android/sdk/ndk, outside ~/.gradle. Same key in android-flows.yml, which builds the same two.
+      # Retire a bad entry by bumping the `-v1` suffix.
+      - name: Cache the NDKs Gradle installs
+        uses: actions/cache@v6
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/ndk/27.0.12077973
+          key: ndk-Linux-27.1.12297006-27.0.12077973-v1
+      # A cached tree missing source.properties is not an NDK: remove it so Gradle installs it as it does on a miss.
+      - name: Drop an incomplete restored NDK
+        run: |
+          for v in 27.1.12297006 27.0.12077973; do
+            d="/usr/local/lib/android/sdk/ndk/$v"
+            if [ -d "$d" ] && [ ! -f "$d/source.properties" ]; then
+              echo "removing incomplete restored NDK $v"
+              sudo rm -rf "$d"
+            fi
+          done
       - run: npm ci
       - run: npm ci
         working-directory: mobile
@@ -872,7 +904,33 @@ jobs:
       # whether the app still packages, which the debug build above already answers.
       - name: Assemble the release APK
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+        run: |
+          set -uo pipefail
+          out="$(mktemp)"
+          for attempt in 1 2 3; do
+            rc=0
+            ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a 2>&1 | tee "$out" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              echo "assembleRelease attempt $attempt: succeeded"
+              exit 0
+            fi
+            if ! grep -q 'status code 429' "$out"; then
+              echo "assembleRelease attempt $attempt: failed (exit $rc), no 429 in output; not retrying"
+              exit "$rc"
+            fi
+            echo "assembleRelease attempt $attempt: failed with status code 429 (exit $rc)"
+            # Two observed 429 windows on main outlasted 60 s + 240 s (both still 429 about 5m44s after the first
+            # failure; its upper bound is unknown), so space the retries wider. One job, so no jitter.
+            if [ "$attempt" -eq 1 ]; then
+              echo "waiting 360 s before attempt 2"
+              sleep 360
+            elif [ "$attempt" -eq 2 ]; then
+              echo "waiting 600 s before attempt 3"
+              sleep 600
+            fi
+          done
+          echo "assembleRelease: all 3 attempts failed with status code 429"
+          exit 1
         working-directory: mobile/android
       # Published as a RELEASE ASSET, not a build artifact: an artifact is a zip behind a GitHub login, and a phone
       # downloading it with one tap is the whole point. One rolling tag, deleted and remade so it points at the commit
@@ -893,10 +951,22 @@ jobs:
           arm64-v8a only.
           EOF
           )"
-          # One rolling tag, deleted and remade so it points at the commit the APK was actually built from. A second
-          # main run can land between the delete and the create (or the delete's tag cleanup can 404 because the
-          # release went away mid-call), and that used to redden the whole run on a publish race: 1 of 8 main runs
-          # died with `cleaning up draft failed: HTTP 404`. Retry the cycle once rather than blaming the push.
+          # Only the current tip of main publishes: a rerun of an older run raced the newer run's publish on
+          # 2026-12-18 and could have moved android-latest backwards. If main's tip cannot be read, publish as
+          # before; if it moved past this commit, say so and leave the publish to the newer run.
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" || tip=""
+          if [ -z "$tip" ]; then
+            echo "could not read main's tip; publishing $GITHUB_SHA as before"
+          elif [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "main is at $tip; not publishing $GITHUB_SHA"
+            exit 0
+          fi
+          # One rolling tag, deleted and remade so it points at the commit the APK was actually built from. The tip
+          # guard stops an older run or rerun from racing the newer one, but leaves the release at the older commit
+          # if the newer run fails, which is truthful. A second main run can still land between the delete and the
+          # create (or the delete's tag cleanup can 404 because the release went away mid-call), and that used to
+          # redden the whole run on a publish race: 1 of 8 main runs died with `cleaning up draft failed: HTTP 404`.
+          # Retry the cycle once rather than blaming the push.
           publish() {
             gh release delete android-latest --yes --cleanup-tag || true
             gh release create android-latest window-ml.apk --prerelease --target "$GITHUB_SHA" \

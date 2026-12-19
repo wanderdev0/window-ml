@@ -3,7 +3,7 @@
 // browser: that the shell's rects cover the real sidebar's pixels is only real in pixels. Driven through the test-only
 // `__mlWorkerVisionForTest` (background.ts), since no tool takes its shots this way yet. The oracle is the capture: the
 // page is one flat green and the mask one flat grey (MASK_FILL), so any other pixel is the extension's UI.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import http from "node:http";
 import { launchExtension, configureExtension, inShell, onChannel, approveOrigin } from "./harness.mjs";
 

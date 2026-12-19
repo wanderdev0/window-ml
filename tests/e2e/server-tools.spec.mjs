@@ -4,7 +4,7 @@
 // Needs a real browser for the part that matters: the privileged fetch happens in the service worker, the
 // grant is minted by the background loop's approval, and the frames cross SW → content → page. Every one of
 // those is the thing under test, so a mocked version would test a mock.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl, openRunInSidebar } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

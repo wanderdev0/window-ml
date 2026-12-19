@@ -173,8 +173,11 @@ defineState({
     read: async ({ tabId }) => {
         // A run with no tab has no site; `tabs.get` throws synchronously for its sentinel, as `getFrame` does.
         if (tabId == null || isNoTab(tabId)) return undefined;
+        // A closed tab has no site either: the cached frame names the page it last held, not one it holds.
+        const tab = await tabNow(tabId);
+        if (!tab) return undefined;
         const frame = await topFrame(tabId) as { url?: unknown } | null;
-        const url = typeof frame?.url === "string" ? frame.url : (await tabNow(tabId))?.url;
+        const url = typeof frame?.url === "string" ? frame.url : tab.url;
         const origin = originOf(url);
         return origin ? { origin, ...levelsFor(await readSiteLists(), origin) } : undefined;
     },

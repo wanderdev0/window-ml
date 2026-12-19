@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 const { serveFiles } = await import("../../src/python/files-wire.ts");
 const { RangedReader } = await import("../../src/session/ranged-reader.ts");
 const { AgentFiles } = await import("../../src/session/agent-files.ts");
+const { makeHideRule } = await import("../../src/session/files-hide-rule.ts");
 const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 
 const session = workerData?.session ?? "s1";
@@ -19,10 +20,15 @@ const lost = [];
 let churn = null;
 /** A path whose next "w" openWrite is refused once (EACCES), as a reader refusal after the open's truncate. */
 let refuseW = null;
+/** The session's hide entries, as files-hide-rule.ts resolves them; null (the default) hides nothing, built-ins included. */
+let hideEntries = null;
+/** The product's rule over those entries (files-hide-rule.ts), as offscreen.ts gives it to the reader: `rule` for the reader's
+ *  own check, `at` for the store's snapshot. */
+const hideRule = makeHideRule(async () => hideEntries ?? []);
 const store = {
     node: (...a) => agent.node(...a), children: (...a) => agent.children(...a), blob: (...a) => agent.blob(...a), usage: (...a) => agent.usage(...a),
     async commit(s, ops, opts) {
-        if (churn) await agent.commit(s, [{ op: "put", path: churn.path, data: new Blob([churn.text]) }]);
+        if (churn) await agent.commit(s, [{ op: "put", path: churn.path, data: new Blob([churn.text]) }], { hidden: () => false });
         return agent.commit(s, ops, opts);
     },
 };
@@ -31,21 +37,24 @@ const reader = new RangedReader({
     agent: store,
     quotaBytes: async () => workerData?.quotaBytes ?? 1 << 30,
     onLost: (rec) => lost.push(rec),
+    hidden: async (s, p) => (hideEntries ? hideRule.rule(s, p) : false),
+    hiddenAt: async (s) => (hideEntries ? hideRule.at(s) : () => false),
 });
 let channel = null;
 let handle = null;
 
 /** What the test may ask between cells: a committed file's bytes, a file put as another front end would, the discards,
- *  and a path every commit changes first. */
+ *  a path every commit changes first, and the session's hide entries. */
 const ops = {
     async committed(s, path) {
         const n = await agent.node(s, path.replace(/^agent\//, ""));
         return n?.kind === "file" ? new Uint8Array(await (await agent.blob(n.blob)).arrayBuffer()) : undefined;
     },
-    async seed(s, path, text) { await agent.commit(s, [{ op: "put", path: path.replace(/^agent\//, ""), data: new Blob([text]) }]); return true; },
+    async seed(s, path, text) { await agent.commit(s, [{ op: "put", path: path.replace(/^agent\//, ""), data: new Blob([text]) }], { hidden: () => false }); return true; },
     async usage(s) { return agent.usage(s); },
     lost() { return lost; },
     refuseNextW(path) { refuseW = path; return true; },
+    hide(entries) { hideEntries = entries; hideRule.forget(); return true; },
     churn(path, text) { churn = path ? { path: path.replace(/^agent\//, ""), text } : null; return true; },
     dispose() { channel.dispose(); return true; },
 };

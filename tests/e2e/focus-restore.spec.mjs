@@ -3,7 +3,7 @@
 // `type("@focus")` (and its precheck) reads the card (#ml-sb-card) instead of the field/canvas the run was
 // working on — the "isn't a text field or canvas" wasted-retries bug. Only a real browser has cross-iframe
 // focus + the real content-script shell, so this is an e2e; the agent is the deterministic fake-LLM.
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";
@@ -83,7 +83,7 @@ test("a gate of a run a SITE started takes no focus: Enter in the page's own fie
     await page.evaluate(() => { const i = Object.assign(document.createElement("input"), { id: "field" }); document.body.appendChild(i); i.focus(); });
     const before = fake.calls().length;
     fake.setScript([{ tool: "exec", args: { js: "document.title = 'RAN'; 'ok'" } }, { content: "Done." }]);
-    await page.evaluate(() => { window.ml.agent("set the title with exec", { env: false, approvalRouting: "both" }); });
+    const runDone = page.evaluate(() => window.ml.agent("set the title with exec", { env: false, approvalRouting: "both" }).catch(() => {}));
     await expect.poll(async () => (await ext.sw.evaluate(() => globalThis.__mlApprovals.list())).length, { timeout: 15000 }).toBe(1);
     await page.waitForTimeout(600);
     expect(await activeId(page), "the site's gate took focus").toBe("field");
@@ -92,4 +92,5 @@ test("a gate of a run a SITE started takes no focus: Enter in the page's own fie
     const [gate] = await ext.sw.evaluate(() => globalThis.__mlApprovals.list());
     expect(gate?.tool, "the gate is still open").toBe("exec");
     await ext.sw.evaluate((k) => globalThis.__mlApprovals.resolve(k, false), gate.key);
+    await runDone;   // the denied gate lets the run answer and END before the test does
 });

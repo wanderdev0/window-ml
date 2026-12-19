@@ -42,8 +42,8 @@ and calls are allowlisted to read/query/pure methods only, so no effectful metho
 normal approval + `eval` path — safe because the interpreter is side-effect-free,
 so a failed attempt does nothing observable. Deliberately incomplete: gaps
 degrade to "asks the human," never to "runs unsafely." A run with NO tab is the
-exception: no human is asked and nothing reaches a page, so a gap is answered with
-why it did not run (TABLESS_RUN.md, "As built, part 7"; no-tab.ts `noTabExecAnswer`).
+exception: nothing reaches a page, so a script that needs one reads why it did not run,
+and one outside the dialect asks and, approved, runs in the JS sandbox (JS_SANDBOX.md).
 The dialect also gets a **read-only `ml`** so self-introspection ("which model am I?" →
 `await ml.getModel()`) is free rather than costing an approval. Not `window.ml`: `mlFacade`
 builds a null-prototype object holding only `ML_READONLY_METHODS` (`getModel`/`config`/

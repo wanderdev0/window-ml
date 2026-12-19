@@ -7,10 +7,12 @@ import { sessionMap, rev, config, sidebarOpen, backendError, unreachableIfNothin
 import type { Session, Status, Turn, AgentStep } from "./store";
 import { backgroundOf, type MlDebugEvent, type SiteRunEvent } from "../contract/contract-debug";
 import { WORKER_ONLY_KINDS } from "../event-admission";
+import { foldTaskAsk } from "../task-asks";
 import { isBackendUnreachable } from "../contract/contract-server";
 import { services } from "./services";
 import { truncate, lastUser, rollupStatus } from "./format";
 import { cleanTitle, titleMessages } from "../session/session-title";
+import { stepReopens } from "../session/run-seal";
 
 // The highest (cumulative) step number seen so far — the position a say()/answer arriving NOW belongs at,
 // so the chat log interleaves user messages + answers with the turn step-groups in order.
@@ -174,6 +176,16 @@ function onSiteRunEvent(ev: SiteRunEvent, key: string, runtime?: string): void {
         // A detached call's result, as the model read it: on the turn's list of says so it is drawn in order, as the
         // task's. It starts nothing: the run was already running when the inbox carried it.
         s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, task: ev.task, taskEnd: { status: ev.status, ms: ev.ms, code: ev.code ?? null } }];
+    } else if (ev.kind === "agent-notice-say") {
+        // A line the worker said to the model, as the model read it: drawn in order with the says, as the worker's. Its replay
+        // (a cross-page run's buffer) is the same line, drawn once.
+        if ((s.says || []).some((x) => x.notice !== undefined && x.ts === ev.ts && x.text === ev.text)) return;
+        s.says = [...(s.says || []), { text: ev.text, ts: ev.ts, atStep: maxSessionStep(s), seen: true, notice: typeof ev.source === "string" ? ev.source : "" }];
+    } else if (ev.kind === "agent-task-ask") {
+        // One state of a detached task's ask: held on the session, one per ask id, through the fold every reader shares
+        // (task-asks.ts). Never on a step: the mark at the detach step is derived when drawn.
+        const held = new Map((s.taskAsks ?? []).map((a) => [a.id, a]));
+        if (foldTaskAsk(held, ev.ask)) s.taskAsks = [...held.values()];
     } else if (ev.kind === "agent-tasks") {
         // A live notice of the run's task counts: replaces what was held, and null clears it. Not part of the history.
         const b = ev.background;
@@ -292,7 +304,8 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // in-flight tool can fan a late START for the NEXT step (step > endedStep) whose DONE never arrives (the
         // run already ended), which used to flip the finished run back to "running" forever — the "task's done
         // but the sidebar still says running" bug. A real resumed turn always follows with a DONE that unseals.
-        if (!s.ended || (!ev.pending && (ev.step || 0) > (s.endedStep ?? -1))) { s.status = "pending"; s.ended = false; }
+        // The run's OWN late step is not a new turn either: one stamped before the result that sealed it (stepReopens).
+        if (stepReopens({ ended: !!s.ended, endedStep: s.endedStep ?? -1, endedTs: s.endedTs }, ev)) { s.status = "pending"; s.ended = false; }
         // The stream as it was last WRITTEN, for the hold that keeps it on screen: its last piece and this step can be reduced
         // before the page draws again, and the hold would otherwise keep the stream it last drew.
         if (s.liveStream?.calls?.length) s.liveLast = s.liveStream;
@@ -332,7 +345,7 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // row under a completed run. (The after-result ordering is handled by the seal in agent-step.)
         if ((s.steps || []).some(st => st.pending)) s.steps = (s.steps || []).map(st => st.pending ? { ...st, pending: false, awaitingApproval: false } : st);
         // Seal the turn (see agent-step): a later straggler/replayed step ≤ endStep can't re-open "running".
-        s.ended = true; s.endedStep = endStep; s.liveStream = undefined; s.liveTurn = undefined;
+        s.ended = true; s.endedStep = endStep; s.endedTs = ev.ts; s.liveStream = undefined; s.liveTurn = undefined;
         rev.value++; return;
     }
     // A handle raised the step cap mid-run (a.maxSteps = N) → the "STEP x/N" display re-renders live.

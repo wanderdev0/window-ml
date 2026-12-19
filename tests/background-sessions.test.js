@@ -140,7 +140,7 @@ test("an unknown command is answered unsupported", T, async () => {
     });
     // `detached`: `agent.start` takes a target with no tab at all (TABLESS_RUN.md), which needs nothing of the harness.
     // `detachedResume`: `session.resume` takes one too, for a saved run whose tab closed.
-    assert.deepEqual({ ...caps, blankStart: undefined }, { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: false, persistence: false, resourcePanel: true, pythonBench: false, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin: 10, attachFiles: true, attachPdf: true, listFiles: true, blankStart: undefined });
+    assert.deepEqual({ ...caps, blankStart: undefined }, { chat: true, agent: true, tabs: true, highlight: true, screenshots: true, sideCalls: false, persistence: false, resourcePanel: true, pythonBench: false, localSettings: true, switchModel: true, detached: true, detachedResume: true, detachTab: true, releaseGraceMin: 10, attachFiles: true, attachPdf: true, listFiles: true, fileThumbnails: true, blankStart: undefined });
 });
 
 test("a live background run, driven from the chat page: steered while its gate is open, then approved through approval.answer", T, async () => {
@@ -369,8 +369,8 @@ test("session.pin keeps an unsaved session, writes the pin, and a restarted work
     const page = openPage(bg);
     void bg.send({ type: "ML_DEBUG_EVENT", event: start("eeee0001") }, tab(7));
     void bg.send({ type: "ML_DEBUG_EVENT", event: ev("eeee0001", "agent-result", { answer: "done", steps: 1, status: "done" }) }, tab(7));
-    await flush();
     const key = pk(7, "eeee0001");
+    for (let i = 0; i < 100 && !page.rows().get(key); i++) await new Promise((r) => setTimeout(r, 20));
     assert.equal(page.rows().get(key).saved, false, "a page script's session, not kept");
 
     page.port.send({ type: "cmd", id: 1, command: { type: "session.pin", session: { runtime: "local", hash: key }, pinned: true } });
@@ -408,6 +408,10 @@ async function rowsOnTabs() {
     return idb;
 }
 
+/** storage.session as the worker that wrote those rows left it in this browser session: the mark, and the tab each row
+ *  was given here (row-tabs.ts), which a restore requires before it keeps a row's tab id. */
+const SEEN_WITH_ROWS = { ml_sessions_browser_seen: true, ml_row_tabs: { tabs0041: 41, tabs0042: 42 } };
+
 /** The rows a worker lists once both stored ones are back. */
 async function listedRows(bg) {
     const page = openPage(bg);
@@ -418,7 +422,7 @@ async function listedRows(bg) {
 test("a worker back from an EVICTION drops a stored row's tab that closed meanwhile, and keeps one still open", T, async () => {
     // The mark a worker leaves in storage.session outlives an eviction, so the ids are this browser's and are
     // checked against its open tabs: 41 closed while no worker was there, 42 is still open.
-    const bg = loadBackground({ config, indexedDB: await rowsOnTabs(), session: { ml_sessions_browser_seen: true }, openTabs: [{ id: 42, url: "https://example.com/42", title: "42" }] });
+    const bg = loadBackground({ config, indexedDB: await rowsOnTabs(), session: SEEN_WITH_ROWS, openTabs: [{ id: 42, url: "https://example.com/42", title: "42" }] });
     const rows = await listedRows(bg);
     assert.equal(rows.get("tabs0041").page.tabId, undefined, "a closed tab is not offered");
     assert.equal(rows.get("tabs0041").page.url, "https://example.com/41", "the page it worked on still is");
@@ -450,7 +454,7 @@ test("a dropped tab id is written back: the next start in the same browser does 
 
 test("a restored row's tab closing is written to the store, not only sent", T, async () => {
     const idb = await rowsOnTabs();
-    const bg = loadBackground({ config, indexedDB: idb, session: { ml_sessions_browser_seen: true }, openTabs: [{ id: 41, url: "https://example.com/41" }, { id: 42, url: "https://example.com/42" }] });
+    const bg = loadBackground({ config, indexedDB: idb, session: SEEN_WITH_ROWS, openTabs: [{ id: 41, url: "https://example.com/41" }, { id: 42, url: "https://example.com/42" }] });
     assert.equal((await listedRows(bg)).get("tabs0042").page.tabId, 42, "positive control: an open tab's id is kept");
     bg.closeTab(42);
     for (let i = 0; i < 30 && (await storedRow(idb, "tabs0042"))?.summary?.page?.tabId != null; i++) await new Promise((r) => setTimeout(r, 20));
@@ -1238,6 +1242,43 @@ test("HUB_RUNTIME: refused to a web page, and an unpaired browser says so to its
     assert.equal((await bg.send({ type: "HUB_RUNTIME", payload: { action: "revoke", principal: "ab".repeat(32) } }, PAGE)).data, "unpaired");
 });
 
+// --- the files sweep waits for the session store's load (background.ts `ready`, sw-sessions.ts `sessionsLoaded`) ---
+
+/**
+ * Boot a worker on `idb` once so the saved-session database exists, optionally put `row` straight into its sessions store,
+ * then boot a second worker on it, as a restart does, and wait for that worker's first files sweep pass to end.
+ * @returns the second worker's `files` housekeeping records
+ */
+async function sweepAfterRestart(row) {
+    const { IDBFactory } = require("fake-indexeddb");
+    const idb = new IDBFactory();
+    loadBackground({ config, indexedDB: idb });
+    await flush(20);
+    if (row) {
+        const db = await new Promise((res, rej) => { const r = idb.open("ml-saved-sessions"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+        await new Promise((res, rej) => { const tx = db.transaction("sessions", "readwrite"); tx.objectStore("sessions").put(row); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+        db.close();
+    }
+    const bg = loadBackground({ config, indexedDB: idb });
+    const files = () => (bg.sessionStore.ml_hk_log ?? []).filter((e) => e.subsystem === "files");
+    for (let i = 0; i < 200 && !files().some((e) => e.kind === "sweep-done" || e.kind === "sweep-skipped"); i++) await flush(5);
+    return files();
+}
+
+test("a session store whose load fails after it opened skips the files sweep with not-hydrated", T, async () => {
+    // A row with no summary: the store opens and reads it, and the restore after the open throws on it, so the load
+    // chain ends in its catch and `sessionsLoaded` is false. The pass must not read that half-loaded index.
+    const recs = await sweepAfterRestart({ hash: "corrupt0", lastTs: 1 });
+    assert.deepEqual(recs.map((e) => e.kind), ["sweep", "sweep-skipped"], JSON.stringify(recs));
+    assert.equal(recs[1].reason, "not-hydrated");
+});
+
+test("the same restart with a store that loads runs the files sweep to its end", T, async () => {
+    // The control for the row above: the harness reaches a pass at all, and a pass there is not skipped for readiness.
+    const recs = await sweepAfterRestart(null);
+    assert.deepEqual(recs.map((e) => e.kind), ["sweep", "sweep-done"], JSON.stringify(recs));
+});
+
 // --- BACKUP: create, offer and restore, for extension pages only ---
 
 /** An archive worker that answers the backup ops from a file holding `settings`, and records every op in order. */
@@ -1272,7 +1313,7 @@ test("BACKUP from a page is refused for every action: no archive op, no storage 
     }
     assert.deepEqual(worker.ops, [], "the archive worker was not asked");
     assert.equal(JSON.stringify(bg.stored), before, "no setting was written");
-    assert.ok(Object.keys(bg.localStore).every((k) => /^ml_site_/.test(k)), "only the test harness's own site approval is in local storage");
+    assert.ok(Object.keys(bg.localStore).every((k) => /^ml_site_/.test(k) || k === "ml_files_sweep_at"), "only the test harness's own site approval, and the stamp the files sweep writes at worker start, are in local storage");
 });
 
 // --- ARCHIVE_FOLDER form: the archive folder's form, for extension pages only ---

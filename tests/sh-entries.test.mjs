@@ -95,3 +95,22 @@ test("entries follow the code's order even when a call that ran free came before
     const bare = calls.map(({ endedAt, ...c }) => c);
     assert.deepEqual(shEntries({ asks, shCalls: bare }).map((e) => e.program), ["ls", "git", "wc"], "unstamped");
 });
+
+// --- `by`: a call a policy allowed while it waited ---
+
+test("by: an ask a policy allowed reads as allowed by that policy on its row; a policy's denial keeps the word, its note names the policy", () => {
+    const [allowed, denied] = shEntries({ asks: [
+        ask("a", "allowed", { answeredAt: 4000, by: { policy: "git is fine" } }),
+        ask("b", "denied", { answeredAt: 4000, by: { policy: "no git" }, note: "the policy \"no git\" refuses it" }),
+    ] });
+    assert.equal(allowed.said, "allowed by the policy \"git is fine\" after 3 s");
+    assert.equal(denied.said, "denied after 3 s");
+    assert.equal(denied.note, "the policy \"no git\" refuses it");
+});
+
+test("by, the upgrade: an ask with no by, or a malformed one, reads as before", () => {
+    for (const by of [undefined, null, "p", {}, { policy: 7 }, [{ policy: "p" }]]) {
+        const [e] = shEntries({ asks: [ask("a", "allowed", { answeredAt: 4000, ...(by !== undefined ? { by } : {}) })] });
+        assert.equal(e.said, "allowed after 3 s", JSON.stringify(by));
+    }
+});

@@ -187,6 +187,11 @@ export interface ExportSession {
      *  was, which is the ordinary case. A differ should read these before concluding two runs diverged:
      *  everything before a resume describes a page that was no longer there, and the model was told so. */
     resumes?: ExportResume[];
+    /** A detached task's asks: one per ask id, the latest, in first-arrival order, each as a step's nested ask is written
+     *  ({@link ExportedAsk}), with `task` naming its task and the step it was detached from. On the session, never on a
+     *  step. A waiting one (`state` "pending") has its facts withheld; whether it can still be answered is the reader's
+     *  to decide, from `expiresAt` and whether the run is live, and an export is read with no live run. */
+    taskAsks?: ExportedAsk[];
 }
 
 /** One resume: where the session went, where it had been, how long it sat, and what did not come with it. */
@@ -295,6 +300,9 @@ export interface ExportMessage {
     /** User role only: this message is a detached call's result (its task id, docs/spec/ASYNC_CALLS.md), which the run
      *  inbox carried to the model. No person typed it. */
     task?: string;
+    /** User role only: this message is a line the worker said to the model (`agent-notice-say`), and which: "files" for
+     *  files the run was writing that were discarded unsaved; a reader may meet a source it does not know. No person typed it. */
+    notice?: string;
     /** Assistant only: the model that actually produced this, after server-side
      *  resolution. May differ from {@link ExportSession.model}. */
     model?: string;
@@ -313,6 +321,9 @@ export interface ExportMessage {
 }
 
 /* ------------------------------- steps ------------------------------- */
+
+/** One nested ask as an export records it: a {@link StepAsk} without its `site`, which only the sidebar's step card and the chat page draw. */
+export interface ExportedAsk extends Omit<StepAsk, "site"> {}
 
 /**
  * One agent step: either a thought, or a tool call with its arguments and result.
@@ -405,7 +416,7 @@ export interface ExportStep {
     neverStarted?: string[];
     /** Nested asks: calls made from inside this step while it ran that needed the person, each with the facts it was
      *  judged on, how it was answered and when (docs/spec/ML_WIRE.md, "Per-call asking"). */
-    asks?: StepAsk[];
+    asks?: ExportedAsk[];
     /** The `ml.sh` calls this step made, in the order they finished: what the host measured of each, and for a call no
      *  one was asked about, what allowed it, the argv the host got and what it reported (`unasked`). */
     shCalls?: ShCallSpan[];

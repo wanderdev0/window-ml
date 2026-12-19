@@ -13,6 +13,7 @@
 // starting this — see tests/e2e/harness.mjs.
 
 import { createServer } from "node:http";
+import { registerFake } from "./fake-log.mjs";
 
 /**
  * One scripted turn: a plain reply, a tool call, or a function that decides from the conversation so far.
@@ -144,6 +145,10 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
     let sideAnswer = null;
     /** @type {any[]} */
     const calls = [];
+    /** Every chat request as it arrived, with the body and the script step it took — what fake-log.mjs attaches to a failed or retried result. @type {{ at: number, path: string, body: any, scriptIndex: number | null, side: boolean }[]} */
+    const callLog = [];
+    /** Whether stop() was called; fake-log.mjs drops a previous test's stopped fake before the next test. */
+    let stopped = false;
     /** @type {any[]} */
     const toolCalls = [];
     /** @type {any[]} */
@@ -229,11 +234,22 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
     // Every request the box received, chat or not, in arrival order: `{ method, path }`. `calls()` holds only chat
     // bodies, which misses a page reading the model list or the box's state through the extension — a read of what
     // the backend has is something an unapproved site must not get either (tests/e2e/site-access.spec.mjs).
-    /** @type {{ method: string, path: string }[]} */
+    /** @type {{ at: number, method: string, path: string }[]} */
     const requests = [];
+    // Requests whose handler is still running (a run awaiting its reply), for fake-log.mjs's per-test drain. A
+    // long-lived event-stream subscription is not "in flight" — it never finishes by design.
+    let inFlight = 0;
     const server = createServer(async (req, res) => {
         const path = (req.url || "/").split("?")[0];
-        requests.push({ method: req.method || "GET", path });
+        const at = Date.now();
+        requests.push({ at, method: req.method || "GET", path });
+        if (path !== "/api/events" && path !== "/ollama/api/events") {
+            inFlight++;
+            let done = false;
+            const settle = () => { if (!done) { done = true; inFlight--; } };
+            res.once("close", settle);
+            res.once("finish", settle);
+        }
         if (req.method === "GET" && (path === "/api/models" || path === "/v1/models")) {
             return json(res, 200, { data: [{ id: model, name: model, owned_by: "ollama", connection_type: "local" }] });
         }
@@ -302,6 +318,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
         if (req.method === "POST" && (path === "/api/chat" || path === "/ollama/api/chat")) {
             const body = await readBody(req);
             calls.push(body);
+            callLog.push({ at, path, body, scriptIndex: idx < script.length ? idx : -1, side: false });
             let step = idx < script.length ? script[idx++] : { content: "" };
             if (typeof step === "function") step = step(body) || { content: "" };
             const choice = toChoice(step);
@@ -369,10 +386,12 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
                 // side call that falls through consumes one — which does not fail, it silently shortens the
                 // run: the loop's next turn gets the step after the one it should have had. That cost an
                 // hour to find, presenting as "the second tool call never happened".
+                callLog.push({ at, path, body, scriptIndex: null, side: true });
                 const side = sideAnswer(body) || { content: "" };
                 return json(res, 200, { id: `chatcmpl-${callSeq}`, object: "chat.completion", model,
                                         choices: [toChoice(side)], usage: usageFor(body, side) });
             }
+            callLog.push({ at, path, body, scriptIndex: idx < script.length ? idx : -1, side: false });
             let step = idx < script.length ? script[idx++] : { content: "" };
             if (typeof step === "function") step = step(body) || { content: "" };
             if (step.status && step.status !== 200) return json(res, step.status, { detail: step.detail || "scripted failure" });
@@ -392,7 +411,7 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
             // this one is always a TCP listen, so the port is there.
             const realPort = /** @type {import("node:net").AddressInfo} */ (server.address()).port;
             const origin = `http://127.0.0.1:${realPort}`;
-            resolve({
+            const api = {
                 url: `${origin}/api/chat/completions`,
                 origin,
                 setScript: (/** @type {StepOrFn[]} */ steps) => { script = steps.slice(); idx = 0; },
@@ -444,11 +463,17 @@ export function startFakeLlm({ port = 0, model = "fake-model", streamDelayMs = 0
                 setServerToolScript: (/** @type {any} */ script) => { serverToolScript = script; },
                 calls: () => calls.slice(),
                 requests: () => requests.slice(),
+                /** Every chat request (`{ at, path, body, scriptIndex, side }`) and every other request (`{ at, method, path }`) in arrival order. */
+                snapshot: () => ({ calls: callLog.slice(), requests: requests.slice() }),
+                /** Requests still awaiting a reply (excluding long-lived event streams), for fake-log.mjs's per-test drain. */
+                inFlight: () => inFlight,
                 /** Every `/execute` request body, with the `toolId` from the path. */
                 toolCalls: () => toolCalls.slice(),
                 // A held-open NDJSON response keeps the server alive forever, so close() would hang.
-                stop: () => new Promise((r) => { for (const s2 of streamSubs) { try { s2.end(); } catch { /* gone */ } } streamSubs.clear(); server.close(() => r(undefined)); }),
-            });
+                stop: () => new Promise((r) => { stopped = true; for (const s2 of streamSubs) { try { s2.end(); } catch { /* gone */ } } streamSubs.clear(); server.close(() => r(undefined)); }),
+            };
+            registerFake({ origin, snapshot: api.snapshot, inFlight: api.inFlight, isStopped: () => stopped });
+            resolve(api);
         });
     });
 }

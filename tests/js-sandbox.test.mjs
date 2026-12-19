@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 const { default: variant } = await import("@jitl/quickjs-ng-wasmfile-release-sync");
 const { newQuickJSWASMModuleFromVariant } = await import("quickjs-emscripten-core");
-const { runCell, wrapScript, PENDING_TEXT, UNREADABLE } = await import("../src/js-sandbox/js-cell.ts");
+const { runCell, wrapScript, PENDING_TEXT, UNREADABLE, START_FAILED } = await import("../src/js-sandbox/js-cell.ts");
 const L = await import("../src/js-sandbox/limits.ts");
 
 /** A fresh engine module: a row that may crash one never shares it. */
@@ -222,7 +222,35 @@ test("the BUILT worker loads its engine from the one wasm file beside it, once, 
     assert.deepEqual(fetched, [`${base}quickjs-ng.wasm`]);
 });
 
-test("no run reaches the sandbox yet: nothing outside src/js-sandbox/ imports it, and no file starts its worker", () => {
+test("the BUILT worker whose engine does not load ends the cell with one fixed sentence, never the loader's error", async () => {
+    // The loader's error names whatever it was given (a URL, a path); the cell reads START_FAILED, and the next cell tries
+    // the load again rather than keeping the failure.
+    const vm = await import("node:vm");
+    const base = "chrome-extension://abcdefgh/";
+    const secret = "https://internal.example/key=SECRET-7f3a";
+    const posted = [], errors = [];
+    let failing = true;
+    const ctx = { console: { ...console, error: (...a) => errors.push(a) }, WebAssembly, URL, TextDecoder, TextEncoder, Promise, Response, performance, setTimeout, clearTimeout,
+        fetch: async (u) => {
+            if (failing) throw new Error(`could not reach ${secret} for ${u}`);
+            return new Response(readFileSync("dist/quickjs-ng.wasm"), { headers: { "content-type": "application/wasm" } });
+        },
+        postMessage: (m) => posted.push(m) };
+    ctx.self = ctx;
+    ctx.globalThis = ctx;
+    ctx.location = { href: `${base}js-worker.js` };
+    vm.createContext(ctx);
+    vm.runInContext(readFileSync("dist/js-worker.js", "utf8"), ctx);
+    await ctx.onmessage({ data: { id: 1, script: "return 1" } });
+    assert.deepEqual(JSON.parse(JSON.stringify(posted)), [{ id: 1, ok: false, stop: "threw", message: START_FAILED, logs: [], droppedLogChars: 0, broken: true }]);
+    assert.ok(!JSON.stringify(posted).includes("SECRET"), "the answer carries nothing of the loader's error");
+    assert.equal(errors.filter((a) => a[0] === "js-worker: the engine did not load").length, 1, "control: the load failed, and the worker's own console has it");
+    failing = false;
+    await ctx.onmessage({ data: { id: 2, script: "return 2" } });
+    assert.deepEqual(JSON.parse(JSON.stringify(posted[1])), { id: 2, ok: true, value: 2, logs: [], droppedLogChars: 0, broken: false }, "the next cell loads the engine anew");
+});
+
+test("only the sandbox's host and its sender import it, and only the run host's no-tab exec route calls the sender, once", () => {
     const hits = [];
     const walk = (dir) => {
         for (const name of readdirSync(dir)) {
@@ -234,5 +262,27 @@ test("no run reaches the sandbox yet: nothing outside src/js-sandbox/ imports it
         }
     };
     walk("src");
-    assert.deepEqual(hits, [], "a file outside the sandbox names it");
+    // P2: the offscreen document hosts it (js-host.ts) and sw-js-run.ts sends it cells. P3: the run host reaches it only
+    // through the sender (below), and imports nothing of the sandbox itself.
+    assert.deepEqual(hits.sort(), [join("src", "offscreen.ts"), join("src", "sw", "sw-js-run.ts")], "a file outside the sandbox, its host and its sender names it");
+    const senders = [], callers = [];
+    const scan = (dir) => {
+        for (const name of readdirSync(dir)) {
+            const p = join(dir, name);
+            if (statSync(p).isDirectory()) { scan(p); continue; }
+            if (!/\.(ts|tsx|mjs|js)$/.test(name)) continue;
+            const text = readFileSync(p, "utf8");
+            if (p !== join("src", "offscreen.ts") && /["']JS_RUN["']/.test(text)) senders.push(p);
+            if (/sw-js-run["']/.test(text)) callers.push(p);
+        }
+    };
+    scan("src");
+    assert.deepEqual(senders, [join("src", "sw", "sw-js-run.ts")], "only the sender sends a cell");
+    assert.deepEqual(callers, [join("src", "sw", "sw-run-host.ts")], "only the run host imports the sender");
+    // In the run host, one call, inside the no-tab exec route (`noTabExec`): a second call site is a second route in.
+    const host = readFileSync(join("src", "sw", "sw-run-host.ts"), "utf8");
+    const calls = [...host.matchAll(/\brunJsCell\(/g)].map((m) => m.index);
+    assert.equal(calls.length, 1, `runJsCell is called ${calls.length} times in the run host`);
+    const route = host.indexOf("const noTabExec = async");
+    assert.ok(route >= 0 && calls[0] > route && calls[0] < host.indexOf("\n        };\n", route), "the one call is inside noTabExec");
 });

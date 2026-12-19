@@ -1,0 +1,4722 @@
+{
+  "commit": "ba53dfe7ec929a9544bbf99408f0b2479bed6b17",
+  "extracted_at": "2026-12-15T09:47:42+00:00",
+  "rows": {
+    "cores": {
+      "fork": {
+        "buildId": "8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "wasmBytes": 9619465
+      },
+      "stock": {
+        "buildId": "2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05",
+        "wasmBytes": 9596462
+      }
+    },
+    "date": "2026-12-15T09:16:46.019Z",
+    "item": "timing",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "node": "v26.12.1",
+      "platform": "darwin"
+    },
+    "rows": [
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 0,
+          "primitive": 0,
+          "slots": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "out": "timing-1.json",
+          "role": "make-direct",
+          "stage": "a"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 363,
+        "sha256": "be35dca6ebda0675868e0a82932ccbb11e879784393b39f33493efabf8832090",
+        "size": {
+          "gzip": 5990691,
+          "gzipMs": 352.11,
+          "pages": 480,
+          "raw": 31457280,
+          "zeroPages": 205,
+          "zstd": 5995678,
+          "zstdDecompressMs": 16.57,
+          "zstdMs": 37.07
+        },
+        "stage": "a",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 803.98,
+          "copy": 3.37,
+          "load": 0,
+          "setup": 2.66
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 0,
+          "primitive": 0,
+          "slots": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "out": "timing-2.json",
+          "role": "make-direct",
+          "stage": "a"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.42,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 338,
+        "sha256": "79cc39dd329505865a66687e0a001b0fc4eb3027ca9c3be6df14c4d8644f09ec",
+        "size": {
+          "gzip": 5990679,
+          "gzipMs": 352.19,
+          "pages": 480,
+          "raw": 31457280,
+          "zeroPages": 205,
+          "zstd": 5995668,
+          "zstdDecompressMs": 17.25,
+          "zstdMs": 35.58
+        },
+        "stage": "a",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 805.66,
+          "copy": 2.96,
+          "load": 0,
+          "setup": 3.03
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 0,
+          "primitive": 0,
+          "slots": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "out": "timing-3.json",
+          "role": "make-direct",
+          "stage": "a"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.42,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 339,
+        "sha256": "0758b48ecd6173676d5516e52d2e1431518a192a2a77572865f8565cb59d2bae",
+        "size": {
+          "gzip": 5990704,
+          "gzipMs": 350.97,
+          "pages": 480,
+          "raw": 31457280,
+          "zeroPages": 205,
+          "zstd": 5995715,
+          "zstdDecompressMs": 16.07,
+          "zstdMs": 36.83
+        },
+        "stage": "a",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 792.82,
+          "copy": 2.72,
+          "load": 0,
+          "setup": 2.78
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 0,
+          "primitive": 0,
+          "slots": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "out": "timing-4.json",
+          "role": "make-direct",
+          "stage": "a"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.42,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 336,
+        "sha256": "8328d89c38b2ec4cb0f190dcd805a4f023abe7a33ab0ef7bde9e1f2dba5bb1a7",
+        "size": {
+          "gzip": 5990699,
+          "gzipMs": 350.68,
+          "pages": 480,
+          "raw": 31457280,
+          "zeroPages": 205,
+          "zstd": 5995695,
+          "zstdDecompressMs": 19.15,
+          "zstdMs": 35.33
+        },
+        "stage": "a",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 797.84,
+          "copy": 2.83,
+          "load": 0.01,
+          "setup": 2.78
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 0,
+          "primitive": 0,
+          "slots": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "out": "timing-5.json",
+          "role": "make-direct",
+          "stage": "a"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.42,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 335,
+        "sha256": "f1236d9a7d8ee0ea1d64fdd77f0f4ce265f21c6452edae58a2b51777c9a6b899",
+        "size": {
+          "gzip": 5990687,
+          "gzipMs": 351.51,
+          "pages": 480,
+          "raw": 31457280,
+          "zeroPages": 205,
+          "zstd": 5995722,
+          "zstdDecompressMs": 18.73,
+          "zstdMs": 36.33
+        },
+        "stage": "a",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 804.91,
+          "copy": 2.89,
+          "load": 0,
+          "setup": 2.61
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 1
+        },
+        "immortals": {
+          "here": 0,
+          "image": 0
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "meta": "t-a.meta.json",
+          "out": "timing-6.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "a"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.15,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 313,
+        "stage": "a",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 802.21,
+          "check": 5.71,
+          "decompress": 20.2,
+          "load": 0,
+          "overwrite": 1.7,
+          "read": 0.78,
+          "total": 833.35
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 1
+        },
+        "immortals": {
+          "here": 0,
+          "image": 0
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "meta": "t-a.meta.json",
+          "out": "timing-7.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "a"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.15,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 295,
+        "stage": "a",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 808.18,
+          "check": 6.2,
+          "decompress": 19.59,
+          "load": 0,
+          "overwrite": 1.69,
+          "read": 0.62,
+          "total": 839.32
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 1
+        },
+        "immortals": {
+          "here": 0,
+          "image": 0
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "meta": "t-a.meta.json",
+          "out": "timing-8.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "a"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.15,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 314,
+        "stage": "a",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 806.55,
+          "check": 5.52,
+          "decompress": 19.26,
+          "load": 0,
+          "overwrite": 1.77,
+          "read": 0.61,
+          "total": 836.29
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 1
+        },
+        "immortals": {
+          "here": 0,
+          "image": 0
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "meta": "t-a.meta.json",
+          "out": "timing-9.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "a"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.15,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 295,
+        "stage": "a",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 796.95,
+          "check": 7.35,
+          "decompress": 15.6,
+          "load": 0,
+          "overwrite": 1.52,
+          "read": 0.56,
+          "total": 824.81
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 1
+        },
+        "immortals": {
+          "here": 0,
+          "image": 0
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-a.zst",
+          "meta": "t-a.meta.json",
+          "out": "timing-10.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "a"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "layoutDiff": null,
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.15,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 296,
+        "stage": "a",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 809.99,
+          "check": 6.64,
+          "decompress": 16.11,
+          "load": 0.01,
+          "overwrite": 2.01,
+          "read": 0.6,
+          "total": 838.25
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 0,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-11.json",
+          "role": "cold",
+          "stage": "a"
+        },
+        "kind": "cold",
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.15,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 246,
+        "stage": "a",
+        "t": {
+          "boot": 802.32,
+          "check": 5.21,
+          "load": 0,
+          "setup": 2.73,
+          "total": 812.8
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-12.json",
+          "role": "cold",
+          "stage": "a"
+        },
+        "kind": "cold",
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.06,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 237,
+        "stage": "a",
+        "t": {
+          "boot": 792.79,
+          "check": 5.37,
+          "load": 0,
+          "setup": 2.86,
+          "total": 803.32
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-13.json",
+          "role": "cold",
+          "stage": "a"
+        },
+        "kind": "cold",
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.06,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 225,
+        "stage": "a",
+        "t": {
+          "boot": 798.73,
+          "check": 5.13,
+          "load": 0,
+          "setup": 2.69,
+          "total": 808.89
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-14.json",
+          "role": "cold",
+          "stage": "a"
+        },
+        "kind": "cold",
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.06,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 248,
+        "stage": "a",
+        "t": {
+          "boot": 808.47,
+          "check": 4.94,
+          "load": 0,
+          "setup": 2.83,
+          "total": 818.5
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-15.json",
+          "role": "cold",
+          "stage": "a"
+        },
+        "kind": "cold",
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.06,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 228,
+        "stage": "a",
+        "t": {
+          "boot": 787.87,
+          "check": 5.42,
+          "load": 0,
+          "setup": 2.76,
+          "total": 798.29
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "out": "timing-16.json",
+          "role": "make-direct",
+          "stage": "c"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.89,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 539,
+        "sha256": "bc603729ba841448102c634a2ad609b90106eb328c31d1e39727d246d7525d3e",
+        "size": {
+          "gzip": 13785813,
+          "gzipMs": 1300.03,
+          "pages": 1091,
+          "raw": 71499776,
+          "zeroPages": 350,
+          "zstd": 12130492,
+          "zstdDecompressMs": 41.45,
+          "zstdMs": 86.25
+        },
+        "stage": "c",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 801.75,
+          "copy": 7.72,
+          "load": 133.36,
+          "setup": 218.79
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "out": "timing-17.json",
+          "role": "make-direct",
+          "stage": "c"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.89,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 536,
+        "sha256": "05ba62b855f5e9dc74b7d6e393b5cefb8be9eda315d1571ea3d4231b081e7d10",
+        "size": {
+          "gzip": 13785800,
+          "gzipMs": 1290.76,
+          "pages": 1091,
+          "raw": 71499776,
+          "zeroPages": 350,
+          "zstd": 12130428,
+          "zstdDecompressMs": 43.7,
+          "zstdMs": 86.99
+        },
+        "stage": "c",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 798.41,
+          "copy": 5.83,
+          "load": 131.12,
+          "setup": 216.7
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "out": "timing-18.json",
+          "role": "make-direct",
+          "stage": "c"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 542,
+        "sha256": "40e595874e7dac77b01748657697950916afe43e07e03a5113bb30fe7bce0f59",
+        "size": {
+          "gzip": 13785830,
+          "gzipMs": 1300.44,
+          "pages": 1091,
+          "raw": 71499776,
+          "zeroPages": 350,
+          "zstd": 12130538,
+          "zstdDecompressMs": 41.1,
+          "zstdMs": 85.54
+        },
+        "stage": "c",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 806.29,
+          "copy": 5.88,
+          "load": 131.51,
+          "setup": 215.89
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "out": "timing-19.json",
+          "role": "make-direct",
+          "stage": "c"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 552,
+        "sha256": "7512ef41b949d3d70597435d9e909dc5041b898efed56fe4847a9e551ced52e4",
+        "size": {
+          "gzip": 13785827,
+          "gzipMs": 1308.67,
+          "pages": 1091,
+          "raw": 71499776,
+          "zeroPages": 350,
+          "zstd": 12130506,
+          "zstdDecompressMs": 42.22,
+          "zstdMs": 86.45
+        },
+        "stage": "c",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 804.22,
+          "copy": 5.99,
+          "load": 135.8,
+          "setup": 218.59
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "out": "timing-20.json",
+          "role": "make-direct",
+          "stage": "c"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.52,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 538,
+        "sha256": "3a9619008e409e625110d54edb0e8576b3ef804b65786de88072be8452230386",
+        "size": {
+          "gzip": 13785823,
+          "gzipMs": 1295,
+          "pages": 1091,
+          "raw": 71499776,
+          "zeroPages": 350,
+          "zstd": 12130494,
+          "zstdDecompressMs": 41.33,
+          "zstdMs": 86.33
+        },
+        "stage": "c",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 800.08,
+          "copy": 6.48,
+          "load": 127.58,
+          "setup": 215.66
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "meta": "t-c.meta.json",
+          "out": "timing-21.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.52,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 463,
+        "stage": "c",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 789.49,
+          "check": 33.75,
+          "decompress": 43.65,
+          "load": 131.77,
+          "overwrite": 4.4,
+          "read": 1.53,
+          "total": 1007.21
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "meta": "t-c.meta.json",
+          "out": "timing-22.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.52,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 467,
+        "stage": "c",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 799.93,
+          "check": 31.87,
+          "decompress": 41.62,
+          "load": 134.62,
+          "overwrite": 4.13,
+          "read": 1.1,
+          "total": 1016.8
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "meta": "t-c.meta.json",
+          "out": "timing-23.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.52,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 466,
+        "stage": "c",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 800.92,
+          "check": 33.34,
+          "decompress": 45.69,
+          "load": 131.94,
+          "overwrite": 4.13,
+          "read": 1.17,
+          "total": 1020.51
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "meta": "t-c.meta.json",
+          "out": "timing-24.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.48,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 464,
+        "stage": "c",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 796.84,
+          "check": 33.25,
+          "decompress": 43.38,
+          "load": 132.15,
+          "overwrite": 4.64,
+          "read": 1.13,
+          "total": 1014.49
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-c.zst",
+          "meta": "t-c.meta.json",
+          "out": "timing-25.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "c"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 37748736,
+          "layoutHash": "68f52dddfa85dc57",
+          "libs": 14,
+          "mainDict": 15970232,
+          "orderHash": "eb00f0a48110bba0",
+          "table": 20590
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.48,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 449,
+        "stage": "c",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 799.01,
+          "check": 32.61,
+          "decompress": 43.38,
+          "load": 130.2,
+          "overwrite": 4.21,
+          "read": 1.11,
+          "total": 1013.39
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-26.json",
+          "role": "cold",
+          "stage": "c"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.48,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 316,
+        "stage": "c",
+        "t": {
+          "boot": 802.29,
+          "check": 30.1,
+          "load": 132.92,
+          "setup": 218.51,
+          "total": 1186.1
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-27.json",
+          "role": "cold",
+          "stage": "c"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.48,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 315,
+        "stage": "c",
+        "t": {
+          "boot": 799.43,
+          "check": 29.67,
+          "load": 135.84,
+          "setup": 217.45,
+          "total": 1184.92
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-28.json",
+          "role": "cold",
+          "stage": "c"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.28,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 304,
+        "stage": "c",
+        "t": {
+          "boot": 797.1,
+          "check": 29.35,
+          "load": 132.25,
+          "setup": 216.37,
+          "total": 1177.45
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-29.json",
+          "role": "cold",
+          "stage": "c"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.28,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 316,
+        "stage": "c",
+        "t": {
+          "boot": 800.89,
+          "check": 30.36,
+          "load": 133.86,
+          "setup": 216.33,
+          "total": 1183.74
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"fft\": 0.0, \"gen\": 2, \"k\": 42, \"last2\": 3999998.0, \"rng\": 0.06311163902159034, \"slogdet\": 462.268257, \"sum\": 1999999000000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-30.json",
+          "role": "cold",
+          "stage": "c"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.28,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 316,
+        "stage": "c",
+        "t": {
+          "boot": 933.31,
+          "check": 32.25,
+          "load": 162.38,
+          "setup": 265.67,
+          "total": 1396.26
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "out": "timing-31.json",
+          "role": "make-direct",
+          "stage": "d"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.74,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 818,
+        "sha256": "a7f6900303ae0e0708cbe46a0c3dc02c7f6e98089a1f9301248ebae980b09474",
+        "size": {
+          "gzip": 22812291,
+          "gzipMs": 1394.94,
+          "pages": 1438,
+          "raw": 94240768,
+          "zeroPages": 377,
+          "zstd": 20759391,
+          "zstdDecompressMs": 63.97,
+          "zstdMs": 139.76
+        },
+        "stage": "d",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 879.21,
+          "copy": 7.31,
+          "load": 363.43,
+          "setup": 1288.63
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "out": "timing-32.json",
+          "role": "make-direct",
+          "stage": "d"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.6,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 808,
+        "sha256": "84734a45ddb37b093d0d82ba64ce8eac9b2425dc6a3ccdb06e6726ac2c814fbb",
+        "size": {
+          "gzip": 22803237,
+          "gzipMs": 1401.06,
+          "pages": 1438,
+          "raw": 94240768,
+          "zeroPages": 377,
+          "zstd": 20832250,
+          "zstdDecompressMs": 57.7,
+          "zstdMs": 137.43
+        },
+        "stage": "d",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 815.32,
+          "copy": 7.48,
+          "load": 313.51,
+          "setup": 1176.47
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "out": "timing-33.json",
+          "role": "make-direct",
+          "stage": "d"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.55,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 819,
+        "sha256": "d1493a83ab27061b82ae8bf3ec9cd437acb857ac4f321851359855308b3afd36",
+        "size": {
+          "gzip": 22803247,
+          "gzipMs": 1396.62,
+          "pages": 1438,
+          "raw": 94240768,
+          "zeroPages": 377,
+          "zstd": 20832174,
+          "zstdDecompressMs": 56.29,
+          "zstdMs": 135.93
+        },
+        "stage": "d",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 930.8,
+          "copy": 7.7,
+          "load": 329.01,
+          "setup": 1186.88
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "out": "timing-34.json",
+          "role": "make-direct",
+          "stage": "d"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.07,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 818,
+        "sha256": "259d8b5d55e74b27e151633303f265b114fa69d8055a7d22722ef3b1d1cd4f39",
+        "size": {
+          "gzip": 22803248,
+          "gzipMs": 1382.64,
+          "pages": 1438,
+          "raw": 94240768,
+          "zeroPages": 377,
+          "zstd": 20832440,
+          "zstdDecompressMs": 57.37,
+          "zstdMs": 148.12
+        },
+        "stage": "d",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 809.74,
+          "copy": 7.72,
+          "load": 306.25,
+          "setup": 1178.76
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "out": "timing-35.json",
+          "role": "make-direct",
+          "stage": "d"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.07,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 806,
+        "sha256": "8809f6ccdd1d3168c5dc0fc760fb6c079bfe016be1cfe3ffa6977619ae37b52e",
+        "size": {
+          "gzip": 22812303,
+          "gzipMs": 1381.16,
+          "pages": 1438,
+          "raw": 94240768,
+          "zeroPages": 377,
+          "zstd": 20759445,
+          "zstdDecompressMs": 57.68,
+          "zstdMs": 136.67
+        },
+        "stage": "d",
+        "streams": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 805.06,
+          "copy": 8.03,
+          "load": 297.96,
+          "setup": 1178.13
+        },
+        "tableAdded": [
+          {
+            "unknown": null
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "meta": "t-d.meta.json",
+          "out": "timing-36.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "d"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.82,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 583,
+        "stage": "d",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 812.77,
+          "check": 33.06,
+          "decompress": 61.69,
+          "load": 303.94,
+          "overwrite": 7.21,
+          "read": 2.68,
+          "total": 1224.83
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "meta": "t-d.meta.json",
+          "out": "timing-37.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "d"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.82,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 570,
+        "stage": "d",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 798.35,
+          "check": 27.53,
+          "decompress": 59.79,
+          "load": 311.9,
+          "overwrite": 5.76,
+          "read": 1.83,
+          "total": 1208.24
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "meta": "t-d.meta.json",
+          "out": "timing-38.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "d"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.82,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 558,
+        "stage": "d",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 806.15,
+          "check": 29.14,
+          "decompress": 57.92,
+          "load": 310.64,
+          "overwrite": 5.44,
+          "read": 1.89,
+          "total": 1214.32
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "meta": "t-d.meta.json",
+          "out": "timing-39.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "d"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.82,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 578,
+        "stage": "d",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 800.94,
+          "check": 29.35,
+          "decompress": 59.76,
+          "load": 306.46,
+          "overwrite": 5.49,
+          "read": 1.86,
+          "total": 1206.68
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-d.zst",
+          "meta": "t-d.meta.json",
+          "out": "timing-40.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "d"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 45350912,
+          "layoutHash": "eb3211ee99f09139",
+          "libs": 59,
+          "mainDict": 15970232,
+          "orderHash": "4c346aef678fc63d",
+          "table": 25946
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.67,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 562,
+        "stage": "d",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 793.54,
+          "check": 29.21,
+          "decompress": 58.94,
+          "load": 307.41,
+          "overwrite": 5.7,
+          "read": 1.84,
+          "total": 1199.81
+        },
+        "tableRepaired": {
+          "named": 0,
+          "slots": 1,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-41.json",
+          "role": "cold",
+          "stage": "d"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "pandas"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.67,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 549,
+        "stage": "d",
+        "t": {
+          "boot": 803.03,
+          "check": 16.53,
+          "load": 305.09,
+          "setup": 1172.32,
+          "total": 2299.32
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-42.json",
+          "role": "cold",
+          "stage": "d"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "pandas"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.7,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 522,
+        "stage": "d",
+        "t": {
+          "boot": 905.1,
+          "check": 18.85,
+          "load": 324.33,
+          "setup": 1275.17,
+          "total": 2525.97
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-43.json",
+          "role": "cold",
+          "stage": "d"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "pandas"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.7,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 540,
+        "stage": "d",
+        "t": {
+          "boot": 879.27,
+          "check": 17.04,
+          "load": 313.13,
+          "setup": 1177.03,
+          "total": 2389.15
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-44.json",
+          "role": "cold",
+          "stage": "d"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "pandas"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 538,
+        "stage": "d",
+        "t": {
+          "boot": 801.43,
+          "check": 16.44,
+          "load": 311.57,
+          "setup": 1187.65,
+          "total": 2319.6
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"csv\": \",k,v\\n0,0,0.0\\n1,1,1.0\\n2,2,2.0\\n\", \"d\": 11.0, \"dtypes\": \"{'k': dtype('int32'), 'v': dtype('float64')}\", \"gen\": 2, \"k\": 42, \"means\": [49997.5, 49998.5, 49999.5, 50000.5, 50001.5, 49999.0, 50000.0], \"merge\": 72, \"s\": [714264285.0, 714278571.0, 714292857.0, 714307143.0, 714321429.0, 714235715.0, 714250000.0], \"vsum\": 4999950000.0, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-45.json",
+          "role": "cold",
+          "stage": "d"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "pandas"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 540,
+        "stage": "d",
+        "t": {
+          "boot": 806.71,
+          "check": 16.28,
+          "load": 304.91,
+          "setup": 1189.04,
+          "total": 2319.51
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "out": "timing-46.json",
+          "role": "make-direct",
+          "stage": "e"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.45,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1934,
+        "sha256": "266612d412a601f71ba1883eb06903da3bc11533047c141d0d62ccbcd34ec3e3",
+        "size": {
+          "gzip": 64395694,
+          "gzipMs": 3929.98,
+          "pages": 3857,
+          "raw": 252772352,
+          "zeroPages": 725,
+          "zstd": 58029497,
+          "zstdDecompressMs": 211.47,
+          "zstdMs": 448.83
+        },
+        "stage": "e",
+        "streams": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "t": {
+          "boot": 812.36,
+          "copy": 25.36,
+          "load": 1944.95,
+          "setup": 4036.45
+        },
+        "tableAdded": [
+          {
+            "lib": "/lib/python3.14/site-packages/pyarrow/lib.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit_lib"
+          },
+          {
+            "lib": "/lib/python3.14/site-packages/scipy/_cyutility.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit__cyutility"
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "out": "timing-47.json",
+          "role": "make-direct",
+          "stage": "e"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.12,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1875,
+        "sha256": "e40c7f32abdf7fd268a4ec55da2d4552c78a2c1dc2e9bf7730e245a378ad351c",
+        "size": {
+          "gzip": 64395759,
+          "gzipMs": 4023.71,
+          "pages": 3857,
+          "raw": 252772352,
+          "zeroPages": 725,
+          "zstd": 58028933,
+          "zstdDecompressMs": 205.57,
+          "zstdMs": 404.12
+        },
+        "stage": "e",
+        "streams": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "t": {
+          "boot": 799.28,
+          "copy": 19.34,
+          "load": 2087.21,
+          "setup": 4092.11
+        },
+        "tableAdded": [
+          {
+            "lib": "/lib/python3.14/site-packages/pyarrow/lib.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit_lib"
+          },
+          {
+            "lib": "/lib/python3.14/site-packages/scipy/_cyutility.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit__cyutility"
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "out": "timing-48.json",
+          "role": "make-direct",
+          "stage": "e"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.18,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1872,
+        "sha256": "8cdddcc4d4942cb50b13dc2e9fe955decf37219e98260d9723dbf9258370585f",
+        "size": {
+          "gzip": 64403078,
+          "gzipMs": 3927.36,
+          "pages": 3857,
+          "raw": 252772352,
+          "zeroPages": 729,
+          "zstd": 58080461,
+          "zstdDecompressMs": 181.09,
+          "zstdMs": 409.07
+        },
+        "stage": "e",
+        "streams": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "t": {
+          "boot": 858.9,
+          "copy": 20.4,
+          "load": 1998.16,
+          "setup": 4074.29
+        },
+        "tableAdded": [
+          {
+            "lib": "/lib/python3.14/site-packages/pyarrow/lib.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit_lib"
+          },
+          {
+            "lib": "/lib/python3.14/site-packages/scipy/_cyutility.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit__cyutility"
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "out": "timing-49.json",
+          "role": "make-direct",
+          "stage": "e"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1876,
+        "sha256": "3afeb1f5ee91eb525fe749ed05e1a83c1198dc324e331c6f1abe01265b1e2c1e",
+        "size": {
+          "gzip": 64403087,
+          "gzipMs": 4027.04,
+          "pages": 3857,
+          "raw": 252772352,
+          "zeroPages": 729,
+          "zstd": 58080436,
+          "zstdDecompressMs": 231.43,
+          "zstdMs": 407.26
+        },
+        "stage": "e",
+        "streams": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "t": {
+          "boot": 802.88,
+          "copy": 22.44,
+          "load": 1907.82,
+          "setup": 4181.32
+        },
+        "tableAdded": [
+          {
+            "lib": "/lib/python3.14/site-packages/pyarrow/lib.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit_lib"
+          },
+          {
+            "lib": "/lib/python3.14/site-packages/scipy/_cyutility.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit__cyutility"
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwire": {
+          "dead": 0,
+          "immortals": 1,
+          "primitive": 0,
+          "slots": 5
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "out": "timing-50.json",
+          "role": "make-direct",
+          "stage": "e"
+        },
+        "kind": "make",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 3.92,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1868,
+        "sha256": "d88fea2750ea157d519fa78b9b625a380d8580dc387b42db8e7de1e980a6d5d3",
+        "size": {
+          "gzip": 64403080,
+          "gzipMs": 3934.34,
+          "pages": 3857,
+          "raw": 252772352,
+          "zeroPages": 729,
+          "zstd": 58080579,
+          "zstdDecompressMs": 181.49,
+          "zstdMs": 409.72
+        },
+        "stage": "e",
+        "streams": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "t": {
+          "boot": 807.68,
+          "copy": 20.07,
+          "load": 2104.55,
+          "setup": 4082.1
+        },
+        "tableAdded": [
+          {
+            "lib": "/lib/python3.14/site-packages/pyarrow/lib.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit_lib"
+          },
+          {
+            "lib": "/lib/python3.14/site-packages/scipy/_cyutility.cpython-314-wasm32-emscripten.so",
+            "sym": "PyInit__cyutility"
+          }
+        ]
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "meta": "t-e.meta.json",
+          "out": "timing-51.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "e"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 3.76,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1838,
+        "stage": "e",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 796.81,
+          "check": 252.54,
+          "decompress": 188.31,
+          "load": 1876.38,
+          "overwrite": 15.82,
+          "read": 6.97,
+          "total": 3140.1
+        },
+        "tableRepaired": {
+          "named": 2,
+          "slots": 2,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "meta": "t-e.meta.json",
+          "out": "timing-52.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "e"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 3.76,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1845,
+        "stage": "e",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 789.68,
+          "check": 254.84,
+          "decompress": 187.95,
+          "load": 1857.63,
+          "overwrite": 14.64,
+          "read": 5.48,
+          "total": 3113.55
+        },
+        "tableRepaired": {
+          "named": 2,
+          "slots": 2,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "meta": "t-e.meta.json",
+          "out": "timing-53.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "e"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 3.62,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1835,
+        "stage": "e",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 795.38,
+          "check": 248.6,
+          "decompress": 184.56,
+          "load": 1867.27,
+          "overwrite": 13.43,
+          "read": 5.7,
+          "total": 3118.69
+        },
+        "tableRepaired": {
+          "named": 2,
+          "slots": 2,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "meta": "t-e.meta.json",
+          "out": "timing-54.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "e"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 3.57,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1821,
+        "stage": "e",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 798.23,
+          "check": 251.75,
+          "decompress": 183.6,
+          "load": 1911.51,
+          "overwrite": 14.43,
+          "read": 5.36,
+          "total": 3168.05
+        },
+        "tableRepaired": {
+          "named": 2,
+          "slots": 2,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "hiwireRepaired": {
+          "dead": 0,
+          "slots": 5
+        },
+        "immortals": {
+          "here": 1,
+          "image": 1
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-e.zst",
+          "meta": "t-e.meta.json",
+          "out": "timing-55.json",
+          "repairHiwire": true,
+          "repairTable": true,
+          "role": "restore-direct",
+          "stage": "e"
+        },
+        "kind": "restore-direct",
+        "layout": {
+          "heap": 146210816,
+          "layoutHash": "ed5934ec2ab2aeb3",
+          "libs": 197,
+          "mainDict": 15970232,
+          "orderHash": "4feb13bbb598bf88",
+          "table": 106835
+        },
+        "layoutDiff": null,
+        "loadOrder": [
+          "numpy",
+          "pillow",
+          "six",
+          "python-dateutil",
+          "pytz",
+          "pandas",
+          "scipy",
+          "mpmath",
+          "sympy",
+          "soupsieve",
+          "typing-extensions",
+          "beautifulsoup4",
+          "webencodings",
+          "html5lib",
+          "pyodide-unix-timezones",
+          "pyarrow",
+          "contourpy",
+          "cycler",
+          "fonttools",
+          "kiwisolver",
+          "packaging",
+          "pyparsing",
+          "matplotlib"
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 3.57,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1825,
+        "stage": "e",
+        "streamsBefore": [
+          0,
+          1,
+          2
+        ],
+        "t": {
+          "boot": 799.71,
+          "check": 253.3,
+          "decompress": 216.92,
+          "load": 1868.46,
+          "overwrite": 14.17,
+          "read": 5.56,
+          "total": 3161.24
+        },
+        "tableRepaired": {
+          "named": 2,
+          "slots": 2,
+          "unknown": 0
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-56.json",
+          "role": "cold",
+          "stage": "e"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 3.41,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1047,
+        "stage": "e",
+        "t": {
+          "boot": 820.45,
+          "check": 225.68,
+          "load": 2375.19,
+          "setup": 4121.28,
+          "total": 7545.3
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-57.json",
+          "role": "cold",
+          "stage": "e"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.3,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1060,
+        "stage": "e",
+        "t": {
+          "boot": 804.03,
+          "check": 243.43,
+          "load": 2435.73,
+          "setup": 4718.8,
+          "total": 8204.57
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-58.json",
+          "role": "cold",
+          "stage": "e"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 5.49,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1026,
+        "stage": "e",
+        "t": {
+          "boot": 804.19,
+          "check": 228.73,
+          "load": 2503.91,
+          "setup": 4222.97,
+          "total": 7762.35
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-59.json",
+          "role": "cold",
+          "stage": "e"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.95,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1024,
+        "stage": "e",
+        "t": {
+          "boot": 821.61,
+          "check": 222,
+          "load": 2383.55,
+          "setup": 4076.97,
+          "total": 7506.48
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"dfsum\": 499500.0, \"fresh_label\": 1, \"gen\": 2, \"k\": 42, \"lab\": 1275, \"nlab\": 50, \"parquet\": 1000, \"pcsum\": 6, \"png\": \"89504e470d0a1a0a\", \"px\": [10, 20, 30], \"resized\": [10, 20, 30], \"rows\": 3, \"soup\": \"hi\", \"sym\": \"(y - 1)*(y + 1)\", \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "out": "timing-60.json",
+          "role": "cold",
+          "stage": "e"
+        },
+        "kind": "cold",
+        "loadOrder": [
+          [
+            "numpy",
+            "pillow",
+            "pandas",
+            "scipy",
+            "sympy",
+            "beautifulsoup4",
+            "html5lib",
+            "pyarrow",
+            "matplotlib"
+          ]
+        ],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.87,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 1024,
+        "stage": "e",
+        "t": {
+          "boot": 800.83,
+          "check": 234.66,
+          "load": 2444.62,
+          "setup": 4231.55,
+          "total": 7714.2
+        }
+      },
+      {
+        "bytes": 31457408,
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-bi-a.bin",
+          "out": "timing-61.json",
+          "role": "make-builtin",
+          "stage": "a"
+        },
+        "kind": "make-builtin",
+        "layout": {
+          "heap": 31457280,
+          "layoutHash": "ccecdc1a6cfb1635",
+          "libs": 1,
+          "mainDict": 15970232,
+          "orderHash": "c99d554ab7b6ed35",
+          "table": 14207
+        },
+        "loadOrder": [],
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.87,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 270,
+        "stage": "a",
+        "t": {
+          "boot": 876.25,
+          "load": 0,
+          "makeSnapshot": 3.69,
+          "setup": 2.92
+        },
+        "tableAdded": []
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-bi-a.bin",
+          "out": "timing-62.json",
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "kind": "restore-builtin",
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.87,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 252,
+        "stage": "a",
+        "t": {
+          "boot": 148.55,
+          "read": 3.28
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-bi-a.bin",
+          "out": "timing-63.json",
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "kind": "restore-builtin",
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.87,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 252,
+        "stage": "a",
+        "t": {
+          "boot": 152.68,
+          "read": 2.91
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-bi-a.bin",
+          "out": "timing-64.json",
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "kind": "restore-builtin",
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.87,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 253,
+        "stage": "a",
+        "t": {
+          "boot": 162.3,
+          "read": 2.88
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-bi-a.bin",
+          "out": "timing-65.json",
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "kind": "restore-builtin",
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.87,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 252,
+        "stage": "a",
+        "t": {
+          "boot": 154.04,
+          "read": 2.94
+        }
+      },
+      {
+        "checks": {
+          "after": {
+            "ok": true,
+            "value": "45"
+          },
+          "stage": {
+            "ok": true,
+            "value": "{\"big\": 19999900000, \"clo\": 101, \"cls\": \"K\", \"d\": 11.0, \"gen\": 2, \"k\": 42, \"x\": 42}"
+          }
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "core": "fork",
+          "image": "t-bi-a.bin",
+          "out": "timing-66.json",
+          "role": "restore-builtin",
+          "stage": "a"
+        },
+        "kind": "restore-builtin",
+        "machine": {
+          "arch": "arm64",
+          "cores": 15,
+          "cpu": "Apple M5 Pro",
+          "load1": 4.72,
+          "memGB": 24,
+          "node": "v26.12.1",
+          "platform": "darwin"
+        },
+        "ok": true,
+        "rssMB": 252,
+        "stage": "a",
+        "t": {
+          "boot": 150.19,
+          "read": 3.05
+        }
+      }
+    ]
+  },
+  "source": {
+    "item": "timing",
+    "raw": "$SNAP_SCRATCH/raw/timing.json",
+    "script": "notebooks/python-snapshot/measure-snapshot.mjs"
+  }
+}

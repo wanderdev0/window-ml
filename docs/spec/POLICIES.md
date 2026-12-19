@@ -415,8 +415,9 @@ On every call not yet started:
   carries the consumer's resolved facts, effects included; a descriptor without them is left to the person, never judged
   with `effects` read as `unknown`. Reading it as the top element is right for the built-in default, which allows no
   unknown, but a person's `allow` that never looks at `c.effects` would then answer a call whose effects were never
-  resolved, which is the case the universal default exists to send to a card. Today the consumers re-judged are `fetch`
-  and `sh`; the descriptor type makes `effects` required for both (lane 4's seam).
+  resolved, which is the case the universal default exists to send to a card. Today the consumers re-judged are `fetch`,
+  `sh`, and a `setting` of the ordinary class (a guarded setting's card is the person's alone; `rejudgePending`,
+  `src/sw/sw-consent.ts`); the descriptor type makes `effects` required for `fetch` and `sh` (lane 4's seam).
 - **A store not yet loaded means ASK, free tiers included** (lane 2, 2026-10-15). After a worker wake the saved policies
   are read asynchronously; until they are, every gated call asks, because an unloaded `deny` is an unenforced one and
   an unloaded `allow` costs only a card. The consumer's gate (`judgeCall`) carries this rule itself, so a consumer added

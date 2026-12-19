@@ -1,0 +1,40 @@
+[
+ {
+  "v": 1,
+  "id": "td97452",
+  "tool": "python_exec",
+  "startedMs": 1000000,
+  "leaseMs": 1000,
+  "expectMs": null,
+  "status": "running",
+  "result": null,
+  "text": null,
+  "delivered": false,
+  "code": null,
+  "ref": {
+   "kind": "py",
+   "cell": "c-refuse",
+   "capMs": 3600000
+  },
+  "step": 4
+ },
+ {
+  "v": 1,
+  "id": "ta01b73",
+  "tool": "python_exec",
+  "startedMs": 1000000,
+  "leaseMs": 1000,
+  "expectMs": null,
+  "status": "running",
+  "result": null,
+  "text": null,
+  "delivered": false,
+  "code": null,
+  "ref": {
+   "kind": "py",
+   "cell": "c-ask",
+   "capMs": 3600000
+  },
+  "step": 4
+ }
+]

@@ -158,7 +158,7 @@ test("the index's key reaches a device the same way a session's does, and the li
 const { FrameTooLarge } = await import("../src/hub/client.ts");
 const { hubEventBudget, jsonBytes } = await import("../src/session/fit-event.ts");
 
-const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
+const KINDS = ["agent", "agent-cap", "agent-config", "agent-note", "agent-notice-say", "agent-person", "agent-result", "agent-say", "agent-say-seen", "agent-site", "agent-site-say", "agent-start-ask", "agent-start-decided", "agent-step", "agent-stream", "agent-task-say", "agent-tasks", "agent-turn", "agent-wait", "chat", "chat-error", "chat-result", "chat-stream", "session-resumed"];
 const LIMIT = 64 * 1024;
 
 /** The world's transport with a smaller limit, recording each frame's size and refusing the ones `refuse` picks. */
@@ -445,12 +445,12 @@ test("the real guard on an index frame: an unfitted snapshot over the limit reac
 test("every reader of a row's page.url or currentPage.url on the chat page and the phone draws text or a host, never an href, a key or a tab match", async () => {
     const { readFileSync, readdirSync, statSync } = await import("node:fs");
     const { join } = await import("node:path");
-    const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? (f === "node_modules" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) && !/\.(gallery|test)\./.test(f) ? [p] : []; });
+    const walk = (d) => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? (f === "node_modules" || p === join("mobile", "src", "generated") ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) && !/\.(gallery|test)\./.test(f) ? [p] : []; });
     const readers = [...walk("src/chat"), ...walk("mobile/src")].filter((f) => /(page|currentPage)\??\.url/.test(readFileSync(f, "utf8"))).sort();
-    // Each, and what it does: search-page.tsx matches text; session-summary.tsx draws "Started on" text; page-chip.tsx
-    // draws hostOf(url) and focuses the tab by `tabId` (tabFocus), never by URL; ListScreen.tsx draws hostOf(url);
-    // fake-host.ts is the test host, copying the field. A NEW reader fails here: read what it does before cutting URLs
+    // Each, and what it does: search-page.tsx matches text; session-summary.tsx draws the Tab line as text (hostOf(url)
+    // or the whole URL); page-chip.tsx draws hostOf(url) and focuses the tab by `tabId` (tabFocus), never by URL;
+    // fake-host.ts is the test host, copying the field. The phone's list (ListScreen.tsx) no longer reads it. A NEW reader fails here: read what it does before cutting URLs
     // is still safe for it (fit-event.ts, cutUrl).
-    assert.deepEqual(readers, ["mobile/src/screens/ListScreen.tsx", "src/chat/fake-host.ts", "src/chat/page-chip.tsx", "src/chat/search-page.tsx", "src/chat/session-summary.tsx"]);
+    assert.deepEqual(readers, ["src/chat/fake-host.ts", "src/chat/page-chip.tsx", "src/chat/search-page.tsx", "src/chat/session-summary.tsx"]);
     for (const f of readers) assert.doesNotMatch(readFileSync(f, "utf8"), /href=\{[^}]*\.url|key=\{[^}]*\.url/, `${f} uses a URL as an href or a key`);
 });

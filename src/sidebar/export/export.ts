@@ -9,6 +9,7 @@
 // (markdown ⇄ HTML). Adding a third format means adding a sink, not a walker.
 // Includes a tiny dependency-free store-method ZIP writer (PNGs are already
 // deflated). Extracted from app.tsx.
+import { NOTICE_HEADINGS } from "../transcript/notice-line";
 import { pythonResumeText } from "../../python/ns-reset";
 import atomOneLight from "highlight.js/styles/atom-one-light.css";
 import { ladderLines } from "./fetch-ladder";
@@ -17,6 +18,8 @@ import katexCss from "katex/dist/katex.min.css";
 import { sessionMap, turnsRun, config } from "../store";
 import { renderMermaid } from "../../mermaid/mermaid-client";
 import { exportedAsks, serializeSessionJson } from "./export-json";
+import { answeredByPolicy, taskAskLine, taskAskLook } from "../../task-asks";
+import type { HeldTaskAsk } from "../../task-asks";
 import type { Session, AgentStep } from "../store";
 import { pretty, fullStamp, beautifyJs, escapeHtml, highlight, markdown, truncate } from "../format";
 import { promptLine, type PromptDisplay } from "../../contract/contract-run";
@@ -344,7 +347,7 @@ function writeAgent(s: Session, d: Sink): void {
     // before the next turn's prompt at the same step). The LAST answer is the final one (Answer/Stopped).
     const answers = s.answers || [];
     const inter = [
-        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayDisplay: x.display, sayIdx: j, sayTask: x.task })),
+        ...(s.says || []).map((x, j) => ({ pos: x.atStep || 0, ts: x.ts, say: x.text, sayImages: x.images, sayDisplay: x.display, sayIdx: j, sayTask: x.task, sayNotice: x.notice })),
         ...answers.map((a, i) => ({ pos: a.atStep || 0, ts: a.ts, answer: a, last: i === answers.length - 1 })),
         // The session picked up again on ANOTHER page, drawn as the same seam the sidebar draws. Positioned at the
         // newest step that had already happened when it did, so the timestamp tie-break puts it after that turn's
@@ -359,12 +362,21 @@ function writeAgent(s: Session, d: Sink): void {
         // ordering answer-before-say by fiat mis-sorted a chat-style reply whose say arrived before it. Fall
         // back to answer-before-say only if the timestamps are identical.
         || (a.ts - b.ts) || ((("say" in a) ? 1 : 0) - (("say" in b) ? 1 : 0)));
+    // A detached task's asks, drawn at the step each task was detached from; the ones whose step is not drawn, at the end.
+    const taskAsks = s.taskAsks ?? [];
+    const taskAsksDrawn = new Set<string>();
+    const drawTaskAsks = (asks: readonly HeldTaskAsk[]): void => {
+        for (const a of asks) { taskAsksDrawn.add(a.id); writeTaskAsk(a, d); }
+    };
     let ii = 0;
     const emitInter = (x: typeof inter[number]) => {
         // "User Asked" (not "you") — the export is shared with the DevTools panel; "you" is HUD-only.
         if ("say" in x) {
             // A detached call's result: what the model read, under the task's name, never as the person's words.
             if (x.sayTask) { d.head(`Task ${x.sayTask} Result`); d.code(x.say || ""); return; }
+            // A line the worker said to the model: what the model read, under its source's heading; a source this build does
+            // not know has no heading, and its text is still never markup.
+            if (x.sayNotice !== undefined) { const h = Object.hasOwn(NOTICE_HEADINGS, x.sayNotice) ? NOTICE_HEADINGS[x.sayNotice] : undefined; if (h) d.head(h); d.code(x.say || ""); return; }
             d.head("User Asked");
             (x.sayImages || []).forEach((img, k) => d.image(img, `say-${x.sayIdx}-img-${k + 1}`, `follow-up image ${k + 1}`));
             if (!x.sayDisplay) { d.prose(x.say || ""); return; }
@@ -422,6 +434,7 @@ function writeAgent(s: Session, d: Sink): void {
             for (const l of askOutcomeLines(a)) d.note(`${l.label}: ${l.value}`);
             d.details(`Asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(a.facts, null, 2), "json"));
         }
+        drawTaskAsks(taskAsks.filter((a) => a.task.step === st.step));
         // Each ml.sh call that ran without asking: the argv the host got, as it is, and the card's words for it.
         for (const u of unaskedCalls(st.shCalls)) {
             d.note(`ran without asking (sh): ${JSON.stringify(u.argv)}`);
@@ -609,6 +622,27 @@ function writeAgent(s: Session, d: Sink): void {
         writeAnswer(s.summary || "(no answer — run did not complete)", s, d, !s.summary);
         writeResult(s, d);
     }
+    const unplaced = taskAsks.filter((a) => !taskAsksDrawn.has(a.id));
+    if (unplaced.length) { d.head("Task asks at steps not in this export"); drawTaskAsks(unplaced); }
+}
+
+/**
+ * One task ask in the Markdown export: its task, what it would run, how it ended, and its facts (withheld while it
+ * waits). An export is read with no live run, so a waiting ask reads lost (docs/spec/ASYNC_CALLS.md, "Readers without
+ * the sweep"); a call refused without a card reads as refused, with the reason the cell received.
+ * @param a the held ask
+ * @param d the sink
+ */
+function writeTaskAsk(a: HeldTaskAsk, d: Sink): void {
+    const [shown] = exportedAsks([a]);
+    const line = taskAskLine(a, taskAskLook(a, { live: false, now: Date.now() }));
+    const outcome = a.refused ? "refused without a card" : line ?? (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
+    const n = a.refusedCount;
+    const count = typeof n === "number" && n > 0 ? ` · stands for ${n} refused ${n === 1 ? "call" : "calls"}` : "";
+    // A policy's answer is the line itself: its note (a denial's) would only say it again.
+    const tail = !a.refused && answeredByPolicy(a) !== undefined ? "" : askNoteTail(a);
+    d.note(`Task ${a.task.id} asked ${askSubject(shown)}: ${outcome}${tail}${count}`);
+    d.details(`Task ${a.task.id} asked · ${a.kind} · the facts`, () => d.code(JSON.stringify(shown.facts, null, 2), "json"));
 }
 
 function writeChat(s: Session, d: Sink): void {
@@ -689,10 +723,25 @@ export const ASK_NOTE: Record<import("../../contract").AskState, string> = {
  * @param a the ask
  */
 export function askNote(a: import("../../contract").StepAsk): string {
-    const argv = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
     const waited = a.answeredAt != null ? ` after ${Math.max(0, Math.round((a.answeredAt - a.raisedAt) / 1000))} s` : "";
-    const outcome = (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
-    return `asked (${a.kind}${argv ? `: ${argv}` : ""}): ${outcome}${waited}${a.note ? ` — “${a.note}”` : ""}`;
+    const policy = a.state === "allowed" ? answeredByPolicy(a) : undefined;
+    const outcome = policy !== undefined ? `allowed by the policy "${policy}"` : (ASK_NOTE as Record<string, string>)[a.state] ?? `ended: ${a.state}`;
+    return `asked ${askSubject(a)}: ${outcome}${waited}${askNoteTail(a)}`;
+}
+
+/**
+ * What an ask's export line says it would run, the same for a nested ask and a task ask: `(kind: what)`, a put naming its
+ * file, any other kind its argv. Reads the facts it is given, which an export has already withheld while the ask waits.
+ * @param a the ask, as exported
+ */
+function askSubject(a: Pick<import("../../contract").StepAsk, "kind" | "facts">): string {
+    const what = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
+    return `(${a.kind}${what ? `: ${what}` : ""})`;
+}
+
+/** An ask's note at the end of its export line, quoted: the person's words or the worker's sentence, verbatim. */
+function askNoteTail(a: Pick<import("../../contract").StepAsk, "note">): string {
+    return a.note ? ` — “${a.note}”` : "";
 }
 
 export function serializeSession(s: Session): { md: string; images: Sidecar[] } {

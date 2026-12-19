@@ -20,7 +20,10 @@ import { taskTool } from "../tools/task-tool";
 import { detachedCapMs, taskAction } from "./sw-tasks";
 import { proposalOutcome } from "./sw-manifest-proposal";
 import { isLibraryDraft, libraryOutcome } from "./sw-library-proposal";
-import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, SubcallUsage, TokenUsage } from "../contract";
+import type { FetchLlmPayload, FetchResult, MlApi, MlTool, ShotBox, SubcallUsage, TokenUsage, ToolContext, ToolResult } from "../contract";
+import { withFetchLease } from "../agent/fetch-lease";
+import { fetchExpectMs, leaseFetch } from "./sw-fetch-task";
+import type { TaskOutcome } from "./sw-tasks";
 import type { MintToken } from "../python/python-tool";
 import { spendOf } from "../contract/contract-chat";
 import { fetchTool, defineTool, pythonTool, type KeepText } from "../ml/ml-tool-factories";
@@ -33,7 +36,6 @@ import { FILE_PREFIX } from "../pointers/token-prefixes";
 import { googleSheetCsvUrl, googleSheetId, isCurrentPage, typeFromExtension } from "../dom/dom";
 import { runPython } from "./sw-python";
 import { leaseCell, pyKernelBusy, type PyDetached } from "./sw-python-task";
-import type { TaskOutcome } from "./sw-tasks";
 import { workerVisionChat } from "./worker-vision";
 import { fetchSheetCsv } from "./sw-fetch";
 import { tableFromDelimited } from "../table/table-data";
@@ -52,6 +54,7 @@ import { senderTrust } from "./sw-consent";
 import { htmlToMarkdownOffscreen } from "./sw-offscreen";
 import { fetchLLM, getConfig } from "./sw-llm";
 import { isWorkerRun } from "./sw-runs";
+import { isNoTab } from "./no-tab";
 import { forModelMessages } from "./sw-scrub";
 import type { PageTableData } from "./worker-page-read";
 
@@ -84,6 +87,8 @@ interface RunCtx {
      *  of the run (docs/spec/POLICIES.md, "One consent, scoped by the origin"). Never the start origin, never one a policy
      *  let the run reach: an as-you grant needs a person on a card. */
     origins: Set<string>;
+    /** The step seq of the fetch_url call about to run here, set by the host as python's grant is (`noteRunFetchSeq`). */
+    fetchSeq?: number;
     /** What the python_exec call now running was approved for: external sheet ids, and the code of a cell outside the dialect. Set around the
      *  one call (`grantRunPython`), never on the tab. `inside`: the call is the host's try of the cell INSIDE the dialect,
      *  before its gate, and `refused` is where the fork refused it (`takePyRefusal`). `facts`: what the worker saw of the
@@ -248,6 +253,13 @@ function originCovers(ctx: RunCtx, url: string, mode: { credentials: boolean; re
     return d !== "ask" && d !== "deny";
 }
 
+/** Name the step seq of the fetch_url call about to run in the worker, for its task and run-log records; `undefined`
+ *  clears it. Read once, as the call starts. */
+export function noteRunFetchSeq(runId: string, seq: number | undefined): void {
+    const ctx = runs.get(runId);
+    if (ctx) ctx.fetchSeq = seq;
+}
+
 /** Grant the python_exec call about to run in the worker what its approval covers, and the step it runs in (its `ml`
  *  calls' asks are shown there); `null` ends the call's grant. `bridges`: a person approved the cell with the card's
  *  JavaScript-bridge line showing (bridge-names.ts), so it runs with that refusal lifted. */
@@ -342,10 +354,10 @@ export function retabWorkerRun(runId: string, to: number): void {
  * @param payload the request, as a page would send it in FETCH_LLM
  * @returns the reply's text
  */
-async function meteredChat(ctx: RunCtx, payload: FetchLlmPayload): Promise<string> {
+async function meteredChat(ctx: RunCtx, payload: FetchLlmPayload, signal?: AbortSignal): Promise<string> {
     // The utility reader (fetch_url's ASK mode, python's `ml.chat(.., {extend:"utility"})`) is handed text the run read: no registered value goes with it.
     if (payload.extend === "utility" && Array.isArray(payload.messages)) payload = { ...payload, messages: await forModelMessages(payload.messages) };
-    const r = await fetchLLM(payload) as { content?: string | null; model?: string | null; usage?: TokenUsage | null };
+    const r = await fetchLLM(payload, signal) as { content?: string | null; model?: string | null; usage?: TokenUsage | null };
     const p = r.usage?.promptTokens || 0, c = r.usage?.completionTokens || 0;
     const s = ctx.spent;
     s.prompt += p; s.completion += c; s.calls += 1;
@@ -376,7 +388,7 @@ export function runChat(runId: string, payload: FetchLlmPayload): Promise<string
  * approval minted them for its tab), its derived fields with Markdown from the offscreen document, and `chat` for
  * `fetch_url`'s reader, metered as the run's sub-call spend.
  */
-function runMl(ctx: RunCtx): MlApi {
+function runMl(ctx: RunCtx, signal?: AbortSignal): MlApi {
     return {
         defineTool,
         fetch: async (url: string, opts: { credentials?: boolean; rendered?: boolean; format?: string } = {}): Promise<FetchResult> => {
@@ -397,15 +409,19 @@ function runMl(ctx: RunCtx): MlApi {
                 derivedFetchFields(live, { markdown: () => md, python: ctx.python });
                 return live;
             }
-            const trust = await senderTrust({ tab: { id: ctx.tabId, url: tabUrl } as chrome.tabs.Tab, url: tabUrl });
+            // A run with no tab is on no page (TABLESS_RUN.md): the page it was on is no sender, so neither its site's
+            // self-approval nor its origin frees the fetch here. Its URL still resolves a relative spelling (`tabUrl`).
+            const noTab = isNoTab(ctx.tabId);
+            const trust = noTab ? "untrusted" : await senderTrust({ tab: { id: ctx.tabId, url: tabUrl } as chrome.tabs.Tab, url: tabUrl });
             const r = await fetchUrlFor({ url: String(url), credentials, rendered, format }, {
-                tabId: ctx.tabId, frameUrl: tabUrl, tabUrl, untrusted: trust === "untrusted", disclose: false,
+                tabId: ctx.tabId, ...(noTab ? {} : { frameUrl: tabUrl }), tabUrl, untrusted: trust === "untrusted", disclose: false,
                 // The run's own approvals, which no page can reach (grantRunFetch), and its policies (sw-policies.ts), judged
                 // here again at the choke point rather than trusted from the gate's earlier answer.
                 // An origin the person approved a navigate to covers every URL under it, as you or not, and is not spent;
                 // an `ask` or a `deny` over the fetch withdraws it, as it withdraws a tab's remembered consent.
                 consented: (u, spelled) => ctx.consented.has(fetchKey(u)) || originCovers(ctx, u, { credentials, rendered }, spelled) || policyAllows(ctx.runId, u, spelled),
                 takeCred: (u, spelled) => ctx.credOnce.delete(fetchKey(u)) || originCovers(ctx, u, { credentials, rendered }, spelled),
+                ...(signal ? { signal } : {}),
             });
             if (r.error || !r.data) throw new Error(r.error || `the fetch of "${url}" returned nothing`);
             return settleFetch(ctx, r.data, "url" in target ? target.url : String(url), { credentials, rendered, format });
@@ -426,7 +442,7 @@ function runMl(ctx: RunCtx): MlApi {
             : meteredChat(ctx, {
             messages: [{ role: "user", content: prompt }], model: opts.model ?? null, extend: opts.extend ?? null,
             numCtx: opts.numCtx ?? null, think: false, hint: { use: "agent", session: hintSession(ctx.runId) },
-        }),
+        }, signal),
     } as unknown as MlApi;
 }
 
@@ -520,7 +536,8 @@ export async function workerTableRead(ctx: Pick<RunCtx, "tabId" | "tabUrl" | "ca
         // A Sheet is read with the person's login, so the call must have been approved for it: the gate approves the
         // ones the code names as literals (dom.ts externalSheetIds), and any other asks here, on a trusted page too, since
         // a source the code COMPUTES is seen by no gate. The page's own Sheet (`current` on a Sheet's tab) is the page.
-        if (!sheetPage && !(id && ctx.pyCall?.sheets.has(id))) {
+        // With no tab the Sheet the run was on is not the page it is on: it asks as any other Sheet does.
+        if ((!sheetPage || isNoTab(ctx.tabId)) && !(id && ctx.pyCall?.sheets.has(id))) {
             await deps.sheet(id ?? url, url);
             if (id) { ctx.pyCall?.sheets.add(id); ctx.pyCall?.approveSheet?.(id); }
         }
@@ -599,7 +616,8 @@ async function workerPython(ctx: RunCtx, code: string, opts: { image?: unknown; 
         code, image: shot?.image ?? null, stream: !!opts.onStdout, ...(opts.keep === true ? { keep: true } : {}),
     }, requestId, {
         ownSurface: false, tabId: ctx.tabId, disclose: false,
-        untrusted: async () => (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
+        // A run with no tab is on no page: the site it was on lends the cell no trust.
+        untrusted: async () => isNoTab(ctx.tabId) || (await senderTrust({ tab: { id: ctx.tabId, url: ctx.tabUrl() } as chrome.tabs.Tab, url: ctx.tabUrl() })) === "untrusted",
         pyCodeOk: (c) => ctx.pyCall?.code === c, runGated: true,
         wireRun: ctx.runId, tabUrl: ctx.tabUrl, ...(ctx.pyCall?.step ? { wireStep: ctx.pyCall.step } : {}),
         ...(onStdout ? { stream: onStdout } : {}),
@@ -673,6 +691,38 @@ export function workerToolTexts(runId: string, names: readonly string[]): MlTool
     return makeWorkerTools(runId, newRunCtx(runId, -1, () => "", names.includes("python_exec")), wanted);
 }
 
+/**
+ * fetch_url as a worker-built run's model is offered it: `expect_ms` in its schema, and each call run under its lease
+ * (sw-fetch-task.ts) with its own abort signal, so a detached one is cancelled whole. A late result is the tool's own
+ * result, scrubbed and labelled as an attached one would be, its kept whole and JSON kind carried to the task's pointer.
+ * @param ctx the run
+ * @param ml the run's `ml`, for the tool's texts
+ */
+function leasedFetchTool(ctx: RunCtx, ml: MlApi): MlTool {
+    const base = withFetchLease([fetchTool.call(ml)])[0]!;
+    return {
+        ...base,
+        run: async (args: Record<string, unknown> = {}, tctx?: ToolContext) => {
+            const { expect_ms, ...rest } = args;
+            const seq = ctx.fetchSeq;
+            const r = await leaseFetch<string | ToolResult>({
+                runId: ctx.runId, url: String(rest.url ?? ""), ...(seq !== undefined ? { seq } : {}), expectMs: fetchExpectMs(expect_ms),
+                run: async (signal) => fetchTool.call(runMl(ctx, signal)).run(rest, tctx),
+                late: (res) => fetchOutcome(res),
+            });
+            return typeof r === "object" && r && "detached" in r ? r.detached.text : r;
+        },
+    };
+}
+
+/** A finished fetch_url's result as its task's outcome: an `Error:` text is a failure. */
+function fetchOutcome(res: string | ToolResult): TaskOutcome {
+    const text = typeof res === "string" ? res : res.content ?? "";
+    const failed = /^Error:/.test(text);
+    if (typeof res === "string" || typeof res.textValue !== "string") return { status: failed ? "failed" : "done", text, result: null };
+    return { status: failed ? "failed" : "done", text, result: null, value: res.textValue, ...(typeof res.textChars === "number" ? { chars: res.textChars } : {}), ...(res.textKind === "json" ? { kind: "json" as const } : {}) };
+}
+
 /** {@link buildWorkerTools}' factories over `ctx`'s `ml`, one tool per wanted name. */
 function makeWorkerTools(runId: string, ctx: RunCtx, wanted: readonly string[]): MlTool[] {
     const ml = runMl(ctx);
@@ -681,7 +731,7 @@ function makeWorkerTools(runId: string, ctx: RunCtx, wanted: readonly string[]):
     // answer keeps the run's set here, with the page's descriptor (what the model is shown); worker-answer.ts.
     const pageAnswer = () => makeDomTools(defineTool).find((t) => t.name === "answer")!;
     // `look` and `locate` are none of these: the run host builds them for each call (worker-look.ts, worker-locate.ts).
-    return wanted.map((n) => (n === "fetch_url" ? fetchTool.call(ml) : n === "python_exec" ? pythonTool.call(ml) : n === "agent_api_docs" ? apiDocsTool(defineTool, docs) : n === "answer" ? workerAnswerTool(runId, pageAnswer())
+    return wanted.map((n) => (n === "fetch_url" ? leasedFetchTool(ctx, ml) : n === "python_exec" ? pythonTool.call(ml) : n === "agent_api_docs" ? apiDocsTool(defineTool, docs) : n === "answer" ? workerAnswerTool(runId, pageAnswer())
         : n === "propose_policy" ? proposePolicyTool(defineTool, { check: checkProposals, added: (q) => runPolicies(runId).find((r) => r.consumer === q.consumer && r.source === q.source && r.effect === q.effect)?.label })
         : n === "task" ? taskTool(defineTool, { act: (a) => taskAction(runId, a) })
         : n === "propose_manifest" ? proposeManifestTool(defineTool, { outcome: (a) => isLibraryDraft(a) ? libraryOutcome(runId, a) : proposalOutcome(runId, a) })

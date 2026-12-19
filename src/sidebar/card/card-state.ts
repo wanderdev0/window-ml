@@ -13,6 +13,7 @@ import { ASK_ID } from "../../approval-key";
 import { ownGateWaiting } from "../step-needs-person";
 import { utilitySummariesOn } from "../transcript/summaries";
 import { genTitle } from "../debug-reducer";
+import type { SendOutcome } from "../drafts";
 
 // Multi-run HUD state. The card shows ONE run (the SELECTED one); a tab strip switches between concurrent
 // runs. These are keyed by run hash so one run's collapse/dismiss never touches another's ("" selection =
@@ -95,9 +96,33 @@ export const composerMaxSteps = signal(20);         // step budget for a UI-star
 export const composerStream = signal(true);
 export const composerStarting = signal(0);          // timestamp: a UI run was sent, awaiting its first event (bridge pill)
 /** What a NEW run's send took out of the composer (its text, images, readable files and element), kept until the worker has taken the run. */
-export interface ComposerDraft { text: string; imgs: string[]; files: SentFile[]; element: ElementContext | null; refusal?: string }
+export interface ComposerDraft { text: string; imgs: string[]; files: SentFile[]; element: ElementContext | null; refusal?: string;
+    /** The draft store holds the text, images and files too (drafts.ts `sendHeld`): a refusal reads them back from there, once. */
+    held?: true }
 /** The composer's content from the last send of a new run: a refused start (`__mlStartRefused`) puts it back, with the reason. */
 export const composerDraft = signal<ComposerDraft | null>(null);   // state: ui — lives only until the worker answers the start
+
+// state: ui (each new run the composer sent that the worker has not answered yet, oldest first: when it was sent, and how
+// its held draft settles; a page that dies first leaves the draft held, and the next load puts it back, drafts.ts)
+const startWaiters: { t0: number; settle: (o: SendOutcome) => void }[] = [];
+
+/**
+ * Settles when the worker answers the new run the composer is sending now: ok once a run created at or after `t0`
+ * surfaces on the card ({@link startSurfaced}), a failure with the reason when it is refused ({@link startRefused}).
+ * The card's 10 s "Starting…" bridge running out is neither.
+ * @param t0 when the run was sent, on the clock a run's `createdTs` uses
+ */
+export function awaitStart(t0: number): Promise<SendOutcome> {
+    return new Promise((settle) => startWaiters.push({ t0, settle }));
+}
+
+/**
+ * A run created at `createdTs` is on the card: every start sent before it has been taken.
+ * @param createdTs the run's creation time
+ */
+export function startSurfaced(createdTs: number): void {
+    while (startWaiters.length && startWaiters[0].t0 <= createdTs) startWaiters.shift()!.settle({ ok: true });
+}
 
 /**
  * The worker refused the run the composer just sent (a file past its cap, no model, a page it cannot host): reopen the
@@ -107,6 +132,7 @@ export const composerDraft = signal<ComposerDraft | null>(null);   // state: ui 
 export function startRefused(reason: string): void {
     const d = composerDraft.value;
     composerStarting.value = 0;
+    startWaiters.shift()?.settle({ ok: false, error: reason });
     if (!d) return;
     composerDraft.value = { ...d, refusal: reason };
     composerElement.value = d.element;

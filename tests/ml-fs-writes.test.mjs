@@ -12,6 +12,7 @@ import path from "node:path";
 import { fsOver } from "./ml-fs-harness.mjs";
 import { FS_IDLE_MS, FS_CHANNELS_MAX } from "../src/session/fs-serve.ts";
 import { deriveFakes, sessionFakeKey } from "../src/secret-fake.ts";
+import { ML_FS_NAME_WRITES, FS_WRITE_OPS } from "../src/ml/ml-fs.ts";
 
 const T = { timeout: 10000 };
 const enc = new TextEncoder();
@@ -93,6 +94,14 @@ const WRITE_CORPUS = {
         await h.truncate(4);
         await h.close();
         return fs.readFile(P("t"), "utf8");
+    },
+    "an a-handle truncates, then writes at the new end": async (fs, P) => {
+        await fs.writeFile(P("at"), "abcdef");
+        const h = await fs.open(P("at"), "a");
+        await h.truncate(2);
+        await h.write("Z");
+        await h.close();
+        return fs.readFile(P("at"), "utf8");
     },
     "truncate a path, then to zero": async (fs, P) => {
         await fs.writeFile(P("tr"), "abcdef");
@@ -192,6 +201,25 @@ test("a name holding a marker a masked name is shown with is EACCES, reserved, a
     }
 });
 
+test("a folder holding a marker takes no new name under it, at any depth; a file already stored there is written as any other", T, async () => {
+    // How such a folder exists: a put added to the forms after it was named, a file stored before the reservation, a restore.
+    // Stored straight into the store, as a restore would: the reader itself no longer makes it.
+    const { fs, store, get } = writable({ agent: true, forms: [PUT_FORM] });
+    await store.commit("s1", [{ op: "mkdir", path: "[REDACTED]d" }, { op: "put", path: "[REDACTED]d/old.txt", data: new Blob(["kept"]) }, { op: "mkdir", path: `${PUT_FORM.put}d` }], { hidden: () => false });
+    for (const p of ["/files/agent/[REDACTED]d/new.txt", "/files/agent/[REDACTED]d/sub/new.txt", "/files/agent/x[REDACTED:TOK]/new.txt", `/files/agent/${PUT_FORM.put}d/new.txt`]) {
+        assert.deepEqual(await fails(fs.writeFile(p, "y")), { code: "EACCES", syscall: "open", path: p }, p);
+        assert.equal(await get("s1", p.slice("/files/".length)), null, p);
+    }
+    // A form's own put, not a static marker, in a segment that is not the last: a folder named before the secret was set.
+    for (const p of [`/files/agent/${PUT_FORM.put}d/sub`, `/files/agent/${PUT_FORM.put}d/sub/deeper`]) {
+        assert.deepEqual(await fails(fs.mkdir(p, { recursive: true })), { code: "EACCES", syscall: "mkdir", path: p }, p);
+    }
+    assert.deepEqual(await fs.readdir(`/files/agent/${PUT_FORM.put}d`), []);
+    // Writing it makes no second name: the reservation is about making names (FILE_ATTACHMENTS.md, "Writes").
+    await fs.writeFile("/files/agent/[REDACTED]d/old.txt", "new");
+    assert.equal(await fs.readFile("/files/agent/[REDACTED]d/old.txt", "utf8"), "new");
+});
+
 test("a relative path writes under the working directory, /files/agent/", T, async () => {
     const { fs } = writable();
     await fs.writeFile("rel.txt", "here");
@@ -238,6 +266,26 @@ test("the binding's switch off holds alone, with the worker's on: every write me
     assert.deepEqual(committed, []);
 });
 
+test("the binding's switch off holds alone for every name member, enumerated from ML_FS_NAME_WRITES: EROFS, and no name op sent", T, async () => {
+    const { fs, sent, put, store } = fsOver({ workerWrites: true, bindingWrites: false, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
+    // Each call would land with the binding's switch on: only the switch refuses it.
+    await put("s1", "agent/f.txt", "f");
+    await store.commit("s1", [{ op: "mkdir", path: "empty" }], { hidden: () => false });
+    const A = "/files/agent", att = "/files/attached/h1/notes.txt";
+    const calls = {
+        mkdir: () => fs.mkdir(`${A}/new`), rmdir: () => fs.rmdir(`${A}/empty`), rm: () => fs.rm(`${A}/f.txt`), unlink: () => fs.unlink(`${A}/f.txt`),
+        rename: () => fs.rename(`${A}/f.txt`, `${A}/g.txt`), copyFile: () => fs.copyFile(att, `${A}/c.txt`), cp: () => fs.cp(att, `${A}/c2.txt`), mkdtemp: () => fs.mkdtemp(`${A}/t-`),
+    };
+    assert.deepEqual(Object.keys(calls).sort(), Object.keys(ML_FS_NAME_WRITES).sort(), "a call for every name member");
+    const before = sent.length;
+    for (const [name, call] of Object.entries(calls)) {
+        const e = await fails(call());
+        assert.deepEqual([e.code, e.syscall], ["EROFS", ML_FS_NAME_WRITES[name]], name);
+    }
+    assert.deepEqual(sent.slice(before).filter((m) => m.type === "FS_CALL" && FS_WRITE_OPS.includes(m.op)).map((m) => m.op), [], "no write op reached the relay");
+    assert.deepEqual((await store.all("s1")).map((n) => n.path).sort(), ["empty", "f.txt"]);
+});
+
 test("the worker's switch off holds alone, with the binding's on: every write is EROFS and nothing lands", T, async () => {
     const { fs, sent, get, committed } = fsOver({ workerWrites: false, bindingWrites: true, sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
     const p = "/files/agent/x.txt";
@@ -248,6 +296,19 @@ test("the worker's switch off holds alone, with the binding's on: every write is
     assert.equal(sent.slice(before).filter((m) => m.type === "FS_CALL" && !["stat", "open", "opendir", "read", "fstat", "close"].includes(m.op)).length, 0, "no write op reached the relay");
     assert.equal(await get("s1", "agent/x.txt"), null);
     assert.deepEqual(committed, []);
+});
+
+// --- a handle's write lands at its close ---
+
+test("a handle's write lands at its close: another read sees the file as it was until then, and the write after", T, async () => {
+    const { fs } = writable();
+    await fs.writeFile("/files/agent/lc.txt", "old");
+    const h = await fs.open("/files/agent/lc.txt", "w");
+    await h.write("new text");
+    assert.equal(await fs.readFile("/files/agent/lc.txt", "utf8"), "old", "before close, another read sees the stored file");
+    assert.equal((await fs.stat("/files/agent/lc.txt")).size, 3);
+    await h.close();
+    assert.equal(await fs.readFile("/files/agent/lc.txt", "utf8"), "new text", "after close, the write has landed");
 });
 
 // --- a chunk the reader cannot decode ---
@@ -325,6 +386,8 @@ test("a writeFile its signal aborts leaves the file as it was", T, async () => {
 const VALUE = "sk-live-abcdefghij0123456789";
 const FORM = { name: "TOK", index: 0, find: VALUE, marker: "[REDACTED:TOK]" };
 const [FAKED] = await deriveFakes(await sessionFakeKey(new Uint8Array(32).map((_, i) => i * 7 + 3), "s1"), [FORM]);
+/** A form whose put is its own word, not a static marker: a name holding it is reserved as a marker is. */
+const [PUT_FORM] = await deriveFakes(await sessionFakeKey(new Uint8Array(32).fill(9), "s1"), [{ name: "PW", index: 0, find: "pw-value-0123456789", put: "PWPUT" }]);
 
 /** The bytes the store holds, read around the reader (which masks what it serves). */
 async function stored(store, p) {
@@ -405,4 +468,61 @@ test("each commit is reported once, and a refused one is not", T, async () => {
     await fails(fs.writeFile("/files/agent/b.txt", "x".repeat(20)));
     await fails(fs.writeFile("/files/attached/h1/notes.txt", "x"));
     assert.deepEqual(committed, ["s1", "s1"]);
+});
+
+// --- the upgrade: a session's files from before the switch, written through ml.fs after it ---
+
+test("a session whose agent/ files earlier runs wrote (Python's route, the only writer before the switch) is written through ml.fs with production's switch: each file is writable, a value it holds is restored, and a folder renames and removes whole", T, async () => {
+    const { EXEC_FS_WRITES } = await import("../src/sw/sw-current-mounts.ts");
+    assert.equal(EXEC_FS_WRITES, true, "this row reads production's switch");
+    const { fs, put, store, usage, reader } = fsOver({ agent: true, writes: EXEC_FS_WRITES, forms: [FAKED], sessions: { s1: [{ handle: "h1", name: "notes.txt", bytes: "attached text" }] } });
+    // What an earlier run left, through the files channel Python's mount writes by: its folders as its mkdir makes them.
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    for (const d of ["agent/data", "agent/data/deep"]) { const t = await ch.begin(); await ch.mkdir(d, t); await ch.commitTx(t); }
+    ch.dispose();
+    await put("s1", "agent/cfg.txt", `key=${VALUE}\n`);
+    await put("s1", "agent/data/a.csv", "a,b\n1,2\n");
+    await put("s1", "agent/data/deep/b.txt", "deep");
+    assert.equal((await fs.stat("/files/agent/cfg.txt")).mode, 0o100644);
+    await fs.access("/files/agent/cfg.txt", fs.constants.W_OK);
+    const shown = await fs.readFile("/files/agent/cfg.txt", "utf8");
+    assert.equal(shown, `key=${FAKED.fake}\n`);
+    await fs.writeFile("/files/agent/cfg.txt", `${shown}more=1\n`);
+    assert.equal(await stored(store, "cfg.txt"), `key=${VALUE}\nmore=1\n`);
+    await fs.rename("/files/agent/data", "/files/agent/moved");
+    assert.equal(await fs.readFile("/files/agent/moved/a.csv", "utf8"), "a,b\n1,2\n");
+    assert.equal(await fs.readFile("/files/agent/moved/deep/b.txt", "utf8"), "deep");
+    assert.equal((await fails(fs.stat("/files/agent/data"))).code, "ENOENT");
+    await fs.rm("/files/agent/moved", { recursive: true });
+    assert.deepEqual(await fs.readdir("/files/agent"), ["cfg.txt"]);
+    assert.equal(await usage("s1"), `key=${VALUE}\nmore=1\n`.length);
+});
+
+// --- what ml.fs writes is what Python's route reads: one store behind both ---
+
+// Text A's "Python sees the same files at `/files`" is a chain of two rows: this one, which reads what ml.fs wrote
+// through the files channel, and files-mount-real.test.mjs's "real reader: a file another front end committed between
+// cells is seen by the next cell", where Python's mount reads through that same channel. A value written back is
+// stored as the value, not its fake: the upgrade row above.
+test("what ml.fs writes, makes and renames under agent/ is what the files channel (Python's mount's route) reads: the same bytes and the same listing", T, async () => {
+    const { fs, get, reader } = writable();
+    await fs.mkdir("/files/agent/out/deep", { recursive: true });
+    await fs.writeFile("/files/agent/out/a.csv", "a,b\n1,2\n");
+    await fs.writeFile("/files/agent/out/deep/b.bin", Uint8Array.from([0, 255, 7]));
+    await fs.writeFile("/files/agent/tmp.txt", "moved");
+    await fs.rename("/files/agent/tmp.txt", "/files/agent/out/c.txt");
+    assert.equal(dec(await get("s1", "agent/out/a.csv")), "a,b\n1,2\n");
+    assert.deepEqual(Array.from(await get("s1", "agent/out/deep/b.bin")), [0, 255, 7]);
+    assert.equal(dec(await get("s1", "agent/out/c.txt")), "moved");
+    assert.equal(await get("s1", "agent/tmp.txt"), null);
+    const ch = reader.openChannel("files");
+    ch.setSession("s1");
+    try {
+        const list = async (p) => (await ch.opendir(p, { limit: 100 })).entries.map((e) => [e.name, e.kind, e.size]);
+        assert.deepEqual(await list("agent"), [["out", "dir", 0]]);
+        assert.deepEqual(await list("agent/out"), [["a.csv", "file", 8], ["c.txt", "file", 5], ["deep", "dir", 0]]);
+        assert.deepEqual(await list("agent/out/deep"), [["b.bin", "file", 3]]);
+        for (const p of ["agent", "agent/out", "agent/out/deep"]) assert.deepEqual((await list(p)).map((e) => e[0]), await fs.readdir(`/files/${p}`), p);
+    } finally { ch.dispose(); }
 });

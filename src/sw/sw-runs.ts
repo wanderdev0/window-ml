@@ -34,7 +34,7 @@ import { releaseShOutputs } from "./sw-shell-call";
 import { forgetArrivalRun } from "./nav-arrival";
 import { isExtensionSender } from "./sw-site-access";
 import { isNoTab, NO_TAB } from "./no-tab";
-import { browserSession } from "./browser-session";
+import { browserSession, sessionToken, sessionTokenNow } from "./browser-session";
 
 // Design A: the AbortController for each live background run, keyed by runId, so a CANCEL_RUN message
 // (the HUD's "Cancel agent run") stops the loop at the next boundary AND kills a slow in-flight model
@@ -278,9 +278,15 @@ export function withoutWorkerSession<T extends { hint?: { session?: unknown } | 
 // write, which comes once its result is in `messages`. Read once, by the resume that repairs the history after a cut.
 // `restarted`: the run was live on a tab when the browser restarted (browser-session.ts): held with no tab since, and its next
 // turn is told so (no-tab.ts `resumedNoTabNote`).
-type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall; restarted?: boolean };
+// `browser`: the token of the browser session that wrote it (browser-session.ts): a snapshot naming a tab, stamped by any
+// other session or by none, is restored with no tab. Stamped at the write, stripped at the restore, never in memory.
+type BgRunSnap = { p: StartRunPayload; tabId: number; messages: NeutralMessage[]; sub?: import("../contract").SubcallUsage; leftTabs?: number[]; version?: string; ts?: number; inFlight?: InFlightCall; restarted?: boolean; browser?: string };
 
 const BGRUN_KEY = (runId: string): string => `ml_bgrun_${runId}`;
+defineState({
+    id: "browser.sessionToken", scope: "browser", realm: "worker", audience: "never", lostOn: ["browser-restart"],
+    describe: "A random token naming this browser session (browser-session.ts), stamped on a stored run's tab id so an id from another browser session is void.",
+});
 defineState({
     id: "run.in-flight", scope: "run", realm: "worker", audience: "model", lostOn: ["turn-end"],
     describe: "The tool call the run was on when its snapshot was last written (the tool's name only), so a resume after the worker stopped mid-call tells the model that call may or may not have taken effect.",
@@ -292,11 +298,23 @@ defineState({
 const EXT_VERSION: string = (() => { try { return chrome.runtime?.getManifest?.().version || ""; } catch { return ""; } })();
 
 /** Snapshot a live run to storage so a worker evicted mid-run can resume it: called before the first step and
- *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. */
-export const persistRun = (runId: string, snap: BgRunSnap): void => {
+ *  after each one. The in-memory maps are the fast path; this is what makes an interrupted run resumable. Returns the
+ *  write, for what must wait until the snapshot is stored (none with no storage). */
+export const persistRun = (runId: string, snap: BgRunSnap): Promise<void> | undefined => {
     // Stamp version + a fresh timestamp on every write so hydrate can tell a live (evicted-seconds-ago) run
-    // from a zombie (bgRunResumable), and reject a cross-version snapshot outright.
-    try { void chrome.storage?.local?.set({ [BGRUN_KEY(runId)]: { ...snap, version: EXT_VERSION, ts: Date.now() } }); } catch { /* storage unavailable */ }
+    // from a zombie (bgRunResumable), and reject a cross-version snapshot outright; and the browser session's token, so a
+    // tab id it names is never restored in another browser session. Taken now; written once the token is known (the same
+    // promise for every write, so the writes keep their order); at once when it is known, as every write after the worker's
+    // restore is.
+    const taken = { ...snap, version: EXT_VERSION, ts: Date.now() };
+    try {
+        const storage = chrome.storage?.local;
+        if (!storage) return;
+        const known = sessionTokenNow();
+        if (known) return storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: known } }).catch(() => { /* storage unavailable */ });
+        return sessionToken().then((token) => storage.set({ [BGRUN_KEY(runId)]: { ...taken, browser: token } })).catch(() => { /* storage unavailable */ });
+    } catch { /* storage unavailable */ }
+    return undefined;
 };
 
 /**
@@ -393,22 +411,28 @@ export async function hydratePersistedRuns(): Promise<void> {
     try {
         // A new browser session (TABLESS_RUN.md, "A run live when the browser restarted"): tab ids start over, so a snapshot
         // naming one is never bound to the tab that holds that id now. Asked before storage is read, as the session index asks.
-        const { fresh } = await browserSession();
+        const [{ fresh }, token] = await Promise.all([browserSession(), sessionToken()]);
         const all = await chrome.storage.local.get(null);
         for (const [k, v] of Object.entries(all)) {
             if (!k.startsWith("ml_bgrun_") || !v) continue;
-            const snap = v as BgRunSnap;
+            // The stamp is read here and goes no further: no snapshot in memory carries it.
+            const { browser, ...snap } = v as BgRunSnap;
             const runId = snap.p?.runId;
             if (!runId || typeof snap.tabId !== "number" || bgRuns.has(runId)) continue;
             // Invalidate a snapshot from a different extension version (reload/update) or a stale one (zombie):
             // delete the storage key and never resume it. Un-stamped legacy snapshots fail the version check
             // here too — the self-heal for zombies written before this guard existed.
             if (!bgRunResumable(snap, EXT_VERSION, Date.now())) { deleteRun(runId); continue; }
-            if (fresh && !isNoTab(snap.tabId)) {
+            // A tab id in a new browser session, or written in another one or by none (a lost write-back, a snapshot from
+            // before the stamp):
+            // tab ids start over at a restart, so it is never bound to the tab that holds that id now, nor are the tabs it
+            // left (`leftTabs`) its own.
+            if (!isNoTab(snap.tabId) && (fresh || browser !== token)) {
                 // Held with no tab, tracked against none and not in `hydratedRuns`, so no page's CONTENT_READY re-adopts or
                 // resumes it: only the person continues it. Stored so, with its own `ts`, so a later eviction in this browser
                 // session restores it with no tab too and the stale rule still counts from its last checkpoint.
                 const held = { ...snap, tabId: NO_TAB, restarted: true };
+                delete held.leftTabs;
                 bgRuns.set(runId, held);
                 void Promise.resolve(chrome.storage.local.set({ [k]: held })).catch(() => undefined);
                 continue;
@@ -439,7 +463,7 @@ export const hydrationDone: Promise<void> = (typeof chrome !== "undefined" && ch
 // Per-run steering inbox (a.say() mid-run): the SW-side twin of the page loop's control.inbox. INJECT_MESSAGE
 // pushes here (only the owning tab may); the run's loop drains it at each step boundary (deps.drainInbox).
 // Present only while a run is live (set at start, deleted in finally).
-export const runInboxes = new Map<string, { tabId: number; queue: { id?: string; text: string; origin?: import("../contract/contract-run").PromptOrigin; images?: string[]; /** A detached call's result (sw-tasks.ts), not a person's message: only sw-tasks.ts sets it. */ task?: string; /** That result's stored whole, cut from its text, and its length. */ value?: string; chars?: number }[] }>();
+export const runInboxes = new Map<string, { tabId: number; queue: { id?: string; text: string; origin?: import("../contract/contract-run").PromptOrigin; images?: string[]; /** A detached call's result (sw-tasks.ts), not a person's message: only sw-tasks.ts sets it. */ task?: string; /** That result's stored whole, cut from its text, and its length. */ value?: string; chars?: number; /** "json" when that whole was kept as JSON (fetch_url's textKind). */ kind?: "json"; /** A line the worker says, no one's message: "files" is the discarded writes' line, set only by sw-files-lost.ts. */ notice?: "files"; /** The parked entries that line names, which leave storage when a step reads it. */ lost?: import("./sw-files-lost").LostEntry[] }[] }>();
 defineState({
     id: "run.mailbox", scope: "run", realm: "worker", audience: "human", lostOn: ["worker-eviction", "turn-end"],
     describe: "Messages sent to the run that it has not read yet; it reads them at its next step.",

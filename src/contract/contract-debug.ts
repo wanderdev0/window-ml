@@ -195,7 +195,10 @@ export interface DebugAgentTurn extends DebugBase { kind: "agent-turn"; step: nu
 export interface DebugAgentStart extends DebugBase { kind: "agent"; task: string; images?: string[]; /** how the task is shown when it is not what the person typed (contract-run.ts) */ display?: import("./contract-run").PromptDisplay; model: string | null; maxSteps: number; config: DebugAgentConfig; resumed?: boolean; pageUrl?: string; pageTitle?: string; }
 
 /** Where a nested ask stands. `unattended`: the run had nobody to ask, so it was refused at once; `timeout`: nobody
- *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often. */
+ *  answered in time; `ended`: the run's turn ended while it waited; `limit`: the step had already asked too often.
+ *  @unstable INTERNAL, and reachable from the published JSON export — a newer runtime may add a state, which a reader
+ *  shows as "Ended." with no buttons; the generated `docs/spec/export.schema.json` marks it open rather than pinning it.
+ *  Adding to it is NOT a breaking export change. */
 export type AskState = "pending" | "allowed" | "denied" | "cancelled" | "timeout" | "unattended" | "ended" | "limit";
 
 /** Why a call asks: a policy that used to cover it is gone, or a Python cell is outside the read-only dialect. `line` for
@@ -229,6 +232,19 @@ export const ARRIVAL_ASK = "arrival";
  *  End run (denied). */
 export const ARRIVAL_DENIED = "arrival-denied";
 
+/** Where in a cell's code a call that asks was made: the exact expression, so a surface can show where the cell paused
+ *  (a debugger's arrow, the line tinted, the expression boxed). Lines are 1-based and columns 0-based UTF-16 units, in the
+ *  cell's OWN text as the model wrote it (a Python cell's prefix and indent are not in them); the end is exclusive. Set by
+ *  the runtime that runs the cell, never by the cell. A DISPLAY HINT: no decision, gate or policy reads it, no model reads
+ *  it, and neither export carries it. Checked by `askSiteOf` (src/ask-site.ts) wherever it crosses, and the worker keeps it only when its span, in the code it holds for the step, is a call of the member that asks by its written name (`askSiteIn`); an alias, a comment, a string or another call drops it. RESIDUAL: with two calls of the same member in one cell, the cell can still point at the other one; the card's arguments are what the person approves, the marks only show where. LIMIT: lines are split on `\n`, so a cell whose text contains `\r` or `\x0c` (which Python also counts as line ends) may have its marks placed wrong. */
+export interface AskSite { line: number; col: number; endLine: number; endCol: number }
+
+/** What ended a task ask first, as its `ended` record says ({@link StepAsk.taskEnd}).
+ *  @unstable INTERNAL, and reachable from the published JSON export — a newer runtime may add a value, which a reader
+ *  shows as "Ended."; the generated `docs/spec/export.schema.json` marks it open rather than pinning it. Adding to it is
+ *  NOT a breaking export change. */
+export type TaskAskEnd = "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost";
+
 /** One nested ask as a step event carries it (docs/spec/ML_WIRE.md, "Per-call asking"). Plain data: every surface draws
  *  it, both exports record it, and its `facts` are the policy's `c` for the call. */
 export interface StepAsk {
@@ -249,6 +265,34 @@ export interface StepAsk {
     /** What an allowed call reported once it ran, as its consumer recorded it (`sh`: the sandbox applied and the
      *  protected names that changed during it, `ShOutcome`); absent until it ran, or when it reported nothing. */
     outcome?: Record<string, unknown>;
+    /** Only on an ask a DETACHED task raised: which task, the step it was detached from (`step` the cumulative one, the
+     *  reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms). */
+    task?: { id: string; step: number; localStep: number; detachedAt: number };
+    /** Answered with "Deny the rest": `state` is `denied`, and the task's later calls that would ask are refused. */
+    rest?: true;
+    /** A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` "refuse", by an earlier
+     *  Deny the rest, or for a limit: past the task's own ask limit, or with the run's most task asks already waiting.
+     *  `state` is `denied` and `note` the reason the cell received. */
+    refused?: "option" | "rest" | "limit";
+    /** Only on a task's ONE closing record past its ask limit: how many of its calls were refused past it, this
+     *  record standing for all of them. */
+    refusedCount?: number;
+    /** Only on a task ask: when it settles "nobody answered in time" (epoch ms), the call's arrival plus the wait. Set
+     *  once by the worker, for the card and the export; the model never reads it. */
+    expiresAt?: number;
+    /** Only with `state` "ended" on a task ask: what ended it first. `finished`, `cancelled`, `run-ended`: the task
+     *  ended; `page-left`: the run's page changed and the task, bound to the old page, was cancelled (confirmed or not);
+     *  `restart`: the task did not survive a worker restart; `ask-lost`: the task survived and only the ask was lost. */
+    taskEnd?: TaskAskEnd;
+    /** Set when a policy added or changed while the ask waited answered it (`state` "allowed" or "denied"): the policy's
+     *  label as stored, kept through the same scrub as `note`. Only the worker sets it, from its own re-judge; drawn on the
+     *  card and recorded in both exports; the call's outcome (`AskOutcome`) does not carry it. */
+    by?: { policy: string };
+    /** Where in the step's code the call was made, while the ask waits; absent when the runtime could not tell (JavaScript
+     *  cells, a call made from a frame that is not the cell's). DISPLAY ONLY ({@link AskSite}). Drawn, for a python_exec
+     *  cell, by the sidebar's step card and the chat page (one shared component); the phone app ignores it for now, though the
+     *  event crosses the hub with it. */
+    site?: AskSite;
 }
 
 /** ONE step of an agent run: a thought, or a tool call together with its result. One event, not three -- the
@@ -493,19 +537,33 @@ export interface DebugAgentTaskSay extends DebugBase {
     status: "running" | "done" | "failed" | "cancelled" | "orphaned"; ms: number; code: number | null;
 }
 
+/** The sources of a line the worker says to a run's model (`agent-notice-say`): a closed set. "files": files the run was
+ *  writing that were discarded unsaved (sw-files-lost.ts). A new member is a decision of its own, not a string to add. */
+export const NOTICE_SOURCES = ["files"] as const;
+
+/** A line the worker said to the run's model, as the run inbox carried it (no one's message): `text` is exactly what the
+ *  model read, already masked and quoted, and nothing else of what it names rides along. Worker-only: a page may never
+ *  write it. */
+export interface DebugAgentNoticeSay extends DebugBase { kind: "agent-notice-say"; text: string; source: (typeof NOTICE_SOURCES)[number]; }
+
 /** A run's background tasks as a list or a card marks them: `running` are detached calls still running, `waiting` are
  *  ended ones whose result no turn has read yet. `noTab` is set when the run has no open tab to start a turn on, so a
  *  result waits until the person brings the session to one; it may stand alone, with both counts 0, for a run that never
  *  had a task. `releaseAt` is set only while a release deadline is set. Present when `backgroundOf` says so, else absent. */
 export type TaskBackground = {
     running: number; waiting: number; noTab?: true;
+    /** Of `waiting`, how many ended by the person's own Stop from the task list (`personStopped`): never more than
+     *  `waiting`, absent when 0. Not news to the person, so a notification counts `waiting - stopped`; the card's mark
+     *  and the model read `waiting` as it is. A runtime that predates it sends none, read as 0. */
+    stopped?: number;
     /** When the run's release deadline falls (epoch ms); absent while none is set. */
     releaseAt?: number;
 };
 
 /**
  * THE one presence rule for `TaskBackground`: what a row, a setter or a card holds is this function's answer. Undefined when
- * nothing is true (both counts 0, no `noTab`, no `releaseAt`); otherwise a normalised copy with only the true fields.
+ * nothing is true (both counts 0, no `noTab`, no `releaseAt`); otherwise a normalised copy with only the true fields,
+ * `stopped` clamped to `waiting`.
  * @param b a candidate marker, or null or undefined for none
  * @returns the marker to carry, or undefined for no field
  */
@@ -515,21 +573,26 @@ export function backgroundOf(b: TaskBackground | null | undefined): TaskBackgrou
     const running = count(b.running), waiting = count(b.waiting);
     const releaseAt = typeof b.releaseAt === "number" && Number.isFinite(b.releaseAt) ? b.releaseAt : undefined;
     if (running + waiting === 0 && !b.noTab && releaseAt === undefined) return undefined;
-    return { running, waiting, ...(b.noTab ? { noTab: true as const } : {}), ...(releaseAt !== undefined ? { releaseAt } : {}) };
+    const stopped = Math.min(count(b.stopped), waiting);
+    return { running, waiting, ...(stopped ? { stopped } : {}), ...(b.noTab ? { noTab: true as const } : {}), ...(releaseAt !== undefined ? { releaseAt } : {}) };
 }
 
 /** A run's background-task counts changed (`null`: it has none now), for the card's mark. Worker-only: a page that could
  *  write one would put a task on a run that has none. A live notice: not kept in the session index or the exports. */
 export interface DebugAgentTasks extends DebugBase { kind: "agent-tasks"; background: TaskBackground | null; }
 
+/** One state of a detached task's ask (ASYNC_CALLS.md, "Where a task ask is stored"): each state is its own event, and the latest for an `ask.id` stands. Worker-only: a page that could write one could draw a card the worker never raised, or show a task's ask answered when the person never answered it. */
+export interface DebugAgentTaskAsk extends DebugBase { kind: "agent-task-ask"; ask: StepAsk & { task: NonNullable<StepAsk["task"]> } }
+
 /** One quiet line in a run's step list, written by the worker: a start a page this run opened asked for (Q17). */
 export interface DebugAgentNote extends DebugBase { kind: "agent-note"; text: string; site?: string; }
 
 /** The events only the worker writes about a run: a site's agent (its start card, outcome, mark, turns, wait and notes)
- *  and a detached call's result. Kept out of `MlDebugEvent`, since a page may never write one (event-admission.ts). The
- *  session index keeps `agent-site`, `agent-site-say` and `agent-task-say`, and the exports carry the two says; the
- *  rest are live notices for the surfaces that show the run. */
-export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentTasks | DebugAgentNote;
+ *  a detached call's result, a detached task's ask and a line the worker said to the model. Kept out of `MlDebugEvent`,
+ *  since a page may never write one (event-admission.ts). The session index keeps `agent-site`, `agent-site-say`,
+ *  `agent-task-say` and `agent-notice-say`, and the exports carry the three says; the rest are live notices for the
+ *  surfaces that show the run. */
+export type SiteRunEvent = DebugStartAsk | DebugStartDecided | DebugAgentSite | DebugAgentPerson | DebugAgentWait | DebugAgentSiteSay | DebugAgentTaskSay | DebugAgentNoticeSay | DebugAgentTasks | DebugAgentTaskAsk | DebugAgentNote;
 
 /** Window-bus envelopes between the core (main world) and the sidebar. */
 export interface MlDebugMessage { __mlDebug: MlDebugEvent; }

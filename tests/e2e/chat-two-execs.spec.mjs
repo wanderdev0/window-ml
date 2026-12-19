@@ -5,7 +5,7 @@
 // vanishing when the first one's step landed and sliding back in from nothing, the side rail missing from the cell that was
 // waiting, a second "thinking" row while the live one was still drawn, and the code of a decided cell vanishing in a frame.
 
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fake-log-fixture.mjs";
 import { launchExtension, configureExtension, waitForMl } from "./harness.mjs";
 import { startFakeLlm } from "./fake-llm.mjs";
 import { startPageServer } from "../../examples/cross-page/serve.mjs";

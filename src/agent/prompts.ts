@@ -4,6 +4,21 @@ import type { ElementContext, PromptDisplay } from "../contract/contract-run";
 import { fileDisplay, withFileBlocks, type FramedFile } from "../attached-files";
 import { CURRENT_SIGNATURE } from "../api-docs.gen";
 
+/** Step 2 of the general method, for a run offered the page-survey tools. */
+export const STEP2_TOOLS = [
+    "2. LOCATE — anchor on a known bit of visible text (findByText). For a control",
+    "   with NO visible text (icon buttons, toolbar/row actions like edit/like/menu),",
+    "   use `interactives` — it lists the controls by accessible name, like a screen",
+    "   reader, so you pick from the list instead of guessing selectors in exec.",
+].join("\n");
+
+/** Step 2 for a run that surveys in code instead (`functionSurface`): {@link STEP2_TOOLS} names tools it lacks. */
+export const STEP2_CODE = [
+    "2. LOCATE — survey in exec: `ml.queryAll('sel:contains(\"text\")')` anchors on",
+    "   visible text; for a control with NO visible text (icon buttons, row actions),",
+    "   `ml.a11y(el)` gives its accessible name. A read-only survey runs without asking.",
+].join("\n");
+
 export const AGENT_SYSTEM = [
     "You are an automation agent operating on the CURRENT web page through a set",
     "of tools. You see the page only through your tools — discover its structure",
@@ -12,10 +27,7 @@ export const AGENT_SYSTEM = [
     "",
     "General method:",
     "1. ORIENT — get your bearings (what page is this, what's on it).",
-    "2. LOCATE — anchor on a known bit of visible text (findByText). For a control",
-    "   with NO visible text (icon buttons, toolbar/row actions like edit/like/menu),",
-    "   use `interactives` — it lists the controls by accessible name, like a screen",
-    "   reader, so you pick from the list instead of guessing selectors in exec.",
+    STEP2_TOOLS,
     "3. NAVIGATE the DOM — inspect an element's structure DOWN into its children",
     "   and UP through its ancestors to reach the repeating container, or the",
     "   specific element, you need.",
@@ -112,6 +124,7 @@ export const CALL_TITLE_CLAUSE =
     "not a sentence, and never an explanation of the tool itself.";
 import { PIPE_SYNTAX } from "../pointers/text-pipe";
 import { EXEC_DETACHED_MAX_MS } from "./exec-lease";
+import { FETCH_DETACHED_MAX_MS } from "./fetch-lease";
 
 /** The tool-tokens section. `answer`: the run has the `answer` tool, so an output can also go in the block under the
  *  reply; without it, an output is embedded inline only, and the prompt never names a tool the run lacks.
@@ -232,7 +245,7 @@ export const lifetimesClause = (idleMin: number, capMin: number, tokens = true, 
     (idleMin > 0 ? `, or after ${idleMin} min idle between turns` : "") + ". `/files/`: this session. " +
     (tokens ? "`@tool:` values: this session; gone if the extension's worker restarts. " : "") +
     `A detached ${shell ? "\`ml.sh\` call or cell" : "cell"}: runs on after your answer, to its end or ${capMin} min. ` +
-    `An exec task: until you answer, the page changes, or ${EXEC_DETACHED_MAX_MS / 60_000} min. A fetch: this turn. A page-bound task: this page.`;
+    `An exec task: until you answer, the page changes, or ${EXEC_DETACHED_MAX_MS / 60_000} min. A fetch task: until you answer, or ${FETCH_DETACHED_MAX_MS / 60_000} min. A page-bound task: this page.`;
 
 /** A pattern matching {@link lifetimesClause} with any figures, for `siteInstructions` to recognise it as the extension's. */
 export const LIFETIMES_RE: RegExp = new RegExp([7, 0].flatMap((i) => [true, false].flatMap((t) => [true, false].map((sh) => lifetimesClause(i, 8, t, sh))))

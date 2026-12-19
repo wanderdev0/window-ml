@@ -18,12 +18,24 @@ export const PATH_SHOWN_MAX = 200;
  * chose (a page's text it copied, say) can neither forge a second line nor step out of the quote and speak as the
  * worker. Past {@link PATH_SHOWN_MAX} characters the path is cut, and the line says how long it was.
  * @param p the path, as written
+ * @param max the most characters the whole quoted text may take, its count of a cut path included; absent, the cut is
+ *   {@link PATH_SHOWN_MAX} characters of the path, as errors quote one. Cut by character, never inside an escape.
+ * @param whole with `max`, how many characters the whole path has when `p` is only its start (a path stored cut)
  */
-export function quotedPath(p: string): string {
+export function quotedPath(p: string, max?: number, whole?: number): string {
     const chars = [...p];
-    const shown = (chars.length > PATH_SHOWN_MAX ? chars.slice(0, PATH_SHOWN_MAX).join("") : p)
-        .replace(PATH_ESCAPED, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`);
-    return chars.length > PATH_SHOWN_MAX ? `'${shown}'... (${chars.length} characters)` : `'${shown}'`;
+    const esc = (c: string): string => c.replace(PATH_ESCAPED, (x) => `\\u{${(x.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`);
+    if (max === undefined) {
+        const shown = (chars.length > PATH_SHOWN_MAX ? chars.slice(0, PATH_SHOWN_MAX).join("") : p).replace(PATH_ESCAPED, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`);
+        return chars.length > PATH_SHOWN_MAX ? `'${shown}'... (${chars.length} characters)` : `'${shown}'`;
+    }
+    const count = Math.max(whole ?? 0, chars.length);
+    const all = `'${chars.map(esc).join("")}'`;
+    if (count === chars.length && all.length <= max) return all;
+    const tail = `'... (${count} characters)`;
+    let shown = "";
+    for (const c of chars) { const e = esc(c); if (1 + shown.length + e.length + tail.length > max) break; shown += e; }
+    return `'${shown}${tail}`;
 }
 
 /** A Node-shaped file system error: what every refused call of the reader rejects with, and nothing else. */
@@ -137,6 +149,12 @@ export interface FilesChannel {
     /** Seal the file inside its txn; it lands only with `commitTx`. */
     closeWrite(wfd: number): Promise<void>;
     rename(from: string, to: string, txn: Txn): Promise<void>;
+    /**
+     * Copy the file at `from` (in `agent/` or `attached/`) to `to` in `txn`, `x` refusing an existing one: the source's
+     * stored bytes land as they are and never reach the caller, so a copy of a file holding a secret's value holds the
+     * value. `ml.fs`'s copies only; Python copies through code, as its own reads and writes.
+     */
+    copyFile?(from: string, to: string, flags: "w" | "x", txn: Txn): Promise<void>;
     unlink(path: string, txn: Txn): Promise<void>;
     mkdir(path: string, txn: Txn): Promise<void>;
     rmdir(path: string, txn: Txn): Promise<void>;
