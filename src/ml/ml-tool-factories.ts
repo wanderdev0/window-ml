@@ -290,7 +290,7 @@ export const fetchTool = function(this: MlApi): MlTool {
             } as RenderDescriptor);
             const nlines = (s: string): number => s === "" ? 0 : s.replace(/\n$/, "").split("\n").length;
             // The pipe reads the body MASKED where the worker runs the tool (`ctx.mask`): run over the raw body, a stage
-            // that slices or measures a registered value (grep -o, sed, wc -c) hands back a fragment or its length, which
+            // that slices or measures a registered value hands back a fragment or its length, which
             // no scrub after the pipe can see. A body whose secrets cannot be read fails closed: the failure sentence, no
             // stage run, nothing kept. `took` is what the mask took, for the call's record and the count line.
             let took: import("../contract").PipeScrub | undefined;
