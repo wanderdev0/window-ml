@@ -26,13 +26,14 @@ const task = (n, over = {}) => ({ id: `t${n}`, step: 3, localStep: 2, seq: 7, de
 const ask = (n, over = {}) => ({ id: aid(n), kind: "sh", facts: FACTS, state: "pending", raisedAt: T0 + n, task: task(n), expiresAt: Date.now() + (100 + n * 50) * 1000, ...over });
 const taskAsk = (hash, a) => ({ kind: "agent-task-ask", id: hash, ts: Date.now(), save: true, session: { hash, turn: 0 }, ask: a });
 
-/** A run whose step 3 (seq 7, the turn's step 2) detached a Python cell, and whose turn has ended; its row open. */
+/** A run whose step 3 (seq 7, the turn's step 2) detached a Python cell, and whose turn has ended; its row open.
+ *  `asks` may be a function, called once the world is loaded, so an expiresAt it computes is measured from then. */
 async function detached(hash, asks = []) {
     const w = await loadSidebarWorld();
     await w.dispatch(agentStart(hash, "count the lines"));
     await w.dispatch(agentStep(hash, 3, { seq: 7, localStep: 2, tool: "python_exec", arguments: { code: "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
     await w.dispatch(agentResult(hash, "started it", 3));
-    for (const a of asks) await w.dispatch(taskAsk(hash, a));
+    for (const a of typeof asks === "function" ? asks() : asks) await w.dispatch(taskAsk(hash, a));
     w.shadow.querySelector(".row").click();
     await w.tick();
     return w;
@@ -265,7 +266,7 @@ test("a keyboard click (detail 0, no pointerdown) on the shown card's Approve po
 // --- expiry ---
 
 test("at the shown card's expiresAt its buttons and time left go, the expiry line stays, and the worker's timeout leaves the foot line", async () => {
-    const w = await detached("tdk11", [ask(1, { expiresAt: Date.now() + 250 }), ask(2)]);
+    const w = await detached("tdk11", () => [ask(1, { expiresAt: Date.now() + 250 }), ask(2)]);
     assert.ok(btn(w, "yes"));
     assert.ok(shown(w).querySelector(".task-ask-left"));
     await until(w, () => shown(w).querySelectorAll(".appr-btn").length === 0, "the expired card's answers to go");
