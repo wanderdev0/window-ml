@@ -16,14 +16,14 @@ import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { StepAsk } from "../contract";
-import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
+import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runHasNoTab, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
 import { forModel, forPage } from "./sw-scrub";
 import { carryCuts, REGISTRY_NAME, shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
-import { capMinutes, clampDetachedMs } from "../python/py-lease";
+import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
 import { tabNow } from "./top-frame";
 
 /** Where a task is. A detached call is `running`; `detached` is how it got here, not a status. */
@@ -224,8 +224,9 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     exec: TaskExecutor;
 }
 
-/** The longest `task await` may wait in one call: past it the await detaches again, as any leased call does. */
-export const TASK_AWAIT_MAX_MS = 10 * 60_000;
+/** The longest `task await` may wait in one call: the ceiling a leased call runs attached for (`PY_LEASE_MAX_MS`), so an
+ *  await never holds the turn, and the person, longer than an attached call could. Past it the await returns and says so. */
+export const TASK_AWAIT_MAX_MS = PY_LEASE_MAX_MS;
 /** The one line every executor's detached text carries, pointing the model at the sign-in worked example in
  *  agent_api_docs (docs/spec/ASYNC_CALLS.md, "A detached call that asks the person to sign in", piece 3). Model-facing:
  *  paid only when a call detaches. */
@@ -291,6 +292,27 @@ async function chainCount(runId: string): Promise<number> {
     try { const v = (await chrome.storage.session.get(CHAIN_KEY(runId)))?.[CHAIN_KEY(runId)]; n = typeof v === "number" && Number.isInteger(v) && v > 0 ? v : 0; } catch { /* none stored: 0 */ }
     if (chains.get(runId) === undefined) chains.set(runId, n);
     return chains.get(runId)!;
+}
+
+/**
+ * Whether a task of this run that finishes after the answer starts the run's next turn, as far as is known now: a run the
+ * worker built, with a tab, the person's `taskNotifyOnly` off and the chain under `taskTurnChainMax` (`startTurnFor`'s
+ * checks that hold from now to the finish unless the person acts). What only the finish can know (the tab closed, privacy
+ * covering it, a page of ours, a chain slot another task took first) is docs/spec/ASYNC_CALLS.md's stated limit; the texts
+ * name the tab. Read once per detached text and per await cut.
+ * @param runId the run
+ */
+export async function wakesOnFinish(runId: string): Promise<boolean> {
+    if (!isWorkerRun(runId) || !bgRuns.has(runId) || runHasNoTab(runId)) return false;
+    const [policy, used] = await Promise.all([turnPolicy(), chainCount(runId)]);
+    return !policy.notifyOnly && used < policy.max;
+}
+
+/** The first words of a detached text that outlives the answer: a wake, or that none comes. */
+export function wakeLead(id: string, wake: boolean): string {
+    return wake
+        ? `If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn, with its result as a [task ${id} …] message.`
+        : `Its finish does not start a turn in this run: its result, a [task ${id} …] message, is read at the person's next message, so await it if this answer needs it.`;
 }
 
 /** Set the count, in memory and (best effort) in session storage. */
@@ -1203,14 +1225,22 @@ export async function taskAction(runId: string, args: Record<string, unknown>): 
         const expect = Number.isFinite(given) && given > 0 ? Math.min(Math.floor(given), TASK_AWAIT_MAX_MS) : null;
         const wait = expect ?? t.leaseMs;
         const signal = runControllers.get(runId)?.signal;
+        let ranOut = false;   // the wait itself ended, not a Stop of the run
         const o = await new Promise<AwaitAnswer | null>((resolve) => {
-            const timer = setTimeout(() => { t.waiter = undefined; resolve(null); }, wait);
+            const timer = setTimeout(() => { t.waiter = undefined; ranOut = true; resolve(null); }, wait);
             const onAbort = () => { clearTimeout(timer); t.waiter = undefined; resolve(null); };
             signal?.addEventListener("abort", onAbort, { once: true });
             t.waiter = (x) => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); resolve(x); };
         });
         if (o) return answered(t, `task ${t.id} ${o.status} after ${secs(Date.now() - t.startedMs)}: `, "", o.text, o.cuts);
-        return `task ${t.id} is still running after ${secs(Date.now() - t.startedMs)}; ` + (expect !== null
+        const still = `task ${t.id} is still running after ${secs(Date.now() - t.startedMs)}; `;
+        if (ranOut && given > TASK_AWAIT_MAX_MS) {
+            const next = t.exec.turnBound === true ? "It ends when you answer: await again if you need its result."
+                : await wakesOnFinish(runId) ? "If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn."
+                    : "Its finish does not start a turn in this run: await again if this answer needs it.";
+            return `${still}an await waits at most ${secs(TASK_AWAIT_MAX_MS)}, so this one stopped there. ${next}`;
+        }
+        return still + (expect !== null
             ? `you expected it within ${secs(expect)} more. Investigate the stall, or await, tail or cancel it.`
             : `no timeout_ms was given, so the ${secs(wait)} default applied. Estimate (timeout_ms) or investigate.`);
     }

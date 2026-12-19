@@ -183,7 +183,7 @@ test("it detaches at the lease and not before; the answer names the task, and th
     assert.ok(took >= LEASE - 10, `detached after ${took} ms, the lease is ${LEASE}`);
     const id = idOf(out);
     assert.match(id, TASK_ID);
-    assert.match(out, new RegExp(`^Detached: fetch_url detached as task ${id} after 0 s; no expect_ms was given, so the 0 s default applied and it is still running`));
+    assert.match(out, new RegExp(`^Detached: fetch_url detached as task ${id} after 0 s\\. It is cancelled when you answer.* No expect_ms was given, so the 0 s default applied and it is still running`));
     assert.match(out, new RegExp(`Its result arrives as a \\[task ${id} …\\] message\\.`));
     assert.match(out, /It is cancelled when you answer, or at 5 min if that comes first/);
     assert.equal(h.aborted, false, "detaching does not abort the request");
@@ -195,6 +195,17 @@ test("it detaches at the lease and not before; the answer names the task, and th
     await r.close();
 });
 
+test("a detached fetch_url task ends with the answer (turnBound), the clause the task tool's description gives it", T, async () => {
+    const { turnTasksRunning } = await import("../src/sw/sw-tasks.ts");
+    const r = run();
+    const s = started(r, "bound", { expect_ms: 40 });
+    assert.match(await s.p, /^Detached: fetch_url detached as task/);
+    assert.ok(turnTasksRunning(r.runId), "a fetch_url task outlives the turn");
+    assert.ok((await import("../src/tools/task-tool.ts")).taskTool((d) => d).description.includes("; an exec or fetch_url task ends with your answer."));
+    s.h.release("x");
+    await r.close();
+});
+
 test("expect_ms replaces the lease: a longer one holds the call attached past it, a shorter one detaches sooner", T, async () => {
     const r = run();
     const long = started(r, "long", { expect_ms: LEASE * 4 });
@@ -203,7 +214,7 @@ test("expect_ms replaces the lease: a longer one holds the call attached past it
     await wait(LEASE * 2);
     assert.equal(early, null, "still attached at twice the default lease");
     const out = await long.p;
-    assert.match(out, /^Detached: .*you expected ~\d+ s and it is still running/);
+    assert.match(out, /^Detached: .*You expected ~\d+ s and it is still running/);
     const short = started(r, "short", { expect_ms: 40 });
     const t0 = Date.now();
     const out2 = await short.p;
@@ -226,8 +237,8 @@ test("expect_ms is clamped at 150 s: attached at 149 999 ms, detached at 150 000
         mock.timers.tick(1);
         await flush(); await flush();
         assert.ok(typeof out === "string" && out.startsWith("Detached:"), `detached at 150 s: ${out}`);
-        assert.match(out, /you expected ~10000 s, and a fetch runs attached for at most 150 s, so it is running as expected/);
-        assert.match(out, /after 150 s;/);
+        assert.match(out, /You expected ~10000 s, and a fetch runs attached for at most 150 s, so it is running as expected/);
+        assert.match(out, /after 150 s\./);
         h.release("x");
     } finally { mock.timers.reset(); }
     await r.close();
@@ -239,7 +250,7 @@ test("a non-positive or non-numeric expect_ms is no estimate: the default lease 
         const { h, p } = started(r, `bad${String(bad).replace(/\W/g, "")}`, { expect_ms: bad });
         const t0 = Date.now();
         const out = await p;
-        assert.match(out, /no expect_ms was given/, `expect_ms ${String(bad)}`);
+        assert.match(out, /No expect_ms was given/, `expect_ms ${String(bad)}`);
         assert.ok(Date.now() - t0 >= LEASE - 10);
         h.release("x");
     }
@@ -712,8 +723,8 @@ test("a worker-built run's fetch_url offers expect_ms and says it detaches; the 
         assert.doesNotMatch(s, / {2}/, "no double spaces");
         assert.doesNotMatch(s, /undefined|NaN/);
     }
-    assert.match(FL.fetchDetachedText("t000000", 150000, 400000), /you expected ~400 s, and a fetch runs attached for at most 150 s, so it is running as expected/);
-    assert.match(FL.fetchDetachedText("t000000", 9000, 9000), /you expected ~9 s and it is still running: investigate the stall/);
+    assert.match(FL.fetchDetachedText("t000000", 150000, 400000), /You expected ~400 s, and a fetch runs attached for at most 150 s, so it is running as expected/);
+    assert.match(FL.fetchDetachedText("t000000", 9000, 9000), /You expected ~9 s and it is still running: investigate the stall/);
 });
 
 test("a fetch_url Detached text leads with its cancel at the answer, never with ending the turn, and names the await's cap", async () => {

@@ -136,7 +136,7 @@ test("past the lease the answer is {detached: {id, elapsedMs, tail, text}}, onDe
     assert.ok(c.r.elapsedMs >= 30, String(c.r.elapsedMs));
     assert.match(c.r.tail, /step 2/);
     assert.match(c.r.text, new RegExp(`task ${c.r.id}`));
-    assert.match(c.r.text, /you expected ~0 s/);
+    assert.match(c.r.text, /You expected ~0 s/);
     assert.match(c.r.text, /Output so far:\nstdout \(2 lines so far\):\nstep 1\nstep 2/);
     assert.equal(c.detaches(), 1);
     const rec = (await runLog.forRun(c.runId)).filter((e) => e.subsystem === "python" && e.kind === "detached");
@@ -179,7 +179,7 @@ test("an expect_ms at or over the detached ceiling still detaches, at half the c
         const rec = (await runLog.forRun(c.runId)).filter((e) => e.subsystem === "python" && e.kind === "detached");
         assert.equal(rec[0].detail.leaseMs, PY_LEASE_MAX_MS);
         assert.equal(rec[0].detail.expectMs, expectMs);
-        assert.match(r.detached.text, new RegExp(`you expected ~${Math.round(expectMs / 1000)} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected`));
+        assert.match(r.detached.text, new RegExp(`You expected ~${Math.round(expectMs / 1000)} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected`));
         assert.doesNotMatch(r.detached.text, /stall/, "a cell the cap detached is not called stalled");
         await done(c);
     }
@@ -188,23 +188,23 @@ test("an expect_ms at or over the detached ceiling still detaches, at half the c
 test("pyDetachedText says 'you expected ~N s' with expect_ms and 'no expect_ms was given' without it, and names the task, the end of the turn and the ceiling", () => {
     const withE = pyDetachedText("tabc123", 15_000, 45_000, "");
     assert.match(withE, /task tabc123 after 15 s/);
-    assert.match(withE, /you expected ~45 s/);
+    assert.match(withE, /You expected ~45 s/);
     assert.doesNotMatch(withE, /no expect_ms/);
     assert.doesNotMatch(withE, /running as expected/, "an estimate the lease ran out on is a stall, not the cap");
     const capped = pyDetachedText("tabc123", PY_LEASE_MAX_MS, PY_LEASE_MAX_MS + 1000, "");
-    assert.match(capped, new RegExp(`you expected ~${PY_LEASE_MAX_MS / 1000 + 1} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected: wait for it, or use the task tool`));
+    assert.match(capped, new RegExp(`You expected ~${PY_LEASE_MAX_MS / 1000 + 1} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected: wait for it, or use the task tool`));
     assert.doesNotMatch(capped, /stall|no expect_ms/);
     assert.match(pyDetachedText("tabc123", PY_LEASE_MAX_MS, PY_LEASE_MAX_MS, ""), /investigate the stall/, "an estimate equal to the cap ran out: a stall");
-    assert.match(withE, /keeps running after your answer/);
-    assert.match(withE, /read at the start of the next turn/);
+    assert.match(withE, /runs on after your answer/);
+    assert.match(withE, /Its finish does not start a turn in this run|its finish starts your next turn/, "it says whether its finish starts a turn");
     assert.doesNotMatch(withE, /turn ends/, "the turn no longer ends the task");
     assert.match(withE, /the sandbox ends it at 60 min/, "no cap given: the ceiling");
     assert.match(pyDetachedText("tabc123", 15_000, 45_000, "", 600_000), /the sandbox ends it at 10 min/, "the cap applied, not the ceiling");
     assert.match(pyDetachedText("tabc123", 15_000, 45_000, "", 90_000), /the sandbox ends it at 90 s/, "a cap that is not whole minutes is in seconds");
     assert.doesNotMatch(withE, /Output so far/);
     const without = pyDetachedText("tabc123", PY_LEASE_MS, null, "x");
-    assert.match(without, /no expect_ms was given, so the \d+ s default applied/);
-    assert.doesNotMatch(without, /you expected/);
+    assert.match(without, /No expect_ms was given, so the \d+ s default applied/);
+    assert.doesNotMatch(without, /You expected/);
     assert.match(without, /Output so far:\nx$/);
 });
 
@@ -222,6 +222,35 @@ test("a python_exec Detached text leads with ending the turn where its finish st
         assert.ok(t.includes(" You expected ~45 s and it is still running: investigate the stall, or use the task tool (await, tail, cancel). "), t);
     }
     assert.equal(pyDetachedText("tabc123", 15_000, 45_000, ""), quiet, "no wake argument: the text promises none");
+    for (const wakes of [true, false]) for (const e of [null, 9000, PY_LEASE_MAX_MS + 1000]) for (const tail of ["", "x"]) {
+        const t = pyDetachedText("tabc123", PY_LEASE_MS, e, tail, PY_DETACHED_MAX_MS, wakes);
+        assert.doesNotMatch(t, / {2}/, "no double spaces");
+        assert.doesNotMatch(t, /undefined|NaN/, t);
+    }
+});
+
+test("a real detach in a worker-built run on its tab is told its finish starts the next turn; the same cell in a page's run is not", T, async () => {
+    const { bgRuns } = await import("../src/sw/sw-runs.ts");
+    const runId = "run-py-wake";
+    bgRuns.set(runId, { p: { runId, builtBy: "worker" }, tabId: 7, messages: [] });
+    const c = await detached({ runId });
+    assert.match(c.r.text, /^Detached: python_exec detached as task t[0-9a-f]{6} after 0 s\. If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn/);
+    c.resolve({ out: "x" });
+    await done(c);
+    bgRuns.delete(runId);
+    const page = await detached();
+    assert.match(page.r.text, /^Detached: python_exec detached as task t[0-9a-f]{6} after 0 s\. Its finish does not start a turn in this run/);
+    page.resolve({ out: "x" });
+    await done(page);
+});
+
+test("a detached python_exec task outlives the answer (no turnBound), the clause the task tool's description gives it", T, async () => {
+    const { turnTasksRunning } = await import("../src/sw/sw-tasks.ts");
+    const c = await detached();
+    assert.equal(turnTasksRunning(c.runId), false, "a python_exec task ends with the turn");
+    assert.ok((await import("../src/tools/task-tool.ts")).taskTool((d) => d).description.includes("A python_exec or ml.sh task runs on after your answer until it finishes, its deadline or a cancel; "));
+    c.resolve({ out: "x" });
+    await done(c);
 });
 
 test("every python_exec Detached text carries the sign-in hint at the end of its own words, before the cell's output (docs/spec/ASYNC_CALLS.md, sign-in piece 3)", async () => {

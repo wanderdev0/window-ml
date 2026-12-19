@@ -8,7 +8,7 @@
 // task. A cancel is the cell's interrupt first and its sandbox's kill only when the interrupt does not land, and says
 // which; a Stop of the run cancels an attached cell the same way.
 
-import { detachTask, firstLine, SIGN_IN_HINT, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
+import { detachTask, firstLine, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakesOnFinish, type TaskRehydrator, type TaskOutcome, type TailAnswer, type TaskExecutor } from "./sw-tasks";
 import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell } from "./sw-python";
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
@@ -71,14 +71,14 @@ export function pyCancelText(a: CellCancel | CellCancelAnswer): string {
  * @param tail its output so far, already cut and scrubbed ("" for none)
  * @param capMs the cap the sandbox holds it to: the person's `detachedTaskMaxMin`, as the offscreen document applies it (default the ceiling)
  */
-export function pyDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = PY_DETACHED_MAX_MS): string {
+export function pyDetachedText(id: string, leaseMs: number, expectMs: number | null, tail: string, capMs: number = PY_DETACHED_MAX_MS, wake = false): string {
     const why = expectMs === null
-        ? `no expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
+        ? `No expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
         : expectMs > PY_LEASE_MAX_MS
-            ? `you expected ~${secs(expectMs)}, and a cell runs attached for at most ${secs(PY_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
-            : `you expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
-    return `Detached: python_exec detached as task ${id} after ${secs(leaseMs)}; ${why} use the task tool (await, tail, cancel). Its result arrives as a [task ${id} …] message. `
-        + `It keeps running after your answer until it finishes or is cancelled, and the sandbox ends it at ${capText(capMs)}; a result that comes after your answer is read at the start of the next turn. Until it is done or cancelled, another python_exec in this run is refused. ${SIGN_IN_HINT}`
+            ? `You expected ~${secs(expectMs)}, and a cell runs attached for at most ${secs(PY_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
+            : `You expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
+    return `Detached: python_exec detached as task ${id} after ${secs(leaseMs)}. ${wakeLead(id, wake)} ${why} use the task tool (await, tail, cancel). An await waits at most ${secs(TASK_AWAIT_MAX_MS)}. `
+        + `It runs on after your answer until it finishes or is cancelled, and the sandbox ends it at ${capText(capMs)}. Until it is done or cancelled, another python_exec in this run is refused. ${SIGN_IN_HINT}`
         + (tail ? `\nOutput so far:\n${tail}` : "");
 }
 
@@ -229,7 +229,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             const ring = await tailPyCell(o.cell).catch(() => null);
             const scrubbed = ring ? await forModel(pyTailText(ring, 20, OUTPUT_CAP.exec.default).text) : null;
             const tail = scrubbed?.text ?? "";
-            const text = pyDetachedText(task, leaseMs, o.expectMs, tail, capMs);
+            const text = pyDetachedText(task, leaseMs, o.expectMs, tail, capMs, await wakesOnFinish(o.runId));
             // The tail ends the text, so its cuts move by what comes before it (SECRET_HANDLES.md, "Cuts made inside a tool").
             const redactions = shiftCuts(scrubbed?.cuts, text.length - tail.length);
             resolve({ detached: { id: task, elapsedMs: Date.now() - startedMs, tail, text, ...(redactions.length ? { redactions } : {}) } });

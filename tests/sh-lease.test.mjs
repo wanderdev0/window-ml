@@ -111,10 +111,10 @@ test("a call past its expectMs detaches: the script's await answers Detached wit
     const r = await shRun(ctxFor("run-slow"), [["ls"], { expectMs: 60 }]);
     assert.equal(r.code, "Detached", JSON.stringify(r));
     assert.match(r.task, TASK_ID);
-    assert.match(r.error, /you expected ~0 s/, "the predicted case, in its own words");
+    assert.match(r.error, /You expected ~0 s/, "the predicted case, in its own words");
     assert.match(r.error, new RegExp(`task ${r.task}`));
-    assert.match(r.error, /keeps running after your answer/);
-    assert.match(r.error, /read at the start of the next turn/);
+    assert.match(r.error, /runs on after your answer/);
+    assert.match(r.error, /Its finish does not start a turn in this run|its finish starts your next turn/, "it says whether its finish starts a turn");
     assert.doesNotMatch(r.error, /turn ends/, "the turn no longer ends the task");
     assert.ok(!host.names().includes("cancel"), "a detach must never cancel the call");
     assert.deepEqual(run.inbox(), [], "nothing is in the inbox while it runs");
@@ -146,10 +146,10 @@ test("a result that settles during the turn's last model call is never drawn by 
 });
 
 test("the Detached text says which case it was: the script's own estimate, or the default, and the host's time limit", () => {
-    assert.match(detachedText("t1", 13 * 60_000, { expectMs: 13 * 60_000 }), /you expected ~780 s and it is still running: investigate the stall/);
+    assert.match(detachedText("t1", 13 * 60_000, { expectMs: 13 * 60_000 }), /You expected ~780 s and it is still running: investigate the stall/);
     const d = detachedText("t1", SH_LEASE_MS, {});
-    assert.match(d, new RegExp(`no expectMs was given, so the ${SH_LEASE_MS / 1000} s default applied`));
-    assert.doesNotMatch(d, /you expected/, "the two phrasings are never merged");
+    assert.match(d, new RegExp(`No expectMs was given, so the ${SH_LEASE_MS / 1000} s default applied`));
+    assert.doesNotMatch(d, /You expected/, "the two phrasings are never merged");
     assert.match(d, new RegExp(`host kills it at ${SH_HOST_TIMEOUT_MS / 1000} s`));
     assert.match(detachedText("t1", 1000, { timeoutMs: 600_000 }), /host kills it at 600 s/);
     assert.ok(SH_LEASE_MS >= 1000 && SH_LEASE_MS < 60_000, "the placeholder is seconds, not minutes");
@@ -168,6 +168,41 @@ test("an ml.sh Detached text leads with ending the turn where its finish starts 
         assert.ok(t.includes(" You expected ~5 s and it is still running: investigate the stall, or use the task tool (await, tail, cancel). "), t);
     }
     assert.equal(detachedText("t1", 1000, { expectMs: 5000, timeoutMs: 600_000 }), quiet, "no wake argument: the text promises none");
+    for (const wakes of [true, false]) for (const r of [{}, { expectMs: 5000 }, { timeoutMs: 600_000 }]) {
+        const t = detachedText("t1", SH_LEASE_MS, r, wakes);
+        assert.doesNotMatch(t, / {2}/, "no double spaces");
+        assert.doesNotMatch(t, /undefined|NaN/, t);
+    }
+});
+
+test("a real ml.sh detach in a worker-built run on its tab is told its finish starts the next turn; in a page's run it is not", T, async () => {
+    const { bgRuns } = await import("../src/sw/sw-runs.ts");
+    const host = slowHost();
+    bgRuns.set("run-sh-wake", { p: { runId: "run-sh-wake", builtBy: "worker" }, tabId: 7, messages: [] });
+    liveRun("run-sh-wake");
+    const r = await shRun(ctxFor("run-sh-wake"), [["ls"], { expectMs: 30 }]);
+    assert.match(r.error, /^Detached: ml\.sh detached as task t[0-9a-f]{6}\. If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn/);
+    host.finish();
+    await endTasks("run-sh-wake");
+    bgRuns.delete("run-sh-wake");
+    const host2 = slowHost();
+    liveRun("run-sh-nowake");
+    const q = await shRun(ctxFor("run-sh-nowake"), [["ls"], { expectMs: 30 }]);
+    assert.match(q.error, /^Detached: ml\.sh detached as task t[0-9a-f]{6}\. Its finish does not start a turn in this run/);
+    host2.finish();
+    await endTasks("run-sh-nowake");
+});
+
+test("a detached ml.sh task outlives the answer (no turnBound), the clause the task tool's description gives it", T, async () => {
+    const { turnTasksRunning } = await import("../src/sw/sw-tasks.ts");
+    const host = slowHost();
+    liveRun("run-sh-outlives");
+    const r = await shRun(ctxFor("run-sh-outlives"), [["ls"], { expectMs: 30 }]);
+    assert.equal(r.code, "Detached", JSON.stringify(r));
+    assert.equal(turnTasksRunning("run-sh-outlives"), false, "an ml.sh task ends with the turn");
+    assert.ok((await import("../src/tools/task-tool.ts")).taskTool((d) => d).description.includes("A python_exec or ml.sh task runs on after your answer until it finishes, its deadline or a cancel; "));
+    host.finish();
+    await endTasks("run-sh-outlives");
 });
 
 test("every ml.sh Detached text ends with the sign-in hint, whichever case it was (docs/spec/ASYNC_CALLS.md, sign-in piece 3)", async () => {

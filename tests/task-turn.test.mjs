@@ -305,21 +305,33 @@ test("the default is a wake: a worker-built run on its tab, with the settings as
     await endTasks(w.runId);
 });
 
-test("no wake is promised where none comes: a page-built run, notify-only, the chain at its cap, a run with no tab", T, async () => {
+test("no wake is promised for a page-built run", T, async () => {
     reset();
-    const page = world({ builtBy: "page" });
-    assert.equal(await wakesOnFinish(page.runId), false, "a page-built run");
+    const w = world({ builtBy: "page" });
+    assert.equal(await wakesOnFinish(w.runId), false);
+    await endTasks(w.runId);
+});
+
+test("no wake is promised under taskNotifyOnly", T, async () => {
     reset(); sync.taskNotifyOnly = true;
-    const quiet = world();
-    assert.equal(await wakesOnFinish(quiet.runId), false, "taskNotifyOnly");
+    const w = world();
+    assert.equal(await wakesOnFinish(w.runId), false);
+    await endTasks(w.runId);
+});
+
+test("no wake is promised with the chain at taskTurnChainMax", T, async () => {
     reset(); sync.taskTurnChainMax = 3;
-    const capped = world();
-    sessionStore[`ml_task_chain:${capped.runId}`] = 3;
-    assert.equal(await wakesOnFinish(capped.runId), false, "the chain at taskTurnChainMax");
+    const w = world();
+    sessionStore[`ml_task_chain:${w.runId}`] = 3;
+    assert.equal(await wakesOnFinish(w.runId), false);
+    await endTasks(w.runId);
+});
+
+test("no wake is promised for a run with no tab", T, async () => {
     reset();
-    const tabless = world({ tabId: -1 });
-    assert.equal(await wakesOnFinish(tabless.runId), false, "a run with no tab");
-    for (const x of [page, quiet, capped, tabless]) await endTasks(x.runId);
+    const w = world({ tabId: -1 });
+    assert.equal(await wakesOnFinish(w.runId), false);
+    await endTasks(w.runId);
 });
 
 test("the promise holds: a run told its finish starts the next turn gets that turn; with its tab closed first, none starts and the result parks", T, async () => {
@@ -367,6 +379,23 @@ test("past the cap with no wake to come, the await says the finish starts no tur
     assert.ok(bound.endsWith("so this one stopped there. It ends when you answer: await again if you need its result."), bound);
     assert.doesNotMatch(bound, /end it|starts your next turn/, "a task the answer cancels was told to end the turn");
     a.end(); e.end();
+    await endTasks(w.runId);
+});
+
+test("a Stop during an await past the cap is not the cap: the answer keeps its own words", T, async () => {
+    reset();
+    const w = world();
+    const ctl = new AbortController();
+    runControllers.set(w.runId, ctl);
+    const a = detachAs(w.runId, "ml.sh");
+    const p = taskAction(w.runId, { op: "await", id: a.id, timeout_ms: 600_000 });
+    await settle();
+    ctl.abort();
+    const said = await p;
+    assert.doesNotMatch(said, /at most|stopped there/, said);
+    assert.match(said, new RegExp(`you expected it within ${TASK_AWAIT_MAX_MS / 1000} s more\\.`));
+    runControllers.delete(w.runId);
+    a.end();
     await endTasks(w.runId);
 });
 

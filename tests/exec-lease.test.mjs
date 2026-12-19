@@ -105,12 +105,13 @@ test("an exec Detached text leads with its cancel at the answer, never with endi
 
 test("execDetachedText: each of rule 2's cases, with the figures read from their constants, and none of them empty or padded", () => {
     const def = execDetachedText("t1", EXEC_LEASE_MS, null, "");
-    assert.match(def, /after 15 s; no expect_ms was given, so the 15 s default applied/);
-    assert.match(def, /It ends when you answer, so await it first if you need its result: if still running then, it is cancelled, as it is if the page navigates or the tab closes, and at 5 min at the latest\.$/);
+    assert.match(def, /after 15 s\. .* No expect_ms was given, so the 15 s default applied/);
+    assert.match(def, /\. It ends when you answer, so await it before you answer if you need its result; an await waits at most 150 s\. If still running then, it is cancelled, as it is if the page navigates or the tab closes, and at 5 min at the latest\. /);
+    assert.match(def, /Its result arrives as a \[task t1 …\] message\.$/);
     const long = execDetachedText("t1", EXEC_LEASE_MAX_MS, 400_000, "");
-    assert.match(long, /you expected ~400 s, and an exec runs attached for at most 150 s, so it is running as expected: wait for it, or use the task tool/);
+    assert.match(long, /You expected ~400 s, and an exec runs attached for at most 150 s, so it is running as expected: wait for it, or use the task tool/);
     const stall = execDetachedText("t1", 9000, 9000, "console (1 lines so far):\nhi");
-    assert.match(stall, /you expected ~9 s and it is still running: investigate the stall, or use the task tool/);
+    assert.match(stall, /You expected ~9 s and it is still running: investigate the stall, or use the task tool/);
     assert.match(stall, /\nOutput so far:\nconsole \(1 lines so far\):\nhi$/);
     for (const t of [def, long, stall, EXEC_DETACH_DESC, EXEC_EXPECT_PARAM, EXEC_EXPECT_IGNORED_NOTE, execCapText("t1", "idle"), ...["terminated", "idle", "not-confirmed", "orphaned"].map(execCancelText)]) {
         assert.doesNotMatch(t, / {2}/, "no double spaces");
@@ -177,7 +178,7 @@ test("past its lease it detaches: the answer names the task, the console so far,
     x.ctl().stream("line one\n");
     const r = await x.p;
     assert.ok(r.detached, "detached");
-    assert.match(r.detached.text, /^Detached: exec detached as task t[0-9a-f]{6} after 0 s; you expected ~0 s and it is still running/);
+    assert.match(r.detached.text, /^Detached: exec detached as task t[0-9a-f]{6} after 0 s\. It ends when you answer.* You expected ~0 s and it is still running/);
     assert.match(r.detached.text, /Output so far:\nconsole \(1 lines so far\):\nline one$/);
     assert.deepEqual(live, ["line one\n"], "the step saw the line while attached");
     x.ctl().stream("line two\n");
@@ -191,6 +192,17 @@ test("past its lease it detaches: the answer names the task, the console so far,
     assert.equal(inbox.length, 1);
     assert.match(inbox[0].text, new RegExp(`^\\[task ${r.detached.id} done after \\d+ s: done: 7\\]$`));
     assert.ok(methods().includes("Debugger.disable"), "disarmed when it ended");
+});
+
+test("a detached exec task ends with the answer (turnBound), the clause the task tool's description gives it", T, async () => {
+    const { runId, tabId } = fresh();
+    const x = leased({ runId, tabId, expectMs: 40 });
+    const r = await x.p;
+    assert.ok(r.detached, "detached");
+    assert.ok(turnTasksRunning(runId), "an exec task outlives the turn");
+    assert.ok((await import("../src/tools/task-tool.ts")).taskTool((d) => d).description.includes("; an exec or fetch_url task ends with your answer."));
+    x.settle({ result: "done" });
+    await wait(30);
 });
 
 test("a Stop while an exec runs attached: it never detaches into a task nothing would end, and its served calls are refused", T, async () => {

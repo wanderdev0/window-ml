@@ -188,7 +188,20 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
    finished task with no turn running starts the run's next turn through the person's Continue path (`startTurnFor`,
    `sw-tasks.ts`), unless `taskNotifyOnly` is on, `taskTurnChainMax` (default 5) turns were already started in a row, the run is
    page-built, busy, has no tab or sits on an extension page; each parks the result and logs `task`/`not-started` with its
-   reason, and notify-only and the cap also say a transcript line. Completions that arrive while the turn starts coalesce into
+   reason, and notify-only and the cap also say a transcript line. What a detached call is told follows the same checks
+   (`wakesOnFinish`, `sw-tasks.ts`, four terms: the run is worker-built, it has a tab, `taskNotifyOnly` is off, and the
+   chain is under `taskTurnChainMax`). When all four hold, a `python_exec` or `ml.sh` Detached text opens with ending the
+   turn ("while this tab stays open its finish starts your next turn"); otherwise it opens with "its finish does not start
+   a turn in this run", the result read at the person's next message. An `exec` or `fetch_url` task gets neither: the
+   answer cancels it (`turnBound`), so its text opens with that. Known limits, where the text said a turn would start and
+   none does: privacy mode covers the tab at the finish (the person reads the privacy line); the tab is on a page the
+   extension owns at the finish; another task finished first and took the chain's last slot. In each the result parks and
+   is read at the person's next message, as the no-wake text says. A result that finishes while a turn is live or starting
+   is not a limit: it goes to that turn's inbox, and the model reads it at the turn's next step. An await waits at most
+   `TASK_AWAIT_MAX_MS` (150 s, `PY_LEASE_MAX_MS`, the ceiling an attached call runs for); past it the answer says so and,
+   by the task's kind, to end the turn (a wake), to await again (no wake), or that it ends with the answer (`turnBound`).
+   The await is never stored (a waiter and a timer in the worker), so an await under way when the worker stops ends with
+   it; the task row is untouched. Completions that arrive while the turn starts coalesce into
    it, and a person's message sent meanwhile is steered into that turn: a starting resume no longer answers "busy" and
    loses it. A turn started for a task never runs on an empty inbox: if its result was read elsewhere while the page was
    adopted, nothing starts, the chain count is given back and `task`/`not-started` logs `empty-inbox`. The check runs in
@@ -542,7 +555,7 @@ until the person approves or the code expires (`internal/authflow/flow.go`). It 
 open a browser on the host: both happen only with a terminal. The `ml.sh` tail carries stderr, labelled
 (`sh-tail.ts`), so the model reads both lines. Step 1's argv needs no other flag. Step 1 matters: an `ml.sh` call
 that names no `timeoutMs` keeps the host's 120 s default (rule 4b, "The cap"), and a device code usually lasts longer
-than that. The cap clamps it to `detachedTaskMaxMin`. Checked: `TASK_AWAIT_MAX_MS` is 10 min (`TASK_AWAIT_MAX_MS`, `sw-tasks.ts`). An
+than that. The cap clamps it to `detachedTaskMaxMin`. Checked: `TASK_AWAIT_MAX_MS` is 150 s (`PY_LEASE_MAX_MS`, `sw-tasks.ts`). An
 await inside the turn would hold the answer, and so the link, from the person, which is why step 5 says not to.
 Under `taskNotifyOnly` or at the chain cap, the result parks and the person's next message (step 4's "tell me")
 starts the turn that reads it.

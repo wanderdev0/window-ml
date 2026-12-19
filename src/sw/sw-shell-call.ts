@@ -16,7 +16,7 @@ import type { TokenStore } from "../pointers/token-pipe";
 import { bytesOf, HostError, hostTakesEnvelope, READ_CHUNK, type HostClient, type HostPutFacts, type HostEnvelope, type HostFacts, type HostStream } from "../shell/host-protocol";
 import { credentialFor, envelopeFor, isShipped, factsFlavour, flavourReplan, envelopeMismatch, envelopeText, manifestFor, manifestsFor, parseShRun, planSpawn, protectedChangesText, shFacts, shOut, shOutcome, shResult, wireCodeOf, REVEALS_CAUSE, revealsAllowOf, revealsListed, ShRefused, SH_HEAD_BYTES, SH_HOST_TIMEOUT_MS, SH_LEASE_MS, type ShFacts, type ShOut, type ShResult, type ShRunRequest, utf8CutTail } from "../shell/sh-call";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
-import { detachedCapMs, detachTask, SIGN_IN_HINT, type TailAnswer, type TaskOutcome } from "./sw-tasks";
+import { detachedCapMs, detachTask, SIGN_IN_HINT, TASK_AWAIT_MAX_MS, wakeLead, wakesOnFinish, type TailAnswer, type TaskOutcome } from "./sw-tasks";
 import { toolToken } from "../util";
 import { defineState } from "../state-registry";
 import { binaryKind } from "./body-read";
@@ -272,7 +272,7 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
                 } });
                 keepOnStop();   // a Stop of the turn stops the turn, not a detached task: the model cancels it with `task cancel`
                 recordRunLog(ctx.runId, { subsystem: "shell", kind: "detached", reason: r.expectMs !== undefined ? "expected" : "default", ms: leaseMs, detail: { seq: ctx.seq, id: task, program: r.argv[0] ?? "" } });
-                resolve({ error: detachedText(task, leaseMs, r), code: "Detached", task });
+                void wakesOnFinish(ctx.runId).then((wake) => resolve({ error: detachedText(task, leaseMs, r, wake), code: "Detached", task }));
             }, leaseMs);
         };
         void runCall(ctx, r, started).then((a) => {
@@ -322,13 +322,13 @@ export const SH_TAIL_ABSENT = "This host reports a call's output only when it en
  * @param leaseMs how long it ran before it detached
  * @param r the request
  */
-export function detachedText(id: string, leaseMs: number, r: Pick<ShRunRequest, "expectMs" | "timeoutMs">): string {
+export function detachedText(id: string, leaseMs: number, r: Pick<ShRunRequest, "expectMs" | "timeoutMs">, wake = false): string {
     const s = (ms: number) => `${Math.round(ms / 1000)} s`;
     const why = r.expectMs !== undefined
-        ? `you expected ~${s(r.expectMs)} and it is still running: investigate the stall, or`
-        : `no expectMs was given, so the ${s(leaseMs)} default applied and it is still running: estimate (expectMs), investigate, or`;
-    return `Detached: ml.sh detached as task ${id}; ${why} use the task tool (await, tail, cancel). Its result arrives as a [task ${id} …] message. `
-        + `It keeps running after your answer, until it finishes or a cancel; a result that comes after your answer is read at the start of the next turn. The host kills it at ${s(r.timeoutMs ?? SH_HOST_TIMEOUT_MS)} (timeoutMs). ${SIGN_IN_HINT}`;
+        ? `You expected ~${s(r.expectMs)} and it is still running: investigate the stall, or`
+        : `No expectMs was given, so the ${s(leaseMs)} default applied and it is still running: estimate (expectMs), investigate, or`;
+    return `Detached: ml.sh detached as task ${id}. ${wakeLead(id, wake)} ${why} use the task tool (await, tail, cancel). An await waits at most ${s(TASK_AWAIT_MAX_MS)}. `
+        + `It runs on after your answer until it finishes or a cancel. The host kills it at ${s(r.timeoutMs ?? SH_HOST_TIMEOUT_MS)} (timeoutMs). ${SIGN_IN_HINT}`;
 }
 
 /**
