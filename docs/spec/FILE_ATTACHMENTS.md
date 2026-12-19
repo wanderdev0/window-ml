@@ -1511,7 +1511,10 @@ at cell start against the file at cell end.
   (the UTF-8 bytes of their JSON, `STEP_EDITS_ROWS_MAX_BYTES`) and 2000 rows (`STEP_EDITS_ROWS_MAX`); a file whose
   rows would cross either reads `diff too long to keep` with its sizes, and a later file that fits still keeps its
   rows. At most 10 files keep their rows (`STEP_EDITS_ROW_FILES_MAX`), and 100 entries are stored
-  (`STEP_EDITS_ENTRIES_MAX`), the rest a count, `and N more`.
+  (`STEP_EDITS_ENTRIES_MAX`), the rest a count, `and N more`. The cut's time is spent once, in the worker as the
+  cell's result is shaped, before the step is stored: it serialises each file's rows to count their bytes, so it grows
+  with what the close handed over (under 0.04 ms for an ordinary edit, 1 to 12 ms for ten files of 400 long differing
+  lines; `notebooks/cell-edits/`). No reader pays it again.
 - Where the rows go. A model reads only the `[files:]` line, never the rows. A page gets nothing of `edits`: a page's
   own event has the field removed where it is admitted (`event-admission.ts`), and a page's debug dump
   (`ml.__events()`) strips it. A hub's wire strips it, live and in a backfill. This browser's session store, archive,
