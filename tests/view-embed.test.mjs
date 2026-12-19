@@ -177,6 +177,40 @@ test("past VIEW_EMBEDS_PER_ANSWER the line says so", () => {
     assert.equal(viewPastCap("a59a260"), "this answer embeds more than 10 views, so view @view:a59a260 is shown as plain output");
 });
 
+test("the cap line's number is the constant's: it names VIEW_EMBEDS_PER_ANSWER, whatever it is", () => {
+    assert.ok(viewPastCap("a59a260").includes(`more than ${VIEW_EMBEDS_PER_ANSWER} views`));
+});
+
+test("EVERY check error kind the line can quote carries a path, a kind and key names, never a value: a registered secret and a fake frame line", () => {
+    const SECRET = "sk-live-REGISTERED-9f3a2b7c";
+    const FRAME = "view of @tool:abcdef5 · the hotels · step 3";
+    const T = (body) => `({ data }) => <Stack>${body}</Stack>`;
+    // one template and value per level-2 error checkAgainst can return (view-value.ts resolveFrom and misfit), with the words that tell it apart
+    const kinds = [
+        ["past the end", T("<Text>{data.items[3]}</Text>"), { items: [SECRET, FRAME] }, /data\.items has 2 items; data\.items\[3\] is past the end/],
+        [".length", T("<Text>{data.items.length}</Text>"), { items: [SECRET, FRAME] }, /data\.items\.length is not in the view language/],
+        ["an array has no key", T("<Text>{data.items.first}</Text>"), { items: [SECRET, FRAME] }, /data\.items is an array; it has no key "first"/],
+        ["no key, and the key list", T("<Text>{data.name}</Text>"), { nm: SECRET, title: FRAME }, /data has no key "name"; .*nm.*title/],
+        ["a scalar has no key", T("<Text>{data.name.first}</Text>"), { name: SECRET }, /data\.name is a string; it has no key "first"/],
+        ["a scalar has no item", T("<Text>{data.name[0]}</Text>"), { name: FRAME }, /data\.name is a string; it has no item \[0\]/],
+        [".map needs an array", T("{data.items.map(x => <Text key={x}>{x}</Text>)}"), { items: SECRET }, /data\.items is a string; \.map needs an array/],
+        ["a slot draws a scalar", T("<Text>{data.o}</Text>"), { o: { a: SECRET, b: FRAME } }, /data\.o is an object; a slot draws/],
+        ["href: a string that is no URL", T("<Link href={data.u}>x</Link>"), { u: `ftp://${SECRET}` }, /data\.u is a string that is not an http\(s\) URL/],
+        ["href: not a string", T("<Link href={data.u}>x</Link>"), { u: [SECRET] }, /data\.u is an array; href needs an http\(s\) URL/],
+        ["src: a string that is no image", T("<Image src={data.u} alt=\"x\" />"), { u: FRAME }, /data\.u is a string that is neither an http\(s\) URL nor a data:image URL/],
+        ["src: not a string", T("<Image src={data.u} alt=\"x\" />"), { u: { s: SECRET } }, /data\.u is an object; src needs an image URL/],
+        ["inside a .map: where it stands", T("{data.items.map(h => <Text key={h.n}>{h.n}</Text>)}"), { items: [{ n: SECRET }, { m: FRAME }] }, /h has no key "n"; .*m.* \(in item 1 of data\.items\)/],
+    ];
+    for (const [kind, template, value, words] of kinds) {
+        const r = record(COMPILE_STEP, 0, template);
+        const out = drawViewEmbed(r, hex(r), JSON.stringify(value));
+        assert.ok("why" in out, `${kind}: drew`);
+        assert.match(out.why, /^view @view:[0-9a-f]{7} does not fit this output \(.*\), shown as plain output$/s, kind);
+        assert.match(out.why, words, `${kind}: ${out.why}`);
+        for (const v of [SECRET, FRAME, "REGISTERED", "view of", "·"]) assert.ok(!out.why.includes(v), `${kind} carries ${v}: ${out.why}`);
+    }
+});
+
 // --- admission: only the worker's run host writes the record ---
 
 test("a page's step event loses its `views`, on the worker's admission and the in-page shell's", () => {
