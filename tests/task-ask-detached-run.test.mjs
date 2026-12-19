@@ -108,6 +108,26 @@ test("between turns a detached cell's ml.fetch of another site raises its task's
     await run.bg.context.__mlCancelAllRunsForTest();
 });
 
+// --- the overlay's answer between turns ---
+// The overlay's shell forwards the card's answer as SET_APPROVAL from the page's content script: a sender with the tab. In a
+// turn, the tab the run's inbox is on may answer; between turns there is no inbox, and the tab the run's record is on answers
+// a TASK ask only. The adversarial set (another tab, a moved run, a step's key, a restart) is the red team's.
+
+/** The overlay's content script on the run's tab, as Chrome names it. */
+const OVERLAY = { tab: { id: SITE.id, url: SITE.url }, frameId: 0, url: SITE.url };
+
+test("between turns the overlay's answer from the run's own tab reaches the task ask: the cell's ml.fetch runs once the card is approved there", T, async () => {
+    let run;
+    run = await detachedRun({ onEvent: (e, bg) => { const a = e.kind === "agent-task-ask" ? e.ask : null; if (a?.state === "pending") void bg.send({ type: "SET_APPROVAL", payload: { runId: e.id, seq: a.task.seq, ask: a.id, decision: true } }, OVERLAY); } });
+    try {
+        assert.equal(run.bg.context.__mlRunStateForTest().controllers.includes(run.hash), false, "between turns: no turn is live");
+        const r = await Promise.race([wireCall(run.bg, run.first, "fetch", [OTHER]), sleep(3000).then(() => ({ timedOut: true }))]);
+        assert.equal(r.timedOut, undefined, "the overlay's Approve reached the gate: the call did not wait");
+        assert.equal(r.error, undefined, JSON.stringify(r));
+        assert.ok(run.taskAsks().some((e) => e.ask.kind === "fetch" && e.ask.state === "allowed"), "the task ask settled allowed");
+    } finally { run.release(); await run.bg.context.__mlCancelAllRunsForTest(); }
+});
+
 const SHEET = "https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit";
 const TOOLS_URL = "http://host/api/v1/tools/";
 const EXEC_URL = "http://host/api/v1/tools/id/srv1/execute";
