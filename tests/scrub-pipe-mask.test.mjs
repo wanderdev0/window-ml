@@ -325,6 +325,145 @@ test("attached file: no registered value in it, the piped read is byte for byte 
     assert.equal(a.sent[0], b.sent[0]);
 });
 
+// --- a read with no pipe, and the counts the model reads: one masked text (the size-header PR) ---
+// A stored whole (fetch_url past its preview, an attached file) is masked once before any read, piped or not: the
+// header's chars and lines, the MORE line, the clip and its note, and every line a pipe can address are then counted
+// over the same masked text, so no count says how long a registered value is and no cut falls inside one.
+
+const { buildSchema } = await import("../scripts/gen-export-schema.mjs");
+const { validate } = await import("./helpers-validate.mjs");
+/** The numbers in a dereference header: `text, N chars / M lines`, and the MORE line's count when there is one. */
+const headerOf = (sent) => {
+    const h = sent.split("\n")[0];
+    const m = h.match(/text, (\d+) chars \/ (\d+) lines/);
+    const more = h.match(/(\d+) chars MORE/);
+    return m ? { chars: Number(m[1]), lines: Number(m[2]), more: more ? Number(more[1]) : 0 } : null;
+};
+/** What the read returned under its header: the text between the header and the loop's own lines. */
+const bodyOf = (sent) => sent.split("\n\n").slice(1).join("\n\n");
+
+test("unpiped read: two lengths of value give the same header (chars, lines, MORE) and the same text", T, async () => {
+    const [a, b] = [await derefRun(bodyWith(VALUE), ""), await derefRun(bodyWith(SHORT), "")];
+    assert.ok(headerOf(a.sent[0]), a.sent[0]);
+    assert.deepEqual(headerOf(a.sent[0]), headerOf(b.sent[0]), `${a.sent[0].split("\n")[0]} | ${b.sent[0].split("\n")[0]}`);
+    assert.equal(a.sent[0], b.sent[0]);
+});
+
+test("one text: the header's chars and lines are what `type` and `wc -c` read, a value holding a line break included", T, async () => {
+    // The dialect addresses lines (head, tail, sed) and measures with wc and type; it has no character offset. So the
+    // header names the text those read: a value spanning a line break is one marker, in the header as in a line read.
+    const broken = "§¶¤¦\n©®°±µ§¶";
+    register(broken);
+    try {
+        const whole = `first line\nthe key is ${broken} here\nfiller\nlast line`;
+        const h = headerOf((await derefRun(whole, "")).sent[0]);
+        const typed = bodyOf((await derefRun(whole, "type")).sent[0]);
+        assert.equal(typed, `text, ${h.chars} chars / ${h.lines} lines`, "type reads the text the header counts");
+        assert.equal(bodyOf((await derefRun(whole, "wc -c")).sent[0]).trim(), String(h.chars), "wc -c counts the header's chars");
+        assert.equal(bodyOf((await derefRun(whole, "wc -l")).sent[0]).trim(), String(h.lines), "the value's line break is inside one marker, so wc -l reads the header's lines");
+        assert.equal(bodyOf((await derefRun(whole, `head -n ${h.lines} | tail -n 1`)).sent[0]), "last line", "line M is the last line");
+        assert.equal(bodyOf((await derefRun(whole, `head -n ${h.lines + 1} | wc -l`)).sent[0]).trim(), bodyOf((await derefRun(whole, `head -n ${h.lines} | wc -l`)).sent[0]).trim(), "there is no line M+1");
+    } finally { register(); }
+});
+
+test("unpiped read: a whole past the clip counts its note over the masked text, and a value across the raw clip point leaves no fragment", T, async () => {
+    const at = (value) => `${"x".repeat(12000 - 5)}${value}\n${"filler\n".repeat(50)}`;
+    const [a, b] = [await derefRun(at(VALUE), ""), await derefRun(at(SHORT), "")];
+    assert.ok(!leaks(a.sent[0]) && !leaks(b.sent[0]), `no fragment: ${JSON.stringify(a.sent[0].slice(11950, 12100))}`);
+    const note = (s) => s.match(/\[first \d+ of (\d+) chars\]/)?.[1];
+    assert.ok(note(a.sent[0]), "the read is clipped");
+    assert.equal(note(a.sent[0]), note(b.sent[0]), "the clip note counts the masked whole");
+    assert.deepEqual(headerOf(a.sent[0]), headerOf(b.sent[0]));
+});
+
+test("unpiped read: the tool's own result is masked and carries the mask's take; the step carries no redactions", T, async () => {
+    const r = await derefRun(bodyWith(), "");
+    assert.ok(!leaks(r.hook[0].result) && r.hook[0].result.includes(MARK), JSON.stringify(r.hook[0].result));
+    assert.deepEqual(r.hook[0].innerScrub?.counts, { [NAME]: 1 }, "the mask took the value once");
+    assert.equal(r.hook[0].innerScrub?.key, forPerson(bodyWith()), "the key is the raw whole's, for the person");
+    assert.equal(r.done.redactions, undefined, "nothing for the worker's scrub to cut");
+});
+
+test("unpiped read: secrets that cannot be read fail the read closed with the pipe's sentence", T, async () => {
+    const r = await unreadable(() => derefRun(bodyWith(), ""));
+    assert.equal(r.hook[0].result, FAILED, "the tool returned the failure sentence alone");
+    assert.ok(!leaks(r.sent[0]));
+});
+
+test("unpiped read: a whole with no registered value reads byte for byte as it does with no mask", T, async () => {
+    const whole = `first line\nplain\n${"filler\n".repeat(3000)}`;
+    const [a, b] = [await derefRun(whole, ""), await derefRun(whole, "", { mask: null })];
+    assert.equal(a.sent[0], b.sent[0]);
+    assert.equal(a.hook[0].innerScrub, undefined, "no record");
+});
+
+test("UPGRADE: a whole a fetch stored raw before this change reads, unpiped, as the same text stored masked", T, async () => {
+    // fetch_url kept the body as fetched; the new read masks it, so its header and text are those of the masked whole.
+    const raw = `${"x\n".repeat(3000)}token ${VALUE}\n`;
+    const [a, b] = [await derefRun(raw, ""), await derefRun(raw.replace(VALUE, MARK), "")];
+    assert.ok(!leaks(a.sent[0]));
+    assert.equal(a.sent[0], b.sent[0]);
+});
+
+test("unpiped read: the step exports with the masked text, both exports, and validates against the export schema", T, async () => {
+    const r = await derefRun(bodyWith(), "");
+    const d = r.done;
+    const session = { hash: "abc12345", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", config: {}, turns: [], task: "go", maxSteps: 3,
+        steps: [{ step: 1, seq: 1, ts: 1, tool: "dereference", arguments: d.arguments, result: d.result, renderOut: d.renderOut, ...(d.modelResult ? { modelResult: d.modelResult } : {}) }],
+        answers: [], summary: "" };
+    const doc = sessionToJson(session);
+    assert.deepEqual(validate(doc, buildSchema()), []);
+    const json = JSON.stringify(doc);
+    assert.ok(!leaks(json) && json.includes(MARK), "the JSON export shows the masked text");
+    const { md } = serializeSession(session);
+    assert.ok(!leaks(md) && md.includes(MARK), "the Markdown export shows the masked text");
+    assert.equal(d.result, r.sent[0].slice(0, d.result.length), "the step carries what the model was sent");
+});
+
+test("UPGRADE: a dereference step saved with redactions, before this change, exports as it did and validates", () => {
+    const result = `@tool:${SRC} (fetch_url) — text, 60 chars / 4 lines, captured this step.\n\nthe key is ${MARK} here`;
+    const at = result.indexOf(MARK);
+    const session = { hash: "abc12345", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", config: {}, turns: [], task: "go", maxSteps: 3,
+        steps: [{ step: 1, seq: 1, ts: 1, tool: "dereference", arguments: { token: `@tool:${SRC}` }, result, redactions: [[at, NAME]] }],
+        answers: [], summary: "" };
+    const doc = sessionToJson(session);
+    assert.deepEqual(validate(doc, buildSchema()), []);
+    assert.ok(JSON.stringify(doc).includes(MARK));
+    assert.ok(serializeSession(session).md.includes(MARK));
+});
+
+test("attached file, unpiped: masked before the clip, so a value across the raw clip point leaves no fragment, and the read carries the mask's take", T, async () => {
+    const text = `${"x".repeat(12000 - 5)}${VALUE}\n${"filler\n".repeat(50)}`;
+    const r = await fileRun(text, "");
+    assert.ok(!leaks(r.sent[0]), JSON.stringify(r.sent[0].slice(11950, 12150)));
+    assert.deepEqual(r.hook[0].innerScrub?.counts, { [NAME]: 1 });
+    const note = (s) => s.match(/\[first \d+ of (\d+) chars\]/)?.[1];
+    assert.equal(note(r.sent[0]), note((await fileRun(text.replace(VALUE, SHORT), "")).sent[0]), "the clip note counts the masked file");
+});
+
+test("attached file, unpiped: secrets that cannot be read fail the read closed", T, async () => {
+    const r = await unreadable(() => fileRun(bodyWith(), ""));
+    assert.equal(r.hook[0].result, FAILED);
+});
+
+test("fetch_url, unpiped past its preview: the stored whole's length it reports is the masked length, and the whole is kept raw", T, async () => {
+    const big = (value) => `${"filler line\n".repeat(600)}the key is ${value}\n`;
+    const [a, b] = [await fetchRun(big(VALUE), {}), await fetchRun(big(SHORT), {})];
+    assert.equal(typeof a.out.textChars, "number");
+    assert.equal(a.out.textChars, b.out.textChars, "two lengths of value report one length");
+    assert.equal(a.out.textChars, big(VALUE).replace(VALUE, MARK).length);
+    assert.equal(a.kept[0], big(VALUE), "the stored blob stays raw (ruling 133: code reads it faked)");
+});
+
+test("fetch_url, unpiped past its preview: secrets that cannot be read fail the fetch closed, with no length to report and nothing kept", T, async () => {
+    // textChars is computed only when the whole is kept, and is counted over the masked text; a mask that fails leaves
+    // no length (so the loop writes no cut line), and the result is the pipe's failure sentence alone.
+    const r = await unreadable(() => fetchRun(`${"filler line\n".repeat(600)}the key is ${VALUE}\n`, {}));
+    assert.equal(r.text, FAILED);
+    assert.equal(r.out.textChars, undefined, "no length, so no cut line");
+    assert.deepEqual(r.kept, [], "the value store was given nothing");
+});
+
 // --- the worker wires both: the built worker, a run whose model pipes a page holding a registered value ---
 
 const START = "https://site.example/page";
