@@ -5232,7 +5232,7 @@ test("desktop: a row's menu opens down with room below, up near the window's foo
 // The deck draws "Deny the rest" only where the host carries `rest` to the worker (`services().answersRest`). The chat page's
 // host does not (`approval.answer` has no `rest` field yet), so a rest button there would send a plain deny under that label.
 test("a detached task's ask on the chat page draws Approve and Deny and no Deny-the-rest, and Deny sends no rest", async () => {
-    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WATCHED)}`, ORDINARY_FOLD);
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
     await page.evaluate((k) => {
         const hash = k.split(":").pop();
         const base = (n, extra) => ({ id: `${hash}-d${n}`, ts: Date.now() + n, save: true, session: { hash, turn: 1 }, ...extra });
@@ -5247,7 +5247,7 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
             }, state: "pending", raisedAt: now,
             task: { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
         } }));
-    }, WATCHED);
+    }, WAITING);
     const card = page.locator(".task-ask-deck .task-ask-card");
     await expect(card).toHaveCount(1);
     await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
