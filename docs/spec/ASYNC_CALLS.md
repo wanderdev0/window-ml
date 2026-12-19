@@ -1629,8 +1629,8 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
 - Buttons, their tips through `cursorTipOn`:
   - "Approve": "Run this call. The cell carries on."
   - "Deny": "Refuse this call. The cell gets an error it can handle, and carries on."
-  - "Deny the rest": "Refuse this call and any later call from this cell that would ask you. Calls your policies allow
-    still run, and other tasks are not affected."
+  - "Deny the rest of step {localStep}'s cell" (its label names the task by its step): "Refuse this call and any later
+    call from this cell that would ask you. Calls your policies allow still run, and other tasks are not affected."
 - Settled lines, never with a button:
   - Approved: "Approved."
   - Denied: "Denied."
@@ -1645,6 +1645,47 @@ Approve and Deny, the vocabulary of every other ask card, and a third button.
   - `taskEnd` `restart`: "The extension restarted, and this cell's task did not survive it."
   - `taskEnd` `ask-lost`: "The extension restarted while this waited, and the question was lost. The cell kept running;
     this call was refused."
+
+#### The deck (slice 2b-B; decided by the person 2026-12-19)
+
+A run's waiting task asks are ONE container at the bottom of the run, not a list: one card per task, one card shown.
+
+- At most MAX_WAITING_TASK_ASKS cards (the worker's bound). A task shows one waiting ask at a time; its later ask queues
+  in the worker and takes the same card when the first settles.
+- Order, `deckOrder` (task-ask-deck.ts), in this precedence:
+  1. the shown card stays shown while it still waits: an arrival never displaces it, whatever its time left;
+  2. an arrival goes to the BACK, and only the count changes;
+  3. only when the shown card leaves (answered, settled by the worker, its task ended) does the least `expiresAt` pick
+     the next shown card; ties go by raise order (`raisedAt`, then id).
+  A reloaded panel has no shown card and starts from rule 3. The deck keeps no state the worker's events cannot rebuild.
+- The hold: when the shown card changes by anything but the person's own move, its answers ignore input for
+  DECK_INPUT_HOLD_MS (400 ms) and look it (`aria-disabled`). A press answers only the card it began on (the ask id at
+  pointerdown); a keyboard press is on the card it belongs to. The person's own move (previous, next, the arrow keys, a
+  swipe) starts no hold.
+- Each card shows its time left from its own `expiresAt`, with one timer per deck; never negative, never "0 s left"
+  while its answers are live. Past `expiresAt` the answers and the time left go and the expiry line ("If no one
+  answers by {HH:MM}, this call does not run.", with the date when the day differs) stays until the worker's event
+  settles the ask (no "lost" on a timer).
+- A card that leaves without an answer from this surface leaves one line at the deck's foot, so the count never changes
+  unexplained. The full record stays on the step that detached the cell (the settled lines above).
+- Navigation: previous and next buttons, ArrowLeft and ArrowRight while the deck has focus, a horizontal touchpad
+  swipe (one card per gesture). An arrival is announced to screen readers without moving focus.
+- The subline's "step {localStep}" is a link that reveals the detaching step through `task.step`; answers key on
+  `task.seq`.
+- Asks from a step still running stay drawn inside that step (the attached ask card), never in the deck.
+- With the chat page (2c), not here: the touch swipe on the phone, and the calm view's arrival animation in `mobile/`.
+
+Strings (accepted by the coordinator 2026-12-19):
+- "{i} of {m}"
+- Time left: "{n} min left" (whole minutes, rounded up, from a minute up), "{n} s left" (under a minute).
+- "Previous call waiting", "Next call waiting" (the buttons' labels and tips).
+- The live region, on an arrival: "Another call is waiting for you: {m} in all."
+- The foot: "Step {localStep}'s cell stopped waiting: {the settled line, its first letter lower-cased}", for example
+  "Step 2's cell stopped waiting: no one answered in time: denied."
+- "Deny the rest of step {localStep}'s cell"
+- The expiry line, on every card: "If no one answers by {HH:MM}, this call does not run." (`taskClock`: the date is
+  added when the day differs).
+- The deck's region label: "Calls from earlier cells waiting for you"
 
 ### Rows owed
 
@@ -1704,6 +1745,18 @@ whole surface live before it merges. No build of main makes a cell wait on a que
 32. Past a task's 64 the cell reads `TASK_LIMIT_REFUSED` each time and one closing record carries `refusedCount`,
     logged once as `task-ask` `limit` however many calls it counts; that count, `expiresAt` and `taskEnd` reach no
     model surface, a row for each.
+33. `deckOrder`: the shown card stays shown while it waits, whatever an arrival's time left.
+34. `deckOrder`: an arrival goes to the back, behind the shown card, in raise order.
+35. `deckOrder`: when the shown card leaves, the least `expiresAt` is shown next; ties by `raisedAt`, then id.
+36. A reloaded panel fed the same events shows the card rule 3 picks, and the same "{i} of {m}".
+37. After the shown card changes by anything but the person's move, a press at 399 ms answers nothing and its answers
+    are `aria-disabled`; at 400 ms one press answers once.
+38. A press that began on a card that has since left answers nothing.
+39. The person moves to a card and that card expires in the same frame: the move started no hold, and the press that
+    began on the card that left answers nothing.
+40. Past `expiresAt` no answer is live and the time left is gone; nothing reads "lost" before the worker's event.
+41. A card that left without an answer from this surface leaves its foot line; one answered here leaves none.
+42. A queued ask of the same task takes the same card when the first settles: same position, the count unchanged, held.
 
 The red-team pass asks, among others: can a page or the cell's code answer its own card, clear Deny the rest, raise an
 ask under another task's id, or make the card render its text as ours.
