@@ -324,7 +324,7 @@ of the last request (input + cache-read + cache-creation tokens of the last non-
 line, reading only the file's tail. Three limits, all stated in the line or the skill: it lags the live context by one
 turn; the window size is not in the log, so it comes from `--limit` or `CLAUDE_CONTEXT_LIMIT` and there is no per-model
 table (a figure a model reads is true or absent); and without `--session` it picks the newest file in the project
-folder, which can be another session's. The skill: `.claude/skills/context-usage/SKILL.md`; the test:
+folder, which can be another session's. A session working in a clone has its transcript under the folder it STARTED in, so `--session <id>` falls back to searching every project folder by file name when the cwd's folder is missing or has no match. The skill: `.claude/skills/context-usage/SKILL.md`; the test:
 `tests/context-usage.test.mjs`.
 
 ## No padding in model-facing text

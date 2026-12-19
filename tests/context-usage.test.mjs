@@ -215,3 +215,75 @@ test("an unreadable transcript is one line with the error code and no path", { s
         assert.ok(!r.stderr.includes(fx.root) && !r.stderr.includes("jjjjjjjj"), r.stderr);
     } finally { chmodSync(f, 0o644); rmSync(fx.root, { recursive: true, force: true }); }
 });
+
+// --- context-usage: finding a session started in another folder ---
+
+/** A config dir with the given {folderSlug: {id: lines[]}} and a cwd whose own slug folder exists only if listed. */
+function multi(folders, cwdFolder = false) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ctxmulti-")));
+    const cwd = join(root, "clone");
+    mkdirSync(cwd, { recursive: true });
+    const cfg = join(root, "cfg");
+    const all = { ...folders };
+    if (cwdFolder && !all[mod.projectSlug(cwd)]) all[mod.projectSlug(cwd)] = {};
+    for (const [slug, files] of Object.entries(all)) {
+        mkdirSync(join(cfg, "projects", slug), { recursive: true });
+        for (const [id, lines] of Object.entries(files)) writeFileSync(join(cfg, "projects", slug, `${id}.jsonl`), lines.join("\n") + "\n");
+    }
+    return { root, cwd, cfg, dir: cfg };
+}
+
+test("--session is found in another project folder when the cwd's folder is absent, and the line does not say newest", () => {
+    const fx = multi({ "-start-folder": { "5a5a5a5a-1": [line(1, 777, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "5a5a5a5a"]);
+        assert.equal(r.status, 0);
+        assert.match(r.stdout, /^context: 778 tokens/);
+        assert.doesNotMatch(r.stdout, /newest/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("--session is found in another folder when the cwd's folder exists but holds no match", () => {
+    const fx = multi({ "-start-folder": { "6b6b6b6b-1": [line(1, 99, 0)] } }, true);
+    try {
+        assert.match(cli(fx, ["--session", "6b6b6b6b"]).stdout, /^context: 100 tokens/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a single match in the cwd's folder is used without looking elsewhere, even when another folder holds the same prefix", () => {
+    const fx = multi({ "-start-folder": { "7c7c7c7c-other": [line(1, 5000, 0)] } });
+    try {
+        mkdirSync(join(fx.cfg, "projects", mod.projectSlug(fx.cwd)));
+        writeFileSync(join(fx.cfg, "projects", mod.projectSlug(fx.cwd), "7c7c7c7c-mine.jsonl"), line(1, 10, 0) + "\n");
+        assert.match(cli(fx, ["--session", "7c7c7c7c"]).stdout, /^context: 11 tokens/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("the same prefix in two other folders is refused, naming the folders when the id8 repeats", () => {
+    const fx = multi({ "-folder-a": { "8d8d8d8d-1": [line(1, 1, 0)] }, "-folder-b": { "8d8d8d8d-2": [line(1, 2, 0)] }, "-folder-c": { "9e9e9e9e-1": [line(1, 3, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "8d8d"]);
+        assert.equal(r.status, 1);
+        assert.equal(r.stderr.trim().split("\n").length, 1);
+        assert.match(r.stderr, /2 transcripts start with 8d8d: 8d8d8d8d \(-folder-[ab]\) 8d8d8d8d \(-folder-[ab]\)/);
+        assert.equal(cli(fx, ["--session", "8d8d8d8d-1"]).status, 0);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a session id found nowhere is one line, exit 1", () => {
+    const fx = multi({ "-folder-a": { "8d8d8d8d-1": [line(1, 1, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "00000000"]);
+        assert.equal(r.status, 1);
+        assert.equal(r.stderr, "context-usage: no transcript starting with 00000000 in any project folder\n");
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("with no --session and no folder for the cwd, the refusal says to pass --session", () => {
+    const fx = multi({ "-folder-a": { "8d8d8d8d-1": [line(1, 1, 0)] } });
+    try {
+        const r = cli(fx, []);
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, /; pass --session <your session id> \(your transcript is under the folder the session started in\)\n$/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
