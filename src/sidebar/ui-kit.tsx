@@ -240,8 +240,8 @@ export const tokenHover = (s?: string): { onPointerEnter?: () => void; onPointer
 // (e.source === frame.contentWindow, unforgeable by the page) — forwards it to the background as
 // SET_APPROVAL. That authentication is the whole point: the decision is made HERE and the page can't
 // spoof it. Keyed by the run hash + the step's seq.
-export const sendApproval = (hash: string, seq: number, decision: boolean, persist = false, feedback?: string, ask?: string, files?: PkgRow[]) =>
-    services().answerApproval(hash, seq, decision, persist, feedback, ask, files);
+export const sendApproval = (hash: string, seq: number, decision: boolean, persist = false, feedback?: string, ask?: string, files?: PkgRow[], rest?: boolean) =>
+    services().answerApproval(hash, seq, decision, persist, feedback, ask, files, rest);
 
 // The "https://host/*" host-permission pattern a step needs granted before it can run: a fetch_url's URL
 // (the background SW fetch needs the host) OR a navigate's destination (a cross-origin nav must RE-INJECT the

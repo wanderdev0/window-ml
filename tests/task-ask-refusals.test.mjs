@@ -19,7 +19,8 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostAsks, hostTaskAsks, raiseAsk, taskAskLogOf, deadlineNote, ASK_DEADLINE_MARGIN_MS, STEP_NOT_RUNNING, MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { hostAsks, hostTaskAsks, raiseAsk, taskAskLogOf, deadlineNote, ASK_DEADLINE_MARGIN_MS, STEP_NOT_RUNNING, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } = await import("../src/task-asks.ts");
 const { detachTask, taskRowsOf, hydrateTasks } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
 const { currentLogRecords } = await import("../src/agent/current-context.ts");
