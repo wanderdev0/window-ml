@@ -127,3 +127,70 @@ test("the output has no run of two spaces and prints no transcript content", () 
         }
     } finally { rmSync(fx.root, { recursive: true, force: true }); }
 });
+
+test("an ambiguous --session prefix is refused, naming the count and the ids; an exact id still selects", () => {
+    const fx = fixture({ "abcd1111-x": [line(1, 100, 0)], "abcd2222-y": [line(1, 900, 0)], "abcd1111-xz": [line(1, 300, 0)] });
+    try {
+        const r = cli(fx, ["--session", "abcd"]);
+        assert.equal(r.status, 1);
+        assert.equal(r.stdout, "");
+        assert.equal(r.stderr.trim().split("\n").length, 1);
+        assert.match(r.stderr, /3 transcripts start with abcd: .*abcd1111.*abcd2222/);
+        assert.equal(cli(fx, ["--session", "abcd2222"]).status, 0);
+        const exact = cli(fx, ["--session", "abcd1111-x"]);
+        assert.equal(exact.status, 0);
+        assert.match(exact.stdout, /^context: 101 tokens/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("synthetic, all-zero and non-assistant lines after a real one are not read", () => {
+    const synth = JSON.stringify({ type: "assistant", message: { model: "<synthetic>", usage: { input_tokens: 77777, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } });
+    const zero = line(0, 0, 0);
+    const user = JSON.stringify({ type: "user", message: { model: "claude-test-1", usage: { input_tokens: 88888 } } });
+    assert.equal(mod.lastUsage([line(1, 4000, 0), synth, zero, user].join("\n")).tokens, 4001);
+});
+
+test("several streamed lines sharing one message id: the last, largest one is read", () => {
+    const mk = (n) => JSON.stringify({ type: "assistant", message: { id: "msg_1", model: "claude-test-1", usage: { input_tokens: 1, cache_read_input_tokens: n, cache_creation_input_tokens: 0 } } });
+    assert.equal(mod.lastUsage([mk(10), mk(500), mk(9000)].join("\n")).tokens, 9001);
+});
+
+test("exit codes: 2 for a bad argument or limit, 1 for no transcript or no usage line", () => {
+    const fx = fixture({ eeeeeeee: [line(1, 5, 0)] });
+    const empty = fixture({});
+    try {
+        assert.equal(cli(fx, ["--bogus"]).status, 2);
+        assert.equal(cli(fx, ["--limit", "0"]).status, 2);
+        assert.equal(cli(fx, ["--limit", "lots"]).status, 2);
+        assert.equal(cli(fx, ["--limit"]).status, 2);
+        assert.equal(cli(empty, []).status, 1);
+        assert.equal(cli(fx, ["--file", join(fx.dir, "nope.jsonl")]).status, 1);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); rmSync(empty.root, { recursive: true, force: true }); }
+});
+
+test("a --project that is a file and a --file that is a directory are one-line refusals, not stacks", () => {
+    const fx = fixture({ ffffffff: [line(1, 5, 0)] });
+    try {
+        for (const args of [["--project", join(fx.dir, "ffffffff.jsonl")], ["--file", fx.dir]]) {
+            const r = cli(fx, args);
+            assert.equal(r.status, 1);
+            assert.equal(r.stdout, "");
+            assert.equal(r.stderr.trim().split("\n").length, 1);
+            assert.doesNotMatch(r.stderr, /\n\s+at /);
+        }
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("no transcript content reaches stdout or stderr, on a failing run or a passing one", () => {
+    const marker = "SECRET-MARKER-9f3a";
+    const bad = fixture({ gggggggg: [JSON.stringify({ type: "user", message: { content: marker } }), `{"usage": ${marker}`] });
+    const good = fixture({ hhhhhhhh: [line(1, 5, 0, { content: marker })] });
+    try {
+        const f = cli(bad, []);
+        assert.equal(f.status, 1);
+        assert.doesNotMatch(f.stdout + f.stderr, new RegExp(marker));
+        const p = cli(good, ["--json"]);
+        assert.equal(p.status, 0);
+        assert.doesNotMatch(p.stdout + p.stderr, new RegExp(marker));
+    } finally { rmSync(bad.root, { recursive: true, force: true }); rmSync(good.root, { recursive: true, force: true }); }
+});

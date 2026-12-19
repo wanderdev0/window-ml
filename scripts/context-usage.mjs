@@ -187,8 +187,9 @@ export function run(argv, ctx = {}) {
     let newest = null;
     if (o.file) {
         file = path.resolve(cwd, o.file);
-        if (!fs.existsSync(file)) return { ok: false, code: 1, reason: `no such transcript file ${file}` };
+        if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return { ok: false, code: 1, reason: `no such transcript file ${path.basename(file)}` };
     } else {
+        if (o.project && fs.existsSync(path.resolve(cwd, o.project)) && !fs.statSync(path.resolve(cwd, o.project)).isDirectory()) return { ok: false, code: 1, reason: "--project must name a folder, not a file" };
         const dir = o.project ? path.resolve(cwd, o.project) : findProjectDir(cwd, configDir(env));
         const base = o.project ? findProjectDirOrSelf(dir, env) : dir;
         if (!base) return { ok: false, code: 1, reason: `no project folder for ${projectSlug(cwd)} under ${path.join(configDir(env), "projects")}` };
@@ -196,6 +197,9 @@ export function run(argv, ctx = {}) {
         if (o.session) {
             const hits = all.filter((t) => path.basename(t.file, ".jsonl").startsWith(o.session));
             if (hits.length === 0) return { ok: false, code: 1, reason: `no transcript starting with ${o.session} in ${path.basename(base)}` };
+            const exact = hits.filter((t) => path.basename(t.file, ".jsonl") === o.session);
+            if (exact.length === 1) hits.splice(0, hits.length, exact[0]);
+            if (hits.length > 1) return { ok: false, code: 1, reason: `${hits.length} transcripts start with ${o.session}: ${hits.map((t) => path.basename(t.file).slice(0, 8)).join(" ")}; pass more of the id` };
             file = hits[0].file;
         } else {
             if (all.length === 0) return { ok: false, code: 1, reason: `no transcript in ${path.basename(base)}` };
@@ -237,7 +241,8 @@ function findProjectDirOrSelf(dir, env) {
 /** The command-line entry. */
 function main() {
     const argv = process.argv.slice(2);
-    const r = run(argv);
+    let r;
+    try { r = run(argv); } catch (e) { r = { ok: false, code: 1, reason: `cannot read the transcript (${e && e.code ? e.code : "error"})` }; }
     if (!r.ok) {
         console.error(`context-usage: ${r.reason}`);
         process.exit(r.code);
