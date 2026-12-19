@@ -30,6 +30,27 @@ export function tailStart(win: string, prevNewline: boolean): number {
     return nl >= 0 && nl + 1 < win.length ? nl + 1 : 0;
 }
 
+/**
+ * The first start at or after `from` that `cut` gives for `s`: `from` itself unless a value straddles it, then that
+ * value's end. The cut counts its `n` in scrubbed characters, so asking it for `s.length - from` would move the start by
+ * how much the values after `from` grow or shrink when masked; this searches `n` for the largest one whose start is
+ * still at or after `from`, and uses only the boundary.
+ * @param s the text the tail is taken from
+ * @param from the raw line start, above 0
+ * @param cut the scrub's cut
+ * @returns the raw start the tail keeps from
+ */
+function startOff(s: string, from: number, cut: RawCut): number {
+    // cut(s, 0) is s.length >= from; a cut that keeps every scrubbed character starts at 0 < from.
+    let lo = 0, hi = Math.max(1, s.length - from);
+    while (cut(s, hi, "tail") >= from) { lo = hi; hi = hi * 2; }
+    while (hi - lo > 1) {
+        const mid = lo + Math.floor((hi - lo) / 2);
+        if (cut(s, mid, "tail") >= from) lo = mid; else hi = mid;
+    }
+    return cut(s, lo, "tail");
+}
+
 /** What {@link tailLines} keeps: `body`, the raw text from where it starts; `kept` and `total`, lines counted;
  *  `capped`, whether the character cap shortened `body`; `whole`, every line, uncut. */
 export interface TailLines { body: string; whole: string; kept: number; total: number; capped: boolean }
@@ -60,7 +81,7 @@ export function tailLines(text: string, lines: number, cap: number, cut?: RawCut
     const kept = Math.min(n, total);
     const s = text.slice(0, end);
     let from = Math.min(lineAt, s.length);
-    if (cut && from > 0) from = Math.max(from, cut(s, s.length - from, "tail"));
+    if (cut && from > 0) from = startOff(s, from, cut);
     let capped = false;
     if (s.length - from > cap) {
         capped = true;
