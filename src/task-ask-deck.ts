@@ -1,4 +1,4 @@
-// task-ask-deck.ts — the task-ask deck's pure rules: which task's card is in front and the order behind it, when a press on a card's button may send, and the time left a card shows.
+// task-ask-deck.ts — the task-ask deck's pure rules: which task's card is in front and the order behind it, when a press on a card's button may send, the time left a card shows, and when the deck next redraws on its own.
 
 // The deck (docs/spec/ASYNC_CALLS.md, "The card") holds one card per task with a waiting ask, at the bottom of the run.
 // The front card never changes under the person's pointer: an arrival goes to the back, the front keeps its place while
@@ -63,4 +63,31 @@ export function deckTimeLeft(expiresAt: unknown, now: number): string | null {
     const ms = expiresAt - now;
     if (ms <= 0) return null;
     return ms >= 60_000 ? `${Math.ceil(ms / 60_000)} min left` : `${Math.ceil(ms / 1000)} s left`;
+}
+
+/**
+ * When the deck must next redraw on its own, read after a draw at the effect's own clock: at the hold's end, at the
+ * shown card's next change of time left, or at its expiresAt. A card the draw left OPEN whose expiresAt has passed by
+ * now redraws at once (0 ms): the draw and its effect read the clock apart, and a first card has no hold to wake it
+ * otherwise, so the expired card would keep its answers. A card drawn closed wakes for nothing, so the redraw that
+ * closes it is the last.
+ * @param w.now the clock when the effect runs
+ * @param w.due the shown card's expiresAt, when finite
+ * @param w.held whether the draw held the card's answers
+ * @param w.changedAt when the shown card last changed (the hold counts from it)
+ * @param w.drawnOpen whether the draw drew the card's answers (its clock before `due`)
+ * @returns the ms to wait, or `undefined` for no wake
+ */
+export function deckWake(w: { now: number; due: number | undefined; held: boolean; changedAt: number; drawnOpen: boolean }): number | undefined {
+    const { now, due, held, changedAt, drawnOpen } = w;
+    if (due !== undefined && due <= now) return drawnOpen ? 0 : (held ? Math.max(0, changedAt + DECK_INPUT_HOLD_MS - now) : undefined);
+    const waits: number[] = [];
+    if (held) waits.push(changedAt + DECK_INPUT_HOLD_MS - now);
+    if (due !== undefined) {
+        const ms = due - now;
+        waits.push(ms >= 60_000 ? (ms % 60_000 || 60_000) : (ms % 1000 || 1000));
+        waits.push(ms);
+    }
+    if (!waits.length) return undefined;
+    return Math.min(Math.max(0, Math.min(...waits)), 2 ** 31 - 1);
 }

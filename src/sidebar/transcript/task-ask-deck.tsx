@@ -20,7 +20,7 @@ import {
     TASK_ASK_HEADER, TASK_ASK_LOST, TASK_ASK_TIPS, taskAskExpiryLine, taskAskLine, taskAskSubline, taskCardLook, taskSeqOf,
     type HeldTaskAsk,
 } from "../../task-asks";
-import { DECK_INPUT_HOLD_MS, deckAccepts, deckOrder, deckTimeLeft, type DeckFront } from "../../task-ask-deck";
+import { DECK_INPUT_HOLD_MS, deckAccepts, deckOrder, deckTimeLeft, deckWake, type DeckFront } from "../../task-ask-deck";
 
 /** A horizontal wheel moves one card once its |deltaX| reaches this, and only when it outweighs deltaY. */
 const WHEEL_STEP = 40;
@@ -119,6 +119,8 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
     }
     st.movedTo = undefined;
     const held = !st.byPerson && now - st.changedAt < DECK_INPUT_HOLD_MS;
+    // Whether this draw draws the shown card's answers: DeckCard decides it from the same clock, and DeckClock needs it.
+    const shownOpen = typeof shown.expiresAt !== "number" || !Number.isFinite(shown.expiresAt) || now < shown.expiresAt;
 
     const move = (to: number): void => {
         const s = decks.get(hash);
@@ -151,7 +153,7 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
             <DeckCard key={shown.id} a={shown} hash={hash} now={now} held={held} />
             {st.foot.length ? <div class="task-ask-deck-foot">{st.foot.map((f) => <div key={f.id}>{f.text}</div>)}</div> : null}
             <span class="task-ask-deck-live" aria-live="polite">{st.live}</span>
-            <DeckClock hash={hash} shown={shown} held={held} changedAt={st.changedAt} />
+            <DeckClock hash={hash} shown={shown} held={held} changedAt={st.changedAt} drawnOpen={shownOpen} />
         </div>
     );
 }
@@ -207,19 +209,11 @@ function DeckCard({ a, hash, now, held }: { a: HeldTaskAsk; hash: string; now: n
 
 /** The deck's ONE timer: it wakes the deck at the next thing that changes what it draws (the hold's end, the shown
  *  card's expiry, the next change of its time left) and is replaced on every draw. */
-function DeckClock({ hash, shown, held, changedAt }: { hash: string; shown: HeldTaskAsk; held: boolean; changedAt: number }) {
+function DeckClock({ hash, shown, held, changedAt, drawnOpen }: { hash: string; shown: HeldTaskAsk; held: boolean; changedAt: number; drawnOpen: boolean }) {
     useEffect(() => {
-        const now = Date.now();
         const due = typeof shown.expiresAt === "number" && Number.isFinite(shown.expiresAt) ? shown.expiresAt : undefined;
-        const waits: number[] = [];
-        if (held) waits.push(changedAt + DECK_INPUT_HOLD_MS - now);
-        if (due !== undefined && due > now) {
-            const ms = due - now;
-            waits.push(ms >= 60_000 ? (ms % 60_000 || 60_000) : (ms % 1000 || 1000));
-            waits.push(ms);
-        }
-        if (!waits.length) return;
-        const wait = Math.min(Math.max(0, Math.min(...waits)), 2 ** 31 - 1);
+        const wait = deckWake({ now: Date.now(), due, held, changedAt, drawnOpen });
+        if (wait === undefined) return;
         const t = setTimeout(() => { if (decks.has(hash)) rev.value++; }, wait);
         return () => clearTimeout(t);
     });
