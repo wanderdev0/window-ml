@@ -202,8 +202,9 @@ const SCOPE_TYPES = Object.keys(COMMAND_SCOPE);
 const ROW1 = new Set(["session.resume", "session.send"]);
 const REMAINING = SCOPE_TYPES.filter((t) => !ROW1.has(t));
 
-describe("row 3 — every remaining sealed command type in COMMAND_SCOPE replayed after a forced reconnect", { ...LIVE, timeout: 180_000 }, () => {
+describe("row 3 — every remaining sealed command type in COMMAND_SCOPE replayed after a forced reconnect", { ...LIVE, timeout: 60_000 }, () => {
     let w, adminClient, sideCalls, fileCalls, extraDevice, narrowedDevice, closeExtra;
+    let captured, answers, beforeReplay;
     before(async () => {
         sideCalls = {};
         fileCalls = { have: 0, put: 0 };
@@ -278,6 +279,38 @@ describe("row 3 — every remaining sealed command type in COMMAND_SCOPE replaye
             hub.stop();
         };
         w = { id: hex(runtime.principal), admin, to, side, devices, outcome, forceReconnect, devicesFor: devices };
+
+        // First pass: one sealed command per type, each answered ok on the connection it was sealed for.
+        captured = new Map();
+        for (const type of REMAINING) {
+            const onlineBefore = onlineCount();
+            const { sealed, nonce } = await sealCommand(w.admin, w.to, COMMAND_SCOPE[type], bodyFor(type), Date.now());
+            adminClient.direct(w.to.principal, Kind.KIND_COMMAND, sealed);
+            const first = await w.outcome(nonce, 5000);
+            assert.equal(first?.result?.ok, true, `first ${type} answered ok: ${JSON.stringify(first)}`);
+            // device.revoke of a device holding \`view\` rotates the keys: the runtime drops its connection after answering,
+            // so wait for its next connection before sending the next type's first command.
+            if (type === "device.revoke") await poll(`runtime back online after ${type} rotated its keys`, () => onlineCount() > onlineBefore, 15000);
+            captured.set(type, { sealed, nonce });
+        }
+        beforeReplay = snapshot();
+        // ONE forced reconnect, then every captured seal is replayed on the new connection.
+        await w.forceReconnect();
+        for (const type of REMAINING) adminClient.direct(w.to.principal, Kind.KIND_COMMAND, captured.get(type).sealed);
+        answers = new Map();
+        const settleUntil = Date.now() + 1500;
+        for (;;) {
+            for (let i = 0; i < events.length; i++) {
+                const e = events[i];
+                const hit = REMAINING.find((t) => !answers.has(t) && ((e.kind === "result" && sameBytes(e.opened.answers, captured.get(t).nonce)) || (e.kind === "error" && e.nonce && sameBytes(e.nonce, captured.get(t).nonce))));
+                if (!hit) continue;
+                events.splice(i, 1);
+                i--;
+                answers.set(hit, e.kind === "result" ? { result: JSON.parse(new TextDecoder().decode(e.opened.body)) } : { hubError: { code: e.code, message: e.message } });
+            }
+            if (answers.size === REMAINING.length || Date.now() >= settleUntil) break;
+            await new Promise((r) => setTimeout(r, 20));
+        }
     });
     after(async () => { await closeExtra(); });
 
@@ -308,18 +341,10 @@ describe("row 3 — every remaining sealed command type in COMMAND_SCOPE replaye
 
     for (const type of REMAINING) {
         const scope = COMMAND_SCOPE[type];
-        test(`row 3 ${type} (${scope}): replayed sealed bytes after a forced reconnect get no second answer and run nothing twice`, async () => {
-            const body = bodyFor(type);
-            const { sealed, nonce } = await sealCommand(w.admin, w.to, scope, body, Date.now());
-            adminClient.direct(w.to.principal, Kind.KIND_COMMAND, sealed);
-            const first = await w.outcome(nonce, 5000);
-            assert.equal(first?.result?.ok, true, `first ${type} answered ok: ${JSON.stringify(first)}`);
-            const after = snapshot();
-            await w.forceReconnect();
-            adminClient.direct(w.to.principal, Kind.KIND_COMMAND, sealed);
-            const replay = await w.outcome(nonce, 500);
-            assert.equal(replay, null, `replayed ${type} gets no answer`);
-            assert.equal(snapshot(), after, `replayed ${type} changed nothing (no handler, file or device effect)`);
+        test(`row 3 ${type} (${scope}): replayed sealed bytes after a forced reconnect get no second answer and run nothing twice`, () => {
+            const replay = answers.get(type) ?? null;
+            assert.equal(replay, null, `replayed ${type} gets no answer: ${JSON.stringify(replay)}`);
+            assert.equal(snapshot(), beforeReplay, `replayed ${type} changed nothing (no handler, file or device effect)`);
         });
     }
 });
