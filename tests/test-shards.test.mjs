@@ -145,7 +145,7 @@ test("the workflow is still named tests (merge-when-green gates on that name)", 
 test("unit-shard runs SHARD_COUNT shards, each its --shard=k/N slice, and uploads its timing file", () => {
     const job = jobBlock("unit-shard");
     assert.match(job, new RegExp(`shard: \\[${Array.from({ length: SHARD_COUNT }, (_, i) => i + 1).join(", ")}\\]`), "the matrix matches SHARD_COUNT");
-    assert.match(job, /^\s*- run: npm test -- --shard=\$\{\{ matrix\.shard \}\}\/3 --times-out=unit-times-\$\{\{ matrix\.shard \}\}\.jsonl\s*$/m,
+    assert.match(job, new RegExp(`^\\s*- run: npm test -- --shard=\\$\\{\\{ matrix\\.shard \\}\\}/${SHARD_COUNT} --times-out=unit-times-\\$\\{\\{ matrix\\.shard \\}\\}\\.jsonl\\s*$`, "m"),
         "the run step itself passes --shard and --times-out, not only the failure-summary echo");
     assert.match(job, /name: unit-times-\$\{\{ matrix\.shard \}\}/);
     assert.match(job, /fail-fast: false/);
