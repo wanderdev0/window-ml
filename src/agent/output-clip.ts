@@ -1,6 +1,7 @@
 // output-clip.ts — the panel's copy of a tool's long streamed output: the start and the LATEST, with the gap counted.
 
 import { UI_OUT_CAP } from "../contract/contract-chat";
+import type { RawCut } from "../dom/dom";
 
 /** The line that replaces what the panel dropped from the middle of a long output. One line of its own, so it never
  *  reads as part of the output around it, and it counts only what is gone: the total is not known while a stream is
@@ -33,15 +34,18 @@ export function tailStart(win: string, prevNewline: boolean): number {
  * The panel's copy of `text` when it is longer than `cap`: its first `head` characters, a {@link gapNote}, and the
  * latest output from a line start ({@link tailStart}), at most `cap` characters kept in all. Unchanged when it fits.
  * The live stream (agent-loop.ts `makeStreamFan`) builds the same text a chunk at a time, so a step's output keeps
- * its shape when it lands.
+ * its shape when it lands. With `cut` (the scrub's, {@link RawCut}) the head ends and the tail starts where it says, off
+ * any value the scrub after this clip masks.
  */
-export function clipHeadTail(text: string, cap: number = UI_OUT_CAP, head: number = 0): string {
+export function clipHeadTail(text: string, cap: number = UI_OUT_CAP, head: number = 0, cut?: RawCut): string {
     text = String(text ?? "");
     if (text.length <= cap) return text;
-    const h = Math.max(0, Math.min(head, cap));
-    const winAt = text.length - (cap - h);
+    const want = Math.max(0, Math.min(head, cap));
+    const h = cut && want ? cut(text, want, "head") : want;
+    const winAt = text.length - (cap - want);
     const win = text.slice(winAt);
-    const from = winAt + tailStart(win, text[winAt - 1] === "\n");
+    const line = winAt + tailStart(win, text[winAt - 1] === "\n");
+    const from = cut ? Math.max(line, cut(text, text.length - line, "tail")) : line;
     return text.slice(0, h) + gapNote(from - h) + text.slice(from);
 }
 
