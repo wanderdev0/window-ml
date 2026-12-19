@@ -61,6 +61,39 @@ test("UPGRADE: a step with no `edits` gives the Markdown it gave before slice 3"
     assert.ok(!/too long to keep|and \d+ more/.test(md), md);
 });
 
+// --- a name the model chose, in the Markdown export ---
+
+/** The Markdown export's `File:` line for the one stored file, as written. */
+const fileLine = (md) => md.split("\n").find((l) => l.startsWith("**File:**")) ?? assert.fail(`no File line:\n${md}`);
+/** The `File:` line's code span: its delimiter and its text. The span is one span only when no backtick run inside it is
+ *  as long as its delimiter (CommonMark), so that is checked too. */
+function span(line) {
+    const m = /^\*\*File:\*\* (`+)(?!`)([\s\S]*?)(?<!`)\1$/.exec(line) ?? assert.fail(line);
+    for (const run of m[2].match(/`+/g) ?? []) assert.notEqual(run.length, m[1].length, `a run inside closes the span early: ${line}`);
+    return { delim: m[1], text: m[2] };
+}
+const one = (path) => serializeSession(session({ files: [{ path, change: "edited", before: 1, after: 2, stat: "binary" }] })).md;
+
+test("a path holding backticks stays inside its code span: the delimiter is longer than its longest backtick run", () => {
+    const line = fileLine(one("agent/a``b`.py"));
+    const { delim, text } = span(line);
+    assert.ok(delim.length > 2, `delimiter ${delim} is not longer than the path's run of 2: ${line}`);
+    assert.ok(text.includes("a``b`.py"), line);
+});
+
+test("a path that would form a link stays text: no link outside the code span", () => {
+    const line = fileLine(one("agent/`[x](https://evil.example)`.py"));
+    assert.ok(span(line).text.includes("[x](https://evil.example)"), `the link text left the span: ${line}`);
+});
+
+test("a path holding a newline or a bidi control is written as its escape, the way the model's line quotes it, and forges no line", () => {
+    const md = one("agent/x\n\n# FORGED\u202Egnp.py");
+    assert.ok(!md.split("\n").some((l) => l.startsWith("# FORGED")), "the path started a heading of its own");
+    const line = fileLine(md);
+    assert.ok(line.includes("\\u{A}\\u{A}# FORGED\\u{202E}gnp.py"), line);
+    assert.ok(!/[\u202E]/.test(md), "the bidi control is in the export raw");
+});
+
 // --- what the stored rows are ---
 
 test("STATED LIMIT: a step's rows are a snapshot of what was visible at the close: the export carries them as stored, with no re-filter by the hide rule today", () => {
