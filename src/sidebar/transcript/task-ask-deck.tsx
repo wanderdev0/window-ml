@@ -8,6 +8,7 @@
 // answers for DECK_INPUT_HOLD_MS, and a press answers only the card it began on. Answers key on `task.seq`. No product
 // caller raises a task ask until the wiring PR.
 
+import type { ComponentChildren } from "preact";
 import { useEffect } from "preact/hooks";
 import { rev, sessionMap } from "../store";
 import { ASK_ID } from "../../approval-key";
@@ -143,12 +144,8 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
 
     return (
         <div class="task-ask-deck" role="region" aria-label="Calls from earlier cells waiting for you" tabIndex={0} onKeyDown={onKey} onWheel={onWheel}>
-            <div class="task-ask-deck-head">
-                <button class="task-ask-deck-prev" aria-label="Previous call waiting" {...cursorTipOn("Previous call waiting")} disabled={i <= 0} onClick={() => move(i - 1)}><IconChevron /></button>
-                <span class="task-ask-deck-count">{i + 1} of {order.length}</span>
-                <button class="task-ask-deck-next" aria-label="Next call waiting" {...cursorTipOn("Next call waiting")} disabled={i >= order.length - 1} onClick={() => move(i + 1)}><IconChevron /></button>
-            </div>
-            <DeckCard key={shown.id} a={shown} hash={hash} now={now} held={held} />
+            <DeckCard key={shown.id} a={shown} hash={hash} now={now} held={held}
+                nav={order.length > 1 ? <DeckNav i={i} m={order.length} move={move} /> : null} />
             {st.foot.length ? <div class="task-ask-deck-foot">{st.foot.map((f) => <div key={f.id}>{f.text}</div>)}</div> : null}
             <span class="task-ask-deck-live" aria-live="polite">{st.live}</span>
             <DeckClock hash={hash} shown={shown} held={held} changedAt={st.changedAt} />
@@ -156,8 +153,21 @@ export function TaskAskDeck({ asks, hash, live }: { asks: readonly HeldTaskAsk[]
     );
 }
 
-/** The shown card: header, the subline with its link to the detaching step, the facts, time left, expiry, answers. */
-function DeckCard({ a, hash, now, held }: { a: HeldTaskAsk; hash: string; now: number; held: boolean }) {
+/** The deck's place in its order, "i of m" between previous and next: drawn only at two or more cards, on the shown
+ *  card's header line and out of its flow (sidebar.css), so the card does not move when the second card arrives. */
+function DeckNav({ i, m, move }: { i: number; m: number; move: (to: number) => void }) {
+    return (
+        <span class="task-ask-deck-nav">
+            <button class="task-ask-deck-prev" aria-label="Previous call waiting" {...cursorTipOn("Previous call waiting")} disabled={i <= 0} onClick={() => move(i - 1)}><IconChevron /></button>
+            <span class="task-ask-deck-count">{i + 1} of {m}</span>
+            <button class="task-ask-deck-next" aria-label="Next call waiting" {...cursorTipOn("Next call waiting")} disabled={i >= m - 1} onClick={() => move(i + 1)}><IconChevron /></button>
+        </span>
+    );
+}
+
+/** The shown card: header (with the deck's {@link DeckNav} at two or more cards), the subline with its link to the
+ *  detaching step, the facts, time left, expiry, answers. */
+function DeckCard({ a, hash, now, held, nav }: { a: HeldTaskAsk; hash: string; now: number; held: boolean; nav: ComponentChildren }) {
     const seq = taskSeqOf(a)!;
     const due = typeof a.expiresAt === "number" && Number.isFinite(a.expiresAt) ? a.expiresAt : undefined;
     const open = due === undefined || now < due;
@@ -189,6 +199,7 @@ function DeckCard({ a, hash, now, held }: { a: HeldTaskAsk; hash: string; now: n
     return (
         <div class="astep-approve ask task-ask-card" data-ask-id={a.id}>
             <span class="appr-ask">{TASK_ASK_HEADER}</span>
+            {nav}
             <span class="task-ask-sub">
                 {at < 0 ? sub : <>{sub.slice(0, at)}<a href="#" class="task-ask-step-link" onClick={reveal}>{stepText}</a>{sub.slice(at + stepText.length)}</>}
             </span>

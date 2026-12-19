@@ -3525,8 +3525,13 @@ html[data-focus] .action-verb { font-weight: 500; }
    cells, one card shown, "i of m" with previous and next above it. Its card slides in with transform and opacity only, so
    nothing around it is laid out again, and it never takes focus. */
 .task-ask-deck { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; outline-offset: 2px; }
-/* The deck's head row: previous, "i of m", next. */
-.task-ask-deck-head { display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--fg-dim); font-size: 0.84em; }
+/* The deck's place in its order (previous, "i of m", next), drawn at two or more cards on the shown card's header
+   line, out of the card's flow: the second card's arrival moves nothing under the pointer. The header always keeps the
+   room it needs, so the header's wrapping is the same at one card as at two. */
+.task-ask-card { position: relative; }
+.task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
+.task-ask-deck-nav { position: absolute; top: 2px; right: 4px; display: flex; align-items: center; gap: 4px; color: var(--fg-dim); font-size: 0.84em; }
+html[data-calm] .task-ask-deck-nav { top: .55em; right: .7em; }
 /* The deck's previous and next controls: quiet icon buttons; the chevron points right, so previous turns it round. */
 .task-ask-deck-prev, .task-ask-deck-next { background: none; border: 0; padding: 2px 4px; color: inherit; cursor: pointer; display: inline-flex; }
 .task-ask-deck-prev svg { transform: rotate(180deg); }
