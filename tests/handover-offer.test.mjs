@@ -173,8 +173,9 @@ test("the registry is enumerated: a builtin set that is not empty and holds the 
 // there the handed-over text is compared with `builtinTexts(url, facts)` for the same facts, the one source the hand-over reads.
 const CASES = [{ exec: true, sees: true }, { exec: true, sees: false }, { exec: false, sees: true }, { exec: false, sees: false }];
 const WORKER_BUILT = new Set(["task", "python_exec"]);
-/** The builtins a hand-over withholds, in every cell: chat-only (read_pages) and the worker's gated asks, which a site's tool of that name must not become. */
-const WITHHELD = ["change_setting", "propose_files_rule", "propose_manifest", "propose_policy", "python_install", "read_pages"];
+/** The builtins a hand-over withholds, in every cell: chat-only (read_pages), the worker's gated asks, which a site's tool of that name must not become,
+ *  and compile_view, which no run is offered while OFFER_COMPILE_VIEW is false (sw-run-start.ts); it leaves this list when the offer goes on. */
+const WITHHELD = ["change_setting", "compile_view", "propose_files_rule", "propose_manifest", "propose_policy", "python_install", "read_pages"];
 const personCache = new Map();
 const personFor = (sees) => { if (!personCache.has(sees)) personCache.set(sees, personOffer(sees)); return personCache.get(sees); };
 
@@ -498,6 +499,15 @@ test("asOurBuiltins: a remote tool named as a builtin whose text of ours exists 
 // --- UPGRADE: a run stored by the old code, read by the new ---
 
 const OLD_TOOLS = () => [siteTool("task"), siteTool("read_pages"), siteTool("site_ping"), siteNavigate()];
+
+test("upgrade: a handed-over run stored before the tool bounds, with a tool over them, resumes unchanged; the bounds apply to a page's START_RUN only", T, async () => {
+    const { RUN_PAYLOAD_LIMITS: L, runControlPayloadError } = await import("../src/sw/run-payload-check.ts");
+    const big = { ...siteTool("site_ping"), description: `${siteDesc("site_ping")} ${"x".repeat(1_000_000)}` };
+    assert.ok(Buffer.byteLength(big.description) > L.toolDescriptionBytes, "positive control: the stored tool is over the bound");
+    assert.match(runControlPayloadError("START_RUN", handedSnapshot([big]).p) ?? "", /^START_RUN refused: tools\[0\]\.description /, "positive control: a page sending it now is refused");
+    const b = await nextTurn(handedSnapshot([big, siteNavigate()]), [null]);
+    assert.equal(b.offered(b.bodies[0]).site_ping?.description, big.description, "the stored tool is offered as stored");
+});
 
 async function nextTurn(snapshot, calls) {
     const b = browser({

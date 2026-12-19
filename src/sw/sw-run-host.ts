@@ -18,7 +18,7 @@ import { dynamicToolCall } from "./sw-ml-dynamic";
 import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
-import { cutSnapshot, forModel, forModelHistory, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forModel, forModelHistory, maskSource, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
@@ -78,13 +78,15 @@ import { composeCellFacts, sanitizeCellFacts, type CellNote } from "../agent/cel
 import { autoApprovePython } from "../agent/auto-approve";
 import { pyMediaFor, workerAnswerMedia } from "./worker-media";
 import { applyLiveMove, moveAfterTurn, takeMovedNote, type LiveTurn } from "./move-run";
-import { WORKER_ONLY_TOOLS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
+import { WORKER_ONLY_TOOLS, PAGE_RUN_UNUSABLE_BUILTINS, withoutWorkerOnly, hydrationDone, isWorkerRun, runRebuilds, navBarrier, bgRuns, firstTurnLeftTabs, runControllers, runInboxes, trackRun, persistRun, keptOnRebuild, turnTabCells, bufferReplay, resurrectedRuns, sessionTokens, readoptPageInfo, derefByRun, contextByRun, stepsByRun, pageValueSession, turnByRun, execReads, tabPageUrl, untrackRun, deleteRun, runModelFor, startingControllers, beginStart, endStart, rekeyRunInbox, releaseRunTab } from "./sw-runs";
 import { historiesWritten, ingestSessionEvent, pageMayClaim, refilePageStart, runOriginOf, saveRunHistory, senderPage, sessionServer } from "./sw-sessions";
 import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
-import { heldValues, viewCallFor } from "./sw-view-compile";
+import { compileView, heldValues, viewCallFor, type HeldValues } from "./sw-view-compile";
+import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
+import { defineTool } from "../ml/ml-tool-factories";
 import { fsCallFor, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
@@ -245,6 +247,16 @@ function wholeDerefFor(runId: string): IsoDeps["deref"] {
         const fn = derefByRun.get(runId);
         return fn && ((ref: string, pipe?: string | string[]) => derefWhole(runId, fn, ref, pipeStages(pipe ?? null)));
     };
+}
+
+/**
+ * The values a run holds, for a view compile (sw-view-compile.ts): its own pointers by exact id, the stored values under
+ * its claim, and its session's registered-secret forms.
+ * @param {string} runId The run.
+ * @returns {HeldValues} What `compileView` reads through.
+ */
+function runHeldValues(runId: string): HeldValues {
+    return heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId));
 }
 
 // LIVE tool-output streaming on the BACKGROUND path: the in-flight delegated tool's onStream, keyed by runId.
@@ -469,6 +481,8 @@ export function pageStartPayload(payload: unknown, sender: chrome.runtime.Messag
     // propose_policy, propose_manifest and propose_files_rule are the worker's to offer: a page naming one would turn its
     // own run into a way to ask for policies, manifests or hiding rules.
     if (Array.isArray(rest.tools)) rest.tools = rest.tools.filter((t) => !(t && typeof t === "object" && WORKER_ONLY_TOOLS.has(t.name)));
+    // And a site's own tool named like a builtin a page-built run cannot use (compile_view): dropped, not offered to refuse.
+    if (Array.isArray(rest.tools)) rest.tools = rest.tools.filter((t) => !(t && typeof t === "object" && PAGE_RUN_UNUSABLE_BUILTINS.has(t.name)));
     if (Array.isArray(rest.tools)) rest.tools = rest.tools.map((t) => (t && typeof t === "object" && (GATED_TOOL_NAMES.has(t.name) || t.remote) ? { ...t, requiresApproval: true } : t));
     const url = sender.url ?? sender.tab?.url;
     const g = grantableOrigin({ origin: sender.origin, url, frameId: sender.frameId });
@@ -1445,7 +1459,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             }
             if (!env) return declined("the worker did not run it");
             recordRunLog(runId, { subsystem: "routing", kind: "python-inside", reason: "in-dialect", detail: { tool: "python_exec" } });
-            return { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}) };
+            return { result: env.result || "", renderIn: env.renderIn, renderOut: env.renderOut, feedback: env.feedback, image: env.image, imageLabel: env.imageLabel, images: env.images, ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}) } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env as import("../contract").PageToolEnvelope) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}) };
         };
         // What a run with no tab is offered that its exec texts may name (no-tab.ts `NoTabExecOffer`): `ml.sh` only when the
         // run was offered it at its start (the prompt's own condition), and `python_exec` only when its tools hold it.
@@ -1727,7 +1741,11 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     // lost are said once, here, in the result of the call it happened in (`reoffer`).
                     await handOverSettled(tabId);
                     const removed = toolsRemovedLine(reoffer());
-                    const text = r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(r.counts), modelTools), modelTools, name);
+                    // A pipe over masked text (fetch_url's, dereference's) leaves this scrub nothing to find: the markers its output
+                    // shows (`innerScrub.shown`, at most what its mask took) are counted in the line as this scrub's own are.
+                    const noted = { ...r.counts };
+                    for (const [n, c] of Object.entries(innerScrub?.shown ?? {})) noted[n] = (noted[n] ?? 0) + c;
+                    const text = r.text + withSecretsAtMark(r.text, withSecretsPointer(redactedNote(noted), modelTools), modelTools, name);
                     return { text: removed ? `${text}\n\n${removed}` : text, redactions: carryCuts(inner, result, r.text, r.cuts) };
                 },
                 scrubText: (text, live) => live ? forLive(text) : forPerson(text),
@@ -1742,6 +1760,17 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                     const callKey = {};
                     // Every routing decision below reads `byWorker()`: a navigation's hand-over must be decided first.
                     await handOverSettled(tabId);
+                    // compile_view is answered here, for a run the worker built only, minted at this call's step (the one
+                    // compile ml.view's exec path reaches, sw-view-compile.ts). A page-built run's start drops the name
+                    // (PAGE_RUN_UNUSABLE_BUILTINS); the refusal below is the backstop, and never reaches the worker's values.
+                    if (name === "compile_view") {
+                        if (!byWorker()) return { result: COMPILE_VIEW_PAGE_RUN };
+                        if (!call) return { result: COMPILE_VIEW_NOT_RUN };
+                        const mint = { runHash: runId, seq: seqBase + call.seq, n: 0 };
+                        const held = runHeldValues(runId);
+                        try { return { result: await compileViewTool(defineTool, { compile: (t, h) => compileView(t, h, mint, held) }).run(args) as string }; }
+                        catch (e) { return { result: `Error: ${(await forPage({ error: (e as Error)?.message || String(e) })).error}` }; }
+                    }
                     // Routed for the page that built the run: sent only while the run is still the page's (`sendTool`).
                     const pageRouted = !byWorker();
                     // Where an approved exec of a run the worker built runs (exec-routing.ts): the page's world, an isolated
@@ -1792,8 +1821,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const fsCall = execNames(js).fs ? fsCallFor(runId) : undefined;
                             // ml.view, for a script that names it: compiles against THIS run's own handles, minted at this step
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
-                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq },
-                                heldValues(sessionTokens(runId), (key) => readStoredText(key, runId), () => sessionFakeForms(runId))) : undefined;
+                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId)) : undefined;
                             const view = viewCall ? async (template: string, handle: string): Promise<IsoAnswer> => {
                                 try { return { ok: await viewCall(template, handle) }; }
                                 catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
@@ -2181,7 +2209,7 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         // The page already computed the rendered In/Out slots (descriptorFor) — forward them so
                         // the sidebar shows the rich view. `image` rides along for INLINE VISION (native look):
                         // the loop injects it into the model's next turn (pushToolImages).
-                        return { result: (env?.result || `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}) };
+                        return { result: (env?.result || `Error: the page returned nothing for tool "${name}".`) + (execNote ? `\n\n${execNote}` : ""), renderIn: env?.renderIn, renderOut: env?.renderOut, feedback: env?.feedback, image: env?.image, imageLabel: env?.imageLabel, images: env?.images, remoteMs: env?.remoteMs, ...(env && workerEnvelopes.has(env) && typeof env.textValue === "string" ? { textValue: env.textValue, ...(typeof env.textChars === "number" ? { textChars: env.textChars } : {}), ...(env.textKind === "json" ? { textKind: "json" as const } : {}) } : {}), ...(env && workerEnvelopes.has(env) && env.redactions?.length ? { redactions: env.redactions } : {}), ...(env && workerEnvelopes.has(env) && env.scrubbed ? { scrubbed: env.scrubbed } : {}), ...(env && workerEnvelopes.has(env) && typeof env.cite === "string" && env.cite ? { cite: env.cite } : {}) };
                     } finally {
                         dropCallGrants(tabId, callKey);   // grants were for THIS approved call's sub-ops only; another run's call on the tab keeps its own
                         if (pyInWorker) { noteCell(call?.seq, pyNote(takePyFacts(runId))); grantRunPython(runId, null); }
@@ -2215,6 +2243,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 claimValue: (key) => claimValue(key, runId, runMayClaim(byWorker() ? null : pageValueSession(tabId))),
                 // The whole of a stored text the run's pointer names, for the dereference tool. Only a value this run holds.
                 readText: (key) => readStoredText(key, runId),
+                // A dereference pipe reads the masked source, as fetch_url's does (`ToolContext.mask`, sw-local-tools.ts).
+                pipeMask: maskSource,
                 // Pages of an attached PDF this run holds, drawn for `look` at a document. Only a value this run holds.
                 renderPages: async (key, pages) => drawStoredPages(await readStoredBytes(key, runId), pages),
                 tryReadonly: p.autoApproveReadonly || p.autoApprovePython ? noTabExecOnly(readonlyTry) : undefined,

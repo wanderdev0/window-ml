@@ -989,7 +989,7 @@ export function exitOf(code, signal) { return code ?? (signal ? null : 1); }
  *  `lost` inside its first second and `done` after, with no footprint either way: a run killed part-way measured what
  *  it held when it died, not what it costs. `state` names an end state an explicit stop passes (a signal before go
  *  ends `cancelled`), below a recorded `stopState` and above the derived one. */
-export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, state = null } = {}) {
+export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, state = null } = {}) {
     let rec = null;
     withQueue(dir, (q) => {
         const j = q.jobs.find((x) => x.ticket === ticket);
@@ -997,12 +997,12 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         const endedAt = new Date(), ranMs = endedAt - new Date(j.grantedAt);
         const signalled = exit == null && ranMs < SHORT_RUN_MS;
         const at = endedAt.toISOString();
-        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}) });
+        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}), ...(peak && peakAtMs != null ? { peakAtMs } : {}) });
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
     if (rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
-        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
+        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
     }
     return rec;
 }
@@ -1046,14 +1046,16 @@ const maxTimeFromEnv = (env = process.env) => (env.TEST_SLOT_MAX_TIME ? parseMax
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Sample this process tree's resident memory every 2 s; returns a function giving the peak so far. */
-function samplePeak(pid = process.pid) {
-    let peak = 0;
-    const read = () => { try { peak = Math.max(peak, treeRss(processTable(), pid)); } catch { /* unread */ } };
+/** Sample this process tree's resident memory every 2 s; returns a function giving `{ peakRss, peakAtMs }`, the
+ *  peak so far and the offset from `since` of the sample that set it (null until a sample is read). Logging only:
+ *  the price reads `peakRss`. */
+function samplePeak(pid = process.pid, since = Date.now()) {
+    let peak = 0, peakAt = null;
+    const read = () => { try { const v = treeRss(processTable(), pid); if (v > peak) { peak = v; peakAt = Math.max(0, Date.now() - since); } } catch { /* unread */ } };
     read();
     const t = setInterval(read, 2000);
     t.unref();
-    return () => { read(); clearInterval(t); return peak; };
+    return () => { read(); clearInterval(t); return { peakRss: peak, peakAtMs: peakAt }; };
 }
 
 /** Spawn the attached supervisor: a child of this process in a process group of its own, with this process's stdio
@@ -1112,7 +1114,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
             if (q.job?.state === "running") {
                 if (!handlersOn) { for (const s of Object.keys(handlers)) process.on(s, handlers[s]); handlersOn = true; }
                 // What this run starts (a test that spawns test.mjs, test-isolated-bundle) is inside the slot, not behind it.
-                try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs }); } catch { /* supervisor gone */ }
+                try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs, grantedAt: q.job.grantedAt }); } catch { /* supervisor gone */ }
                 log(grantLine(q.job));
                 const end = await sup.exited;
                 const code = forwardedSig ? { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[forwardedSig] : end.code != null ? end.code : 128 + (os.constants?.signals?.[end.signal] ?? 0);
@@ -1144,7 +1146,8 @@ async function runSupervise() {
         if (ended) return;
         ended = true;
         await stopped();
-        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: peak ? peak() : null, state }) : null;
+        const p = peak ? peak() : null;
+        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: p?.peakRss ?? null, peakAtMs: p?.peakAtMs ?? null, state }) : null;
         if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
@@ -1166,7 +1169,7 @@ async function runSupervise() {
         if (m.type === "go" && !started) {
             started = true;
             go = { ticket: m.ticket, dir: m.dir };
-            peak = samplePeak();
+            peak = samplePeak(process.pid, m.grantedAt ? Date.parse(m.grantedAt) : Date.now());
             // A signal that arrived before go is remembered: never start a command already cancelled.
             if (goSignal) { finishAndExit(null, seenSignal, "cancelled"); return; }
             let child;
@@ -1238,14 +1241,15 @@ async function runJob(ticket) {
     if (!job || job.state !== "running") return;
     const fd = fs.openSync(job.log, "a");
     fs.writeSync(fd, `test-slot: ${ticket} in ${job.cwd} at ${job.head ?? "?"}${job.dirty ? ` (dirty ${job.dirty})` : ""}: ${cmdText(job.cmd)}\n${grantLine(job)}\n\n`);
-    const peak = samplePeak();
+    const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now());
     const child = spawn(job.cmd[0], job.cmd.slice(1), { cwd: job.cwd, env: { ...process.env, TEST_SLOT_TICKET: ticket, TEST_SLOT_JOBS: String(job.jobs) }, stdio: ["ignore", fd, fd] });
     const end = await new Promise((r) => { child.on("error", (e) => { fs.writeSync(fd, `test-slot: could not start: ${e.message}\n`); r({ code: 127 }); }); child.on("exit", (c, s) => r({ code: exitOf(c, s), signal: s })); });
     // The direct child is gone; stop whatever it left in this job's group before the ticket ends and its slot is freed.
     await stopOwnGroup({ pgid: process.pid });
     fs.writeSync(fd, `\ntest-slot: ${end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
     fs.closeSync(fd);
-    finish(ticket, end.code, { dir, peak: peak() });
+    const p = peak();
+    finish(ticket, end.code, { dir, peak: p.peakRss, peakAtMs: p.peakAtMs });
 }
 
 function printStatus(dir = slotDir()) {

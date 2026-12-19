@@ -2,9 +2,13 @@
 
 import { LEXICAL_METRICS } from "../contract/contract-config";
 
-/** The bounds a run-control payload is held to. Each is well past what `startPayload` (run-assembly.ts) builds. */
+/** The bounds a run-control payload is held to. Each is well past what `startPayload` (run-assembly.ts) builds. The tool
+ *  bounds are UTF-8 bytes and cover every string a page writes into a tool descriptor, and the list as a whole: the
+ *  start card and the model's offer copy them verbatim. The largest builtin is about 1.5 KB of description and 2.6 KB
+ *  of schema; the headroom is for server tools, whose real sizes are not measured. */
 export const RUN_PAYLOAD_LIMITS = {
     runId: 128, toolName: 128, tools: 256, capabilities: 16, images: 64, resumeMessages: 20_000, toolNames: 256, depth: 64, asIs: 64,
+    toolDescriptionBytes: 16_384, toolSchemaBytes: 65_536, toolSummaryBytes: 1_024, capabilityBytes: 64, toolsTotalBytes: 1_048_576,
 } as const;
 
 /** Keys that would reach an object's prototype if a later copy used assignment rather than definition. */
@@ -67,12 +71,24 @@ const shape = (fields: Record<string, Check>, required: readonly string[] = []):
     return null;
 };
 
-const remote = shape({ via: oneOf(["openwebui"]), toolId: str, fn: str }, ["via", "toolId", "fn"]);
-const toolName: Check = (v, at) => (typeof v === "string" && v.length > 0 && v.length <= RUN_PAYLOAD_LIMITS.toolName ? null : `${at} must be a name of 1 to ${RUN_PAYLOAD_LIMITS.toolName} characters`);
+/** UTF-8 bytes of a string, or of a value as JSON (what the offer and the card are built from); a value JSON cannot
+ *  write counts as over every bound. */
+const utf8 = new TextEncoder();
+const byteSize = (v: unknown): number => {
+    if (typeof v === "string") return utf8.encode(v).length;
+    try { const s = JSON.stringify(v); return s === undefined ? 0 : utf8.encode(s).length; } catch { return Infinity; }
+};
+/** A check that also bounds the value's size in bytes. */
+const within = (max: number, check: Check): Check => (v, at) => check(v, at) ?? (byteSize(v) > max ? `${at} is longer than ${max} bytes` : null);
+const remote = shape({ via: oneOf(["openwebui"]), toolId: within(RUN_PAYLOAD_LIMITS.toolName, str), fn: within(RUN_PAYLOAD_LIMITS.toolName, str) }, ["via", "toolId", "fn"]);
+const toolName: Check = within(RUN_PAYLOAD_LIMITS.toolName, (v, at) => (typeof v === "string" && v.length > 0 ? null : `${at} must be a name of 1 to ${RUN_PAYLOAD_LIMITS.toolName} bytes`));
 const tool = shape({
-    name: toolName, description: optional(str), parameters: optional(obj), requiresApproval: bool,
-    capabilities: listOf(RUN_PAYLOAD_LIMITS.capabilities, str), precheck: optional(bool), summary: optional(str), remote: optional(remote),
+    name: toolName, description: optional(within(RUN_PAYLOAD_LIMITS.toolDescriptionBytes, str)), parameters: optional(within(RUN_PAYLOAD_LIMITS.toolSchemaBytes, obj)),
+    requiresApproval: bool, capabilities: listOf(RUN_PAYLOAD_LIMITS.capabilities, within(RUN_PAYLOAD_LIMITS.capabilityBytes, str)), precheck: optional(bool),
+    summary: optional(within(RUN_PAYLOAD_LIMITS.toolSummaryBytes, str)), remote: optional(remote),
 }, ["name", "requiresApproval", "capabilities"]);
+/** The tools list: each descriptor bounded, and the list as a whole. */
+const tools = within(RUN_PAYLOAD_LIMITS.toolsTotalBytes, listOf(RUN_PAYLOAD_LIMITS.tools, tool));
 /** A history message: an object with a role. Its content and tool calls are left as they are: a session saved by an older
  *  build holds tool calls in the wire shape (`function.name`), and the loop and the format adapters read both. */
 const message = shape({ role: oneOf(["system", "user", "assistant", "tool"]) }, ["role"]);
@@ -87,7 +103,7 @@ const rebuild = shape({
  *  value: `maxSteps` to `stepBudget` (a bounded budget or none), and `approvalRouting`, compared to "both" and "external"
  *  only, so an unknown value shows and blocks the gate as "ui" does (redteam-page-run-builtby.test.mjs). */
 const START_FIELDS: Record<string, Check> = {
-    runId: (v, at) => runIdError(v, at), task: str, systemPrompt: str, tools: listOf(RUN_PAYLOAD_LIMITS.tools, tool),
+    runId: (v, at) => runIdError(v, at), task: str, systemPrompt: str, tools,
     model: optional(strOrNull), think: optional(boolOrNull), display: optional(obj), origin: optional(obj), builtBy: optional(oneOf(["worker"])),
     startedBy: optional(oneOf(["person"])), functionSurface: optional(bool),
     stream: optional(bool), autoApprovePython: optional(bool), autoApproveReadonly: optional(bool),

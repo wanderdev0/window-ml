@@ -64,7 +64,7 @@ test("the worker passes the run's own toolset, so a `pointer` run without agent_
     // what the `pointer` arm measures. `modelTools` is the list the model is offered (the same one sent as its tools).
     const host = fs.readFileSync(path.join(ROOT, "src/sw/sw-run-host.ts"), "utf8");
     assert.equal(host.split("withSecretsPointer(").length - 1, 1, "one call");
-    assert.deepEqual([...host.matchAll(/withSecretsPointer\(redactedNote\(r\.counts\), (\w+)\)/g)].map((m) => m[1]), ["modelTools"]);
+    assert.deepEqual([...host.matchAll(/withSecretsPointer\(redactedNote\(\w+(?:\.\w+)?\), (\w+)\)/g)].map((m) => m[1]), ["modelTools"]);
     // The offer is re-read when the worker takes the run mid-turn (`reoffer`), so the defs are reassigned, always from modelTools.
     assert.match(host, /const defsOf = \(tools[^)]*\) => tools\.map\(/, "the defs are built from a toolset by one function");
     assert.deepEqual([...host.matchAll(/toolDefs = (\w+\([^)]*\))/g)].map((m) => m[1]), ["defsOf(modelTools)", "defsOf(modelTools)"], "modelTools is what the model is offered");
