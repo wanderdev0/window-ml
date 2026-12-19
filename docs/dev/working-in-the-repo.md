@@ -317,6 +317,16 @@ date is YOUR responsibility** — every time you change a self-tool's behaviour,
 mention in the same change. Do this proactively, never ask the user whether to. (Skills live in `.claude/skills/`;
 the `observe` skill is the reference example.)
 
+## Reading your own context size
+
+`node scripts/context-usage.mjs` finds the session's transcript under `~/.claude/projects/<slug>/` and prints the size
+of the last request (input + cache-read + cache-creation tokens of the last non-sidechain assistant line) as one
+line, reading only the file's tail. Three limits, all stated in the line or the skill: it lags the live context by one
+turn; the window size is not in the log, so it comes from `--limit` or `CLAUDE_CONTEXT_LIMIT` and there is no per-model
+table (a figure a model reads is true or absent); and without `--session` it picks the newest file in the project
+folder, which can be another session's. The skill: `.claude/skills/context-usage/SKILL.md`; the test:
+`tests/context-usage.test.mjs`.
+
 ## No padding in model-facing text
 
 **RULE — never pad model-facing text for alignment.** Column-aligning a list with `padEnd` is a HUMAN

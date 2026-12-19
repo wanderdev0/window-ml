@@ -180,6 +180,9 @@ against every shape in `tests/fixtures/boxes.mjs`.
 undocumented thing is INVISIBLE to it: a new export or CSS family needs a first sentence saying what it is FOR, and a
 new file opens with `// <name>.ts — <what it is for>.`. The `code-index` skill.
 
+**How full is your context window: `node scripts/context-usage.mjs --session <id8> --limit <n>`** reads it from your own transcript
+(one line; lags a turn; the limit is not in the log). The `context-usage` skill.
+
 **What a component LOOKS like: `node scripts/gallery.mjs shot <id>`.** One that renders blank or broken gets a
 committed `@gallery {json}` example and `@group`; one that draws nothing until triggered gets `@gallery-flow` or
 `@gallery none <reason>`. The `gallery` skill.
