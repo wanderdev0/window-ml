@@ -10,6 +10,8 @@
 import type { AnswerMedia, MlTool } from "../contract";
 import { AnswerSet, answerCall, answerShape, replayAnswerOps, type AnswerArgs, type AnswerItem, type AnswerSelection, type AnswerShapeItem } from "../pointers/answer-set";
 import { defineState } from "../state-registry";
+import type { RawCut } from "../dom/dom";
+import { cutSnapshot } from "./sw-scrub";
 
 /** A run's set in memory; the stored copy is what survives an eviction. */
 const sets = new Map<string, AnswerSet>();   // see the defineState below
@@ -18,7 +20,7 @@ const KEY = (runId: string): string => `ml_answer:${runId}`;
 defineState({
     id: "run.answer", scope: "run", realm: "worker", audience: "model", lostOn: ["turn-end"], heldOnly: true,
     describe: "What the run will hand you as its result (`ml.answer`): elements, text and `@tool:` values, in order. Held by the worker for a run it built; cleared when a turn starts.",
-    read: ({ runId }) => (runId ? sets.get(runId)?.dump() : undefined),
+    read: async ({ runId }) => (runId ? sets.get(runId)?.dump((await cutSnapshot()) ?? undefined) : undefined),
 });
 
 /** What a run's page answered for a selector, with the document the worker asked it in (the worker's own word, set after
@@ -83,7 +85,7 @@ export const MAX_MEDIA = 6, MAX_IMAGE = 4_000_000;
  * @param o `mediaInWorker`: every image must be empty, and the items bounded; `indexed`: the call named an index
  * @returns the selection, or null when any part is malformed
  */
-export function checkSelection(got: unknown, o: { mediaInWorker?: boolean; indexed?: boolean } = {}): AnswerSelection | null {
+export function checkSelection(got: unknown, o: { mediaInWorker?: boolean; indexed?: boolean; cut?: RawCut } = {}): AnswerSelection | null {
     const g = got as { count?: unknown; preview?: unknown; media?: unknown } | null;
     if (!g || typeof g !== "object" || !Number.isSafeInteger(g.count) || (g.count as number) < 0) return null;
     if (g.preview !== undefined && typeof g.preview !== "string") return null;
@@ -99,7 +101,7 @@ export function checkSelection(got: unknown, o: { mediaInWorker?: boolean; index
         if (x.mode !== undefined && x.mode !== "inline" && x.mode !== "highlight") return null;
         media.push({ image: x.image, ...(x.selector ? { selector: x.selector as string } : {}), ...(x.kind ? { kind: x.kind as AnswerMedia["kind"] } : {}), ...(x.mode ? { mode: x.mode as AnswerMedia["mode"] } : {}) });
     }
-    return { count: g.count as number, ...(typeof g.preview === "string" ? { preview: g.preview.slice(0, 1_000) } : {}), ...(media.length ? { media } : {}) };
+    return { count: g.count as number, ...(typeof g.preview === "string" ? { preview: g.preview.slice(0, g.preview.length > 1_000 && o.cut ? o.cut(g.preview, 1_000, "head") : 1_000) } : {}), ...(media.length ? { media } : {}) };
 }
 
 /** Forget every run's set and selector in memory: what an eviction does (the eviction test hook). */
@@ -136,19 +138,22 @@ export function workerAnswerTool(runId: string, page: MlTool): MlTool {
         ...page,
         run: async (args: AnswerArgs = {}) => {
             const set = await answerFor(runId);
+            // The page's preview and error, and the echo's previews, are cut where the scrub after this tool says, so a
+            // registered value they hold is never split into a fragment that scrub cannot match.
+            const cut = (await cutSnapshot()) ?? undefined;
             const r = await answerCall(set, args, async (selector, index, note, show) => {
                 const sel = selectors.get(runId);
                 if (!sel) throw new Error("the page cannot be asked for elements right now");
                 // The note is the model's, so it stays here: the page resolves the selector without it, and the crops are
                 // labelled with it after (the page's own resolution used it only as that label).
                 const got = await sel.ask({ selector, index, show });
-                if (got.error) throw new Error(String(got.error).slice(0, 500));
-                const clean = checkSelection(got, { mediaInWorker: !!sel.crop, indexed: index != null });
+                if (got.error) { const e = String(got.error); throw new Error(e.slice(0, e.length > 500 && cut ? cut(e, 500, "head") : 500)); }
+                const clean = checkSelection(got, { mediaInWorker: !!sel.crop, indexed: index != null, cut });
                 if (!clean) throw new Error("the page returned a malformed selection");
                 // The crops are the worker's, of the document the page answered in.
                 const media = clean.media && sel.crop ? await sel.crop(got.documentId ?? null, selector, index, clean.media) : clean.media;
                 return { ...clean, ...(media ? { media: media.map((m) => ({ ...m, ...(note ? { label: note } : {}) })) } : {}) };
-            });
+            }, cut);
             await save(runId, set);
             return r.media ? { content: r.content, answerMedia: r.media, answerManaged: true } : r.content;
         },

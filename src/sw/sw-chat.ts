@@ -30,7 +30,7 @@ import { type LlmResult, type NeutralMessage, type TokenUsage, type ToolCall } f
 import { type ChatHeldFile, type StoredSession } from "../contract/contract-messages";
 import { type MlDebugEvent } from "../contract/contract-debug";
 import { defineState } from "../state-registry";
-import { withAsIs, type TurnScrub } from "./sw-scrub";
+import { cutSnapshot, withAsIs, type TurnScrub } from "./sw-scrub";
 import { READ_PAGES, READ_PAGES_MAX_CALLS, READ_PAGES_RECOVERY, READ_PAGES_TOOL, offersReadPages, readPages, type ReadableFile } from "../tools/read-pages-tool";
 
 /** Live background chats. Small on purpose: each holds a whole history, and the worker's memory is shared with
@@ -559,7 +559,7 @@ async function toolLoop(chat: BgChat, t: { id: string; session: { hash: string; 
             const t0 = d.now();
             const text = call.name !== READ_PAGES ? `This chat has no tool named ${JSON.stringify(call.name)}: read_pages is its only one.`
                 : calls > READ_PAGES_MAX_CALLS ? `Not read: a turn makes at most ${READ_PAGES_MAX_CALLS} read_pages calls. Answer from the pages read so far.`
-                : await readPages(t.readable, args, budget);
+                : await readPages(t.readable, args, budget, (await cutSnapshot()) ?? undefined);
             const last = calls === READ_PAGES_MAX_CALLS ? "\n\n(That was this turn's last read_pages call: answer from the pages read so far.)" : "";
             const seen = await d.scrubResult!(text + last);
             d.emit({ ...step, ts: d.now(), toolMs: d.now() - t0, result: seen, ...(i === 0 && r.usage ? { usage: r.usage } : {}) });
