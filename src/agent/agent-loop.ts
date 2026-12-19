@@ -743,7 +743,13 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // clipped like the panel's copy, so an unpiped read still fits the context and a pipe is how to go further.
             // A whole that is gone fails the read with the store's reason, never the preview (POINTER_VALUES.md).
             const whole = slot === "out" && v.value && v.kind !== "table" && opts.readText ? await opts.readText(v.value) : undefined;
-            const src: TokenValue = whole != null ? { ...v, full: whole } : v;
+            // The model reads a stored whole MASKED, piped or not, so the header's size, the MORE count, the clip and its
+            // note, and every line a stage addresses are counted over the one text it is shown; a value across the raw
+            // clip point leaves no fragment. The blob stays as stored (code's read fakes it, ruling 133); a whole whose
+            // secrets cannot be read fails the read closed, as a pipe does.
+            const wm = whole != null && opts.pipeMask ? await opts.pipeMask(whole) : null;
+            if (wm?.failed) return { result: wm.text };
+            const src: TokenValue = whole != null ? { ...v, full: wm ? wm.text : whole } : v;
             const read = (p: string): string => whole != null ? clipOut(derefPipe(src, slot, p), UI_OUT_CAP) : derefPipe(src, slot, p);
             const head = `@tool:${v.id} (${nameOf(v)}${slot === "in" ? ", the call" : ""}) — ${describeToken(src)}${extraBeyondModel(src)}, ${when}.`;
             // A pipe's line stages read the source MASKED (`pipeMask`): run over the raw text, a stage that slices or
@@ -751,11 +757,14 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // A source whose secrets cannot be read fails the read closed: no stage runs and no view is minted.
             const stages = pipeStages(pipe);
             const entry = stages.length && opts.pipeMask ? pipeEntry(src, slot, stages) : null;
-            const masked = entry?.rest.length ? await opts.pipeMask!(entry.text) : null;
+            // A pipe over the whole already masked reads that text; a cast's own text is masked here.
+            const fromWhole = wm != null && entry != null && entry.text === src.full;
+            const masked = entry?.rest.length ? (fromWhole ? wm : await opts.pipeMask!(entry.text)) : null;
             if (masked?.failed) return { result: masked.text };
             const piped = masked ? runPipe(masked.text, entry!.rest) : null;
             const text = piped == null ? read(pipe) : whole != null ? clipOut(piped, UI_OUT_CAP) : piped;
-            const took = masked && Object.keys(masked.counts).length ? { counts: masked.counts, key: masked.key, shown: shownCounts(text, masked.counts) } : undefined;
+            const take = masked ?? (wm && (!stages.length || fromWhole) ? wm : null);
+            const took = take && Object.keys(take.counts).length ? { counts: take.counts, key: take.key, shown: shownCounts(text, take.counts) } : undefined;
             // MINT a pointer for a PIPED view. A no-pipe read really is "no new data" — the header above already
             // names the source's id, so a second handle for identical bytes would just clutter the store (the
             // reason `dereference` is excluded from `citable`). A PIPE is the case that reasoning doesn't cover:
@@ -811,10 +820,12 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (!opts.readText) throw new Error("this run cannot read attached files.");
             const stored = await opts.readText(f.doc);
             const body = isTextFile(f) ? stored : fileSections(JSON.parse(stored) as PdfDoc);
-            // A pipe reads the file MASKED, as a pointer's pipe does (`pipeMask`), and fails closed the same way.
-            const masked = pipe.trim() && opts.pipeMask ? await opts.pipeMask(body) : null;
+            // The file is read MASKED, piped or not, as a stored whole is (`pipeMask`): masked before the clip, so a value
+            // across the clip point leaves no fragment, and a file whose secrets cannot be read fails closed.
+            const masked = opts.pipeMask ? await opts.pipeMask(body) : null;
             if (masked?.failed) return { result: masked.text };
-            const text = clipOut(pipe.trim() ? runPipe(masked ? masked.text : body, pipe) : body, UI_OUT_CAP);
+            const read = masked ? masked.text : body;
+            const text = clipOut(pipe.trim() ? runPipe(read, pipe) : read, UI_OUT_CAP);
             const took = masked && Object.keys(masked.counts).length ? { counts: masked.counts, key: masked.key, shown: shownCounts(text, masked.counts) } : undefined;
             const head = `${fileRef(f)} ${quoteName(f.name)}: attached by the person. ${fileKindSaid(f)}.`;
             return { result: `${head}\n\n${text}`, renderOut: derefRender(text), ...(took ? { scrubbed: took } : {}) };

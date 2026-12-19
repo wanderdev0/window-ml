@@ -82,7 +82,8 @@ result reaches the model through the run inbox at the next step boundary, or thr
   system prompt (`lifetimesClause`, `prompts.ts`). The HUD's per-run task mark is `task-mark.tsx`. Not built yet: the
   no-tab state on the chat page.
 - **The `task` tool** (`task-tool.ts`, a worker builtin offered with `ml.sh` or `python_exec`, not gated, not citable): `await` (with
-  its own `timeout_ms`, capped at `TASK_AWAIT_MAX_MS`), `cancel`, `tail`. It is keyed by the loop's run id, so another
+  its own `timeout_ms`, capped at `TASK_AWAIT_MAX_MS`, 150 s; past it the answer says what comes next, from
+  `wakesOnFinish` and `turnBound`), `cancel`, `tail`. It is keyed by the loop's run id, so another
   run's id and an invented one read the same `UnknownTask`. `ml.current.tasks` is computed at the snapshot's instant by
   `withTasks`, beside `withPolicies`. Python has no `ml.current` yet.
 - **Rendering.** The dev view draws a task's result as a labelled `UserBubble` (speaker `task <id>`); the calm surfaces

@@ -6,6 +6,8 @@
 // question, so a bench cell sets it with the build define `__FETCH_LEASE_MS__`. Pure: the prompt's lifetimes list
 // (prompts.ts) reads the cap, and the service worker the rest.
 
+import { PY_LEASE_MAX_MS } from "../python/py-lease";
+
 /** The lease a bench cell builds in (build.mjs `--define __FETCH_LEASE_MS__=…`); undefined when nothing defined it. */
 declare const __FETCH_LEASE_MS__: number | undefined;
 
@@ -43,12 +45,13 @@ export const FETCH_TAIL_ABSENT = "A fetch has no output until it ends.";
  */
 export function fetchDetachedText(id: string, leaseMs: number, expectMs: number | null, capMs: number = FETCH_DETACHED_MAX_MS): string {
     const why = expectMs === null
-        ? `no expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
+        ? `No expect_ms was given, so the ${secs(leaseMs)} default applied and it is still running: estimate (expect_ms), investigate, or`
         : expectMs > FETCH_LEASE_MAX_MS
-            ? `you expected ~${secs(expectMs)}, and a fetch runs attached for at most ${secs(FETCH_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
-            : `you expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
-    return `Detached: fetch_url detached as task ${id} after ${secs(leaseMs)}; ${why} use the task tool (await, cancel). Its result arrives as a [task ${id} …] message. `
-        + `It is cancelled when you answer, or at ${capText(capMs)} if that comes first, so await it first if you need its result.`;
+            ? `You expected ~${secs(expectMs)}, and a fetch runs attached for at most ${secs(FETCH_LEASE_MAX_MS)}, so it is running as expected: wait for it, or`
+            : `You expected ~${secs(expectMs)} and it is still running: investigate the stall, or`;
+    // The await's cap is TASK_AWAIT_MAX_MS, which is PY_LEASE_MAX_MS (sw-tasks.ts); this module stays free of the worker's.
+    return `Detached: fetch_url detached as task ${id} after ${secs(leaseMs)}. It is cancelled when you answer, or at ${capText(capMs)} if that comes first, so await it before you answer if you need its result; `
+        + `an await waits at most ${secs(PY_LEASE_MAX_MS)}. ${why} use the task tool (await, cancel). Its result arrives as a [task ${id} …] message.`;
 }
 
 /**
