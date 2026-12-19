@@ -7,6 +7,7 @@ import init from "@sqlite.org/sqlite-wasm";
 import { wasmDb, listArchived, migrate, prepareSession, writeSession } from "../src/archive/db.ts";
 import { SessionIndex } from "../src/session/session-index.ts";
 import { createCommandHandler } from "../src/session/session-commands.ts";
+import { wireRun } from "./ml-wire-harness.mjs";
 
 const sqlite3 = await init();
 const fresh = () => { const raw = new sqlite3.oo1.DB(":memory:"); const db = wasmDb(raw); migrate(db); return db; };
@@ -60,6 +61,25 @@ test("S5 skipped edits text does not spend the per-event text budget (TEXT_PER_E
     assert.ok(Object.keys(step).indexOf("edits") < Object.keys(step).indexOf("result"));
     await put(db, "aaaa0005", step);
     assert.deepEqual(hashes(listArchived(db, { query: TOKEN })), ["aaaa0005"]);
+});
+
+// --- the key the index skips is the key the worker writes (db.ts spells `edits` inline: the phone build cannot import src/session) ---
+
+test("S6 a step the worker really wrote carries its rows under the key db.ts skips: the row text is not indexed, the step's result text is", { timeout: 30000 }, async () => {
+    const ROW = "WIREROW-9Kd";
+    const EDITS = { files: [{ path: "agent/a.py", change: "edited", before: 3, after: 4, rows: [{ kind: "add", text: `new ${ROW}`, b: 1 }] }] };
+    const evs = [];
+    // The built worker over the wire harness: the offscreen answer carries `edits` only when the PY_RUN asked (msg.edits === true), as the real one does.
+    await wireRun(async () => {}, { calls: [{ name: "python_exec", args: { code: "print(1)" } }], onEvent: (e) => evs.push(e), pyAnswer: (msg) => (msg.edits === true ? { ok: true, value: 7, stdout: "", edits: EDITS } : { ok: true, value: 7, stdout: "" }) });
+    const raw = evs.find((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.result !== undefined);
+    assert.ok(raw, "the fixture: one finished python_exec step");
+    // Plain data (the worker's realm made it), carrying a unique result word for the ordinary-text control.
+    const step = { ...JSON.parse(JSON.stringify(raw)), result: `${raw.result} ORDINARYWORD-3m` };
+    assert.ok(JSON.stringify(step).includes(ROW), "positive control: the step the worker wrote holds the row text, under whatever key it uses");
+    const db = fresh();
+    await put(db, "aaaa0007", step);
+    assert.deepEqual(hashes(listArchived(db, { query: ROW })), [], "the row text was indexed: the worker's key is not the one db.ts skips");
+    assert.deepEqual(hashes(listArchived(db, { query: "ORDINARYWORD-3m" })), ["aaaa0007"], "control: ordinary step text is indexed");
 });
 
 // --- the live ring trims a session's oldest steps by bytes and keeps the newest whole (existing behaviour, a new pin) ---
