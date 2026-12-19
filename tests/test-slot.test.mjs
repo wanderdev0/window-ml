@@ -329,6 +329,13 @@ test("runShape: an unknown shape answers unknown: no files, a glob, a directory,
     assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--test-timeout=5")), { files: null, jobs: null }, "an option the runner itself does not know is not passed on");
 });
 
+test("runShape: an extglob argument is unknown, not one file", () => {
+    for (const p of ["@(t1|t2).test.mjs", "+(t1|t2).test.mjs", "!(t9).test.mjs"]) {
+        assert.deepEqual(runOf(["node", "--test", p]), { files: null, jobs: null }, `node --test ${p}`);
+        assert.deepEqual(runOf(testMjs("--files", p)), { files: null, jobs: null }, `--files ${p}`);
+    }
+});
+
 test("test.mjs and test-slot.mjs read one GENRES table: every genre the runner lists matches the table and test-slot's count, enumerated", () => {
     const out = spawnSync(process.execPath, [TEST_MJS_PATH, "--list"], { cwd: ROOT, encoding: "utf8" });
     assert.equal(out.status, 0, out.stderr);

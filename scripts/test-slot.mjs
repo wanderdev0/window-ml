@@ -326,9 +326,10 @@ export function classOf(shape) {
     return t.includes("--test") && /(^|\s)"?tests\/[^"]*?\.(test|spec)\.[mc]?[jt]sx?(?=["\s]|$)/.test(String(shape)) ? "files" : null;
 }
 
-/** This repo's test runner and the test-file argument shapes a unit job may name. */
+/** This repo's test runner and the test-file argument shapes a unit job may name. A file is an allowlist of
+ *  characters, so a glob or extglob (`@(a|b).test.mjs`) is refused and the shape falls back to unknown. */
 const TEST_MJS = path.join(REPO, "scripts", "test.mjs");
-const TEST_FILE_ARG = /^(?:tests\/)?[^/\s*?[\]{}]+\.test\.(?:js|mjs)$/;
+const TEST_FILE_ARG = /^(?:tests\/)?[\w.-]+\.test\.(?:js|mjs)$/;
 const NODE_TEST_FILE = /\.test\.(?:[cm]?[jt]s)$/;
 const NODE_TEST_BOOL = new Set(["--test", "--enable-source-maps", "--experimental-test-coverage", "--test-only", "--test-force-exit"]);
 const NODE_TEST_VALUE = new Set(["--import", "--require", "--test-name-pattern", "--test-skip-pattern", "--test-reporter", "--test-reporter-destination", "--test-timeout"]);
@@ -380,7 +381,7 @@ function parseNodeTestArgs(args) {
     let sawTest = false, jobs = null, filesOnly = false;
     const files = new Set();
     const setJobs = (v) => { if (!/^[1-9]\d*$/.test(String(v))) return false; jobs ??= Number(v); return true; };
-    const addFile = (a) => { if (typeof a !== "string" || /[*?[\]{}]/.test(a) || !NODE_TEST_FILE.test(a)) return false; files.add(a); return true; };
+    const addFile = (a) => { if (typeof a !== "string" || !/^[\w./-]+$/.test(a) || !NODE_TEST_FILE.test(a)) return false; files.add(a); return true; };
     for (let i = 0; i < args.length; i++) {
         const a = args[i];
         if (filesOnly) { if (!addFile(a)) return null; continue; }
