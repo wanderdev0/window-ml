@@ -434,6 +434,9 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     if (storedTaskAsksLeft(runId)) settleStored(runId, takeReadTaskAsks(runId));
     const row = taskRowsOf(runId).find((r) => r.id === task.id);
     if (!row || row.status !== "running") return Promise.resolve(ended("ended", "the run is not running here"));
+    // The ask is keyed, logged and answered under the seq the task was detached in, as its row keeps it: a task is the one
+    // call of one step, and the row is the worker's own record of which, where the caller's seq is only what it passed.
+    seq = row.step ?? seq;
     // The wait counts from the call's arrival, which the worker stamped; a stamp from the future or none counts from now.
     const arrivedAt = Number.isFinite(task.arrivedAt) && task.arrivedAt <= raisedAt ? task.arrivedAt : raisedAt;
     const expiresAt = arrivedAt + (run.waitMs ?? ASK_WAIT_MS);
@@ -444,10 +447,10 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
     if (st.ended || taskEndDecided(runId, task.id)) return Promise.resolve(ended("ended", "the run is not running here"));
     if (!run.unattended && st.count >= MAX_ASKS_PER_STEP) return Promise.resolve(pastLimit(run, st, runId, seq, task.id, ask.kind, raisedAt));
     const id = `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
-    const step = row.step ?? seq;
+    const step = row.stepNo ?? seq;
     const entry: StepAsk = { id, kind: String(ask.kind), facts: kept, state: "pending", ...(why ? { why } : {}), raisedAt,
         ...(run.routing === "external" ? { external: true as const } : {}),
-        task: { id: task.id, step, localStep: step, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
+        task: { id: task.id, seq, step, localStep: row.localStep ?? seq, detachedAt: row.startedMs + row.leaseMs }, expiresAt };
     const emit = (): void => { const copy = { ...entry }; const raw = entry.state === "pending" ? rawFacts.get(entry) : undefined; run.emit({ kind: "agent-task-ask", ask: copy }, raw ? { ...copy, facts: raw } : { ...copy }); };
     const settle = (state: AskOutcome["state"], note?: string, instant = false, taskEnd?: TaskEndKind, by?: string): AskOutcome => {
         entry.state = state;
@@ -601,11 +604,11 @@ function waitingOf(runId: string): number {
  */
 function pastLimit(run: TaskAskRun, st: TaskAskState, runId: string, seq: number, taskId: string, kind: string, raisedAt: number): AskOutcome {
     const row = taskRowsOf(runId).find((r) => r.id === taskId);
-    const step = row?.step ?? seq;
+    const step = row?.stepNo ?? seq;
     const first = !st.closing;
     const closing = st.closing ?? (st.closing = { id: `a${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`, kind: String(kind), facts: {}, state: "denied", raisedAt,
         answeredAt: raisedAt, note: TASK_LIMIT_REFUSED, refused: "limit", refusedCount: 0, ...(run.routing === "external" ? { external: true as const } : {}),
-        task: { id: taskId, step, localStep: step, detachedAt: row ? row.startedMs + row.leaseMs : raisedAt } });
+        task: { id: taskId, seq, step, localStep: row?.localStep ?? seq, detachedAt: row ? row.startedMs + row.leaseMs : raisedAt } });
     closing.refusedCount = (closing.refusedCount ?? 0) + 1;
     const copy = { ...closing };
     run.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });

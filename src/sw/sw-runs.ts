@@ -629,6 +629,12 @@ export const execReads = new Map<string, import("../pointers/named-reads").PreRe
  *  between turns `run.messages` reads the history `bgRuns` kept instead. */
 export const contextByRun = new Map<string, (extra?: { model?: string | null; log?: readonly import("../log/run-log").RunLogEvent[] }) => CurrentSnapshot>();
 
+/** The live turn's step numbers per background-hosted run: for one of its calls' OFFSET seq, the cumulative `step` its
+ *  step event carries (the transcript's reveal key) and the per-turn `localStep` the person sees. What a call detached in
+ *  this turn is stamped with ({@link import("./sw-tasks").detachTask}); a seq of another turn reads undefined. Set beside
+ *  the turn's hosted asks and dropped at the turn's end. */
+export const stepsByRun = new Map<string, (seq: number) => { step: number; localStep: number } | undefined>();   // state: plumbing
+
 /** What the live TURN holds that lives only in `hostRun`'s closure: what it was asked, and what it was allowed this
  *  turn without asking again. Set at the turn's start and dropped with it in `untrackRun`, like `contextByRun`. */
 export const turnByRun = new Map<string, () => {
