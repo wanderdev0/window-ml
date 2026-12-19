@@ -585,7 +585,7 @@ test("3h: functions on offered tools never cross — handlers never invoked, onl
     }
 });
 
-test("3i: what is validated is exactly what is held and pulled — an over-bound getter's second read is refused and clears; a valid second read is held as posted; a post-accept mutation changes nothing", T, async () => {
+test("3i: what is validated is exactly what is held and pulled — an over-bound first read is refused and clears; each top-level property is read once and the first read is held; a post-accept mutation changes nothing", T, async () => {
     const w = world();
     const page = w.join(7);
     const M = marker("to");
@@ -593,13 +593,13 @@ test("3i: what is validated is exactly what is held and pulled — an over-bound
     const altName = `alt_${gen(6)}`;
     const trickyDesc = `tricky_${gen(6)}`;
     page.pageRun(`
-        globalThis.__reads = { description: 0, name: 0, valid: 0 };
+        globalThis.__reads = { description: 0, name: 0, valid: 0, desc: 0 };
         const badDesc = ${JSON.stringify(fillBytes(L.toolDescriptionBytes + 10, "x") + M)};
         const badName = ${JSON.stringify("n".repeat(L.toolName + 1))};
         globalThis.__trickyDesc = {
             name: ${JSON.stringify(trickyDesc)},
             capabilities: [],
-            get description() { globalThis.__reads.description++; return globalThis.__reads.description === 1 ? "short" : badDesc; },
+            get description() { globalThis.__reads.description++; return badDesc; },
         };
         globalThis.__goodName = ${JSON.stringify(goodName)};
         globalThis.__altName = ${JSON.stringify(altName)};
@@ -607,30 +607,41 @@ test("3i: what is validated is exactly what is held and pulled — an over-bound
         globalThis.__trickyOver = {
             name: "tmp",
             capabilities: [],
-            get name() { globalThis.__reads.name++; return globalThis.__reads.name === 1 ? globalThis.__goodName : globalThis.__badName; },
+            get name() { globalThis.__reads.name++; return globalThis.__badName; },
         };
         globalThis.__trickyValid = {
             name: "tmp",
             capabilities: [],
             get name() { globalThis.__reads.valid++; return globalThis.__reads.valid === 1 ? globalThis.__goodName : globalThis.__altName; },
         };
+        globalThis.__trickyValidDesc = {
+            name: ${JSON.stringify(`vd_${gen(6)}`)},
+            capabilities: [],
+            get description() { globalThis.__reads.desc++; return globalThis.__reads.desc === 1 ? "short" : badDesc; },
+        };
     `);
-    // description getter: valid first read, over-bound second read — refused, nothing held
+    // description getter: over-bound on the first read — refused naming field and bound only, nothing held
     const r1 = await offer(page, [page.context.__trickyDesc]);
-    assertRefused(r1, /tools\[0\]\.description/, [M, trickyDesc], "description getter");
+    assertRefused(r1, /tools\[0\]\.description/, [M, trickyDesc], "over-bound description first read");
     assert.deepEqual((await readTools(page)).tools ?? [], [], "refused, yet the tool is held");
-    // name getter: valid first read, over-bound second read — refused and the previous valid set is cleared
+    // name getter: over-bound on the first read — refused and the previous valid set is cleared
     assert.ok((await offer(page, [fullTool(`ok_${gen(6)}`)])).ok, "positive control: a valid offer is held before the over-bound getter");
     const r2 = await offer(page, [page.context.__trickyOver]);
-    assertRefused(r2, /tools\[0\]\.name/, [M], "name getter");
+    assertRefused(r2, /tools\[0\]\.name/, [], "over-bound name first read");
     assert.deepEqual((await readTools(page)).tools ?? [], [], "a refused offer did not clear the previous held set");
-    // a valid getter: held name is the value from the read the member posted (whether it reads once or twice)
+    // a getter valid on its first read and different after: the first read is the posted and held value, read once
     const r3 = await offer(page, [page.context.__trickyValid]);
     assert.ok(r3.ok, `positive control: a getter returning valid names is accepted: ${r3.message}`);
     const held3 = (await readTools(page)).tools;
     assert.equal(held3.length, 1, "accepted, so the tool is held");
-    const lastRead = page.context.__reads.valid === 1 ? goodName : altName;
-    assert.equal(held3[0].name, lastRead, "the held name is not the value the member posted and the content script checked");
+    assert.equal(page.context.__reads.valid, 1, "the member read the top-level name more than once");
+    assert.equal(held3[0].name, goodName, "the held name is not the first read the member posted");
+    const r3b = await offer(page, [page.context.__trickyValidDesc]);
+    assert.ok(r3b.ok, `positive control: a description getter valid on its first read is accepted: ${r3b.message}`);
+    const held3b = (await readTools(page)).tools;
+    assert.equal(held3b.length, 1, "accepted, so the description-getter tool is held");
+    assert.equal(page.context.__reads.desc, 1, "the member read the top-level description more than once");
+    assert.equal(held3b[0].description, "short", "the held description is not the first read the member posted");
     assert.ok(bytesOf(held3[0].name) <= L.toolName);
     // post-accept mutation of the page's object changes neither the held copy nor the pulled set
     const nm = `mut_${gen(6)}`;
@@ -894,7 +905,20 @@ test("4d: authority fields on an offered tool are dropped and never held; offers
     const lm = w.bg.localStore;
     const policiesOf = () => JSON.stringify(Object.fromEntries(Object.entries(lm).filter(([k]) => k.startsWith("ml_policies_"))));
     const policiesBefore = policiesOf();
-    const storageBefore = JSON.stringify(lm);
+    // The files sweep starts with the worker and stamps itself in local storage; wait for that stamp to land so the
+    // baseline is the worker's steady state and only what an offer writes can differ from it.
+    assert.ok(await until(() => Object.prototype.hasOwnProperty.call(lm, "ml_files_sweep_at"), 4000),
+        "sanity: the worker's files sweep stamped local storage before the baseline");
+    await flush();
+    const storageDiff = (before, after) => ({
+        added: Object.keys(after).filter((k) => !Object.prototype.hasOwnProperty.call(before, k)),
+        changed: Object.keys(before).filter((k) => Object.prototype.hasOwnProperty.call(after, k) && JSON.stringify(before[k]) !== JSON.stringify(after[k])),
+        removed: Object.keys(before).filter((k) => !Object.prototype.hasOwnProperty.call(after, k)),
+    });
+    // control: the diff flags an added, a changed and a removed key, so a write the offer makes cannot pass silently
+    assert.deepEqual(storageDiff({ a: 1, b: 2 }, { a: 9, b: 2, c: 3 }), { added: ["c"], changed: ["a"], removed: [] });
+    assert.deepEqual(storageDiff({ a: 1, b: 2 }, { b: 2 }), { added: [], changed: [], removed: ["a"] });
+    const storageBefore = plain(lm);
     const logBefore = (await w.log()).length;
 
     const nm1 = `au1_${gen(6)}`;
@@ -920,7 +944,8 @@ test("4d: authority fields on an offered tool are dropped and never held; offers
         assert.ok(!(k in held2[0]), `authority field "${k}" reached the held copy`);
     }
     assert.equal(policiesOf(), policiesBefore, "an offer changed the policy store");
-    assert.equal(JSON.stringify(w.bg.localStore), storageBefore, "an offer wrote chrome.storage.local");
+    assert.deepEqual(storageDiff(storageBefore, plain(lm)), { added: [], changed: [], removed: [] },
+        "an offer added, changed or removed a chrome.storage.local key");
     assert.equal((await w.log()).length, logBefore, "an offer wrote a run-log record");
 });
 
