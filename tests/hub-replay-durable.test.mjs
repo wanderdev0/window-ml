@@ -167,7 +167,9 @@ async function world() {
     const to = { principal: runtime.principal, agreementKey: runtime.agreement.publicKey };
     const statuses = [];
     const online = () => statuses.filter((s) => s.state === "online").length;
-    const store = { saved: null, gate: null };
+    const store = { saved: null };
+    // Every runtime started here, stopped by `close` however the test ended: one left running reconnects forever.
+    const started = [];
     /** A runtime over the record as last WRITTEN; `onSave` can hold a write (the worker dying before it lands). */
     const startRuntime = async (onSave = null) => {
         const side = { commands: [], localIds: ["local"], list: () => [], watch: () => () => {}, async command(c) { side.commands.push(c); return { ok: true, data: { mode: "steer" } }; } };
@@ -176,7 +178,9 @@ async function world() {
         const rt = new HubRuntime({ membership, side, devices, signer: runtime.identity, connect: () => HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME }), onStatus: (s) => statuses.push(s) });
         const running = rt.run();
         await poll("runtime online", () => online() > before);
-        return { side, stop: async () => { rt.stop(); await running; } };
+        const handle = { side, stopped: false, stop: async () => { if (handle.stopped) return; handle.stopped = true; rt.stop(); await running; } };
+        started.push(handle);
+        return handle;
     };
     const client = await HubClient.connect({ ...common, ...admin, role: Role.ROLE_CLIENT });
     const events = [];
@@ -196,15 +200,15 @@ async function world() {
     const cmd = (text = "hello") => ({ type: "session.send", session: { runtime: hex(runtime.principal), hash: "aaaa0001" }, text });
     /** A fresh command sent AFTER a replay and waited for: the replay, delivered first, has been admitted or refused by then. */
     const fence = async () => { const f = await send(cmd("fence")); return answerTo(f.nonce, 5000); };
-    return { store, startRuntime, send, replay, answerTo, answers, cmd, fence, close: () => { try { client.close(); } catch { /* */ } hub.stop(); } };
+    return { store, startRuntime, send, replay, answerTo, answers, cmd, fence, close: async () => { try { client.close(); } catch { /* */ } for (const r of started) await r.stop(); hub.stop(); } };
 }
 
 test("order: the handler does not run until the mark is written; a worker that dies first leaves the command to run ONCE, on the replay", { ...LIVE }, async () => {
     const w = await world();
-    let r2 = null;
+    let release = () => {};
     try {
-        let release;
         const held = new Promise((_, reject) => { release = reject; });
+        held.catch(() => {});   // released on every path; only the held write is meant to see it
         let pending = false;
         // Hold only the write that carries an admitted mark (presence writes the allowlist too, and goes through).
         const r1 = await w.startRuntime(async (st) => { if (Object.keys(st.admitted ?? {}).length) { pending = true; await held; } });
@@ -214,7 +218,7 @@ test("order: the handler does not run until the mark is written; a worker that d
         // The worker is replaced before its write landed: the new one reads the record as last written.
         await r1.stop();
         assert.equal(Object.keys(w.store.saved?.admitted ?? {}).length, 0, "no mark was written");
-        r2 = await w.startRuntime();
+        const r2 = await w.startRuntime();
         w.replay(s.sealed);
         const answered = await w.answerTo(s.nonce, 5000);
         assert.equal(answered?.ok, true, `the replay is the command's first run: ${JSON.stringify(answered)}`);
@@ -224,16 +228,15 @@ test("order: the handler does not run until the mark is written; a worker that d
         const runs = [...r1.side.commands, ...r2.side.commands].filter((c) => c.text === "hello").length;
         assert.equal(runs, 1, "the command ran once across both workers, and the further replay ran nothing");
     } finally {
-        if (r2) await r2.stop();
-        w.close();
+        release(new Error("the test ended"));
+        await w.close();
     }
 });
 
 test("unsaved: a mark that cannot be written runs nothing, answers 'send it again', and a replay of that seal runs nothing either", { ...LIVE }, async () => {
     const w = await world();
-    let r = null;
     try {
-        r = await w.startRuntime(async (st) => { if (Object.keys(st.admitted ?? {}).length) throw new Error("disk full"); });
+        const r = await w.startRuntime(async (st) => { if (Object.keys(st.admitted ?? {}).length) throw new Error("disk full"); });
         const s = await w.send(w.cmd());
         const answered = await w.answerTo(s.nonce, 5000);
         assert.deepEqual(answered, { ok: false, error: { code: "unavailable", message: "the runtime could not record this command; send it again" } });
@@ -244,7 +247,6 @@ test("unsaved: a mark that cannot be written runs nothing, answers 'send it agai
         assert.equal(r.side.commands.length, 0, "nothing retries the same seal: no path runs it after the refusal");
         assert.equal(w.answers(s.nonce), 1, "the seal was answered once, the replay not at all");
     } finally {
-        if (r) await r.stop();
-        w.close();
+        await w.close();
     }
 });
