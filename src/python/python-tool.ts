@@ -164,7 +164,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
             }
             if (tableNote) tableNote += "\n";
             // How a cell's answer becomes what the model reads: the call's own return, and a detached cell's late result.
-            const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
+            const formatBody = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
                 // Cap stdout/value/error fed back to the model so a runaway result (e.g. a
                 // string-concat blowup) can't flood the context — with a "[+N truncated]" note.
                 // Past the ceiling the model is told AFTER its clip, and the panel's last line says the same (output-clip.ts).
@@ -303,6 +303,14 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 // string that is LaTeX itself (`LOOKS_LATEX`, for a model that returns `sympy.latex(expr)`).
                 if (parts.latex) return done(`${pre}${text}`, parts);
                 return done(`${pre}${text}${castHint}${nullWarn}`, valueOut(v));
+            };
+            // The cell's edits to the session's files (FILE_ATTACHMENTS.md, "A cell's edits as diffs"): one line the worker
+            // built from the masked edits, at the end of whatever the cell's answer reads as, on every path.
+            const format = async (r: PyExecResult, verify: boolean): Promise<string | ToolResult> => {
+                const out = await formatBody(r, verify);
+                const line = (r as { filesLine?: unknown }).filesLine;
+                if (typeof line !== "string" || !line) return out;
+                return typeof out === "string" ? `${out}\n\n${line}` : { ...out, content: `${out.content}\n\n${line}` };
             };
             // A worker-hosted run's cell may DETACH past its lease (sw-python-task.ts): its result then comes back later,
             // through this same formatter, as a task's text, with what the step would have kept: the fuller capture a pointer
