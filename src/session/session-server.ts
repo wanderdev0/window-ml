@@ -367,6 +367,14 @@ export class SessionServer {
         return row;
     }
 
+    /** Set or clear the tab a page crash ended a session's last turn on, and tell every client. Returns the new row, or
+     *  null when nothing changed. */
+    crashed(hash: string, crashed: { tabId: number } | null): SessionSummary | null {
+        const row = this.index.setCrashed(hash, crashed);
+        if (row) this.broadcastIndex({ type: "upsert", session: row });
+        return row;
+    }
+
     /** Every session a connected page is subscribed to: what someone is looking at right now, which the saved-session
      *  store never evicts from under them. */
     subscribed(): string[] {

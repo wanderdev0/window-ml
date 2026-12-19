@@ -118,6 +118,26 @@ export function relayDebugEvent(tabId: number, by: DebugWriter, event: unknown, 
     if (ports) for (const p of ports) { try { p.postMessage({ __mlDebug: event }); } catch { /* port closing */ } }
 }
 
+/**
+ * Post one event to a tab's open DevTools and side panels only: kept in no ring, so no replay hands it on and a panel
+ * that connects later gets the state from {@link setFeedInitEvents}'s reader instead (an `agent-crashed`).
+ * @param tabId the tab
+ * @param event the event
+ */
+export function postToFeedPorts(tabId: number, event: unknown): void {
+    const ports = devtoolsPorts.get(tabId);
+    if (ports) for (const p of ports) { try { p.postMessage({ __mlDebug: event }); } catch { /* port closing */ } }
+}
+
+let feedInitEvents: ((tabId: number) => unknown[]) | null = null;   // state: plumbing
+
+/**
+ * Set what a panel connecting to a tab is sent after the ring's replay: events built from state held elsewhere (the
+ * session rows' `crashed`, sw-crash-rows.ts), never kept in the ring.
+ * @param f the reader, or null
+ */
+export function setFeedInitEvents(f: ((tabId: number) => unknown[]) | null): void { feedInitEvents = f; }
+
 // A fresh page mount (shell remount → ML_DEBUG_RESET) clears the buffer AND tells any
 // connected panel to drop its stale sessions — the panel's app outlives a page reload, so
 // without this it keeps the prior load's data while new events pile on under it.
@@ -164,6 +184,7 @@ export function serveDevtoolsPort(port: chrome.runtime.Port): void {
             if (!set) { set = new Set(); devtoolsPorts.set(tid, set); }
             set.add(port);
             port.postMessage({ replay: ringEvents(tid) });   // catch a late-opened panel up
+            for (const ev of feedInitEvents?.(tid) ?? []) { try { port.postMessage({ __mlDebug: ev }); } catch { /* port closing */ } }
         }
     });
     port.onDisconnect.addListener(() => {

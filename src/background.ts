@@ -52,6 +52,7 @@ import { costCalls } from "./sw/sw-prices";
 import { sessionFakeForms } from "./sw/sw-fake-key";   // code reads a stored table faked (ruling 133)
 import { PendingApprovalDescriptor, pendingApprovals, externallyResolvable, externalApprovals, resolveApproval, fetchConsent, credFetchGrants, senderTrust, serverToolKey, tabGrants } from "./sw/sw-consent";
 import { syncPresence, isVisible, presence, injectRunTools, injectPageScripts, SITE_REQUESTS_KEY } from "./sw/sw-presence";
+import { reloadCrashed } from "./sw/sw-crash-reload";   // the Reload beside a turn a page crash ended
 import { isExtensionSender, senderFacts, editSiteAccess, pageRefusal, agentRefusal, readSiteLists, selfApprovalFacts, senderSelfApproves, siteLevels, siteSchemaReady, upgradeNotice, dismissUpgradeNotice } from "./sw/sw-site-access";
 import { policiesReady, forgetRunPolicies, addGlobalPolicy, editPolicy, removePolicy, policyView, sessionPolicies, removeFromSession, isFilesRule } from "./sw/sw-policies";
 import { POLICY_LABEL_MAX, POLICY_SOURCE_MAX } from "./sw/policy-valid";
@@ -1541,6 +1542,11 @@ function route(message: any, sender: chrome.runtime.MessageSender, sendResponse:
         // `probe` (the installer guide's "Check again") says hello to the host whatever the settings say; nothing more.
         const probe = (message.payload as { probe?: unknown } | undefined)?.probe === true;
         (probe ? probeShell() : refresh ? refreshShell() : shellStatusRead()).then((data) => sendResponse({ data }), (e) => sendResponse({ error: String((e as Error)?.message || e) }));
+        return true;
+
+    } else if (message.type === "RELOAD_CRASHED") {
+        // The Reload beside a turn a page crash ended (sw-crash-reload.ts): the handler checks the sender and the session.
+        reloadCrashed(message.payload, sender).then(sendResponse, (e) => sendResponse({ error: String((e as Error)?.message || e) }));
         return true;
 
     } else if (message.type === "SESSION_TITLE") {

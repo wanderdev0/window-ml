@@ -106,7 +106,10 @@ export function rehome<T>(value: T, from: ReadonlySet<string>, to: string): T {
     if (!value || typeof value !== "object") return value;
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        out[k] = k === "runtime" && typeof v === "string" && from.has(v) ? to : rehome(v, from, to);
+        out[k] = k === "runtime" && typeof v === "string" && from.has(v) ? to
+            // A row's crashed tab is this browser's to reload: what leaves says only that the turn ended on a crash.
+            : k === "crashed" && v && typeof v === "object" && !Array.isArray(v) ? true
+            : rehome(v, from, to);
     }
     return out as T;
 }
@@ -331,7 +334,7 @@ export class HubRuntime {
             }
             try {
                 result = await this.opts.side.command(rehome(command, new Set([principal]), localId), {
-                    via: "hub", scopes: granted,
+                    via: "hub", scopes: granted, principal: hex(opened.from),
                     resultBytes: Math.max(0, client.limits.maxPayloadBytes - (await client.resultOverhead(replyTo(opened))) - 64),
                     hubPayloadBytes: client.limits.maxPayloadBytes,
                 });
