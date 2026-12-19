@@ -782,6 +782,9 @@ export type CommandType = Command["type"];
  *  checked against. Absent for this browser, which holds every scope, and from a caller that did not say. */
 export interface CommandFrom {
     via: "this browser" | "hub"; scopes?: readonly Scope[];
+    /** Over a hub: the sender's device id as its seal verified (hex). Set by the RUNTIME, never read from a command;
+     *  what the dedupe table keys a sender's `idempotencyKey` by (send-dedupe.ts). */
+    principal?: string;
     /** Over a hub: the most UTF-8 bytes the answer's JSON may take and still fit one hub payload once sealed. Set by
      *  the RUNTIME from the hub's own limit, never read from a command; a handler that can answer in parts (a
      *  `session.backfill` page) cuts its answer to it. */

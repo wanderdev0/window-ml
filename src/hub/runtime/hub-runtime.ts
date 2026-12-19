@@ -331,7 +331,7 @@ export class HubRuntime {
             }
             try {
                 result = await this.opts.side.command(rehome(command, new Set([principal]), localId), {
-                    via: "hub", scopes: granted,
+                    via: "hub", scopes: granted, principal: hex(opened.from),
                     resultBytes: Math.max(0, client.limits.maxPayloadBytes - (await client.resultOverhead(replyTo(opened))) - 64),
                     hubPayloadBytes: client.limits.maxPayloadBytes,
                 });

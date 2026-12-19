@@ -26,6 +26,7 @@ import { holdsShownMarker } from "../secret-scrub";
 import { imageHeader } from "./image-header";
 import { isFilePath } from "./mount-path";
 import { thumbRefusal, THUMB_SENTENCE, type FilesThumbAnswer } from "./files-thumb-serve";
+import { handedOn } from "./send-dedupe";
 
 
 /** What `session.unarchive` answers when a live session already holds the archived one's id: nothing was moved. */
@@ -387,7 +388,7 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
         if (t.error) return t.error;
         try {
             const outcome = await deps.toPage(t.tabId, action, { hash, ...body }, origin);
-            if (outcome === "no-answer") return fail("unavailable", "the page this session runs on did not answer; it may still be loading");
+            if (outcome === "no-answer") return handedOn(fail("unavailable", "the page this session runs on did not answer; it may still be loading"));
             return outcome;
         } catch (e) {
             // A worker-built run's turn refused its images before anything was sent (vision not known, no reader).
@@ -398,7 +399,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (e instanceof PlacementRefused) return fail("forbidden", e.message);
             // The secrets it is scrubbed against could not be read (ruling 44): held, with the reason.
             if (e instanceof TurnUnreadable) return fail("unavailable", e.message);
-            return fail("unavailable", "the page this session ran on is not reachable (reloaded, or the extension cannot run there)");
+            // Anything else threw while it was being handed on: it may have arrived (send-dedupe.ts `handedOn`).
+            return handedOn(fail("unavailable", "the page this session ran on is not reachable (reloaded, or the extension cannot run there)"));
         }
     };
 
@@ -597,7 +599,8 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
             if (r.error?.includes(VISION_UNKNOWN_REFUSAL)) return fail("unsupported", VISION_UNKNOWN_REFUSAL);
             if (r.error) return fail("failed", r.error);
             if (r.outcome === "none") return fail("failed", "the page did not start a run");
-            return fail("unavailable", "the page did not answer; it may still be loading, or the extension cannot run there");
+            // Asked and not answered: the run may have started, so a repeat under its key is answered, not run.
+            return handedOn(fail("unavailable", "the page did not answer; it may still be loading, or the extension cannot run there"));
         },
 
         /**
