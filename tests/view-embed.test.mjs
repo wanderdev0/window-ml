@@ -1,0 +1,189 @@
+// view-embed.test.mjs — the `| view:` embed: the grammar that names a view, the step record that is the only way a view
+// is found (and only when its id is the one minted from it), the check again against the cited output, and the whole
+// fallback with its one line (docs/spec/PROVENANCE_TEMPLATES.md, "Applying a compiled view", "Compile versus fallback"
+// and "State").
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const { splitAnswer, tokenIdsIn } = await import("../src/pointers/answer-tokens.ts");
+const { toolToken } = await import("../src/util.ts");
+const { viewId } = await import("../src/view/view-id.ts");
+const { findViewRecord, drawViewEmbed, viewNotInSession, viewPastCap, VIEW_EMBEDS_PER_ANSWER, VIEW_WHY_MAX_CHARS } = await import("../src/view/view-embed.ts");
+const { withoutPageCuts, withoutPageWhy } = await import("../src/event-admission.ts");
+const { VIEW_DOCS_EXAMPLE } = await import("../src/tools/tool-details.ts");
+
+const RUN = "a1b2c3d4";
+const HANDLE_STEP = 2, COMPILE_STEP = 3;
+const H = toolToken(RUN, HANDLE_STEP);
+const TPL = "({ data }) => <List>{data.hotels.map(h => <Li key={h.name}><Link href={h.url}>{h.name}</Link> {h.price}</Li>)}</List>";
+const VALUE = VIEW_DOCS_EXAMPLE.value;
+
+/** The record the run host writes for a compile at `seq`, place `n`. */
+const record = (seq, n = 0, template = TPL, handle = `@tool:${H}`) => ({ view: viewId({ runHash: RUN, seq, n }, template, handle), template, handle, n });
+const hex = (r) => r.view.slice("@view:".length);
+const steps = (...recs) => [{ seq: HANDLE_STEP }, { seq: COMPILE_STEP, views: recs }];
+
+// --- the grammar: which spellings of `| view:` name a view, and which stay prose ---
+
+test("an embed of an output by its id with `| view:<id>` is one token carrying the view; the cast word forms are unchanged", () => {
+    const v = hex(record(COMPILE_STEP));
+    const segs = splitAnswer(`Hotels:\n\n![the hotels](@tool:${H} | view:${v})\n`);
+    const tok = segs.find((s) => s.kind === "token");
+    assert.equal(tok.view, v);
+    assert.equal(tok.id, H);
+    assert.equal(tok.embed, true);
+    assert.equal(tok.fmt, undefined);
+    assert.equal(splitAnswer(`![v](@tool:${H}:out|view:${v})`).find((s) => s.kind === "token")?.view, v, "the out slot and no spaces");
+    assert.equal(splitAnswer(`![v](@tool:${H} | raw)`).find((s) => s.kind === "token")?.fmt, "raw");
+});
+
+test("every other spelling of `| view:` is no token: the link form, `:in`, an alias, a bad check character, case, a second cast, no id, an over-long id", () => {
+    const v = hex(record(COMPILE_STEP));
+    const badCheck = v.slice(0, 6) + (v[6] === "0" ? "1" : "0");
+    const forms = [
+        `[link](@tool:${H} | view:${v})`,
+        `![in](@tool:${H}:in | view:${v})`,
+        `![alias](@tool:exec | view:${v})`,
+        `![bad](@tool:${H} | view:${badCheck})`,
+        `![case](@tool:${H} | VIEW:${v})`,
+        `![case](@tool:${H} | View:${v})`,
+        `![two](@tool:${H} | view:${v} | raw)`,
+        `![none](@tool:${H} | view:)`,
+        `![long](@tool:${H} | view:${v}0)`,
+        `![lookalike](@tool:${H} | viеw:${v})`,
+    ];
+    for (const md of forms) {
+        const segs = splitAnswer(md, (n) => n === "exec");
+        assert.ok(segs.every((s) => s.kind === "prose"), `stays prose: ${md}`);
+        assert.equal(tokenIdsIn(md).size, 0, `names no output: ${md}`);
+    }
+});
+
+test("a view embed inside code is being explained, not drawn", () => {
+    const v = hex(record(COMPILE_STEP));
+    for (const md of ["`![x](@tool:" + H + " | view:" + v + ")`", "```\n![x](@tool:" + H + " | view:" + v + ")\n```"]) {
+        assert.ok(splitAnswer(md).every((s) => s.kind === "prose"), md);
+    }
+});
+
+// --- finding the view: the step's record, and only when the id is what it mints ---
+
+test("the view is found from a step's record when its id is the one minted from the run, the seq, the place, the template and the handle", () => {
+    const r = record(COMPILE_STEP);
+    assert.deepEqual(findViewRecord(steps(r), RUN, hex(r)), r);
+});
+
+test("RECOMPUTE IS THE AUTHORITY: a record whose id is not the one it mints finds nothing", () => {
+    const r = record(COMPILE_STEP);
+    const other = record(COMPILE_STEP, 0, "({ data }) => <Text>{data.name}</Text>");
+    // The id of one compile, carried on a record holding another template: the drawn template would not be the compiled one.
+    assert.equal(findViewRecord(steps({ ...other, view: r.view }), RUN, hex(r)), null);
+    // The right record on another step, at another place, in another run.
+    assert.equal(findViewRecord([{ seq: COMPILE_STEP + 1, views: [r] }], RUN, hex(r)), null);
+    assert.equal(findViewRecord(steps({ ...r, n: 1 }), RUN, hex(r)), null);
+    assert.equal(findViewRecord(steps(r), "ffffffff", hex(r)), null);
+    // No seq, no record, a malformed record.
+    assert.equal(findViewRecord([{ views: [r] }], RUN, hex(r)), null);
+    assert.equal(findViewRecord([{ seq: COMPILE_STEP }], RUN, hex(r)), null);
+    assert.equal(findViewRecord([{ seq: COMPILE_STEP, views: [{ ...r, template: 7 }] }], RUN, hex(r)), null);
+});
+
+test("an id no step recorded (a forged one, a step saved before the record existed) is not in this session", () => {
+    const r = record(COMPILE_STEP);
+    assert.equal(findViewRecord([{ seq: HANDLE_STEP }, { seq: COMPILE_STEP, tool: "compile_view", result: `compiled ${r.view} for @tool:${H}` }], RUN, hex(r)), null,
+        "a result's text names the view, and is not a record");
+    assert.equal(viewNotInSession(hex(r)), `view ${r.view} is not in this session, shown as plain output`);
+});
+
+test("a rerun step compiling a different template mints a different id, and the old embed still finds the old view", () => {
+    const first = record(COMPILE_STEP);
+    const rerun = record(COMPILE_STEP + 2, 0, "({ data }) => <Stack>{data.hotels.map(h => <Text>{h.name}</Text>)}</Stack>");
+    assert.notEqual(first.view, rerun.view);
+    const all = [...steps(first), { seq: COMPILE_STEP + 2, views: [rerun] }];
+    assert.equal(findViewRecord(all, RUN, hex(first)).template, TPL);
+    assert.equal(findViewRecord(all, RUN, hex(rerun)).template, rerun.template);
+    // Two compiles in one cell differ by place.
+    const a = record(COMPILE_STEP, 0), b = record(COMPILE_STEP, 1);
+    assert.notEqual(a.view, b.view);
+    assert.equal(findViewRecord(steps(a, b), RUN, hex(b)).n, 1);
+});
+
+// --- drawing: the check again, and the whole fallback ---
+
+/** Every cell of a drawn tree, in order. */
+const cells = (n) => ("name" in n ? [...Object.values(n.attrs), ...n.children.flatMap(cells)] : [n]);
+
+test("the view draws against the output it was compiled for, each copied value marked by its class", () => {
+    const r = record(COMPILE_STEP);
+    const out = drawViewEmbed(r, hex(r), JSON.stringify(VALUE));
+    assert.ok("drawn" in out, out.why);
+    const v = cells(out.drawn).filter((c) => c.cls === "verbatim").map((c) => c.text);
+    assert.deepEqual(v, ["https://example.com/a", "Ambra", "89", "https://example.com/b", "Borgo", "120"]);
+});
+
+test("A LATER HANDLE OF THE SAME SHAPE MAY STAND IN: another output with the keys the view reads draws, with its own values", () => {
+    const r = record(COMPILE_STEP);
+    const later = { hotels: [{ name: "Corte", price: 75, url: "https://example.com/c", stars: 4 }] };
+    const out = drawViewEmbed(r, hex(r), JSON.stringify(later));
+    assert.ok("drawn" in out, out.why);
+    assert.deepEqual(cells(out.drawn).filter((c) => c.cls === "verbatim").map((c) => c.text), ["https://example.com/c", "Corte", "75"]);
+});
+
+test("one that does not fit is drawn as plain output, whole, with the line naming the path and the kind and no value", () => {
+    const r = record(COMPILE_STEP);
+    const secret = "s3cr3t-value-9f";
+    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: secret, price: 1, link: "https://example.com/x" }] }));
+    assert.ok("why" in out);
+    assert.match(out.why, /^view @view:[0-9a-f]{7} does not fit this output \(.*url.*\), shown as plain output$/s);
+    assert.ok(!out.why.includes(secret) && !out.why.includes("example.com/x"), out.why);
+    assert.ok(!("drawn" in out));
+});
+
+test("a later value whose link slot is no http(s) URL does not fit: javascript:, data:, a relative path", () => {
+    const r = record(COMPILE_STEP);
+    for (const url of ["javascript:alert(1)", "data:text/html,<b>x</b>", "/rel/path", "JAVASCRIPT:alert(1)"]) {
+        const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [{ name: "n", price: 1, url }] }));
+        assert.ok("why" in out, url);
+        assert.ok(!out.why.includes(url), out.why);
+    }
+});
+
+test("a saved copy that is cut or is not one JSON value is drawn as plain output", () => {
+    const r = record(COMPILE_STEP);
+    const whole = JSON.stringify(VALUE);
+    for (const text of [whole.slice(0, whole.length - 5), `${whole}\n[stored: 1,204 more characters]`, "", undefined]) {
+        const out = drawViewEmbed(r, hex(r), text);
+        assert.equal(out.why, `this output's saved copy is not one whole JSON value, so view ${r.view} is shown as plain output`);
+    }
+});
+
+test("the line quotes at most VIEW_WHY_MAX_CHARS of a check error, so a value's long hostile key names stay bounded", () => {
+    const r = record(COMPILE_STEP);
+    const keys = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`${"k".repeat(60)}${i}<b>`, 1]));
+    const out = drawViewEmbed(r, hex(r), JSON.stringify({ hotels: [keys] }));
+    assert.ok("why" in out);
+    const quoted = out.why.slice(out.why.indexOf("(") + 1, out.why.lastIndexOf(")"));
+    assert.ok(quoted.length <= VIEW_WHY_MAX_CHARS + 1, `${quoted.length}`);
+});
+
+test("a template this version no longer compiles is drawn as plain output", () => {
+    const bad = { ...record(COMPILE_STEP, 0, "({ data }) => <Marquee>{data.name}</Marquee>") };
+    const out = drawViewEmbed(bad, hex(bad), JSON.stringify({ name: "x" }));
+    assert.equal(out.why, `view ${bad.view} does not compile in this version, shown as plain output`);
+});
+
+test("past VIEW_EMBEDS_PER_ANSWER the line says so", () => {
+    assert.equal(VIEW_EMBEDS_PER_ANSWER, 20);
+    assert.equal(viewPastCap("a59a260"), "this answer embeds more than 20 views, so view @view:a59a260 is shown as plain output");
+});
+
+// --- admission: only the worker's run host writes the record ---
+
+test("a page's step event loses its `views`, on the worker's admission and the in-page shell's", () => {
+    const r = record(COMPILE_STEP);
+    const ev = { kind: "agent-step", step: 3, seq: COMPILE_STEP, tool: "exec", result: "ok", views: [r] };
+    assert.equal("views" in withoutPageWhy(ev), false);
+    assert.equal("views" in withoutPageCuts(ev), false);
+    assert.equal(withoutPageCuts(ev).result, "ok");
+    assert.deepEqual(ev.views, [r], "the event itself is untouched");
+});

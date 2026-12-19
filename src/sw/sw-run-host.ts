@@ -18,7 +18,7 @@ import { dynamicToolCall } from "./sw-ml-dynamic";
 import { sessionFakeForms } from "./sw-fake-key";
 import { pipeStages } from "../pointers/token-pipe";
 import { recordRunLog, runLog } from "./sw-run-log";
-import { cutSnapshot, forModel, forModelHistory, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
+import { cutSnapshot, forModel, forModel as scrubForModel, forModelHistory, forPage, forLive, forPerson, forStored, forTurn, redactedNote, withAsIs } from "./sw-scrub";
 import { withSecretsPointer, withSecretsAtMark, withSecretsAtTurn } from "../tools/secrets-docs-arm";
 import { carryCuts, shiftCuts } from "../secret-registry";
 import { eventsForRun, type RunLogEvent } from "../log/run-log";
@@ -84,7 +84,7 @@ import { pageParentKey } from "../session/page-session-key";
 import { drawStoredPages } from "./sw-attach";
 import { claimValue, runMayClaim, valueHolders, readStoredBytes, readStoredColumns, readStoredText, withHeldValuesOnly } from "./sw-values";
 import { isoServer, type IsoAnswer, type IsoDeps } from "./iso-channel";
-import { compileView, heldValues, viewCallFor, type HeldValues } from "./sw-view-compile";
+import { compileView, heldValues, viewCallFor, viewRecordOf, type HeldValues } from "./sw-view-compile";
 import { compileViewTool, COMPILE_VIEW_NOT_RUN, COMPILE_VIEW_PAGE_RUN } from "../tools/compile-view-tool";
 import { defineTool } from "../ml/ml-tool-factories";
 import { fsCallFor, withNoSpace } from "./sw-fs-call";
@@ -1764,7 +1764,13 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                         if (!call) return { result: COMPILE_VIEW_NOT_RUN };
                         const mint = { runHash: runId, seq: seqBase + call.seq, n: 0 };
                         const held = runHeldValues(runId);
-                        try { return { result: await compileViewTool(defineTool, { compile: (t, h) => compileView(t, h, mint, held) }).run(args) as string }; }
+                        // The step's saved record of the view, for the sidebar's `| view:` embed (ViewRecord): written here only.
+                        let record: Promise<import("../contract").ViewRecord | null> = Promise.resolve(null);
+                        try {
+                            const result = await compileViewTool(defineTool, { compile: async (t, h) => { const r = await compileView(t, h, mint, held); record = viewRecordOf(r, t, h, 0, scrubForModel); return r; } }).run(args) as string;
+                            const v = await record;
+                            return { result, ...(v ? { views: [v] } : {}) };
+                        }
                         catch (e) { return { result: `Error: ${(await forPage({ error: (e as Error)?.message || String(e) })).error}` }; }
                     }
                     // Routed for the page that built the run: sent only while the run is still the page's (`sendTool`).
@@ -1817,7 +1823,10 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             const fsCall = execNames(js).fs ? fsCallFor(runId) : undefined;
                             // ml.view, for a script that names it: compiles against THIS run's own handles, minted at this step
                             // (sw-view-compile.ts). Its answer carries no value; an error crosses scrubbed, as ml.sh's does.
-                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId)) : undefined;
+                            // Each view the cell compiles is recorded on the step (ViewRecord), by this host only.
+                            const viewRecords: Promise<import("../contract").ViewRecord | null>[] = [];
+                            const viewCall = execNames(js).view && call ? viewCallFor({ runHash: runId, seq: seqBase + call.seq }, runHeldValues(runId),
+                                (r, t, h, k) => { viewRecords.push(viewRecordOf(r, t, h, k, scrubForModel)); }) : undefined;
                             const view = viewCall ? async (template: string, handle: string): Promise<IsoAnswer> => {
                                 try { return { ok: await viewCall(template, handle) }; }
                                 catch (e) { return { error: (await forPage({ error: (e as Error)?.message || String(e) })).error }; }
@@ -1855,7 +1864,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                                 ...(snap && execNames(js).current ? { current: async () => withMounts(await withTasks(withPolicies(withRuntime(await withEnv(await withUserWatches(snap({ model: modelNow(), log: eventsForRun(await runLog.all(), runId) })), tabId, !!p.autoApproveReadonly, !byWorker(), runId)), runId), runId), runId, byWorker() && namesMounts(js)) } : {}),
                             }).finally(() => fsCall?.end());
                             // A reading taken after a wait for the person is not simultaneous with one taken before: say so.
-                            const spaced = { ...out, result: withNoSpace(out.result, fsCall?.noSpace()) };
+                            const views = (await Promise.all(viewRecords)).filter((v): v is import("../contract").ViewRecord => !!v);
+                            const spaced = { ...out, result: withNoSpace(out.result, fsCall?.noSpace()), ...(views.length ? { views } : {}) };
                             return shWaited >= 1000 ? { ...spaced, result: `${spaced.result}\n(ml.sh waited ${Math.round(shWaited / 1000)} s for the person to approve.)` } : spaced;
                                 },
                             });

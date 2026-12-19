@@ -1,0 +1,88 @@
+// view-embed.ts — a `| view:` embed in an answer, resolved: the view a step of this run recorded, checked again against
+// the output the embed cites, and drawn, or the one line saying why it is shown as plain output instead.
+
+// docs/spec/PROVENANCE_TEMPLATES.md, "Applying a compiled view", "Compile versus fallback" and "State". Pure, so the
+// sidebar, the chat page and the tests draw the same thing. The authority for which view an id names is the id itself:
+// a step's record counts only when `viewId` mints exactly that id from the run's hash, the step's seq, the record's
+// place, template and handle, so neither a result's text nor a model-written id can make a view. A view is drawn
+// whole or not at all: any doubt (the saved copy is cut or is not JSON, the template no longer compiles, the value no
+// longer fits) falls back to the output as the answer draws it without the cast.
+
+import type { ViewRecord } from "../contract/contract-view";
+import { checkTemplate } from "./view-compile";
+import { viewId } from "./view-id";
+import { checkAgainst } from "./view-value";
+import { errorLine } from "./view-outline";
+import { renderView, type Drawn } from "./view-render";
+
+/** How many `| view:` embeds one answer draws as views; past it, each further one is drawn as plain output. Bounds what
+ *  one answer costs to draw: each view draws at most `VIEW_MAX_ITEMS` items per iteration. PROVISIONAL (the spec's
+ *  "Caps"), measured in tests/view-embed-cost.test.mjs. */
+export const VIEW_EMBEDS_PER_ANSWER = 20;
+
+/** The longest reason a fallback line quotes from a check error, in UTF-16 code units: an error names key names, and a
+ *  value's keys are a page's text. */
+export const VIEW_WHY_MAX_CHARS = 200;
+
+/** A step as the resolver reads it: its sequence number and the views its host recorded. */
+export interface StepWithViews {
+    seq?: number;
+    views?: readonly ViewRecord[];
+}
+
+/**
+ * The record of the view an embed names, from this run's own steps: the one whose id is what `viewId` mints from it.
+ * @param {readonly StepWithViews[]} steps The run's steps.
+ * @param {string} runHash The run's hash, as the worker minted with it.
+ * @param {string} id The view id the embed wrote, without `@view:`.
+ * @returns {ViewRecord | null} The record, or null when no step of the run compiled that view.
+ */
+export function findViewRecord(steps: readonly StepWithViews[], runHash: string, id: string): ViewRecord | null {
+    const want = `@view:${id}`;
+    for (const s of steps) {
+        if (typeof s.seq !== "number" || !Array.isArray(s.views)) continue;
+        for (const r of s.views) {
+            if (!r || r.view !== want || typeof r.template !== "string" || typeof r.handle !== "string" || typeof r.n !== "number") continue;
+            if (viewId({ runHash, seq: s.seq, n: r.n }, r.template, r.handle) === want) return r;
+        }
+    }
+    return null;
+}
+
+/** What drawing an embed answers: the drawn view, or the reason it is shown as plain output. */
+export type EmbedDraw = { drawn: Drawn } | { why: string };
+
+/** The fallback line for an id no step of this run compiled. */
+export const viewNotInSession = (id: string): string => `view @view:${id} is not in this session, shown as plain output`;
+/** The fallback line for an answer past `VIEW_EMBEDS_PER_ANSWER`. */
+export const viewPastCap = (id: string): string =>
+    `this answer embeds more than ${VIEW_EMBEDS_PER_ANSWER} views, so view @view:${id} is shown as plain output`;
+
+/** A check error cut to `VIEW_WHY_MAX_CHARS`, never inside a surrogate pair. */
+function capWhy(s: string): string {
+    if (s.length <= VIEW_WHY_MAX_CHARS) return s;
+    let end = VIEW_WHY_MAX_CHARS;
+    if (/[\uD800-\uDBFF]/.test(s[end - 1])) end--;
+    return `${s.slice(0, end)}…`;
+}
+
+/**
+ * Draw a recorded view against the output an embed cites, checked again first: the saved copy must be one whole JSON
+ * value and the template must still compile and fit it, or the embed is drawn as plain output with the reason.
+ * @param {ViewRecord} rec The view's record.
+ * @param {string} id The view id, without `@view:`.
+ * @param {string | undefined} text The cited output's saved text.
+ * @returns {EmbedDraw} The drawn view, or why not.
+ */
+export function drawViewEmbed(rec: ViewRecord, id: string, text: string | undefined): EmbedDraw {
+    let value: unknown;
+    try { value = JSON.parse(text ?? ""); }
+    catch { return { why: `this output's saved copy is not one whole JSON value, so view @view:${id} is shown as plain output` }; }
+    const l1 = checkTemplate(rec.template);
+    if (l1.errors.length || !l1.tree) return { why: `view @view:${id} does not compile in this version, shown as plain output` };
+    const l2 = checkAgainst(l1, value);
+    if (l2.errors.length) return { why: `view @view:${id} does not fit this output (${capWhy(errorLine(l2.errors[0]))}), shown as plain output` };
+    // The render throws only where the check passed and it should not have: drawn as plain output, never half drawn.
+    try { return { drawn: renderView(l1.tree, value) }; }
+    catch { return { why: `view @view:${id} could not be drawn, shown as plain output` }; }
+}
