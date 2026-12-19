@@ -10,9 +10,12 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 
+// Session storage keeps the execution log's one key and nothing else, so its records read back and no task row does.
+const RUN_LOG = "ml_run_log";
+const logStore = new Map();
 globalThis.chrome = {
     runtime: { id: "test", sendMessage: async () => ({}), onMessage: { addListener() {} }, getURL: (p) => `chrome-extension://test/${p}` },
-    storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} }, session: { get: async () => ({}), set: async () => {}, remove: async () => {} }, sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} } },
+    storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} }, session: { get: async (k) => (logStore.has(RUN_LOG) && [k].flat().includes(RUN_LOG) ? { [RUN_LOG]: structuredClone(logStore.get(RUN_LOG)) } : {}), set: async (o) => { if (RUN_LOG in o) logStore.set(RUN_LOG, structuredClone(o[RUN_LOG])); }, remove: async () => {} }, sync: { get: async (d) => ({ ...(d ?? {}) }) }, onChanged: { addListener() {} } },
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
@@ -47,6 +50,8 @@ const lastAsk = (c) => c.events.filter((e) => e.kind === "agent-task-ask").at(-1
 /** A gated call from the cell, made under the caller's `seq` (absent: the cell's own). */
 const call = (c, seq = c.seq) => raiseAsk(c.runId, seq, { kind: "fetch", consumer: "fetch", facts: FACTS, task: { id: c.id, arrivedAt: Date.now() } });
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+/** The run's `consent` records of `kind`, as the execution log reads them back. */
+const consentLog = async (runId, kind) => (await globalThis.__mlRunLog.all()).filter((e) => e.run === runId && e.subsystem === "consent" && e.kind === kind);
 
 // --- the numbers the ask draws: the detaching step's, as its step event carries them ---
 
@@ -108,7 +113,33 @@ test("a caller's seq that disagrees with the row's is not the key: the ask is ke
         assert.equal(pendingApprovals.get(`${c.runId}:6#${a.id}`).descriptor.seq, 6, "the card's descriptor names the same seq");
         resolveApproval(`${c.runId}:6#${a.id}`, { approved: true, source: "user" });
         assert.equal((await p).state, "allowed");
+        assert.deepEqual((await consentLog(c.runId, "task-ask")).map((e) => [e.reason, e.detail.seq]), [["allowed", 6]], "the run log names the row's seq too");
     } finally { c.unhost(); }
+});
+
+test("a refused call under a disagreeing seq: its task-ask-refused record names the row's seq, not the caller's", async () => {
+    const c = detachedCell({ onAsk: "refuse" });
+    try {
+        const o = await call(c, 9);
+        assert.equal(o.state, "denied", "positive control: on_ask refuse settles at once");
+        assert.deepEqual((await consentLog(c.runId, "task-ask-refused")).map((e) => e.detail), [{ kind: "fetch", seq: 6, cause: "option" }]);
+    } finally { c.unhost(); }
+});
+
+// --- one run's lookup is that run's ---
+
+test("a call detached in a run with no lookup set is stamped with nothing, while another run's lookup is set", async () => {
+    const a = detachedCell();
+    const b = detachedCell({ steps: null });
+    try {
+        assert.ok(stepsByRun.has(a.runId) && !stepsByRun.has(b.runId), "positive control: only run A has a lookup");
+        const row = taskRowsOf(b.runId).find((r) => r.id === b.id);
+        assert.deepEqual([row.stepNo, row.localStep], [undefined, undefined], "B is not stamped with A's numbers");
+        void call(b);
+        await flush();
+        const ask = lastAsk(b);
+        assert.deepEqual([ask.task.seq, ask.task.step, ask.task.localStep], [6, 6, 6]);
+    } finally { a.unhost(); b.unhost(); }
 });
 
 // --- the closing ask past the 64 names the same step ---

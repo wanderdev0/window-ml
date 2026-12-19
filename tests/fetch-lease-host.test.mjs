@@ -193,3 +193,15 @@ test("a call detached in a run's second turn: the row's stepNo is the transcript
         assert.deepEqual([row.step, row.stepNo, row.localStep], [ev.seq, ev.step, ev.localStep], "FAILS without the stamp, or stamped with the turn's own number as the reveal key");
     } finally { r.release(); await until(() => !r.live()); }
 });
+
+test("the turn's step lookup goes with the turn: a call detached under its seq once the turn has settled is stamped with nothing", T, async () => {
+    let r, during;
+    const seqOf = () => r.events().find((e) => e?.kind === "agent-step" && e.tool === "dereference" && e.seq != null)?.seq;
+    r = await hostRun([() => BOGUS, () => { during = r.bg.context.__mlDetachTaskForTest(r.hash, "ml.sh", undefined, { step: seqOf() }); return "done"; }]);
+    await until(() => r.seen.length >= 2 && !r.live());
+    const after = r.bg.context.__mlDetachTaskForTest(r.hash, "ml.sh", undefined, { step: seqOf() });
+    await until(() => r.rows().some((x) => x.id === after.id));
+    const of = (id) => { const x = r.rows().find((y) => y.id === id); return [x.step, x.stepNo, x.localStep]; };
+    assert.deepEqual(of(during.id), [seqOf(), 1, 1], "positive control: detached while the turn ran, the same seq is stamped");
+    assert.deepEqual(of(after.id), [seqOf(), undefined, undefined], "FAILS when the lookup outlives its turn: a settled turn's numbers stamp a later detach");
+});
