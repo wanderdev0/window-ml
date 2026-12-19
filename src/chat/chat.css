@@ -475,15 +475,16 @@ html, body, #root { height: 100%; }
 /* The model, beside send: the name in the code face, quiet, no box of its own until the pointer finds it. */
 .chat .composer-foot .chint { margin-right: 14px; }
 .chat .composer-foot .chint.gone { margin-right: 0; }
-/* CENTRED WITH THE SEND BUTTON, which is its neighbour and the thing it is read against. It was pinned to the
-   BOTTOM of the row, which looks identical while the field is one line and splits the moment the text wraps —
-   the model name dropping a half-line below a send button that stays where it was. */
 /* THE COMPOSER SLOT (composer-slot.tsx): a stack directly above the box and as wide as it, order 1 at the bottom. A
    chip sits at the start; a `.wide` row takes the whole width. */
 .composer-slot { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: var(--read); width: 100%;
     margin: 0 auto 6px; box-sizing: border-box; padding: 0 4px; }
+/* One item of the composer slot: no wider than the slot, and free to shrink so a long chip label truncates. */
 .composer-slot-item { max-width: 100%; min-width: 0; }
 .composer-slot-item.wide { align-self: stretch; }
+/* CENTRED WITH THE SEND BUTTON, which is its neighbour and the thing it is read against. It was pinned to the
+   BOTTOM of the row, which looks identical while the field is one line and splits the moment the text wraps —
+   the model name dropping a half-line below a send button that stays where it was. */
 .composer-tools { display: flex; align-items: center; flex: 0 1 auto; min-width: 0; }
 /* At most 160px, not 240: a long cloud id (`litellm.anthropic/claude-sonnet-…`) took the room the field needs, and
    the placeholder wrapped onto a second line. The name truncates; the picker shows it whole. */

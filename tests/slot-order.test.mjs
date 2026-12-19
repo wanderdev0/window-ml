@@ -30,6 +30,8 @@ test("an item with no time sorts as the oldest of its kind; equal items fall bac
     assert.deepEqual(keys([{ key: "b", order: 2, at: 1 }, { key: "a", order: 2 }]), ["a", "b"]);
     assert.deepEqual(keys([{ key: "y", order: 2 }, { key: "x", order: 2 }]), ["x", "y"]);
     assert.deepEqual(keys([{ key: "y", order: 2, at: 4 }, { key: "x", order: 2, at: 4 }]), ["x", "y"]);
+    // A missing time is older than even time 0: as 0 it would tie and the key would put "a" first.
+    assert.deepEqual(keys([{ key: "a", order: 2, at: 0 }, { key: "z", order: 2 }]), ["z", "a"]);
 });
 
 // --- growing ---
