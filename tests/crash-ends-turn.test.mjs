@@ -33,6 +33,7 @@ for (const [i, payload] of [
     [2, { geometry: {} }],
     [3, { pageRead: {} }],
     [4, { name: "answer", answerSelect: {} }],
+    [5, { answerSelect: {} }],
 ]) {
     test(`a crashed send of ${JSON.stringify(payload)} rejects crashed and latches the tab for the run`, async () => {
         const runId = `latch-run-${i}`, tabId = 100 + i;
@@ -57,6 +58,24 @@ test("a run's finish on a crashed tab rejects but latches nothing; a message wit
     assert.equal(pageCallRun(null), undefined);
     const e2 = await send(110, { name: "pageInfo" });
     assert.ok(e2 instanceof PageUnreachable);
+});
+
+test("a crashed tool call that is also a finish ({ name, finish }) latches nothing: the finish is sent after the turn", async () => {
+    crashedTab();
+    activeRuns.set(111, new Set(["latch-finish-named"]));
+    beginTurn("latch-finish-named");
+    const e = await send(111, { runId: "latch-finish-named", name: "pageInfo", finish: {} });
+    assert.ok(e instanceof PageUnreachable && e.state === "crashed", String(e));
+    assert.equal(crashedThisTurn("latch-finish-named"), undefined);
+});
+
+test("a crashed ADOPT_RUN_NOW { runId, rebuild } latches nothing: an adopt is not a page call of the turn", async () => {
+    crashedTab();
+    activeRuns.set(112, new Set(["latch-adopt"]));
+    beginTurn("latch-adopt");
+    const e = await delegateSend(112, { type: "ADOPT_RUN_NOW", payload: { runId: "latch-adopt", rebuild: {} } }).then(() => null, (x) => x);
+    assert.ok(e instanceof PageUnreachable && e.state === "crashed", String(e));
+    assert.equal(crashedThisTurn("latch-adopt"), undefined);
 });
 
 test("a non-crash failure (tab complete, channel lost) latches nothing", async () => {
@@ -121,6 +140,24 @@ test("a send its turn left watched that rejects crashed after the turn settled l
     assert.equal(crashedThisTurn("latch-late"), undefined, "a settled turn records no crash");
     beginTurn("latch-late");   // the next turn, on the tab the run moved to
     assert.equal(crashedThisTurn("latch-late"), undefined);
+    onSend = async () => { throw new Error("Receiving end does not exist"); };
+});
+
+test("a send its turn left watched that rejects crashed after the NEXT turn began latches nothing: the latch is for the turn the send started in", async () => {
+    tab = { status: "complete", discarded: false };
+    let reject;
+    onSend = () => new Promise((_ok, no) => { reject = no; });
+    activeRuns.set(180, new Set(["latch-gen"]));
+    beginTurn("latch-gen");
+    const late = send(180, { runId: "latch-gen", pageRead: {} });
+    await new Promise((r) => setTimeout(r, 0));
+    endTurn("latch-gen");
+    beginTurn("latch-gen");   // the next turn is already live when the old send rejects
+    crashedTab();
+    reject(new Error("A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received"));
+    const e = await late;
+    assert.ok(e instanceof PageUnreachable && e.state === "crashed", String(e));
+    assert.equal(crashedThisTurn("latch-gen"), undefined, "the old turn's send records nothing in the new turn");
     onSend = async () => { throw new Error("Receiving end does not exist"); };
 });
 

@@ -324,3 +324,56 @@ test("by: the label is never markup in the HTML export", async () => {
     assert.ok(!html.includes("<img src=x"), "no element from the label");
     assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"), "drawn as text");
 });
+
+// --- the export joins each task ask to its task (row 30) ---
+
+/** The reader's join (ASYNC_CALLS.md, "Each task ask joins to its task"): of the first message carrying `task: <id>` and the first `task` tool step whose `arguments.id` is that id, the earlier one; `null` when neither exists. A message's `atStep` is the step count when it arrived, so it comes after that step. */
+function joinTaskAsk(doc, taskAsk) {
+    const id = taskAsk.task.id;
+    const hits = [];
+    const msg = (doc.session.messages ?? []).find((m) => m.task === id && Number.isFinite(m.atStep));
+    if (msg) hits.push({ via: "message", step: msg.atStep, at: msg.atStep + 0.5, text: msg.text });
+    const st = (doc.session.steps ?? []).find((s) => s.tool === "task" && s.arguments?.id === id);
+    if (st) hits.push({ via: "step", step: st.step, at: st.step });
+    hits.sort((a, b) => a.at - b.at);
+    if (!hits[0]) return null;
+    const { at, ...hit } = hits[0];
+    return hit;
+}
+/** A session with one `task` step per id of `taskIds` from step 2, and whose task results are `says`. */
+const joined = (taskIds, says, held = [ask({ task: task("t1", 1) })]) => session(held, {
+    steps: [
+        { step: 1, seq: 1, ts: 1_700_000_000_500, tool: "python_exec", arguments: { code: "x" }, result: "detached", approval: "readonly" },
+        ...taskIds.map((id, i) => ({ step: 2 + i, seq: 2 + i, ts: 1_700_000_001_000 + i, tool: "task", arguments: { op: "await", id }, result: "ok", approval: "readonly" })),
+    ],
+    says,
+});
+
+test("an ask joins to the first message carrying its task id, through the exported message task and atStep", () => {
+    const doc = sessionToJson(joined([], [{ text: "unrelated", ts: 2, atStep: 1 }, { text: "ml.sh exit 0", ts: 3, atStep: 3, seen: true, task: "t1" }, { text: "again", ts: 4, atStep: 4, task: "t1" }]));
+    const m = doc.session.messages.find((x) => x.task === "t1" && x.text === "ml.sh exit 0");
+    assert.equal(m.atStep, 3, "the export carries message.task and message.atStep");
+    assert.deepEqual(joinTaskAsk(doc, doc.session.taskAsks[0]), { via: "message", step: 3, text: "ml.sh exit 0" });
+});
+
+test("an ask joins to the task tool step naming it, when that step comes before any message", () => {
+    const doc = sessionToJson(joined(["t1"], [{ text: "later", ts: 5, atStep: 5, task: "t1" }]));
+    const st = doc.session.steps.find((s) => s.tool === "task");
+    assert.equal(st.arguments.id, "t1", "the export carries step.arguments.id");
+    assert.deepEqual(joinTaskAsk(doc, doc.session.taskAsks[0]), { via: "step", step: 2 });
+});
+
+test("when both a message and a task step name it, the earlier by step order wins", () => {
+    const early = sessionToJson(joined(["t1"], [{ text: "first", ts: 2, atStep: 1, task: "t1" }]));
+    assert.equal(joinTaskAsk(early, early.session.taskAsks[0]).via, "message", "the message at step 1 precedes the task step at 2");
+    const late = sessionToJson(joined(["t1"], [{ text: "last", ts: 9, atStep: 4, task: "t1" }]));
+    assert.equal(joinTaskAsk(late, late.session.taskAsks[0]).via, "step", "the task step at 2 precedes the message at 4");
+    const tie = sessionToJson(joined(["t1"], [{ text: "after step 2", ts: 9, atStep: 2, task: "t1" }]));
+    assert.equal(joinTaskAsk(tie, tie.session.taskAsks[0]).via, "step", "a message with atStep 2 arrived after step 2");
+});
+
+test("another task's message or step does not join; an ask whose task has neither joins to nothing", () => {
+    // A task read from code through ml.current.tasks is not tagged: its result carries no task id and no task step names it (a stated limit, ASYNC_CALLS.md).
+    const doc = sessionToJson(joined(["t9"], [{ text: "result of t9", ts: 2, atStep: 2, task: "t9" }, { text: "untagged", ts: 3, atStep: 3 }]));
+    assert.equal(joinTaskAsk(doc, doc.session.taskAsks[0]), null);
+});

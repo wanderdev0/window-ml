@@ -845,7 +845,7 @@
           "type": "function",
           "function": {
             "name": "task",
-            "description": "Act on a detached call by its task id (ml.current.tasks). await: wait up to timeout_ms (your estimate) for its result; if it is still running then, you are told so and it runs on. cancel: stop it; the answer says what happened. tail: its latest output lines, with a pointer to embed them in your answer (a stream past 8 KiB is cut to its end; the pointer reads every line the peek returned). A task runs on after your answer until it finishes, its deadline or a cancel. Its result arrives on its own as a [task <id> …] message, at the start of the next turn if it comes after your answer.",
+            "description": "Act on a detached call by its task id (ml.current.tasks). await: wait up to timeout_ms (your estimate, at most 150 s) for its result; if it is still running then, you are told so and it runs on. cancel: stop it; the answer says what happened. tail: its latest output lines, with a pointer to embed them in your answer (a stream past 8 KiB is cut to its end; the pointer reads every line the peek returned). A python_exec or ml.sh task runs on after your answer until it finishes, its deadline or a cancel; an exec or fetch_url task ends with your answer. Its result arrives on its own as a [task <id> …] message, at the start of the next turn if it comes after your answer.",
             "parameters": {
               "type": "object",
               "properties": {
@@ -1697,7 +1697,7 @@
           "type": "function",
           "function": {
             "name": "task",
-            "description": "Act on a detached call by its task id (ml.current.tasks). await: wait up to timeout_ms (your estimate) for its result; if it is still running then, you are told so and it runs on. cancel: stop it; the answer says what happened. tail: its latest output lines, with a pointer to embed them in your answer (a stream past 8 KiB is cut to its end; the pointer reads every line the peek returned). A task runs on after your answer until it finishes, its deadline or a cancel. Its result arrives on its own as a [task <id> …] message, at the start of the next turn if it comes after your answer.",
+            "description": "Act on a detached call by its task id (ml.current.tasks). await: wait up to timeout_ms (your estimate, at most 150 s) for its result; if it is still running then, you are told so and it runs on. cancel: stop it; the answer says what happened. tail: its latest output lines, with a pointer to embed them in your answer (a stream past 8 KiB is cut to its end; the pointer reads every line the peek returned). A python_exec or ml.sh task runs on after your answer until it finishes, its deadline or a cancel; an exec or fetch_url task ends with your answer. Its result arrives on its own as a [task <id> …] message, at the start of the next turn if it comes after your answer.",
             "parameters": {
               "type": "object",
               "properties": {

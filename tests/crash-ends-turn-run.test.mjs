@@ -45,6 +45,30 @@ test("a send to a run whose tab is still crashed starts no turn: the adopt finds
     assert.ok(r.bg.context.__mlRunStateForTest().bgRuns.includes(r.hash), "still held, so the move is still offered");
 });
 
+test("the latch lives one turn: once the turn a crash ended has settled the run's state shows no crash, and its next turn (moved to another tab) runs to its answer unlatched", T, async () => {
+    const { IDBFactory } = await import("fake-indexeddb");
+    // A clean first turn, kept, so the turn the crash ends writes the history the move reads (as the row below).
+    const r = await start({ steps: [[exec]], crashAt: 2, indexedDB: new IDBFactory() });
+    r.bg.context.__mlKeepSessionForTest(r.hash);
+    r.script.push([exec, exec]);
+    await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "again", surface: "hud" });
+    assert.ok(await until(r.settledNow(2)), "the crash's turn ends");
+    assert.equal(r.results()[1].summary, CRASH_SUMMARY, "on the crash");
+    const latched = async () => (await r.bg.send({ type: "DUMP_RUN_STATE", payload: { run: r.hash } }, { url: "chrome-extension://test/chat.html" })).data.entries.find((e) => e.id === "run.crashedThisTurn")?.value;
+    assert.equal(await latched(), undefined, "the settle cleared the latch");
+    await new Promise((res) => setTimeout(res, 100));
+    const port = r.bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
+    port.send({ type: "cmd", id: 1, command: { type: "session.resume", session: { runtime: "local", hash: r.hash }, target: { kind: "tab", tabId: 8 } } });
+    assert.ok(await until(() => port.messages.some((m) => m.id === 1 && m.type !== "index")), "the move is answered");
+    r.script.push([exec, exec]);
+    const calls = r.modelCalls().length;
+    assert.equal(await r.bg.context.__mlUserRunActionForTest(r.hash, "send", { text: "go on", surface: "hud" }), "turn");
+    assert.ok(await until(r.settledNow(3)), "the next turn ends");
+    assert.equal(r.results()[2].summary, "done", "the next turn was not ended by the crash before it");
+    assert.equal(r.modelCalls().length, calls + 2, "both of the next turn's model calls were made");
+    assert.equal(await latched(), undefined);
+});
+
 // --- a crash-ended run moves (MOVE_RUN.md: the offer is the move) ---
 
 test("a run whose turn ended on a crash: session.resume onto another tab adopts it there, and its next turn runs there", T, async () => {
