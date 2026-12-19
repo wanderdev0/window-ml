@@ -95,6 +95,14 @@ const methods = () => sent.map(([m]) => m);
 
 // --- the texts ---
 
+test("an exec Detached text leads with its cancel at the answer, never with ending the turn, and names the await's cap", async () => {
+    const { TASK_AWAIT_MAX_MS } = await import("../src/sw/sw-tasks.ts");
+    const t = execDetachedText("t1", EXEC_LEASE_MS, 9000, "");
+    assert.ok(t.startsWith(`Detached: exec detached as task t1 after 15 s. It ends when you answer, so await it before you answer if you need its result; an await waits at most ${TASK_AWAIT_MAX_MS / 1000} s. If still running then, it is cancelled, as it is if the page navigates or the tab closes, and at 5 min at the latest. `), t);
+    assert.ok(t.endsWith(" You expected ~9 s and it is still running: investigate the stall, or use the task tool (await, tail, cancel). Its result arrives as a [task t1 …] message."), t);
+    assert.doesNotMatch(t, /end it|end your turn|starts your next turn/, "a call the answer cancels was told to end the turn");
+});
+
 test("execDetachedText: each of rule 2's cases, with the figures read from their constants, and none of them empty or padded", () => {
     const def = execDetachedText("t1", EXEC_LEASE_MS, null, "");
     assert.match(def, /after 15 s; no expect_ms was given, so the 15 s default applied/);

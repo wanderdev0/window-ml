@@ -716,6 +716,14 @@ test("a worker-built run's fetch_url offers expect_ms and says it detaches; the 
     assert.match(FL.fetchDetachedText("t000000", 9000, 9000), /you expected ~9 s and it is still running: investigate the stall/);
 });
 
+test("a fetch_url Detached text leads with its cancel at the answer, never with ending the turn, and names the await's cap", async () => {
+    const { TASK_AWAIT_MAX_MS } = await import("../src/sw/sw-tasks.ts");
+    const t = FL.fetchDetachedText("t000000", 9000, 9000);
+    assert.ok(t.startsWith(`Detached: fetch_url detached as task t000000 after 9 s. It is cancelled when you answer, or at 5 min if that comes first, so await it before you answer if you need its result; an await waits at most ${TASK_AWAIT_MAX_MS / 1000} s. `), t);
+    assert.ok(t.endsWith(" You expected ~9 s and it is still running: investigate the stall, or use the task tool (await, cancel). Its result arrives as a [task t000000 …] message."), t);
+    assert.doesNotMatch(t, /end it|end your turn|starts your next turn/, "a call the answer cancels was told to end the turn");
+});
+
 test("a page-built run's fetch_url is not leased: its factory has no expect_ms, and a fetch that outruns the lease stays attached", T, async () => {
     // The page's own `ml` is what builds a page-hosted run's tool (the host offers the worker's text only to a run it drives).
     let release;

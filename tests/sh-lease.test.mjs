@@ -155,6 +155,21 @@ test("the Detached text says which case it was: the script's own estimate, or th
     assert.ok(SH_LEASE_MS >= 1000 && SH_LEASE_MS < 60_000, "the placeholder is seconds, not minutes");
 });
 
+test("an ml.sh Detached text leads with ending the turn where its finish starts the next one, and promises no turn where it does not", async () => {
+    const { TASK_AWAIT_MAX_MS } = await import("../src/sw/sw-tasks.ts");
+    const wake = detachedText("t1", 1000, { expectMs: 5000, timeoutMs: 600_000 }, true);
+    assert.ok(wake.startsWith("Detached: ml.sh detached as task t1. If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn, with its result as a [task t1 …] message. "), wake);
+    const quiet = detachedText("t1", 1000, { expectMs: 5000, timeoutMs: 600_000 }, false);
+    assert.ok(quiet.startsWith("Detached: ml.sh detached as task t1. Its finish does not start a turn in this run: its result, a [task t1 …] message, is read at the person's next message, so await it if this answer needs it. "), quiet);
+    assert.doesNotMatch(quiet, /end it|starts your next turn/, "a run with no wake to come was told to end its turn");
+    for (const t of [wake, quiet]) {
+        assert.ok(t.includes(` An await waits at most ${TASK_AWAIT_MAX_MS / 1000} s. `), `the await's cap, read from its constant: ${t}`);
+        assert.ok(t.includes(" It runs on after your answer until it finishes or a cancel. The host kills it at 600 s (timeoutMs). "), t);
+        assert.ok(t.includes(" You expected ~5 s and it is still running: investigate the stall, or use the task tool (await, tail, cancel). "), t);
+    }
+    assert.equal(detachedText("t1", 1000, { expectMs: 5000, timeoutMs: 600_000 }), quiet, "no wake argument: the text promises none");
+});
+
 test("every ml.sh Detached text ends with the sign-in hint, whichever case it was (docs/spec/ASYNC_CALLS.md, sign-in piece 3)", async () => {
     const { SIGN_IN_HINT } = await import("../src/sw/sw-tasks.ts");
     for (const d of [detachedText("t1", SH_LEASE_MS, {}), detachedText("t1", 1000, { expectMs: 5000, timeoutMs: 600_000 })]) assert.ok(d.endsWith(` ${SIGN_IN_HINT}`), d);

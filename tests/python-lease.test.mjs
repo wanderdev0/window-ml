@@ -208,6 +208,22 @@ test("pyDetachedText says 'you expected ~N s' with expect_ms and 'no expect_ms w
     assert.match(without, /Output so far:\nx$/);
 });
 
+test("a python_exec Detached text leads with ending the turn where its finish starts the next one, and promises no turn where it does not", async () => {
+    const { TASK_AWAIT_MAX_MS } = await import("../src/sw/sw-tasks.ts");
+    const wake = pyDetachedText("tabc123", 15_000, 45_000, "", PY_DETACHED_MAX_MS, true);
+    assert.ok(wake.startsWith("Detached: python_exec detached as task tabc123 after 15 s. If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn, with its result as a [task tabc123 …] message. "), wake);
+    const quiet = pyDetachedText("tabc123", 15_000, 45_000, "", PY_DETACHED_MAX_MS, false);
+    assert.ok(quiet.startsWith("Detached: python_exec detached as task tabc123 after 15 s. Its finish does not start a turn in this run: its result, a [task tabc123 …] message, is read at the person's next message, so await it if this answer needs it. "), quiet);
+    assert.doesNotMatch(quiet, /end it|starts your next turn/, "a run with no wake to come was told to end its turn");
+    for (const t of [wake, quiet]) {
+        assert.ok(t.includes(` An await waits at most ${TASK_AWAIT_MAX_MS / 1000} s. `), `the await's cap, read from its constant: ${t}`);
+        assert.ok(t.includes(" It runs on after your answer until it finishes or is cancelled, and the sandbox ends it at 60 min. "), t);
+        assert.ok(t.includes(" Until it is done or cancelled, another python_exec in this run is refused. "), t);
+        assert.ok(t.includes(" You expected ~45 s and it is still running: investigate the stall, or use the task tool (await, tail, cancel). "), t);
+    }
+    assert.equal(pyDetachedText("tabc123", 15_000, 45_000, ""), quiet, "no wake argument: the text promises none");
+});
+
 test("every python_exec Detached text carries the sign-in hint at the end of its own words, before the cell's output (docs/spec/ASYNC_CALLS.md, sign-in piece 3)", async () => {
     const { SIGN_IN_HINT } = await import("../src/sw/sw-tasks.ts");
     assert.ok(pyDetachedText("tabc123", 15_000, 45_000, "").endsWith(` ${SIGN_IN_HINT}`));
