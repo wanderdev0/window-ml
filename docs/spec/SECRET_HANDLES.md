@@ -2096,9 +2096,9 @@ The rule: mask the source whole before any transform.
   (ruling 133), not masked.
 - **Fails closed.** Secrets that cannot be read give forModel's failure sentence as the result: no stage runs, no view
   is minted, nothing goes to the value store.
-- **The record.** A piped result has no `redactions` (its markers were there before the pipe). It carries `scrubbed`:
-  the names and counts the mask took from the source and `key`, forPerson of the raw source, for the call's one
-  `tool/scrubbed` record. A forged marker in the source counts nothing.
+- **The record.** A dereference or fetch_url result read through the mask has no `redactions` (its markers were there
+  before any pipe or cut). It carries `scrubbed`: the names and counts the mask took from the source and `key`,
+  forPerson of the raw source, for the call's one `tool/scrubbed` record. A forged marker in the source counts nothing.
 - **The count line** is kept, worded as before: the markers of each name in the piped output, each at most what the
   mask took from the source (`shownCounts`), so a stage that repeats a marker does not raise it and a name with no
   marker left has no line. Limit: a source holding a real value and a forged marker of the same name, piped down to the
@@ -2106,6 +2106,8 @@ The rule: mask the source whole before any transform.
 - **Left as they were:** the two pipes that run in the page, `verifyPipe` (run-delegation.ts, over the destination
   page's Markdown) and `sampleText`'s `pipe` (tools.ts, over the sampled lines). Each reads the page's own text and
   is scrubbed after the pipe.
-- **Known limit, until the size-header PR:** the dereference header ("N chars", the MORE line) and the unpiped cut
-  line ("@tool:… holds N chars of this output") still count the raw source's length, not the masked one's.
+- **Every count is over the masked text.** A dereference's header ("N chars / M lines"), its MORE line, the cut and
+  its note, and every line a range reads are counted over the one masked text, piped or not, and fetch_url's
+  `textChars` is the masked length. An unpiped read is masked the same way: it fails closed as a pipe does and carries
+  `scrubbed`, not `redactions`. The stored value stays raw; a read for code still gets its fakes (ruling 133).
 - **Rows:** `tests/scrub-pipe-mask.test.mjs`.
