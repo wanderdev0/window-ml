@@ -384,7 +384,7 @@ test("an await waits at most TASK_AWAIT_MAX_MS, the attached ceiling, and says s
     const w = world();
     const a = detachAs(w.runId, "ml.sh");
     const said = await awaitOut(w.runId, a.id, 600_000);
-    assert.match(said, new RegExp(`^task ${a.id} is still running after ${TASK_AWAIT_MAX_MS / 1000} s; an await waits at most ${TASK_AWAIT_MAX_MS / 1000} s, so this one stopped there\\. `));
+    assert.match(said, new RegExp(`^task ${a.id} is still running, ${TASK_AWAIT_MAX_MS / 1000} s after it started; an await waits at most ${TASK_AWAIT_MAX_MS / 1000} s, so this one stopped there\\. `));
     assert.ok(said.endsWith("If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn."), said);
     a.end();
     await endTasks(w.runId);
@@ -416,7 +416,7 @@ test("a Stop during an await past the cap is not the cap: the answer keeps its o
     ctl.abort();
     const said = await p;
     assert.doesNotMatch(said, /at most|stopped there/, said);
-    assert.match(said, new RegExp(`you expected it within ${TASK_AWAIT_MAX_MS / 1000} s more\\.`));
+    assert.match(said, new RegExp(`^task ${a.id} is still running, \\d+ s after it started; you expected it within ${TASK_AWAIT_MAX_MS / 1000} s more\\.`));
     runControllers.delete(w.runId);
     a.end();
     await endTasks(w.runId);
@@ -427,7 +427,7 @@ test("an await within the cap keeps its own words: the model's estimate, no cap 
     const w = world();
     const a = detachAs(w.runId, "ml.sh");
     const said = await awaitOut(w.runId, a.id, 40_000);
-    assert.match(said, /; you expected it within 40 s more\. Investigate the stall, or await, tail or cancel it\.$/);
+    assert.match(said, new RegExp(`^task ${a.id} is still running, 40 s after it started; you expected it within 40 s more\\. Investigate the stall, or await, tail or cancel it\\.$`));
     assert.doesNotMatch(said, /at most/);
     a.end();
     await endTasks(w.runId);
@@ -470,5 +470,24 @@ test("an await stopped at its cap says each ending word for word, as the fixture
     const f = detachAs(w.runId, "ml.sh");
     assert.doesNotMatch(await awaitOut(w.runId, f.id, TASK_AWAIT_MAX_MS), /stopped there/);
     a.end(); q.end(); e.end(); f.end();
+    await endTasks(w.runId);
+});
+
+// --- an await that ran out with no timeout_ms given: its whole answer ---
+
+test("an await given no timeout_ms opens the same way, then says the lease's default applied", T, async () => {
+    reset();
+    const w = world();
+    const a = detachAs(w.runId, "ml.sh");
+    mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    let said;
+    try {
+        const p = taskAction(w.runId, { op: "await", id: a.id });
+        for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+        mock.timers.tick(1000);
+        said = await p;
+    } finally { mock.timers.reset(); }
+    assert.equal(said, `task ${a.id} is still running, 1 s after it started; no timeout_ms was given, so the 1 s default applied. Estimate (timeout_ms) or investigate.`);
+    a.end();
     await endTasks(w.runId);
 });
