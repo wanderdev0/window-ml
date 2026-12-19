@@ -40,6 +40,7 @@ const sizeTag = (s: string): string => `(${s.length.toLocaleString()} chars, ~${
 const buildLabel = (): string => `${BUILD_INFO.shortCommit}${(BUILD_INFO as { dirty?: boolean }).dirty ? "-dirty (uncommitted changes)" : ""} · built ${fullStamp(Date.parse(BUILD_INFO.buildTime))}`;
 import { annotatedConfig, resolveModel, shownModel } from "../model";
 import { askOutcomeLines, unaskedCalls, unaskedLines } from "../../shell/sh-call";
+import { serverCardLines } from "../../tools/server-ask";
 import { cellFactsLine } from "../../agent/cell-facts";
 import { putSubject } from "../../shell/sh-put";
 import { shownText } from "../../python/pkg-card";
@@ -735,7 +736,7 @@ export function askNote(a: import("../../contract").StepAsk): string {
  * @param a the ask, as exported
  */
 function askSubject(a: Pick<import("../../contract").StepAsk, "kind" | "facts">): string {
-    const what = a.kind === "put" ? putSubject(a.facts) : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
+    const what = a.kind === "put" ? putSubject(a.facts) : a.kind === "server" ? serverCardLines(a.facts)?.[0]?.value ?? "" : Array.isArray(a.facts?.argv) ? (a.facts.argv as unknown[]).map(String).join(" ") : "";
     return `(${a.kind}${what ? `: ${what}` : ""})`;
 }
 

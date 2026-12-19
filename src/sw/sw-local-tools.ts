@@ -42,6 +42,19 @@ export function localToolTexts(runId: string): { name: string; description: stri
     return Object.values(localToolsets.get(runId)?.byName ?? {}).map((t) => ({ name: t.name, description: t.description, parameters: t.parameters }));
 }
 
+/**
+ * The remote tool this run's worker registered for one callable, by its `remote` identity (never by its display name),
+ * or undefined when the run was not given it: the run's own set, which `ml.dynamicTools` is held to (sw-ml-dynamic.ts).
+ * @param runId the run
+ * @param bundle the bundle's id
+ * @param fn the function's name
+ */
+export function localRemoteTool(runId: string, bundle: string, fn: string): MlTool | undefined {
+    const set = localToolsets.get(runId);
+    if (!set) return undefined;
+    return Object.values(set.byName).find((t) => t.remote?.toolId === bundle && t.remote.fn === fn);
+}
+
 /** Forget a run's local tools, when the run is deleted. */
 export function dropLocalTools(runId: string): void { localToolsets.delete(runId); dropWorkerTools(runId); dropAnswer(runId); dropVisionMemory(runId); }
 

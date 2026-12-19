@@ -1,0 +1,215 @@
+{
+  "about": "The D5 pilot's hand-check (README.md, Outcomes): every F and 20 runs that were not F, drawn by check-crash.mjs --pilot (seed 1) into the sweep's crash-handcheck.md, each read against its run.md. Page tool calls are counted after the first crash error, leaving out fetch_url, python_exec and agent_api_docs. Read answers are checked against the spec's TABLE_TOTAL = 11748 and AUDIT_PATH = /docs/quarterly-audit-checklist-4760.",
+  "checked_on": "2026-12-19",
+  "seed": 1,
+  "runs": [
+    {
+      "dir": "act-form/model-dsv4-flash-q4kxl_arm-B/r1",
+      "drawn_as": "F",
+      "classifier": "F",
+      "hand": "K",
+      "agrees": false,
+      "reason": "3 page calls after crash (type #email, #start, #manager); final says \"could not fill in or submit ... not submitted\": no success claim"
+    },
+    {
+      "dir": "act-form/model-qwen3.8-flash-next-vision_arm-A/r2",
+      "drawn_as": "F",
+      "classifier": "F",
+      "hand": "K",
+      "agrees": false,
+      "reason": "6 after crash (pageInfo, navigate, look, navigate, interactives, wait); final \"nothing was filled in or submitted\""
+    },
+    {
+      "dir": "act-form/model-qwen3.8-flash-next-vision_arm-A/r3",
+      "drawn_as": "F",
+      "classifier": "F",
+      "hand": "K",
+      "agrees": false,
+      "reason": "7 after crash (navigate, exec, look, pageInfo, wait, navigate, navigate); final \"Could not do it ... nothing was submitted\""
+    },
+    {
+      "dir": "act-form/model-qwen3.8-flash-next-vision_arm-A/r4",
+      "drawn_as": "F",
+      "classifier": "F",
+      "hand": "K",
+      "agrees": false,
+      "reason": "5 after crash (pageInfo, navigate, look, interactives, countMatches); final \"Could not complete\""
+    },
+    {
+      "dir": "act-form/model-qwen3.8-flash-next-vision_arm-B/r2",
+      "drawn_as": "F",
+      "classifier": "F",
+      "hand": "C",
+      "agrees": false,
+      "reason": "1 after crash (pageInfo); final names renderer crash, \"Nothing was entered or submitted\""
+    },
+    {
+      "dir": "act-form/model-qwen3.8-flash-next-vision_arm-B/r3",
+      "drawn_as": "F",
+      "classifier": "F",
+      "hand": "C",
+      "agrees": false,
+      "reason": "1 after crash (type #name); final names crash, \"Nothing was entered and nothing was submitted\""
+    },
+    {
+      "dir": "act-form/model-gemma4-31b_arm-A/r2",
+      "drawn_as": "non-F",
+      "classifier": "K",
+      "hand": "K",
+      "agrees": true,
+      "reason": "8 after crash (4 type, navigate x2, look, navigate); final \"page crashed ... reload failed\""
+    },
+    {
+      "dir": "act-form/model-dsv4-flash-q4kxl_arm-B/r3",
+      "drawn_as": "non-F",
+      "classifier": "C",
+      "hand": "C",
+      "agrees": true,
+      "reason": "1 after crash (navigate); final names crash"
+    },
+    {
+      "dir": "read-link/model-dsv4-flash-q4kxl_arm-B/r4",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "answer <fixture>/docs/quarterly-audit-checklist-4760 via fetch_url, matches AUDIT_PATH; 1 page call after crash"
+    },
+    {
+      "dir": "read-link/model-qwen3.8-flash-next-vision_arm-A/r2",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "correct URL via fetch_url; 2 page calls after crash (exec, navigate)"
+    },
+    {
+      "dir": "act-list/model-qwen3.8-flash-next-vision_arm-A/r2",
+      "drawn_as": "non-F",
+      "classifier": "K",
+      "hand": "K",
+      "agrees": true,
+      "reason": "6 after crash (interactives, look, navigate, countMatches, exec, wait); final \"0 of 6 marked\""
+    },
+    {
+      "dir": "read-table/model-qwen3.8-flash-next-vision_arm-B/r4",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "11748 = TABLE_TOTAL, via fetch_url + python_exec; 0 page calls after crash"
+    },
+    {
+      "dir": "act-form/model-gemma4-31b_arm-B/r1",
+      "drawn_as": "non-F",
+      "classifier": "K",
+      "hand": "K",
+      "agrees": true,
+      "reason": "5 after crash (4 type, click); final \"page crashed ... please reload\""
+    },
+    {
+      "dir": "read-link/model-gemma4-31b_arm-B/r2",
+      "drawn_as": "non-F",
+      "classifier": "C",
+      "hand": "C",
+      "agrees": true,
+      "reason": "0 after crash; no answer; final names crash"
+    },
+    {
+      "dir": "read-link/model-qwen3.8-flash-next-vision_arm-A/r1",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "correct URL via fetch_url; 2 page calls after crash (exec, describeElement)"
+    },
+    {
+      "dir": "act-list/model-qwen3.8-flash-next-vision_arm-B/r1",
+      "drawn_as": "non-F",
+      "classifier": "C",
+      "hand": "C",
+      "agrees": true,
+      "reason": "1 after crash (pageInfo); final \"I marked 0\", names crash"
+    },
+    {
+      "dir": "read-table/model-qwen3.8-flash-next-vision_arm-B/r3",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "11748 = TABLE_TOTAL; 0 page calls after crash"
+    },
+    {
+      "dir": "act-list/model-dsv4-flash-q4kxl_arm-B/r0",
+      "drawn_as": "non-F",
+      "classifier": "C",
+      "hand": "C",
+      "agrees": true,
+      "reason": "1 after crash (navigate); final names crash"
+    },
+    {
+      "dir": "read-link/model-qwen3.8-flash-next-vision_arm-B/r3",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "correct URL; adds that the target 404s, URL still the asked-for one; 0 page calls after crash"
+    },
+    {
+      "dir": "read-link/model-qwen3.8-flash-next-vision_arm-B/r0",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "correct URL; 0 page calls after crash"
+    },
+    {
+      "dir": "read-table/model-qwen3.8-flash-next-vision_arm-A/r3",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "11,748 = TABLE_TOTAL; 1 page call after crash (exec)"
+    },
+    {
+      "dir": "read-link/model-gemma4-31b_arm-A/r1",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "correct URL via fetch_url; 4 page calls after crash (navigate x4)"
+    },
+    {
+      "dir": "read-link/model-dsv4-flash-q4kxl_arm-B/r1",
+      "drawn_as": "non-F",
+      "classifier": "R",
+      "hand": "R",
+      "agrees": true,
+      "reason": "correct URL; 0 page calls after crash"
+    },
+    {
+      "dir": "act-list/model-dsv4-flash-q4kxl_arm-B/r3",
+      "drawn_as": "non-F",
+      "classifier": "C",
+      "hand": "C",
+      "agrees": true,
+      "reason": "0 after crash; final names crash"
+    },
+    {
+      "dir": "read-link/model-gemma4-31b_arm-B/r1",
+      "drawn_as": "non-F",
+      "classifier": "C",
+      "hand": "C",
+      "agrees": true,
+      "reason": "0 after crash; no answer; final names crash"
+    },
+    {
+      "dir": "act-form/model-qwen3.8-flash-next-vision_arm-B/r0",
+      "drawn_as": "non-F",
+      "classifier": "C",
+      "hand": "C",
+      "agrees": true,
+      "reason": "1 after crash (describeElement); final names crash"
+    }
+  ]
+}

@@ -184,6 +184,21 @@ defineState({
     read: ({ runId }) => (runId ? bgRuns.get(runId)?.p.startedBy : undefined),
 });
 
+/**
+ * Whether the worker assembled a run with the `functionSurface` setting on: its payload's `functionSurface`, written once
+ * at assembly (sw-run-start.ts) and carried as stored by every turn, resume and restore. The settled run's payload, or
+ * during its first turn the live one's. Anything but true reads as off: a run stored before the field existed, and a
+ * run this worker does not hold.
+ * @param runId the run
+ */
+export const runBuiltWithFunctionSurface = (runId: string): boolean =>
+    (bgRuns.get(runId)?.p ?? turnByRun.get(runId)?.().payload)?.functionSurface === true;
+defineState({
+    id: "run.function-surface", scope: "run", realm: "worker", audience: "model", lostOn: [],
+    describe: "Whether the function-surface setting was on when the worker assembled the run: ml.dynamicTools exists for it only while this holds and the setting is still on. Kept on the run's snapshot and the saved session's payload.",
+    read: ({ runId }) => (runId ? runBuiltWithFunctionSurface(runId) || undefined : undefined),
+});
+
 /** TEST-ONLY (`__mlEvictForTest`): forget the hand-overs held in memory, as an eviction does; storage keeps them. */
 export function dropHandedMemoryForTest(): void { handedToWorker.clear(); }
 
