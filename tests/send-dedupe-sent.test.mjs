@@ -91,11 +91,14 @@ const DEDUPED_UNAVAILABLE = [
       command: CHAT, over: { startChat: async () => { throw new TurnUnreadable(true); } } },
 ];
 
-/** The `unavailable` answers of commands the table does not cover, one entry per site, so the census is total. */
-const OTHER_UNAVAILABLE = [
-    `"this session's run has no tab"`,                                         // page.highlight, tab.screenshot: before the send
-    `"that page is not reachable; the extension may not run there"`,           // session.resume: after the adopt was asked
-    `"that page did not answer; it may still be loading"`,                     // session.resume: after the adopt was asked
+/**
+ * The third class: `unavailable` answers of commands that are not deduped, one entry per site, so the census is total.
+ * Their answers carry no mark, since nothing would read it.
+ */
+const NOT_DEDUPED_UNAVAILABLE = [
+    `"this session's run has no tab"`,                                         // page.highlight, tab.screenshot
+    `"that page is not reachable; the extension may not run there"`,           // session.resume
+    `"that page did not answer; it may still be loading"`,                     // session.resume
     `"the session's files could not be read"`, `"the session's files could not be read"`,   // files.list
     "THUMB_SENTENCE.unavailable", "THUMB_SENTENCE.unavailable",               // files.thumb
 ];
@@ -123,7 +126,7 @@ test("census: the sites above are exactly the fail(\"unavailable\", …) sites i
     const found = [...src.matchAll(/fail\("unavailable",\s*("(?:[^"\\]|\\.)*"|[\w.]+)\s*\)/g)].map((m) => m[1]);
     // One site per distinct (src, srcAt): two rows that drive the same line (agent.start on a tab, and with none) are one site.
     const deduped = [...new Map(DEDUPED_UNAVAILABLE.map((r) => [`${r.src}#${r.srcAt ?? 0}`, r.src])).values()];
-    assert.deepEqual(found.slice().sort(), [...deduped, ...OTHER_UNAVAILABLE].sort());
+    assert.deepEqual(found.slice().sort(), [...deduped, ...NOT_DEDUPED_UNAVAILABLE].sort());
 });
 
 // --- reviews-3's five sites: the first try gives the post-send answer ---
@@ -155,16 +158,25 @@ test("agent.start's page did not answer (the run may have started): the repeat g
     assert.equal(started, 1);
 });
 
-test("session.resume's two answers after the adopt was sent are marked handed-on; resume is not a deduped type, so the mark is all there is to see", async () => {
-    // Not reachable: the adopt threw after it was asked.
-    const thrown = await world({ adoptSession: async () => { throw new Error("The message port closed before a response was received."); } })
-        .handler({ type: "session.resume", session: { runtime: "local", hash: HASH }, target: { kind: "tab", tabId: TAB } }, HUB);
-    assert.equal(code(thrown), "unavailable");
-    assert.equal(wasHandedOn(thrown), true, "not reachable after the adopt was asked");
-    const silent = await world({ adoptSession: async () => "no-answer" })
-        .handler({ type: "session.resume", session: { runtime: "local", hash: HASH }, target: { kind: "tab", tabId: TAB } }, HUB);
-    assert.equal(code(silent), "unavailable");
-    assert.equal(wasHandedOn(silent), true, "no answer to the adopt");
+test("a throw inside the hand-off before the send (the tab gone while its origin is read) is counted as handed on: the repeat gets the remembered unavailable, a new key runs", async () => {
+    // The limit DRAFTS.md G6 item 2 states: viaPage's catch-all cannot tell a throw before the send from one after it,
+    // so it takes the safe side. The cost is one retry under a new key; the person's Send again keeps the old one.
+    let tried = 0;
+    const w = world({ toPage: async () => { tried++; throw new Error("No tab with id: 7."); } });
+    const first = await w.send(keyed(SEND));
+    assert.equal(code(first), "unavailable");
+    assert.deepEqual(await w.send(keyed(SEND)), first, "the repeat under the same key gets the remembered answer");
+    assert.equal(tried, 1, "and does not run the hand-off again");
+    await w.send(keyed(SEND, "K2"));
+    assert.equal(tried, 2, "a new send under a new key runs");
+});
+
+test("session.resume is not deduped, so its answers carry no mark", async () => {
+    const resume = { type: "session.resume", session: { runtime: "local", hash: HASH }, target: { kind: "tab", tabId: TAB } };
+    const thrown = await world({ adoptSession: async () => { throw new Error("The message port closed before a response was received."); } }).handler(resume, HUB);
+    const silent = await world({ adoptSession: async () => "no-answer" }).handler(resume, HUB);
+    assert.deepEqual([code(thrown), code(silent)], ["unavailable", "unavailable"], "positive control: both paths are reached");
+    assert.deepEqual([wasHandedOn(thrown), wasHandedOn(silent)], [false, false]);
 });
 
 test("the mark is not on the wire: a handed-on answer is the plain contract shape, and its JSON names nothing more", async () => {

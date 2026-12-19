@@ -676,10 +676,10 @@ export function createCommandHandler(deps: CommandDeps): (command: Command, from
                 // Privacy mode refused the adopt (gate 1, judged by the run or its destination): the person's own switch
                 // is the reason, as for a covered tab, never "not reachable".
                 if (e instanceof PlacementRefused) return fail("forbidden", e.message);
-                return handedOn(fail("unavailable", "that page is not reachable; the extension may not run there"));
+                return fail("unavailable", "that page is not reachable; the extension may not run there");
             }
             if (outcome !== "adopted") {
-                if (outcome === "no-answer") return handedOn(fail("unavailable", "that page did not answer; it may still be loading"));
+                if (outcome === "no-answer") return fail("unavailable", "that page did not answer; it may still be loading");
                 if (outcome === "busy") return fail("conflict", "the session is running: wait for its turn to end, or stop it, then resume it");
                 return fail("failed", "that page did not take the session");
             }
