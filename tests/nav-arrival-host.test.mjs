@@ -36,7 +36,8 @@ const onB = (adopts) => adopts.filter((a) => a.includes("b.example"));
  * A run the worker built on tab 7 whose model calls `calls` in turn, then answers "done"; a `null` in `calls` answers "done"
  * there and the person sends a follow-up, which the model answers with the calls after it. A real `click` the page runs moves
  * the tab to `clickTo[selector]`, when there is one. `precheck(payload)` plays the page's precheck; `card(tool)` answers a
- * call's card, `ask(kind)` a nested ask (true approves; a string denies with that note; undefined leaves it unanswered).
+ * call's card, `ask(kind, ref)` a nested ask (true approves; a string denies with that note; undefined leaves it unanswered;
+ * `ref` is `{ runId, seq, id }`, for a test that answers it later through SET_APPROVAL).
  * `between(go)` runs before the follow-up is sent; `go(url)` moves the tab as the person would. `onCall(n, bg)` runs before
  * the model's n-th call (from 0) is answered; `addPolicy(bg, row)` adds a policy as the policy page does. A page in
  * `redirects` sends the tab on to its value once it has loaded, as a script on it would.
@@ -87,7 +88,7 @@ async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo =
                     if (a.state !== "pending" || answered.has(a.id)) continue;
                     answered.add(a.id);
                     asks.push({ kind: a.kind, line: a.why?.line });
-                    const d = ask(a.kind);
+                    const d = ask(a.kind, { runId: e.id, seq: e.seq, id: a.id });
                     if (d === undefined) continue;   // left on screen, unanswered
                     void bg.send({ type: "SET_APPROVAL", payload: { runId: e.id, seq: e.seq, ask: a.id, decision: d === true, ...(typeof d === "string" ? { feedback: d } : {}) } });
                 }
@@ -236,6 +237,37 @@ test("Deny on an arrival ask takes the tab back, the waiting call does not reach
     assert.deepEqual(r.toPage.map((x) => x.name), ["click"], "the scroll never ran on the asked page");
     assert.match(r.results[1], /The person declined, and the tab went back to the page before\. They said: not that site/);
     assert.deepEqual(onB(r.adopts), []);
+});
+
+// The arrival cards are the asks that outlive their step (sw-asks.ts `outlivesStep`): raised under the step running when the
+// tab committed, answered while a later call waits. Every other ask approved after its step ended performs nothing.
+/** Answer an ask `hostRun` handed to `ask` as `ref`, as the surfaces do. */
+const answerAsk = (bg, ref, decision) => bg.send({ type: "SET_APPROVAL", payload: { runId: ref.runId, seq: ref.seq, ask: ref.id, decision } });
+
+test("an arrival card still up when the click's step ended is approved while the next call waits on it: the run is re-adopted and the call runs", T, async () => {
+    let ref;
+    const r = await hostRun([
+        { name: "click", args: { selector: "#docs" } },
+        { name: "scroll", args: {} },
+    ], { policies: [ASK_B], clickTo: { "#docs": OTHER }, ask: (_kind, a) => { ref = a; return undefined; },
+        // Before the model's second call is answered, step 1 has ended; the answer comes once step 2 waits on the card.
+        onCall: (n, bg) => { if (n === 1) setTimeout(() => void answerAsk(bg, ref, true), 30); } });
+    assert.deepEqual(r.asks.map((a) => a.kind), ["arrival"]);
+    assert.ok(onB(r.adopts).length >= 1, "approved: the run is adopted on the page");
+    assert.deepEqual(r.toPage.map((x) => x.name), ["click", "scroll"], "the waiting call ran on the page");
+    assert.deepEqual([...r.bg.tabsBack], [], "an Approve never takes the tab back");
+    assert.match(r.results[1], /The person approved the run acting on it\./);
+});
+
+test("Go back on a deny card answered after the click's step ended still takes the tab back", T, async () => {
+    let ref;
+    const r = await hostRun([{ name: "click", args: { selector: "#admin" } }, { name: "scroll", args: {} }, { name: "scroll", args: {} }], {
+        policies: [DENY_ADMIN], clickTo: { "#admin": ADMIN }, ask: (_kind, a) => { ref ??= a; return undefined; },
+        // Between step 1 and step 2: no step of the run is running.
+        onCall: async (n, bg) => { if (n === 1) await answerAsk(bg, ref, true); } });
+    await sleep(20);
+    assert.equal(r.asks[0].kind, "arrival-denied");
+    assert.deepEqual([...r.bg.tabsBack], [7], "Go back");
 });
 
 test("an approved arrival is the person's grant of the origin: a later as-you fetch_url there asks nothing", T, async () => {
