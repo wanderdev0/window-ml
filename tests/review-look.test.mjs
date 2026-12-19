@@ -167,7 +167,9 @@ async function run({ calls, page = () => undefined, geometry = () => {}, preview
             rebuild: { toolNames: pageTools, model, ...vision, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: false } } },
             { tab: { id: SITE.id, url: SITE.url }, url: builderUrl, frameId: 0 });
     }
-    for (let i = 0; i < spin && driverBodies.length <= calls.length; i++) {
+    // A turn a page crash ended (crash-latch.ts) asks the model nothing more: its agent-result ends the wait too.
+    const ended = () => bg.tabMessages.some(([, m]) => m.type === "ML_DEBUG_TO_PAGE" && m.event?.kind === "agent-result" && m.event.id === hash);
+    for (let i = 0; i < spin && driverBodies.length <= calls.length && !ended(); i++) {
         for (const g of bg.context.__mlApprovals.list()) bg.context.__mlApprovals.resolve(g.key, true);
         await new Promise((r) => setTimeout(r, 2));
     }
@@ -661,26 +663,33 @@ test("the gate does not hold a trusted parent: under the DevTools panel (an exte
 
 // --- a crashed tab: look and locate answer as a page builtin does ---
 
-/** The tool results the driver was sent, in order. */
-const toolTexts = (w) => w.driverBodies.at(-1).messages.filter((m) => m.role === "tool").map((m) => String(m.content));
+/** What the model read for each call, in order, from the steps' DONE events: a crash ends the turn after its step
+ *  (crash-latch.ts), so no later model call carries the last results. */
+const toolTexts = (w) => w.steps().filter((e) => e.tool && !e.pending && e.result != null).map((e) => String(e.modelResult ?? e.result));
 
 test("on a crashed tab, a worker look and locate answer with the text a page builtin gets for the same crash, not a layout refusal", T, async () => {
-    // The first scroll runs; the renderer dies after it (the tab reads "unloaded", not discarded). Worker vision is on
+    // The first scroll runs; the renderer dies after it (the tab reads "unloaded", not discarded). The next call meets the
+    // crash, and the turn ends after it (crash-latch.ts), so each tool meets it in a run of its own. Worker vision is on
     // (a text driver, the worker's reader and grounding); page vision goes through delegateSend and is not this row's.
-    const site = { ...SITE };
-    const w = await run({ site, model: "text-driver", cfg: { groundingEnabled: true, groundingModel: "ground-vl" },
-        calls: [{ name: "scroll", args: { direction: "down" } }, { name: "scroll", args: { direction: "down" } }, { name: "look", args: { question: "what is here?" } }, { name: "locate", args: { description: "the Save button" } }],
-        page: (p) => { if (p.name === "scroll" && !site.status) Object.assign(site, { status: "unloaded", discarded: false }); return undefined; } });
-    const [, builtin, look, locate] = toolTexts(w);
-    assert.match(builtin, /crashed/, `the page builtin is told the page crashed: ${builtin}`);
-    assert.equal(look, builtin.replace('"scroll"', '"look"'), "look: the page builtin's text, its own name");
-    assert.equal(locate, builtin.replace('"scroll"', '"locate"'), "locate: the page builtin's text, its own name");
-    // Each tool logs the crash once for its preview send and once for the call; the calls run one after another.
-    const unreachable = (await w.bg.context.__mlRunLog.all()).filter((r) => r.subsystem === "page" && r.kind === "unreachable");
-    assert.deepEqual([...new Set(unreachable.map((r) => r.reason))], ["crashed"], "the crash, never another state");
-    const runs = [];
-    for (const r of unreachable) { const last = runs.at(-1); if (last?.[0] === r.detail?.tool) last[1]++; else runs.push([r.detail?.tool, 1]); }
-    assert.deepEqual(runs, [["scroll", 2], ["look", 2], ["locate", 2]], "each call logs the crash, in order");
+    const second = async (call) => {
+        const site = { ...SITE };
+        const w = await run({ site, model: "text-driver", cfg: { groundingEnabled: true, groundingModel: "ground-vl" },
+            calls: [{ name: "scroll", args: { direction: "down" } }, call],
+            page: (p) => { if (p.name === "scroll" && !site.status) Object.assign(site, { status: "unloaded", discarded: false }); return undefined; } });
+        const unreachable = (await w.bg.context.__mlRunLog.all()).filter((r) => r.subsystem === "page" && r.kind === "unreachable");
+        return { text: toolTexts(w)[1], unreachable };
+    };
+    const builtin = await second({ name: "scroll", args: { direction: "down" } });
+    const look = await second({ name: "look", args: { question: "what is here?" } });
+    const locate = await second({ name: "locate", args: { description: "the Save button" } });
+    assert.match(builtin.text, /crashed/, `the page builtin is told the page crashed: ${builtin.text}`);
+    assert.equal(look.text, builtin.text.replace('"scroll"', '"look"'), "look: the page builtin's text, its own name");
+    assert.equal(locate.text, builtin.text.replace('"scroll"', '"locate"'), "locate: the page builtin's text, its own name");
+    // Each tool logs the crash once for its preview send and once for the call, and never another state.
+    for (const [tool, r] of [["scroll", builtin], ["look", look], ["locate", locate]]) {
+        assert.deepEqual([...new Set(r.unreachable.map((x) => x.reason))], ["crashed"], `${tool}: the crash, never another state`);
+        assert.deepEqual(r.unreachable.map((x) => x.detail?.tool), [tool, tool], `${tool}: logged for its preview and its call`);
+    }
 });
 
 test("on a tab whose renderer died while it navigated, a worker look says so without waiting out the navigation barrier", { timeout: 60000 }, async () => {
@@ -704,7 +713,6 @@ test("on a tab whose renderer died while it navigated, a worker look says so wit
 test("a renderer that dies on a worker look's first geometry send, after its preview went through, answers as a page builtin does", T, async () => {
     // The look's pending-step preview reaches the page; the renderer dies on the look's first geometry ask, so the
     // passthrough in worker-vision-host.ts `ask` (a PageUnreachable is the crash, not a layout fault) is what answers.
-    // The scroll after it is the page builtin on the same crashed tab.
     const site = { ...SITE };
     const order = [];
     const w = await run({ site, model: "text-driver", previews: true,
@@ -713,7 +721,9 @@ test("a renderer that dies on a worker look's first geometry send, after its pre
         geometry: (p) => { order.push(`geometry:${p.geometry.op}`); if (!site.status) Object.assign(site, { status: "unloaded", discarded: false }); } });
     assert.equal(order[0], "preview:look", `the look's preview went through first: ${order}`);
     assert.equal(order.filter((o) => o.startsWith("geometry:")).length, 1, `one geometry ask, the one the renderer died on: ${order}`);
-    const [look, builtin] = toolTexts(w);
-    assert.match(builtin, /^Error: could not reach the page to run "scroll" \(the page in this run's tab crashed/, builtin);
-    assert.equal(look, builtin.replace('"scroll"', '"look"'), "look: the page builtin's text, its own name");
+    // The crash ends the turn after the look's step (crash-latch.ts), so the scroll is never sent: the look's text is the
+    // page builtin's for the same crash, as the first row above pins.
+    const [look, more] = toolTexts(w);
+    assert.match(look, /^Error: could not reach the page to run "look" \(the page in this run's tab crashed/, look);
+    assert.equal(more, undefined, "the turn ended: the scroll after it was not sent");
 });

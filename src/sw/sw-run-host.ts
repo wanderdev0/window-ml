@@ -58,7 +58,7 @@ import { lookPreviewArgs, workerLook } from "./worker-look";
 import { workerLocate } from "./worker-locate";
 import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
-import { cancelPageTasks, closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
+import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
@@ -2737,9 +2737,6 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             },
         ); })
             .then(async ({ result: res, messages }) => {
-                // A crash ended the turn: a task bound to the page is cancelled as at a page change (move-run.ts); a task bound to
-                // the runtime runs on, and its result starts the next turn.
-                if (res.pageCrashed) void cancelPageTasks(runId);
                 // Cancelled because its site lost the agent level (Q9): the result says so.
                 const reason = cancelReasons.get(runId);
                 if (reason && res.cancelled) res.summary = reason;
