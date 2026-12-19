@@ -184,6 +184,8 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
         ...(shellOn ? { shell: true } : {}),
         // The one write of who started the run: here, where the worker minted its id (`runStartedBy` reads it).
         startedBy: "person",
+        // The switch as this run was assembled with it: the live setting can end the member, never add it (sw-runs.ts).
+        ...(functionSurface ? { functionSurface: true } : {}),
     };
     if (opts.keep) keepSession(runId);
     // The run's result reaches every surface through its own lifecycle events (`builtBy: "worker"`), so nobody

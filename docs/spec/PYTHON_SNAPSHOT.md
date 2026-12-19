@@ -227,7 +227,7 @@ Each is a test or a row a builder writes.
    (it resets to `/home/pyodide`), and open file handles (dead after the restore, Conditions 8). Measured 2026-12-19
    in Node on the shipped core, the slice 0 boot route: a whole-HEAP8 image restored into a fresh boot; files
    written to `/tmp`, `/home/pyodide` and `/` were absent after it, and a 64 KiB marker written to `/tmp` had no
-   copy in the heap (the scripts are not committed). A package loaded after boot is lost the same way unless the
+   copy in the heap (`notebooks/python-snapshot/README.md`, section 8). A package loaded after boot is lost the same way unless the
    restoring boot loads it again: measured with pytz, pure Python, so the layout guard passed, `import pytz` worked
    from the heap, and the first `pytz.timezone(…)` raised `UnknownTimeZoneError` and `import pytz.reference`
    `ModuleNotFoundError`; with the same load replayed before the overwrite, both worked. So the binding's load list
@@ -236,7 +236,7 @@ Each is a test or a row a builder writes.
    facts the line carries: `restored` with the time the image was taken, or `lost` with one reason from a CLOSED,
    coarse set: `not-saved` (no image was taken), `refused` (an image existed and failed a check), `removed` (evicted,
    deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `memory`,
-   `size`, `setting-off`, `mac`, `build`, `layout`, `evicted`, `deleted`, `archived`) go only to the housekeeping log
+   `size`, `setting-off`, `mac`, `build`, `layout`, `loads`, `evicted`, `deleted`, `archived`) go only to the housekeeping log
    and the person's summary line, never to the model, a page or a tool result. They plug into what exists: `nsLoss` and `dropNamespace`
    (`src/offscreen.ts`), `nsResetWords` (`src/python/ns-reset.ts`), `PY_HAS_RUN` for the resume divider. The wording is
    model-facing and goes to the coordinator with a bench check (`docs/spec/PROMPT_BUDGET.md`); this spec proposes no
@@ -380,7 +380,7 @@ record fails the cheap check is deleted. Each deletion is one housekeeping recor
 eviction or sweep the system made on its own is logged; `docs/dev/housekeeping.md`): subsystem `pyodide`, kind
 `snapshot-sweep`, reason `build-changed`, `key` the session hash, `bytes` freed. Nothing is deleted without a record.
 The other automatic deletions log the same way: kind `snapshot-evict` (reason `budget`), `snapshot-refused` (reason
-`mac`, `build` or `layout`, found at restore), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
+`mac`, `build`, `layout` or `loads`, found at restore), `snapshot-skip` (reason the fine reason the image was skipped for). A person's delete and a
 session's delete or archive are asked for, so they are not logged, as `session.delete` is not.
 
 **3. The flag.** A sweep can lag: a profile with many sessions, a worker that has not started since the update. So the
@@ -397,8 +397,8 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
 | Slice | What | Ships behaviour? |
 | --- | --- | --- |
 | 0 | MEASUREMENT in the real extension worker in Chrome: the restore works under the real lockdown and files mount; the internals captured before the strip; the boot-captured addresses stable; timings; `CompressionStream` gzip against a wasm zstd, both ways; the peak memory of a whole copy against a chunked one; the secret scan's cost. Added to `notebooks/python-snapshot/README.md` | no |
-| 1 | Loading order and hash seed made deterministic for every run, no image yet, with its cost in Chrome measured | yes (every run's boot) |
-| 2 | Take and restore, the MAC, the guard and the repairs, behind a setting OFF by default (in the DevTools Settings panel, AGENTS.md's rule for a new flag); the reserved `system` store and the person-only channel rule; delete on archive, on session delete and on invalidation; the sweep and its records; the facts of the truth line; the marks | yes, behind the setting |
+| 1 | Loading order and hash seed made deterministic for every run, no image yet, with its cost in Chrome measured; every load made during the run (`PY_LAZY_LOADS`, `installWheels`, tier 3) recorded in order, the record the binding's load list (Conditions 2) reads. Test row: a lazy load, an installed wheel and a tier 3 library made mid-run appear in the record in load order, one entry per call | yes (every run's boot) |
+| 2 | Take and restore, the MAC, the guard and the repairs, behind a setting OFF by default (in the DevTools Settings panel, AGENTS.md's rule for a new flag); the reserved `system` store and the person-only channel rule; delete on archive, on session delete and on invalidation; the sweep and its records; the facts of the truth line; the marks; the load-list check at restore. Test row (the pytz case, Conditions 4): an image whose run loaded a pure-Python package after boot, met by a boot that does not replay that load, is refused before a byte of memory is written, with fine reason `loads`; the image is deleted and the run cold-starts with the loss told, never restored and then found broken | yes, behind the setting |
 | 3 | The files panel's `system/` row and label, the summary line, the flag, the storage overview's file-tree line. DEPENDS on the file-management spec's delete landing, with the requirements above | yes |
 | 4 | Optional fork change (README, "What a fork change would buy"): the built-in restore grows the memory to the image's size; `serializeHiwireState` takes the loaded-packages record, primitives and unknown objects as dead markers; the dynamic linker loads each library at the image's recorded bases, removing the seed pin and the sequential loads. Any fork commit or pin bump comes to the coordinator as a plan first | yes |
 
