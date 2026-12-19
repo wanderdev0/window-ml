@@ -656,8 +656,13 @@ so a person's own `__repr__` runs once per drawn element and numpy and pandas su
 globals dict (nothing bound in the namespace, `_` untouched), and only for the bench's own persistent namespace: a run's cell reports
 `{ name, type }` and `offscreen.ts` keeps exactly that in `runNsVars`, so no value reaches the state inspector or the model. A `__repr__`
 that raises, or that outlasts `PY_VAR_REPR_MS` (`PY_VAR_REPR_TOTAL_MS` for the listing), shows `PY_VAR_REPR_FAILED`. The bound is
-`sys.monitoring` on calls and loop jumps, which keeps raising once past the deadline, so a `__repr__` that swallows the exception in a loop
-ends too. The tool id (3, else 4; 4 is the cancel's spend, `lockdown.ts`) is taken and freed in a `finally`, and with neither free every value is the placeholder. THE LIMIT THAT REMAINS: a single call into C is not interruptible (a `__repr__` of the person's or a library's that builds one
+`sys.monitoring` on calls and loop jumps. Past the deadline it raises ONCE, then raises nothing for `PY_VAR_REPR_GRACE_MS` (10 ms, counted
+against the listing's total), then raises on every event, so a `__repr__` that swallows the exception in a loop ends too. The grace is for
+the person's cleanup: a `finally` or a context manager's exit inside the `__repr__` (a pandas `option_context`, `redirect_stdout`, a lock or
+semaphore held by `with`) puts back what it changed before the next cell reads it. Before the grace, the bound raised inside that cleanup
+too: the option stayed changed, and a semaphore's internal lock stayed held, so the next `acquire` blocked the bench forever. Such cleanups
+measure in microseconds in the worker; the 10 ms is headroom for a pause. A value whose deadline fired is the placeholder even if its
+`__repr__` returned in the grace. A cleanup slower than the grace can still be cut. The tool id (3, else 4; 4 is the cancel's spend, `lockdown.ts`) is taken and freed in a `finally`, and with neither free every value is the placeholder. THE LIMIT THAT REMAINS: a single call into C is not interruptible (a `__repr__` of the person's or a library's that builds one
 enormous string inside one C call, or `repr()` of a set grown to millions and emptied, which scans its table), and the walk calls the
 person's `__iter__`/`__len__`/`__getitem__` on a subclass that keeps a builtin container's repr. The panel draws it as a text node.
 An `ml` answer's value is whatever the cell holds (the fake for a registered secret, `SECRET_HANDLES.md`) and a secret handle's repr is

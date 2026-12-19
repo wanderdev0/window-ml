@@ -231,6 +231,64 @@ test("a __repr__ that catches the timeout exception in a loop is still ended", {
     assert.ok(Date.now() - t0 < 5000, `ended near its deadline: ${Date.now() - t0} ms`);
 });
 
+// --- a repr cut at its deadline: the person's cleanup still runs ---
+// Past the deadline the bound raises once and then holds off for PY_VAR_REPR_GRACE_MS, so a `finally` or a context manager's exit
+// inside the person's __repr__ puts back what it changed before the next cell reads it. The class is the person's: LIBCLASS
+// defines it in a module dict so the dialect sees an ordinary instance.
+
+/**
+ * Keep one object whose __repr__ runs `body` (indented 8) and loops inside it, with `res` (a name the setup bound) as its `self.res`;
+ * return the next cell's answer, after the listing that cut it.
+ */
+async function cutInside(setup, body, next, res = "None") {
+    await reset();
+    try {
+        const listed = await bench(setup + "\n" + LIBCLASS("Cut", "    def __repr__(self):\n" + body + "\n") + `cut = _g['Cut']()\ncut.res = ${res}`);
+        assert.equal(listed.ok, true, JSON.stringify(listed));
+        assert.equal(byName(listed).cut.repr, PY_VAR_REPR_FAILED, "positive control: the repr was cut at its deadline");
+        return await bench(next);
+    } finally { await reset(); } // the object would be cut again in every later listing
+}
+
+test("a pandas option_context inside a cut repr is restored: display.max_colwidth reads 10 after the listing", { skip, timeout: 180000 }, async () => {
+    const r = await cutInside("import pandas as pd\npd.set_option('display.max_colwidth', 10)",
+        "        import pandas as pd\n        with pd.option_context('display.max_colwidth', 7):\n            while True: pass",
+        "print('WIDTH', pd.get_option('display.max_colwidth'))");
+    assert.match(r.stdout, /WIDTH 10\b/, JSON.stringify(r));
+});
+
+test("a DataFrame whose own repr is cut at its deadline leaves pandas' display options as they were", { skip, timeout: 180000 }, async () => {
+    await reset();
+    try {
+        const listed = await bench("import pandas as pd\npd.set_option('display.max_rows', 50000)\npd.set_option('display.max_colwidth', 10)\nframe = pd.DataFrame({'a': range(50000)})");
+        assert.equal(listed.ok, true, JSON.stringify(listed));
+        const r = await bench("print('OPTS', pd.get_option('display.max_colwidth'), pd.get_option('display.max_rows'))");
+        assert.match(r.stdout, /OPTS 10 50000\b/, JSON.stringify(r));
+    } finally { await reset(); }
+});
+
+test("a threading.Lock held by `with` inside a cut repr is released: the next cell acquires it", { skip, timeout: 180000 }, async () => {
+    const r = await cutInside("import threading\nL = threading.Lock()",
+        "        with self.res:\n            while True: pass",
+        "print('GOT', L.acquire(blocking=False))", "L");
+    assert.match(r.stdout, /GOT True/, JSON.stringify(r));
+});
+
+test("a threading.Semaphore held by `with` inside a cut repr is released (its exit is Python, not C): the next cell acquires it", { skip, timeout: 180000 }, async () => {
+    const r = await cutInside("import threading\nS = threading.Semaphore(1)",
+        "        with self.res:\n            while True: pass",
+        // Its acquire takes the Condition's lock first, which a skipped exit can leave held: ask without blocking, or a cell waits forever.
+        "print('GOT', not S._cond._lock.locked() and S.acquire(blocking=False))", "S");
+    assert.match(r.stdout, /GOT True/, JSON.stringify(r));
+});
+
+test("a redirect_stdout inside a cut repr is undone: the next cell's output is in its own stdout", { skip, timeout: 180000 }, async () => {
+    const r = await cutInside("import contextlib, io, sys\nbefore = sys.stdout",
+        "        import contextlib, io\n        with contextlib.redirect_stdout(io.StringIO()):\n            while True: pass",
+        "print('LANDED', sys.stdout is before)");
+    assert.match(r.stdout, /LANDED True/, JSON.stringify(r));
+});
+
 // --- the person's own classes: drawn by their __repr__, as Jupyter does, once per drawn element ---
 
 test("a person's class is drawn by its own __repr__", { skip, timeout: 180000 }, async () => {
