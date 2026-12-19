@@ -16,6 +16,7 @@ import type { AnswerMedia, TokenRender } from "../contract/contract-render";
 import { TOKEN_HEX_SRC, TOOL_NAME_SRC } from "./token-id";
 import { tokenIdsIn, resolveToken } from "./answer-tokens";
 import { TOOL_TOKEN_PREFIX } from "./token-prefixes";
+import type { RawCut } from "../dom/dom";
 
 /** One item in the answer set. `element` carries live nodes (page-side only) + a serialized preview
  *  and optional media; `text` is literal markdown; `token` (step 3) references a tool step's output. */
@@ -122,11 +123,12 @@ export interface AnswerItemView {
 // `nodes` and a token's referenced OUTPUT are excluded — a token keeps only its `@tool:` ref + a short
 // label, the real output stays one step back in the transcript, reachable by that ref.
 const PREVIEW_MAX = 80;
-const clampPreview = (s: string): string => s.length > PREVIEW_MAX ? s.slice(0, PREVIEW_MAX - 1) + "…" : s;
-const previewOf = (it: AnswerItem): string => clampPreview(
+/** A preview clamped to {@link PREVIEW_MAX}; with `cut` (the scrub's, in the worker) the clamp never splits a registered value. */
+const clampPreview = (s: string, cut?: RawCut): string => s.length > PREVIEW_MAX ? s.slice(0, cut ? cut(s, PREVIEW_MAX - 1, "head") : PREVIEW_MAX - 1) + "…" : s;
+const previewOf = (it: AnswerItem, cut?: RawCut): string => clampPreview(
     it.kind === "text" ? it.text
         : it.kind === "token" ? (it.preview ? `${it.ref} — ${it.preview}` : it.ref)
-            : it.preview);
+            : it.preview, cut);
 
 /**
  * The run's curated answer set. Ordered; add appends, remove/clear curate. `ml.answer` and the
@@ -170,8 +172,8 @@ export class AnswerSet {
     get length(): number { return this.items.length; }
 
     /** The indexed, serializable view the model inspects (`ml.answer` dump / the tool's echo). */
-    dump(): AnswerItemView[] {
-        return this.items.map((it, i) => ({ i, kind: it.kind, preview: previewOf(it) }));
+    dump(cut?: RawCut): AnswerItemView[] {
+        return this.items.map((it, i) => ({ i, kind: it.kind, preview: previewOf(it, cut) }));
     }
 
     /** All live nodes across element items, in order (→ AgentResult.elements). */
@@ -242,8 +244,8 @@ export function makeAnswerFacade(set: AnswerSet, previewEl: (el: any) => string 
 
 /** A compact, model-facing echo of the current answer set (indexed, clamped previews — never the
  *  heavy media/nodes). Shown after every `answer` op so the model can see what it's curating. */
-export const answerEcho = (set: AnswerSet): string =>
-    set.length ? set.dump().map(d => `  [${d.i}] ${d.kind}: ${d.preview}`).join("\n") : "  (empty)";
+export const answerEcho = (set: AnswerSet, cut?: RawCut): string =>
+    set.length ? set.dump(cut).map(d => `  [${d.i}] ${d.kind}: ${d.preview}`).join("\n") : "  (empty)";
 
 /* ------------------------------ the answer tool's core ------------------------------ */
 
@@ -265,9 +267,10 @@ export interface AnswerSelection { count: number; nodes?: unknown[]; preview?: s
  * @param set the run's answer set
  * @param args the call
  * @param select resolves a selector to the element item's parts
+ * @param cut where the echo's previews are clamped (the scrub's `cutSnapshot`, in the worker)
  * @returns the model's echo, and the media a selector added
  */
-export async function answerCall(set: AnswerSet, args: AnswerArgs, select: (selector: string, index: number | undefined, note: string | undefined, show: AnswerArgs["show"]) => Promise<AnswerSelection>): Promise<{ content: string; media?: AnswerMedia[] }> {
+export async function answerCall(set: AnswerSet, args: AnswerArgs, select: (selector: string, index: number | undefined, note: string | undefined, show: AnswerArgs["show"]) => Promise<AnswerSelection>, cut?: RawCut): Promise<{ content: string; media?: AnswerMedia[] }> {
     const { selector, index, note, show, text, remove, clear } = args;
     if (clear) set.clear();
     if (clear && text == null && selector == null) return { content: "Answer cleared.\n  (empty)" };
@@ -297,7 +300,7 @@ export async function answerCall(set: AnswerSet, args: AnswerArgs, select: (sele
             }
         }
     }
-    return { content: `${notes.length ? notes.join("; ") + ". " : ""}Answer set (${set.length}):\n${answerEcho(set)}`, ...(media ? { media } : {}) };
+    return { content: `${notes.length ? notes.join("; ") + ". " : ""}Answer set (${set.length}):\n${answerEcho(set, cut)}`, ...(media ? { media } : {}) };
 }
 
 /* ------------------------- the worker's set, as a page-side script sees it ------------------------- */
@@ -357,8 +360,8 @@ export class AnswerLog extends AnswerSet {
         return () => { restore(); this.ops.length = n; };
     }
 
-    override dump(): AnswerItemView[] {
-        return super.dump().map((v) => (this.#hidden.has(this.items[v.i]) ? { ...v, preview: v.kind === "token" ? HIDDEN_OUTPUT : HIDDEN_PREVIEW } : v));
+    override dump(cut?: RawCut): AnswerItemView[] {
+        return super.dump(cut).map((v) => (this.#hidden.has(this.items[v.i]) ? { ...v, preview: v.kind === "token" ? HIDDEN_OUTPUT : HIDDEN_PREVIEW } : v));
     }
 }
 
