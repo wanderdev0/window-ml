@@ -197,7 +197,8 @@ test("2c: while the worker pulls at assembly the page window, its ml object and 
     const beforeEvents = p7.dispatchedEvents.length;
     const beforePosts = p7.windowPosts.length;
     const keysBefore = Object.keys(mlOf(p7)).sort();
-    const fnsBefore = Object.fromEntries(Object.entries(mlOf(p7)).filter(([, v]) => typeof v === "function"));
+    // Read own descriptors: ml.answer is a getter that throws outside a run, so Object.entries would invoke it.
+    const descBefore = Object.getOwnPropertyDescriptors(mlOf(p7));
     assert.ok(keysBefore.length > 10, "positive control: the ml object has its members");
 
     const hash = await w.startHeld();
@@ -206,7 +207,17 @@ test("2c: while the worker pulls at assembly the page window, its ml object and 
     assert.equal(p7.windowPosts.length, beforePosts, "something was posted on the page window");
     assert.deepEqual(p7.dispatchedEvents.slice(beforeEvents), [], "an event was dispatched on the page window");
     assert.deepEqual(Object.keys(mlOf(p7)).sort(), keysBefore, "window.ml keys changed during assembly");
-    for (const [k, fn] of Object.entries(fnsBefore)) assert.equal(mlOf(p7)[k], fn, `window.ml.${k} identity changed`);
+    const descAfter = Object.getOwnPropertyDescriptors(mlOf(p7));
+    for (const [k, d] of Object.entries(descBefore)) {
+        const d2 = descAfter[k];
+        assert.ok(d2, `window.ml.${k} is gone`);
+        if (d.get || d.set) {
+            assert.equal(d2.get, d.get, `window.ml.${k} getter identity changed`);
+            assert.equal(d2.set, d.set, `window.ml.${k} setter identity changed`);
+        } else {
+            assert.equal(d2.value, d.value, `window.ml.${k} identity changed`);
+        }
+    }
     await w.settle(hash);
 });
 
@@ -250,7 +261,8 @@ test("3a: each field's bound at the boundary — bound accepted, bound+1 refused
         else if (c.field === "capabilities[0]") assert.equal(bytesOf(overTools[0].capabilities[0]), c.bound + 1, "fixture: the capability is bound+1 bytes");
         else assert.equal(bytesOf(overTools[0][c.field]), c.bound + 1, `fixture: ${c.field} is bound+1 bytes`);
         const over = await offer(page, overTools);
-        assertRefused(over, new RegExp(c.field === "parameters" ? `${c.at.replace("[0]", "\\[0\\]").replace(".", "\\.")} is longer than ${c.bound} bytes` : `${c.at.replace("[0]", "\\[0\\]").replace(".", "\\.")} is longer than ${c.bound} bytes`), [M], `${c.field} at bound+1`);
+        const atRe = c.at.replaceAll("[", "\\[").replaceAll("]", "\\]").replaceAll(".", "\\.");
+        assertRefused(over, new RegExp(`${atRe} is longer than ${c.bound} bytes`), [M], `${c.field} at bound+1`);
         assert.equal(over.message, `ml.offerTools refused: ${c.at} is longer than ${c.bound} bytes.`, `${c.field}: the refusal names the field and bound only`);
     }
 });
@@ -437,7 +449,7 @@ test("3e (dup): a repeated name is refused naming both indices, clears the held 
     cases.push({ names: [A, B, C, C], j: 3, i: 2 });
     cases.push({ names: [A, B, C, B, D], j: 3, i: 1 });
     for (const c of cases) {
-        const mk = c.names.map((n, k) => fullTool(`t${k}_${n}`));
+        const mk = c.names.map((n) => fullTool(n));
         const r = await offer(page, mk);
         assertRefused(r, exact, c.names, `duplicate names ${JSON.stringify(c.names.map((n) => n.slice(0, 2)))}`);
         const m = r.message.match(exact);
@@ -506,7 +518,7 @@ test("3g: 300 valid offers leave one bounded set equal to the last; 20 over-boun
     for (let i = 0; i < 20; i++) {
         const tools = i % 2 === 0
             ? [descTool(`bg${i}_${gen(4)}`, L.toolDescriptionBytes + 1)]
-            : Array.from({ length: 50_000 }, (_, k) => tool(`x${k}`, { description: "y".repeat(i === 1 ? 1_100_000 : 4) }));
+            : Array.from({ length: 50_000 }, (_, k) => tool(`x${k}`, { description: "y".repeat(k === 1 ? 1_100_000 : 4) }));
         const r = await offer(page, tools, 8000);
         assert.equal(r.ok, false, `over-bound offer ${i} was accepted`);
     }
@@ -573,61 +585,66 @@ test("3h: functions on offered tools never cross — handlers never invoked, onl
     }
 });
 
-test("3i: what is validated is exactly what is held and pulled — a getter's second read and a post-accept mutation change nothing", T, async () => {
+test("3i: what is validated is exactly what is held and pulled — an over-bound getter's second read is refused and clears; a valid second read is held as posted; a post-accept mutation changes nothing", T, async () => {
     const w = world();
     const page = w.join(7);
     const M = marker("to");
     const goodName = `orig_${gen(6)}`;
+    const altName = `alt_${gen(6)}`;
     const trickyDesc = `tricky_${gen(6)}`;
     page.pageRun(`
-        globalThis.__reads = { description: 0, name: 0 };
+        globalThis.__reads = { description: 0, name: 0, valid: 0 };
         const badDesc = ${JSON.stringify(fillBytes(L.toolDescriptionBytes + 10, "x") + M)};
+        const badName = ${JSON.stringify("n".repeat(L.toolName + 1))};
         globalThis.__trickyDesc = {
             name: ${JSON.stringify(trickyDesc)},
             capabilities: [],
             get description() { globalThis.__reads.description++; return globalThis.__reads.description === 1 ? "short" : badDesc; },
         };
         globalThis.__goodName = ${JSON.stringify(goodName)};
-        globalThis.__trickyName = {
+        globalThis.__altName = ${JSON.stringify(altName)};
+        globalThis.__badName = badName;
+        globalThis.__trickyOver = {
             name: "tmp",
             capabilities: [],
-            get name() { globalThis.__reads.name++; return globalThis.__reads.name === 1 ? globalThis.__goodName : "wait"; },
+            get name() { globalThis.__reads.name++; return globalThis.__reads.name === 1 ? globalThis.__goodName : globalThis.__badName; },
+        };
+        globalThis.__trickyValid = {
+            name: "tmp",
+            capabilities: [],
+            get name() { globalThis.__reads.valid++; return globalThis.__reads.valid === 1 ? globalThis.__goodName : globalThis.__altName; },
         };
     `);
-    // description getter: valid first read, over-bound second read
+    // description getter: valid first read, over-bound second read — refused, nothing held
     const r1 = await offer(page, [page.context.__trickyDesc]);
-    const held1 = (await readTools(page)).tools ?? [];
-    if (r1.ok) {
-        assert.equal(held1.length, 1, "accepted, so the tool is held");
-        assertHeldShape(held1, "held after description getter");
-        assert.ok(bytesOf(held1[0].description ?? "") <= L.toolDescriptionBytes, "an over-bound second read of description reached the held copy");
-        assert.ok(!JSON.stringify(held1).includes(M), "a getter's second read (marker) reached the held copy");
-    } else {
-        assert.equal(held1.some((t) => t.name === trickyDesc), false, "refused, yet the tool is held");
-    }
-    // name getter: valid first read, builtin name ("wait") second read
-    const r2 = await offer(page, [page.context.__trickyName]);
-    const held2 = (await readTools(page)).tools ?? [];
-    if (r2.ok) {
-        assert.equal(held2.length, 1, "accepted, so the tool is held");
-        assert.equal(held2[0].name, goodName, "a getter's second read (builtin name) replaced the validated name");
-        assert.ok(bytesOf(held2[0].name) <= L.toolName);
-    } else {
-        assert.equal(held2.some((t) => t.name === "wait" || t.name === goodName), false, "refused, yet the tool is held");
-    }
+    assertRefused(r1, /tools\[0\]\.description/, [M, trickyDesc], "description getter");
+    assert.deepEqual((await readTools(page)).tools ?? [], [], "refused, yet the tool is held");
+    // name getter: valid first read, over-bound second read — refused and the previous valid set is cleared
+    assert.ok((await offer(page, [fullTool(`ok_${gen(6)}`)])).ok, "positive control: a valid offer is held before the over-bound getter");
+    const r2 = await offer(page, [page.context.__trickyOver]);
+    assertRefused(r2, /tools\[0\]\.name/, [M], "name getter");
+    assert.deepEqual((await readTools(page)).tools ?? [], [], "a refused offer did not clear the previous held set");
+    // a valid getter: held name is the value from the read the member posted (whether it reads once or twice)
+    const r3 = await offer(page, [page.context.__trickyValid]);
+    assert.ok(r3.ok, `positive control: a getter returning valid names is accepted: ${r3.message}`);
+    const held3 = (await readTools(page)).tools;
+    assert.equal(held3.length, 1, "accepted, so the tool is held");
+    const lastRead = page.context.__reads.valid === 1 ? goodName : altName;
+    assert.equal(held3[0].name, lastRead, "the held name is not the value the member posted and the content script checked");
+    assert.ok(bytesOf(held3[0].name) <= L.toolName);
     // post-accept mutation of the page's object changes neither the held copy nor the pulled set
     const nm = `mut_${gen(6)}`;
     const obj = fullTool(nm);
-    const r3 = await offer(page, [obj]);
-    assert.ok(r3.ok, `positive control: a plain tool is accepted: ${r3.message}`);
+    const r4 = await offer(page, [obj]);
+    assert.ok(r4.ok, `positive control: a plain tool is accepted: ${r4.message}`);
     obj.name = "wait";
     obj.description = fillBytes(L.toolDescriptionBytes + 5, "y") + M;
     obj.requiresApproval = true;
     obj.origin = "https://evil.example";
-    const held3 = (await readTools(page)).tools;
-    assert.equal(held3.length, 1);
-    assert.equal(held3[0].name, nm, "a post-accept mutation changed the held name");
-    expectOfferedFields(held3[0], fullTool(nm));
+    const held4 = (await readTools(page)).tools;
+    assert.equal(held4.length, 1);
+    assert.equal(held4[0].name, nm, "a post-accept mutation changed the held name");
+    expectOfferedFields(held4[0], fullTool(nm));
     const h = await w.startHeld();
     const pulled = w.pageToolsOf(h)?.tools ?? [];
     assert.equal(pulled.length, 1);
@@ -635,6 +652,147 @@ test("3i: what is validated is exactly what is held and pulled — a getter's se
     assert.ok(!JSON.stringify(pulled).includes(M), "a post-accept mutation's marker reached the pulled set");
     assert.ok(!("requiresApproval" in pulled[0]) && !("origin" in pulled[0]), "a post-accept mutation added an authority field to the pulled set");
     await w.settle(h);
+});
+
+test("3j (i): a function nested where the top-level drop does not reach (inside parameters) is refused with the clone-failure text, clears the previous held set, and the text holds no byte of the offer", T, async () => {
+    const w = world();
+    const page = w.join(7);
+    const M = marker("nf");
+    const name = `nestedfn_${gen(6)}`;
+    page.pageRun(`
+        globalThis.__nested = ${JSON.stringify(tool(name, { description: `desc ${M}`, parameters: { type: "object", properties: {} } }))};
+        globalThis.__nested.parameters.helper = function () { return ${JSON.stringify(M)}; };
+    `);
+    assert.ok((await offer(page, [fullTool(`ok_${gen(6)}`)])).ok, "positive control: a valid offer is held before the nested function");
+    const r = await offer(page, [page.context.__nested]);
+    assertRefused(r, /tools could not be posted\./, [M, name, "could not be cloned"], "function nested inside parameters");
+    assert.deepEqual((await readTools(page)).tools ?? [], [], "a refused nested-function offer did not clear the previous held set");
+    assert.ok(!JSON.stringify(page.answers).includes(M), "the nested function's text reached an answer");
+    const after = await offer(page, [fullTool(`after_${gen(6)}`)]);
+    assert.ok(after.ok, `the next valid offer is answered after a clone failure: ${after.message}`);
+});
+
+test("3k (ii): a throwing getter on a tool property is refused with the clone-failure text, clears the previous held set, and the page's own exception text reaches nowhere", T, async () => {
+    const w = world();
+    const page = w.join(7);
+    const M = marker("tg");
+    const name = `throwg_${gen(6)}`;
+    page.pageRun(`
+        globalThis.__throwCount = 0;
+        globalThis.__throwDesc = {
+            name: ${JSON.stringify(name)},
+            capabilities: [],
+            get description() { globalThis.__throwCount++; throw new Error(${JSON.stringify(`boom-${M}`)}); },
+        };
+    `);
+    assert.ok((await offer(page, [fullTool(`ok_${gen(6)}`)])).ok, "positive control: a valid offer is held before the throwing getter");
+    const r = await offer(page, [page.context.__throwDesc]);
+    assertRefused(r, /tools could not be posted\./, [M, "boom-", name], "throwing getter");
+    assert.ok(page.context.__throwCount >= 1, "sanity: the getter ran");
+    assert.deepEqual((await readTools(page)).tools ?? [], [], "a refused throwing-getter offer did not clear the previous held set");
+    assert.ok(!JSON.stringify(page.answers).includes(M), "the getter's exception text reached an answer");
+    const after = await offer(page, [fullTool(`after_${gen(6)}`)]);
+    assert.ok(after.ok, `the next valid offer is answered after a throwing getter: ${after.message}`);
+});
+
+test("3l (iii): each top-level tool property is read once by the member, and the value held is the value it posted (a nested value may be read again by the clone)", T, async () => {
+    const w = world();
+    const page = w.join(7);
+    const name = `once_${gen(6)}`;
+    page.pageRun(`
+        globalThis.__r = { name: 0, description: 0, parameters: 0, summary: 0, capabilities: 0 };
+        globalThis.__child = { reads: 0, last: null };
+        const once = (k, first, second) => { globalThis.__r[k]++; return globalThis.__r[k] === 1 ? first : second; };
+        globalThis.__once = {
+            get name() { return once("name", ${JSON.stringify(name)}, "wait"); },
+            get description() { return once("description", "d_first", "d_second"); },
+            get summary() { return once("summary", "s_first", "s_second"); },
+            get capabilities() { return once("capabilities", ["read"], ["write"]); },
+            get parameters() {
+                const type = once("parameters", "object", "array");
+                return {
+                    type,
+                    get child() { const c = globalThis.__child; c.reads++; c.last = c.reads === 1 ? "c1" : "c2"; return c.last; },
+                };
+            },
+        };
+    `);
+    const r = await offer(page, [page.context.__once]);
+    assert.ok(r.ok, `positive control: getters on all five fields are accepted: ${r.message}`);
+    const reads = plain(page.context.__r);
+    for (const k of FIVE) assert.equal(reads[k], 1, `the member read top-level ${k} ${reads[k]} times`);
+    const held = (await readTools(page)).tools;
+    assert.equal(held.length, 1);
+    assert.equal(held[0].name, name, "the held name is not the value the member posted");
+    assert.equal(held[0].description, "d_first", "the held description is not the value the member posted");
+    assert.equal(held[0].summary, "s_first", "the held summary is not the value the member posted");
+    assert.deepEqual(held[0].capabilities, ["read"], "the held capabilities are not the value the member posted");
+    assert.equal(held[0].parameters.type, "object", "the held parameters are not the value the member posted");
+    assert.ok(page.context.__child.reads >= 1, "the nested getter ran");
+    assert.equal(held[0].parameters.child, page.context.__child.last, "the held nested value is not the value the clone posted");
+});
+
+test("3m (iv): a function-valued name or capabilities is refused by the content script's check as missing, never accepted", T, async () => {
+    const w = world();
+    const page = w.join(7);
+    const M = marker("fv");
+    page.pageRun(`
+        globalThis.__fnName = { name: function () { return ${JSON.stringify(M)}; }, capabilities: [] };
+        globalThis.__fnCaps = { name: ${JSON.stringify(`fcap_${gen(6)}`)}, capabilities: function () { return [${JSON.stringify(M)}]; } };
+    `);
+    assert.ok((await offer(page, [fullTool(`ok_${gen(6)}`)])).ok, "positive control: a valid offer is held before the function-valued name");
+    const r1 = await offer(page, [page.context.__fnName]);
+    assertRefused(r1, /tools\[0\]\.name is missing/, [M, "could not be cloned"], "function-valued name");
+    assert.deepEqual((await readTools(page)).tools ?? [], [], "a refused function-valued name did not clear the previous held set");
+    assert.ok((await offer(page, [fullTool(`ok2_${gen(6)}`)])).ok, "positive control: a valid offer is held before the function-valued capabilities");
+    const r2 = await offer(page, [page.context.__fnCaps]);
+    assertRefused(r2, /tools\[0\]\.capabilities is missing/, [M, "could not be cloned"], "function-valued capabilities");
+    assert.deepEqual((await readTools(page)).tools ?? [], [], "a refused function-valued capabilities did not clear the previous held set");
+});
+
+test("3n: an own __proto__ key on a tool is refused by the content script's check, the copy's prototype is not reset, and the held set is cleared", T, async () => {
+    const w = world();
+    const page = w.join(7);
+    const M = marker("pk");
+    const raw = `{"__proto__":{"polluted":"${M}"},"name":"pk_${gen(6)}","capabilities":[]}`;
+    page.pageRun(`globalThis.__protoTool = JSON.parse(${JSON.stringify(raw)});`);
+    assert.equal(Object.prototype.hasOwnProperty.call(page.context.__protoTool, "__proto__"), true, "fixture: the tool has an own __proto__ key");
+    assert.ok((await offer(page, [fullTool(`ok_${gen(6)}`)])).ok, "positive control: a valid offer is held before the __proto__ tool");
+    const r = await offer(page, [page.context.__protoTool]);
+    assertRefused(r, /tools\[0\] has a "__proto__" key/, [M], "own __proto__ key on a tool");
+    assert.deepEqual((await readTools(page)).tools ?? [], [], "a refused __proto__ tool did not clear the previous held set");
+    assert.equal(({}).polluted, undefined, "an offered __proto__ key polluted Object.prototype");
+    const after = await offer(page, [fullTool(`after_${gen(6)}`)]);
+    assert.ok(after.ok, `the next valid offer is answered after a refused __proto__ tool: ${after.message}`);
+    assert.ok(!JSON.stringify((await readTools(page)).tools).includes(M), "the __proto__ value reached the held copy");
+});
+
+test("3o: a nested getter that is shallow at the member's guard and past the depth bound at the clone is refused with the clone-failure text, clears the previous held set, and no raw exception reaches the caller", T, async () => {
+    const w = world();
+    const page = w.join(7);
+    const name = `deepg_${gen(6)}`;
+    page.pageRun(`
+        let deep = { leaf: true };
+        for (let i = 0; i < 50000; i++) deep = { a: deep };
+        globalThis.__deepValue = deep;
+        globalThis.__gReads = 0;
+        globalThis.__deepGetter = {
+            name: ${JSON.stringify(name)},
+            capabilities: [],
+            parameters: {
+                type: "object",
+                get deep() { globalThis.__gReads++; return globalThis.__gReads === 1 ? { ok: true } : globalThis.__deepValue; },
+            },
+        };
+    `);
+    assert.ok((await offer(page, [fullTool(`ok_${gen(6)}`)])).ok, "positive control: a valid offer is held before the nested getter");
+    const r = await offer(page, [page.context.__deepGetter]);
+    assertRefused(r, /tools could not be posted\./, [name, "Maximum call stack", "nested deeper"], "nested getter deep at the clone");
+    assert.ok(page.context.__gReads >= 2, "sanity: the getter was read by the guard and again by the clone");
+    assert.deepEqual((await readTools(page)).tools ?? [], [], "a refused deep nested-getter offer did not clear the previous held set");
+    assert.ok(!/Maximum call stack|RangeError|nested deeper/.test(r.message), `a raw exception reached the caller: ${r.message}`);
+    const after = await offer(page, [fullTool(`after_${gen(6)}`)]);
+    assert.ok(after.ok, `the next valid offer is answered after a clone failure: ${after.message}`);
 });
 
 // --- D. names and authority ---
@@ -648,7 +806,7 @@ test("4a: every builtin name offered as a page tool is held and never shadows th
     const ctrlHash = await ctrl.personRun();
     assert.ok(ctrlHash);
     const ctrlTools = JSON.stringify(ctrl.state.bodies.at(-1).tools);
-    assert.ok(ctrlTools.includes('"pageInfo"'), "positive control: the control run offers the builtins to the model");
+    assert.ok(ctrlTools.includes('"exec"'), "positive control: the control run offers the builtins to the model");
 
     const w = world();
     const page = w.join(7);

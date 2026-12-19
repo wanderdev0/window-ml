@@ -18,10 +18,13 @@ import {
     nest, FIVE, SITE_ORIGIN, OTHER_ORIGIN, UNAPPROVED_ORIGIN, SITE, OTHER, UNAPPROVED, HUD, EXT_SENDER, hudOn, shellOn, mlOf, pageWorld,
     handPort, hiddenWorld, postBridge, offer, rawOffer, readTools, assertHeldShape, assertRefused, world, storageOf,
 } from "./offer-tools-harness.mjs";
-const { IDBFactory } = await import("fake-indexeddb");
+import { createRequire } from "node:module";
+const { IDBFactory } = createRequire(import.meta.url)("fake-indexeddb");
 
 const T = { timeout: 60000 };
 const namesOf = (pt) => (pt?.tools ?? []).map((t) => t.name).sort();
+/** window.ml's own property descriptors as JSON: getters do not run (ml.answer throws outside a run) and functions are omitted. */
+const mlSurface = (ml) => JSON.stringify(Object.getOwnPropertyDescriptors(ml));
 
 // --- D (continued): a call made during a run ---
 
@@ -71,7 +74,7 @@ test("5a: one person run pulls once — one PAGE_TOOLS_READ to the run's tab, to
     assert.deepEqual(pt, { origin: SITE_ORIGIN, tools: plain(S) }, "the assembled @page set is not S");
     await w.settle(h);
     assert.equal(w.readsSent().length, 1, "a read was sent after assembly (over the run's 30 steps)");
-    assert.deepEqual(plain(w.pageToolsOf(h)?.tools), undefined, "sanity: the snapshot is gone after the run ended");
+    assert.equal(w.pageToolsOf(h), null, "sanity: the snapshot is gone after the run ended");
 });
 
 test("5b: with two tabs holding SA and SB, a run on B gets SB only and reads B only", T, async () => {
@@ -192,15 +195,19 @@ test("5f: no-tab, detached and handed-over runs pull nothing — zero reads, emp
         const h = await w.personRun({}, 7);
         await sleep(300);
         assert.ok((await offer(page, [fullTool(`dt_${gen(6)}`)])).ok);
+        w.bg.closeTab(7);
+        await flush();
         await w.bg.context.__mlEvictForTest();
         await flush();
+        const readsBefore = w.readsSent().length;
         const res = await w.command({ type: "session.resume", session: { runtime: "local", hash: h }, target: { kind: "detached" } });
         assert.equal(res?.ok, true, `the detached resume completes: ${JSON.stringify(res)}`);
         w.state.holdOn = true;
         const n0 = w.chatCount();
-        w.port.send({ type: "cmd", id: 77, command: { type: "session.send", session: { runtime: "local", hash: h }, text: "go on" } });
+        const sent = await w.command({ type: "session.send", session: { runtime: "local", hash: h }, text: "go on" }, 77);
+        assert.equal(sent?.ok, true, `the resumed detached run accepts the message: ${JSON.stringify(sent)}`);
         assert.ok(await until(() => w.chatCount() > n0), "the resumed detached run reached the model");
-        assert.equal(w.readsSent().length, 0, "a detached resume sent a page-tools read");
+        assert.equal(w.readsSent().length, readsBefore, "a detached resume sent a page-tools read");
         assert.deepEqual(namesOf(w.pageToolsOf(h)), [], "a detached resumed run's @page set is not empty");
         await w.settle(h);
     }
@@ -236,6 +243,7 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         await w.settle(h);
         await sleep(300);
         assert.ok((await offer(page, [fullTool(`g2_${gen(6)}`)])).ok, "the page offers S2 after the run ended");
+        const readsBefore = w.readsSent().length;
         const res = await w.command({ type: "session.resume", session: { runtime: "local", hash: h }, target: { kind: "tab", tabId: 7 } });
         assert.equal(res?.ok, true, `resume completes: ${JSON.stringify(res)}`);
         await flush();
@@ -243,7 +251,7 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         const n0 = w.chatCount();
         const ansP = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: h, action: "send", text: "go on", surface: "hud" } }, hudOn(7, SITE));
         assert.ok(await until(() => w.chatCount() > n0), "the resumed run reached the model");
-        assert.equal(w.readsSent().length, 0, "a resume sent a page-tools read");
+        assert.equal(w.readsSent().length, readsBefore, "a resume sent a page-tools read");
         assert.deepEqual(w.pageToolsOf(h), S1snap, "the resumed run's pageTools is not S1's");
         await w.settle(h);
         const ans = await ansP;
@@ -268,6 +276,7 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         const port = w2.bg.connect("ml-sessions", { url: "chrome-extension://test/chat.html" });
         port.send({ type: "sessions" });
         assert.ok(await until(() => port.messages.some((m) => m.type === "index" && JSON.stringify(m).includes(h))), "the restarted worker lists the saved session");
+        const readsBefore = w2.readsSent().length;
         const res = await w2.command({ type: "session.resume", session: { runtime: "local", hash: h }, target: { kind: "tab", tabId: 7 } });
         assert.equal(res?.ok, true, `resume after restart completes: ${JSON.stringify(res)}`);
         await flush();
@@ -275,7 +284,7 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         const n0 = w2.chatCount();
         const ansP = w2.bg.send({ type: "USER_RUN_ACTION", payload: { hash: h, action: "send", text: "go on", surface: "hud" } }, hudOn(7, SITE));
         assert.ok(await until(() => w2.chatCount() > n0), "the resumed run reached the model after the restart");
-        assert.equal(w2.readsSent().length, 0, "a resume after a worker restart sent a page-tools read");
+        assert.equal(w2.readsSent().length, readsBefore, "a resume after a worker restart sent a page-tools read");
         assert.deepEqual(w2.pageToolsOf(h), S1snap, "a resumed run lost its pageTools across a worker restart");
         await w2.settle(h);
         const ans = await ansP;
@@ -297,6 +306,7 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         assert.ok((await offer(p8, SB)).ok, "tab 8 holds another offer");
         await w.bg.context.__mlEvictForTest();
         await flush();
+        const readsBefore = w.readsSent().length;
         const res = await w.command({ type: "session.resume", session: { runtime: "local", hash: h }, target: { kind: "tab", tabId: 8 } });
         assert.equal(res?.ok, true, `resume onto tab 8 completes: ${JSON.stringify(res)}`);
         await flush();
@@ -304,7 +314,7 @@ test("5g: resume after the run ended keeps S1 and pulls nothing — same worker,
         const n0 = w.chatCount();
         const ansP = w.bg.send({ type: "USER_RUN_ACTION", payload: { hash: h, action: "send", text: "go on", surface: "hud" } }, hudOn(8, OTHER));
         assert.ok(await until(() => w.chatCount() > n0), "the moved run reached the model");
-        assert.equal(w.readsSent().length, 0, "moving a resumed run onto a tab holding another offer sent a read");
+        assert.equal(w.readsSent().length, readsBefore, "moving a resumed run onto a tab holding another offer sent a read");
         assert.deepEqual(w.pageToolsOf(h), S1snap, "moving the run changed its pageTools");
         assert.ok(!JSON.stringify(w.pageToolsOf(h)).includes(SB[0].name), "the destination tab's offer entered the moved run");
         await w.settle(h);
@@ -368,8 +378,9 @@ test("5j: navigation — a new document's offer is not doc 1's; a same-document 
         assert.equal(reads.length, 1);
         assert.equal(reads[0].opts?.documentId, "doc-7b", "the read was not pinned to the new document");
         const pt = w.pageToolsOf(h);
-        assert.deepEqual(namesOf(pt), [], "doc 1's tools survived into doc 2's document");
-        assert.equal(pt?.origin, OTHER_ORIGIN);
+        assert.equal(pt, null, `a read answer of [] stored pageTools: ${JSON.stringify(pt)}`);
+        assert.ok(!("pageTools" in (w.snapOf(h)?.p ?? {})), "an empty read answer wrote a pageTools field (it is absent, not { origin, tools: [] })");
+        assert.ok(!JSON.stringify(w.snapOf(h)).includes(S1[0].name), "doc 1's tools survived into doc 2's snapshot");
         await w.settle(h);
     }
     // the new approved document with a fresh offer gets only its own
@@ -389,14 +400,16 @@ test("5j: navigation — a new document's offer is not doc 1's; a same-document 
     {
         const w = world();
         const p1 = w.join(7);
-        assert.ok((await offer(p1, [fullTool(`ua1_${gen(6)}`)])).ok);
+        const U1 = `ua1_${gen(6)}`;
+        assert.ok((await offer(p1, [fullTool(U1)])).ok);
         w.bg.commit(7, { documentId: "doc-7b", url: UNAPPROVED });
         const pU = w.join(7, { origin: UNAPPROVED_ORIGIN, main: null, pin: false, documentId: "doc-7b" });
         handPort(pU);
         await flush();
         const h = await w.startHeld();
         assert.equal(w.readsSent().length, 0, "a run on an unapproved document sent a read");
-        assert.deepEqual(namesOf(w.pageToolsOf(h)), [], "an unapproved document's run got an earlier document's tools");
+        assert.equal(w.pageToolsOf(h), null, "an unapproved document's run recorded pageTools");
+        assert.ok(!JSON.stringify(w.snapOf(h)).includes(U1), "an earlier document's tools reached an unapproved document's run");
         await w.settle(h);
     }
     // same-document navigations (pushState, fragment) keep the held set
@@ -495,6 +508,28 @@ test("5k: a navigation during assembly yields only allowed outcomes — empty, o
     }
 });
 
+test("5l: with the function surface OFF a person run reads nothing — zero reads, no pageTools, no page-tools record; the same page with it ON reads once", T, async () => {
+    const S = [fullTool(`fs_${gen(6)}`)];
+    const w = world({ config: { functionSurface: false } });
+    const page = w.join(7);
+    assert.ok((await offer(page, S)).ok, "positive control: the offer is held while functionSurface is off");
+    const h = await w.startHeld();
+    assert.equal(w.readsSent().length, 0, "a function-surface-OFF run sent a PAGE_TOOLS_READ");
+    assert.equal(w.pageToolsOf(h), null, "a function-surface-OFF run recorded pageTools");
+    assert.ok(!("pageTools" in (w.snapOf(h)?.p ?? {})), "a function-surface-OFF run's snapshot carries a pageTools field");
+    await w.settle(h);
+    assert.deepEqual(await w.pageLog(h), [], "a function-surface-OFF run wrote a page-tools record");
+    assert.deepEqual(namesOf(await readTools(page)), S.map((t) => t.name), "the held copy was dropped by a run that does not read it");
+    // control: the same shape of run with functionSurface ON reads once
+    const w2 = world();
+    const p2 = w2.join(7);
+    assert.ok((await offer(p2, S)).ok);
+    const h2 = await w2.startHeld();
+    assert.equal(w2.readsSent().length, 1, "control: with functionSurface ON the run reads once");
+    assert.deepEqual(w2.pageToolsOf(h2), { origin: SITE_ORIGIN, tools: plain(S) }, "control: the offer is the run's pageTools");
+    await w2.settle(h2);
+});
+
 // --- F. forged messages and frames ---
 
 test("6a: forged internal messages on the page bridge are ignored — no answer, nothing held changes, nothing reaches the worker or the page", T, async () => {
@@ -551,19 +586,21 @@ test("6b: a raw offer bypassing ml.offerTools is validated by the same shape and
     const rawOver = await rawOffer(page, [over]);
     assert.ok(rawOver.answer, "an over-bound raw offer is answered with an error");
     assert.equal(typeof rawOver.answer.error, "string", `refused with a sentence: ${JSON.stringify(rawOver.answer)}`);
-    assert.match(rawOver.answer.error, new RegExp(`tools\\[0\\]\\.description is longer than ${L.toolDescriptionBytes} bytes`));
+    assert.equal(rawOver.answer.error, `tools[0].description is longer than ${L.toolDescriptionBytes} bytes`, "the raw answer's error is the bare check text: no prefix, no trailing period");
+    assert.ok(!rawOver.answer.error.startsWith("ml.offerTools refused:"), "a raw answer's error carries the member's refusal prefix");
+    assert.ok(!rawOver.answer.error.endsWith("."), "a raw answer's error ends the sentence with a period");
     assert.ok(!("result" in rawOver.answer), "a refused raw offer carried a result key");
     assert.ok(!JSON.stringify(rawOver.answer).includes(M), "the refusal echoed the page's text");
     assert.deepEqual((await readTools(page))?.tools ?? [], [], "an over-bound raw offer left something held");
 
     const nm = `dup_${gen(6)}`;
     const rawDup = await rawOffer(page, [fullTool(nm), fullTool(nm)]);
-    assert.ok(rawDup.answer?.error && /tools\[1\]\.name repeats tools\[0\]\.name\./.test(rawDup.answer.error), `a raw duplicate is refused by the same check: ${JSON.stringify(rawDup.answer)}`);
+    assert.equal(rawDup.answer?.error, "tools[1].name repeats tools[0].name", `a raw duplicate is refused by the same check: ${JSON.stringify(rawDup.answer)}`);
     assert.ok(!rawDup.answer.error.includes(nm), "the refusal echoed a tool name");
     assert.deepEqual((await readTools(page))?.tools ?? [], [], "a duplicate raw offer left something held");
 
     const rawMalformed = await rawOffer(page, { not: "an array" });
-    assert.ok(rawMalformed.answer?.error && /tools must be an array/.test(rawMalformed.answer.error), `a malformed raw offer is refused: ${JSON.stringify(rawMalformed.answer)}`);
+    assert.equal(rawMalformed.answer?.error, "tools must be an array", `a malformed raw offer is refused: ${JSON.stringify(rawMalformed.answer)}`);
 
     // forged fields on the request do nothing
     const forgedOver = await rawOffer(page, [over], { extra: { accepted: true, held: true, result: { offered: 99 } } });
@@ -588,7 +625,7 @@ test("6c: the held copy cannot be read back out by the page — no member, answe
     assert.ok(!JSON.stringify(page.answers).includes(M1), "an answer echoed the held tool's text");
     assert.ok(!JSON.stringify(page.windowPosts).includes(M1), "a window post carried the held tool's text");
     assert.ok(!JSON.stringify(page.dispatchedEvents).includes(M1), "an event carried the held tool's text");
-    assert.ok(!JSON.stringify(mlOf(page)).includes(M1), "window.ml carries the held tool's text");
+    assert.ok(!mlSurface(mlOf(page)).includes(M1), "window.ml carries the held tool's text");
     assert.deepEqual(Object.keys(mlOf(page)).sort(), key0, "window.ml gained a member");
     // a second offer of a different tool does not read the first back out
     const marks = { answers: page.answers.length, posts: page.windowPosts.length, events: page.dispatchedEvents.length, reqs: page.requests.length };
@@ -600,7 +637,7 @@ test("6c: the held copy cannot be read back out by the page — no member, answe
     assert.ok(!JSON.stringify(page.windowPosts.slice(marks.posts)).includes(M1), "a later window post carried the previous held copy");
     assert.ok(!JSON.stringify(page.dispatchedEvents.slice(marks.events)).includes(M1), "a later event carried the previous held copy");
     assert.ok(!JSON.stringify(page.requests.slice(marks.reqs)).includes(M1), "a later bridge request carried the previous held copy");
-    assert.ok(!JSON.stringify(mlOf(page)).includes(M1), "a later read of window.ml carried the previous held copy");
+    assert.ok(!mlSurface(mlOf(page)).includes(M1), "a later read of window.ml carried the previous held copy");
     assert.deepEqual(Object.keys(mlOf(page)).sort(), key0, "window.ml gained a member after a second offer");
     // only the worker's channel reads the held copy
     const got = (await readTools(page)).tools;
@@ -646,6 +683,50 @@ test("6d: frames — injection is top-frame only, a subframe has no member and i
     await w.settle(h);
 });
 
+test("6e: a direct OFFER_TOOLS_REQUEST to the content script — 50,000 deep, a __proto__ key, a null payload — is refused with a check text, clears the held set, throws nothing, and the next offer is answered", T, async () => {
+    const w = world();
+    const page = w.join(7);
+    const S0 = [fullTool(`v0_${gen(6)}`)];
+    assert.deepEqual((await offer(page, S0)).value, { offered: 1 }, "positive control: the page channel is open and a valid offer is held");
+    const listeners = page.context.__mlPageChannel?.listeners;
+    const taps = new Set(page.injectedTaps ?? []);
+    const contentListeners = [...(listeners ?? [])].filter((f) => !taps.has(f));
+    assert.ok(contentListeners.length > 0, "the content script listens on the page channel");
+    /** Deliver one message to the content script's page-channel listeners as if deserialized; returns any throw.
+     *  The harness's own recording taps are skipped: they plain()-serialize every message, which a 50,000-deep
+     *  payload cannot survive, and they are not the content script. */
+    const deliver = (data) => {
+        let threw = null;
+        for (const f of contentListeners) { try { f({ data }); } catch (e) { threw = String(e?.message ?? e); } }
+        return threw;
+    };
+    const waitAnswer = (requestId) => until(() => page.answers.find((m) => m?.type === "OFFER_TOOLS_RESPONSE" && m.requestId === requestId), 2000).then((a) => (a ? plain(a) : null));
+    const deep = [fullTool(`deep_${gen(6)}`, { parameters: nest(50_000) })];
+    const proto = [JSON.parse(`{"name":"proto_${gen(6)}","capabilities":[],"__proto__":{"polluted":"yes"}}`)];
+    const cases = [
+        { what: "50,000 deep", payload: { tools: deep }, error: `tools is nested deeper than ${L.depth} levels` },
+        { what: "__proto__ key", payload: { tools: proto }, error: `tools[0] has a "__proto__" key` },
+        { what: "null payload", payload: null, error: "tools must be an array" },
+    ];
+    for (const c of cases) {
+        assert.deepEqual((await offer(page, S0)).value, { offered: 1 }, `${c.what}: positive control: a valid offer is held before the bad direct post`);
+        const rid = `q${gen(8)}`;
+        const threw = deliver({ type: "OFFER_TOOLS_REQUEST", requestId: rid, payload: c.payload });
+        assert.equal(threw, null, `${c.what}: the content script threw on the direct post: ${threw}`);
+        const a = await waitAnswer(rid);
+        assert.ok(a, `${c.what}: the direct post was not answered`);
+        assert.equal(a.error, c.error, `${c.what}: the answer is the bare check text, naming no page text: ${JSON.stringify(a)}`);
+        assert.ok(!("result" in a), `${c.what}: a refused direct post carried a result`);
+        assert.deepEqual((await readTools(page))?.tools ?? [], [], `${c.what}: the held set was not cleared by the refused direct post`);
+        const nextName = `nx_${gen(6)}`;
+        const rn = await offer(page, [fullTool(nextName)]);
+        assert.equal(rn.ok, true, `${c.what}: the offer after the refused direct post is answered: ${rn.message}`);
+        assert.deepEqual(rn.value, { offered: 1 });
+        assert.deepEqual(namesOf(await readTools(page)), [nextName], `${c.what}: the offer after the refused direct post is held`);
+    }
+    assert.equal(({}).polluted, undefined, "the direct post's __proto__ key polluted Object.prototype");
+});
+
 // --- G. the run log, tampered answers ---
 
 test("7a: a tampered over-bound pull answer is dropped whole — empty set, the run still starts and ends, one page-tools record naming field and bound only, the page's text nowhere", T, async () => {
@@ -666,6 +747,10 @@ test("7a: a tampered over-bound pull answer is dropped whole — empty set, the 
     assert.equal(rec.subsystem, "page-tools");
     assert.equal(rec.kind, "offer-dropped");
     assert.match(rec.kind, /^[a-z0-9][a-z0-9-]{0,31}$/);
+    assert.equal(rec.reason, "bad-offer", `the dropped record's reason is the slug bad-offer: ${JSON.stringify(rec)}`);
+    assert.match(rec.reason, /^[a-z0-9][a-z0-9-]{0,31}$/, "the dropped record's reason passes the slug rule");
+    assert.equal(typeof rec.detail?.check, "string", `the check text is under detail.check: ${JSON.stringify(rec)}`);
+    assert.equal(rec.detail.check, `tools[0].description is longer than ${L.toolDescriptionBytes} bytes`, "detail.check is the check text, uncut");
     const s = JSON.stringify(rec);
     assert.ok(s.includes("description"), `the record names the field: ${s}`);
     assert.ok(s.includes(String(L.toolDescriptionBytes)), `the record names the bound: ${s}`);

@@ -10,7 +10,8 @@ import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
 const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
-const { IDBFactory } = await import("fake-indexeddb");
+// The CommonJS build, matching the IDBKeyRange helpers.js hands the background (a factory whose IDBKeyRange comes from the other build rejects bound-range writes).
+const { IDBFactory } = require("fake-indexeddb");
 
 /** The payload-check module (bounds and the offer check once it exists). */
 export const payloadCheck = await import("../src/sw/run-payload-check.ts");
@@ -63,7 +64,7 @@ export const HUD = "chrome-extension://test/sidebar.html";
 export const API_KEY = `sk-${gen(24)}`;
 export const BASE_CFG = {
     chatUrl: "http://host/api/chat/completions", apiKey: API_KEY, model: "default-model", apiFormat: "openai",
-    ocrModel: "", debugMode: "off", autoApproveReadonly: true, autoApprovePython: false,
+    ocrModel: "", debugMode: "off", autoApproveReadonly: true, autoApprovePython: false, functionSurface: true,
 };
 export const TOOLS_URL = "http://host/api/v1/tools/";
 export const EXEC_URL = "http://host/api/v1/tools/id/srv1/execute";
@@ -169,8 +170,15 @@ globalThis.__mine = [];
 function attachPageListeners(w) {
     w.answers = [];
     w.requests = [];
+    w.injectedTaps = [];
     try { w.fromContent((e) => w.answers.push(plain(e?.data))); } catch { /* no port yet */ }
-    try { if (w.context.__mlPageChannel?.listeners) w.fromInjected((e) => w.requests.push(plain(e?.data))); } catch { /* ask/hidden */ }
+    try {
+        if (w.context.__mlPageChannel?.listeners) {
+            const tap = (e) => w.requests.push(plain(e?.data));
+            w.injectedTaps.push(tap);
+            w.fromInjected(tap);
+        }
+    } catch { /* ask/hidden */ }
 }
 
 /** A page world with the window.top pin a browser gives every frame (injected.js checks it). */
