@@ -802,6 +802,7 @@ test("an attached run past its cap: its stderr says it was stopped at the cap, t
     await until(() => (look(null, { dir }), code !== null), 8000, "the run to be stopped at its cap");
     assert.equal(code, 143, stderr);
     assert.match(stderr, /test-slot: stopped: this run passed its cap of 0 min; TEST_SLOT_MAX_TIME=<minutes> gives it longer/);
+    assert.doesNotMatch(stderr, /test-slot: cancelled:/, "a cap stop is not reported as a cancel");
     assert.equal(look(ticket, { dir }).job.state, "timedout");
 });
 
@@ -1720,7 +1721,7 @@ test("cancel: a dead leader with a child still in its group keeps the ticket run
     }
 });
 
-test("cancel: an attached run's record ends cancelled", { timeout: 15_000 }, async () => {
+test("cancel: an attached run's record ends cancelled, and its stderr says cancelled rather than stopped at its cap", { timeout: 15_000 }, async () => {
     const dir = tmpDir();
     let P = null, ticket = null, pgid = null;
     try {
@@ -1729,7 +1730,9 @@ test("cancel: an attached run's record ends cancelled", { timeout: 15_000 }, asy
         assert.equal(cancel(ticket, { dir }), "running");
         await until(() => { const j = look(ticket, { dir }).job; return j && !["running", "queued"].includes(j.state); }, 5000, "the record to end");
         assert.equal(look(ticket, { dir }).job.state, "cancelled");
-        await P.exited;
+        const end = await P.exited;
+        assert.match(end.err, /test-slot: cancelled: this run was cancelled/, end.err);
+        assert.doesNotMatch(end.err, /passed its cap/, "a cancel is not reported as a cap stop");
     } finally {
         killGroupIfSafe(pgid);
         if (P) try { P.child.kill("SIGKILL"); } catch { /* gone */ }

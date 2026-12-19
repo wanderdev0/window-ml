@@ -1145,7 +1145,8 @@ async function runSupervise() {
         ended = true;
         await stopped();
         const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: peak ? peak() : null, state }) : null;
-        if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
+        if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
+        else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
         else if (out == null && signal) out = 128;
