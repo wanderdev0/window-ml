@@ -143,6 +143,46 @@ test("OFFERED: a compile that throws with the server URL, the API key and the mo
     assert.deepEqual(JSON.parse(JSON.stringify(scrubbed)), [], "the catch scrubbed the message before the model layer had to");
 });
 
+// --- the step's record of a view (6a): written by this host only, and only what the id is minted from ---
+
+/** The finished step events the run's tab heard, by seq (the last one heard for a seq is the step as it ended). */
+const stepsHeard = () => { const by = new Map(); return { onStep: (_bg, ev) => { if (!ev.pending && ev.seq != null) by.set(ev.seq, JSON.parse(JSON.stringify(ev))); }, steps: () => [...by.values()] }; };
+
+test("RECORD: a compile_view step and an exec step that compiled carry their views, each with the id that step's result names and that viewId mints from it", HT, async () => {
+    const { viewId } = await import("../src/view/view-id.ts");
+    const heard = stepsHeard();
+    const r = await run(true, { a: MARK }, [
+        cv((id) => ({ template: T, tokens: [`@tool:${id}`] })),
+        (id) => `const a = await ml.view.compile(${JSON.stringify(T)}, "@tool:${id}"); const b = await ml.view.compile("({ data }) => <Stack><Text>{data.a}</Text></Stack>", "@tool:${id}"); return [a.view, b.view];`,
+        cv(() => ({ template: T, tokens: [] })),
+    ], { onStep: heard.onStep });
+    const byTool = (t) => heard.steps().filter((e) => e.tool === t);
+    const [cvStep, refused] = byTool("compile_view");
+    assert.equal(cvStep.views.length, 1);
+    const [rec] = cvStep.views;
+    assert.deepEqual({ template: rec.template, handle: rec.handle, n: rec.n }, { template: T, handle: `@tool:${r.id}`, n: 0 });
+    assert.equal(rec.view, String(r.results[0]).split(" ")[1], "the id the model was answered");
+    assert.equal(viewId({ runHash: r.hash, seq: cvStep.seq, n: 0 }, rec.template, rec.handle), rec.view);
+    const execStep = byTool("exec").at(-1);
+    assert.deepEqual(execStep.views.map((v) => v.n), [0, 1]);
+    assert.deepEqual(execStep.views.map((v) => v.view), answerOf(r.results[1]));
+    for (const v of execStep.views) assert.equal(viewId({ runHash: r.hash, seq: execStep.seq, n: v.n }, v.template, v.handle), v.view);
+    assert.equal(refused.views, undefined, "a refused compile records nothing");
+    assert.ok(!JSON.stringify(heard.steps().map((e) => e.views ?? [])).includes(MARK), "no value in any record");
+});
+
+test("RECORD: a template holding a registered value is compiled but recorded nowhere, so its embed can only draw as plain output", HT, async () => {
+    const SECRET = `sk_live_${"Pz7".repeat(10)}`;
+    const heard = stepsHeard();
+    const tpl = `({ data }) => <Text>${SECRET} {data.a}</Text>`;
+    await run(true, { a: MARK }, [cv((id) => ({ template: tpl, tokens: [`@tool:${id}`] }))], {
+        onStep: heard.onStep, onBg: (bg) => bg.setLocal({ ml_secret_registry: [{ name: "pay", value: SECRET }] }),
+    });
+    const step = heard.steps().find((e) => e.tool === "compile_view");
+    assert.ok(step, "the compile ran");
+    assert.equal(step.views, undefined);
+});
+
 // --- the docs: served only to a run that has the tool ---
 
 test("DOCS: agent_api_docs serves no Views section and no compile_view reference to a run without the tool, and both to one with it", HT, async () => {

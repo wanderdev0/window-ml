@@ -365,6 +365,10 @@ export interface DebugAgentStep extends DebugBase {
      *  line of names beside the output, never in its text. Same trust as `redactions` (SECRET_HANDLES.md, "Where no
      *  position can be carried"). */
     strippedInside?: Record<string, number>;
+    /** The views this step compiled (`compile_view`, or `ml.view.compile` in its cell): written by the worker's run host
+     *  only, removed from a page's events (event-admission.ts), and drawn by a `| view:` embed only when the id is what
+     *  `viewId` mints from the record (docs/spec/PROVENANCE_TEMPLATES.md, "State"). */
+    views?: import("./contract-view").ViewRecord[];
     /** LIVE partial output streamed by the tool as it runs (`ctx.stream` — console.log / print), for the
      *  in-flight Jupyter-style Out. A delta emit carries ONLY `{ step, seq, streamOutput }` (no `tool`) so the
      *  reducer patches it additively onto the pending row; the DONE (with `result`) supersedes it. */
