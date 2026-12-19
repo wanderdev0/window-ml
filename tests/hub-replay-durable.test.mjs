@@ -12,6 +12,7 @@ const { DeviceRegistry, MAX_ADMITTED_PER_SENDER, ADMIT_KEEP_MS } = await import(
 const { generateIdentity, SCOPE } = await import("../src/hub/keys.ts");
 const { HubClient } = await import("../src/hub/client.ts");
 const { Kind, Role } = await import("../src/hub/wire.ts");
+const { CLOCK_WINDOW_MS } = await import("../src/hub/seal.ts");
 const { HubRuntime } = await import("../src/hub/runtime/hub-runtime.ts");
 const { sealCommand } = await import("../src/hub/seal.ts");
 const { OTHER_STORES } = await import("../src/backup/backup-inventory.ts");
@@ -37,12 +38,13 @@ const OLD_RECORD = {
 
 test("admit: a nonce is new once, a replay after; another sender's same nonce is its own; the mark is in the saved record", async () => {
     const { reg, box } = await registry();
-    assert.equal(await reg.admit(A, nonce(1), 1000), "new");
+    const N = "c0ffee00deadbeef0123456789abcdef";
+    assert.equal(await reg.admit(A, N, 1000), "new");
     assert.equal(box.saves, 1, "the mark was written before admit answered");
-    assert.deepEqual(box.saved.admitted[A], [[nonce(1), 1000 + ADMIT_KEEP_MS]]);
-    assert.equal(await reg.admit(A, nonce(1), 1001), "replay");
-    assert.equal(await reg.admit(A.toUpperCase(), nonce(1).toUpperCase(), 1002), "replay", "case does not make a nonce new");
-    assert.equal(await reg.admit(B, nonce(1), 1003), "new");
+    assert.deepEqual(box.saved.admitted[A], [[N, 1000 + ADMIT_KEEP_MS]]);
+    assert.equal(await reg.admit(A, N, 1001), "replay");
+    assert.equal(await reg.admit(A.toUpperCase(), N.toUpperCase(), 1002), "replay", "case does not make a nonce new");
+    assert.equal(await reg.admit(B, N, 1003), "new");
 });
 
 test("admit: a registry opened over the saved record (a new worker) refuses what the old one admitted", async () => {
@@ -67,6 +69,38 @@ test("admit: an entry is kept until its command can no longer pass the clock che
     assert.equal(await reg.admit(A, nonce(1), ADMIT_KEEP_MS - 1), "replay", "inside 2 clock windows: refused");
     assert.equal(await reg.admit(A, nonce(2), ADMIT_KEEP_MS), "new");
     assert.deepEqual(box.saved.admitted[A].map(([n]) => n), [nonce(2)], "the expired entry left the record");
+});
+
+test("admit: the forget time is pinned to the inclusive clock rule: a nonce admitted at t is a replay at exactly t + 2 clock windows, and forgotten after", async () => {
+    // seal.ts accepts a seal stamped s while |s - now| <= W. Admitted at the earliest now (s - W), the same seal is
+    // still acceptable at s + W = admittedAt + 2W: that instant must still be a replay.
+    const t = 1_000_000;
+    const { reg } = await registry();
+    assert.equal(await reg.admit(A, nonce(1), t), "new");
+    assert.equal(await reg.admit(A, nonce(1), t + 2 * CLOCK_WINDOW_MS), "replay", "the edge the seal still accepts");
+    assert.equal(await reg.admit(A, nonce(1), t + 2 * CLOCK_WINDOW_MS + 1), "new", "one millisecond later it can no longer pass the clock check, so it is forgotten");
+});
+
+test("admit: two concurrent admits of one sender and nonce: exactly one is new, the other a replay", async () => {
+    const { reg } = await registry();
+    const got = await Promise.all([reg.admit(A, nonce(1), 1000), reg.admit(A, nonce(1), 1000)]);
+    assert.deepEqual([...got].sort(), ["new", "replay"]);
+});
+
+test("admit: with the save held, both concurrent admits are in flight before either save lands: the second is a replay at once, the first is new once its write lands", async () => {
+    let land = () => {};
+    const gate = new Promise((r) => { land = r; });
+    let began = () => {};
+    const started = new Promise((r) => { began = r; });
+    const { reg, box } = await registry(null, async (st) => { began(); await gate; box.saved = structuredClone(st); });
+    const first = reg.admit(A, nonce(1), 1000);
+    const second = reg.admit(A, nonce(1), 1000);
+    await started;
+    assert.equal(box.saved, null, "no save has landed yet");
+    assert.equal(await Promise.race([second, first.then(() => "first settled")]), "replay", "the second settles as a replay while the first save is still held");
+    land();
+    assert.equal(await first, "new");
+    assert.deepEqual(box.saved.admitted[A].map(([n]) => n), [nonce(1)]);
 });
 
 // --- a mark that could not be written ---
@@ -181,14 +215,17 @@ async function world() {
     // Every runtime started here, stopped by `close` however the test ended: one left running reconnects forever.
     const started = [];
     /** A runtime over the record as last WRITTEN; `onSave` can hold a write (the worker dying before it lands). */
-    const startRuntime = async (onSave = null) => {
+    const startRuntime = async (onSave = null, { registry = true } = {}) => {
         const side = { commands: [], localIds: ["local"], list: () => [], watch: () => () => {}, async command(c) { side.commands.push(c); return { ok: true, data: { mode: "steer" } }; } };
         const devices = await DeviceRegistry.open(async () => structuredClone(store.saved), async (st) => { if (onSave) await onSave(st); store.saved = structuredClone(st); });
         const before = online();
-        const rt = new HubRuntime({ membership, side, devices, signer: runtime.identity, connect: () => HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME }), onStatus: (s) => statuses.push(s) });
+        const conns = [];
+        const rt = new HubRuntime({ membership, side, ...(registry ? { devices } : {}), signer: runtime.identity, connect: async () => { const c = await HubClient.connect({ ...common, ...runtime, role: Role.ROLE_RUNTIME }); conns.push(c); return c; }, onStatus: (s) => statuses.push(s) });
         const running = rt.run();
         await poll("runtime online", () => online() > before);
-        const handle = { side, stopped: false, stop: async () => { if (handle.stopped) return; handle.stopped = true; rt.stop(); await running; } };
+        /** Drop the runtime's connection as a hub would, and wait until it is back online on a new one. */
+        const reconnect = async () => { const n = online(); conns[conns.length - 1].close(); await poll("runtime back online", () => online() > n); };
+        const handle = { side, reconnect, stopped: false, stop: async () => { if (handle.stopped) return; handle.stopped = true; rt.stop(); await running; } };
         started.push(handle);
         return handle;
     };
@@ -210,7 +247,21 @@ async function world() {
     const cmd = (text = "hello") => ({ type: "session.send", session: { runtime: hex(runtime.principal), hash: "aaaa0001" }, text });
     /** A fresh command sent AFTER a replay and waited for: the replay, delivered first, has been admitted or refused by then. */
     const fence = async () => { const f = await send(cmd("fence")); return answerTo(f.nonce, 5000); };
-    return { store, startRuntime, send, replay, answerTo, answers, cmd, fence, close: async () => { try { client.close(); } catch { /* */ } for (const r of started) await r.stop(); hub.stop(); } };
+    /** A second client device with its own principal: it can send (and be answered) while the first is refused. */
+    const second = async () => {
+        const dev = await device(root, Role.ROLE_CLIENT, [SCOPE.view, SCOPE.drive], "second phone", { notAfterMs: Date.now() + 30 * 86_400_000 });
+        const c = await HubClient.connect({ ...common, ...dev, role: Role.ROLE_CLIENT });
+        const evs = [];
+        (async () => { try { for (;;) { const e = await c.next(); evs.push(e); if (e.kind === "closed") break; } } catch { /* closed */ } })();
+        const sendFrom = async (command) => {
+            const { sealed, nonce: n } = await sealCommand(dev, to, SCOPE.drive, new TextEncoder().encode(JSON.stringify(command)), Date.now());
+            c.direct(to.principal, Kind.KIND_COMMAND, sealed);
+            const found = await poll("an answer", () => evs.find((e) => e.kind === "result" && e.opened.answers.every((x, i) => x === n[i])));
+            return JSON.parse(new TextDecoder().decode(found.opened.body));
+        };
+        return { sendFrom, close: () => { try { c.close(); } catch { /* */ } } };
+    };
+    return { store, adminHex: hex(admin.principal), second, startRuntime, send, replay, answerTo, answers, cmd, fence, close: async () => { try { client.close(); } catch { /* */ } for (const r of started) await r.stop(); hub.stop(); } };
 }
 
 test("order: the handler does not run until the mark is written; a worker that dies first leaves the command to run ONCE, on the replay", { ...LIVE }, async () => {
@@ -256,6 +307,45 @@ test("unsaved: a mark that cannot be written runs nothing, answers 'send it agai
         assert.equal(fenced?.error?.code, "unavailable", "the fence is answered (its own mark cannot be written either)");
         assert.equal(r.side.commands.length, 0, "nothing retries the same seal: no path runs it after the refusal");
         assert.equal(w.answers(s.nonce), 1, "the seal was answered once, the replay not at all");
+    } finally {
+        await w.close();
+    }
+});
+
+test("busy: a sender at its bound that sends one more NEW sealed command gets no answer and runs nothing, while another sender is still served", { ...LIVE }, async () => {
+    const w = await world();
+    let other = null;
+    try {
+        const live = Date.now() + 3_600_000;
+        w.store.saved = {
+            devices: {}, revoked: { principals: [], certificates: [] }, version: 0, signedAtMs: 0,
+            admitted: { [w.adminHex]: Array.from({ length: MAX_ADMITTED_PER_SENDER }, (_, i) => [nonce(i), live]) },
+        };
+        const r = await w.startRuntime();
+        const s = await w.send(w.cmd("over the bound"));
+        other = await w.second();
+        const served = await other.sendFrom(w.cmd("fence"));
+        assert.equal(served?.ok, true, "another sender is served by the same runtime");
+        assert.equal(w.answers(s.nonce), 0, "the over-the-bound sender got no answer");
+        assert.deepEqual(r.side.commands.map((c) => c.text), ["fence"], "the handler ran for the other sender only");
+    } finally {
+        other?.close();
+        await w.close();
+    }
+});
+
+test("no registry: a runtime built without devices answers a sealed command once and drops the same seal delivered again, on a new connection too", { ...LIVE }, async () => {
+    const w = await world();
+    try {
+        const r = await w.startRuntime(null, { registry: false });
+        const s = await w.send(w.cmd());
+        assert.equal((await w.answerTo(s.nonce, 5000))?.ok, true, "the first delivery is answered");
+        // The receiver's own window is per connection: the replay that reaches the fallback is one on a NEW connection.
+        await r.reconnect();
+        w.replay(s.sealed);
+        assert.equal((await w.fence())?.ok, true, "the fence is answered, so the replay has been dealt with");
+        assert.equal(r.side.commands.filter((c) => c.text === "hello").length, 1, "the handler ran once");
+        assert.equal(w.answers(s.nonce), 1, "the replay got no second answer");
     } finally {
         await w.close();
     }
