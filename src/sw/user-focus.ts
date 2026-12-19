@@ -80,6 +80,9 @@ export function userFocusLine(f: FocusSnapshot | null, c: FocusContext): string 
     if (!site) return `user focus: another tab (a browser page) ${when}`;
     // A title is text the SITE wrote, going into the model's context: one line, cut short, and with its own quotes
     // turned so it cannot close the quote it sits in and read as the tool's own words.
+    // Reached only with detail "full", which no caller passes today. A caller that passes it must cut this title with the
+    // scrub's cut (cutSnapshot), not slice: the title is the page's and may hold a registered value that the model would
+    // then read a fragment of.
     const title = t.title.replace(/\s+/g, " ").replace(/"/g, "'").trim().slice(0, 80);
     return `user focus: another tab, ${site}${title ? ` "${title}"` : ""} ${when}`;
 }
