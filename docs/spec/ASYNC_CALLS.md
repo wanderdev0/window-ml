@@ -1485,6 +1485,15 @@ Slice 1, for a task ask:
   dropped at read-back. Absent `onAsk` reads as `ask`, absent `rest` as not denied; only the person's click sets `rest`,
   and only the task's end clears it. No alarm and no wire
   client fields: the cell is already answered by the relay.
+- **The task row keeps its step's numbers (`stepNo`, `localStep`).** Beside `step`, the offset seq of the call that
+  detached it, the row keeps that step's cumulative number and its per-turn number, read at detach from the turn's own
+  step events (`stepsByRun`, worker memory: a call is detached only by the worker hosting its step, which drew that
+  step's event, so a task detached after an eviction, mid-turn or not, gets the numbers); a later step or a later turn
+  does not change them. They are read back only as two whole numbers, or not at all. A row without them (stored before
+  them, or detached by a call whose seq was not one of the turn's steps) names its seq for `task.seq`, `task.step` and
+  `task.localStep`, as the code before them did: for such a row the card's step number and its link may name the call's
+  seq, not its step. Stored before them, that can only be a task detached before this change and still running after it,
+  as task rows live in session storage and end with their task.
 - **The sweep.** A worker start by any cause settles each stored waiting task ask `ended`, with the task's end as the
   row reads back (the table above), before the worker serves stored events or an answer: an Approve on a card whose
   worker died wakes the worker, the sweep runs first, the ask settles `ask-lost` while its task runs on, and nothing is
@@ -1531,12 +1540,15 @@ the model reads changes for it.
 
 Optional fields on `StepAsk` (`src/contract/contract-debug.ts`); no new `AskState` value.
 
-- `task?: { id: string; step: number; localStep: number; detachedAt: number }`: only on an ask a detached task raised.
-  `step` is the cumulative step number (`DebugAgentStep.step`), the key `reveal` takes and the step whose
-  `arguments.code` the card draws; `localStep` is the per-turn number the card shows; `detachedAt` is epoch ms. There is
-  no `task.code`: a task is the one call of one step and never re-runs, so its source is always that step's
-  `arguments.code` (`python_exec` passes it to the kernel unchanged, `sw-python.ts`; an `exec` is site-checked as an
-  attached ask of that step is).
+- `task?: { id: string; seq?: number; step: number; localStep: number; detachedAt: number }`: only on an ask a detached
+  task raised. `seq` is the offset seq of the call that detached the task, as its task row keeps it: the ask is keyed
+  `${runId}:${seq}#${askId}` and a card answers under it. Where the row has one, the seq the cell's call passes is not
+  used: a task is the one call of one step, and the row is the worker's own record of which. `step` is the cumulative
+  step number (`DebugAgentStep.step`), the key `reveal` takes and the step whose `arguments.code` the card draws;
+  `localStep` is the per-turn number the card shows; both are the detaching step's, as that step's event carries them.
+  `detachedAt` is epoch ms. `seq` is absent on an ask stored before it. There is no `task.code`: a task is the one call
+  of one step and never re-runs, so its source is always that step's `arguments.code` (`python_exec` passes it to the
+  kernel unchanged, `sw-python.ts`; an `exec` is site-checked as an attached ask of that step is).
 - `by?: { policy: string }`: a policy answered the ask; `state` says which way (`allowed` or `denied`). Attached asks too.
 - `rest?: true`: the person answered with Deny the rest; `state` is `denied`.
 - `taskEnd?: "finished" | "cancelled" | "run-ended" | "page-left" | "restart" | "ask-lost"`: only with `state: "ended"`
@@ -1586,7 +1598,9 @@ each settle writes one record, level `warn` unless allowed:
   `task-ask-refused` `limit`. A run's refusal records share the 200 per-run cap with its other records.
 
 The model reads these records through `ml.current.log`, without `key`, tab, origin or run (`currentLogRecords`); the
-cause it reads there is the one its cell's error already named.
+cause it reads there is the one its cell's error already named. Its view of the `ended` record has no `end`: `taskEnd`
+reaches the card and the export only, so the model reads `{ kind }`; the raw record the person's Execution log and the
+export read keeps `end`.
 
 A log written before `task-ask-refused` existed records a no-card refusal as `task-ask` `denied`, which cannot be told
 from a person's Deny. It is not migrated.

@@ -2,7 +2,7 @@
 // context-usage.mjs — how much of its context window a Claude Code session is using right now, read from the session's own transcript.
 //
 //   node scripts/context-usage.mjs                          # newest transcript of this project folder
-//   node scripts/context-usage.mjs --session <id|id8>       # a given session (an id or a prefix of it)
+//   node scripts/context-usage.mjs --session <id|id8>       # a given session (an id or a prefix); found in ANY project folder if not in the cwd's
 //   node scripts/context-usage.mjs --file <path>            # a given transcript file
 //   node scripts/context-usage.mjs --project <dir>          # a given project folder (default: the one for the cwd)
 //   node scripts/context-usage.mjs --limit 1000000 [--json] # the window size, which the log does not carry
@@ -192,19 +192,32 @@ export function run(argv, ctx = {}) {
         if (o.project && fs.existsSync(path.resolve(cwd, o.project)) && !fs.statSync(path.resolve(cwd, o.project)).isDirectory()) return { ok: false, code: 1, reason: "--project must name a folder, not a file" };
         const dir = o.project ? path.resolve(cwd, o.project) : findProjectDir(cwd, configDir(env));
         const base = o.project ? findProjectDirOrSelf(dir, env) : dir;
-        if (!base) return { ok: false, code: 1, reason: `no project folder for ${projectSlug(cwd)} under ${path.join(configDir(env), "projects")}` };
-        const all = listTranscripts(base);
+        const everywhere = !!o.session && !o.project;
+        if (!base && !everywhere) {
+            const hint = o.project ? "" : "; pass --session <your session id> (your transcript is under the folder the session started in)";
+            return { ok: false, code: 1, reason: `no project folder for ${projectSlug(cwd)} under ${path.join(configDir(env), "projects")}${hint}` };
+        }
+        /** @type {{file: string, folder: string}[]} */
+        let hits = [];
+        const all = base ? listTranscripts(base) : [];
         if (o.session) {
-            const hits = all.filter((t) => path.basename(t.file, ".jsonl").startsWith(o.session));
-            if (hits.length === 0) return { ok: false, code: 1, reason: `no transcript starting with ${o.session} in ${path.basename(base)}` };
+            const starts = (/** @type {{file: string}} */ t) => path.basename(t.file, ".jsonl").startsWith(/** @type {string} */ (o.session));
+            hits = all.filter(starts).map((t) => ({ file: t.file, folder: path.basename(/** @type {string} */ (base)) }));
+            if (hits.length === 0 && everywhere) hits = searchAllFolders(o.session, env);
+            if (hits.length === 0) return { ok: false, code: 1, reason: `no transcript starting with ${o.session} in ${base ? path.basename(base) : "any project folder"}` };
             const exact = hits.filter((t) => path.basename(t.file, ".jsonl") === o.session);
-            if (exact.length === 1) hits.splice(0, hits.length, exact[0]);
-            if (hits.length > 1) return { ok: false, code: 1, reason: `${hits.length} transcripts start with ${o.session}: ${hits.map((t) => path.basename(t.file).slice(0, 8)).join(" ")}; pass more of the id` };
+            if (exact.length === 1) hits = exact;
+            if (hits.length > 1) {
+                const ids = hits.map((t) => path.basename(t.file).slice(0, 8));
+                const dup = new Set(ids).size < ids.length;
+                const names = hits.map((t, i) => (dup ? `${ids[i]} (${t.folder})` : ids[i]));
+                return { ok: false, code: 1, reason: `${hits.length} transcripts start with ${o.session}: ${names.join(" ")}; pass more of the id` };
+            }
             file = hits[0].file;
         } else {
-            if (all.length === 0) return { ok: false, code: 1, reason: `no transcript in ${path.basename(base)}` };
+            if (all.length === 0) return { ok: false, code: 1, reason: `no transcript in ${path.basename(/** @type {string} */ (base))}` };
             file = all[0].file;
-            newest = path.basename(base);
+            newest = path.basename(/** @type {string} */ (base));
         }
     }
     const u = usageFromFile(file);
@@ -228,6 +241,21 @@ export function run(argv, ctx = {}) {
         output_tokens: u.output_tokens,
     };
     return { ok: true, result };
+}
+
+/** Every transcript under any project folder of the config dir whose name starts with `prefix`. File names only: nothing is read.
+ *  @param {string} prefix @param {Record<string,string|undefined>} env @returns {{file: string, folder: string}[]} */
+export function searchAllFolders(prefix, env = process.env) {
+    const root = path.join(configDir(env), "projects");
+    let folders = [];
+    try { folders = fs.readdirSync(root); } catch { return []; }
+    const out = [];
+    for (const folder of folders) {
+        let names = [];
+        try { names = fs.readdirSync(path.join(root, folder)); } catch { continue; }
+        for (const n of names) if (n.endsWith(".jsonl") && n.startsWith(prefix)) out.push({ file: path.join(root, folder, n), folder });
+    }
+    return out;
 }
 
 /** `--project` may name a project folder itself (it holds transcripts) or a working directory whose slug names one.

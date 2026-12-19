@@ -215,3 +215,156 @@ test("an unreadable transcript is one line with the error code and no path", { s
         assert.ok(!r.stderr.includes(fx.root) && !r.stderr.includes("jjjjjjjj"), r.stderr);
     } finally { chmodSync(f, 0o644); rmSync(fx.root, { recursive: true, force: true }); }
 });
+
+// --- context-usage: finding a session started in another folder ---
+
+/** A config dir with the given {folderSlug: {id: lines[]}} and a cwd whose own slug folder exists only if listed. */
+function multi(folders, cwdFolder = false) {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ctxmulti-")));
+    const cwd = join(root, "clone");
+    mkdirSync(cwd, { recursive: true });
+    const cfg = join(root, "cfg");
+    const all = { ...folders };
+    if (cwdFolder && !all[mod.projectSlug(cwd)]) all[mod.projectSlug(cwd)] = {};
+    for (const [slug, files] of Object.entries(all)) {
+        mkdirSync(join(cfg, "projects", slug), { recursive: true });
+        for (const [id, lines] of Object.entries(files)) writeFileSync(join(cfg, "projects", slug, `${id}.jsonl`), lines.join("\n") + "\n");
+    }
+    return { root, cwd, cfg, dir: cfg };
+}
+
+test("--session is found in another project folder when the cwd's folder is absent, and the line does not say newest", () => {
+    const fx = multi({ "-start-folder": { "5a5a5a5a-1": [line(1, 777, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "5a5a5a5a"]);
+        assert.equal(r.status, 0);
+        assert.match(r.stdout, /^context: 778 tokens/);
+        assert.doesNotMatch(r.stdout, /newest/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("--session is found in another folder when the cwd's folder exists but holds no match", () => {
+    const fx = multi({ "-start-folder": { "6b6b6b6b-1": [line(1, 99, 0)] } }, true);
+    try {
+        assert.match(cli(fx, ["--session", "6b6b6b6b"]).stdout, /^context: 100 tokens/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a single match in the cwd's folder is used without looking elsewhere, even when another folder holds the same prefix", () => {
+    const fx = multi({ "-start-folder": { "7c7c7c7c-other": [line(1, 5000, 0)] } });
+    try {
+        mkdirSync(join(fx.cfg, "projects", mod.projectSlug(fx.cwd)));
+        writeFileSync(join(fx.cfg, "projects", mod.projectSlug(fx.cwd), "7c7c7c7c-mine.jsonl"), line(1, 10, 0) + "\n");
+        assert.match(cli(fx, ["--session", "7c7c7c7c"]).stdout, /^context: 11 tokens/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("the same prefix in two other folders is refused, naming the folders when the id8 repeats", () => {
+    const fx = multi({ "-folder-a": { "8d8d8d8d-1": [line(1, 1, 0)] }, "-folder-b": { "8d8d8d8d-2": [line(1, 2, 0)] }, "-folder-c": { "9e9e9e9e-1": [line(1, 3, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "8d8d"]);
+        assert.equal(r.status, 1);
+        assert.equal(r.stderr.trim().split("\n").length, 1);
+        assert.match(r.stderr, /2 transcripts start with 8d8d: 8d8d8d8d \(-folder-[ab]\) 8d8d8d8d \(-folder-[ab]\)/);
+        assert.equal(cli(fx, ["--session", "8d8d8d8d-1"]).status, 0);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a session id found nowhere is one line, exit 1", () => {
+    const fx = multi({ "-folder-a": { "8d8d8d8d-1": [line(1, 1, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "00000000"]);
+        assert.equal(r.status, 1);
+        assert.equal(r.stderr, "context-usage: no transcript starting with 00000000 in any project folder\n");
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("with no --session and no folder for the cwd, the refusal says to pass --session", () => {
+    const fx = multi({ "-folder-a": { "8d8d8d8d-1": [line(1, 1, 0)] } });
+    try {
+        const r = cli(fx, []);
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, /; pass --session <your session id> \(your transcript is under the folder the session started in\)\n$/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a <id>/ directory beside the transcript in another folder is not a second match", () => {
+    const fx = multi({ "-start-folder": { "abab1212-full": [line(1, 41, 0)] } });
+    try {
+        mkdirSync(join(fx.cfg, "projects", "-start-folder", "abab1212-full"));
+        const r = cli(fx, ["--session", "abab1212"]);
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /^context: 42 tokens/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a plain file such as .DS_Store directly under projects/ does not stop the search", () => {
+    const fx = multi({ "-start-folder": { "cdcd3434-full": [line(1, 41, 0)] } });
+    try {
+        writeFileSync(join(fx.cfg, "projects", ".DS_Store"), "x");
+        const r = cli(fx, ["--session", "cdcd3434"]);
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /^context: 42 tokens/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a config dir with no projects/ folder is the one-line 'in any project folder' refusal", () => {
+    const fx = multi({});
+    try {
+        const r = cli(fx, ["--session", "efef5656"]);
+        assert.equal(r.status, 1);
+        assert.equal(r.stderr, "context-usage: no transcript starting with efef5656 in any project folder\n");
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("the search reads file names only: an unreadable non-matching transcript does not matter", { skip: process.getuid?.() === 0 ? "running as root: chmod 000 does not stop root reading" : false }, () => {
+    const fx = multi({ "-folder-a": { "01010101-x": [line(1, 1, 0)] }, "-folder-b": { "23232323-y": [line(1, 41, 0)] } });
+    const f = join(fx.cfg, "projects", "-folder-a", "01010101-x.jsonl");
+    try {
+        chmodSync(f, 0);
+        const r = cli(fx, ["--session", "23232323"]);
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /^context: 42 tokens/);
+    } finally { chmodSync(f, 0o644); rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a file whose name holds the prefix after its start is not counted", () => {
+    const fx = multi({ "-folder-a": { "45454545-real": [line(1, 41, 0)] }, "-folder-b": { "zz-45454545-copy": [line(1, 900, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "45454545"]);
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, /^context: 42 tokens/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("--project on a folder with no match is refused: no search of the other folders", () => {
+    const fx = multi({ "-folder-a": { "67676767-x": [line(1, 1, 0)] }, "-folder-b": { "89898989-y": [line(1, 41, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "89898989", "--project", join(fx.cfg, "projects", "-folder-a")]);
+        assert.equal(r.status, 1);
+        assert.equal(r.stdout, "");
+        assert.equal(r.stderr, "context-usage: no transcript starting with 89898989 in -folder-a\n");
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a missing --project folder is refused without the --session hint, with and without --session", () => {
+    const fx = multi({ "-folder-a": { "67676767-x": [line(1, 1, 0)] } });
+    try {
+        for (const args of [["--project", join(fx.root, "nope")], ["--session", "67676767", "--project", join(fx.root, "nope")]]) {
+            const r = cli(fx, args);
+            assert.equal(r.status, 1);
+            assert.match(r.stderr, /^context-usage: no project folder for /);
+            assert.doesNotMatch(r.stderr, /pass --session/);
+        }
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test("a short prefix matching two distinct id8s in two folders names the ids without folders", () => {
+    const fx = multi({ "-folder-a": { "abc11111-x": [line(1, 1, 0)] }, "-folder-b": { "abc22222-y": [line(1, 2, 0)] } });
+    try {
+        const r = cli(fx, ["--session", "abc"]);
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, /^context-usage: 2 transcripts start with abc: abc\d{5} abc\d{5}; pass more of the id\n$/);
+        assert.doesNotMatch(r.stderr, /folder-/);
+    } finally { rmSync(fx.root, { recursive: true, force: true }); }
+});
