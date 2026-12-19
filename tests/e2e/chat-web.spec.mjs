@@ -5226,3 +5226,42 @@ test("desktop: a row's menu opens down with room below, up near the window's foo
     expect(errors).toEqual([]);
     await page.close();
 });
+
+// --- a detached task's ask on the chat page: Approve and Deny, no "Deny the rest" ---
+
+// The deck draws "Deny the rest" only where the host carries `rest` to the worker (`services().answersRest`). The chat page's
+// host does not (`approval.answer` has no `rest` field yet), so a rest button there would send a plain deny under that label.
+test("a detached task's ask on the chat page draws Approve and Deny and no Deny-the-rest, and Deny sends no rest", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.evaluate((k) => {
+        const hash = k.split(":").pop();
+        const base = (n, extra) => ({ id: `${hash}-d${n}`, ts: Date.now() + n, save: true, session: { hash, turn: 1 }, ...extra });
+        const now = Date.now();
+        globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
+        globalThis.__chatFake.emit(k, base(2, { kind: "agent-result", summary: "started it", steps: 3, hitCap: false }));
+        globalThis.__chatFake.emit(k, base(3, { kind: "agent-task-ask", ask: {
+            id: "a000000000000000000000001", kind: "sh", facts: {
+                argv: ["git", "--no-pager", "status"], program: { path: "/usr/bin/git", inRoot: false }, cwd: { path: "/w/proj", inRoot: true },
+                env: { set: [], free: true }, secrets: [], paths: [], repo: { root: "/w/proj", reasons: [] }, repoConfigRunsCode: false,
+                effects: "unknown", described: false, why: ["the program's version was not reported"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
+            }, state: "pending", raisedAt: now,
+            task: { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
+        } }));
+    }, WAITING);
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    await expect(card).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).toBeVisible();
+    await expect(page.locator(".task-ask-rest"), "the chat page's host does not carry rest").toHaveCount(0);
+
+    // The deck holds its answers briefly after a card arrives, against a thumb already on the way.
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+    await card.getByRole("button", { name: "Deny", exact: true }).click();
+    await expect.poll(async () => (await commands(page)).filter((c) => c.type === "approval.answer").length).toBe(1);
+    const sent = (await commands(page)).find((c) => c.type === "approval.answer");
+    expect(sent.decision).toBe("deny");
+    expect(sent.seq).toBe(7);
+    expect("rest" in sent, "no rest key on the wire").toBe(false);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});

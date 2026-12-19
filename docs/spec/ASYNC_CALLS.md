@@ -1672,6 +1672,9 @@ A run's waiting task asks are ONE container at the bottom of the run, not a list
   swipe (one card per gesture). An arrival is announced to screen readers without moving focus.
 - The subline's "step {localStep}" is a link that reveals the detaching step through `task.step`; answers key on
   `task.seq`.
+- The rest answer is drawn only where the surface's host carries `rest` to the worker: the sidebar and the DevTools
+  panel draw it; the chat page, in the extension or on the web, draws Approve and Deny alone until slice 2c gives
+  `approval.answer` a `rest` field.
 - Asks from a step still running stay drawn inside that step (the attached ask card), never in the deck.
 - With the chat page (2c), not here: the touch swipe on the phone, and the calm view's arrival animation in `mobile/`.
 

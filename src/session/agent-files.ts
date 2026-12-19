@@ -31,6 +31,12 @@ interface BeforeRow {
     orig?: string;
     kept: boolean;
     shared: boolean;
+    /** When the cell first touched the path, in this store's touch order: the order a close reads ties in, which no name
+     *  decides. Absent on a row an older build wrote (read as 0). */
+    seq?: number;
+    /** Set when the path was hidden as its bytes left it, so no copy was kept and none counted: the close says "no
+     *  earlier copy", never "budget", which would let a hidden file's size decide a visible one's line. */
+    nocopy?: true;
 }
 
 /** One scope's running total of kept bytes. */
@@ -95,11 +101,11 @@ export const OPEN_BLOCKED_MS = 5_000;
 
 /** One side of a file a cell touched: as the cell found it, or as it left it. `blob` is there only when the bytes are
  *  still held: before, a kept copy (or the original still stored under another path); after, the stored file. */
-export interface CellSide { existed: boolean; size: number; version?: string; blob?: Blob }
+export interface CellSide { existed: boolean; size: number; version?: string; blob?: Blob; nocopy?: true }
 
 /** A file a cell touched (relative to `agent/`), with both sides; `shared` when another cell, or a writer with no cell,
- *  touched it while this cell was open. */
-export interface CellTouched { path: string; before: CellSide; after: CellSide; shared: boolean }
+ *  touched it while this cell was open; `seq` its place in the order the cell first touched its files. */
+export interface CellTouched { path: string; before: CellSide; after: CellSide; shared: boolean; seq: number }
 
 /** The most discard notes one session keeps: the newest win. */
 export const LOST_KEPT = 50;
@@ -133,6 +139,7 @@ export class AgentFiles {
     private readonly now: () => number;
 
     private readonly blockedMs: number;
+    private touchSeq = 0;   // state: plumbing — orders first touches; a cell's rows are dropped when the document restarts
 
     constructor(o: { idb?: IDBFactory; dbName?: string; now?: () => number; blockedMs?: number } = {}) {
         // Resolved at the first open, not here: a realm without IndexedDB may still build the reader that holds this.
@@ -288,7 +295,7 @@ export class AgentFiles {
             if (shared) for (const r of rows) if (!r.shared) before.put({ ...r, shared: true } satisfies BeforeRow);
             for (const scope of scopes) {
                 if (mine.has(scope)) continue;
-                const row: BeforeRow = { session, scope, path: p, existed: !!n, size: n?.size ?? 0, kept: false, shared };
+                const row: BeforeRow = { session, scope, path: p, existed: !!n, size: n?.size ?? 0, kept: false, shared, seq: this.touchSeq++ };
                 if (n?.version) row.version = n.version;
                 if (n?.blob) row.orig = n.blob;
                 before.put(row);
@@ -296,13 +303,23 @@ export class AgentFiles {
         };
         // A file's bytes leave its path. They are kept when a scope's row holds them as its before side, the file is at
         // most BEFORE_FILE_MAX and the scope's copies stay within BEFORE_CELL_MAX; otherwise each row holding them becomes
-        // stat-only, and once no row keeps them they are deleted as without a cell.
+        // stat-only, and once no row keeps them they are deleted as without a cell. A row whose path the predicate hides
+        // now keeps no copy and adds nothing to the cell's bytes (`nocopy`): a hidden file's size must not decide which
+        // visible file the budget runs out on. The guard refuses a write to a path hidden at the commit, so this answer
+        // differs from the guard's only when the rule changes between the two: defence in depth.
         const dropFile = async (n: AgentNode): Promise<void> => {
             if (!n.blob) return;
             const rows = await done(before.index("orig").getAll([session, n.blob])) as BeforeRow[];
             let keep = false;
             for (const r of rows) {
                 if (r.kept) { keep = true; continue; }
+                let hid: unknown;
+                try { hid = (pred as HidePredicate)(r.path); } catch { hid = true; }
+                if (hid !== false) {
+                    const { orig: _gone, ...stat } = r;
+                    before.put({ ...stat, nocopy: true } satisfies BeforeRow);
+                    continue;
+                }
                 const rec = (await done(cells.get([session, r.scope])) as CellRec | undefined) ?? { session, scope: r.scope, bytes: 0 };
                 if (n.size <= BEFORE_FILE_MAX && rec.bytes + n.size <= BEFORE_CELL_MAX) {
                     cells.put({ ...rec, bytes: rec.bytes + n.size } satisfies CellRec);
@@ -445,6 +462,7 @@ export class AgentFiles {
         for (const r of rows) {
             const b: CellSide = { existed: r.existed, size: r.size };
             if (r.version) b.version = r.version;
+            if (r.nocopy) b.nocopy = true;
             if (r.orig) { const blob = await done(tx.objectStore(BLOBS).get(r.orig)) as Blob | undefined; if (blob) b.blob = blob; }
             const n = (await done(tx.objectStore(NODES).get([session, r.path])) as AgentNode | undefined) ?? null;
             const after: CellSide = { existed: n?.kind === "file", size: n?.kind === "file" ? n.size : 0 };
@@ -452,9 +470,10 @@ export class AgentFiles {
                 if (n.version) after.version = n.version;
                 if (n.blob) { const blob = await done(tx.objectStore(BLOBS).get(n.blob)) as Blob | undefined; if (blob) after.blob = blob; }
             }
-            out.push({ path: r.path, before: b, after, shared: r.shared });
+            out.push({ path: r.path, before: b, after, shared: r.shared, seq: r.seq ?? 0 });
         }
-        return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+        // In the order the cell first touched them: never the real path's, which would order names a mask hides.
+        return out.sort((x, y) => x.seq - y.seq);
     }
 
     /**

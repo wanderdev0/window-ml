@@ -453,7 +453,8 @@ test("device.scopes NARROWS at once, from the allowlist, and the certificate is 
         // The scopes handed on with a command are the NARROWED set, so `ml.current.client.may` says what the gate
         // decided and not what the certificate still claims.
         const { resultBytes, hubPayloadBytes, ...from } = w.s.froms.at(-1);
-        assert.deepEqual(from, { via: "hub", scopes: [SCOPE.view] });
+        // The principal is the SEAL's verified sender, which the dedupe table keys `idempotencyKey` by (send-dedupe.ts).
+        assert.deepEqual(from, { via: "hub", scopes: [SCOPE.view], principal: hex(w.tablet.principal) });
         assert.equal(hubPayloadBytes, tablet.limits.maxPayloadBytes, "the runtime's own budget, from the hub's limit (one hub, one limit)");
         assert.ok(resultBytes > 0 && resultBytes < hubPayloadBytes);
 
