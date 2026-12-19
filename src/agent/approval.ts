@@ -9,7 +9,7 @@ import { UI_OUT_CAP } from "../contract/contract-chat";
 import { clipHeadTail, panelHead, ceilingNote } from "./output-clip";
 import { OUTPUT_CAP, resolveOutputCap } from "../contract/contract-pointers";
 import { NotInDialect, Denied, describeSwaps, type PrintSwap } from "../readonly-exec";
-import { clipOut, clipValue, elPath } from "../dom/dom";
+import { clipOut, clipValue, elPath, type RawCut } from "../dom/dom";
 import { suspiciousArgsWarning } from "./security";
 import type { RedactionCut } from "../secret-registry";
 
@@ -132,7 +132,10 @@ export function formatReadonlyExec(result: unknown, logs: string[],
     /** Where a scrub before this call cut (SECRET_HANDLES.md, "Cuts made inside a tool"): each log line's, offsets in that
      *  line, and the value's, offsets in its text. Placed HERE, where each part is placed and cut: a cut moves to where its
      *  part lands in `result`, and one whose marker the model's clip does not keep whole is dropped. */
-    cuts?: { console?: readonly (readonly RedactionCut[] | undefined)[]; value?: readonly RedactionCut[] }): { result: string; elements?: Node[]; render?: RenderDescriptor; redactions?: RedactionCut[] } {
+    cuts?: { console?: readonly (readonly RedactionCut[] | undefined)[]; value?: readonly RedactionCut[] },
+    /** Where the scrub that masks the result AFTER this call (the loop's `forModel` hook, `forStored` for the render) would
+     *  have each clip cut ({@link RawCut}): every clip below ends off a value it would mask. Absent for parts already scrubbed. */
+    cut?: RawCut): { result: string; elements?: Node[]; render?: RenderDescriptor; redactions?: RedactionCut[] } {
     const after = (lines?: string[]) => lines?.length ? `\n${lines.join("\n")}` : "";
     /** The notes for the substitutions that START inside the first `cut` characters of `text`: each is found by its own
      *  JSON, in print order, so the same view printed twice is two places, not one. */
@@ -153,7 +156,7 @@ export function formatReadonlyExec(result: unknown, logs: string[],
     // Past the ceiling the model is told AFTER its clip, and the panel's last line says the same (output-clip.ts).
     const overNote = dropped ? ceilingNote(dropped) : "";
     const joined = overNote ? `${kept}\n${overNote}` : kept;
-    const logged = logs.length ? `console:\n${clipOut(kept, MODEL_CAP)}${after(notesWithin(kept, prints?.console, MODEL_CAP))}${overNote ? `\n${overNote}` : ""}` : "";
+    const logged = logs.length ? `console:\n${clipOut(kept, MODEL_CAP, cut)}${after(notesWithin(kept, prints?.console, MODEL_CAP))}${overNote ? `\n${overNote}` : ""}` : "";
     const withLogs = (value: string) => logged ? `${logged}\n\nvalue: ${value}` : value;
     /** `cs` (offsets in a text of which the first `shown` characters reach the result) moved `by`, each kept whole. */
     const fit = (cs: readonly RedactionCut[] | undefined, by: number, shown: number): RedactionCut[] =>
@@ -170,8 +173,8 @@ export function formatReadonlyExec(result: unknown, logs: string[],
     // The panel keeps more of the value than the model's 500 characters, and marks where the model's copy ended.
     const render = (v: { ui: string; seen?: number; notes: string[] }): RenderDescriptor => ({
         type: "exec-out",
-        ...(logs.length ? { stdout: clipHeadTail(joined, UI_OUT_CAP, panelHead(MODEL_CAP)), seen: Math.min(kept.length, MODEL_CAP) } : {}),
-        ...(joined.length > UI_OUT_CAP ? { capture: clipOut(joined, UI_OUT_CAP) } : {}),   // what a pointer reads, in one piece
+        ...(logs.length ? { stdout: clipHeadTail(joined, UI_OUT_CAP, panelHead(MODEL_CAP), cut), seen: kept.length > MODEL_CAP && cut ? cut(kept, MODEL_CAP, "head") : Math.min(kept.length, MODEL_CAP) } : {}),
+        ...(joined.length > UI_OUT_CAP ? { capture: clipOut(joined, UI_OUT_CAP, cut) } : {}),   // what a pointer reads, in one piece
         value: v.ui,
         ...(v.seen != null ? { valueSeen: v.seen } : {}),
         ...(consoleNotes.length ? { stdoutNotes: consoleNotes } : {}),
@@ -193,6 +196,6 @@ export function formatReadonlyExec(result: unknown, logs: string[],
     if (result === undefined) full = "(undefined)";
     else if (typeof result === "object") { try { full = JSON.stringify(result); } catch { full = String(result); } }
     else full = String(result);
-    const v = clipValue(full, MODEL_CAP, UI_OUT_CAP);
+    const v = clipValue(full, MODEL_CAP, UI_OUT_CAP, cut);
     return { result: withLogs(v.model + after(notesWithin(full, prints?.value, MODEL_CAP))), render: render({ ...v, notes: notesWithin(full, prints?.value, UI_OUT_CAP) }), ...marks({ length: full.length, cuts: typeof result === "string" ? cuts?.value : undefined }) };
 }

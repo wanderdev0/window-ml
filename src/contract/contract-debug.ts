@@ -265,9 +265,10 @@ export interface StepAsk {
     /** What an allowed call reported once it ran, as its consumer recorded it (`sh`: the sandbox applied and the
      *  protected names that changed during it, `ShOutcome`); absent until it ran, or when it reported nothing. */
     outcome?: Record<string, unknown>;
-    /** Only on an ask a DETACHED task raised: which task, the step it was detached from (`step` the cumulative one, the
-     *  reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms). */
-    task?: { id: string; step: number; localStep: number; detachedAt: number };
+    /** Only on an ask a DETACHED task raised: which task, the step it was detached from (`seq` the offset seq the ask is
+     *  keyed and answered under, `${runId}:${seq}#${id}`; `step` the cumulative one, the reveal key; `localStep` the
+     *  per-turn number shown), and when it was detached (epoch ms). `seq` is absent on an ask stored before it. */
+    task?: { id: string; seq?: number; step: number; localStep: number; detachedAt: number };
     /** Answered with "Deny the rest": `state` is `denied`, and the task's later calls that would ask are refused. */
     rest?: true;
     /** A task ask refused WITHOUT a card, settled when it was raised: by the task's `on_ask` "refuse", by an earlier

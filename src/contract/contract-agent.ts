@@ -164,6 +164,10 @@ export interface ToolContext {
      *  crossed to reach us. Omit it only when the producer IS this realm (exec's console patch) — the fan then
      *  stamps `Date.now()`, which is the same instant. The UI only decides whether to SHOW these. */
     stream?: (text: string, ts?: number) => void;
+    /** Where a clip of the tool's own text should cut so it splits no secret: the end of the head kept (`"head"`) or the
+     *  start of the tail (`"tail"`), at or inside `n` characters of `raw`. Present only for a tool the worker runs, with
+     *  the secrets read; absent → cut at `n`. The scrub the result crosses next masks what the clip keeps. */
+    cut?: (raw: string, n: number, side: "head" | "tail") => number;
 }
 
 /** `agent_api_docs`'s per-run memory: which reference chunks have been shown in the CURRENT burst of docs
