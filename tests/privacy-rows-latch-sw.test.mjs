@@ -59,6 +59,8 @@ const noRun = () => { throw new Error("not in this test"); };
 configureSessionCommands({ steer: noRun, cancelRun: noRun, resolveApproval: noRun, setRunModel: noRun, forgetRun: noRun, startUserRun: noRun, userRunAction: noRun, adoptOnTab: noRun });
 const { THIS_BROWSER } = await import("../src/session/session-commands.ts");
 const { IndexPublisher } = await import("../src/hub/runtime/session-relay.ts");
+const { bgRuns, runRebuilds } = await import("../src/sw/sw-runs.ts");
+const { bringableSessions } = await import("../src/sw/bring-here.ts");
 await sessionsLoaded;
 
 const SALT = "0123456789abcdef0123456789abcdef0123";
@@ -200,4 +202,25 @@ test("two switch changes: the older pass finishing last opens nothing, the rows 
         await opened;
         assert.equal(row("ovl00002").page.url, "", "the newer switch's URL is withheld");
     } finally { sessionServer.withholdPages = real; }
+});
+
+// --- bring-here ---
+
+test("bring-here offers a held run on a covered tab with no URL; a held run on an uncovered tab still offers its own", async () => {
+    await settle(OFF);
+    workerRun("brg00001", 57, X);
+    workerRun("brg00002", 58, Y);
+    sessionPageMoved(58, `${Y}#now`);
+    await upsert((s) => s.id.hash === "brg00002" && s.currentPage?.url === `${Y}#now`);
+    // two worker runs, running, each with a rebuild: what bring-here offers mid-turn, with the run's own page URL held
+    for (const [h, t, u] of [["brg00001", 57, X], ["brg00002", 58, `${Y}#now`]]) { bgRuns.set(h, { p: { pageUrl: u, tools: [], builtBy: "worker" }, tabId: t, messages: [] }); runRebuilds.set(h, { builtBy: "worker" }); }
+    try {
+        const done = upsert((s) => s.id.hash === "brg00001" && s.page?.url === "");
+        await settle({ all: false, tabs: [57], urls: {}, pending: [] });
+        await done;
+        const offered = bringableSessions(99, "https://elsewhere.example/");
+        const by = Object.fromEntries(offered.map((s) => [s.hash, s.url]));
+        assert.equal(by.brg00001, "", "the covered run's page is not offered");
+        assert.equal(by.brg00002, `${Y}#now`, "control: the uncovered run is offered where it is now");
+    } finally { for (const h of ["brg00001", "brg00002"]) { bgRuns.delete(h); runRebuilds.delete(h); } }
 });
