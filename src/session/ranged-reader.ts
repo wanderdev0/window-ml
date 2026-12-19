@@ -701,11 +701,12 @@ export class RangedReader {
                 // The rows go however the close ends: a read, a mask or a rule that fails drops them all the same.
                 try {
                     const forms = await formsNow(s);
-                    const inputs = await cellSides(await agent.cellRead(s, scope), (p) => maskName(p, forms));
-                    // The hide rule now, not as it stood at the writes: a path hidden since is left out whole.
-                    const hidden = new Set<string>();
-                    for (const i of inputs) if (await isHidden(s, i.path)) hidden.add(i.path);
-                    return cellEdits(inputs, { forms, hidden: (p) => hidden.has(p) });
+                    // The hide rule now, not as it stood at the writes: a path hidden since is left out whole, BEFORE
+                    // the sides are read, so it is never read and spends none of the budget.
+                    const rows: CellTouched[] = [];
+                    for (const r of await agent.cellRead(s, scope)) if (!(await isHidden(s, `agent/${r.path}`))) rows.push(r);
+                    const inputs = await cellSides(rows, (p) => maskName(p, forms));
+                    return cellEdits(inputs, { forms, hidden: () => false });
                 } finally {
                     await agent.cellDrop(s, scope).catch(() => { /* the next document's start drops them */ });
                 }
@@ -729,6 +730,7 @@ export class RangedReader {
  * of their MASKED paths (`key`), ties in the order the cell first touched them, never the real path's, which would let a
  * hidden part of a name decide which file pays. A file whose sides fit what is left is read whole; past it both its
  * sides are `budget`, and a side over {@link BEFORE_FILE_MAX}, or a before side whose copy was not kept, is not read.
+ * The caller has already left out every row the hide rule hides now.
  * Paths become relative to `/files/`.
  * @param rows what the store's `cellRead` returned
  * @param key a path relative to `/files/` as a listing shows it (masked)
@@ -736,8 +738,9 @@ export class RangedReader {
 async function cellSides(rows: readonly CellTouched[], key: (path: string) => string): Promise<EditInput[]> {
     let left = BEFORE_CELL_MAX;
     const out: EditInput[] = [];
-    /** Why a side cannot be read, if it cannot: too large, or a before copy dropped past the cell's total. */
-    const why = (x: CellSide): EditSide["why"] => !x.existed ? undefined : x.size > BEFORE_FILE_MAX ? "large" : !x.blob ? "budget" : undefined;
+    /** Why a side cannot be read, if it cannot: too large, a before copy not kept as its path was hidden, or one dropped
+     *  past the cell's total. */
+    const why = (x: CellSide): EditSide["why"] => !x.existed ? undefined : x.size > BEFORE_FILE_MAX ? "large" : !x.blob ? (x.nocopy ? "nocopy" : "budget") : undefined;
     const keyed = [...rows].sort((a, b) => a.seq - b.seq).map((r) => ({ r, k: key(`agent/${r.path}`) }));
     for (const { r } of keyed.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0))) {
         const wb = why(r.before), wa = why(r.after);

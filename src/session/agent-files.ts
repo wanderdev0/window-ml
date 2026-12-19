@@ -34,6 +34,9 @@ interface BeforeRow {
     /** When the cell first touched the path, in this store's touch order: the order a close reads ties in, which no name
      *  decides. Absent on a row an older build wrote (read as 0). */
     seq?: number;
+    /** Set when the path was hidden as its bytes left it, so no copy was kept and none counted: the close says "no
+     *  earlier copy", never "budget", which would let a hidden file's size decide a visible one's line. */
+    nocopy?: true;
 }
 
 /** One scope's running total of kept bytes. */
@@ -98,7 +101,7 @@ export const OPEN_BLOCKED_MS = 5_000;
 
 /** One side of a file a cell touched: as the cell found it, or as it left it. `blob` is there only when the bytes are
  *  still held: before, a kept copy (or the original still stored under another path); after, the stored file. */
-export interface CellSide { existed: boolean; size: number; version?: string; blob?: Blob }
+export interface CellSide { existed: boolean; size: number; version?: string; blob?: Blob; nocopy?: true }
 
 /** A file a cell touched (relative to `agent/`), with both sides; `shared` when another cell, or a writer with no cell,
  *  touched it while this cell was open; `seq` its place in the order the cell first touched its files. */
@@ -300,13 +303,23 @@ export class AgentFiles {
         };
         // A file's bytes leave its path. They are kept when a scope's row holds them as its before side, the file is at
         // most BEFORE_FILE_MAX and the scope's copies stay within BEFORE_CELL_MAX; otherwise each row holding them becomes
-        // stat-only, and once no row keeps them they are deleted as without a cell.
+        // stat-only, and once no row keeps them they are deleted as without a cell. A row whose path the predicate hides
+        // now keeps no copy and adds nothing to the cell's bytes (`nocopy`): a hidden file's size must not decide which
+        // visible file the budget runs out on. The guard refuses a write to a path hidden at the commit, so this answer
+        // differs from the guard's only when the rule changes between the two: defence in depth.
         const dropFile = async (n: AgentNode): Promise<void> => {
             if (!n.blob) return;
             const rows = await done(before.index("orig").getAll([session, n.blob])) as BeforeRow[];
             let keep = false;
             for (const r of rows) {
                 if (r.kept) { keep = true; continue; }
+                let hid: unknown;
+                try { hid = (pred as HidePredicate)(r.path); } catch { hid = true; }
+                if (hid !== false) {
+                    const { orig: _gone, ...stat } = r;
+                    before.put({ ...stat, nocopy: true } satisfies BeforeRow);
+                    continue;
+                }
                 const rec = (await done(cells.get([session, r.scope])) as CellRec | undefined) ?? { session, scope: r.scope, bytes: 0 };
                 if (n.size <= BEFORE_FILE_MAX && rec.bytes + n.size <= BEFORE_CELL_MAX) {
                     cells.put({ ...rec, bytes: rec.bytes + n.size } satisfies CellRec);
@@ -449,6 +462,7 @@ export class AgentFiles {
         for (const r of rows) {
             const b: CellSide = { existed: r.existed, size: r.size };
             if (r.version) b.version = r.version;
+            if (r.nocopy) b.nocopy = true;
             if (r.orig) { const blob = await done(tx.objectStore(BLOBS).get(r.orig)) as Blob | undefined; if (blob) b.blob = blob; }
             const n = (await done(tx.objectStore(NODES).get([session, r.path])) as AgentNode | undefined) ?? null;
             const after: CellSide = { existed: n?.kind === "file", size: n?.kind === "file" ? n.size : 0 };
