@@ -91,6 +91,19 @@ test("a: a plain deny of a task ask is not Deny the rest: the next call asks aga
     } finally { t.unhost(); }
 });
 
+test("a: a deny whose rest is not the boolean true (\"true\", 1, {}) is a plain deny: the worker sets no Deny the rest and the next call asks again", async () => {
+    for (const rest of ["true", 1, {}]) {
+        const t = detached();
+        try {
+            const p = t.call();
+            await flush();
+            send({ type: "SET_APPROVAL", payload: answer(t, { decision: false, rest }) });
+            assert.equal((await p).state, "denied", JSON.stringify(rest));
+            assert.equal((await asksNext(t)).asked, true, `rest ${JSON.stringify(rest)} set no Deny the rest`);
+        } finally { t.unhost(); }
+    }
+});
+
 test("b: rest on an approve is dropped: the decision has no rest key, and the task asks again", async () => {
     let got = null;
     pendingApprovals.set("run-rest-b:3", { resolve: (d) => { got = d; }, descriptor: { key: "run-rest-b:3", runId: "run-rest-b", seq: 3, step: 3, tool: "exec", arguments: {}, ts: 0, routing: "ui" } });

@@ -187,22 +187,29 @@ function runWith(hash, asks) {
     return sessionMap.get(hash);
 }
 
+// The HUD reads the real clock: these rows' asks expire five minutes from NOW, not from the fixed T0 above.
+const liveAsk = (over = {}) => ask({ expiresAt: Date.now() + 300_000, ...over });
+
 test("a waiting task ask the panel can answer makes its run one that needs the person, after its turn ended", () => {
-    const s = runWith("tacG1", [ask()]);
+    const s = runWith("tacG1", [liveAsk()]);
     assert.equal(hasPendingGate(s), true);
     assert.equal(runIsPending(s), true);
+});
+
+test("a task ask past its expiresAt does not: no answer can reach it any more", () => {
+    assert.equal(hasPendingGate(runWith("tacG0", [liveAsk({ expiresAt: Date.now() - 1 })])), false);
 });
 
 test("a task ask that is settled, born refused, answered here, without task.seq or with a malformed id does not", () => {
     const { seq: _drop, ...noSeq } = task();
     for (const [name, a] of [
-        ["settled", ask({ state: "allowed" })],
-        ["born refused", ask({ state: "denied", refused: "rest" })],
-        ["no task.seq", ask({ task: noSeq })],
-        ["malformed id", ask({ id: "nope" })],
-        ["external", ask({ external: true })],
+        ["settled", liveAsk({ state: "allowed" })],
+        ["born refused", liveAsk({ state: "denied", refused: "rest" })],
+        ["no task.seq", liveAsk({ task: noSeq })],
+        ["malformed id", liveAsk({ id: "nope" })],
+        ["external", liveAsk({ external: true })],
     ]) assert.equal(hasPendingGate(runWith(`tacG2${name}`, [a])), false, name);
-    const s = runWith("tacG3", [ask()]);
-    decidedSteps.add(askKey("tacG3", 7, ask().id));
+    const s = runWith("tacG3", [liveAsk()]);
+    decidedSteps.add(askKey("tacG3", 7, liveAsk().id));
     assert.equal(hasPendingGate(s), false, "answered from this surface, before the worker's event lands");
 });
