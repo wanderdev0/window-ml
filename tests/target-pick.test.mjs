@@ -353,3 +353,35 @@ test("the picker's No tab note carries the runtime's release figure", async () =
     assert.equal(await noteFor({ releaseGraceMin: 0 }), noTabTipDetach(0));
     assert.equal(await noteFor({}), noTabTipDetach(undefined));
 });
+
+// --- the phone's page chip, as data (pageChipView) ---
+
+test("pageChipView: view-only, a tab it cannot leave, a turn going, and the two buttons", async () => {
+    const { pageChipView } = await import("../src/chat/page-pick.ts");
+    const st = (over) => ({ onTab: false, label: "none", busy: false, canPick: true, detachTab: false, ...over });
+    const A = "Pick a tab for this session";
+    // This device may not pick: the words, busy or not, and no button.
+    assert.deepEqual(pageChipView(st({ canPick: false })), { text: "page: none", label: null, button: false });
+    assert.deepEqual(pageChipView(st({ canPick: false, busy: true, onTab: true, label: "Fares", detachTab: true })), { text: "Fares", label: null, button: false });
+    assert.deepEqual(pageChipView(st({ canPick: false, onTab: true, label: "Fares" })), { text: "Fares", label: null, button: false });
+    // On a tab the runtime cannot detach: the tab's name, even between turns, even while busy.
+    assert.deepEqual(pageChipView(st({ onTab: true, label: "Fares" })), { text: "Fares", label: null, button: false });
+    assert.deepEqual(pageChipView(st({ onTab: true, label: "Fares", busy: true })), { text: "Fares", label: null, button: false });
+    // A turn going: the waiting sentence, with its full accessible name.
+    assert.deepEqual(pageChipView(st({ busy: true })), { text: "page: none · after this turn", label: "page: none · picking a tab waits for the turn to end", button: false });
+    assert.deepEqual(pageChipView(st({ busy: true, onTab: true, label: "Fares", detachTab: true })), { text: "page: Fares · after this turn", label: "page: Fares · picking a tab waits for the turn to end", button: false });
+    // Between turns: the button, its two names.
+    assert.deepEqual(pageChipView(st()), { text: "page: none ▾", label: A, button: true });
+    assert.deepEqual(pageChipView(st({ onTab: true, label: "Fares", detachTab: true })), { text: "Fares ▾", label: A + ", or no tab", button: true });
+});
+
+test("pageChipView: a privacy-covered tab publishes an empty url, and the chip draws no text from the page", async () => {
+    const { pageChipView } = await import("../src/chat/page-pick.ts");
+    const { pagePickState } = await import("../src/chat/page-pick-state.ts");
+    const self = { id: "me", kind: "device" };
+    const rt = { id: "laptop", name: "Work laptop", kind: "browser", online: true, contractVersion: 1, grants: [{ scope: "drive" }, { scope: "approve" }], capabilities: { chat: true, detachTab: true } };
+    const summary = { id: { runtime: "laptop", hash: "7b21" }, kind: "agent", status: "done", createdTs: 0, lastTs: 0, pendingApprovals: 0, saved: true, title: "t", model: "m", page: { url: "", tabId: 3 } };
+    const p = pagePickState(rt, "laptop:7b21", summary, self);
+    assert.equal(p.label, "", "no title, and the host of no url is empty");
+    assert.deepEqual(pageChipView(p), { text: " ▾", label: "Pick a tab for this session, or no tab", button: true });
+});

@@ -45,3 +45,14 @@ export function noTabTipDetach(graceMin?: number): string {
 export function resumeBarShown(c: { canResume: boolean; pagePick?: PagePickState }): boolean {
     return c.canResume && !c.pagePick;
 }
+
+/** What the phone's page chip draws for one PagePickState: its words, its accessible name (null: the words are the name), and whether it is a button that opens the resume sheet. */
+export interface PageChipView { text: string; label: string | null; button: boolean }
+
+/** The phone's page chip for `p`, as data: plain words where this device may not pick or a run on a tab cannot be detached; the waiting sentence while a turn is going; otherwise the button. */
+export function pageChipView(p: PagePickState): PageChipView {
+    // A run on a tab is offered the picker only where the runtime can detach it; otherwise the chip just names the tab.
+    if (!p.canPick || (p.onTab && !p.detachTab)) return { text: p.onTab ? p.label : "page: none", label: null, button: false };
+    if (p.busy) return { text: `page: ${p.label} · after this turn`, label: `page: ${p.label} · picking a tab waits for the turn to end`, button: false };
+    return { text: p.onTab ? `${p.label} ▾` : "page: none ▾", label: p.onTab ? "Pick a tab for this session, or no tab" : "Pick a tab for this session", button: true };
+}
