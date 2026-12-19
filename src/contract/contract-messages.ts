@@ -309,6 +309,8 @@ export interface SetApprovalPayload {
     /** On approving a python_install card: the rows it showed (src/python/pkg-card.ts). The worker approves only when
      *  they equal the rows it froze, field by field; absent or different, the answer is a denial. */
     files?: import("./contract-render").PkgRow[] | null;
+    /** The person's "Deny the rest" for a detached task's ask (ASYNC_CALLS.md, "The contract"); read only on a denial. */
+    rest?: true;
 }
 
 /** CANCEL_RUN payload — abort a background-hosted run by id (the HUD's "Cancel agent run"). Harmless

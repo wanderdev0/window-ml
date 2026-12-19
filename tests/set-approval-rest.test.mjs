@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 
 const mk = (name) => new Proxy(function () {}, {
     get: (t, k) => k in t ? t[k] : k === "then" ? undefined : k === "addListener" || k === "removeListener" || k === "hasListener" ? () => {} : mk(`${name}.${String(k)}`),
-    apply: () => Promise.resolve({}),
+    apply: () => Promise.resolve([]),
 });
 const listeners = [];
 const store = () => ({ get: async () => ({}), set: async () => {}, remove: async () => {}, onChanged: { addListener() {} } });

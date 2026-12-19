@@ -254,11 +254,13 @@ test("a cell's call cannot set rest: a `rest` in its facts or its request is onl
     } finally { c.unhost(); await endTasks(c.runId); }
 });
 
-test("no wire message sets rest today: SET_APPROVAL's handler builds its decision without it (the card's PR adds it, from the person's surface only)", () => {
+test("SET_APPROVAL's handler forwards rest only on the person's denial (the worker keeps the rest of the rule: source user)", () => {
     const src = readFileSync(new URL("../src/background.ts", import.meta.url), "utf8");
     const branch = src.slice(src.indexOf('if (message.type === "SET_APPROVAL")'), src.indexOf('if (message.type === "SET_START_APPROVAL")'));
     assert.ok(branch.includes("resolveApproval("), "found the handler");
-    assert.ok(!/\brest\b/.test(branch), "the handler forwards no rest");
+    const [approve, deny] = branch.split(" : { approved: false");
+    assert.ok(!/\brest\b/.test(approve), "an approve carries no rest");
+    assert.match(deny, /p\.rest === true \? \{ rest: true \}/, "a denial carries it only for the boolean true");
 });
 
 test("the task's end clears rest from its row", async () => {
