@@ -117,15 +117,25 @@ for (const [label, admitted] of [
     });
 }
 
-// --- a revoked device's entries go with it ---
+// --- a revoked device's marks: kept until they expire, so its old seals stay refused whatever follows ---
 
-test("revoke: a revoked device's admitted entries are dropped with it, another device's stay", async () => {
+test("revoke: a revoked device's admitted marks stay until their own forget time, so its old seal is still a replay, and then they go", async () => {
     const { reg, box } = await registry(OLD_RECORD);
     await reg.admit(A, nonce(1), 1000);
-    await reg.admit(B, nonce(2), 1000);
     assert.equal(await reg.revoke(A), true);
-    assert.equal(box.saved.admitted[A], undefined);
-    assert.deepEqual(box.saved.admitted[B].map(([n]) => n), [nonce(2)]);
+    assert.deepEqual(box.saved.admitted[A].map(([n]) => n), [nonce(1)], "the mark is still written after the revoke");
+    assert.equal(await reg.admit(A, nonce(1), 1001), "replay", "the old seal is refused at admit, with no answer, not by the revoke check");
+    assert.equal(await reg.admit(B, nonce(9), 1000 + ADMIT_KEEP_MS), "new");
+    assert.equal(box.saved.admitted[A], undefined, "past its forget time the revoked device's mark is gone like any other");
+});
+
+test("re-add: a certificate revoked and the same key issued a fresh one: a seal admitted before is refused inside its window; a new seal is admitted", async () => {
+    const { reg } = await registry(OLD_RECORD);
+    assert.equal(await reg.admit(A, nonce(1), 1000), "new");
+    // A certificate revoke leaves the device (the same principal, the same key) able to come back with a fresh certificate.
+    await reg.revokeCertificate({ body: new Uint8Array([1, 2, 3]), signature: new Uint8Array(64) });
+    assert.equal(await reg.admit(A, nonce(1), 1000 + ADMIT_KEEP_MS - 1), "replay", "the old seal, still inside its window, is refused");
+    assert.equal(await reg.admit(A, nonce(2), 1000 + ADMIT_KEEP_MS - 1), "new", "a new seal from the re-added device is admitted");
 });
 
 // --- where the record travels: nowhere but the hub keyring ---

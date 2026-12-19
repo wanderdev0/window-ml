@@ -249,7 +249,8 @@ reading it (`tests/hub-runtime.test.mjs`); `sw-hub.ts` plugs it into the worker.
   therefore calls `DeviceRegistry.admit` first: the check and the mark together, then the mark WRITTEN to the
   keyring's `devices` record (`admitted`, per sender, kept two clock windows, at most `MAX_ADMITTED_PER_SENDER` live),
   then the scope check and the handler. A replay, or a sender over its share, gets no answer; a mark that could not
-  be written runs nothing and answers `unavailable`. A revoked device's marks go with it. Without a registry the
+  be written runs nothing and answers `unavailable`. A revoked device's marks are kept until they expire, so a
+  seal it sent before the revoke stays refused even if the same key comes back with a fresh certificate. Without a registry the
   runtime keeps the marks in memory (`admittedHere`), which outlives a reconnect but NOT a worker restart; the
   shipped worker always passes one (sw-hub.ts, held by a test).
 - **The signed list** (twin of `crates/keys/src/revocation.rs`, held to its vector byte for byte) is published, signed

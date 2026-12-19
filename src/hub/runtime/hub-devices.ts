@@ -50,7 +50,7 @@ export interface DeviceState {
      * THE COMMANDS ALREADY ADMITTED, per sender (a principal already a key of `devices`): `[nonce hex, forget at ms]`.
      * Kept here, beside the allowlist, because this record is what outlives a connection, a worker eviction and a
      * browser restart; a replay window kept with the connection was new again on the next one (`admit`). Random nonces
-     * and expiries only: no session, command or body. Never listed (`list`), never in a hub message, never backed up
+     * and expiries only: no session, command or body. A revoke keeps them until they expire. Never listed (`list`), never in a hub message, never backed up
      * (the hub keyring is `backup: "never"`, backup-inventory.ts). Absent in a record written before it existed.
      */
     admitted?: Record<string, Array<[string, number]>>;
@@ -229,8 +229,9 @@ export class DeviceRegistry {
         if (!/^[0-9a-f]{64}$/.test(p)) throw new Error("a principal is 64 hex characters");
         if (this.state.revoked.principals.includes(p)) return false;
         this.state.revoked.principals.push(p);
-        // Its admitted commands go with it: it is never answered again, so there is nothing left to refuse twice.
-        if (this.state.admitted) delete this.state.admitted[p];
+        // Its admitted marks are KEPT until their own forget time (two clock windows at most): a seal it sent before the
+        // revoke stays refused at admit, silently, whatever happens to the device after (a fresh certificate for the same
+        // key is the same principal). Dropping them would reopen the replay for as long as the old seal is in its window.
         await this.persist();
         return true;
     }
