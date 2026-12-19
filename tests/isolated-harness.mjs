@@ -90,7 +90,8 @@ export function cdpWorld(getBg, onEvaluate) {
 /**
  * One worker-built run on tab 7 (an approved page) on `path` ("readonly", "userScripts", "cdp", or "none": no isolation,
  * so a pointer script runs in the main world): each of `fetches`, then each of `scripts` as an exec, each script a
- * function of the first fetch's pointer id. A script given as `{ name, args }` is that tool's call instead.
+ * function of the first fetch's pointer id. A script given as `{ name, args }` is that tool's call instead; `args` may be
+ * a function of the same id.
  * - `between(i, { bg, idb, id })`: awaited before script `i` is sent.
  * - `onEnd(bg, hash)`: awaited before the person's follow-up turn starts (a worker restart, a settings change).
  * - a script `{ name: "exec", script, world }` is a function script with the call's `world`; `between` runs before it too.
@@ -143,7 +144,7 @@ export async function runOn(path, scripts, { between, onEnd, fetches = [{ url: D
             // `{ end: true }`: the turn ends here and the person sends a follow-up, whose turn takes the steps after it.
             if (step.end) { setTimeout(() => void (async () => { await onEnd?.(bg, hash); await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" }); })(), 0); return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
             if (step.script) await between?.(n - 1 - fetches.length, { bg, idb, id });
-            const args = step.script ? { js: step.script(id), ...(step.world ? { world: step.world } : {}) } : step.args;
+            const args = step.script ? { js: step.script(id), ...(step.world ? { world: step.world } : {}) } : typeof step.args === "function" ? step.args(id) : step.args;
             return jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${n}`, type: "function", function: { name: step.name, arguments: JSON.stringify(args) } }] } }] });
         },
         onTabMessage: async (_t, msg) => {

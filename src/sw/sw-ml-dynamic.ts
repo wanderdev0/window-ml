@@ -77,6 +77,9 @@ function argsOf(v: unknown): Record<string, unknown> {
     return { ...(v as Record<string, unknown>) };
 }
 
+/** How much of a bundle id, and of a function name, a refusal sentence quotes: a call names any string, and the sentence is read by the model. */
+const DYN_LABEL_CUT = 64;
+
 /**
  * One `ml.dynamicTools.<bundle>.<fn>(args)` from code: checked against the run's own set, asked with the top-level
  * card, and performed by the run's own tool.
@@ -89,7 +92,7 @@ export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]
     const [bundle, fn] = a;
     if (typeof bundle !== "string" || typeof fn !== "string") throw new WireError("BadRequest", "ml.dynamicTools takes a bundle id and a function name, as ml.dynamicTools.<bundle>.<fn>(args)");
     const args = argsOf(a[2]);
-    const label = JSON.stringify(`${bundle.slice(0, 64)}.${fn.slice(0, 64)}`);
+    const label = JSON.stringify(`${bundle.slice(0, DYN_LABEL_CUT)}.${fn.slice(0, DYN_LABEL_CUT)}`);
     // THE RUN'S OWN SET: only a tool this run's worker registered. Nothing else is asked about.
     const tool = localRemoteTool(ctx.runId, bundle, fn);
     if (!tool) throw new WireError("Denied", `ml.dynamicTools: ${label} is not one of this run's tools`);
