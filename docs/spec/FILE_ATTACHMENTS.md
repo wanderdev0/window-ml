@@ -1494,11 +1494,15 @@ at cell start against the file at cell end.
   file another writer touched while the cell was open reads `changed 'P' (also changed outside this cell)`. The counts
   come from the fakes, never from real bytes. Entries are in the order of their MASKED paths, ties in the order the
   cell first touched them.
-- A hidden path is no part of the line, and nothing the line says depends on a hidden path's size, order or existence:
-  at the drop the store keeps no before copy of a path its hide predicate hides and counts none of its bytes; at the
-  close a path the rule hides now is left out before anything is read. A path hidden as its bytes left it but visible
-  at the close reads `no earlier copy`. One limit: a file visible as its bytes left it and hidden at the close has no
-  entry at all, though the cell changed it.
+- A hidden path is no part of the line, and nothing the line says depends on the size, order or existence of a path
+  hidden as its bytes left it: at the drop the store keeps no before copy of such a path and counts none of its bytes;
+  at the close a path the rule hides now is left out before anything is read. A path hidden as its bytes left it but
+  visible at the close reads `no earlier copy`. One limit: a file visible as its bytes left it and hidden at the close
+  has no entry at all, though the cell changed it, and its kept copy still counts toward the cell's 8 MiB, so a
+  visible file may read the budget reason when the visible files alone fit. A hidden file's size is no secret from
+  the model (a listing shows it, with `hidden: true`), so this discloses nothing the listing does not.
+- A file whose only change is a registered secret value reads as edited, as the change is found on the real bytes;
+  the value itself never shows, since both sides are masked before they are diffed.
 - The person gets a collapsed `edited 2 files` row on the step that opens to the diff, in the sidebar and both
   exports. A binary file, one past a cap below, or one another open cell also wrote ("also changed by another cell")
   shows its size before and after and that it changed, no diff and no hash.
