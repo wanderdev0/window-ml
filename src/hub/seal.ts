@@ -293,7 +293,7 @@ export class Receiver {
 
 /**
  * The nonces accepted recently, per sender. Exported so its budget can be tested without sealing thousands of
- * commands; nothing outside this file constructs one. A nonce is kept until its command could no longer pass the clock check,
+ * commands, and for the runtime's no-registry fallback (hub-runtime.ts `admittedHere`). A nonce is kept until its command could no longer pass the clock check,
  * and the window refuses when it is full rather than forgetting a live one.
  */
 export class ReplayWindow {
