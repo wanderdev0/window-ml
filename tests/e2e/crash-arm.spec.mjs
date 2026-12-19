@@ -97,6 +97,17 @@ test("arm A: call 2 as look (geometry requests, no tool name) is held at the pag
     } finally { await fake.stop(); }
 });
 
+// --- the count carries across documents ---
+
+test("arm A: a run that crosses a document on call 1 is crashed on its call 2 in the new page, not on call 3", async () => {
+    // read-link's model may follow the link first: call 2 then arrives in a new isolated world, whose listener must start
+    // from the calls already made (armPageCrash passes its count in), or the crash lands on call 3 while crash.json says 2.
+    const run = await crashRun("A", [call("navigate", { url: "/crash-links" }), call("pageInfo"), call("pageInfo")]);
+    expectCrashAtCall2(run, "A", "pageInfo");
+    expect(toolSteps(run)[0].tool).toBe("navigate");
+    expect(run.finalUrl, "the run was on the second page when it crashed").toContain("/crash-links");
+});
+
 // --- a crash that does not take is the harness's fault, never a run that missed the crash ---
 
 test("a Page.crash that fails: the held call is released, the run's record fails as a harness fault, and crash.json says why", async () => {
