@@ -32,7 +32,8 @@ globalThis.chrome = {
     tabs: {},
 };
 const first = await import("../src/sw/sw-asks.ts");
-const { sweepTaskAsks, ASK_WAIT_MS, REST_REFUSED, OPTION_REFUSED, WAITING_REFUSED, MAX_WAITING_TASK_ASKS } = first;
+const { sweepTaskAsks, ASK_WAIT_MS, REST_REFUSED, OPTION_REFUSED, WAITING_REFUSED } = first;
+const { MAX_WAITING_TASK_ASKS } = await import("../src/task-asks.ts");   // task-asks.ts owns it; sw-asks.ts does not re-export it
 const { detachTask, dropAllTaskMemory, hydrateTasks, taskRowsOf, stopTaskByPerson, taskAction, endTurnTasks, endTasks, cancelPageTasks } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
