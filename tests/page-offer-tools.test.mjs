@@ -188,7 +188,7 @@ const key = (hash) => `ml_bgrun_${hash}`;
  * The built worker over tab 7, the content script answering PAGE_TOOLS_READ with `answer` (after `onRead(bg)`). The
  * model's reply is held until `bg.release()`, so the run's snapshot, which goes once the turn ends, can be read.
  */
-function worker({ answer = { tools: [] }, local = {}, onRead } = {}) {
+function worker({ answer = { tools: [] }, local = {}, onRead, onAdopt } = {}) {
     let release;
     const held = new Promise((r) => { release = r; });
     const bg = loadBackground({
@@ -200,7 +200,7 @@ function worker({ answer = { tools: [] }, local = {}, onRead } = {}) {
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "PAGE_TOOLS_READ") { await onRead?.(bg); return structuredClone(answer); }
-            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "ADOPT_RUN_NOW") { await onAdopt?.(bg); return { pageInfo: "" }; }
             if (msg.type === "RUN_TOOL_IN_PAGE") return { result: "" };
             return undefined;
         },
@@ -260,6 +260,20 @@ test("a tab privacy mode covers when the run would start: the start is refused, 
     await flush(40);
     bg.release();
     assert.equal(reads(bg), 0);
+    assert.deepEqual(await pageRecords(bg), []);
+});
+
+test("a tab privacy mode covers after the run is placed and before its offer is read: no read is sent and the run holds no page tools", T, async () => {
+    // Placement passed (the tab was not covered then); the cover lands while the run adopts the tab, before the read.
+    const bg = worker({ answer: { tools: [SITE_TOOL()] }, onAdopt: async (w) => { w.setLocal(covering([SITE.id])); await flush(20); } });
+    let hash = null;
+    try { ({ hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "probe", surface: "hud" }, { keep: true })); } catch { /* a refused start sends no read either */ }
+    await flush(40);
+    const snap = hash ? JSON.parse(JSON.stringify(bg.localStore[key(hash)] ?? null)) : null;
+    bg.release();
+    assert.equal(bg.tabMessages.filter(([, m]) => m?.type === "ADOPT_RUN_NOW").length, 1, "control: the run reached adoption, past placement");
+    assert.equal(reads(bg), 0, "a read was sent into a tab covered before it");
+    assert.equal(snap?.p?.pageTools, undefined, `page tools held from a covered tab: ${JSON.stringify(snap?.p?.pageTools)}`);
     assert.deepEqual(await pageRecords(bg), []);
 });
 
