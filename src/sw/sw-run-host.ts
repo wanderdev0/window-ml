@@ -70,7 +70,7 @@ import { finalizeAnswer, type AnswerShapeItem } from "../pointers/answer-set";
 import { withEnv } from "./sw-current-env";
 import { withRuntime } from "./sw-current-runtime";
 import { EXEC_FS_WRITES, namesMounts, withMounts } from "./sw-current-mounts";
-import { isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
+import { ISO_DYN_OFF, isolationAvailable, pageApproved, runIsolatedExec } from "./sw-isolated-exec";
 import { handOverSettled } from "./nav-handover";
 import { fetchTarget } from "./sw-fetch-url";
 import { grantRunFetch, grantRunOrigin, runOriginGranted, runOrigins, runFetchConsented, grantRunPython, noteRunFetchSeq, takePyRefusal, takePyFacts, pythonDialectReady, retabWorkerRun } from "./worker-tools";
@@ -1792,6 +1792,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                             // answer crosses faked, its error scrubbed, as ml.sh's does.
                             const dynOn = namesDynamicTools(js) && !!call && p.builtBy === "worker" && p.functionSurface === true && await getConfig().then((c) => c.functionSurface === true, () => false);
                             const dyn = dynOn && call ? async (a: [string, string, Record<string, unknown>]): Promise<IsoAnswer> => {
+                                // The switch at the CALL, as the wire reads it (sw-ml-wire.ts): turned off while the exec runs, no
+                                // card is raised and nothing is sent. A setting that cannot be read is off.
+                                if (!await getConfig().then((c) => c.functionSurface === true, () => false)) return { error: ISO_DYN_OFF, code: ISO_DYN_OFF };
                                 try {
                                     // A run resumed after a worker restart holds its server tools' descriptors only: rebuilt here,
                                     // as a top-level call rebuilds them (python_exec, a worker tool, has them rebuilt before its cell).

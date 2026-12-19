@@ -49,6 +49,10 @@ export type IsolatedResult = { ok: true; value: string; logs: string[]; dropped:
 /** The read-only helpers an isolated exec is given, the page's own functions from the kit (isolated-kit.ts `helpers`). */
 export const ISOLATED_HELPERS = ["queryAll", "a11y", "pipe", "schema", "range"] as const;
 
+/** The code the worker answers an `ml.dynamicTools` call with once the switch is off in an exec that started with it on:
+ *  the world then throws the sentence for a member it lacks, naming the members it still has. */
+export const ISO_DYN_OFF = "FunctionSurfaceOff";
+
 /** The `ml` members an isolated exec is given; anything else throws a sentence saying so. */
 export const ISOLATED_ML_MEMBERS = ["current", "settings", "dereference", ...ISOLATED_HELPERS, "sh", "fs", "view", "dynamicTools"] as const;
 
@@ -127,7 +131,7 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
     const __split = (${splitStages.toString()});
     const __stages = (p) => Array.isArray(p) ? p.filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim()) : (typeof p === "string" && p.trim() ? __split(p) : []);
     const __reads = new Map(__B.reads.map((r, i) => [JSON.stringify([r.ref, r.pipe]), { r, i }]));
-    const __no = (k) => { throw new Error("ml." + k + " is not available in this exec, which runs in an isolated world: it has ml." + __B.members.join(", ml.") + "." + (k === "fetch" ? " Read the URL with the fetch_url tool." : " Do the rest in another call.")); };
+    const __no = (k, gone) => { throw new Error("ml." + k + " is not available in this exec, which runs in an isolated world: it has ml." + __B.members.filter((m) => !gone || m !== k).join(", ml.") + "." + (k === "fetch" ? " Read the URL with the fetch_url tool." : " Do the rest in another call.")); };
     const __freeze = (o) => { if (o && typeof o === "object" && !Object.isFrozen(o)) { Object.freeze(o); for (const k of Object.keys(o)) __freeze(o[k]); } return o; };
     const __cur = __B.current ? __freeze({ ...__B.current.current, log: Object.assign([...__B.current.current.log], { text: __B.current.logText }) }) : undefined;
     // The page's pointer value (deref-read.ts DerefText), from the kit; a re-pipe or a stored table's columns ask the
@@ -168,7 +172,8 @@ export function isolatedWrapper(inner: string, b: IsolatedBindings, n: string, s
             if (typeof f === "symbol" || f === "then" || f === "toJSON") return undefined;
             return Object.freeze((args) => {
                 if (args !== undefined && (args === null || typeof args !== "object" || Array.isArray(args))) return Promise.reject(new TypeError("ml.dynamicTools." + b + "." + f + " takes its arguments as one object"));
-                return __chanAsk({ op: "dyn", args: [b, f, args === undefined ? {} : JSON.parse(JSON.stringify(args))] });
+                // Switched off since the exec started: the member is gone, and the call reads as one to a member it lacks.
+                return __chanAsk({ op: "dyn", args: [b, f, args === undefined ? {} : JSON.parse(JSON.stringify(args))] }).catch((e) => { if (e && e.code === ${JSON.stringify(ISO_DYN_OFF)}) __no("dynamicTools", true); throw e; });
             });
         }, set() { return false; } });
     }, set() { return false; } }) : undefined;
