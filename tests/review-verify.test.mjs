@@ -56,7 +56,7 @@ function honestGeometry(g, state) {
 }
 
 /** tests/worker-verify.test.mjs's `run`, with a second tab in the window (`OTHER`) and fresh tab objects per run. */
-async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = {}, builtBy = "worker", reader = "It changed.", geometry = honestGeometry, builderUrl = SITE0.url } = {}) {
+async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = {}, builtBy = "worker", reader = "It changed.", geometry = honestGeometry, builderUrl = SITE0.url, local } = {}) {
     // A page-built run's tab shows its builder's page until the test moves it (`page`'s fourth argument).
     const SITE = { ...SITE0, ...(builtBy === "page" ? { url: builderUrl } : {}) }, OTHER = { ...OTHER0 };
     const driverBodies = [], subs = [];
@@ -64,7 +64,7 @@ async function run({ calls, page = () => undefined, model = "vlm-driver", cfg = 
     let n = 0;
     const state = {};
     bg = loadBackground({
-        config: config({ model, ...cfg }), openTabs: [SITE, OTHER],
+        config: config({ model, ...cfg }), openTabs: [SITE, OTHER], ...(local ? { local } : {}),
         onCaptureTab: async () => SHOT,
         onDebuggerCommand: (m) => (m === "Page.captureScreenshot" ? { data: SHOT.split(",")[1] } : undefined),
         onFetch: async (call) => {
@@ -410,3 +410,27 @@ test("a page-built run handed to the worker mid-call: the answer that arrives af
     assert.ok((await capLog(w)).filter((e) => e.reason === "result").length >= 2);
 });
 
+// --- the destination's pageInfo a navigate folds into its result, clipped by the worker (sw-run-host.ts `takeInfo`) ---
+
+const REGISTERED = "#$%&*()!~@^#$%&*()!~";
+/** Whether any character of {@link REGISTERED} (none of them in filler, a marker or a note) is in `text`. */
+const leaksRegistered = (text) => [...String(text)].some((c) => "#$%&*()!~@^".includes(c));
+
+test("a navigate's destination pageInfo leaves no fragment of a registered value its clip would split", T, async () => {
+    const head = "URL: https://site.example/x\n";
+    for (const d of [1, 10, REGISTERED.length - 1]) {
+        // The value starts `d` characters before the clip at UI_OUT_CAP (12,000).
+        const long = `${head}${"a".repeat(12000 - head.length - d)}${REGISTERED}${"b".repeat(60)}`;
+        const w = await run({ calls: [{ name: "navigate", args: { url: "/x" } }], local: { ml_secret_registry: [{ name: "REG", value: REGISTERED }] },
+            page: (p, _n, bg) => {
+                setTimeout(() => {
+                    bg.commit(SITE0.id, { documentId: "doc-B", url: "https://site.example/x" });
+                    setTimeout(() => void bg.send({ type: "RUN_READOPTED", payload: { runId: p.runId, pageInfo: long } }, { tab: { id: SITE0.id, url: "https://site.example/x" }, url: "https://site.example/x", frameId: 0, documentId: "doc-B" }), 10);
+                }, 10);
+                return { result: "Navigating to /x." };
+            } });
+        const read = w.toolMessages()[0] ?? "";
+        assert.match(read, /You are now on the new page:\nURL: https:\/\/site\.example\/x\naaa/, `d=${d}: control: the destination's pageInfo reached the model`);
+        assert.ok(!leaksRegistered(read), `d=${d}: no fragment: ${JSON.stringify(read.slice(-200))}`);
+    }
+});

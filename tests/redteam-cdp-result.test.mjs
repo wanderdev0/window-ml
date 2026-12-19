@@ -31,7 +31,7 @@ function cdpPage() {
     vm.runInContext("globalThis.window = globalThis", ctx);
     const fire = (params) => [...listeners].forEach((fn) => fn({ tabId: 7 }, "Runtime.bindingCalled", params));
     globalThis.chrome = {
-        storage: { local: { get: async () => ({}), set: async () => {} } },   // no privacy mode stored (sw-privacy.ts reads it; absent is off)
+        storage: { local: { get: async () => ({}), set: async () => {} }, sync: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {} } },   // no privacy mode stored (sw-privacy.ts reads it; absent is off); the default config, which cdpEval's scrub reads
         permissions: { contains: async () => true },
         webNavigation: { getFrame: async () => ({ documentId: "doc-7", frameId: 0 }) },   // the document the exec is pinned to
         debugger: {

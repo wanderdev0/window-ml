@@ -16,7 +16,7 @@ import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { StepAsk } from "../contract";
-import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers } from "./sw-runs";
+import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
@@ -144,6 +144,11 @@ export interface StoredTask {
     summary?: string;
     /** The step seq the call was made in. */
     step?: number;
+    /** That step's cumulative number, as its step event carries it (`DebugAgentStep.step`, the transcript's reveal key), and
+     *  its per-turn number (`localStep`, the one the person sees): stamped at detach from the turn's own step events
+     *  (`stepsByRun`). Absent on a row stored before them, and when the call's seq was not one of the turn's steps. */
+    stepNo?: number;
+    localStep?: number;
     /** The session's title when the task was detached, scrubbed as the summary is: a gone session's header in the list. */
     title?: string;
     stopCost?: TaskStopCost;
@@ -177,6 +182,10 @@ interface Task extends Omit<TaskSpec, "exec" | "what" | "onAsk"> {
     summary?: string;
     /** {@link StoredTask.title} */
     title?: string;
+    /** {@link StoredTask.stepNo} */
+    stepNo?: number;
+    /** {@link StoredTask.localStep} */
+    localStep?: number;
     /** The person pressed Stop on it: its end, however it comes, starts no turn. */
     personStopped?: boolean;
     /** The person's Stop in flight: a second Stop gets its answer. */
@@ -412,7 +421,10 @@ export function closeTurnTasks(runId: string): void {
 export function detachTask(runId: string, spec: TaskSpec): string {
     const id = `t${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`;
     const { what, onAsk, ...rest } = spec;
-    const t: Task = { ...rest, ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), id, status: "running", result: null, text: null, delivered: false, code: null };
+    // The step it was detached from, by the numbers the turn's step event carries, while that step is this turn's.
+    const at = rest.step !== undefined ? stepsByRun.get(runId)?.(rest.step) : undefined;
+    const t: Task = { ...rest, ...(onAsk === "refuse" ? { onAsk: "refuse" as const } : {}), ...(at ? { stepNo: at.step, localStep: at.localStep } : {}),
+        id, status: "running", result: null, text: null, delivered: false, code: null };
     let mine = tasks.get(runId);
     if (!mine) tasks.set(runId, (mine = new Map()));
     mine.set(id, t);
@@ -481,7 +493,8 @@ function rowOf(t: Task): StoredTask {
         result: t.result, text: t.text, delivered: t.delivered, ...(t.endedMs !== undefined ? { endedMs: t.endedMs } : {}), code: t.code,
         ...(t.value ? { value: t.value } : {}), ...(t.chars !== undefined ? { chars: t.chars } : {}), ...(t.kind ? { kind: t.kind } : {}), ...(t.image ? { image: t.image } : {}),
         ...(t.ref ? { ref: t.ref } : {}), ...(t.releasedAt !== undefined ? { releasedAt: t.releasedAt } : {}), ...(t.cuts?.length ? { cuts: t.cuts } : {}),
-        ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.title ? { title: t.title } : {}),
+        ...(t.summary ? { summary: t.summary } : {}), ...(t.step !== undefined ? { step: t.step } : {}), ...(t.stepNo !== undefined ? { stepNo: t.stepNo } : {}),
+        ...(t.localStep !== undefined ? { localStep: t.localStep } : {}), ...(t.title ? { title: t.title } : {}),
         ...(t.stopCost ? { stopCost: t.stopCost } : {}), ...(t.personStopped ? { personStopped: true as const } : {}),
         ...(t.onAsk === "refuse" ? { onAsk: "refuse" as const } : {}),
         ...(t.rest && t.status === "running" ? { rest: true as const } : {}), ...(t.askWaiting ? { askWaiting: t.askWaiting } : {}),
@@ -683,6 +696,7 @@ async function mergeStored(runId: string, stored: unknown[]): Promise<boolean> {
             // The task list's fields (absent on a row stored before it): each kept only in the shape it was written in.
             ...(typeof r.summary === "string" && r.summary ? { summary: r.summary.slice(0, SUMMARY_MAX) } : {}),
             ...(Number.isInteger(r.step) ? { step: r.step } : {}),
+            ...(Number.isInteger(r.stepNo) && Number.isInteger(r.localStep) ? { stepNo: r.stepNo, localStep: r.localStep } : {}),
             ...(typeof r.title === "string" && r.title ? { title: r.title.slice(0, SUMMARY_MAX) } : {}),
             ...(STOP_COSTS.includes(r.stopCost as TaskStopCost) ? { stopCost: r.stopCost } : {}),
             ...(r.personStopped === true ? { personStopped: true } : {}),

@@ -42,20 +42,28 @@ export const clip = (str: string, n: number): string => {
  *  truncated]`), and models visibly misjudged how much they had read: working out "500 of 12,345" took a cap stated
  *  somewhere else, as "~500", in a tool whose cap the model can raise per call. It describes the STRING rather than
  *  the reader ("first", not "you saw") because the same function clips the panel's longer copy, where "you saw" would
- *  be false. Plain digits, so `json-repair`'s parse needs no locale. */
-export const clipOut = (str: string, n: number): string => {
+ *  be false. Plain digits, so `json-repair`'s parse needs no locale. With `cut` ({@link RawCut}) the head ends where the
+ *  scrub that runs after this clip says, and the note counts what was kept. */
+export const clipOut = (str: string, n: number, cut?: RawCut): string => {
     str = String(str == null ? "" : str);
-    return str.length > n ? `${str.slice(0, n)}… [first ${n} of ${str.length} chars]` : str;
+    if (str.length <= n) return str;
+    const to = cut ? cut(str, n, "head") : n;
+    return `${str.slice(0, to)}… [first ${to} of ${str.length} chars]`;
 };
+
+/** Where a clip of `raw` to `n` characters should cut it, given by the scrub that masks what is kept (sw-scrub.ts
+ *  `cutSnapshot`): on the `head` side the end of the kept start, on the `tail` side the start of the kept end, never
+ *  inside a value the scrub would mask, so a clip at it leaves no fragment of one for that scrub to miss. */
+export type RawCut = (raw: string, n: number, side: "head" | "tail") => number;
 
 /** A tool's returned VALUE, clipped twice: to the MODEL's cap for the result it reads, and to the (larger) UI cap for
  *  the panel. `seen` is where the model's copy ended inside `ui`, absent when the model received all of it; the
  *  first `seen` characters of both are identical, which is what lets the panel mark the rest as never sent. */
-export const clipValue = (str: string, modelCap: number, uiCap: number): { model: string; ui: string; seen?: number } => {
+export const clipValue = (str: string, modelCap: number, uiCap: number, cut?: RawCut): { model: string; ui: string; seen?: number } => {
     str = String(str == null ? "" : str);
-    const model = clipOut(str, modelCap);
+    const model = clipOut(str, modelCap, cut);
     if (str.length <= modelCap) return { model, ui: model };
-    return { model, ui: clipOut(str, Math.max(uiCap, modelCap)), seen: modelCap };
+    return { model, ui: clipOut(str, Math.max(uiCap, modelCap), cut), seen: cut ? cut(str, modelCap, "head") : modelCap };
 };
 
 /** Context window (num_ctx) for the fetch_url `ask` reader sub-call — a SUMMARISER over a possibly-large

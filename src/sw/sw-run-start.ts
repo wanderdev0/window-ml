@@ -26,7 +26,7 @@ import { pyMediaFor } from "./worker-media";
 import { hostRun } from "./sw-run-host";
 import { bgRuns, bufferReplay, isWorkerRun, makeWorkerRun, runControllers, runInboxes, runModelFor, runRebuilds, startingControllers, tabPageUrl, workerRunsStarting, beginStart, endStart, sessionTokens, releaseSessionTokens, turnByRun } from "./sw-runs";
 import { attachFiles, attachPaste, readPdfOffscreen } from "./sw-attach";
-import { asIsTokens, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
+import { asIsTokens, cutSnapshot, forTurn, withAsIs, type TurnScrub } from "./sw-scrub";
 import type { FilePointer } from "../pointers/file-pointer";
 import { storeHeld } from "./sw-values";
 import { originOf } from "../site-access";
@@ -178,7 +178,7 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
     const surface: StartRunPayload["surface"] = cfg.debugMode === "overlay" || cfg.debugMode === "devtools" ? cfg.debugMode : "off";
     const payload: StartRunPayload = {
         ...startPayload(asm, {
-            runId, systemPrompt: asm.systemPrompt, pageContext: scrubbedContext(scrub, capPageContext(adopted.pageInfo)), think: null,
+            runId, systemPrompt: asm.systemPrompt, pageContext: scrubbedContext(scrub, capPageContext(adopted.pageInfo, true, await cutSnapshot() ?? undefined)), think: null,
             maxSteps: recipe.maxSteps ?? DEFAULT_MAX_STEPS, surface, stream: recipe.stream, toolTokens: true, origin: recipe.origin,
             navigate: true, crossOrigin: true, approvalRouting: opts.approvalRouting ?? "ui",
             ...(tab ? { page: { origin: new URL(url).origin, url, title: tab.title || undefined } } : {}),
@@ -189,6 +189,8 @@ async function startMinted(tabId: number, tab: chrome.tabs.Tab | undefined, url:
         ...(shellOn ? { shell: true } : {}),
         // The one write of who started the run: here, where the worker minted its id (`runStartedBy` reads it).
         startedBy: "person",
+        // The switch as this run was assembled with it: the live setting can end the member, never add it (sw-runs.ts).
+        ...(functionSurface ? { functionSurface: true } : {}),
     };
     if (opts.keep) keepSession(runId);
     // The run's result reaches every surface through its own lifecycle events (`builtBy: "worker"`), so nobody
