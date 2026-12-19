@@ -143,7 +143,9 @@ The rule:
    - never reaches a log line, an export, a model-read value, a hub message or a page;
    - has an IN-FLIGHT entry, written before the command runs: a repeat that arrives while the first is still running
      waits for the first's result and does not run a second time;
-   - is capped PER PRINCIPAL (count and age), so one principal's keys never evict another's;
+   - is capped PER PRINCIPAL (count and age), so one principal's keys never evict another's; an entry is never
+     evicted before it has a result: with the cap's worth of a principal's entries all in flight, its next keyed command
+     is refused `unavailable` (not run, nothing stored), and other principals are unaffected;
    - binds a key to its command type and session: the same key on another type (a `session.send` key on `agent.start`)
      or into another session is a new command, run as such.
    Each of these is a row. The red-team pass for PR 4 is by window-ml-redteam-e4, its row list to the coordinator

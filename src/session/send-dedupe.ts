@@ -22,6 +22,10 @@ export const LOCAL_PRINCIPAL = "this browser";
  *  run a second time. Fixed text: nothing of the command is in it. */
 export const FIRST_TRY_CUT_OFF = "the first try with this key was cut off before it answered, so it may have been delivered; it was not run again";
 
+/** What `unavailable` says when a principal already has `MAX_KEYS_PER_PRINCIPAL` keyed commands running here and none
+ *  finished to make room for: this one was NOT run, so trying again later is safe. Fixed text. */
+export const TOO_MANY_IN_FLIGHT = "this device already has the most keyed commands running here that the runtime remembers at once; this one was not run";
+
 /** One remembered command. No `result`: still running (IN-FLIGHT). */
 export interface DedupeEntry {
     key: string;
@@ -134,19 +138,23 @@ export function createSendDedupe(store: DedupeStore, now: () => number = Date.no
         const waiting = running.get(slot);
         if (waiting) return waiting;
         const p = (async (): Promise<CommandResult<CommandType>> => {
-            const seen = await locked<DedupeEntry | null>((t) => {
+            const seen = await locked<DedupeEntry | "full" | null>((t) => {
                 const list = t[principal] ?? [];
                 const hit = list.find((e) => same(e, key, type, session));
                 if (hit) return { value: hit };
-                const fresh: DedupeEntry = { key, type, ...(session !== undefined ? { session } : {}), at: now() };
-                const mine = [...list, fresh];
-                while (mine.length > MAX_KEYS_PER_PRINCIPAL) {
-                    // The principal's own oldest finished entry goes first; an in-flight one only when all are.
+                const mine = list.slice();
+                // AN ENTRY IS NEVER EVICTED BEFORE IT HAS A RESULT: the principal's own oldest FINISHED entry makes
+                // room. With every one of its entries still running, this command is refused and not run: evicting
+                // an in-flight entry would drop its result when it finished, and a repeat of its key would run twice.
+                while (mine.length >= MAX_KEYS_PER_PRINCIPAL) {
                     const i = mine.findIndex((e) => e.result !== undefined);
-                    mine.splice(i >= 0 ? i : 0, 1);
+                    if (i < 0) return { value: "full" };
+                    mine.splice(i, 1);
                 }
+                mine.push({ key, type, ...(session !== undefined ? { session } : {}), at: now() });
                 return { table: { ...t, [principal]: mine }, value: null };
             });
+            if (seen === "full") return { ok: false, error: { code: "unavailable", message: TOO_MANY_IN_FLIGHT } };
             if (seen) return seen.result ?? { ok: false, error: { code: "aborted", message: FIRST_TRY_CUT_OFF } };
             let result: CommandResult<CommandType>;
             try { result = await next(); } catch (e) { await forget(); throw e; }
@@ -154,7 +162,7 @@ export function createSendDedupe(store: DedupeStore, now: () => number = Date.no
             await locked((t) => {
                 const list = t[principal] ?? [];
                 const i = list.findIndex((e) => same(e, key, type, session));
-                if (i < 0) return { value: undefined };   // evicted meanwhile: nothing to fill in
+                if (i < 0) return { value: undefined };   // aged out of the window while it ran: nothing to fill in
                 const mine = list.slice();
                 mine[i] = { ...mine[i], result };
                 return { table: { ...t, [principal]: mine }, value: undefined };
