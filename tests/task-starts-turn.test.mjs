@@ -16,8 +16,10 @@ async function until(done, cap = 4000) { for (let i = 0; i < cap && !(await done
 
 /** A worker-built run on tab 7 whose first turn has ended. `hold.adopt` (a promise) holds the page's answer to an adopt;
  *  `hold.model` holds the model's next answer. */
-async function settled(config = {}, more = {}) {
+async function settled(config = {}, more = {}, { firstTurnLive = false } = {}) {
     const hold = { adopt: null, model: null };
+    // The first turn held at its model call: the run is live and has not settled once (no bgRuns entry yet).
+    if (firstTurnLive) hold.model = new Promise((res) => { hold.releaseModel = () => { hold.model = null; res(); }; });
     const openTabs = [{ id: 7, windowId: 3, active: true, url: SITE_URL, title: "Site" }];
     const bg = loadBackground({
         config: { chatUrl: "http://host/api/chat/completions", apiKey: "k", model: "m", apiFormat: "openai", debugMode: "off", ...config },
@@ -42,7 +44,8 @@ async function settled(config = {}, more = {}) {
     const live = () => bg.context.__mlRunStateForTest().controllers.includes(hash);
     const starting = () => bg.context.__mlRunStateForTest().starting.includes(hash);
     const idle = (n) => () => turns() >= n && !live() && !starting();
-    assert.ok(await until(idle(1)), "the first turn settles");
+    if (!firstTurnLive) assert.ok(await until(idle(1)), "the first turn settles");
+    else assert.ok(await until(live), "the first turn is live");
     const logOf = async () => (await bg.context.__mlRunLog.all()).filter((e) => e.run === hash);
     const notes = () => events().filter((e) => e?.kind === "agent-note").map((e) => e.text);
     const detach = () => bg.context.__mlDetachTaskForTest(hash, "ml.sh");
@@ -61,6 +64,17 @@ test("a task that finishes between turns starts exactly one turn on the run's ta
     assert.ok(r.notes().some((x) => new RegExp(`^Turn started by task ${t.id} \\(done after`).test(x)), "the person sees why the model spoke");
     assert.equal(r.bg.sessionStore[`ml_task_chain:${r.hash}`], 1, "the chain count is stored beside the table");
     assert.ok((await r.logOf()).some((e) => e.kind === "turn-started"));
+});
+
+test("a detach in a worker-started run's FIRST turn is told its finish starts a turn, and once that turn settles its finish does", T, async () => {
+    const r = await settled({}, {}, { firstTurnLive: true });
+    assert.equal(await r.bg.context.__mlWakesOnFinishForTest(r.hash), true, "the first turn reads the wake text");
+    const t = r.detach();
+    r.hold.releaseModel();
+    assert.ok(await until(r.idle(1)), "the first turn settles");
+    t.finish({ text: "built 3 files" });
+    assert.ok(await until(r.idle(2)), "its finish started a second turn");
+    assert.ok(r.notes().some((x) => new RegExp(`^Turn started by task ${t.id} \\(done after`).test(x)));
 });
 
 test("two results that finish before the started turn's first step start one turn, and both reach it", T, async () => {

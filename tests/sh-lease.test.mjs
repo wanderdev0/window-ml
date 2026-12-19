@@ -146,7 +146,9 @@ test("a result that settles during the turn's last model call is never drawn by 
 });
 
 test("the Detached text says which case it was: the script's own estimate, or the default, and the host's time limit", () => {
-    assert.match(detachedText("t1", 13 * 60_000, { expectMs: 13 * 60_000 }), /You expected ~780 s and it is still running: investigate the stall/);
+    const own = detachedText("t1", 13 * 60_000, { expectMs: 13 * 60_000 });
+    assert.match(own, /You expected ~780 s and it is still running: investigate the stall/);
+    assert.doesNotMatch(own, /No expectMs/, "the two phrasings are never merged");
     const d = detachedText("t1", SH_LEASE_MS, {});
     assert.match(d, new RegExp(`No expectMs was given, so the ${SH_LEASE_MS / 1000} s default applied`));
     assert.doesNotMatch(d, /You expected/, "the two phrasings are never merged");

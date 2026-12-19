@@ -189,11 +189,11 @@ test("pyDetachedText says 'you expected ~N s' with expect_ms and 'no expect_ms w
     const withE = pyDetachedText("tabc123", 15_000, 45_000, "");
     assert.match(withE, /task tabc123 after 15 s/);
     assert.match(withE, /You expected ~45 s/);
-    assert.doesNotMatch(withE, /no expect_ms/);
+    assert.doesNotMatch(withE, /no expect_ms/i);
     assert.doesNotMatch(withE, /running as expected/, "an estimate the lease ran out on is a stall, not the cap");
     const capped = pyDetachedText("tabc123", PY_LEASE_MAX_MS, PY_LEASE_MAX_MS + 1000, "");
     assert.match(capped, new RegExp(`You expected ~${PY_LEASE_MAX_MS / 1000 + 1} s, and a cell runs attached for at most ${PY_LEASE_MAX_MS / 1000} s, so it is running as expected: wait for it, or use the task tool`));
-    assert.doesNotMatch(capped, /stall|no expect_ms/);
+    assert.doesNotMatch(capped, /stall|no expect_ms/i);
     assert.match(pyDetachedText("tabc123", PY_LEASE_MAX_MS, PY_LEASE_MAX_MS, ""), /investigate the stall/, "an estimate equal to the cap ran out: a stall");
     assert.match(withE, /runs on after your answer/);
     assert.match(withE, /Its finish does not start a turn in this run|its finish starts your next turn/, "it says whether its finish starts a turn");

@@ -305,6 +305,19 @@ test("the default is a wake: a worker-built run on its tab, with the settings as
     await endTasks(w.runId);
 });
 
+test("a worker run's first turn, live on its tab and not yet settled once, is a wake", T, async () => {
+    reset();
+    const { workerRunsStarting } = await import("../src/sw/sw-runs.ts");
+    const runId = `run-turn-first-${++n}`;
+    workerRunsStarting.add(runId);
+    runInboxes.set(runId, { tabId: 7, queue: [] });   // what the run host sets while the turn is live
+    assert.equal(bgRuns.has(runId), false, "the first turn has no bgRuns entry");
+    assert.equal(await wakesOnFinish(runId), true);
+    runInboxes.set(runId, { tabId: -1, queue: [] });
+    assert.equal(await wakesOnFinish(runId), false, "a first turn with no tab is not a wake");
+    runInboxes.delete(runId); workerRunsStarting.delete(runId);
+});
+
 test("no wake is promised for a page-built run", T, async () => {
     reset();
     const w = world({ builtBy: "page" });
