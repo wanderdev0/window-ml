@@ -12,7 +12,13 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import { armFileGuard } from "./helpers-fileguard.mjs";
 import { benchVarsScript } from "../src/python/bench-vars.ts";
-import { PY_VAR_REPR_FAILED } from "../src/python/python-env.ts";
+import * as env from "../src/python/python-env.ts";
+
+const { PY_VAR_REPR_FAILED, PY_VAR_REPR_MS: EACH, PY_VAR_REPR_TOTAL_MS: ALL } = env;
+// Read through the namespace so a missing export fails its rows, not the file's import.
+const GRACE = env.PY_VAR_REPR_GRACE_MS ?? 10;
+/** What a loaded machine may add to a bound measured here; far under the seconds a mutant (no end to the grace, a grace of 1 s) costs. */
+const SLACK = 400;
 
 const disarmFileGuard = armFileGuard({ label: "python-bench-vars-monitoring" });
 const DIST = path.resolve(import.meta.dirname, "../dist");
@@ -82,4 +88,55 @@ test("a listing cut short (an interrupt, or a raise nothing catches) frees its i
     run("del _wml_ns['s']");
     assert.equal(list().a.repr, "[1, 2]", "and the next listing runs as normal");
     assert.equal(run("sys.monitoring.get_events(3) | sys.monitoring.get_events(4)"), 0);
+});
+
+// --- the deadline: one raise, a grace for the person's cleanup, then every event ---
+
+/** List `_wml_ns` holding one instance of `cls` (a class body defined in Python, named C) under `name`, and time it in ms. */
+function timedList(body, name = "v", count = 1) {
+    fresh();
+    run(`import time\nmarks = []\nclass C:\n${body}\nfor _i in range(${count}): _wml_ns[f'${name}{_i:02d}'] = C()`);
+    const t0 = performance.now();
+    const v = list();
+    return { v, ms: performance.now() - t0, marks: run("marks").toJs() };
+}
+
+test("a repr that swallows its deadline in a loop gets the grace before it is raised in again", { skip, timeout: 180000 }, () => {
+    // The loop is in a method it calls, so the except is in the caller's frame: a stop raised at a loop jump skips the handlers
+    // of the jump's own frame in this core (CPython gh-152375, python-bench-values.test.mjs), not its caller's.
+    const { v, ms, marks } = timedList("    @staticmethod\n    def spin():\n        while True: pass\n    def __repr__(self):\n        t0 = time.perf_counter()\n        for _ in range(2):\n            try:\n                self.spin()\n            except BaseException: marks.append((time.perf_counter() - t0) * 1000)\n        return 'drawn'");
+    assert.equal(v.v00.repr, PY_VAR_REPR_FAILED, "its deadline fired");
+    assert.equal(marks.length, 2, "positive control: both loops were raised out of: " + JSON.stringify(marks));
+    assert.ok(marks[0] >= EACH * 0.9 && marks[0] < EACH + SLACK, `the first raise came at the deadline: ${marks[0]} ms`);
+    assert.ok(marks[1] - marks[0] >= GRACE * 0.9, `nothing raised for the grace (${GRACE} ms): ${marks[1] - marks[0]} ms`);
+    assert.ok(ms < EACH + GRACE + SLACK, `ended within the deadline and the grace: ${ms} ms`);
+});
+
+test("a repr that swallows its deadline once and returns inside the grace is the placeholder, not what it returned", { skip, timeout: 180000 }, () => {
+    // No loop jump and no call between the except and the return, so nothing raises again: the listing gets 'drawn' back.
+    const { v, marks } = timedList("    @staticmethod\n    def spin():\n        while True: pass\n    def __repr__(self):\n        try:\n            self.spin()\n        except BaseException: marks.append('caught')\n        marks.append('returned')\n        return 'drawn'");
+    assert.deepEqual(marks, ["caught", "returned"], "positive control: it caught the stop once and reached its return");
+    assert.equal(v.v00.repr, PY_VAR_REPR_FAILED, "its deadline fired, so what it returned in the grace is not shown");
+});
+
+test("a repr that catches every raise in a loop still ends within the deadline and the grace", { skip, timeout: 180000 }, () => {
+    const { v, ms } = timedList("    def __repr__(self):\n        while True:\n            try:\n                while True: pass\n            except BaseException: pass");
+    assert.equal(v.v00.repr, PY_VAR_REPR_FAILED);
+    assert.ok(ms < EACH + GRACE + SLACK, `ended: ${ms} ms`);
+});
+
+test("a loop inside a finally still ends within the deadline and the grace", { skip, timeout: 180000 }, () => {
+    const { v, ms } = timedList("    def __repr__(self):\n        try:\n            while True: pass\n        finally:\n            while True: pass");
+    assert.equal(v.v00.repr, PY_VAR_REPR_FAILED);
+    assert.ok(ms < EACH + GRACE + SLACK, `ended: ${ms} ms`);
+});
+
+test("many such values: the whole listing still ends within PY_VAR_REPR_TOTAL_MS, the grace counted against it", { skip, timeout: 180000 }, () => {
+    const n = 3 * Math.ceil(ALL / EACH);
+    const { v, ms } = timedList("    def __repr__(self):\n        try:\n            while True: pass\n        finally:\n            while True: pass", "v", n);
+    const cut = Object.entries(v).filter(([k]) => k.startsWith("v")).map(([, e]) => e);
+    assert.equal(cut.length, n, "positive control: every value was listed");
+    for (const e of cut) assert.equal(e.repr, PY_VAR_REPR_FAILED);
+    // The last value to start may begin just under the total and run its own deadline and grace.
+    assert.ok(ms < ALL + EACH + GRACE + SLACK, `ended at the total bound: ${ms} ms`);
 });
