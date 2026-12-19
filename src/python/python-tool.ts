@@ -169,7 +169,8 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 // string-concat blowup) can't flood the context — with a "[+N truncated]" note.
                 // Past the ceiling the model is told AFTER its clip, and the panel's last line says the same (output-clip.ts).
                 const overNote = r.stdoutDropped ? ceilingNote(r.stdoutDropped) : "";
-                const stdoutClipped = clipOut(r.stdout || "", PY_OUT_MAX) + (overNote ? `\n${overNote}` : "");
+                const cut = ctx?.cut;   // where a clip splits no secret, in a run the worker hosts (ToolContext.cut)
+                const stdoutClipped = clipOut(r.stdout || "", PY_OUT_MAX, cut) + (overNote ? `\n${overNote}` : "");
                 // What the cell was handed and what it read, stated at the top: the image is PRE-loaded as `img`, and each
                 // table the cell read with `ml.table` is listed with its size.
                 // `rowCount` is the WHOLE table's when the render holds only its preview (a stored table): the model is told the size it has.
@@ -178,10 +179,10 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     (read.length ? `[ml.table read] ${read.join(", ")}.\n` : "") + (r.inputImage || read.length ? "\n" : "");
                 const capNote = capClamped ? `(output limit clamped to ${PY_OUT_MAX} chars — the hard ceiling.)\n\n` : "";
                 const pre = capNote + tableNote + loadedNote + (stdoutClipped ? `stdout:\n${stdoutClipped}\n\n` : "");
-                const stringify = (x: unknown) => clipOut(typeof x === "string" ? x : JSON.stringify(x), PY_OUT_MAX);
+                const stringify = (x: unknown) => clipOut(typeof x === "string" ? x : JSON.stringify(x), PY_OUT_MAX, cut);
                 // The value for the PANEL: more of it than the model's cap, with where the model's copy ended.
                 const valueOut = (x: unknown): { value: string; valueSeen?: number } => {
-                    const v = clipValue(typeof x === "string" ? x : JSON.stringify(x), PY_OUT_MAX, UI_OUT_CAP);
+                    const v = clipValue(typeof x === "string" ? x : JSON.stringify(x), PY_OUT_MAX, UI_OUT_CAP, cut);
                     return { value: v.ui, ...(v.seen != null ? { valueSeen: v.seen } : {}) };
                 };
                 // The In slot: a notebook-cell header (cell mode + input image/table + source). Shared
@@ -195,9 +196,10 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                 // UI keeps far more than the model's cap (PY_OUT_MAX) so a watched stream doesn't SHRINK when the
                 // step lands; `seen` marks where the model-facing view ended (the surplus renders marked).
                 const stdoutFull = (r.stdout || "") + (overNote ? `\n${overNote}` : "");
-                const stdout = stdoutFull ? clipHeadTail(stdoutFull, UI_OUT_CAP, panelHead(PY_OUT_MAX)) : undefined;   // the start the model read, and the LATEST
-                const capture = stdoutFull.length > UI_OUT_CAP ? clipOut(stdoutFull, UI_OUT_CAP) : undefined;   // what a pointer reads, in one piece
-                const seen = stdoutFull ? Math.min((r.stdout || "").length, PY_OUT_MAX) : undefined;
+                const stdout = stdoutFull ? clipHeadTail(stdoutFull, UI_OUT_CAP, panelHead(PY_OUT_MAX), cut) : undefined;   // the start the model read, and the LATEST
+                const capture = stdoutFull.length > UI_OUT_CAP ? clipOut(stdoutFull, UI_OUT_CAP, cut) : undefined;   // what a pointer reads, in one piece
+                const outRaw = r.stdout || "";
+                const seen = stdoutFull ? (outRaw.length > PY_OUT_MAX && cut ? cut(outRaw, PY_OUT_MAX, "head") : Math.min(outRaw.length, PY_OUT_MAX)) : undefined;
                 // The SANDBOX'S OWN CLOCK, kept apart from our wall time around the dispatch: `durationMs` is the
                 // script, `bootMs` the cold start it had to pay for first (absent on every warm call). Without
                 // the split a first run reports four seconds and blames the script for time it never spent.
@@ -208,7 +210,7 @@ export const buildPythonTool = (ml: MlApi): MlTool => {
                     ({ content, renderIn, render: { type: "python-out", stdout, ...(capture ? { capture } : {}), seen, ...out }, ...(remoteMs ? { remoteMs } : {}) });
 
                 if (!r.ok) {
-                    const err = clipOut(r.error || "", PY_OUT_MAX);
+                    const err = clipOut(r.error || "", PY_OUT_MAX, cut);
                     // Don't fight a hallucinated load pattern with docs alone — when the image was PRELOADED
                     // and the code errored trying to (re)load it (Image.open/open/requests/…), redirect to the
                     // preloaded var. Fires on the failure, so it covers every variant instead of enumerating them.

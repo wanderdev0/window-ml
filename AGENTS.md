@@ -180,6 +180,9 @@ against every shape in `tests/fixtures/boxes.mjs`.
 undocumented thing is INVISIBLE to it: a new export or CSS family needs a first sentence saying what it is FOR, and a
 new file opens with `// <name>.ts — <what it is for>.`. The `code-index` skill.
 
+**How full is your context window: `node scripts/context-usage.mjs --session <id8> --limit <n>`** reads it from your own transcript
+(one line; lags a turn; the limit is not in the log). The `context-usage` skill.
+
 **What a component LOOKS like: `node scripts/gallery.mjs shot <id>`.** One that renders blank or broken gets a
 committed `@gallery {json}` example and `@group`; one that draws nothing until triggered gets `@gallery-flow` or
 `@gallery none <reason>`. The `gallery` skill.
@@ -234,7 +237,7 @@ reply:** `notebooks/<topic>/`, run with `node scripts/nb.mjs`. `docs/dev/noteboo
   CHECKED (`scripts/check-dist-fresh.mjs`); `npm run build:all` builds every bundle.
 - **Iterating? Run a GENRE: `npm run test:core`** (the `test-genres` skill); run the full `npm test` before you commit.
 - **A block at the end of a test run, `test timings — warnings for whoever ran this`, is addressed to YOU**: a file outlived its tests (a leaked timer holds the queue slot) or a test ran far past its history. Advice only, never the exit code. → working-in-the-repo.md
-- **Every `npm test`, genre, `npm run coverage` and `npm run test:e2e` run queues machine-wide through `scripts/test-slot.mjs`** (at most three at once under a memory budget, workers from free memory; `submit`/`wait` to not block; non-test work: `--kind batch`; the `test-slot` skill). A direct `node --test` does not, and neither does a clone that has not pulled it; a clone whose copy predates 2026-11-22 does worse than skip the queue — it reaps the shared one under its own locale and frees live slots (the skill's "The limit"). Check `pgrep -f 'node --import tsx --test'` before starting one of those. **Give up a waiting run with `node scripts/test-slot.mjs cancel <ticket>`, never `pkill`, `killall` or `kill` by pattern, and never a direct run to skip the wait.** → working-in-the-repo.md
+- **Every `npm test`, genre, `npm run coverage` and `npm run test:e2e` run queues machine-wide through `scripts/test-slot.mjs`** (at most three at once under a memory budget, workers from free memory; `submit`/`wait` to not block; non-test work: `--kind batch`; the `test-slot` skill). A direct `node --test` does not, and neither does a clone that has not pulled it: a copy below the queue's script-version floor refuses to submit (merge main, then retry; `raise-floor` is the owner's step after a version bump), and one whose copy predates 2026-11-22 still reaps the shared queue under its own locale and frees live slots (the skill's "The limit"). Check `pgrep -f 'node --import tsx --test'` before starting either. **Give up a waiting run with `node scripts/test-slot.mjs cancel <ticket>`, never `pkill`, `killall` or `kill` by pattern, and never a direct run to skip the wait.** → working-in-the-repo.md
 - **Tests: `npm test`** (`node:test`, real files in `node:vm` with mocked `chrome`). A new primitive gets a test in
   `tests/background.test.js` and `tests/relay.test.js`.
 - **RULE — scratch output (a saved diff, a probe, a detached run's log, a review draft, a CI artifact) goes in YOUR

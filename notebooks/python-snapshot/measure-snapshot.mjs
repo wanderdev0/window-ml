@@ -1,7 +1,7 @@
 // measure-snapshot.mjs — can a Pyodide kernel's state be saved as an image between cells and restored in a fresh process?
 //
 // Run: `node scripts/test-slot.mjs run --kind batch -- node --import tsx notebooks/python-snapshot/measure-snapshot.mjs <item> [--reps N]`
-// where item is one of feasibility, delta, timing, breaks, binding, determinism. Each item spawns snap-child.mjs once per
+// where item is one of feasibility, delta, timing, breaks, binding, determinism, fs-state. Each item spawns snap-child.mjs once per
 // job (one Pyodide process at a time, so a restore never shares a process with the image's maker) and writes
 // `raw/<item>.json` under the scratch directory (`SNAP_SCRATCH`, required: images are tens to hundreds of MB and are
 // never committed). The notebook pins those files into data/ with wmlnb.extract.
@@ -50,7 +50,7 @@ function run(job) {
     const out = path.join(RUNS, `${item}-${++seq}.json`);
     try { fs.unlinkSync(out); } catch { /* none yet */ }
     const full = { core: CORES.fork, ...job, out };
-    const p = spawnSync(process.execPath, ["--import", "tsx", path.join(HERE, "snap-child.mjs"), JSON.stringify(full)], { cwd: HERE, encoding: "utf8", timeout: 180000, maxBuffer: 64 << 20 });
+    const p = spawnSync(process.execPath, ["--import", "tsx", path.join(HERE, job.child ?? "snap-child.mjs"), JSON.stringify(full)], { cwd: HERE, encoding: "utf8", timeout: 180000, maxBuffer: 64 << 20 });
     let r;
     try { r = JSON.parse(fs.readFileSync(out, "utf8")); } catch { r = { ok: false, job: full, noResult: true }; }
     r.exit = { code: p.status, signal: p.signal, stderrTail: (p.stderr || "").split("\n").filter((l) => l && !/^\s+at /.test(l)).slice(-6).join(" | ").slice(0, 1200) };
@@ -159,6 +159,22 @@ const ITEMS = {
             { case: "another hash seed", extra: { pkgs: [["numpy"], ["pillow"]], seed: 1 } },
         ];
         for (const v of variants) for (const guard of [true, false]) rows.push({ case: v.case, guard, ...restoreDirect("c", "bind-c", { ...v.extra, guard }) });
+        write(rows);
+    },
+    "fs-state"() {
+        // Section 8: the filesystem state a whole-heap image does not carry, and a package loaded after boot. One process per
+        // role, each measurement's restore in a fresh process that never saw its maker; the images are tens of MB (SNAP_SCRATCH).
+        const rows = [];
+        const child = (measure, role, name, extra = {}) => {
+            const r = run({ child: "fs-state-child.mjs", measure, role, label: name, image: path.join(IMG, `fs-${name}.bin`), meta: meta(`fs-${name}`), ...extra });
+            if (role === "make") fs.writeFileSync(meta(`fs-${name}`), JSON.stringify(r));
+            const { files, ...kept } = r; // the file bytes stay in the meta a restore reads, not in the pinned rows
+            rows.push({ measure, role, ...kept });
+            return r;
+        };
+        child("fs", "make", "fs"); child("fs", "restore", "fs");
+        child("mounts", "make", "mounts"); child("mounts", "restore", "mounts");
+        child("lazy", "make", "lazy"); child("lazy", "norepl", "lazy"); child("lazy", "replay", "lazy");
         write(rows);
     },
     determinism() {

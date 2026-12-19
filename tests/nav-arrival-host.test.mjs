@@ -40,9 +40,10 @@ const onB = (adopts) => adopts.filter((a) => a.includes("b.example"));
  * `ref` is `{ runId, seq, id }`, for a test that answers it later through SET_APPROVAL).
  * `between(go)` runs before the follow-up is sent; `go(url)` moves the tab as the person would. `onCall(n, bg)` runs before
  * the model's n-th call (from 0) is answered; `addPolicy(bg, row)` adds a policy as the policy page does. A page in
- * `redirects` sends the tab on to its value once it has loaded, as a script on it would.
+ * `redirects` sends the tab on to its value once it has loaded, as a script on it would. `pageInfo(url)` is the page context an
+ * adopt on `url` answers with.
  */
-async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo = {}, precheck = () => undefined, card = () => true, ask = () => true, between, onCall, redirects = {} } = {}) {
+async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo = {}, precheck = () => undefined, card = () => true, ask = () => true, between, onCall, redirects = {}, pageInfo = (url) => `You are on ${url}` } = {}) {
     const tab = { id: 7, windowId: 3, active: true, url: START, title: "Site" };
     let turns = 0, docN = 1, bg, hash;
     const seen = [], cards = [], whys = [], asks = [], toPage = [], adopts = [], readies = [], fetched = [];
@@ -75,7 +76,7 @@ async function hostRun(calls, { local: extraLocal = {}, policies = [], clickTo =
                 : jsonResponse({ choices: [{ message: { content: "done" } }] });
         },
         onTabMessage: async (_t, msg) => {
-            if (msg.type === "ADOPT_RUN_NOW") { adopts.push(`now ${tab.url}`); return { pageInfo: `You are on ${tab.url}` }; }
+            if (msg.type === "ADOPT_RUN_NOW") { adopts.push(`now ${tab.url}`); return { pageInfo: pageInfo(tab.url) }; }
             if (msg.type === "ML_DEBUG_TO_PAGE") {
                 const e = msg.event;
                 if (e?.awaitingApproval && !answered.has(`${e.id}:${e.seq}`)) {
@@ -526,4 +527,22 @@ test("act: an allow row on click never lets a click through to a link a fetch ro
     assert.match(r.results[0], /which the policy "No admin pages" denies: the click was not made/);
     assert.deepEqual(r.cards, []);
     assert.deepEqual(r.toPage, [], "the click never reached the page");
+});
+
+// --- the page context an approved arrival re-adopts with, clipped by the worker (sw-run-host.ts `readoptHere`) ---
+
+const REGISTERED = "#$%&*()!~@^#$%&*()!~";
+/** Whether any character of {@link REGISTERED} (none of them in filler, a marker or a note) is in `text`. */
+const leaksRegistered = (text) => [...String(text)].some((c) => "#$%&*()!~@^".includes(c));
+
+test("an approved arrival's page context leaves no fragment of a registered value its clip would split", T, async () => {
+    const head = `You are on ${OTHER}\n`;
+    for (const d of [1, 10, REGISTERED.length - 1]) {
+        // The value starts `d` characters before the clip at UI_OUT_CAP (12,000).
+        const long = `${head}${"a".repeat(12000 - head.length - d)}${REGISTERED}${"b".repeat(60)}`;
+        const r = await hostRun([{ name: "click", args: { selector: "#docs" } }, { name: "scroll", args: {} }],
+            { policies: [ASK_B], clickTo: { "#docs": OTHER }, ask: () => true, local: { ml_secret_registry: [{ name: "REG", value: REGISTERED }] }, pageInfo: (url) => (url === OTHER ? long : `You are on ${url}`) });
+        assert.match(r.results[1] ?? "", /You are now on the new page:\nYou are on https:\/\/b\.example\/docs\naaa/, `d=${d}: control: the re-adopt's page context reached the model`);
+        assert.ok(!leaksRegistered(r.results[1]), `d=${d}: no fragment: ${JSON.stringify(String(r.results[1]).slice(-200))}`);
+    }
 });
