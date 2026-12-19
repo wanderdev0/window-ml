@@ -196,10 +196,21 @@ the turn at the first crash error and offers the person the move.
   the crashed tab meets the crash error itself, at once, and a call that never reaches the page (a fetch, a Python
   cell) runs to its end and its answer is kept. A call of that step not yet sent is not sent; it is answered with one
   fixed sentence saying the turn ended because the page crashed. The build PR names the row that pins that sentence.
-- **What the person sees.** The turn ends with the crash said on the person's surfaces for the session (the chat page,
-  a panel showing the run), with two actions: reload the tab, and move the run to another tab (the move above, from the
-  same picker). The crashed tab shows the browser's own crash page, not ours. Reloading does not start a turn; the run
-  waits for the person's next message, on the reloaded tab or wherever they moved it.
+- **What the person sees.** The turn ends with the crash said and two actions: reload the tab, and move the run to
+  another tab (the move above, from the same picker). Reloading does not start a turn; the run waits for the person's
+  next message, on the reloaded tab or wherever they moved it. The crashed tab shows the browser's own crash page. The
+  in-page card cannot draw the offer: it is a content-script shell in that tab's document (`sidebar/shell.ts`, lines
+  1-3), which went with the renderer. The surfaces that still can:
+  - the chat page, and the phone, which draws the same session through the hub;
+  - the DevTools panel, an extension page fed by the worker on a port keyed on the inspected tab (`sidebar/panel.ts`,
+    lines 1-3), if one is open; whether it stays attached to a crashed tab is not measured;
+  - the side panel (`sidebar/sidepanel.ts`), an extension document outside the page that the worker feeds the same
+    way, enabled today only for a tab whose page may not show our card (SITE_PRESENCE.md, step 4);
+  - a notification (NOTIFICATIONS.md).
+
+  **Open: where the offer is drawn.** Recommended: the chat page and the phone always, and the DevTools panel and the
+  side panel when one is already showing the session; no notification, since the person who started a turn is
+  waiting on it.
 - **A run with no tab** has no page to crash and is unchanged. A detached task of a run whose page crashed is the
   build plan's to state before code.
 
