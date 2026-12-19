@@ -181,13 +181,16 @@ so its next page call, its events and its settle go to the restored tab. `tests/
 Decided (Shane, 2026-12-19) on the crash pilot ([`crash-arms.ipynb`](../../notebooks/move-run/crash-arms/crash-arms.ipynb)):
 with one more sentence in the crash error telling the model to stop and tell the person (arm B), gemma4:31b still
 clearly failed act-form, as it did with today's error (arm A), so no wording of the error is relied on. The worker ends
-the turn at the first crash error and offers the person the move.
+the turn at the first crash error and offers the person the move. This holds for a run whose loop the worker hosts; a
+loop the page hosts ends with its page, and is unchanged.
 
 - **The first crash error** is the first `PageUnreachable` of state `crashed` (`page-reachable.ts`) a turn's page call
   meets, from whichever of its three places raises it: the refusal before a send (`refuseIfCrashed`), a send whose
   channel went with a tab that reads unloaded (`delegateSend`), and the watch over a call in flight
-  (`watchWhileWaiting`). A crash of the Python or JavaScript sandbox is not one: no page is lost, and it keeps its own
-  handling.
+  (`watchWhileWaiting`). The turn ends however the tool surfaces that error, a tool that catches it and answers with
+  its own failure included (the worker's vision host answers `fail(e.message)`, `worker-vision-host.ts`); the build
+  plan lists every catch site. A crash of the Python or JavaScript sandbox is not one: no page is lost, and it keeps
+  its own handling.
 - **What the model is told.** The call that met the crash is answered with the crash error as today
   (`reachabilityNote`), and that is the last thing the turn adds to the model's history: the loop asks the model for no
   further step. The next turn adds nothing about the crash. If the person moved the run, the move's note (step 2 above)
@@ -198,19 +201,15 @@ the turn at the first crash error and offers the person the move.
   fixed sentence saying the turn ended because the page crashed. The build PR names the row that pins that sentence.
 - **What the person sees.** The turn ends with the crash said and two actions: reload the tab, and move the run to
   another tab (the move above, from the same picker). Reloading does not start a turn; the run waits for the person's
-  next message, on the reloaded tab or wherever they moved it. The crashed tab shows the browser's own crash page. The
-  in-page card cannot draw the offer: it is a content-script shell in that tab's document (`sidebar/shell.ts`, lines
-  1-3), which went with the renderer. The surfaces that still can:
-  - the chat page, and the phone, which draws the same session through the hub;
-  - the DevTools panel, an extension page fed by the worker on a port keyed on the inspected tab (`sidebar/panel.ts`,
-    lines 1-3), if one is open; whether it stays attached to a crashed tab is not measured;
-  - the side panel (`sidebar/sidepanel.ts`), an extension document outside the page that the worker feeds the same
-    way, enabled today only for a tab whose page may not show our card (SITE_PRESENCE.md, step 4);
-  - a notification (NOTIFICATIONS.md).
-
-  **Open: where the offer is drawn.** Recommended: the chat page and the phone always, and the DevTools panel and the
-  side panel when one is already showing the session; no notification, since the person who started a turn is
-  waiting on it.
+  next message, on the reloaded tab or wherever they moved it. The crashed tab shows the browser's own crash page, and
+  its in-page sidebar goes with it and draws nothing: it is a content-script shell in that tab's document
+  (`sidebar/shell.ts`, lines 1-3). The offer is drawn on the chat page, and on any surface of the session not on the
+  crashed tab.
+- **With no such surface open,** the person finds the offer on the tab: after they reload it, its sidebar shows the
+  ended turn, with the crash said and the move still offered. How the person learns of the offer before a reload (a
+  notification, or nothing) is the build plan's.
+- **A next turn on a tab still crashed.** If the person sends a message without reloading or moving, the turn's first
+  page call meets the crash error, and the turn ends again the same way, with the same offer.
 - **A run with no tab** has no page to crash and is unchanged. A detached task of a run whose page crashed is the
   build plan's to state before code.
 
