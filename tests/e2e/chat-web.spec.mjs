@@ -5125,3 +5125,25 @@ test("phone: a session holding unsent text is marked on its list row, and the ma
     expect(errors).toEqual([]);
     await page.close();
 });
+
+test("UPGRADE: a draft and a held send a delete left behind before this change mark nothing: no row, no group count, no New dot @mobile", async () => {
+    // As the old code left it: the session was deleted, its `wml-draft:` key stayed, and a folded group still lists it.
+    const page = await browser.newPage({ viewport: PHONE });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript((chat) => {
+        localStorage.setItem("wml-draft:laptop:00000000", JSON.stringify("typed into a session deleted before the marker existed"));
+        localStorage.setItem("wml-sending:laptop:00000000", JSON.stringify([{ id: "deadpage:1", text: "a send whose page died, in a session deleted since" }]));
+        localStorage.setItem("wml-chat:view.sessionGroups", JSON.stringify({ v: 1, groups: [{ id: "g1", name: "Fares", color: "green", folded: true, keys: [chat, "laptop:00000000"] }] }));
+    }, CHAT);
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await expect(page.locator("[aria-label^='Fares']").first()).toHaveAttribute("aria-label", "Fares, 1 session");
+    await expect(page.locator(".chat-row-draft")).toHaveCount(0);
+    await expect(page.locator(".sg-attn")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^New session/ })).toHaveAccessibleName("New session");
+    // Left in storage, not swept: the list cannot tell a deleted session from one on a runtime not listed yet.
+    expect(await page.evaluate(() => [localStorage.getItem("wml-draft:laptop:00000000"), localStorage.getItem("wml-sending:laptop:00000000")].every((v) => v != null))).toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
