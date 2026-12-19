@@ -216,6 +216,8 @@ function GroupSection({ d, row, unread, draft, cross }: { d: DrawnGroup<SessionS
         unread,
     });
     const title = groupTitle(g);
+    // Drafts are SAID on a folded header (its name) but not DRAWN there: a pencil beside the count, the chevron and the
+    // `⋮` was one glyph too many (Shane, 2026-12-19), and a draft is a reminder, not news; the row shows it once opened.
     const drafts = d.rows.filter(draft).length;
     const words = [at.live ? `${at.live} running` : "", at.unread ? `${at.unread} unread` : "", draftsWord(drafts)].filter(Boolean).join(", ");
     return (
@@ -223,7 +225,7 @@ function GroupSection({ d, row, unread, draft, cross }: { d: DrawnGroup<SessionS
             titleProps={cursorTipPlain(title, { delayMs: 550, onlyIf: (el) => el.scrollWidth > el.clientWidth + 1 })}
             label={`${title}, ${d.rows.length} session${d.rows.length === 1 ? "" : "s"}${g.folded && words ? `, ${words}` : ""}`}
             onToggle={() => editGroups((all) => editGroup(all, g.id, { folded: !g.folded }))}
-            badge={g.folded && (at.live || at.unread || drafts) ? <span class={`sg-attn ${at.live ? "live" : at.unread ? "unread" : "draft"}`} data-attn={words} aria-hidden="true">{at.live || at.unread ? <i /> : <IconPencil />}</span> : null}
+            badge={g.folded && (at.live || at.unread) ? <span class={`sg-attn ${at.live ? "live" : "unread"}`} data-attn={words} aria-hidden="true"><i /></span> : null}
             actions={<GroupMenuButton group={g} />} headProps={{ onContextMenu: groupContextMenu(g.id), onKeyDown: groupMenuKey(g.id) }}
             boxProps={{ ref, "data-group": g.id, "aria-label": `Group ${title}`, "aria-description": "Drag a row, or press Alt+Up or Alt+Down on it, to change the order. Alt+Down on the last row takes it out of the group." }}>
             {d.rows.map((s) => row(s))}

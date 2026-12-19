@@ -100,7 +100,19 @@ html, body, #root { height: 100%; }
 
 /* A session row: the panel's `.row`, two lines tall, with the open one marked. */
 .chat-row { align-items: flex-start; }
-.chat-row .dot { margin-top: .45em; }
+/* THE ROW'S FIRST LINE IS ONE LINE BOX (`--row-line`, the title's): the dot, the draft pencil and the time are each
+   centred on it (each is, or sits in, a `.tt` one line box tall), so they sit level with the title whether or not a second line follows. Each used to carry its own
+   nudge (.45em, .28em, none), which left them 1 to 4px apart and the title off the row's middle on a one-line row. */
+.chat-row { --row-line: 18px; }
+.chat-row .row-title { line-height: var(--row-line); }
+.chat-row .dot { margin-top: 0; }   /* centred by its `.tt` wrapper, which is one line box tall */
+.chat-row > .tt { height: var(--row-line); }
+/* A row with nothing to say on its second line has no second line: an empty one still took the column's gap, which
+   pushed the title above the row's middle. */
+.chat-row-meta:empty { display: none; }
+/* …and its one line is centred in the row, level with the `⋮` and the pencil, where the row is held taller than its
+   text (a touch screen's row): top-aligned, the title sat a line above them. */
+.chat-row:has(> .chat-row-body > .chat-row-meta:empty) { align-items: center; }
 /* A RUNNING OR WAITING SESSION'S DOT PULSES THREE TIMES, then rests at full colour. Pulsing for as long as the
    session ran kept the browser compositing every frame for an idle page: about 15% of a core in Chrome's GPU process
    while any approval sat waiting, measured on an M5 Pro, against under 1% once it rests. The pulse is what draws the
@@ -125,7 +137,7 @@ html, body, #root { height: 100%; }
 .chat-status.st-error, .chat-status.st-cancelled, .chat-status.st-interrupted { color: var(--err); }
 /* A ROW WHOSE COMPOSER HOLDS SOMETHING NOT SENT (DRAFTS.md G1, `IndexRow`): a small faint pencil before the time, on
    the title's line. Faint on purpose: it is a reminder, not news, so it must not read as the unread weight or a status. */
-.chat-row-draft { flex: 0 0 auto; display: inline-flex; align-items: center; margin: .28em 5px 0 6px; color: var(--fg-faint); }
+.chat-row-draft { flex: 0 0 auto; display: inline-flex; align-items: center; height: var(--row-line); margin: 0 5px 0 6px; color: var(--fg-faint); }
 .chat-row-draft svg { display: block; }
 /* Where the row's time is not drawn (calm view under a mouse, any touch screen) the pencil stands alone at the row's
    end: centred on the row like the `⋮` beside it, with no gap left where the time was (-8px takes back the row's gap
@@ -135,8 +147,6 @@ html, body, #root { height: 100%; }
 /* The New button while the start page's box holds a draft (`StartMenu`): a small faint dot on its corner. */
 .chat-start.has-draft { position: relative; }
 .chat-start-draft { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-faint); box-shadow: 0 0 0 2px var(--panel); pointer-events: none; }
-/* A folded group holding drafts and nothing running or unread: the pencil in the badge's dot place. */
-.sg-attn.draft svg { display: block; color: var(--fg-faint); }
 /* Open approvals on a session in the list: the one thing on a phone that is waiting on the person holding it. */
 .chat-appr-badge { background: var(--notice); color: var(--notice-fg); border-radius: 999px; padding: 0 7px; font-weight: 600; }
 
@@ -306,7 +316,9 @@ html, body, #root { height: 100%; }
 /* A narrow header's icons (the ⋮ beside the round back button) match it at any pointer: a mouse on a narrow window
    saw a 22px ⋮ beside a 36px back. */
 @media not (pointer: coarse) { .chat.narrow .chat-head .hbtn { min-width: 36px; min-height: 36px; border-radius: 50%; } }
-.chat.narrow .chat-row { padding: 10px 12px; min-height: 56px; }
+/* 44px is the touch minimum (Apple's 44pt), not a two-line row's height: at 56 a title-only row kept a second line's
+   worth of empty space under it. A row with two lines grows to fit them. */
+.chat.narrow .chat-row { padding: 10px 12px; min-height: 44px; }
 .chat.narrow .chat-transcript { padding: 8px 10px; --pt: 8px; --pb: 8px; }
 /* The step pill sits over a turn's first line, which a panel's wide first line leaves room for and a phone's does not:
    floated, the text and the step row flow around it instead of under it. */

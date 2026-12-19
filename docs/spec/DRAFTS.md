@@ -80,6 +80,7 @@ Rulings:
 | Privacy mode covering a tab | the HUD draft is never written (no key) |
 | The phone OS clearing the app's cache under low storage (from PR 3) | the phone's draft photos; never text |
 | Session deleted on this device | its draft (`forgetDraft`, beside `dropPin` on the page and after the phone's delete) |
+| Session deleted before the marker shipped | nothing: its orphaned `wml-draft:`/`wml-sending:` records stay in storage, marked nowhere. A stated limit: they are never swept, because the list cannot tell a deleted session from one whose runtime is not listed yet |
 
 Nothing else loses a draft: not a reload, a crash, a kill, the worker being evicted, the hub or the runtime being
 unreachable, a timeout, or an error answer.
@@ -88,7 +89,8 @@ unreachable, a timeout, or an error answer.
 
 A row whose session holds a draft shows a small pencil mark (the "draft" glyph, `--fg-faint`) before the time, with a
 panel tooltip "Unsent draft". It shows when the key has non-blank text, an image, a file, or a held send. A folded
-group's header counts it like unread ("1 draft"). The `start` draft marks the New button the same way.
+group's header SAYS it in its name ("1 draft") but draws no mark: beside the count, the chevron and the `⋮` a pencil
+was one glyph too many (Shane, 2026-12-19). The `start` draft marks the New button the same way.
 
 Implementation: both stores have `draftKeys(): ReadonlySet<string>` (the same set until a mark flips, so it is
 compared by identity) and `onDraftsChanged(cb)`, fired only when a key's has-a-draft value flips: a save, a held send

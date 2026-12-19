@@ -278,8 +278,9 @@ const s = StyleSheet.create({
     tag: { fontSize: 11.5, borderWidth: StyleSheet.hairlineWidth, borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1, overflow: "hidden" },
     // "N older on this runtime", under a section.
     older: { fontSize: 12.5, paddingHorizontal: SIZE.gutter + 18, paddingTop: 4 },
-    // A session row: 64pt, a status mark, the body, the time and badge at the end.
-    row: { flexDirection: "row", alignItems: "center", minHeight: 64, paddingVertical: 10, paddingLeft: SIZE.gutter - 8, paddingRight: SIZE.gutter, marginHorizontal: 8, borderRadius: SIZE.radius },
+    // A session row: at least 48 (Android's touch minimum; a two-line row grows to fit, a title-only row is not held
+    // at two lines' height, as 64 did), a status mark, the body, the time and badge at the end.
+    row: { flexDirection: "row", alignItems: "center", minHeight: 48, paddingVertical: 10, paddingLeft: SIZE.gutter - 8, paddingRight: SIZE.gutter, marginHorizontal: 8, borderRadius: SIZE.radius },
     // A small mark at the row's start for a session that is busy or stopped short; nothing for a finished one.
     rowDot: { width: 6, height: 6, borderRadius: 3, marginRight: 10 },
     // Title and meta, taking the row's width.

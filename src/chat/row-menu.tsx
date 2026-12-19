@@ -6,7 +6,7 @@
 // a rename kept on this device would give one session two names on two screens. It arrives with a `session.rename`
 // command, and not before.
 import { signal } from "@preact/signals";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState, useLayoutEffect } from "preact/hooks";
 import type { ArchiveCapability, RuntimeInfo, SessionId, SessionKey, SessionSummary } from "../session/session-host";
 import { IconCamera, IconCompose, IconCopy, IconExport, IconInfo, IconMore, IconPin, IconTrash } from "../sidebar/icons";
 import { summaryFor, summaryTab } from "./session-summary";
@@ -141,9 +141,20 @@ export function RowMenu({ store, s, rt, title }: { store: ChatStore; s: SessionS
     const open = () => {
         const r = btn.current?.getBoundingClientRect();
         if (!r) return;
-        const up = r.bottom + 110 > window.innerHeight;   // not enough room below: open upwards
+        const up = r.bottom + 110 > window.innerHeight;   // a first guess; corrected below once the menu's height is known
         setAt({ top: up ? r.top - 4 : r.bottom + 4, left: Math.max(8, r.right - 190), up });
     };
+    // THE MENU'S REAL HEIGHT DECIDES WHICH WAY IT OPENS. The guess above took every menu as 110px; one with a greyed
+    // row's reason, or the groups, is taller, and on a row just above that line it opened down past the window's foot.
+    // Measured before paint, so it never shows in the wrong place; flipped only when the other side has more room.
+    useLayoutEffect(() => {
+        if (!at || !menu.current || !btn.current) return;
+        const h = menu.current.getBoundingClientRect().height;
+        const r = btn.current.getBoundingClientRect();
+        const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+        const up = at.up ? h > above && below > above : !(h > below && above > below);
+        if (up !== at.up) setAt({ top: up ? r.top - 4 : r.bottom + 4, left: at.left, up });
+    }, [at?.top, at?.up]);
     const { at: shown, closing } = useDismissAt(at);
     return (
         <>
