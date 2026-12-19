@@ -10,6 +10,7 @@
 
 import type { PageReadRequest, PageToolEnvelope } from "../contract/contract-messages";
 import { delegateSend } from "./delegate-send";
+import { PageUnreachable } from "./page-reachable";
 import { topDocument } from "./worker-vision";
 import { isCurrentPage } from "../dom/dom";
 import { refuseIfCovered } from "./sw-privacy";
@@ -68,7 +69,12 @@ async function ask(runId: string, tabId: number, req: PageReadRequest, ms: numbe
     sent.catch(() => { /* a late failure after the timeout is already refused */ });
     let env: unknown;
     try { env = await Promise.race([sent, new Promise<typeof SLOW>((r) => { timer = setTimeout(() => r(SLOW), ms); })]); }
-    catch { throw new Error((await topDocument(tabId).catch(() => null)) === documentId ? PAGE_READ_REFUSED : PAGE_READ_MOVED); }
+    catch (e) {
+        // A crashed renderer is said as itself: read as "refused" or "moved", the model was told the page declined or
+        // navigated, and kept calling a tab whose tools cannot run until it is reloaded.
+        if (e instanceof PageUnreachable && e.state === "crashed") throw e;
+        throw new Error((await topDocument(tabId).catch(() => null)) === documentId ? PAGE_READ_REFUSED : PAGE_READ_MOVED);
+    }
     finally { clearTimeout(timer); }
     if (env === SLOW) throw new Error(PAGE_READ_SLOW);
     if ((await topDocument(tabId).catch(() => null)) !== documentId) throw new Error(PAGE_READ_MOVED);

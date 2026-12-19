@@ -7,6 +7,7 @@ import { READOPT_TIMEOUT_MS } from "./nav-barrier";
 import { isNoTab } from "./no-tab";
 import { refuseIfRunCovered } from "./run-covered";
 import { refuseIfCovered } from "./sw-privacy";
+import { noteCrash } from "./crash-latch";
 
 // EVERY RUN_TOOL_IN_PAGE send goes through this: it waits out any in-flight navigation on the tab before
 // delegating. On a tab with no navigation pending, whenReady resolves immediately (zero cost) — so a
@@ -62,6 +63,7 @@ const crashedAfter = async (tabId: number): Promise<boolean> => {
 export const refuseIfCrashed = async (tabId: number, msg: unknown): Promise<void> => {
     if (!(await crashedAfter(tabId))) return;
     noteRunMechanic(tabId, { level: "error", subsystem: "page", kind: "unreachable", reason: "crashed", ms: 0, detail: sendDetail(tabId, msg) });
+    noteCrash(msg, tabId);
     throw new PageUnreachable("crashed", 0);
 };
 
@@ -86,7 +88,15 @@ const runOf = (msg: unknown): string | undefined => {
  *  while the tab navigates, and watched while it waits, so a discarded tab is rebuilt and a frozen one is bounded
  *  (see above). Also how the worker pushes a run's toolset into a tab (sw-run-start.ts `adoptOnTab`). `beforeSend`, if
  *  given, runs just before each send, after every wait, and refuses it by throwing or rejecting. */
-export const delegateSend = async (tabId: number, msg: unknown, documentId?: string, beforeSend?: () => void | Promise<void>): Promise<any> => {
+export const delegateSend = (tabId: number, msg: unknown, documentId?: string, beforeSend?: () => void | Promise<void>): Promise<any> =>
+    // A crash under a turn's page call ends that turn after its step (crash-latch.ts), however the caller surfaces the
+    // error: recorded here, at the one place every crash of a delegated call leaves by.
+    sendWatched(tabId, msg, documentId, beforeSend).catch((e) => {
+        if (e instanceof PageUnreachable && e.state === "crashed") noteCrash(msg, tabId);
+        throw e;
+    });
+
+const sendWatched = async (tabId: number, msg: unknown, documentId?: string, beforeSend?: () => void | Promise<void>): Promise<any> => {
     // A run with no tab (no-tab.ts): its page tools are answered before they get here, and anything else has no page.
     if (isNoTab(tabId)) throw new Error("the run has no tab");
     // THE RUN'S LOG, not the transcript: a step already shows how long a tool took. What it cannot show is that

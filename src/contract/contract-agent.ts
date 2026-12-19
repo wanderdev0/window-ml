@@ -384,6 +384,8 @@ export interface AgentResult {
     hitCap?: boolean;
     /** the caller aborted via opts.signal (partial transcript preserved) */
     cancelled?: boolean;
+    /** the page in the run's tab crashed under one of its tools, which ended the turn: reload the tab or move the run */
+    pageCrashed?: boolean;
     /** the run's session hash — pass to ml.agent(task, { resume }) to continue it */
     hash: string;
     /** Structured, ready-to-use JS data for every tool output the model surfaced in its final answer (cited

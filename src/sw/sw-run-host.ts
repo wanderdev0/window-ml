@@ -58,7 +58,7 @@ import { lookPreviewArgs, workerLook } from "./worker-look";
 import { workerLocate } from "./worker-locate";
 import { runVision, workerWroteVision, type RunVision } from "./run-vision";
 import { withUserWatches } from "./sw-shared-watches";
-import { closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
+import { cancelPageTasks, closeTurnTasks, endTurnTasks, hydrateTasks, openTasks, taskDrained, turnTasksRunning, withTasks } from "./sw-tasks";
 import { filesLostDrained, filesLostHeld, filesLostKept, openFilesLost } from "./sw-files-lost";
 import { EXEC_CANCEL_BOUND_MS, EXEC_EXPECT_IGNORED_NOTE, execExpectMs, leaseExec, withExecLease } from "./sw-exec-task";
 import { cancelRelease, rearmAfterTurn } from "./sw-release";
@@ -91,6 +91,8 @@ import { fsCallFor, withNoSpace } from "./sw-fs-call";
 import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-call";
 import { focusLineFor } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
+import { reachabilityNote } from "./page-reachable";
+import { clearCrash, crashedThisTurn } from "./crash-latch";
 import { NAV_COMMIT_MS } from "./nav-barrier";
 import { GATED_BUILTINS } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
@@ -622,6 +624,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     /** The model for THIS call: a switch made while the loop runs takes effect at its next step. */
     const modelNow = (): string | null => runModelFor(runId) ?? p.model;
     const stepBase = p.stepBase || 0, seqBase = p.seqBase || 0;   // offsets for a handle's continued turns
+    // A crash ends the turn it happened in (crash-latch.ts): this turn starts with none, and a tab still crashed is met
+    // again by its first page call.
+    clearCrash(runId);
     let runMaxStep = 0, runMaxSeq = 0;   // this run's max step/seq (raw) → returned so the page advances its bases
     // The session's DELEGATED vision sub-call spend, summed from each delegated tool's envelope delta (the
     // page meters it in bus.ts; the SW can't read that, so each call reports its own). Feeds chat_metadata
@@ -2245,6 +2250,8 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
                 // A tool call that threw (a page's malformed answer, odd arguments) became an error result in the loop; the
                 // execution log is where the person sees what threw. The message is free text, so it goes in `key`, which the
                 // model's view of the log never carries.
+                // A page call of this turn met a crashed renderer: the loop ends the turn after the step, with the crash's own sentence.
+                pageCrashed: () => (crashedThisTurn(runId) !== undefined ? reachabilityNote("crashed", 0) : null),
                 toolThrew: (name, phase, e) => recordRunLog(runId, { level: "error", subsystem: "tool", kind: "threw", reason: phase,
                     key: thrownKey(e), detail: { tool: name } }),
                 // A cell's recorded facts (docs/spec/CELL_FACTS.md): composed from the step's approval and what this worker
@@ -2724,6 +2731,9 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
             },
         ); })
             .then(async ({ result: res, messages }) => {
+                // A crash ended the turn: a task bound to the page is cancelled as at a page change (move-run.ts); a task bound to
+                // the runtime runs on, and its result starts the next turn.
+                if (res.pageCrashed) void cancelPageTasks(runId);
                 // Cancelled because its site lost the agent level (Q9): the result says so.
                 const reason = cancelReasons.get(runId);
                 if (reason && res.cancelled) res.summary = reason;
