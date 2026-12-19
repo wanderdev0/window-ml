@@ -97,8 +97,11 @@ test("admit: with the save held, both concurrent admits are in flight before eit
     const second = reg.admit(A, nonce(1), 1000);
     await started;
     assert.equal(box.saved, null, "no save has landed yet");
-    assert.equal(await Promise.race([second, first.then(() => "first settled")]), "replay", "the second settles as a replay while the first save is still held");
+    // The queued microtasks run before one macrotask: an admit decided at once has settled by then. The save is let go
+    // before any assertion, so a wrong answer fails the row instead of holding it.
+    const second_ = await Promise.race([second, new Promise((r) => setImmediate(() => r("still waiting")))]);
     land();
+    assert.equal(second_, "replay", "the second settles as a replay while the first save is still held");
     assert.equal(await first, "new");
     assert.deepEqual(box.saved.admitted[A].map(([n]) => n), [nonce(1)]);
 });
