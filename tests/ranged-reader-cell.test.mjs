@@ -661,3 +661,45 @@ test("two files whose names mask to one form: entries come in the order the cell
     assert.equal(edits.files.filter((f) => f.stat === "budget").length, 1);
     ch.dispose();
 });
+
+// --- stated limits ---
+// Limits the code has today and says so (agent-files.ts `dropFile`); a row here is green while the limit holds, and goes red
+// when someone changes it, so the change is noticed and the doc is updated with it.
+
+/**
+ * One cell: `h.txt` (BEFORE_FILE_MAX) is written first, then seven visible files and `z-last`, all just under BEFORE_FILE_MAX,
+ * and each is overwritten with small bytes, `h.txt` first. `h.txt` is visible at every drop; with `hideAtClose` the rule hides
+ * it from the close on.
+ */
+async function limitCell({ hideAtClose }) {
+    const st = { closing: false };
+    const r = rig({ hidden: (_s, p) => st.closing && p.includes("h.txt") });
+    const ch = r.chan();
+    const vis = Array.from({ length: 7 }, (_, i) => `m${i}`);
+    const order = ["h.txt", ...vis, "z-last"];
+    const size = (p) => (p === "h.txt" ? BEFORE_FILE_MAX : VIS_SIZE);
+    for (const p of order) await write(ch, [[p, body(size(p))]]);
+    const scope = ch.cellOpen();
+    for (const p of order) await write(ch, [[p, "n\n"]]);
+    st.closing = hideAtClose;
+    const edits = await ch.cellClose(scope);
+    const visibleSum = order.filter((p) => p !== "h.txt").reduce((a, p) => a + size(p) + 2, 0);
+    ch.dispose();
+    return { edits, visibleSum };
+}
+
+test("STATED LIMIT: a file visible as its bytes left it and hidden at the close has no entry, and its kept copy still counts toward the cell's total, so a later visible file reads budget though the visible files alone fit", { timeout: 30000 }, async () => {
+    const { edits, visibleSum } = await limitCell({ hideAtClose: true });
+    assert.ok(visibleSum <= BEFORE_CELL_MAX, `the fixture: the visible files alone (${visibleSum}) fit within BEFORE_CELL_MAX, so only the hidden file's charge can spend the budget`);
+    const files = byPath(edits);
+    assert.equal(files["agent/h.txt"], undefined, "the hidden file has no entry");
+    assert.equal(files["agent/z-last"]?.stat, "budget", "the visible file dropped after it is refused its copy");
+    for (let i = 0; i < 7; i++) assert.equal(files[`agent/m${i}`]?.stat, undefined, `m${i} keeps its diff`);
+});
+
+test("STATED LIMIT, control: the same cell with the file never hidden has its entry, and the later visible file reads budget the same", { timeout: 30000 }, async () => {
+    const { edits } = await limitCell({ hideAtClose: false });
+    const files = byPath(edits);
+    assert.ok(files["agent/h.txt"], "the file has an entry");
+    assert.equal(files["agent/z-last"]?.stat, "budget");
+});
