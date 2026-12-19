@@ -173,8 +173,8 @@ test("a template this version no longer compiles is drawn as plain output", () =
 });
 
 test("past VIEW_EMBEDS_PER_ANSWER the line says so", () => {
-    assert.equal(VIEW_EMBEDS_PER_ANSWER, 20);
-    assert.equal(viewPastCap("a59a260"), "this answer embeds more than 20 views, so view @view:a59a260 is shown as plain output");
+    assert.equal(VIEW_EMBEDS_PER_ANSWER, 10);
+    assert.equal(viewPastCap("a59a260"), "this answer embeds more than 10 views, so view @view:a59a260 is shown as plain output");
 });
 
 // --- admission: only the worker's run host writes the record ---
@@ -186,4 +186,17 @@ test("a page's step event loses its `views`, on the worker's admission and the i
     assert.equal("views" in withoutPageCuts(ev), false);
     assert.equal(withoutPageCuts(ev).result, "ok");
     assert.deepEqual(ev.views, [r], "the event itself is untouched");
+});
+
+// --- the export: the JSON export carries the record as saved ---
+
+test("the JSON export carries a step's views as recorded, and no `views` key on a step that compiled none", async () => {
+    await import("./stub-css.mjs");
+    const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+    const r = record(COMPILE_STEP);
+    const base = { hash: RUN, model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "done", config: { system: "s", tools: [] }, turns: [], task: "t" };
+    const step = { step: 1, seq: COMPILE_STEP, tool: "compile_view", arguments: { template: TPL, tokens: [`@tool:${H}`] }, result: `compiled ${r.view} for @tool:${H}`, approval: "readonly" };
+    const out = sessionToJson({ ...base, steps: [{ ...step, views: [r] }] });
+    assert.deepEqual(JSON.parse(JSON.stringify(out)).session.steps[0].views, [r]);
+    assert.doesNotMatch(JSON.stringify(sessionToJson({ ...base, steps: [step] })), /"views"/);
 });
