@@ -327,6 +327,25 @@ test("forgetSessionSized drops that session's rows and kept copies, and no other
     assert.equal(await count(idb, "cells") + await count(idb, "before"), 0, "no row of either new store is left");
 });
 
+// --- a hide predicate that throws at the drop ---
+
+test("a hide predicate that throws at the drop fails closed: the row is `nocopy`, keeps no bytes, and adds nothing to the cell's total", T, async () => {
+    const { store } = setup();
+    const MiB = 1024 * 1024;
+    const n = BEFORE_CELL_MAX / MiB;   // the visible files alone fill the cell's total exactly; one kept byte more costs one of them its copy
+    const names = Array.from({ length: n }, (_, i) => `m${i}`);
+    await store.commit("s", [...names, "boom"].map((p, i) => ({ op: "put", path: p, data: bigBlob(MiB, String(i % 10)) })));
+    // The guard's ask of a path answers false; the drop's second ask of `boom` throws.
+    const asked = new Map();
+    const hidden = (p) => { const k = (asked.get(p) ?? 0) + 1; asked.set(p, k); if (p === "boom" && k > 1) throw new Error("hide rule unreadable"); return false; };
+    await store.commit("s", [...names, "boom"].map((p) => put(p, "new")), { scopes: ["A"], hidden });
+    assert.ok(asked.get("boom") > 1, "the fixture: the predicate was asked again at the drop");
+    const rows = byPath(await store.cellRead("s", "A"));
+    assert.equal(rows.boom.before.nocopy, true);
+    assert.equal(rows.boom.before.blob, undefined, "no before copy kept");
+    for (const p of names) assert.ok(rows[p].before.blob, `${p} keeps its copy: the throwing path charged no bytes`);
+});
+
 // --- the upgrade ---
 
 /** A version-1 database exactly as the code before this change wrote it: three stores, no cells, no before. */
