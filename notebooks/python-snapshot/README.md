@@ -3,11 +3,12 @@
 - [snapshot.ipynb](snapshot.ipynb) (generator [make-snapshot.py](make-snapshot.py)): every table below, read from the
   pinned files in [data/](data/).
 - [measure-snapshot.mjs](measure-snapshot.mjs): the driver. One item per run (feasibility, delta, timing, breaks,
-  binding, determinism), each a series of [snap-child.mjs](snap-child.mjs) processes, one Pyodide per process.
-  [stages.mjs](stages.mjs) holds the cells and the checks.
+  binding, determinism, fs-state), each a series of [snap-child.mjs](snap-child.mjs) processes (`fs-state`:
+  [fs-state-child.mjs](fs-state-child.mjs)), one Pyodide per process. [stages.mjs](stages.mjs) holds the cells and the
+  checks.
 - [chrome-harness.mjs](chrome-harness.mjs): the same route in Chromium, in a stand-in for the python worker (section 7).
 
-Run (each item is batch work, under five minutes except `timing`):
+Run (each item is batch work, under five minutes except `timing`; `fs-state` takes about a minute):
 
     SNAP_SCRATCH=<scratch dir> [SNAP_OLD_CORE=<an older fork core>] \
       node scripts/test-slot.mjs run --kind batch -- node --import tsx notebooks/python-snapshot/measure-snapshot.mjs <item>
@@ -330,6 +331,54 @@ downloaded module, so it is worth asking for only if a park's 3 s turns out to m
      only between cells with no restricted extent live;
   3. whoever builds the await feature: re-run `chrome-harness.mjs restricted` with a take during a suspended
      restricted cell, against async's readout.
+
+## 8. Filesystem state and packages loaded after boot
+
+Node, the shipped fork core (`BUILD_ID` and wasm size in `data/fs-state.json`), run as `measure-snapshot.mjs fs-state`:
+seven processes, each restore in a fresh one that never saw its maker. The image is the whole `HEAP8` written back over
+a fresh boot's memory, with none of the repairs of sections 1 to 5, so what is shown is what the memory image alone
+carries. Every figure below is read from `data/fs-state.json` (the notebook's section 8 prints them).
+
+What is read from the code and not measured: Emscripten's `MEMFS` keeps a file's bytes in `node.contents`, a JS
+`Uint8Array` of its own: `resizeFileStorage(node,newSize){…node.contents=new Uint8Array(newSize);node.contents.set(
+oldContents.subarray(0,Math.min(newSize,node.usedBytes)));node.usedBytes=newSize}` (`pyodide.asm.mjs`, `MEMFS`). The
+directory tree, the working directory (`FS.cwd`), the symlinks and the stream table (`FS.streams`) are JS objects as
+well. The measurements below agree with that reading; they do not replace it.
+
+What is measured, per figure:
+
+- **A file's bytes are not in the heap.** A random 64 KiB file written to `/tmp` from Python had 0 copies in `HEAP8`
+  (and 0 of its first 32 bytes), against 1 once Python also held the bytes as an object (the control that shows the
+  scan finds a copy where there is one). It read back from `MEMFS` in the maker, and its `node.contents.buffer` was
+  not `HEAP8`'s buffer. The image therefore holds no file written by a cell.
+- **Files are absent after a restore, on every path.** One file each in `/tmp`, `/home/pyodide` and `/`: all three
+  present in the maker, all three absent after the restore. The core boots with no mounts (`FS.mounts` is empty); the
+  `/files` mount of the real worker was not reproduced here, because the worker builds it from the session's file tree
+  with its own code, which this harness does not run (section 7 has it in Chromium). Nothing here says how that mount
+  behaves under a restore.
+- **Directories, symlinks and the working directory are lost.** After the restore `/tmp` was empty (the maker's had
+  `sub`, `lnk`, `r.txt`, `a.txt` and the marker), the symlink was absent, and the working directory was `/home/pyodide`
+  (the maker's `/tmp/sub`) for `FS.cwd` and `os.getcwd` alike. The next free descriptor was 3 (the maker's 6).
+- **The umask is the host's, not the image's.** The maker set `0o27`; the restoring process read `0o22`. In this build
+  `__syscall_umask_js` calls `process.umask` under Node (read from the code), so the value belongs to the Node
+  process, and this row says nothing about a browser, where that function does not call `process.umask`.
+- **An open file's Python side survives, its stream does not.** Python still reported descriptors 3, 4 and 5 for the
+  three open files. Reading the two read handles gave the maker's own next values from the buffers in the heap
+  (`558\n` and `ne0138\nl`); a write and flush on the append handle raised `OSError: [Errno 8] Bad file descriptor`.
+- **Recreating the files and reopening each descriptor at its number and position works.** From the maker's walk of
+  `/tmp` and `/home/pyodide`: directories, files with their modes and symlinks were recreated, each stream reopened
+  with `FS.open` and moved to its number and position, and the working directory set back. The read handles continued
+  at the next line (`line0559`, position 5040), the append handle wrote and closed, and `/tmp/a.txt` read
+  `base-flushed-UNFLUSHED-TAILx+AFTER`: the bytes Python had buffered but not flushed at the image were in the heap,
+  and reached the file at the first flush after the restore. `x` is the byte of the failed write above, still in that
+  buffer.
+- **A package loaded after boot is lost, silently, when the restoring boot does not load it again.** `pytz` (pure
+  Python, one wheel) was loaded after boot in the maker. The restoring boot's layout (function-table length, library
+  order and addresses, `__main__.__dict__`) was identical to the image's whether or not it loaded `pytz`, so the layout
+  guard of section 6 passes. Without the replay: `loadedPackages` empty, `import pytz` worked (the module is in
+  `sys.modules` in the heap), `pytz.timezone('Europe/Paris')` raised `UnknownTimeZoneError` and `import pytz.reference`
+  raised `ModuleNotFoundError`, and `site-packages/pytz` was not in `MEMFS`. With `loadPackage(["pytz"])` in the
+  restoring boot before the overwrite: all four worked and the files were there.
 
 ## What a design would have to record and guarantee
 

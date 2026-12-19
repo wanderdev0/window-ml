@@ -1,0 +1,311 @@
+{
+  "commit": "1d28875a1fdb4953a51fa55c9d2e8c80305b71af",
+  "extracted_at": "2026-12-19T08:48:28+00:00",
+  "rows": {
+    "cores": {
+      "fork": {
+        "buildId": "8e227c2fdbc5e565e3c044b8f7f1e850cdd35f10f47a8c5daf57f80d78cc3af2",
+        "wasmBytes": 9619465
+      },
+      "stock": {
+        "buildId": "2cf7085e96ffaa58f5400af724c388859f9e21586cf6f254da008c60685a5d05",
+        "wasmBytes": 9596462
+      }
+    },
+    "date": "2026-12-19T08:47:46.124Z",
+    "item": "fs-state",
+    "machine": {
+      "arch": "arm64",
+      "cores": 15,
+      "cpu": "Apple M5 Pro",
+      "memGB": 24,
+      "node": "v26.12.1",
+      "platform": "darwin"
+    },
+    "rows": [
+      {
+        "cwd": "/tmp/sub",
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "expected": {
+          "rb_read": "ne0138\nl",
+          "rf_next": "558\n",
+          "rf_tell": 5031
+        },
+        "heapBytes": 31457280,
+        "heapHitsAfterWrite": 0,
+        "heapHitsControlPythonHoldsCopy": 1,
+        "heapHitsFirst32Bytes": 0,
+        "job": {
+          "child": "fs-state-child.mjs",
+          "core": "fork",
+          "image": "fs-fs.bin",
+          "label": "fs",
+          "measure": "fs",
+          "meta": "fs-fs.meta.json",
+          "out": "fs-state-1.json",
+          "role": "make"
+        },
+        "markerBytes": 65536,
+        "markerReadsBackFromMemfs": true,
+        "measure": "fs",
+        "mountsAtBoot": [],
+        "nextFd": 6,
+        "nodeContentsIsHeapBuffer": false,
+        "ok": true,
+        "pyFds": {
+          "af": 5,
+          "rb": 4,
+          "rf": 3
+        },
+        "pyUmaskOctal": "0o27",
+        "role": "make",
+        "streams": [
+          {
+            "fd": 3,
+            "flags": 557056,
+            "path": "/tmp/r.txt",
+            "position": 8192
+          },
+          {
+            "fd": 4,
+            "flags": 557056,
+            "path": "/tmp/r.txt",
+            "position": 18000
+          },
+          {
+            "fd": 5,
+            "flags": 558145,
+            "path": "/tmp/a.txt",
+            "position": 13
+          }
+        ],
+        "tree": [
+          {
+            "mode": 511,
+            "p": "/tmp/sub",
+            "t": "dir"
+          },
+          {
+            "p": "/tmp/lnk",
+            "t": "link",
+            "to": "/tmp/r.txt"
+          },
+          {
+            "bytes": 18000,
+            "mode": 438,
+            "p": "/tmp/r.txt",
+            "t": "file"
+          },
+          {
+            "bytes": 13,
+            "mode": 438,
+            "p": "/tmp/a.txt",
+            "t": "file"
+          },
+          {
+            "bytes": 65536,
+            "mode": 438,
+            "p": "/tmp/marker.bin",
+            "t": "file"
+          }
+        ]
+      },
+      {
+        "after": {
+          "cwd": "/home/pyodide",
+          "markerFile": "absent",
+          "nextFd": 3,
+          "pyCwd": "/home/pyodide",
+          "pyFds": "OK (3, 4, 5)",
+          "pyUmaskOctal": "0o22",
+          "reads": {
+            "af": "EXC OSError: [Errno 8] Bad file descriptor",
+            "rb": "OK b'ne0138\\nl'",
+            "rf": "OK 558\n"
+          },
+          "symlinkExists": false,
+          "tmp": []
+        },
+        "before": {
+          "cwd": "/home/pyodide",
+          "mounts": [],
+          "nextFd": 3,
+          "tmp": []
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "expected": {
+          "rb_read": "ne0138\nl",
+          "rf_next": "558\n",
+          "rf_tell": 5031
+        },
+        "job": {
+          "child": "fs-state-child.mjs",
+          "core": "fork",
+          "image": "fs-fs.bin",
+          "label": "fs",
+          "measure": "fs",
+          "meta": "fs-fs.meta.json",
+          "out": "fs-state-2.json",
+          "role": "restore"
+        },
+        "measure": "fs",
+        "ok": true,
+        "repaired": {
+          "a_txt": "OK base-flushed-UNFLUSHED-TAILx+AFTER",
+          "af_write_close": "OK closed",
+          "close_rest": "OK closed",
+          "cwd": "/tmp/sub",
+          "r_txt_chars": "OK 18000",
+          "rb_read": "OK ine0139\n",
+          "rb_rest": "OK 16740",
+          "rf_next": "OK line0559\n",
+          "rf_rest": "OK 12960",
+          "rf_tell": "OK 5040"
+        },
+        "role": "restore"
+      },
+      {
+        "before": {
+          "/home/pyodide/m.txt": "present, 27 bytes",
+          "/m-root.txt": "present, 19 bytes",
+          "/tmp/m.txt": "present, 18 bytes"
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "child": "fs-state-child.mjs",
+          "core": "fork",
+          "image": "fs-mounts.bin",
+          "label": "mounts",
+          "measure": "mounts",
+          "meta": "fs-mounts.meta.json",
+          "out": "fs-state-3.json",
+          "role": "make"
+        },
+        "measure": "mounts",
+        "mountsAtBoot": [],
+        "ok": true,
+        "role": "make"
+      },
+      {
+        "after": {
+          "/home/pyodide/m.txt": "absent",
+          "/m-root.txt": "absent",
+          "/tmp/m.txt": "absent"
+        },
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "child": "fs-state-child.mjs",
+          "core": "fork",
+          "image": "fs-mounts.bin",
+          "label": "mounts",
+          "measure": "mounts",
+          "meta": "fs-mounts.meta.json",
+          "out": "fs-state-4.json",
+          "role": "restore"
+        },
+        "measure": "mounts",
+        "ok": true,
+        "role": "restore"
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "job": {
+          "child": "fs-state-child.mjs",
+          "core": "fork",
+          "image": "fs-lazy.bin",
+          "label": "lazy",
+          "measure": "lazy",
+          "meta": "fs-lazy.meta.json",
+          "out": "fs-state-5.json",
+          "role": "make"
+        },
+        "libs": 1,
+        "loadedPackages": [
+          "pytz"
+        ],
+        "measure": "lazy",
+        "ok": true,
+        "role": "make"
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "importPytz": "OK 2026.1.post1",
+        "importSubmodule": "EXC ModuleNotFoundError: No module named 'pytz.reference'",
+        "job": {
+          "child": "fs-state-child.mjs",
+          "core": "fork",
+          "image": "fs-lazy.bin",
+          "label": "lazy",
+          "measure": "lazy",
+          "meta": "fs-lazy.meta.json",
+          "out": "fs-state-6.json",
+          "role": "norepl"
+        },
+        "layoutIdentical": true,
+        "loadedPackagesAfter": [],
+        "measure": "lazy",
+        "ok": true,
+        "role": "norepl",
+        "sitePackagesPytz": false,
+        "timezoneParis": "EXC pytz.exceptions.UnknownTimeZoneError: 'Europe/Paris'"
+      },
+      {
+        "exit": {
+          "code": 0,
+          "signal": null,
+          "stderrTail": ""
+        },
+        "importPytz": "OK 2026.1.post1",
+        "importSubmodule": "OK imported",
+        "job": {
+          "child": "fs-state-child.mjs",
+          "core": "fork",
+          "image": "fs-lazy.bin",
+          "label": "lazy",
+          "measure": "lazy",
+          "meta": "fs-lazy.meta.json",
+          "out": "fs-state-7.json",
+          "role": "replay"
+        },
+        "layoutIdentical": true,
+        "loadedPackagesAfter": [
+          "pytz"
+        ],
+        "measure": "lazy",
+        "ok": true,
+        "role": "replay",
+        "sitePackagesPytz": true,
+        "timezoneParis": "OK Europe/Paris"
+      }
+    ]
+  },
+  "source": {
+    "item": "fs-state",
+    "raw": "$SNAP_SCRATCH/raw/fs-state.json",
+    "script": "notebooks/python-snapshot/measure-snapshot.mjs"
+  }
+}

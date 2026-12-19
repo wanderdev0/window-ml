@@ -49,7 +49,7 @@ import wmlnb
 HERE = wmlnb.ROOT / "notebooks" / "python-snapshot"
 DATA = HERE / "data"
 SCRATCH = os.environ.get("SNAP_SCRATCH", "")
-ITEMS = ["feasibility", "delta", "timing", "breaks", "binding", "determinism"]
+ITEMS = ["feasibility", "delta", "timing", "breaks", "binding", "determinism", "fs-state"]
 pd.set_option("display.width", 220); pd.set_option("display.max_columns", 40); pd.set_option("display.max_colwidth", 90)
 
 def raw(item):
@@ -560,6 +560,72 @@ else:
     if st:
         keys = ["changedBytes", "changedPages4k", "heapBase", "changedBelowHeapBase", "growth", "hiwireAdded"]
         print(pd.DataFrame([{k: st.get(k) for k in keys}]).to_string(index=False))
+""")
+
+md("""
+# 8. Filesystem state and packages loaded after boot
+
+Node, the shipped fork core, one Pyodide per step (`measure-snapshot.mjs fs-state`, `fs-state-child.mjs`): a whole-heap
+image (`HEAP8`, written back over a fresh boot's memory, no other repair) and what the filesystem holds after it. The
+`/files` mount of the real worker was not reproduced: it is built by the worker's own code over the session's file
+tree, which this harness does not run (section 7 runs the mount in Chromium).
+""")
+
+code("""
+FS = R["fs-state"]
+row = lambda measure, role: next(r for r in FS["rows"] if r["measure"] == measure and r["role"] == role)
+mk, rs = row("fs", "make"), row("fs", "restore")
+print(f"core fork: BUILD_ID {FS['cores']['fork']['buildId'][:16]}…, wasm {FS['cores']['fork']['wasmBytes']:,} bytes; measured {FS['date']}")
+print("mounts at boot:", mk["mountsAtBoot"], "| heap bytes:", f"{mk['heapBytes']:,}", "| marker bytes:", f"{mk['markerBytes']:,}")
+print()
+print(pd.DataFrame([
+    {"question": "copies of a 64 KiB file's bytes in HEAP8 after Python wrote it", "value": mk["heapHitsAfterWrite"]},
+    {"question": "copies of its first 32 bytes in HEAP8", "value": mk["heapHitsFirst32Bytes"]},
+    {"question": "control: copies once Python also holds the bytes as an object", "value": mk["heapHitsControlPythonHoldsCopy"]},
+    {"question": "the file reads back from MEMFS in the maker", "value": mk["markerReadsBackFromMemfs"]},
+    {"question": "the MEMFS node's contents buffer is HEAP8's buffer", "value": mk["nodeContentsIsHeapBuffer"]},
+]).to_string(index=False))
+""")
+
+code("""
+paths = list(row("mounts", "make")["before"])
+print(pd.DataFrame([{"path": p, "maker": row("mounts", "make")["before"][p], "after the restore": row("mounts", "restore")["after"][p]} for p in paths]).to_string(index=False))
+print()
+b, a = rs["before"], rs["after"]
+print(pd.DataFrame([
+    {"state": "files in /tmp", "maker": [t["p"] for t in mk["tree"] if t["p"].count("/") == 2 and t["p"].startswith("/tmp")], "fresh boot, before": b["tmp"], "after the restore": a["tmp"]},
+    {"state": "working directory (FS.cwd / os.getcwd)", "maker": mk["cwd"], "fresh boot, before": b["cwd"], "after the restore": f"{a['cwd']} / {a['pyCwd']}"},
+    {"state": "umask (Python)", "maker": mk["pyUmaskOctal"], "fresh boot, before": "-", "after the restore": a["pyUmaskOctal"]},
+    {"state": "symlink /tmp/lnk exists", "maker": True, "fresh boot, before": False, "after the restore": a["symlinkExists"]},
+    {"state": "next free descriptor (FS.nextfd)", "maker": mk["nextFd"], "fresh boot, before": b["nextFd"], "after the restore": a["nextFd"]},
+]).to_string(index=False))
+""")
+
+code("""
+print("descriptors the maker held:", json.dumps(mk["pyFds"]), "| after the restore Python still says:", a["pyFds"])
+print()
+print(pd.DataFrame([
+    {"call": k, "maker would read": mk["expected"].get(k.split(" ")[0] + "_" + ("next" if k.startswith("rf") else "read")), "after the restore, no repair": a["reads"][k.split(" ")[0]]}
+    for k in ["rf readline", "rb read(8)"]
+] + [{"call": "af write + flush", "maker would read": "-", "after the restore, no repair": a["reads"]["af"]}]).to_string(index=False))
+print()
+print("after recreating files and reopening the descriptors at their numbers and positions:")
+print(pd.DataFrame([{"check": k, "value": v} for k, v in rs["repaired"].items()]).to_string(index=False))
+""")
+
+code("""
+lz = {r["role"]: r for r in FS["rows"] if r["measure"] == "lazy"}
+print("maker: loadedPackages", lz["make"]["loadedPackages"], "| libraries", lz["make"]["libs"])
+print()
+print(pd.DataFrame([{
+    "restoring boot": {"norepl": "does not load pytz", "replay": "loads pytz after boot, then overwrites"}[k],
+    "layout identical to the image's": lz[k]["layoutIdentical"],
+    "loadedPackages (JS)": lz[k]["loadedPackagesAfter"],
+    "import pytz": lz[k]["importPytz"],
+    "pytz.timezone('Europe/Paris')": lz[k]["timezoneParis"],
+    "import pytz.reference": lz[k]["importSubmodule"],
+    "site-packages/pytz in MEMFS": lz[k]["sitePackagesPytz"],
+} for k in ["norepl", "replay"]]).T.to_string(header=False))
 """)
 
 nb = nbf.v4.new_notebook()
