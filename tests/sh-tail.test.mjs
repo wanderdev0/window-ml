@@ -101,10 +101,9 @@ test("a final line with no newline yet counts as a line", () => {
     assert.match(out("a\nb\npartial", 2), /b\npartial/);
 });
 
-test("CRLF line endings are split and the carriage returns removed", () => {
+test("CRLF line endings are split and the carriage returns kept, so the scrub after the tail sees a value with a CRLF inside it whole", () => {
     const t = out("a\r\nb\r\nc\r\n", 2);
-    assert.ok(!t.includes("\r"), JSON.stringify(t));
-    assert.match(t, /b\nc/);
+    assert.match(t, /b\r\nc/, JSON.stringify(t));
 });
 
 test("blank lines in the middle are lines", () => {

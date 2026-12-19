@@ -563,7 +563,7 @@ test("pyTailText: an empty ring, fewer lines than asked, more than asked, and a 
     assert.equal(pyTailText("", 5, 100).text, "stdout: nothing printed yet");
     assert.equal(pyTailText("a\nb\n", 5, 100).text, "stdout (2 lines so far):\na\nb");
     assert.equal(pyTailText("a\nb\nc\nd", 2, 100).text, "stdout (last 2 lines so far):\nc\nd");
-    assert.equal(pyTailText("a\r\nb\r\n", 5, 100).text, "stdout (2 lines so far):\na\nb");
+    assert.equal(pyTailText("a\r\nb\r\n", 5, 100).text, "stdout (2 lines so far):\na\r\nb", "a CRLF line keeps its carriage return: the scrub after the tail must see a value with a CRLF inside it whole");
     assert.equal(pyTailText("a\nb", 0, 100).text, "stdout (last 1 lines so far):\nb", "lines below 1 read as 1");
     const cut = pyTailText("first\n" + "x".repeat(50), 5, 10);
     assert.equal(cut.cut, true);
