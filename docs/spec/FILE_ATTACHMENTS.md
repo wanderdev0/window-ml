@@ -1485,8 +1485,20 @@ at cell start against the file at cell end.
 - A host mount: the before bytes are what the open fetched, so the diff costs nothing extra. Writes made by an `ml.sh`
   process are not seen this way; a snapshot of the workspace before the call is the host's question (an overlay
   filesystem's upper layer in a container, a copy-on-write clone on macOS, `git diff` for tracked files; guesses).
-- The model gets one line in the cell's result, never the diff:
-  `edited a.py (+3 −1); wrote out.csv (new, 2.1 KB); deleted old.log`.
+- The model gets one line at the end of the cell's result, never the diff. Built (slice 2, `sw-cell-edits-line.ts`)
+  for a run's own `python_exec` cell under `/files/agent/`:
+  `[files: edited '/files/agent/a.py' (+3 -1); wrote '/files/agent/out.csv' (new); deleted '/files/agent/old.log']`.
+  Each path is quoted as the discard line quotes one; past ten entries the line ends `; and N more]`. A file shown by
+  its sizes only says why: `changed 'P' (no line counts: …)`, over 1 MiB (`BEFORE_FILE_MAX`), the cell's files over
+  8 MiB before and after (`BEFORE_CELL_MAX`), binary, over `DIFF_MAX_LINES` changed lines, or no earlier copy; a
+  file another writer touched while the cell was open reads `changed 'P' (also changed outside this cell)`. The counts
+  come from the fakes, never from real bytes. Entries are in the order of their MASKED paths, ties in the order the
+  cell first touched them.
+- A hidden path is no part of the line, and nothing the line says depends on a hidden path's size, order or existence:
+  at the drop the store keeps no before copy of a path its hide predicate hides and counts none of its bytes; at the
+  close a path the rule hides now is left out before anything is read. A path hidden as its bytes left it but visible
+  at the close reads `no earlier copy`. One limit: a file visible as its bytes left it and hidden at the close has no
+  entry at all, though the cell changed it.
 - The person gets a collapsed `edited 2 files` row on the step that opens to the diff, in the sidebar and both
   exports. A binary file, one past a cap below, or one another open cell also wrote ("also changed by another cell")
   shows its size before and after and that it changed, no diff and no hash.
