@@ -21,7 +21,7 @@ export const DATA_URL = "https://data.example/report.csv";
 /**
  * Run a worker-built run whose python_exec cell plays `cell`.
  * @param cell `(wire, bg) => Promise<void>`: the cell's body, given the PY_RUN's `wire` and the worker
- * @param opts `body`: what fetch_url reads at `url` (or `bodies`, by URL); `mode`: python_exec's mode; `files`: what the
+ * @param opts `pyAnswer(msg)`: what the offscreen document answers the PY_RUN with (default a value "cell ran"); `body`: what fetch_url reads at `url` (or `bodies`, by URL); `mode`: python_exec's mode; `files`: what the
  *   person attached (a run that holds them as `@file:` pointers); `siteGate: false`
  *   approves every page; `calls`: the model's tool calls in order, in place of fetch_url then python_exec; `local` seeds
  *   `chrome.storage.local` (e.g. `ml_site_selfapprove` so a page-started PYTHON_EXEC is allowed to run); `store`: give
@@ -32,7 +32,7 @@ export const DATA_URL = "https://data.example/report.csv";
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
-export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent } = {}) {
+export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, pyAnswer } = {}) {
     let turns = 0;
     const pyRuns = [];
     const calls = script ?? [
@@ -63,7 +63,7 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
             if (msg.type !== "PY_RUN") return { ok: true, prewarm: "started" };
             pyRuns.push(plain(msg));
             await cell(plain(msg.wire), bg);
-            return { ok: true, value: "cell ran", stdout: "" };
+            return pyAnswer ? pyAnswer(plain(msg)) : { ok: true, value: "cell ran", stdout: "" };
         },
         onTabMessage: async (_t, msg) => {
             if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };

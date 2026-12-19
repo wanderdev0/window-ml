@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { cellEdits } from "../src/session/cell-edits.ts";
 import { DIFF_MAX_LINES, diffLines, collapse, diffStat } from "../src/diff.ts";
 import { sessionFakeKey, deriveFakes, fakeSecretBytes } from "../src/secret-fake.ts";
-import { maskSecretBytes } from "../src/secret-mask.ts";
+import { maskSecretBytes, maskName } from "../src/secret-mask.ts";
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -300,4 +300,26 @@ test("a stat-only file still hides a value in its name", () => {
 test("a shared file with the same length and different bytes is still listed, as edited", () => {
     const f = only(run([input("agent/s", side("aa\n"), side("bb\n"), true)]));
     assert.equal(f.change, "edited");
+});
+
+// --- order: by the MASKED path, never the real one ---
+
+test("files come in MASKED path order: the real order would leak where a secret sorts", () => {
+    const r = run([input("agent/b", absent, side("1")), input(`agent/${SECRET}.txt`, absent, side("1"))]);
+    const masked = [maskName(`agent/${SECRET}.txt`, forms), "agent/b"].sort();
+    assert.notDeepEqual(masked, ["agent/b", maskName(`agent/${SECRET}.txt`, forms)], "the fixture: the two orders differ");
+    assert.deepEqual(r.files.map((f) => f.path), masked);
+});
+
+test("two paths with the same masked form are never ordered by the real path: the sort is stable on the masked key", async () => {
+    const OTHER = "hunter3-very-secret-value";
+    const two = await deriveFakes(key, [
+        { name: "PW", index: 0, find: SECRET, marker: "[REDACTED:PW]", put: "[REDACTED:PW]" },
+        { name: "PW", index: 1, find: OTHER, marker: "[REDACTED:PW]", put: "[REDACTED:PW]" },
+    ]);
+    const r = run([input(`agent/${OTHER}.txt`, absent, side("22")), input(`agent/${SECRET}.txt`, absent, side("1"))], { forms: two });
+    assert.equal(r.files[0].path, r.files[1].path, "the fixture: one masked name");
+    assert.deepEqual(r.files.map((f) => f.after), [2, 1], "input order kept");
+    const r2 = run([input(`agent/${SECRET}.txt`, absent, side("1")), input(`agent/${OTHER}.txt`, absent, side("22"))], { forms: two });
+    assert.deepEqual(r2.files.map((f) => f.after), [1, 2], "and the reverse input order is kept too");
 });
