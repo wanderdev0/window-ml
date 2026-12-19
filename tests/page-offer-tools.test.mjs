@@ -1,0 +1,206 @@
+// page-offer-tools.test.mjs — what a page's `ml.offerTools` holds and what a person-started run takes from it
+// (docs/spec/FUNCTION_SURFACE.md, "Page-offered tools under "@page""): the check's text carries no byte of the offer,
+// `requiresApproval` is accepted and never held, a covered tab gives no read and no record, and a run stored before
+// `pageTools` existed resumes with none and sends no read.
+//
+// The check is `offerToolsError` (src/sw/run-payload-check.ts), the bounds `RUN_PAYLOAD_LIMITS`, read here, never restated.
+// The page side runs the built content and page bundles (tests/helpers.js `loadPageWorld`); the worker side the built
+// worker (`loadBackground`), the content script played by `onTabMessage`, what was taken read from the run's snapshot.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground, loadPageWorld } = require("./helpers");
+const { offerToolsError, RUN_PAYLOAD_LIMITS: L } = await import("../src/sw/run-payload-check.ts");
+
+const T = { timeout: 30000 };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const flush = async (n = 20) => { for (let i = 0; i < n; i++) await tick(); };
+const until = async (pred, n = 2000) => { for (let i = 0; i < n; i++) { if (await pred()) return true; await tick(); } return false; };
+const HELD = ["capabilities", "description", "name", "parameters", "summary"];
+
+// --- the check's text: a field path, an index and a bound, never a byte the page wrote ---
+
+/** A marker no check sentence could contain unless it copied page text: `MK<n>X`. */
+let n = 0;
+const mk = () => `MK${n++}X`;
+/** A tool with a marker in every page-written string, keys included. */
+const marked = () => ({ name: mk(), description: mk(), summary: mk(), capabilities: [mk()], requiresApproval: false, parameters: { type: "object", properties: { [mk()]: { type: "string", description: mk() } } } });
+/** A nest `depth` objects deep, each key a marker. */
+const nest = (depth) => { let v = { [mk()]: mk() }; for (let i = 0; i < depth; i++) v = { [mk()]: v }; return v; };
+
+/** Every way an offer is refused, each a list built with markers throughout. The list is the check's, case by case. */
+const REFUSED = {
+    "the offer is not a list": () => ({ [mk()]: marked() }),
+    "more tools than the bound": () => Array.from({ length: L.tools + 1 }, (_, i) => ({ ...marked(), name: `${mk()}${i}` })),
+    "the list over its total bytes": () => Array.from({ length: Math.ceil(L.toolsTotalBytes / (L.toolDescriptionBytes - 64)) + 1 }, () => ({ ...marked(), description: mk() + "a".repeat(L.toolDescriptionBytes - 64) })),
+    "an entry not an object": () => [marked(), mk()],
+    "an entry with no name": () => { const t = marked(); delete t.name; return [t]; },
+    "an empty name": () => [{ ...marked(), name: "" }],
+    "a name not a string": () => [{ ...marked(), name: { [mk()]: mk() } }],
+    "a name over its bound": () => [{ ...marked(), name: mk().repeat(L.toolName) }],
+    "a name repeated": () => { const a = marked(); return [a, marked(), { ...marked(), name: a.name }]; },
+    "a description not a string": () => [{ ...marked(), description: { [mk()]: mk() } }],
+    "a description over its bound": () => [{ ...marked(), description: mk().repeat(L.toolDescriptionBytes) }],
+    "parameters not an object": () => [{ ...marked(), parameters: mk() }],
+    "parameters over their bound": () => [{ ...marked(), parameters: { type: "object", description: mk().repeat(L.toolSchemaBytes) } }],
+    "a summary not a string": () => [{ ...marked(), summary: [mk()] }],
+    "a summary over its bound": () => [{ ...marked(), summary: mk().repeat(L.toolSummaryBytes) }],
+    "no capabilities": () => { const t = marked(); delete t.capabilities; return [t]; },
+    "capabilities not a list": () => [{ ...marked(), capabilities: mk() }],
+    "more capabilities than the bound": () => [{ ...marked(), capabilities: Array.from({ length: L.capabilities + 1 }, mk) }],
+    "a capability not a string": () => [{ ...marked(), capabilities: [{ [mk()]: mk() }] }],
+    "a capability over its bound": () => [{ ...marked(), capabilities: [mk().repeat(L.capabilityBytes)] }],
+    "a __proto__ key under page-written keys": () => [{ ...marked(), parameters: JSON.parse(`{"type":"object","properties":{"${mk()}":{"${mk()}":{"__proto__":{"${mk()}":1}}}}}`) }],
+    "nested deeper than the bound": () => [{ ...marked(), parameters: { type: "object", properties: nest(L.depth + 2) } }],
+};
+
+test("control: an offer with markers in every page-written field, keys included, passes the check", () => {
+    assert.equal(offerToolsError([marked(), marked()]), null);
+});
+
+test("every refusal of an offer names a path, an index and a bound and carries no byte the page wrote", () => {
+    for (const [why, build] of Object.entries(REFUSED)) {
+        const before = n;
+        const offer = build();
+        const text = offerToolsError(offer);
+        assert.equal(typeof text, "string", `${why}: refused`);
+        assert.ok(n > before, `${why}: the case carries markers`);
+        assert.ok(!/MK\d+X/.test(text), `${why}: the check text quotes the page: ${text.slice(0, 200)}`);
+        assert.ok(text.length <= 200, `${why}: the check text is a sentence, not a copy: ${text.length} chars`);
+    }
+});
+
+test("a repeated name is refused as tools[j].name repeats tools[i].name", () => {
+    const a = marked();
+    assert.equal(offerToolsError([a, marked(), marked(), { ...marked(), name: a.name }]), "tools[3].name repeats tools[0].name");
+});
+
+// --- requiresApproval: accepted from the page, held nowhere ---
+
+/** The page world with its gate open, `ml.offerTools` called from the page. */
+async function offered(tools) {
+    const w = loadPageWorld({ onRuntimeMessage: () => ({ data: null }) });
+    await flush();
+    const answer = await w.ml.offerTools(tools);
+    const read = await w.fireRuntimeMessage({ type: "PAGE_TOOLS_READ" });
+    return { answer, read };
+}
+
+const SITE_TOOL = (o) => ({ name: "lookup", description: "Look a word up.", parameters: { type: "object", properties: { q: { type: "string" } } }, summary: "looks up", capabilities: ["read"], ...o });
+
+test("requiresApproval true and false are both accepted by ml.offerTools and neither is held: the content script's answer to the worker's read has the five fields only", T, async () => {
+    const { answer, read } = await offered([SITE_TOOL({ requiresApproval: true }), SITE_TOOL({ name: "lookup2", requiresApproval: false }), SITE_TOOL({ name: "lookup3" })]);
+    assert.deepEqual(answer, { offered: 3 });
+    assert.ok(Array.isArray(read?.tools), `the read answers a list: ${JSON.stringify(read)}`);
+    assert.deepEqual(read.tools.map((t) => t.name), ["lookup", "lookup2", "lookup3"]);
+    for (const t of read.tools) assert.deepEqual(Object.keys(t).sort(), HELD, `held fields of ${t.name}`);
+});
+
+// --- the worker's pull: a person-started run on tab 7 ---
+
+const SITE = { id: 7, windowId: 1, active: true, url: "https://site.example/report", title: "Report" };
+const CONFIG = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", functionSurface: true };
+const APPROVED = { ml_site_always: ["https://site.example"] };
+const covering = (tabs) => ({ privacyMode: { all: false, tabs, urls: {}, pending: [] } });
+const key = (hash) => `ml_bgrun_${hash}`;
+
+/**
+ * The built worker over tab 7, the content script answering PAGE_TOOLS_READ with `answer` (after `onRead(bg)`). The
+ * model's reply is held until `bg.release()`, so the run's snapshot, which goes once the turn ends, can be read.
+ */
+function worker({ answer = { tools: [] }, local = {}, onRead } = {}) {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const bg = loadBackground({
+        config: CONFIG, openTabs: [SITE], local: { ...APPROVED, ...local },
+        onFetch: async (c) => {
+            if (/\/(api|v1)\/models$/.test(c.url)) return jsonResponse({ data: [{ id: "default-model" }] });
+            if (c.url.includes("/chat/completions")) { await held; return jsonResponse({ choices: [{ message: { content: "done" } }] }); }
+            return jsonResponse({});
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "PAGE_TOOLS_READ") { await onRead?.(bg); return structuredClone(answer); }
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg.type === "RUN_TOOL_IN_PAGE") return { result: "" };
+            return undefined;
+        },
+    });
+    bg.release = release;
+    return bg;
+}
+
+const chats = (bg) => bg.calls.filter((c) => c.url.includes("/chat/completions")).length;
+const reads = (bg) => bg.tabMessages.filter(([, m]) => m?.type === "PAGE_TOOLS_READ").length;
+/** The run log's page-tools records, as plain JSON (the worker's realm is not this one). */
+const pageRecords = async (bg) => JSON.parse(JSON.stringify((await bg.context.__mlRunLog.all()).filter((e) => e.subsystem === "page-tools")));
+
+/** A person-started run on tab 7, held on its first model call: the snapshot then, the reads sent, the page-tools records. */
+async function started(bg) {
+    const { hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "probe", surface: "hud" }, { keep: true });
+    assert.ok(await until(() => chats(bg) > 0), "the run's turn reached the model");
+    assert.ok(await until(() => !!bg.localStore[key(hash)]), "the run's snapshot is stored");
+    await flush(40);
+    const snap = JSON.parse(JSON.stringify(bg.localStore[key(hash)]));
+    const records = await pageRecords(bg);
+    return { hash, snap, reads: reads(bg), records };
+}
+
+test("a tab's answer carrying requiresApproval true is taken with the five fields only: the run's pageTools holds no requiresApproval", T, async () => {
+    const bg = worker({ answer: { tools: [SITE_TOOL({ requiresApproval: true }), SITE_TOOL({ name: "lookup2", requiresApproval: false })] } });
+    const r = await started(bg);
+    bg.release();
+    assert.equal(r.reads, 1, "control: the worker read the tab once");
+    assert.equal(r.snap.p.pageTools?.origin, "https://site.example");
+    assert.deepEqual(r.snap.p.pageTools.tools.map((t) => t.name), ["lookup", "lookup2"]);
+    for (const t of r.snap.p.pageTools.tools) assert.deepEqual(Object.keys(t).sort(), HELD, `held fields of ${t.name}`);
+});
+
+// --- a covered tab: no read, no record ---
+
+test("control: on an uncovered approved tab the run reads the offer once and writes one offered record with the worker's origin", T, async () => {
+    const bg = worker({ answer: { tools: [SITE_TOOL()] } });
+    const r = await started(bg);
+    bg.release();
+    assert.equal(r.reads, 1);
+    assert.deepEqual(r.records.map((e) => ({ kind: e.kind, detail: e.detail })), [{ kind: "offered", detail: { count: 1, origin: "https://site.example" } }]);
+});
+
+test("a tab privacy mode covers when the run would start: the start is refused, no read is sent and no page-tools record is written", T, async () => {
+    const bg = worker({ answer: { tools: [SITE_TOOL()] }, local: covering([SITE.id]) });
+    await assert.rejects(bg.context.__mlStartUserRunForTest(SITE.id, { task: "probe", surface: "hud" }, { keep: true }), /Privacy mode/);
+    await flush(40);
+    bg.release();
+    assert.equal(reads(bg), 0);
+    assert.deepEqual(await pageRecords(bg), []);
+});
+
+test("a tab privacy mode covers while its offer is being read: the run holds no page tools and writes no page-tools record", T, async () => {
+    const bg = worker({ answer: { tools: [SITE_TOOL()] }, onRead: async (w) => { w.setLocal(covering([SITE.id])); await flush(20); } });
+    const r = await started(bg);
+    bg.release();
+    assert.equal(r.reads, 1, "control: the read was sent before the tab was covered");
+    assert.equal((r.snap.p.pageTools?.tools ?? []).length, 0, `nothing held: ${JSON.stringify(r.snap.p.pageTools)}`);
+    assert.deepEqual(r.records, [], "no page-tools record");
+});
+
+// --- the upgrade: a run stored before pageTools existed ---
+
+test("a run snapshot written without pageTools (the code before it) resumes with no page tools and sends no read", T, async () => {
+    const first = worker({ answer: { tools: [SITE_TOOL()] } });
+    const { hash, snap } = await started(first);
+    assert.ok(snap?.p, "control: the snapshot was read mid-turn");
+    delete snap.p.pageTools;
+    const bg = worker({ answer: { tools: [SITE_TOOL()] }, local: { [key(hash)]: snap } });
+    await flush(40);
+    const sent = await bg.context.__mlUserRunActionForTest(hash, "send", { text: "go on", surface: "hud" });
+    assert.ok(await until(() => chats(bg) >= 1), `the resumed run took a turn: ${JSON.stringify(sent)}`);
+    await flush(40);
+    const now = structuredClone(bg.localStore[key(hash)]);
+    bg.release();
+    first.release();
+    assert.equal(reads(bg), 0, "no read on resume");
+    assert.ok(now?.p, "the resumed run's snapshot is there mid-turn");
+    assert.equal((now.p.pageTools?.tools ?? []).length, 0, "no page tools held");
+});
