@@ -8,8 +8,10 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { ALL, GENRES } from "../scripts/test-genres.mjs";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+// Read through createRequire so both this file and scripts/test-slot.mjs share one loaded instance under tsx.
+const { ALL, GENRES } = createRequire(import.meta.url)("../scripts/test-genres.mjs");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
@@ -336,8 +338,74 @@ test("runShape: an extglob argument is unknown, not one file", () => {
     }
 });
 
-test("test.mjs and test-slot.mjs read one GENRES table: every genre the runner lists matches the table and test-slot's count, enumerated", () => {
-    const out = spawnSync(process.execPath, [TEST_MJS_PATH, "--list"], { cwd: ROOT, encoding: "utf8" });
+test("a broken genres file leaves status and cancel working, and a runner shape books the kind cap", () => {
+    // A copy of scripts/ in a temp repo whose test-genres.mjs lists live twice, so loading it throws.
+    // realpath: Node resolves the entry script's import.meta.url through /private/var, and the CLI guard compares it
+    // with argv[1], so an unresolved tmpdir path would make the copy print nothing.
+    const base = fs.realpathSync(tmpDir()), scripts = path.join(base, "scripts");
+    fs.mkdirSync(scripts, { recursive: true });
+    for (const name of fs.readdirSync(path.join(ROOT, "scripts"))) {
+        if (name === "test-slot.mjs" || name === "test-genres.mjs") continue;
+        fs.symlinkSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    }
+    fs.copyFileSync(SLOT, path.join(scripts, "test-slot.mjs"));
+    fs.symlinkSync(path.join(ROOT, "tests"), path.join(base, "tests"));
+    const src = fs.readFileSync(path.join(ROOT, "scripts", "test-genres.mjs"), "utf8"), anchor = "    live: {";
+    assert.ok(src.includes(anchor), "the probe anchor exists in scripts/test-genres.mjs");
+    fs.writeFileSync(path.join(scripts, "test-genres.mjs"), src.replace(anchor, '    live: { about: "duplicate probe", files: [] },\n' + anchor));
+    const brokenSlot = path.join(scripts, "test-slot.mjs");
+    // status and cancel run in a child process: neither may load the broken table.
+    const dir = tmpDir(), started = startTime(process.pid);
+    const running = holder(process.pid, started, { ticket: "20261219T000000-r00001", sizing: { base: 0, slope: GB } });
+    const queued = { ticket: "20261219T000000-q00001", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k1", clone: "/c", by: { pid: process.pid, started }, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString() };
+    writeQueue(dir, [running, queued]);
+    const env = slotEnv(dir);
+    const st = spawnSync(process.execPath, [brokenSlot, "status"], { cwd: base, env, encoding: "utf8" });
+    assert.equal(st.status, 0, st.stderr);
+    assert.ok(!/GENRES lists/.test(`${st.stdout}${st.stderr}`), "status never loaded the broken table");
+    assert.match(st.stdout, new RegExp(queued.ticket));
+    const c = spawnSync(process.execPath, [brokenSlot, "cancel", queued.ticket], { cwd: base, env, encoding: "utf8" });
+    assert.equal(c.status, 0, c.stderr);
+    assert.match(c.stdout, new RegExp(`cancelled ${queued.ticket}`));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.find((j) => j.ticket === queued.ticket).state, "cancelled");
+    // submit in the broken copy: the genre run is unknown because the table throws, so it books the kind cap.
+    const dir2 = tmpDir();
+    const probe = `
+        const m = await import(${JSON.stringify(pathToFileURL(brokenSlot).href)});
+        const cmd = [process.execPath, "scripts/test.mjs", "core"];
+        const shape = m.runShape(cmd, { cwd: ${JSON.stringify(base)} });
+        const deps = { memory: () => ({ available: 40 * ${GB}, coming: 0, total: 48 * ${GB}, cores: 15 }), maxRuns: 1, resident: () => 0, joinBench: () => {} };
+        const out = m.submit({ cmd, mode: "attached", cwd: ${JSON.stringify(base)}, dir: ${JSON.stringify(dir2)}, deps, tree: { clone: ${JSON.stringify(base)}, head: "h", dirty: null } });
+        console.log(JSON.stringify({ shape, ticket: out.ticket ?? null, refused: out.refused ?? null }));
+    `;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: base, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout.trim().split("\n").pop());
+    assert.deepEqual(out.shape, { files: null, jobs: null }, "a genre run is unknown while the table cannot load");
+    const job = JSON.parse(fs.readFileSync(path.join(dir2, "queue.json"), "utf8")).jobs.find((j) => j.ticket === out.ticket);
+    assert.equal("files" in job, false);
+    assert.equal("workerCap" in job, false);
+    assert.equal(job.jobs, 8, "booked at the kind cap, not a file count");
+});
+
+test("test.mjs and test-slot.mjs read one GENRES table: every genre the runner lists matches the table and test-slot's count, enumerated", async () => {
+    // A temp copy with a snapshot tests/ of symlinks: genre-claims.test.mjs writes probe rows into the real tests/
+    // while another test file runs beside it, so both readings come from a directory no one is writing to.
+    // The probe names are excluded from the snapshot; they are never part of the tree the table describes.
+    const base = fs.realpathSync(tmpDir()), scripts = path.join(base, "scripts"), tests = path.join(base, "tests");
+    fs.mkdirSync(scripts, { recursive: true });
+    fs.mkdirSync(tests, { recursive: true });
+    for (const name of fs.readdirSync(path.join(ROOT, "scripts"))) {
+        if (name === "test-slot.mjs" || name === "test-genres.mjs" || name === "test.mjs") continue;
+        fs.symlinkSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    }
+    for (const name of ["test-slot.mjs", "test-genres.mjs", "test.mjs"]) fs.copyFileSync(path.join(ROOT, "scripts", name), path.join(scripts, name));
+    fs.copyFileSync(path.join(ROOT, ".nvmrc"), path.join(base, ".nvmrc"));
+    for (const name of fs.readdirSync(path.join(ROOT, "tests"))) {
+        if (/zz-(?:genre|python)-probe\.test\.mjs$/.test(name)) continue;
+        fs.symlinkSync(path.join(ROOT, "tests", name), path.join(tests, name));
+    }
+    const out = spawnSync(process.execPath, [path.join(scripts, "test.mjs"), "--list"], { cwd: base, encoding: "utf8" });
     assert.equal(out.status, 0, out.stderr);
     const listed = new Map();
     let name = null;
@@ -346,12 +414,17 @@ test("test.mjs and test-slot.mjs read one GENRES table: every genre the runner l
         if (header) { name = header[1]; listed.set(name, new Set()); continue; }
         if (name && line.startsWith("  ")) for (const f of line.trim().split(/\s+/)) if (f) listed.get(name).add(f);
     }
-    assert.deepEqual([...listed.keys()].sort(), Object.keys(GENRES).sort(), "the runner lists exactly the table's genres");
+    // Imported from the temp copy, and runShape called on it, so the table and the count both come from that copy.
+    const slot = await import(pathToFileURL(path.join(scripts, "test-slot.mjs")).href);
+    const table = createRequire(path.join(scripts, "test-slot.mjs"))("./test-genres.mjs");
+    assert.deepEqual([...listed.keys()].sort(), Object.keys(table.GENRES).sort(), "the runner lists exactly the table's genres");
     for (const [g, files] of listed) {
-        assert.deepEqual([...files].sort(), [...new Set(GENRES[g].files)].sort(), `${g}: the runner's --list expansion equals the table's`);
-        assert.deepEqual(runOf(testMjs(g)), { files: files.size, jobs: null }, `${g}: test-slot counts that same expansion`);
+        assert.deepEqual([...files].sort(), [...new Set(table.GENRES[g].files)].sort(), `${g}: the runner's --list expansion equals the table's`);
+        assert.deepEqual(slot.runShape([process.execPath, path.join(scripts, "test.mjs"), g], { cwd: base }), { files: files.size, jobs: null }, `${g}: test-slot counts that same expansion`);
     }
-    assert.equal(runOf(testMjs()).files, ALL.length, "no argument is ALL");
+    assert.equal(slot.runShape([process.execPath, path.join(scripts, "test.mjs")], { cwd: base }).files, table.ALL.length, "no argument is ALL");
+    // The real tree's table is the copy's, apart from the excluded probes.
+    assert.deepEqual(Object.keys(table.GENRES).sort(), Object.keys(GENRES).sort());
 });
 
 test("the worker cap follows the reading's cores, not the machine the queue runs on", () => {

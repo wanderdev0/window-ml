@@ -85,9 +85,9 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
-import { ALL, GENRES } from "./test-genres.mjs";
 import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -334,6 +334,13 @@ const NODE_TEST_FILE = /\.test\.(?:[cm]?[jt]s)$/;
 const NODE_TEST_BOOL = new Set(["--test", "--enable-source-maps", "--experimental-test-coverage", "--test-only", "--test-force-exit"]);
 const NODE_TEST_VALUE = new Set(["--import", "--require", "--test-name-pattern", "--test-skip-pattern", "--test-reporter", "--test-reporter-destination", "--test-timeout"]);
 
+const requireHere = createRequire(import.meta.url);
+/** The GENRES table and ALL, loaded on first use: `status` and `cancel` never need the runner's table, and a broken
+ *  table must not take them down; a table that fails to load answers null, so the shape is unknown. */
+function genreTable() {
+    try { return requireHere("./test-genres.mjs"); } catch { return null; }
+}
+
 /** `scripts/test.mjs` arguments: the distinct files it runs and its `--jobs` ceiling, or null when any argument is not accounted for. */
 function parseTestMjsArgs(args) {
     let jobs = null, sawFiles = false;
@@ -357,12 +364,15 @@ function parseTestMjsArgs(args) {
             if (!TEST_FILE_ARG.test(a)) return null;
             files.add(a.replace(/^tests\//, ""));
         } else {
-            if (!Object.hasOwn(GENRES, a)) return null;
-            for (const f of GENRES[a].files) genres.add(f);
+            const table = genreTable();
+            if (!table || !Object.hasOwn(table.GENRES, a)) return null;
+            for (const f of table.GENRES[a].files) genres.add(f);
         }
     }
     if (sawFiles) return files.size ? { files: files.size, jobs } : null;
-    return { files: genres.size || ALL.length, jobs };
+    const table = genreTable();
+    if (!table) return null;
+    return { files: genres.size || table.ALL.length, jobs };
 }
 
 /** `npm test [-- args…]` / `npm run test [-- args…]` in this repo's root: the runner's arguments, or null. */

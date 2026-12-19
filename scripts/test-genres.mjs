@@ -226,9 +226,7 @@ GENRES.core = {
 // said so. Read from the SOURCE, since the runtime object has already collapsed the pair.
 const duplicated = duplicateObjectKeys(readFileSync(fileURLToPath(import.meta.url), "utf8"), "GENRES");
 if (duplicated.length) {
-    console.error(`scripts/test-genres.mjs: GENRES lists ${duplicated.length} genre key(s) more than once: ${duplicated.join(", ")}`);
-    console.error("Merge each into one entry — an object literal keeps only the last, so the earlier entry's files are dropped.");
-    process.exit(1);
+    throw new Error(`scripts/test-genres.mjs: GENRES lists ${duplicated.length} genre key(s) more than once: ${duplicated.join(", ")}\nMerge each into one entry — an object literal keeps only the last, so the earlier entry's files are dropped.`);
 }
 
 export { ALL, GENRES };
