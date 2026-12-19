@@ -202,6 +202,111 @@ test("a step that has asked MAX_ASKS_PER_STEP times is refused without a card", 
     await Promise.all(all);
 });
 
+// --- an answer that lands after the ask's step ended: an approve performs nothing (e3's F2, ruled 2026-12-18) ---
+
+/** The note a step ask ends with when its step is not running, at its raise or at an approve. */
+const STEP_ENDED = "no step of this run is running under that seq";
+/** An ask raised on step 7 while it runs; `end()` ends the step and leaves the card waiting. */
+function lateAsk(ask = { kind: "sh", facts: FACTS }) {
+    let live = true;
+    const h = run({ running: () => live });
+    const p = raiseAsk(h.r.runId, 7, ask);
+    const [key] = keysOf(h.r.runId);
+    assert.ok(key, "positive control: raised while its step ran, so a card waits");
+    return { ...h, p, key, end: () => { live = false; } };
+}
+
+test("an approve that lands after the ask's step ended settles ended with the raise-time note: not allowed, the card shows ended", async () => {
+    const a = lateAsk();
+    try {
+        a.end();
+        assert.equal(resolveApproval(a.key, { approved: true, source: "user" }), true);
+        const o = await a.p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", STEP_ENDED]);
+        assert.deepEqual(a.emitted.at(-1).asks.map((x) => [x.state, x.note]), [["ended", STEP_ENDED]], "the card shows ended, with the note");
+        assert.equal(keysOf(a.r.runId).length, 0, "nothing left in the store");
+    } finally { a.unhost(); }
+});
+
+test("an approve that lands while a LATER step runs settles ended: the run running is not the ask's step running (the shape of e3's R6c)", async () => {
+    let current = 7;
+    const h = run({ running: (seq) => seq === current });
+    try {
+        const p = raiseAsk(h.r.runId, 7, { kind: "sh", facts: FACTS });
+        const [key] = keysOf(h.r.runId);
+        assert.ok(key, "positive control: raised while step 7 ran, so a card waits");
+        current = 8;
+        assert.ok(h.r.running(8), "positive control: step 8 of the same run is running");
+        assert.deepEqual(h.emitted.at(-1).asks.map((x) => x.state), [h.emitted[0].asks[0].state], "the card stays shown as it was raised until it is answered");
+        assert.equal(resolveApproval(key, { approved: true, source: "user" }), true);
+        const o = await p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", STEP_ENDED]);
+    } finally { h.unhost(); }
+});
+
+test("against it: the same approve while the ask's step still runs is allowed", async () => {
+    const a = lateAsk();
+    try {
+        resolveApproval(a.key, { approved: true, source: "user" });
+        assert.deepEqual([(await a.p).allowed, (await a.p).state], [true, "allowed"]);
+    } finally { a.unhost(); }
+});
+
+test("a deny after the step ended stays denied with the person's note, and a cancel after it stays cancelled", async () => {
+    const d = lateAsk();
+    try {
+        d.end();
+        resolveApproval(d.key, { approved: false, feedback: "not now", source: "user" });
+        const o = await d.p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "denied", "not now"]);
+    } finally { d.unhost(); }
+    const c = lateAsk();
+    try {
+        c.end();
+        resolveApproval(c.key, { approved: false, cancelled: true });
+        const o = await c.p;
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "cancelled", "the run was cancelled"]);
+    } finally { c.unhost(); }
+});
+
+test("an ask raised with outlivesStep (the arrival cards) is allowed when approved after its step ended", async () => {
+    const a = lateAsk({ kind: "arrival", facts: { url: "https://b.example/" }, outlivesStep: true });
+    try {
+        a.end();
+        resolveApproval(a.key, { approved: true, source: "user" });
+        const o = await a.p;
+        assert.deepEqual([o.allowed, o.state], [true, "allowed"]);
+    } finally { a.unhost(); }
+});
+
+test("outlivesStep counts only on the request itself: facts carrying it, a truthy non-true value, do not exempt the ask", async () => {
+    for (const ask of [
+        { kind: "sh", facts: { ...FACTS, outlivesStep: true } },
+        { kind: "sh", facts: { ...FACTS, ask: { outlivesStep: true } } },
+        { kind: "sh", facts: FACTS, outlivesStep: "true" },
+        { kind: "sh", facts: FACTS, outlivesStep: 1 },
+    ]) {
+        const a = lateAsk(ask);
+        try {
+            a.end();
+            resolveApproval(a.key, { approved: true, source: "user" });
+            const o = await a.p;
+            assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", STEP_ENDED], JSON.stringify(ask));
+        } finally { a.unhost(); }
+    }
+});
+
+test("an outlivesStep ask still waiting when the run's turn ends ends there as every ask does, and a later approve reaches nothing", async () => {
+    const a = lateAsk({ kind: "arrival", facts: { url: "https://b.example/" }, outlivesStep: true });
+    a.end();
+    a.unhost();
+    const o = await a.p;
+    assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", "the run's turn ended before anyone answered"]);
+    const shown = a.emitted.length;
+    assert.equal(resolveApproval(a.key, { approved: true, source: "user" }), false, "the approve finds no card");
+    assert.equal(a.emitted.length, shown, "and changes nothing the step shows");
+});
+
 // --- the caller's kill: an ask from a cell ends before the cell does (ruled 2026-12-08) ---
 
 /** A deadline whose margin leaves `roomMs` for the card, for a cell whose whole limit is `limitMs`. */

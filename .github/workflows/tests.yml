@@ -802,6 +802,10 @@ jobs:
       - if: env.PHONE == 'true'
         run: npm ci
         working-directory: mobile
+      # Drafts must stay out of the OS's backups (docs/spec/DRAFTS.md, "OS backups"): the app.json key and the rules
+      # expo-secure-store ships, which only exclude AsyncStorage while they include nothing but `sharedpref`.
+      - if: env.PHONE == 'true'
+        run: node mobile/scripts/check-backup.mjs
       # The page the WebView loads: `sync-embed` writes it into a generated module the app imports, so without it the
       # bundle is of a different app than the one that ships.
       - if: env.PHONE == 'true'

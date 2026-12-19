@@ -19,7 +19,7 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostAsks, hostTaskAsks, raiseAsk, taskAskLogOf, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { hostAsks, hostTaskAsks, raiseAsk, taskAskLogOf, deadlineNote, ASK_DEADLINE_MARGIN_MS, STEP_NOT_RUNNING, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } = await import("../src/task-asks.ts");
 const { detachTask, taskRowsOf, hydrateTasks } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
@@ -447,10 +447,10 @@ test("run log: two tasks of one run past their 64 each write their own one task-
 });
 
 /** A run hosting attached step asks (the step's own calls, not a task's), with the log mocked above. */
-function stepRun(runId = `run-s-${++n}`) {
+function stepRun(runId = `run-s-${++n}`, running = () => true) {
     const ctl = new AbortController();
-    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 4, running: () => true });
-    return { runId, unhost };
+    const unhost = hostAsks({ runId, unattended: false, routing: "ui", signal: ctl.signal, emit: () => {}, stepOf: () => 4, running });
+    return { runId, unhost, ctl };
 }
 /** Fill step `seq` to its 64 with asks left waiting, then make `extra` more calls; their outcomes. */
 async function pastStepCap(runId, seq, extra) {
@@ -488,4 +488,43 @@ test("run log: the step's one-record mark goes with its turn: the same run and s
         await pastStepCap(runId, 3, 2);
         assert.equal((await limitLog(runId, "ask")).length, 2, "one per hosting: the mark was cleared with the step's asks, so it does not grow across turns");
     } finally { again.unhost(); }
+});
+
+test("run log: unhosting one run keeps another run's one-record mark: its later calls past the 64 write no second record", async () => {
+    const a = stepRun();
+    const b = stepRun();
+    try {
+        await pastStepCap(a.runId, 3, 2);
+        await pastStepCap(b.runId, 3, 2);
+        a.unhost();
+        for (let i = 0; i < 2; i++) assert.equal((await settledNow(raiseAsk(b.runId, 3, { kind: "sh", facts: FACTS }))).note, LIMIT_REFUSED);
+        assert.equal((await limitLog(b.runId, "ask")).length, 1, "the mark is cleared by run, not for every run at once");
+    } finally { b.unhost(); }
+});
+
+// --- the run log at raise time: a call refused because nothing is running writes nothing; one past its deadline writes one record ---
+
+test("run log: an attached call refused at raise time because the run or its step is not running writes no record", async () => {
+    const outcomes = [];
+    outcomes.push([await settledNow(raiseAsk(`run-none-${++n}`, 3, { kind: "sh", facts: FACTS })), "the run is not running here"]);
+    const aborted = stepRun();
+    aborted.ctl.abort();
+    const idle = stepRun(undefined, () => false);
+    try {
+        outcomes.push([await settledNow(raiseAsk(aborted.runId, 3, { kind: "sh", facts: FACTS })), "the run is not running here"]);
+        outcomes.push([await settledNow(raiseAsk(idle.runId, 3, { kind: "sh", facts: FACTS })), STEP_NOT_RUNNING]);
+        for (const [o, note] of outcomes) assert.deepEqual([o.allowed, o.state, o.note], [false, "ended", note]);
+        for (const runId of [aborted.runId, idle.runId]) assert.deepEqual(await consentLog(runId), [], "no record: the call never reached a step");
+    } finally { aborted.unhost(); idle.unhost(); }
+});
+
+test("run log: an attached call whose deadline leaves no room to ask writes one consent ask timeout record, detail kind and seq", async () => {
+    const s = stepRun();
+    try {
+        const limitMs = 30_000;
+        const o = await settledNow(raiseAsk(s.runId, 3, { kind: "sh", facts: FACTS, deadline: { at: Date.now() + ASK_DEADLINE_MARGIN_MS, limitMs } }));
+        assert.deepEqual([o.allowed, o.state, o.note], [false, "timeout", deadlineNote(limitMs, false)]);
+        const log = await consentLog(s.runId);
+        assert.deepEqual(log.map((e) => [e.kind, e.reason, e.level, e.detail]), [["ask", "timeout", "warn", { kind: "sh", seq: 3 }]]);
+    } finally { s.unhost(); }
 });

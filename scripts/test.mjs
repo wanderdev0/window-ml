@@ -199,7 +199,7 @@ const GENRES = {
     // runner never sees; what is here is what runs without a device.
     mobile: {
         about: "the phone app (mobile/): its list, its attachments, its drafts, which sheet owns Back, the native bridge and search, its update check",
-        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-drafts.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs", "mobile-sheet-open.test.mjs",
+        files: ["app-update.test.mjs", "mobile-attach.test.mjs", "mobile-backup.test.mjs", "mobile-drafts.test.mjs", "mobile-imports.test.mjs", "mobile-list.test.mjs", "mobile-sheet-open.test.mjs",
             "native-bridge.test.mjs", "native-search.test.mjs", "tap-feedback.test.mjs"],
     },
     // THE SESSION CONTRACT and the worker's side of it: what a runtime answers, what the index records, what a
