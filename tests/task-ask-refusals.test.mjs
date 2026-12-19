@@ -19,7 +19,7 @@ globalThis.chrome = {
     alarms: { create() {}, clear: async () => true, getAll: async () => [] },
     tabs: {},
 };
-const { hostAsks, hostTaskAsks, raiseAsk, taskAskLogOf, deadlineNote, ASK_DEADLINE_MARGIN_MS, STEP_NOT_RUNNING, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
+const { hostAsks, hostTaskAsks, raiseAsk, taskAskLogOf, ASK_WAIT_MS, deadlineNote, ASK_DEADLINE_MARGIN_MS, STEP_NOT_RUNNING, REST_REFUSED, OPTION_REFUSED, LIMIT_REFUSED, TASK_LIMIT_REFUSED, WAITING_REFUSED } = await import("../src/sw/sw-asks.ts");
 const { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } = await import("../src/task-asks.ts");
 const { detachTask, taskRowsOf, hydrateTasks } = await import("../src/sw/sw-tasks.ts");
 const { pendingApprovals, resolveApproval } = await import("../src/sw/sw-consent.ts");
@@ -527,4 +527,94 @@ test("run log: an attached call whose deadline leaves no room to ask writes one 
         const log = await consentLog(s.runId);
         assert.deepEqual(log.map((e) => [e.kind, e.reason, e.level, e.detail]), [["ask", "timeout", "warn", { kind: "sh", seq: 3 }]]);
     } finally { s.unhost(); }
+});
+
+// --- two tasks each with an ask waiting at once (row 29) ---
+
+/** A run with two tasks, `a` raising its ask now and `b` raising its own `lateMs` later; both are waiting on return. */
+async function twoWaiting(lateMs = 60_000) {
+    const c = run();
+    const a = c.id;
+    const b = task(c.runId);
+    const t0 = Date.now();
+    const pa = call(c, a, "https://api.example/a");
+    await flush();
+    const keyA = keysOf(c.runId)[0];
+    mock.timers.tick(lateMs);
+    const pb = call(c, b, "https://api.example/b");
+    await flush();
+    const keyB = keysOf(c.runId).find((k) => k !== keyA);
+    assert.ok(keyA && keyB, "both asks are waiting at once");
+    return { c, a, b, t0, pa, pb, keyA, keyB };
+}
+
+test("each task's waiting ask has its own five minutes: A times out at its arrival plus ASK_WAIT_MS while B still waits, then B at its own", async () => {
+    const { c, t0, pa, pb, keyA, keyB } = await twoWaiting();
+    try {
+        mock.timers.tick(t0 + ASK_WAIT_MS - Date.now());
+        const oa = await pa;
+        await flush();
+        assert.deepEqual([oa.allowed, oa.state, oa.note], [false, "timeout", "nobody answered in time"]);
+        assert.ok(!pendingApprovals.has(keyA), "A's card is gone");
+        assert.ok(pendingApprovals.has(keyB), "B's ask is still waiting");
+        assert.equal(await Promise.race([pb, flush().then(() => "waiting")]), "waiting", "B has not settled");
+        mock.timers.tick(60_000 - 1);
+        await flush();
+        assert.ok(pendingApprovals.has(keyB), "still waiting one millisecond before B's own deadline");
+        mock.timers.tick(1);
+        const ob = await pb;
+        assert.deepEqual([ob.allowed, ob.state, ob.note], [false, "timeout", "nobody answered in time"]);
+        assert.equal(Date.now() - t0, ASK_WAIT_MS + 60_000);
+        assert.deepEqual(keysOf(c.runId), []);
+    } finally { c.unhost(); }
+});
+
+test("answering one task's ask settles only that one: Approve on A leaves B waiting", async () => {
+    const { c, pa, pb, keyA, keyB } = await twoWaiting();
+    try {
+        resolveApproval(keyA, { approved: true, source: "user" });
+        assert.equal((await pa).allowed, true);
+        await flush();
+        assert.ok(!pendingApprovals.has(keyA));
+        assert.ok(pendingApprovals.has(keyB), "B still waiting");
+        resolveApproval(keyB, { approved: true, source: "user" });
+        assert.equal((await pb).allowed, true);
+    } finally { c.unhost(); }
+});
+
+test("Deny the rest on A while B's ask waits leaves B's ask asking, on its own deadline", async () => {
+    const { c, t0, pa, pb, keyA, keyB } = await twoWaiting();
+    try {
+        resolveApproval(keyA, { approved: false, rest: true, source: "user" });
+        const oa = await pa;
+        assert.deepEqual([oa.allowed, oa.state], [false, "denied"]);
+        await flush();
+        assert.ok(pendingApprovals.has(keyB), "B's waiting ask is not settled by A's Deny the rest");
+        assert.equal(await Promise.race([pb, flush().then(() => "waiting")]), "waiting");
+        mock.timers.tick(t0 + ASK_WAIT_MS + 60_000 - Date.now() - 1);
+        await flush();
+        assert.ok(pendingApprovals.has(keyB), "B keeps its own deadline, A's answer did not move it");
+        mock.timers.tick(1);
+        const ob = await pb;
+        assert.deepEqual([ob.allowed, ob.state, ob.note], [false, "timeout", "nobody answered in time"]);
+    } finally { c.unhost(); }
+});
+
+test("after A's Deny the rest, B's waiting ask can still be answered, A's next call is refused at once and B's next call asks", async () => {
+    const { c, a, b, pa, pb, keyA, keyB } = await twoWaiting();
+    try {
+        resolveApproval(keyA, { approved: false, rest: true, source: "user" });
+        await pa;
+        await flush();
+        resolveApproval(keyB, { approved: true, source: "user" });
+        assert.equal((await pb).allowed, true, "B's ask was still answerable");
+        const oa = await settledNow(call(c, a, "https://api.example/a2"));
+        assert.deepEqual([oa.allowed, oa.state, oa.note], [false, "denied", REST_REFUSED]);
+        assert.deepEqual(keysOf(c.runId), [], "A's next call showed no card");
+        const next = call(c, b, "https://api.example/b2");
+        await flush();
+        assert.equal(keysOf(c.runId).length, 1, "B's next call asks");
+        resolveApproval(keysOf(c.runId)[0], { approved: true, source: "user" });
+        assert.equal((await next).allowed, true);
+    } finally { c.unhost(); }
 });
