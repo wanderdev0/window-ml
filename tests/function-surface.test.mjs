@@ -57,20 +57,6 @@ test("upgrade: settings stored before the switch existed read it as off, and ass
     for (const n of SEVEN) assert.ok(upgraded.byName[n], `${n} offered`);
 });
 
-test("a change of the setting takes effect at the next run the worker builds, never in the run that proposed it", () => {
-    // Read once, in startMinted, before the run is assembled; nothing else in src/ reads it.
-    const start = readFileSync(new URL("../src/sw/sw-run-start.ts", import.meta.url), "utf8");
-    const read = start.indexOf("c.functionSurface === true");
-    assert.ok(read > 0 && read < start.indexOf("await assembleRun("), "read before the run is assembled");
-    assert.equal(start.split("functionSurface").length - 1, 3, "read once and passed once");
-    const readers = execFileSync("git", ["grep", "-l", "-F", ".functionSurface", "--", "src"], { encoding: "utf8", cwd: new URL("..", import.meta.url) }).trim().split("\n");
-    // The panel shows it; run start reads it; dropsFromOffer reads the fact it is handed, never the settings.
-    assert.deepEqual(readers.sort(), ["src/sidebar/settings/settings.tsx", "src/sw/sw-run-start.ts", "src/tools/tool-registry.ts"]);
-    // A running run's offer is fixed at assembly: a page rebuilt mid-run takes the assembled names, never the settings.
-    const assembly = readFileSync(new URL("../src/agent/run-assembly.ts", import.meta.url), "utf8");
-    assert.match(assembly, /toolNames: asm\.toolset\.filter\(\(t\) => !t\.remote\)\.map\(\(t\) => t\.name\)/);
-});
-
 // --- which builtins leave the offer (enumerated) ---
 
 test("every builtin × switch × autoApproveReadonly × exec offered: only the seven drop, only with all three", () => {

@@ -206,6 +206,45 @@ def _ml_make(_send, _codec):
             return _Member(self._name + "." + name)
         def __repr__(self): return f"<ml.{self._name}: await it>"
 
+    class _DynFn:
+        __slots__ = ("_b", "_f")
+        def __init__(self, b, f): object.__setattr__(self, "_b", b); object.__setattr__(self, "_f", f)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        # ONE wire call, \`dynamicTools(bundle, fn, args)\`: the bundle and the function travel as data, so the dotted form
+        # never reaches the wire as a member name and \`_Member\` keeps refusing a second dot (docs/spec/FUNCTION_SURFACE.md).
+        def __call__(self, *args, **kwargs):
+            if len(args) > 1 or (args and kwargs): raise TypeError("ml.dynamicTools." + self._b + "." + self._f + " takes one dict of arguments, or keywords")
+            if args and not isinstance(args[0], dict): raise TypeError("ml.dynamicTools." + self._b + "." + self._f + " takes its arguments as a dict, got " + type(args[0]).__name__)
+            return _call("dynamicTools", (self._b, self._f, dict(args[0]) if args else dict(kwargs)), {}, _site())
+        def __repr__(self): return f"<ml.dynamicTools.{self._b}.{self._f}: await it>"
+
+    class _DynBundle:
+        __slots__ = ("_b",)
+        def __init__(self, b): object.__setattr__(self, "_b", b)
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __getattr__(self, name):
+            if name.startswith("_"): raise AttributeError(name)
+            return _DynFn(self._b, name)
+        def __getitem__(self, name):
+            if type(name) is not str: raise TypeError("a function name is a string")
+            return _DynFn(self._b, name)
+        def __repr__(self): return f"<ml.dynamicTools.{self._b}>"
+
+    class _Dyn:
+        """The server tools this run was given, called from code: \`await ml.dynamicTools.<bundle>.<fn>({...})\`; a bundle
+        id that is not a Python name is \`ml.dynamicTools["<id>"].<fn>\`. Each call asks the person first."""
+        __slots__ = ()
+        def __setattr__(self, k, v): raise AttributeError("ml is read-only")
+        def __getattr__(self, name):
+            if name.startswith("_"): raise AttributeError(name)
+            return _DynBundle(name)
+        def __getitem__(self, name):
+            if type(name) is not str: raise TypeError("a bundle id is a string")
+            return _DynBundle(name)
+        def __repr__(self): return "<ml.dynamicTools: ml.dynamicTools.<bundle>.<fn>({...})>"
+
+    _DYN = _Dyn()
+
     class _Ml:
         """window.ml, over the wire. Every member is awaited (\`rows = await ml.dereference("@tool:…", pipe=".rows")\`) but
         \`ml.table\` and \`ml.fetch\`, which answer in place: \`df = ml.table("current")\`, \`r = ml.fetch(url)\`."""
@@ -214,8 +253,11 @@ def _ml_make(_send, _codec):
         # this enclosing function, so \`table = staticmethod(table)\` is a NameError.
         table = staticmethod(_table)
         fetch = staticmethod(_fetch)
+        # \`dynamicTools\` is served here, not set on the class, so \`dir(ml)\` and \`help(ml)\` never list it: the facade
+        # cannot tell whether this run has it, and no listing names a member the code cannot call (FUNCTION_SURFACE.md).
         def __getattr__(self, name):
             if name.startswith("_"): raise AttributeError(name)
+            if name == "dynamicTools": return _DYN
             return _Member(name)
         def __setattr__(self, k, v): raise AttributeError("ml is read-only")
         def __repr__(self): return "<ml: await ml.<member>(…)>"

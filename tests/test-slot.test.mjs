@@ -15,7 +15,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -27,7 +27,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** A pid that existed and has exited. */
 const deadPid = () => spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout.trim() * 1;
 const writeQueue = (dir, jobs) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "queue.json"), JSON.stringify({ jobs })); };
-const holder = (pid, started, extra = {}) => ({ ticket: "held", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k0", clone: "/other", by: { pid, started }, state: "running", pid, started, grantedAt: new Date().toISOString(), jobs: 2, ...extra });
+const holder = (pid, started, extra = {}) => ({ ticket: "held", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k0", clone: "/other", by: { pid, started }, state: "running", sv: SCRIPT_VERSION, pid, started, grantedAt: new Date().toISOString(), jobs: 2, ...extra });
 /** Until `pred()` holds, or fail after `ms`. */
 async function until(pred, ms = 10_000, what = "condition") {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (await pred()) return;
@@ -2189,4 +2189,244 @@ test("a cancelled running job leaves the bench's ledger", () => {
     assert.equal(ledger().find((e) => e.kind === "tests")?.ticket, a.ticket);
     assert.equal(cancel(a.ticket, { dir, deps: { ...deps, probe: { alive: () => false, startTime } } }), "running");
     assert.equal(ledger().some((e) => e.kind === "tests"), false);
+});
+
+// --- the script-version floor ---
+
+const floorFile = (dir) => path.join(dir, "script-version");
+const quiet = () => {};
+const slotEnv = (dir) => { const env = { ...process.env, TEST_SLOT_DIR: dir }; for (const k of ["TEST_SLOT_TICKET", "TEST_SLOT", "CI", "GITHUB_ACTIONS"]) delete env[k]; return env; };
+const attachedDeps = (available = 20 * GB) => ({ ...laptop(available), joinBench: () => {}, spawnJob: () => assert.fail("attached job only") });
+
+test("submit carries this copy's version as sv and never writes the floor file, at any version", () => {
+    assert.ok(Number.isInteger(SCRIPT_VERSION) && SCRIPT_VERSION >= 1);
+    const fresh = (dir) => submit({ cmd: ["a"], mode: "attached", dir, deps: attachedDeps(), tree: tree() });
+    // Absent floor: submitted, sv present, floor still absent.
+    {
+        const dir = tmpDir();
+        const r = fresh(dir);
+        assert.equal(r.refused, undefined);
+        assert.equal(look(r.ticket, { dir }).job.sv, SCRIPT_VERSION);
+        assert.equal(fs.existsSync(floorFile(dir)), false, "submit never creates the floor file");
+    }
+    // "0", own version and above: accepted jobs keep the file byte for byte; a refusal leaves it untouched too.
+    for (const [floor, accepted] of [["0\n", true], [`${SCRIPT_VERSION}\n`, true], [`${SCRIPT_VERSION + 5}\n`, false]]) {
+        const dir = tmpDir();
+        fs.writeFileSync(floorFile(dir), floor);
+        const r = fresh(dir);
+        assert.equal(r.refused == null, accepted, JSON.stringify(floor));
+        assert.equal(fs.readFileSync(floorFile(dir), "utf8"), floor, `submit left the floor alone at ${JSON.stringify(floor)}`);
+        if (accepted) assert.equal(look(r.ticket, { dir }).job.sv, SCRIPT_VERSION);
+    }
+});
+
+test("a copy below the floor is refused: names its version, the floor, the merge command and retry; nothing queued; exit 2", async () => {
+    const dir = tmpDir(), above = SCRIPT_VERSION + 7;
+    fs.writeFileSync(floorFile(dir), `${above}\n`);
+    const r = submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: quiet }, tree: tree() });
+    assert.equal(r.refused, versionRefusal(above));
+    for (const want of [`version ${SCRIPT_VERSION}`, `floor of ${above}`, `at least version ${above}`, "git fetch origin && git merge origin/main", "do not re-clone", "retry"]) assert.ok(r.refused.includes(want), want);
+    assert.ok(!/coordinator/i.test(r.refused), "no clause about telling the coordinator");
+    assert.equal(fs.existsSync(path.join(dir, "queue.json")), false, "nothing was queued or written");
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), `${above}\n`);
+
+    // The CLI's submit and run exit 2 with the refusal on stderr and nothing on stdout.
+    for (const op of ["submit", "run"]) {
+        const c = spawnSync(process.execPath, [SLOT, op, "--", process.execPath, "-e", "0"], { cwd: ROOT, env: slotEnv(dir), encoding: "utf8", timeout: 10_000 });
+        assert.equal(c.status, 2, `${op}: ${c.stderr}`);
+        assert.equal(c.stdout, "", op);
+        assert.match(c.stderr, new RegExp(`^test-slot\\.mjs: refused: .*version ${SCRIPT_VERSION}.*floor of ${above}.*git fetch origin && git merge origin/main`));
+    }
+    // acquire throws TEST_SLOT_REFUSED for scripts/test.mjs and Playwright.
+    await assert.rejects(acquire({ cmd: ["x"], env: slotEnv(dir), log: quiet }), (e) => e.code === "TEST_SLOT_REFUSED" && e.message.includes("git fetch origin && git merge origin/main"));
+});
+
+test("readFloor: missing is 0 and silent; well-formed counts; unreadable or malformed warns once and never blocks", () => {
+    {
+        const dir = tmpDir(), said = [];
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0, "missing floor");
+        assert.deepEqual(said, [], "missing is silent");
+        fs.writeFileSync(floorFile(dir), "12\n");
+        assert.equal(readFloor(dir, (s) => said.push(s)), 12);
+        assert.deepEqual(said, []);
+        fs.writeFileSync(floorFile(dir), "0");
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0);
+    }
+    for (const bad of ["", "x", "-1", "1.5", "2 3", "12x", "99999999999999999999999999999999999"]) {
+        const dir = tmpDir(), said = [];
+        fs.writeFileSync(floorFile(dir), bad);
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0, JSON.stringify(bad));
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0);
+        assert.equal(said.length, 1, `one warning for ${JSON.stringify(bad)}`);
+        assert.match(said[0], /script-version floor.*not a non-negative integer.*treating the floor as 0/);
+        // A malformed floor never blocks a run, even when the text would parse as a number above this copy.
+        const r = submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: (s) => said.push(s) }, tree: tree() });
+        assert.equal(r.refused, undefined, JSON.stringify(bad));
+    }
+    {
+        const dir = tmpDir(), said = [];
+        fs.mkdirSync(floorFile(dir), { recursive: true });
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0, "unreadable (a directory)");
+        assert.equal(readFloor(dir, (s) => said.push(s)), 0);
+        assert.equal(said.length, 1);
+        assert.match(said[0], /cannot be read.*treating the floor as 0/);
+        const r = submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: (s) => said.push(s) }, tree: tree() });
+        assert.equal(r.refused, undefined);
+    }
+});
+
+test("raise-floor: writes this copy's version above the floor, never lowers, prints old and new; at or below writes nothing", () => {
+    const dir = tmpDir(), run = () => {}, said = [];
+    assert.deepEqual(raiseFloor({ dir, version: 2, run, warn: (s) => said.push(s) }), { old: 0, now: 2, written: true });
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "2\n");
+    assert.deepEqual(raiseFloor({ dir, version: 2, run, warn: (s) => said.push(s) }), { old: 2, now: 2, written: false }, "same version writes nothing");
+    const before = fs.statSync(floorFile(dir)).mtimeMs;
+    assert.deepEqual(raiseFloor({ dir, version: 1, run, warn: (s) => said.push(s) }), { old: 2, now: 2, written: false }, "never lowers");
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "2\n");
+    assert.equal(fs.statSync(floorFile(dir)).mtimeMs, before, "a no-op does not rewrite the file");
+    const up = raiseFloor({ dir, version: 3, run, warn: (s) => said.push(s) });
+    assert.deepEqual(up, { old: 2, now: 3, written: true });
+    assert.equal(raiseFloorLine(up), "test-slot: script-version floor 2 -> 3", "prints old and new floor");
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "3\n");
+    assert.equal(raiseFloorLine({ old: 3, now: 3, written: false }, 2), "test-slot: script-version floor stays 3 (this copy is version 2): nothing written", "says it wrote nothing");
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith("script-version.")), [], "no temp file left behind");
+    assert.deepEqual(said, [], "a well-formed floor is read silently");
+});
+
+test("raise-floor refuses when this copy differs from origin/main's or the check cannot run, says why, and writes nothing", () => {
+    const dir = tmpDir(), said = [];
+    const diff = () => { throw Object.assign(new Error("Command failed"), { status: 1, stderr: Buffer.from("") }); };
+    const r1 = raiseFloor({ dir, version: 9, run: diff, warn: (s) => said.push(s) });
+    assert.match(r1.refused, /differs from origin\/main's.*merge main/);
+    assert.equal(fs.existsSync(floorFile(dir)), false, "nothing written on a diff refusal");
+    assert.equal(fs.existsSync(path.join(dir, "queue.json")), false);
+    const noMain = () => { throw Object.assign(new Error("Command failed"), { status: 128, stderr: Buffer.from("fatal: ambiguous argument 'origin/main': unknown revision\n") }); };
+    const r2 = raiseFloor({ dir, version: 9, run: noMain, warn: (s) => said.push(s) });
+    assert.match(r2.refused, /could not check scripts\/test-slot\.mjs against origin\/main.*ambiguous argument 'origin\/main'/);
+    assert.equal(fs.existsSync(floorFile(dir)), false);
+    const noGit = () => { throw Object.assign(new Error("spawnSync git ENOENT"), { code: "ENOENT", status: null }); };
+    const r3 = raiseFloor({ dir, version: 9, run: noGit, warn: (s) => said.push(s) });
+    assert.match(r3.refused, /could not check.*ENOENT/);
+    assert.equal(fs.existsSync(floorFile(dir)), false);
+
+    // The real git command: equal to origin/main is null; a working-tree change refuses; no origin/main refuses.
+    const repo = tmpDir(), g = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+    if (g("init", "-q").status !== 0) return;
+    fs.mkdirSync(path.join(repo, "scripts"), { recursive: true });
+    const copy = path.join(repo, "scripts", "test-slot.mjs");
+    fs.writeFileSync(copy, "// v1\n");
+    g("add", "scripts/test-slot.mjs");
+    g("-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "one");
+    g("update-ref", "refs/remotes/origin/main", "HEAD");
+    assert.equal(copyAtMain(repo), null, "working tree equals origin/main");
+    fs.writeFileSync(copy, "// v2, uncommitted\n");
+    assert.match(copyAtMain(repo), /differs from origin\/main's/);
+    g("update-ref", "-d", "refs/remotes/origin/main");
+    assert.match(copyAtMain(repo), /could not check scripts\/test-slot\.mjs against origin\/main.*origin\/main/);
+});
+
+const cliAtMain = copyAtMain(ROOT);
+
+test(`raise-floor CLI: at main it raises and exits 0; not at main it refuses with exit 2 and writes nothing (this checkout: ${cliAtMain === null ? "equals origin/main, raising branch" : "differs from origin/main, refusal branch"})`, () => {
+    const dir = tmpDir();
+    const c = spawnSync(process.execPath, [SLOT, "raise-floor"], { cwd: ROOT, env: slotEnv(dir), encoding: "utf8", timeout: 10_000 });
+    if (cliAtMain === null) {
+        assert.equal(c.status, 0, c.stderr);
+        assert.equal(c.stdout, `test-slot: script-version floor 0 -> ${SCRIPT_VERSION}\n`);
+        assert.equal(fs.readFileSync(floorFile(dir), "utf8"), `${SCRIPT_VERSION}\n`);
+    } else {
+        assert.equal(c.status, 2, `a copy that differs from origin/main must refuse: ${c.stdout}${c.stderr}`);
+        assert.match(c.stderr, /^test-slot\.mjs: raise-floor refused: /);
+        assert.equal(c.stdout, "");
+        assert.equal(fs.existsSync(floorFile(dir)), false, "nothing written on a refusal");
+    }
+});
+
+test("two versions racing on the floor file: raise-floor holds the queue lock, the higher wins, no temp file is left", async () => {
+    // The lock is taken before the floor is read: a holder that writes 7 then releases is read as old 7, not old 0.
+    {
+        const dir = tmpDir(), marker = path.join(dir, "held"), lock = path.join(dir, "queue.lock");
+        const budget = path.join(ROOT, "tests", "e2e", "bench", "memory-budget.mjs");
+        const holderCode = `import fs from "node:fs"; import path from "node:path"; import { withFileLock } from ${JSON.stringify(budget)};
+            const [dir, marker, lock] = process.argv.slice(1);
+            withFileLock(lock, () => { fs.writeFileSync(marker, ""); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400); fs.writeFileSync(path.join(dir, "script-version"), "7\\n"); });`;
+        const child = spawn(process.execPath, ["--input-type=module", "-e", holderCode, dir, marker, lock], { stdio: "ignore" });
+        await until(() => fs.existsSync(marker), 5000, "the lock holder");
+        const r = raiseFloor({ dir, version: 7, run: () => {} });
+        assert.equal(await new Promise((res) => child.on("exit", res)), 0);
+        assert.deepEqual(r, { old: 7, now: 7, written: false }, "read the floor after the lock was released");
+        assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "7\n");
+    }
+    // Four processes raise different versions at once on one folder: the final floor is the highest, never lower.
+    const dir = tmpDir();
+    const raise = (v) => new Promise((res, rej) => {
+        const code = `import { raiseFloor } from ${JSON.stringify(SLOT)}; const r = raiseFloor({ dir: process.argv[1], version: Number(process.argv[2]), run: () => {} }); process.stdout.write(JSON.stringify({ ...r, v: Number(process.argv[2]) }));`;
+        const p = spawn(process.execPath, ["--input-type=module", "-e", code, dir, String(v)], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+        let out = "", err = "";
+        p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (err += d));
+        p.on("exit", (c) => (c === 0 ? res(JSON.parse(out)) : rej(new Error(`version ${v} exited ${c}: ${err}`))));
+    });
+    const results = await Promise.all([2, 3, 4, 5].map(raise));
+    assert.equal(readFloor(dir, quiet), 5, "the highest version won");
+    assert.equal(fs.readFileSync(floorFile(dir), "utf8"), "5\n");
+    for (const r of results) {
+        assert.equal(r.refused, undefined);
+        assert.equal(r.now, Math.max(r.old, r.v), "never lowered, always its own version when higher");
+        if (r.old >= r.v) assert.equal(r.written, false);
+        assert.ok(Number.isInteger(r.old) && Number.isInteger(r.now), "no torn read");
+    }
+    assert.equal(results.find((r) => r.v === 5).written, true);
+    assert.deepEqual(fs.readdirSync(dir).filter((n) => n.startsWith("script-version.")), [], "no temp file left behind");
+});
+
+test("an old-copy queue.json (jobs without sv) is read by this copy: status tags them, one warning names the live ticket, nothing is refused, cancelled or signalled", () => {
+    const dir = tmpDir(), said = [];
+    const oldLive = holder(process.pid, startTime(process.pid), { ticket: "20261218T000000-old001", clone: "/old/clone", jobs: 2, sizing: { base: 0, slope: GB } });
+    const oldDone = { ...holder(deadPid(), startTime(process.pid), { ticket: "20261218T000000-old002", clone: "/old/clone" }), state: "done", exit: 0, endedAt: new Date().toISOString(), groupGoneAt: new Date().toISOString() };
+    delete oldLive.sv; delete oldDone.sv;
+    const fresh = { ...oldLive, ticket: "20261219T000000-new001", clone: "/new/clone", sv: SCRIPT_VERSION };
+    writeQueue(dir, [oldLive, oldDone, fresh]);
+    const deps = { warn: (s) => said.push(s), kill: () => assert.fail("nothing may be signalled") };
+    for (let i = 0; i < 2; i++) {
+        const q = look(oldLive.ticket, { dir, deps });
+        assert.equal(q.job.sv, undefined, "the old record is left as it was");
+        assert.equal(q.job.state, "running", "nothing cancelled or reaped it");
+        assert.equal(q.job.exit, undefined);
+    }
+    assert.equal(said.length, 1, "one warning, once");
+    assert.match(said[0], /ticket 20261218T000000-old001 \(running\) was written by an unversioned copy.*Nothing is refused, cancelled or signalled/);
+    assert.ok(!said[0].includes("old002") && !said[0].includes("new001"), "only the live old ticket is named");
+    // status (another process, so its own one-time warning) prints, tags the old rows and not the new one.
+    const st = spawnSync(process.execPath, [SLOT, "status"], { cwd: ROOT, env: slotEnv(dir), encoding: "utf8" });
+    assert.equal(st.status, 0, st.stderr);
+    const rowOf = (t) => st.stdout.split("\n").find((l) => l.includes(t)) ?? "";
+    assert.match(rowOf("old001"), /old001 .*unversioned copy/);
+    assert.match(rowOf("old002"), /old002 .*unversioned copy/);
+    assert.ok(!rowOf("new001").includes("unversioned copy"), rowOf("new001"));
+    assert.equal(st.stderr.split("20261218T000000-old001").length - 1, 1, "named once");
+    assert.match(st.stderr, /written by an unversioned copy/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs.find((j) => j.ticket === oldLive.ticket).state, "running", "status changed nothing");
+});
+
+test("wait, cancel and status never check the floor: a copy below the floor cancels, waits on a finished job and prints status", async () => {
+    const dir = tmpDir(), above = SCRIPT_VERSION + 50;
+    fs.writeFileSync(floorFile(dir), `${above}\n`);
+    const queued = { ticket: "20261219T000000-q00001", mode: "attached", kind: "unit", cmd: ["x"], cwd: "/", key: "k1", clone: "/c", by: { pid: process.pid, started: startTime(process.pid) }, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString() };
+    const done = { ticket: "20261219T000000-d00001", mode: "attached", kind: "unit", cmd: ["y"], cwd: "/", key: "k2", clone: "/c", by: { pid: process.pid, started: startTime(process.pid) }, state: "done", sv: SCRIPT_VERSION, submittedAt: new Date(Date.now() - 5000).toISOString(), exit: 0, endedAt: new Date().toISOString(), durationMs: 100, groupGoneAt: new Date().toISOString() };
+    const running = holder(process.pid, startTime(process.pid), { ticket: "20261219T000000-r00001", sizing: { base: 0, slope: GB } });
+    writeQueue(dir, [running, queued, done]);
+    const deps = { warn: quiet, kill: () => assert.fail("nothing may be signalled") };
+    const job = await waitFor(done.ticket, { dir, log: quiet, deps });
+    assert.equal(job.state, "done");
+    assert.equal(cancel(queued.ticket, { dir, deps }), "queued");
+    assert.equal(look(queued.ticket, { dir, deps }).job.state, "cancelled");
+    const env = slotEnv(dir);
+    const st = spawnSync(process.execPath, [SLOT, "status"], { cwd: ROOT, env, encoding: "utf8" });
+    assert.equal(st.status, 0, st.stderr);
+    assert.match(st.stdout, /20261219T000000-d00001/);
+    const c = spawnSync(process.execPath, [SLOT, "cancel", "20261219T000000-d00001"], { cwd: ROOT, env, encoding: "utf8" });
+    assert.equal(c.status, 0, c.stderr);
+    assert.match(c.stdout, /no queued or running job 20261219T000000-d00001/);
+    // And this copy's own submit is still refused at that floor.
+    assert.ok(submit({ cmd: ["x"], mode: "attached", dir, deps: { ...attachedDeps(), warn: quiet }, tree: tree() }).refused.includes(`floor of ${above}`));
 });
