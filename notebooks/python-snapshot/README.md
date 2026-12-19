@@ -376,7 +376,7 @@ What is measured, per figure:
   Python, one wheel) was loaded after boot in the maker. The restoring boot's layout (function-table length, library
   order and addresses, `__main__.__dict__`) was identical to the image's whether or not it loaded `pytz`, so the layout
   guard of section 6 passes. Without the replay: `loadedPackages` empty, `import pytz` worked (the module is in
-  `sys.modules` in the heap), `pytz.timezone('Europe/Paris')` raised `UnknownTimeZoneError` and `import pytz.reference`
+  `sys.modules` in the heap), `pytz.timezone('Pacific/Auckland')` raised `UnknownTimeZoneError` and `import pytz.reference`
   raised `ModuleNotFoundError`, and `site-packages/pytz` was not in `MEMFS`. With `loadPackage(["pytz"])` in the
   restoring boot before the overwrite: all four worked and the files were there.
 

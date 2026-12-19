@@ -148,7 +148,7 @@ af = open("/tmp/a.txt", "ab"); af.write(b"flushed-"); af.flush(); af.write(b"UNF
         overwriteMemory();
         out.loadedPackagesAfter = Object.keys(py.loadedPackages);
         out.importPytz = tryp("import pytz; pytz.__version__");
-        out.timezoneParis = tryp("import pytz; str(pytz.timezone('Europe/Paris'))");
+        out.timezoneLookup = tryp("import pytz; str(pytz.timezone('Pacific/Auckland'))");
         out.importSubmodule = tryp("import pytz.reference; 'imported'");
         out.sitePackagesPytz = FS.analyzePath("/lib/python3.14/site-packages/pytz").exists;
     }

@@ -1,6 +1,6 @@
 {
-  "commit": "1d28875a1fdb4953a51fa55c9d2e8c80305b71af",
-  "extracted_at": "2026-12-19T08:48:28+00:00",
+  "commit": "841648e0036c690da99c4ca037ba84a6e3ab6d85",
+  "extracted_at": "2026-12-19T08:55:05+00:00",
   "rows": {
     "cores": {
       "fork": {
@@ -12,7 +12,7 @@
         "wasmBytes": 9596462
       }
     },
-    "date": "2026-12-19T08:47:46.124Z",
+    "date": "2026-12-19T08:54:57.821Z",
     "item": "fs-state",
     "machine": {
       "arch": "arm64",
@@ -271,7 +271,7 @@
         "ok": true,
         "role": "norepl",
         "sitePackagesPytz": false,
-        "timezoneParis": "EXC pytz.exceptions.UnknownTimeZoneError: 'Europe/Paris'"
+        "timezoneLookup": "EXC pytz.exceptions.UnknownTimeZoneError: 'Pacific/Auckland'"
       },
       {
         "exit": {
@@ -299,7 +299,7 @@
         "ok": true,
         "role": "replay",
         "sitePackagesPytz": true,
-        "timezoneParis": "OK Europe/Paris"
+        "timezoneLookup": "OK Pacific/Auckland"
       }
     ]
   },

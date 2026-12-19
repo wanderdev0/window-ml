@@ -622,7 +622,7 @@ print(pd.DataFrame([{
     "layout identical to the image's": lz[k]["layoutIdentical"],
     "loadedPackages (JS)": lz[k]["loadedPackagesAfter"],
     "import pytz": lz[k]["importPytz"],
-    "pytz.timezone('Europe/Paris')": lz[k]["timezoneParis"],
+    "pytz.timezone('Pacific/Auckland')": lz[k]["timezoneLookup"],
     "import pytz.reference": lz[k]["importSubmodule"],
     "site-packages/pytz in MEMFS": lz[k]["sitePackagesPytz"],
 } for k in ["norepl", "replay"]]).T.to_string(header=False))
