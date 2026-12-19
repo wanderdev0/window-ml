@@ -363,6 +363,14 @@ export interface SessionSummary {
      * again when a runtime starts.
      */
     background?: TaskBackground;
+    /**
+     * The session's last turn ended because the page in its run's tab crashed, and nothing has replaced that page since:
+     * `{ tabId }`, the tab a Reload reloads, on this browser's own surfaces; `true` on a row that leaves the browser
+     * (the hub's), which names no tab. Cleared by the next turn, a move, a load commit on the tab and the tab closing.
+     * Never saved: worker memory and the row, so a worker restart drops it. Absent: no crash, or a runtime that does not
+     * report it.
+     */
+    crashed?: { tabId: number } | true;
 }
 
 /** A change to the index. A subscription opens with one `snapshot` per runtime it covers, then streams changes.
