@@ -199,7 +199,7 @@ test("a dump asked while the page-built record's move is pending never carries t
     const late = await asked;
     const again = await dumpOf(bg, sender(17, A));
     assert.deepEqual(kindsOf(again, "pagebuilt1"), before, "once the record has moved, the same dump carries them");
-    assert.ok(kindsOf(late, "pagebuilt1").length === 0 || kindsOf(late, "pagebuilt1").length === before.length);
+    assert.deepEqual(kindsOf(late, "pagebuilt1"), before);
 });
 
 // --- the DevTools port ---
