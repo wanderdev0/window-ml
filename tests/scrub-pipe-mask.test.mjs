@@ -25,7 +25,7 @@ globalThis.chrome = {
     },
 };
 const { _setRegistryForTest, _coldRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
-const { forModel, forPerson, forLive, forStored } = await import("../src/sw/sw-scrub.ts");
+const { forModel, forPerson, forLive, forStored, maskSource } = await import("../src/sw/sw-scrub.ts");
 const { TokenStore, derefPipe } = await import("../src/pointers/token-pipe.ts");
 const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
 const { fetchTool } = await import("../src/ml/ml-tool-factories.ts");
@@ -42,6 +42,9 @@ const SLICE = VALUE.slice(5, 9);   // occurs once in VALUE, so grep -o over the 
 const MARK = `[REDACTED:${NAME}]`;
 const FAILED = "Error: the tool failed (its message could not be checked).";
 const leaks = (s) => [...String(s)].some((c) => ALPHABET.includes(c));
+/** `text` without the pipe the model wrote: a footer, an ask prompt or an export that quotes the call's own pipe shows
+ *  the characters the model typed, which are not the page's. */
+const beyond = (text, pipe) => String(text).split(pipe).join("");
 const register = (value = VALUE) => _setRegistryForTest([{ name: NAME, value }]);
 register();
 
@@ -60,11 +63,12 @@ const bodyWith = (value = VALUE, n = 3) => `first line\nthe key is ${value} here
 
 const SRC = "a1b2c3f";
 /**
- * One `dereference` of a stored fetch_url pointer through `pipe`, in a loop given `pipeMask` (absent with `mask: null`).
+ * One `dereference` of a stored fetch_url pointer through `pipe`, in a loop given `pipeMask` (the worker's `maskSource`;
+ * absent with `mask: null`).
  * The pointer's whole is `whole`, read from the value store as the worker's run reads it.
  * @returns the DONE event, what the model was sent, the store, and what the worker's hook was handed
  */
-async function derefRun(whole, pipe, { mask = forModel } = {}) {
+async function derefRun(whole, pipe, { mask = maskSource } = {}) {
     const tokenStore = new TokenStore();
     tokenStore.note({ id: SRC, tool: "fetch_url", kind: "text", out: "preview", value: "whole-1", in: "{}", t: 1, step: 1, seq: 1 });
     const emits = [], sent = [], hook = [];
@@ -102,7 +106,8 @@ test("dereference: wc -c over a line holding the value counts its marker, so two
     const counts = [];
     for (const value of [VALUE, SHORT]) {
         register(value);
-        try { counts.push((await derefRun(bodyWith(value), "grep key | wc -c")).sent[0]); } finally { register(); }
+        // The piped output alone: the line above it describes the stored source (its size included), as every read does.
+        try { counts.push((await derefRun(bodyWith(value), "grep key | wc -c")).sent[0].split("\n\n")[1]); } finally { register(); }
     }
     assert.equal(counts[0], counts[1], `the count says nothing of the value's length: ${JSON.stringify(counts)}`);
     assert.ok(counts[0].includes(String(`the key is ${MARK} here`.length)), `the count is the masked line's: ${JSON.stringify(counts[0])}`);
@@ -139,7 +144,8 @@ test("dereference: a source with no registered value reads byte for byte as it d
 
 test("dereference: secrets that cannot be read fail the read closed: the failure sentence, no pipe run, no view minted", T, async () => {
     const r = await unreadable(() => derefRun(bodyWith(), `grep -o '${SLICE}'`));
-    assert.equal(r.sent[0], FAILED);
+    assert.ok(r.sent[0].startsWith(FAILED), `the failure sentence (the loop's own lines may follow it): ${JSON.stringify(r.sent[0])}`);
+    assert.ok(!leaks(r.sent[0]));
     assert.deepEqual(views(r.tokenStore), [], "nothing was stored from a read that could not be checked");
 });
 
@@ -152,15 +158,16 @@ test("UPGRADE: a whole a fetch stored raw before this change is masked before a 
 });
 
 test("dereference: neither export of the piped step holds a fragment of the value", T, async () => {
-    const r = await derefRun(bodyWith(), `grep key | sed 's/${VALUE.slice(4, 8)}//'`);
+    const pipe = `grep key | sed 's/${VALUE.slice(4, 8)}//'`;
+    const r = await derefRun(bodyWith(), pipe);
     const d = r.done;
     const session = { hash: "abc12345", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", config: {}, turns: [], task: "go", maxSteps: 3,
         steps: [{ step: 1, seq: 1, ts: 1, tool: "dereference", arguments: d.arguments, result: d.result, renderOut: d.renderOut, ...(d.modelResult ? { modelResult: d.modelResult } : {}) }],
         answers: [], summary: "" };
     const json = JSON.stringify(sessionToJson(session));
-    assert.ok(!leaks(json) && json.includes(MARK), "the JSON export shows the masked text");
+    assert.ok(!leaks(beyond(json, pipe)) && json.includes(MARK), "the JSON export shows the masked text");
     const { md } = serializeSession(session);
-    assert.ok(!leaks(md) && md.includes(MARK), "the Markdown export shows the masked text");
+    assert.ok(!leaks(beyond(md, pipe)) && md.includes(MARK), "the Markdown export shows the masked text");
 });
 
 test("a pointer read for code (derefPipe, the `ml` wire and the worker's read-only ml) is unchanged: it pipes the text it is given", () => {
@@ -176,7 +183,7 @@ const URL_ = "https://data.example/report.txt";
  * fetch_url over a fake `ml` whose fetch answers `body`, called with `args` and a context holding `mask` (none with
  * `mask: null`). Records what the reader model and the value store were given.
  */
-async function fetchRun(body, args, { mask = forModel } = {}) {
+async function fetchRun(body, args, { mask = maskSource } = {}) {
     const kept = [], asked = [];
     const ml = {
         defineTool: (t) => t,
@@ -191,13 +198,15 @@ async function fetchRun(body, args, { mask = forModel } = {}) {
 }
 
 test("fetch_url: grep -o over a slice of a registered value finds nothing, and no fragment reaches the model", T, async () => {
-    const r = await fetchRun(bodyWith(), { pipe: `grep -o '${SLICE}'` });
-    assert.ok(!leaks(r.text), JSON.stringify(r.text));
+    const pipe = `grep -o '${SLICE}'`;
+    const r = await fetchRun(bodyWith(), { pipe });
+    assert.ok(!leaks(beyond(r.text, pipe)), JSON.stringify(r.text));
 });
 
 test("fetch_url: sed deleting part of a registered value leaves its marker whole", T, async () => {
-    const r = await fetchRun(bodyWith(), { pipe: `grep key | sed 's/${VALUE.slice(4, 8)}//'` });
-    assert.ok(!leaks(r.text) && r.text.includes(MARK), JSON.stringify(r.text));
+    const pipe = `grep key | sed 's/${VALUE.slice(4, 8)}//'`;
+    const r = await fetchRun(bodyWith(), { pipe });
+    assert.ok(!leaks(beyond(r.text, pipe)) && r.text.includes(MARK), JSON.stringify(r.text));
 });
 
 test("fetch_url: wc -c and the pipe's footer count the marker, so two lengths of value read the same", T, async () => {
@@ -255,9 +264,10 @@ test("fetch_url: a piped body past the preview is kept masked, so the step's poi
 });
 
 test("fetch_url: ask over a piped body hands the reader the masked text", T, async () => {
-    const r = await fetchRun(bodyWith(), { pipe: `grep key | sed 's/${VALUE.slice(4, 8)}//'`, ask: "what is the key?" });
+    const pipe = `grep key | sed 's/${VALUE.slice(4, 8)}//'`;
+    const r = await fetchRun(bodyWith(), { pipe, ask: "what is the key?" });
     assert.equal(r.asked.length, 1);
-    assert.ok(!leaks(r.asked[0]) && r.asked[0].includes(MARK), JSON.stringify(r.asked[0]));
+    assert.ok(!leaks(beyond(r.asked[0], pipe)) && r.asked[0].includes(MARK), JSON.stringify(r.asked[0]));
 });
 
 // --- the worker wires both: the built worker, a run whose model pipes a page holding a registered value ---
@@ -306,18 +316,19 @@ async function hostRun(calls, body) {
     return { results, records };
 }
 
-test("the worker's fetch_url pipes the masked body: grep -o finds no fragment, and a kept line carries its marker, its count line and one record", T, async () => {
+test("the worker's fetch_url pipes the masked body: grep -o finds no fragment, and a kept line carries its marker and its count line, and each call has one record", T, async () => {
     const r = await hostRun([
         { name: "fetch_url", args: { url: "https://data.example/a", pipe: `grep -o '${SLICE}'` } },
         { name: "fetch_url", args: { url: "https://data.example/b", pipe: "grep key" } },
     ], bodyWith());
     assert.equal(r.results.length, 2, JSON.stringify(r.results));
-    assert.ok(!leaks(r.results[0]), `grep -o: ${JSON.stringify(r.results[0])}`);
+    assert.ok(!leaks(beyond(r.results[0], `grep -o '${SLICE}'`)), `grep -o: ${JSON.stringify(r.results[0])}`);
     assert.ok(!leaks(r.results[1]) && r.results[1].includes(MARK), `grep key: ${JSON.stringify(r.results[1])}`);
     assert.match(r.results[1], /\[1 secret redacted \(SEC\)/, "the count line the model read before this change is still there");
-    const forB = r.records.filter((e) => e.detail?.tool === "fetch_url" && e.detail?.names === NAME);
-    assert.equal(forB.length, 1, `one record for the call that held the value: ${JSON.stringify(r.records.map((e) => e.detail))}`);
-    assert.ok(!leaks(forB[0].key), "the record's key masks the value");
+    // Both sources held the value, so each call has its one record, whatever its pipe left of the marker.
+    const recs = r.records.filter((e) => e.detail?.tool === "fetch_url" && e.detail?.names === NAME);
+    assert.equal(recs.length, 2, `one record per call: ${JSON.stringify(r.records.map((e) => e.detail))}`);
+    for (const e of recs) assert.ok(!leaks(e.key) && e.key.includes(MARK), "the record's key masks the value");
 });
 
 test("the worker's dereference pipes the masked whole a fetch kept: grep -o finds no fragment", T, async () => {
