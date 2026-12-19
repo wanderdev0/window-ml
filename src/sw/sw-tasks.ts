@@ -16,7 +16,7 @@ import { tableOf } from "../table/table-data";
 import type { TableLike } from "../table/table-data";
 import type { CurrentSnapshot } from "../agent/current-context";
 import type { StepAsk } from "../contract";
-import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runHasNoTab, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
+import { bgRuns, isWorkerRun, onSessionRelease, runControllers, runInboxes, startingControllers, stepsByRun } from "./sw-runs";
 import { recordRunLog } from "./sw-run-log";
 import { PrivacyRefused, placementRefusal, placementText } from "./sw-privacy";
 import { PlacementRefused } from "../privacy-placement";
@@ -25,6 +25,7 @@ import { carryCuts, REGISTRY_NAME, shiftCuts, type RedactionCut } from "../secre
 import { storeText } from "./sw-values";
 import { capMinutes, clampDetachedMs, PY_LEASE_MAX_MS } from "../python/py-lease";
 import { tabNow } from "./top-frame";
+import { isNoTab } from "./no-tab";
 
 /** Where a task is. A detached call is `running`; `detached` is how it got here, not a status. */
 export type TaskStatus = "running" | "done" | "failed" | "cancelled" | "orphaned";
@@ -296,14 +297,15 @@ async function chainCount(runId: string): Promise<number> {
 
 /**
  * Whether a task of this run that finishes after the answer starts the run's next turn, as far as is known now: a run the
- * worker built, with a tab, the person's `taskNotifyOnly` off and the chain under `taskTurnChainMax` (`startTurnFor`'s
+ * worker built, with a tab (its live turn's, else its settled run's), the person's `taskNotifyOnly` off and the chain under `taskTurnChainMax` (`startTurnFor`'s
  * checks that hold from now to the finish unless the person acts). What only the finish can know (the tab closed, privacy
  * covering it, a page of ours, a chain slot another task took first) is docs/spec/ASYNC_CALLS.md's stated limit; the texts
  * name the tab. Read once per detached text and per await cut.
  * @param runId the run
  */
 export async function wakesOnFinish(runId: string): Promise<boolean> {
-    if (!isWorkerRun(runId) || !bgRuns.has(runId) || runHasNoTab(runId)) return false;
+    const tab = runInboxes.get(runId)?.tabId ?? bgRuns.get(runId)?.tabId;   // the live turn's, else the settled run's: a first turn has no bgRuns entry yet
+    if (!isWorkerRun(runId) || tab === undefined || isNoTab(tab)) return false;
     const [policy, used] = await Promise.all([turnPolicy(), chainCount(runId)]);
     return !policy.notifyOnly && used < policy.max;
 }

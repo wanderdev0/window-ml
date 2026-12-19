@@ -190,7 +190,8 @@ inbox at the next turn boundary, as a steer does, labelled with the id.
    page-built, busy, has no tab or sits on an extension page; each parks the result and logs `task`/`not-started` with its
    reason, and notify-only and the cap also say a transcript line. What a detached call is told follows the same checks
    (`wakesOnFinish`, `sw-tasks.ts`, four terms: the run is worker-built, it has a tab, `taskNotifyOnly` is off, and the
-   chain is under `taskTurnChainMax`). When all four hold, a `python_exec` or `ml.sh` Detached text opens with ending the
+   chain is under `taskTurnChainMax`; the tab is the live turn's, else the settled run's, so a worker-started run's first
+   turn counts). When all four hold, a `python_exec` or `ml.sh` Detached text opens with ending the
    turn ("while this tab stays open its finish starts your next turn"); otherwise it opens with "its finish does not start
    a turn in this run", the result read at the person's next message. An `exec` or `fetch_url` task gets neither: the
    answer cancels it (`turnBound`), so its text opens with that. Known limits, where the text said a turn would start and
