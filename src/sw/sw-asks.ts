@@ -523,7 +523,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                 : setTimeout(() => finish("timeout", NOBODY_ANSWERED), left);
             taskEnders.set(key, finish);
             // What a reader of the pending gates gets is the kept copy, with no `expiresAt`: `run.approvals` reaches the model.
-            const base = { key, runId, seq, step, tool: entry.kind, arguments: entry.facts, ts: raisedAt, routing: run.routing, askId: id, ...(ask.placement ? { placement: ask.placement } : {}) };
+            const base = { key, runId, seq, step, tool: entry.kind, arguments: entry.facts, ts: raisedAt, routing: run.routing, askId: id, ...(ask.placement ? { placement: ask.placement } : {}), task: { id: task.id, seq, step, localStep: row.localStep ?? seq } };
             const descriptor: PendingApprovalDescriptor = ask.consumer && facts.effects !== undefined
                 ? { ...base, consumer: ask.consumer, facts: facts as Record<string, unknown> & { effects: EffectsData } }
                 : { ...base, facts };
