@@ -129,14 +129,12 @@ of its own. Its requirements on that command:
 | Files row, stale | the row's kind column reads `no longer usable with this version, will be removed` |
 | Delete confirmation | `Delete the saved Python state (55 MB)? The session's variables are gone the next time it runs Python. Your files are not affected.` |
 | After an eviction for space | `Python state: removed on 3 Jan to free space` |
-| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `a registered secret was in memory`, `too large`, `not enough memory`, `turned off in Settings` |
-| Summary line, not saved, a hub client | `Python state: not saved`, with the same reasons except the secret one, which collapses to no reason |
+| Summary line, not saved, this browser | `Python state: not saved (<reason>)`, the reason one of: `a task was still running`, `too large`, `not enough memory`, `turned off in Settings` |
+| Summary line, not saved, a hub client | `Python state: not saved (<reason>)`, with the same reasons |
 | Summary line, refused | `Python state: could not be restored (<reason>)`: `the file was changed`, `this version differs`, `the layout differs` |
 
-The person may see the fine reason; the model never does (Conditions 4). Where the line is drawn for a hub client, the
-`secret` reason is left out of the answer, decided by the sender as `files.list` decides `detail`
-(`from.via === "this browser"`, `src/session/session-commands.ts`), never by a field of the command: it is shown only
-on this browser's own pages, the surface where the person manages their secrets. A skip leaves no
+The person may see the fine reason; the model never does (Conditions 4). No reason names a secret (there is no scan,
+Conditions 11), so a hub client's line reads as this browser's. A skip leaves no
 file, so the line's reason for one comes from the session's namespace record (`noteNsDropped`, `src/sw/sw-sessions.ts`),
 not from a listing.
 
@@ -226,10 +224,9 @@ Each is a test or a row a builder writes.
    check (below) alone. What is lost by design (open file objects, JS references, pending tasks) is stated once. The
    facts the line carries: `restored` with the time the image was taken, or `lost` with one reason from a CLOSED,
    coarse set: `not-saved` (no image was taken), `refused` (an image existed and failed a check), `removed` (evicted,
-   deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `secret`, `memory`,
+   deleted by the person, or archived), with no finer reason. The fine reasons (`pending-task`, `memory`,
    `size`, `setting-off`, `mac`, `build`, `layout`, `evicted`, `deleted`, `archived`) go only to the housekeeping log
-   and the person's summary line, never to the model, a page or a tool result: `secret` would tell a model that a
-   registered value reached its memory unfaked, an oracle on what the scrub misses. They plug into what exists: `nsLoss` and `dropNamespace`
+   and the person's summary line, never to the model, a page or a tool result. They plug into what exists: `nsLoss` and `dropNamespace`
    (`src/offscreen.ts`), `nsResetWords` (`src/python/ns-reset.ts`), `PY_HAS_RUN` for the resume divider. The wording is
    model-facing and goes to the coordinator with a bench check (`docs/spec/PROMPT_BUDGET.md`); this spec proposes no
    wording.
@@ -297,11 +294,26 @@ Each is a test or a row a builder writes.
       stored and exported stays what the model saw"). So a value a cell printed in a spelling no form matches is already
       in the session's history in that spelling; one a form matches is stored as its marker. The image is a new place
       only for values that stayed in memory unprinted, and for a split value a cell joined in memory.
-    - The scan, recommended and conditional. Before the image is written, scan the uncompressed heap for every
-      registered form with the matcher `/files` reads already use (`secret-fake.ts`); on a hit, no image (`secret`, to the
-      housekeeping log and the person only). Slice 0 measures its cost: if it takes more than a quarter of the take's
-      own time (copy plus compression), it is dropped and the residue above is a stated limit. A value held only as a
-      number is never found: a stated limit either way.
+    - No scan: a stated limit (decided 2026-12-19, Open point 8). An image can hold a registered value that stayed in
+      the heap unprinted in a spelling a form matches, or that a cell joined in memory from parts, and nothing looks for
+      it before the image is written. The image keeps the session's retention, stays on this device and is never in a
+      backup or sent to a hub (below), so such a value goes no further than the session that already held it. A value
+      held only as a number, or in a spelling no form matches, could not have been found by any scan. This spec once
+      proposed scanning the uncompressed heap for every registered form, with no image on a hit, kept only if it cost
+      under a quarter of the take's time. It is dropped for three reasons:
+      - Slice 0's figure does not decide it either way. It timed a naive byte loop over 200 generated values at 25–56%
+        of the gzip time (`notebooks/python-snapshot/data/chrome-compress.json`, field `scan`), not the product's
+        matcher at a session's real form count.
+      - The product's matcher, `secret-fake.ts`, cannot run over a whole heap as written. Its `byteString` widens
+        non-ASCII bytes to UTF-16, so it briefly needs about four times the heap's size (read from the code, not measured), which undoes the
+        chunked take.
+      - The scan cannot run where the image is taken. The real forms are never in the realm a cell reaches: every fake
+        is made outside the cell's interpreter (`src/python/table-fake.ts`: "an approved cell runs any Python"). A scan
+        in the Python worker would put every registered secret there.
+
+      Not built, and not planned: a scan on the receiving side (the offscreen document decompressing the image as it
+      arrives, testing only whether any form occurs over windows widened by `fakeOverlap`, and committing the image
+      only after a clean pass).
     - Never in a backup or the archive folder, never sent to a hub or another device (Conditions 1, the table's backup
       and hub rows). It is a rebuildable cache, and large.
 12. **Memory.** Copying a 241 MiB heap doubles the worker's memory for a moment (README, "What I could not establish";
@@ -330,8 +342,8 @@ Each is a test or a row a builder writes.
     byte of `restricted.c`'s allow tables, a wrong layout, a truncation, an image copied from another session) is
     refused by the MAC before any write; the same images with the MAC key known are refused by the guard where the
     layout differs; no page-started type, tool, `ml.*` member or dialect form deletes, renames or moves a `system/` entry; an
-    image of an outside-marked worker restores with the mark set; the model's line is identical whether the image was
-    skipped for a secret or for a pending task.
+    image of an outside-marked worker restores with the mark set; the model's line is identical whatever fine reason
+    an image was skipped for (a pending task, its size, too little memory, the setting).
 19. **Internals risk.** The route uses Pyodide internals that are not public API: `_api.serializeHiwireState`,
     `_module.__hiwire_set`, `LDSO`, `wasmTable`, `growMemory`, `FS.createStream` (README, "What a design would have to
     record and guarantee"). In the worker they must be captured before the lockdown strips them, as `_api.on_fatal`
@@ -414,7 +426,7 @@ housekeeping record; and no restore is attempted, even if the session runs Pytho
 5. Pending tasks: skip (recommended) or cancel.
 6. Compression: gzip through `CompressionStream`, or a wasm zstd as a new dependency (coordinator first).
 7. The quota figures (256 MiB per image, 1 GiB per profile) and the eviction order.
-8. The secret rule (scan, no image on a hit), kept only if slice 0 measures it under a quarter of the take's time.
+8. Decided 2026-12-19: no secret scan. What an image may hold is a stated limit (Conditions 11, "No scan").
 9. Whether `PYTHONHASHSEED` is removed from `os.environ` after the boot, so a cell cannot print it.
 10. The core's identity for the cheap check: a generated constant from `build.mjs` (recommended), or the lock plus a
     hashed wasm.
