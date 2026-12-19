@@ -36,7 +36,11 @@ const VALUE_CRLF = "©®°±µ§\r\n¶¤¦©®°";
 /** Values that END in a line separator: at the end of a ring, that separator is the one a tail drops. */
 const VALUE_END_NL = "°±µ§¶¤¦©®\n";
 const VALUE_END_CRLF = "µ§¶¤¦©®°\r\n";
-_setRegistryForTest([{ name: "SEC", value: VALUE }, { name: "SEC_NL", value: VALUE_NL }, { name: "SEC_CRLF", value: VALUE_CRLF }, { name: "SEC_END_NL", value: VALUE_END_NL }, { name: "SEC_END_CRLF", value: VALUE_END_CRLF }]);
+/** A value shorter than its marker and one longer: a cut that counts in scrubbed characters lands off the line start by
+ *  the difference, so a row with either on a kept line checks the line start is moved only off a value straddling it. */
+const VALUE_SHORT = "µ°µ°µ°µ°";
+const VALUE_LONG = "°§".repeat(20);
+_setRegistryForTest([{ name: "SEC_SHORT_ON_A_KEPT_LINE", value: VALUE_SHORT }, { name: "SEC_LONG", value: VALUE_LONG }, { name: "SEC", value: VALUE }, { name: "SEC_NL", value: VALUE_NL }, { name: "SEC_CRLF", value: VALUE_CRLF }, { name: "SEC_END_NL", value: VALUE_END_NL }, { name: "SEC_END_CRLF", value: VALUE_END_CRLF }]);
 
 // --- site 6: a task's tail over a ring the worker holds (exec, python_exec, a shell call's peek) ---
 
@@ -105,6 +109,33 @@ for (const [name, tail] of TAILS) {
             plainLeaks ||= leaks(forPerson(tail(ring, 20, 5000).text));
         }
         assert.ok(plainLeaks, "control: the plain tail drops the separator and leaves the rest of a value");
+    });
+
+    test(`${name}: a value shorter or longer than its marker on a kept line moves no line start: the tail keeps every kept line whole`, async () => {
+        const cut = await cutSnapshot();
+        for (const value of [VALUE_SHORT, VALUE_LONG]) {
+            for (const ring of [`line1\nuser=admin pass=${value} ok\nline3\n`, `line1\n${value} ok\nline3\n`, `line1\nkept\nline3 ${value}\n`]) {
+                const got = forPerson(tail(ring, 2, 8192, cut).text);
+                assert.equal(got, forPerson(tail(ring, 2, 8192).text), `${value.length} chars, ${JSON.stringify(ring)}: the same lines as the plain tail, which splits nothing here`);
+                assert.ok(!leaks(got), `no fragment: ${JSON.stringify(got)}`);
+            }
+        }
+        assert.ok(forPerson(tail(`line1\nuser=admin pass=${VALUE_SHORT} ok\nline3\n`, 2, 8192, cut).text).includes("user=admin pass=[REDACTED:SEC_SHORT_ON_A_KEPT_LINE] ok\nline3"), "the first kept line is whole");
+    });
+
+    test(`${name}: a value straddling the line start is dropped whole when a value longer than its marker sits on a later kept line`, async () => {
+        const cut = await cutSnapshot();
+        const ring = `x\nx\na${VALUE_NL}\nlater ${VALUE_LONG} one\nlater two\n`;
+        const out = forPerson(tail(ring, 3, 5000, cut).text);
+        assert.ok(!leaks(out), `the tail carries no fragment: ${JSON.stringify(out)}`);
+        assert.ok(out.includes("later [REDACTED:SEC_LONG] one\nlater two"), `the lines after the value are kept: ${JSON.stringify(out)}`);
+    });
+
+    test(`${name}: control: with no registered value, a mid-line text tail keeps the same lines with or without the cut`, async () => {
+        const cut = await cutSnapshot();
+        const ring = "line1\nuser=admin pass=plaintext ok\nline3\n";
+        assert.deepEqual(tail(ring, 2, 8192, cut), tail(ring, 2, 8192));
+        assert.ok(tail(ring, 2, 8192, cut).text.includes("user=admin pass=plaintext ok\nline3"));
     });
 
     test(`${name}: with nothing registered in the ring, the cut changes nothing`, async () => {
