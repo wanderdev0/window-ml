@@ -47,17 +47,12 @@ export function approvalMechanics({ grants, arrival, always, filesRule }: { gran
  * to something you read once. A dialog costs nothing until it is asked for and nothing after it is dismissed. The
  * control is deliberately not a warning colour: nothing is wrong, there is simply more to know.
  */
-export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule, rest, tips }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
+export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, filesRule }: { grants: boolean; decide: (ok: boolean, persist?: boolean, feedback?: string) => void; arrival?: "ask" | "deny"; dismissOnly?: boolean;
     /** The program a third answer, "Always allow", lists in `shellRevealsAllow` before approving; absent draws no such answer. */
     always?: { program: string; allow: () => void };
     /** A hiding rule's card (`filesRuleAnswers`): Approve reads "This session", and "Always" (approve with `persist`) is
      *  drawn only where the card offers it. */
-    filesRule?: { always: boolean };
-    /** A detached task's card (task-ask-card.tsx): a third answer, "Deny the rest", drawn before Deny; absent draws none. Not
-     *  `.no`: the first `.appr-btn.no` of a card is its plain Deny, everywhere a key or a test answers one. */
-    rest?: () => void;
-    /** Our own words for Approve, Deny and Deny the rest, each a `cursorTipOn` tip; absent, the buttons carry none. */
-    tips?: { approve: string; deny: string; rest?: string } }) {
+    filesRule?: { always: boolean } }) {
     const [why, setWhy] = useState(false);
     const [saying, setSaying] = useState(false);
     const note = useRef<HTMLTextAreaElement>(null);
@@ -79,13 +74,12 @@ export function ApprovalRow({ grants, decide, arrival, dismissOnly, always, file
                     <button class="appr-btn no" onClick={() => decide(false)}>End run</button>
                     <button class="appr-btn yes" onClick={() => decide(true)}>Go back</button>
                 </> : <>
-                {rest ? <button class="appr-btn task-ask-rest" {...(tips?.rest ? cursorTipOn(tips.rest) : {})} onClick={rest}>Deny the rest</button> : null}
                 <span class="appr-deny-wrap">
-                    <button class="appr-btn no" {...(tips ? cursorTipOn(tips.deny) : {})} onClick={() => decide(false)}>Deny</button>
+                    <button class="appr-btn no" onClick={() => decide(false)}>Deny</button>
                     <button class="appr-btn no appr-deny-more" aria-label="Deny with a message" aria-haspopup="dialog"
                         onClick={() => setSaying(true)}><IconChevron /></button>
                 </span>
-                <button class="appr-btn yes" {...(tips ? cursorTipOn(tips.approve) : {})} onClick={() => decide(true)}>{filesRule ? "This session" : "Approve"}</button>
+                <button class="appr-btn yes" onClick={() => decide(true)}>{filesRule ? "This session" : "Approve"}</button>
                 {filesRule?.always ? <button class="appr-btn yes remember appr-always" onClick={() => decide(true, true)}>Always</button> : null}
                 {grants ? <button class="appr-btn yes remember" onClick={() => decide(true, true)}>Keep</button> : null}
                 {always ? <button class="appr-btn yes remember appr-always" onClick={always.allow}>Always allow {always.program}</button> : null}
