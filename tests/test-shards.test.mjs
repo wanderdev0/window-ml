@@ -5,7 +5,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALL, GENRES } from "../scripts/test-genres.mjs";
@@ -144,9 +145,8 @@ test("the workflow is still named tests (merge-when-green gates on that name)", 
 test("unit-shard runs SHARD_COUNT shards, each its --shard=k/N slice, and uploads its timing file", () => {
     const job = jobBlock("unit-shard");
     assert.match(job, new RegExp(`shard: \\[${Array.from({ length: SHARD_COUNT }, (_, i) => i + 1).join(", ")}\\]`), "the matrix matches SHARD_COUNT");
-    assert.match(job, /--shard=\$\{\{ matrix\.shard \}\}\/3/);
-    assert.match(job, /npm test -- --shard=/);
-    assert.match(job, /--times-out=unit-times-\$\{\{ matrix\.shard \}\}\.jsonl/);
+    assert.match(job, /^\s*- run: npm test -- --shard=\$\{\{ matrix\.shard \}\}\/3 --times-out=unit-times-\$\{\{ matrix\.shard \}\}\.jsonl\s*$/m,
+        "the run step itself passes --shard and --times-out, not only the failure-summary echo");
     assert.match(job, /name: unit-times-\$\{\{ matrix\.shard \}\}/);
     assert.match(job, /fail-fast: false/);
 });
@@ -178,12 +178,76 @@ test("`test-shards.mjs list 1/3` prints exactly shard 1's files", () => {
     assert.deepEqual(printed, [...partition(ALL, SHARD_COUNT, loadWeights())[0]].sort());
 });
 
+test("`test.mjs --shard=k/3` runs shard k's files and no other, for every k", () => {
+    const bins = partition(ALL, SHARD_COUNT, loadWeights());
+    const dir = mkdtempSync(path.join(os.tmpdir(), "wml-shard-probe-"));
+    const probe = path.join(dir, "probe.cjs");
+    writeFileSync(probe, [
+        'const fs = require("node:fs");',
+        'if (process.env.SHARD_PROBE_OUT && process.execArgv.includes("--test")) {',
+        '    fs.writeFileSync(process.env.SHARD_PROBE_OUT, JSON.stringify(process.argv.slice(1)));',
+        '    process.exit(0);',
+        '}',
+    ].join("\n"));
+    try {
+        for (let k = 1; k <= SHARD_COUNT; k++) {
+            const out = path.join(dir, `shard-${k}.json`);
+            const env = { ...process.env, TEST_SLOT: "off", NODE_OPTIONS: `--require ${probe}`, SHARD_PROBE_OUT: out };
+            delete env.NODE_TEST_CONTEXT;
+            const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), `--shard=${k}/${SHARD_COUNT}`], {
+                cwd: ROOT, encoding: "utf8", timeout: 20000, env,
+            });
+            assert.equal(r.status, 0, `test.mjs --shard=${k}/${SHARD_COUNT} exited ${r.status}: ${r.stderr}`);
+            assert.match(r.stdout, new RegExp(`shard ${k}/${SHARD_COUNT}`), `the run labels itself as shard ${k}`);
+            const ran = JSON.parse(readFileSync(out, "utf8")).map((f) => f.replace(/^tests\//, ""));
+            assert.deepEqual([...ran].sort(), [...bins[k - 1]].sort(), `shard ${k} runs exactly its own files`);
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("`test.mjs --times-out=<path>` writes only the slim {file, name, ms} leaf rows from a real run", () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "wml-times-out-"));
+    try {
+        const out = path.join(dir, "times.jsonl");
+        const env = { ...process.env, TEST_SLOT: "off" };
+        delete env.NODE_TEST_CONTEXT;
+        const r = spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), "--files", "node-pin.test.mjs", `--times-out=${out}`], {
+            cwd: ROOT, encoding: "utf8", timeout: 30000, env,
+        });
+        assert.equal(r.status, 0, `test.mjs exited ${r.status}: ${r.stderr}`);
+        const lines = readFileSync(out, "utf8").trim().split("\n").filter(Boolean);
+        assert.ok(lines.length >= 1, "the written file has at least one leaf test row");
+        for (const line of lines) {
+            const row = JSON.parse(line);
+            assert.deepEqual(Object.keys(row).sort(), ["file", "ms", "name"], "only file, name and ms");
+            assert.equal(row.file, "tests/node-pin.test.mjs", "file is repo-relative");
+            assert.equal(typeof row.name, "string");
+            assert.ok(row.name.length > 0, "name is the leaf test's name");
+            assert.ok(Number.isFinite(row.ms) && row.ms >= 0, "ms is a finite non-negative number");
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test("test.mjs refuses a bad --shard, a missing --times-out value and --shard with --files before taking a slot", () => {
-    const run = (args) => spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), ...args], { cwd: ROOT, encoding: "utf8", timeout: 20000 });
-    for (const args of [["--shard=0/3"], ["--shard=4/3"], ["--shard=x/3"], ["--shard"], ["--times-out"], ["--times-out="], ["--shard=1/3", "--files", "a.test.mjs"]]) {
-        const r = run(args);
-        assert.notEqual(r.status, 0, `${args.join(" ")} should be refused`);
-        assert.match(r.stderr, /scripts\/test\.mjs:/, `${args.join(" ")} names the runner in the error`);
-        assert.doesNotMatch(`${r.stdout}${r.stderr}`, /waiting line|slot/, `${args.join(" ")} refuses before the queue`);
+    // No CI, TEST_SLOT=off or inherited ticket: those make acquire() skip the queue silently and hide a refusal
+    // that happened after it. A private TEST_SLOT_DIR keeps a moved refusal off the shared queue.
+    const dir = mkdtempSync(path.join(os.tmpdir(), "wml-slot-refuse-"));
+    const env = { ...process.env, TEST_SLOT_DIR: dir };
+    for (const k of ["CI", "GITHUB_ACTIONS", "TEST_SLOT", "TEST_SLOT_TICKET", "TEST_SLOT_JOBS", "NODE_TEST_CONTEXT"]) delete env[k];
+    try {
+        const run = (args) => spawnSync(process.execPath, [path.join(ROOT, "scripts", "test.mjs"), ...args], { cwd: ROOT, encoding: "utf8", timeout: 20000, env });
+        for (const args of [["--shard=0/3"], ["--shard=4/3"], ["--shard=x/3"], ["--shard"], ["--times-out"], ["--times-out="], ["--shard=1/3", "--files", "a.test.mjs"]]) {
+            const r = run(args);
+            assert.notEqual(r.status, 0, `${args.join(" ")} should be refused`);
+            assert.match(r.stderr, /scripts\/test\.mjs:/, `${args.join(" ")} names the runner in the error`);
+            assert.doesNotMatch(`${r.stdout}${r.stderr}`, /test-slot:/, `${args.join(" ")} refuses before the queue`);
+            assert.deepEqual(readdirSync(dir), [], `${args.join(" ")} touches no queue state`);
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
     }
 });
