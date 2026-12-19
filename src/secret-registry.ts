@@ -338,6 +338,24 @@ export function shiftCuts(cuts: readonly RedactionCut[] | undefined, by: number)
 }
 
 /**
+ * How many markers of each name a text shows that was built from a masked source (a pipe's output), each at most what
+ * the mask took from the source: a stage that repeats a marker does not raise the count. A forged marker of a name the
+ * mask did not take is never counted; one beside a real value of the same name is (a stated limit: the count does not
+ * follow which marker is the mask's through the pipe).
+ * @param text the piped text
+ * @param took the names and counts the mask took from the source
+ * @returns the names shown, each with a count above zero; a name with no marker left is absent
+ */
+export function shownCounts(text: string, took: Record<string, number>): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [name, n] of Object.entries(took)) {
+        const seen = text.split(`[REDACTED:${name}]`).length - 1;
+        if (seen > 0 && n > 0) out[name] = Math.min(seen, n);
+    }
+    return out;
+}
+
+/**
  * The line a scrub adds to a result: how many secrets were redacted and whose, never a value.
  * @param counts from a scrub
  * @returns `1 secret redacted (NAME)` or `3 secrets redacted (A, B)`, empty when nothing matched
