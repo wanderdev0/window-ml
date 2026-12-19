@@ -2309,7 +2309,7 @@ test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
     });
 
     test("6d: a same-origin iframe has no window.ml of its own and parent.ml.offerTools is held as the top document's offer, read by a person's run; a cross-origin iframe has nothing", async () => {
-        const { fake, site, ext, close } = await setup();
+        const { fake, site, ext, close } = await setup({ functionSurface: true });
         try {
             const topOrigin = site.origin("approved.test");
             await approveOrigin(ext.sw, topOrigin, { agents: null });
