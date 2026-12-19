@@ -10,6 +10,7 @@
 // Rendered by capability, like everything else here: a runtime offers "new chat" only where `capabilities.chat` says
 // it can, "new agent run" only where `capabilities.agent` does, and the tab picker only where `capabilities.tabs`
 // does. A phone talking to a headless box gets a chat form and no tabs, without this file knowing what a box is.
+import { useDraftKeys } from "./draft-marks";
 import type { ComponentChildren } from "preact";
 import { STEP_BUDGETS } from "../agent/step-budget";
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -42,11 +43,13 @@ export function startableOn(store: ChatStore, kind: StartKind): RuntimeInfo[] {
 /** The compose button, in the list's header and on the rail: it opens the start page (start-page.tsx), on Agent
  *  where some runtime can run one. Nothing at all where no runtime offers either kind. `icon` replaces the `+`. */
 export function StartMenu({ store, onPick, icon }: { store: ChatStore; onPick: (kind: StartKind) => void; icon?: ComponentChildren }) {
+    // The start page's box holding something not sent yet (the `start` draft) is said here, as a row says its own.
+    const draft = useDraftKeys().has("start");
     const kinds: StartKind[] = (["agent", "chat"] as const).filter((k) => startableOn(store, k).length > 0);
     if (!kinds.length) return null;
     return (
-        <button class="tt chat-start hbtn" aria-label="New session" onClick={() => onPick(kinds[0])}>
-            {icon ?? "+"}<span class="tt-pop" role="tooltip">New session</span>
+        <button class={`tt chat-start hbtn${draft ? " has-draft" : ""}`} aria-label={draft ? "New session, unsent draft" : "New session"} onClick={() => onPick(kinds[0])}>
+            {icon ?? "+"}{draft ? <span class="chat-start-draft" aria-hidden="true" /> : null}<span class="tt-pop" role="tooltip">{draft ? "New session · unsent draft" : "New session"}</span>
         </button>
     );
 }

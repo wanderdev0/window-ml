@@ -392,6 +392,13 @@ export const IconCompose = () => (
     </svg>
 );
 
+/** A pencil on its own: something typed and not sent yet (the session list's draft mark). IconCompose's pencil, alone. */
+export const IconPencil = () => (
+    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M15.6 4.6a2.3 2.3 0 0 1 3.3 3.3L9.6 17.2 5.5 18.5l1.3-4.1z" /><path d="M13.6 6.6l3.3 3.3" />
+    </svg>
+);
+
 /** Dock a panel to one side: a window outline with that side's band filled, DevTools' own "Dock side" glyphs. */
 export const IconDock = ({ side }: { side: "top" | "right" | "bottom" | "left" }) => {
     const band = { top: "M4.5 4.5h15v5h-15z", bottom: "M4.5 14.5h15v5h-15z", left: "M4.5 4.5h5v15h-5z", right: "M14.5 4.5h5v15h-5z" }[side];

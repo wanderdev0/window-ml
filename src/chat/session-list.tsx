@@ -10,7 +10,7 @@
 import { signal } from "@preact/signals";
 import { useRef, useEffect } from "preact/hooks";
 import type { SessionStatus, SessionKey, RuntimeInfo, SessionSummary } from "../session/session-host";
-import { IconChevron, IconHistory, IconPin, IconPlus, IconSearch, IconCompose, IconInbox } from "../sidebar/icons";
+import { IconChevron, IconHistory, IconPin, IconPlus, IconSearch, IconCompose, IconInbox, IconPencil } from "../sidebar/icons";
 import type { Status } from "../sidebar/store";
 import { Stamp, Dot, cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { ChatStore } from "./chat-store";
@@ -30,6 +30,7 @@ import { attentionOf, drawnGroups, editGroup, homeOf, leaveGroup, reorderGroup, 
 import { approvalsPending, STATUS_LABEL } from "./status-words";
 import { taskMarkText, TASK_MARK_TIP } from "./task-mark-text";
 import { SessionHoverCard } from "./session-summary";
+import { draftsWord, useDraftKeys } from "./draft-marks";
 
 /** The index's status as the panel's status dot draws it. A run stopped at its cap is `err` underneath (the reducer marks
  *  an answer `err` on `hitCap`), and is DRAWN amber, in the list and the transcript alike: it did not fail. */
@@ -67,7 +68,9 @@ function RuntimeHead({ store, rt, folded, onStart }: { store: ChatStore; rt: Run
 
 /** One session in the list, from its index row (the transcript is fetched only when it is opened). The row and its
  *  `⋮` are siblings in a wrapper rather than one inside the other, because a button cannot hold a button. */
-function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, reveal, runtimes }: { store: ChatStore; s: SessionSummary; rt: RuntimeInfo; active: boolean; unread: boolean; read: boolean; showRuntime?: boolean;
+function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, reveal, runtimes, draft }: { store: ChatStore; s: SessionSummary; rt: RuntimeInfo; active: boolean; unread: boolean; read: boolean; showRuntime?: boolean;
+    /** this session's composer holds something not sent yet (drafts.ts): a pencil before the time */
+    draft?: boolean;
     /** how many distinct runtimes the list shows, for the hover card: it names the machine from two */
     runtimes: number;
     /** mark it pinned, for a row OUTSIDE the Pinned group — where being in that group is the mark */
@@ -109,6 +112,9 @@ function IndexRow({ store, s, rt, active, unread, read, showRuntime, showPin, re
                         {showRuntime ? <span class="chat-row-rt">{rt.name}</span> : null}
                     </span>
                 </span>
+                {/* SOMETHING TYPED HERE AND NOT SENT (DRAFTS.md G1): before the time, where the eye reads the row's end.
+                    The phone's row has the same mark in the same place (mobile ListScreen). */}
+                {draft ? <span class="chat-row-draft" role="img" aria-label="Unsent draft" {...cursorTipOn("Unsent draft")}><IconPencil /></span> : null}
                 <Stamp ts={s.lastTs - offset} snap="right" />
             </button>
             <RowMenu store={store} s={s} rt={rt} title={title} />
@@ -201,7 +207,7 @@ function RuntimeSection({ rtId, shut, cross, children }: { rtId: string; shut: b
  * stored state. A FOLDED group says on its header what is running or unread inside, since the rows that would say it
  * are shut. Its rows are put in order, and carried out or in, as Pinned's are (`useReorder`).
  */
-function GroupSection({ d, row, unread, cross }: { d: DrawnGroup<SessionSummary>; row: (s: SessionSummary) => preact.VNode; unread: (s: SessionSummary) => boolean; cross: Cross }) {
+function GroupSection({ d, row, unread, draft, cross }: { d: DrawnGroup<SessionSummary>; row: (s: SessionSummary) => preact.VNode; unread: (s: SessionSummary) => boolean; draft: (s: SessionSummary) => boolean; cross: Cross }) {
     const g = d.group;
     const ref = useRef<HTMLElement>(null);
     useReorder(ref, (keys) => editGroups((all) => reorderGroup(all, g.id, keys)), { ...cross, group: g.id });
@@ -210,13 +216,14 @@ function GroupSection({ d, row, unread, cross }: { d: DrawnGroup<SessionSummary>
         unread,
     });
     const title = groupTitle(g);
-    const words = [at.live ? `${at.live} running` : "", at.unread ? `${at.unread} unread` : ""].filter(Boolean).join(", ");
+    const drafts = d.rows.filter(draft).length;
+    const words = [at.live ? `${at.live} running` : "", at.unread ? `${at.unread} unread` : "", draftsWord(drafts)].filter(Boolean).join(", ");
     return (
         <GroupBox color={g.color} title={title} count={d.rows.length} folded={g.folded}
             titleProps={cursorTipPlain(title, { delayMs: 550, onlyIf: (el) => el.scrollWidth > el.clientWidth + 1 })}
             label={`${title}, ${d.rows.length} session${d.rows.length === 1 ? "" : "s"}${g.folded && words ? `, ${words}` : ""}`}
             onToggle={() => editGroups((all) => editGroup(all, g.id, { folded: !g.folded }))}
-            badge={g.folded && (at.live || at.unread) ? <span class={`sg-attn ${at.live ? "live" : "unread"}`} data-attn={words} aria-hidden="true"><i /></span> : null}
+            badge={g.folded && (at.live || at.unread || drafts) ? <span class={`sg-attn ${at.live ? "live" : at.unread ? "unread" : "draft"}`} data-attn={words} aria-hidden="true">{at.live || at.unread ? <i /> : <IconPencil />}</span> : null}
             actions={<GroupMenuButton group={g} />} headProps={{ onContextMenu: groupContextMenu(g.id), onKeyDown: groupMenuKey(g.id) }}
             boxProps={{ ref, "data-group": g.id, "aria-label": `Group ${title}`, "aria-description": "Drag a row, or press Alt+Up or Alt+Down on it, to change the order. Alt+Down on the last row takes it out of the group." }}>
             {d.rows.map((s) => row(s))}
@@ -239,6 +246,7 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
     const folded = foldedRuntimes.value;
     const pins = pinned.value;
     const groups = sessionGroups.value;
+    const drafts = useDraftKeys();
     const rtOf = new Map(runtimes.map((rt) => [rt.id, rt]));
     const listScroll = useRef<HTMLDivElement>(null);
     useFadeEdges(listScroll);
@@ -267,7 +275,7 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
     const olderOn = (id: string) => sessions.filter((s) => s.id.runtime === id && home(s) === "older");
     const row = (s: SessionSummary, showRuntime = false, showPin = false, reveal?: number) => {
         const key = keyOf(s);
-        return <IndexRow key={key} store={store} s={s} rt={rtOf.get(s.id.runtime)!} active={activeKey === key} unread={isUnread(marks, key, s.status, s.lastTs, localTs(s, rtOf.get(s.id.runtime)), activeKey === key)} read={endingSeen(marks, key, s.status, s.lastTs)} showRuntime={showRuntime} showPin={showPin} reveal={reveal} runtimes={runtimes.length} />;
+        return <IndexRow key={key} store={store} s={s} rt={rtOf.get(s.id.runtime)!} active={activeKey === key} unread={isUnread(marks, key, s.status, s.lastTs, localTs(s, rtOf.get(s.id.runtime)), activeKey === key)} read={endingSeen(marks, key, s.status, s.lastTs)} showRuntime={showRuntime} showPin={showPin} reveal={reveal} runtimes={runtimes.length} draft={drafts.has(key)} />;
     };
     const revealed = shownOlder.value;
     return (
@@ -296,7 +304,7 @@ export function SessionList({ store, activeKey, narrow, onStart, gear, gearWide 
                 ) : null}
                 {/* Between Pinned and the machines, in the order they were made. A group with no row to draw (every member
                     pinned, up in "Needs you", on a runtime that is gone) is not drawn at all. */}
-                {drawn.map((d) => <GroupSection key={d.group.id} d={d} row={(s) => row(s, runtimes.length > 1)} unread={unreadOf} cross={cross} />)}
+                {drawn.map((d) => <GroupSection key={d.group.id} d={d} row={(s) => row(s, runtimes.length > 1)} unread={unreadOf} draft={(s) => drafts.has(keyOf(s))} cross={cross} />)}
                 {runtimes.map((rt) => {
                     const mine = sessions.filter((s) => s.id.runtime === rt.id && home(s) === "runtime");
                     const older = olderOn(rt.id);

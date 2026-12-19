@@ -123,6 +123,20 @@ html, body, #root { height: 100%; }
 .chat-task-mark { color: var(--fg-dim); }
 .chat-status.st-waiting { color: var(--notice); }
 .chat-status.st-error, .chat-status.st-cancelled, .chat-status.st-interrupted { color: var(--err); }
+/* A ROW WHOSE COMPOSER HOLDS SOMETHING NOT SENT (DRAFTS.md G1, `IndexRow`): a small faint pencil before the time, on
+   the title's line. Faint on purpose: it is a reminder, not news, so it must not read as the unread weight or a status. */
+.chat-row-draft { flex: 0 0 auto; display: inline-flex; align-items: center; margin: .28em 5px 0 6px; color: var(--fg-faint); }
+.chat-row-draft svg { display: block; }
+/* Where the row's time is not drawn (calm view under a mouse, any touch screen) the pencil stands alone at the row's
+   end: centred on the row like the `⋮` beside it, with no gap left where the time was (-8px takes back the row's gap
+   before the empty time). Up on the title's line it floated in the row's whitespace, out of line with the `⋮`. */
+@media (hover: hover) and (pointer: fine) { .chat.calm .chat-row-draft { align-self: center; margin: 0 -8px 0 6px; } }
+@media (hover: none) { .chat-row-draft { align-self: center; margin: 0 -8px 0 6px; } }
+/* The New button while the start page's box holds a draft (`StartMenu`): a small faint dot on its corner. */
+.chat-start.has-draft { position: relative; }
+.chat-start-draft { position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--fg-faint); box-shadow: 0 0 0 2px var(--panel); pointer-events: none; }
+/* A folded group holding drafts and nothing running or unread: the pencil in the badge's dot place. */
+.sg-attn.draft svg { display: block; color: var(--fg-faint); }
 /* Open approvals on a session in the list: the one thing on a phone that is waiting on the person holding it. */
 .chat-appr-badge { background: var(--notice); color: var(--notice-fg); border-radius: 999px; padding: 0 7px; font-weight: 600; }
 

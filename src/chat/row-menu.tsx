@@ -16,6 +16,7 @@ import { Dialog } from "../sidebar/dialog";
 import { mayCommand } from "./grants";
 import { MenuItem } from "./menu";
 import { addPin, dropPin, pinned } from "./view-mode";
+import { forgetDraft } from "../sidebar/drafts";
 import { forgetInGroups, GroupPage, GroupRows } from "./session-groups-ui";
 import { services } from "../sidebar/services";
 import { useDismissAt } from "../sidebar/use-dismiss";
@@ -182,7 +183,7 @@ export function DeleteConfirm({ store }: { store: ChatStore }) {
         setBusy(true);
         const r = await store.send({ type: "session.delete", session: c.s.id });
         // A failure is already a notice (ChatStore.send); the dialog closes either way rather than sitting on an error.
-        if (r.ok) { dropPin(key); forgetInGroups(key); }
+        if (r.ok) { dropPin(key); forgetInGroups(key); forgetDraft(key); }
         confirming.value = null;
     };
     return (

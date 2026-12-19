@@ -3,6 +3,7 @@
 // this same sheet, each with the page's `SessionChrome` for that session, so what is offered follows the page's rules
 // and never the app's guess.
 
+import { forgetDraft } from "./drafts";
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { Alert, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
@@ -60,7 +61,7 @@ export const SessionActions = forwardRef<SessionActionsHandle, { chrome: Session
             if (!c) return;
             Alert.alert("Delete this session?", `“${c.title}” is deleted on ${c.runtimeName}, for every device.`, [
                 { text: "Keep it", style: "cancel" },
-                { text: "Delete", style: "destructive", onPress: () => { close(); void e.remove(c.key).then((r) => { if (r.ok) onDeleted?.(); }); } },
+                { text: "Delete", style: "destructive", onPress: () => { close(); void e.remove(c.key).then((r) => { if (r.ok) { forgetDraft(c.key); onDeleted?.(); } }); } },
             ]);
         };
         // The capture opens full size when it arrives; a refusal (the tab is in the background, say) is the page's notice.

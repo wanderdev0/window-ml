@@ -79,7 +79,7 @@ Rulings:
 | Images and files past the 50 MB cap | the least recently saved key's images and files; never text |
 | Privacy mode covering a tab | the HUD draft is never written (no key) |
 | The phone OS clearing the app's cache under low storage (from PR 3) | the phone's draft photos; never text |
-| Session deleted on this device | its draft (new: today it is orphaned; `forgetDraft` beside `dropPin`) |
+| Session deleted on this device | its draft (`forgetDraft`, beside `dropPin` on the page and after the phone's delete) |
 
 Nothing else loses a draft: not a reload, a crash, a kill, the worker being evicted, the hub or the runtime being
 unreachable, a timeout, or an error answer.
@@ -90,11 +90,16 @@ A row whose session holds a draft shows a small pencil mark (the "draft" glyph, 
 panel tooltip "Unsent draft". It shows when the key has non-blank text, an image, a file, or a held send. A folded
 group's header counts it like unread ("1 draft"). The `start` draft marks the New button the same way.
 
-Implementation: both stores gain `draftKeys(): ReadonlySet<string>` and `onDraftsChanged(cb)`, fired on every save
-whose has-a-draft value flips, on a restore and on a held send's outcome. The phone's in-memory Map stops being
-private behind `draftOf`. The web list subscribes in `session-list.tsx` (`IndexRow`), the phone in `ListScreen.tsx`.
+Implementation: both stores have `draftKeys(): ReadonlySet<string>` (the same set until a mark flips, so it is
+compared by identity) and `onDraftsChanged(cb)`, fired only when a key's has-a-draft value flips: a save, a held send
+written or answered, a restore, the page's `storage` event from another tab, and `forgetDraft`. The page's list reads
+it through `useDraftKeys` (`draft-marks.ts`) in `session-list.tsx` (`IndexRow`, `GroupSection`) and `StartMenu`; the
+phone's in `ListScreen.tsx`. In the page's calm view the row's time is not drawn, so the pencil stands alone at the
+row's end. The New button's mark is a small faint dot on its corner (the button is already a pencil). The phone has
+no session groups yet, so it has no group count.
 
-Shane decides the look; the pencil before the time is the proposal, shown in the gallery before the PR opens.
+A row's accessible name carries "unsent draft" (the phone's row label; the page's pencil is an image named "Unsent
+draft"), so a screen reader hears it without the tooltip.
 
 ## The phone app's recovery (G2 to G5)
 

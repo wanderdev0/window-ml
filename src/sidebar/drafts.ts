@@ -51,6 +51,11 @@ const files = new Map<string, SentFile[]>();
 const heldFiles = new Map<string, SentFile[]>();
 // state: plumbing (who hears of a restore)
 const listeners = new Set<(key: string) => void>();
+// state: plumbing (who hears that a key gained or lost its draft: the list's marker)
+const markListeners = new Set<() => void>();
+// state: cache (the keys that hold a draft, built from storage on first ask and kept by `remark`; replaced, never
+// mutated, so a reader can compare it by identity)
+let marked: ReadonlySet<string> | null = null;
 
 // --- the IndexedDB copy of the images ---
 
@@ -189,6 +194,7 @@ function restore(): void {
         for (const k of changedFiles) persist(FIL + k, k, packFiles(files.get(k) ?? []));
         for (const [key, ids] of pendingDead) claimHeld(key, ids);
         pendingDead.clear();
+        for (const k of changed) remark(k);
         for (const k of changed) for (const cb of listeners) { try { cb(k); } catch { /* a listener's fault is its own */ } }
     });
     // If the read itself failed the memory simply stays as it is.
@@ -214,6 +220,7 @@ function claimHeld(key: string, ids: string[]): void {
         persist(FIL + key, key, packFiles(files.get(key)!));
     }
     for (const r of [...recs, ...frecs]) persist(r.id, "", []);
+    remark(key);
     // Not inside the caller: it may be a render.
     queueMicrotask(() => { for (const cb of listeners) { try { cb(key); } catch { /* a listener's fault is its own */ } } });
 }
@@ -234,6 +241,74 @@ function write(k: string, v: unknown): void {
         if (v == null || v === "" || (Array.isArray(v) && !v.length)) localStorage.removeItem(k);
         else localStorage.setItem(k, JSON.stringify(v));
     } catch { /* storage unavailable: the draft lasts this page */ }
+    const key = keyOfStorage(k);
+    if (key != null) remark(key);
+}
+
+/** The draft key a storage key belongs to (`wml-draft:<key>` or `wml-sending:<key>`), or null for any other. */
+function keyOfStorage(k: string): string | null {
+    return k.startsWith(DRAFT) ? k.slice(DRAFT.length) : k.startsWith(SENDING) ? k.slice(SENDING.length) : null;
+}
+
+/** Whether `key` holds a draft: non-blank text, an image, a file, or a send with no answer yet (DRAFTS.md G1). */
+function hasDraft(key: string): boolean {
+    const text = read<unknown>(DRAFT + key);
+    const held = read<unknown>(SENDING + key);
+    return (typeof text === "string" && !!text.trim()) || !!images.get(key)?.length || !!files.get(key)?.length || (Array.isArray(held) && held.length > 0);
+}
+
+/** Every key that holds a draft, read from storage and memory. */
+function scanMarked(): Set<string> {
+    const keys = new Set<string>([...images.keys(), ...files.keys()]);
+    try {
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = keyOfStorage(localStorage.key(i) ?? "");
+            if (key != null) keys.add(key);
+        }
+    } catch { /* storage unavailable: memory is all there is */ }
+    return new Set([...keys].filter(hasDraft));
+}
+
+/** Bring `key`'s mark up to date, and tell the listeners if it flipped. */
+function remark(key: string): void {
+    if (!marked) return;   // nobody has asked yet: the first `draftKeys` reads it all
+    const on = hasDraft(key);
+    if (on === marked.has(key)) return;
+    const next = new Set(marked);
+    if (on) next.add(key); else next.delete(key);
+    marked = next;
+    for (const cb of markListeners) { try { cb(); } catch { /* a listener's fault is its own */ } }
+}
+
+/**
+ * The keys that hold a draft (DRAFTS.md G1: non-blank text, an image, a file, or a held send), for the list's pencil
+ * mark. The same set until a key's mark flips, so it can be compared by identity.
+ */
+export function draftKeys(): ReadonlySet<string> {
+    marked ??= scanMarked();
+    return marked;
+}
+
+/** Call `cb` whenever a key gains or loses its draft (a save, a send held or answered, a restore, another tab's
+ *  write, `forgetDraft`). Returns the unsubscribe. */
+export function onDraftsChanged(cb: () => void): () => void {
+    markListeners.add(cb);
+    return () => { markListeners.delete(cb); };
+}
+
+/** Drop everything kept for `key`: its text, images, files and held sends. For a session deleted on this device, whose
+ *  draft would otherwise sit in storage with no row to show it. */
+export function forgetDraft(key: string): void {
+    const held = read<Held[]>(SENDING + key) ?? [];
+    write(DRAFT + key, "");
+    write(SENDING + key, []);
+    saveDraftImages(key, []);
+    saveDraftFiles(key, []);
+    for (const h of Array.isArray(held) ? held : []) {
+        if (typeof h?.id !== "string") continue;
+        heldImages.delete(h.id); heldFiles.delete(h.id); storedHeld.delete(h.id); storedHeldFiles.delete(h.id);
+        persist(HELD + h.id, "", []); persist(HELDF + h.id, "", []);
+    }
 }
 
 /** Put text that did not get through in front of what the box holds now, a blank line between. */
@@ -273,6 +348,7 @@ export function saveDraftImages(key: string, imgs: string[]): void {
     if (imgs.length) images.set(key, imgs);
     else images.delete(key);
     persist(IMG + key, key, imgs);
+    remark(key);
 }
 
 /** The box's attached text files for `key`: the memory's, which the IndexedDB copy fills in shortly after load. */
@@ -287,6 +363,7 @@ export function saveDraftFiles(key: string, fs: readonly SentFile[]): void {
     if (fs.length) files.set(key, [...fs]);
     else files.delete(key);
     persist(FIL + key, key, packFiles(fs));
+    remark(key);
 }
 
 /** Call `cb(key)` when a failed send has put text back for `key`. Returns the unsubscribe. */
@@ -324,5 +401,8 @@ export async function sendHeld(key: string, text: string, imgs: string[], send: 
     if (attached.length) { heldFiles.delete(id); persist(HELDF + id, "", []); }
     return r;
 }
+
+// Another tab's save or send changes this tab's marks too: localStorage tells every other page of the origin.
+try { addEventListener("storage", (e: StorageEvent) => { if (e.key == null) { if (marked) { marked = scanMarked(); for (const cb of markListeners) cb(); } } else { const key = keyOfStorage(e.key); if (key != null) remark(key); } }); } catch { /* no window: a worker or a test */ }
 
 restore();

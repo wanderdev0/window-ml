@@ -5098,3 +5098,30 @@ test("pause marks, upgrade: an ask stored with no site, or with a field this bui
         expect(errors).toEqual([]);
     }
 });
+
+// --- the draft mark: a session holding unsent text says so on its list row (docs/spec/DRAFTS.md, G1) ---
+
+test("phone: a session holding unsent text is marked on its list row, and the mark goes when the box is cleared @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
+    const box = page.locator(".composer .cinput");
+    const mark = row(page, CHAT).getByRole("img", { name: "Unsent draft" });
+    await box.fill("not sent yet");
+    await page.locator(".chat-sheet-back").click();
+    await expect(mark).toBeVisible();
+    // Only that row: no other session holds a draft.
+    await expect(page.locator(".chat-row-draft")).toHaveCount(1);
+    await page.reload();
+    await expect(mark).toBeVisible();
+    await row(page, CHAT).click();
+    await box.fill("");
+    await page.locator(".chat-sheet-back").click();
+    await expect(page.locator(".chat-row-draft")).toHaveCount(0);
+    // The start page's box is the New button's draft.
+    const start = page.getByRole("button", { name: /^New session/ });
+    await expect(start).toHaveAccessibleName("New session");
+    await page.evaluate(() => localStorage.setItem("wml-draft:start", JSON.stringify("a task for later")));
+    await page.reload();
+    await expect(start).toHaveAccessibleName("New session, unsent draft");
+    expect(errors).toEqual([]);
+    await page.close();
+});
