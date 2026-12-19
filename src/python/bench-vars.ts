@@ -19,7 +19,9 @@ import { PY_VAR_REPR_FAILED, PY_VAR_REPR_GRACE_MS, PY_VAR_REPR_MAX, PY_VAR_REPR_
  * Time is bounded by `sys.monitoring`: past the deadline a callback on a call or loop jump raises ONCE, then nothing raises for
  * `PY_VAR_REPR_GRACE_MS` so the person's `finally` and context-manager exits put back what they changed, then every call and
  * jump raises, so a `__repr__` that swallows the exception in a loop still ends. A value whose deadline fired is the placeholder
- * even if its repr returned in the grace. A cleanup slower than the grace is still cut; a single call into C is not interruptible. The tool id (3, else 4) is
+ * even if its repr returned in the grace. A cleanup slower than the grace is still cut, and in this core (CPython 3.14.2, gh-152375)
+ * a raise at a loop jump skips the handlers of that loop's own frame, so only cleanup outside it runs; a single call into C is not
+ * interruptible. The tool id (3, else 4) is
  * taken and freed in a `finally`; when neither is free there is no bound, so every value is `PY_VAR_REPR_FAILED`.
  * @param values whether to compute values at all (the bench's own tab; a run's manifest is names and types only)
  * @param hide names that are not the person's (the prelude's)
