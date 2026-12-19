@@ -31,6 +31,9 @@ interface BeforeRow {
     orig?: string;
     kept: boolean;
     shared: boolean;
+    /** When the cell first touched the path, in this store's touch order: the order a close reads ties in, which no name
+     *  decides. Absent on a row an older build wrote (read as 0). */
+    seq?: number;
 }
 
 /** One scope's running total of kept bytes. */
@@ -98,8 +101,8 @@ export const OPEN_BLOCKED_MS = 5_000;
 export interface CellSide { existed: boolean; size: number; version?: string; blob?: Blob }
 
 /** A file a cell touched (relative to `agent/`), with both sides; `shared` when another cell, or a writer with no cell,
- *  touched it while this cell was open. */
-export interface CellTouched { path: string; before: CellSide; after: CellSide; shared: boolean }
+ *  touched it while this cell was open; `seq` its place in the order the cell first touched its files. */
+export interface CellTouched { path: string; before: CellSide; after: CellSide; shared: boolean; seq: number }
 
 /** The most discard notes one session keeps: the newest win. */
 export const LOST_KEPT = 50;
@@ -133,6 +136,7 @@ export class AgentFiles {
     private readonly now: () => number;
 
     private readonly blockedMs: number;
+    private touchSeq = 0;   // state: plumbing — orders first touches; a cell's rows are dropped when the document restarts
 
     constructor(o: { idb?: IDBFactory; dbName?: string; now?: () => number; blockedMs?: number } = {}) {
         // Resolved at the first open, not here: a realm without IndexedDB may still build the reader that holds this.
@@ -288,7 +292,7 @@ export class AgentFiles {
             if (shared) for (const r of rows) if (!r.shared) before.put({ ...r, shared: true } satisfies BeforeRow);
             for (const scope of scopes) {
                 if (mine.has(scope)) continue;
-                const row: BeforeRow = { session, scope, path: p, existed: !!n, size: n?.size ?? 0, kept: false, shared };
+                const row: BeforeRow = { session, scope, path: p, existed: !!n, size: n?.size ?? 0, kept: false, shared, seq: this.touchSeq++ };
                 if (n?.version) row.version = n.version;
                 if (n?.blob) row.orig = n.blob;
                 before.put(row);
@@ -452,9 +456,10 @@ export class AgentFiles {
                 if (n.version) after.version = n.version;
                 if (n.blob) { const blob = await done(tx.objectStore(BLOBS).get(n.blob)) as Blob | undefined; if (blob) after.blob = blob; }
             }
-            out.push({ path: r.path, before: b, after, shared: r.shared });
+            out.push({ path: r.path, before: b, after, shared: r.shared, seq: r.seq ?? 0 });
         }
-        return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+        // In the order the cell first touched them: never the real path's, which would order names a mask hides.
+        return out.sort((x, y) => x.seq - y.seq);
     }
 
     /**

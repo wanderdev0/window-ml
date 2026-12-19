@@ -618,9 +618,13 @@ test("when the budget runs out partway, the file that pays is the later one in M
     const sec = `${VALUE}.txt`, plain = "m.txt";   // real order: "m.txt" < "sk-live…"; masked: "[REDACTED:K].txt" < "m.txt"
     assert.ok(plain < sec && `${MASKED}.txt` < plain, "the fixture: the two orders differ");
     const filler = Array.from({ length: 7 }, (_, i) => `f${i}.txt`);
-    for (const nm of [sec, plain, ...filler]) await write(ch, [[nm, body(BEFORE_FILE_MAX - 1024)]]);
+    // Each file is about half a MiB on each side: the store keeps every before copy (about 4.5 MiB), and the close's
+    // BEFORE_CELL_MAX across both sides (about 1 MiB a file) runs out at the ninth file it reads, so only the close decides.
+    const half = BEFORE_FILE_MAX / 2 - 1024;
+    assert.ok(9 * half <= BEFORE_CELL_MAX && 8 * 2 * half <= BEFORE_CELL_MAX && 9 * 2 * half > BEFORE_CELL_MAX, "the fixture: only the close's budget binds, at the ninth file");
+    for (const nm of [sec, plain, ...filler]) await write(ch, [[nm, body(half)]]);
     const scope = ch.cellOpen();
-    for (const nm of [sec, plain, ...filler]) await write(ch, [[nm, "n\n"]]);
+    for (const nm of [sec, plain, ...filler]) await write(ch, [[nm, "x".repeat(half - 1) + "\n"]]);
     const edits = await ch.cellClose(scope);
     const m = byPath(edits);
     const stat = (name) => m[`agent/${name}`]?.stat;

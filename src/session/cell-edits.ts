@@ -30,7 +30,7 @@ export interface CellEdit {
     rows?: DiffRow[];
 }
 
-/** What a cell changed, in path order. */
+/** What a cell changed, in the order of its masked paths. */
 export interface CellEdits { files: CellEdit[] }
 
 /** True when two sides hold the same bytes (both read, same length, same content). */
@@ -93,16 +93,19 @@ function isHidden(hidden: (path: string) => boolean, path: string): boolean {
  * differ; a shared, large, over-budget or binary file, or a differing middle over `DIFF_MAX_LINES` lines, gives sizes only.
  * @param inputs the touched files
  * @param o the session's forms with their fakes, and the hide rule over paths relative to `/files/`
- * @returns the edits in path order
+ * @returns the edits in the order of their masked paths, ties in the order given
  */
 export function cellEdits(inputs: readonly EditInput[], o: { forms: readonly FakedForm[]; hidden: (path: string) => boolean }): CellEdits {
     const files: CellEdit[] = [];
-    for (const inp of [...inputs].sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))) {
+    // In the order of the MASKED paths, ties in the order given: the real path's order would tell where a hidden part of
+    // a name sorts.
+    const keyed = inputs.map((inp) => ({ inp, k: maskName(inp.path, o.forms) }));
+    for (const { inp, k } of keyed.sort((x, y) => (x.k < y.k ? -1 : x.k > y.k ? 1 : 0))) {
         if (isHidden(o.hidden, inp.path)) continue;
         const { before, after } = inp;
         if (!before.existed && !after.existed) continue;
         if (before.existed && after.existed && sameBytes(before, after)) continue;
-        const edit: CellEdit = { path: maskName(inp.path, o.forms), change: !before.existed ? "new" : !after.existed ? "deleted" : "edited" };
+        const edit: CellEdit = { path: k, change: !before.existed ? "new" : !after.existed ? "deleted" : "edited" };
         if (before.existed) edit.before = before.size;
         if (after.existed) edit.after = after.size;
         const sides = [before, after].filter((x) => x.existed);

@@ -90,8 +90,8 @@ test("imitation: a path holding ', ], ;, a newline and `[files:` cannot close th
     assert.equal(l.split("\n").length, 1);
     // outside the quoted paths the line is exactly the frame: one `[files:`, the entries and their separator
     const outside = l.replace(/'[^']*'/g, "''");
-    assert.equal(outside, "[files: edited '' (+0 -1); deleted '']");
-    assert.equal(outside.split("[files:").length - 1, 1);
+    assert.equal(outside, "[files: edited '' (+0 -1); deleted '']", "the imitation property: no name closes its quote, so the entries outside the quotes are exactly the cell's");
+    assert.equal(outside.split("[files:").length - 1, 1, "the imitation property: exactly one `[files:` stands outside the quotes (`[` and `]` inside a name are left unescaped)");
 });
 
 // --- order and cap ---
