@@ -195,6 +195,21 @@ test("a real ml.sh detach in a worker-built run on its tab is told its finish st
     await endTasks("run-sh-nowake");
 });
 
+test("a lease shorter than the storage reads still tells a worker run on its tab that its finish starts the next turn", T, async () => {
+    const { bgRuns } = await import("../src/sw/sw-runs.ts");
+    const host = slowHost();
+    bgRuns.set("run-sh-slow-wake", { p: { runId: "run-sh-slow-wake", builtBy: "worker" }, tabId: 7, messages: [] });
+    liveRun("run-sh-slow-wake");
+    syncDelayMs = 80;
+    try {
+        const r = await shRun(ctxFor("run-sh-slow-wake"), [["ls"], { expectMs: 30 }]);
+        assert.match(r.error, /^Detached: ml\.sh detached as task t[0-9a-f]{6}\. If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn/);
+    } finally { syncDelayMs = 0; }
+    host.finish();
+    await endTasks("run-sh-slow-wake");
+    bgRuns.delete("run-sh-slow-wake");
+});
+
 test("a detached ml.sh task outlives the answer (no turnBound), the clause the task tool's description gives it", T, async () => {
     const { turnTasksRunning } = await import("../src/sw/sw-tasks.ts");
     const host = slowHost();

@@ -318,6 +318,16 @@ test("a worker run's first turn, live on its tab and not yet settled once, is a 
     runInboxes.delete(runId); workerRunsStarting.delete(runId);
 });
 
+test("a run that settled with no tab and is started again on a tab is a wake: the live turn's tab is read before the settled run's", T, async () => {
+    reset();
+    const w = world({ tabId: -1 });
+    runInboxes.set(w.runId, { tabId: 7, queue: [] });   // the new turn, live on tab 7
+    assert.equal(await wakesOnFinish(w.runId), true);
+    runInboxes.delete(w.runId);
+    assert.equal(await wakesOnFinish(w.runId), false, "settled with no tab again, no wake");
+    await endTasks(w.runId);
+});
+
 test("no wake is promised for a page-built run", T, async () => {
     reset();
     const w = world({ builtBy: "page" });
