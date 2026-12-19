@@ -13,7 +13,7 @@ import * as Haptics from "expo-haptics";
 import * as Sharing from "expo-sharing";
 import { Directory, File, Paths } from "expo-file-system";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
-import { encode, parseToNative, type AttentionRow, type BridgeAccount, type PairingCall, type PairingInfo, type RuntimeStorageView, type SessionChrome, type ToWeb } from "../../src/native/bridge";
+import { encode, parseToNative, type AttentionRow, type BridgeAccount, type PairingCall, type PairingInfo, type ResumeTarget, type RuntimeStorageView, type SessionChrome, type ToWeb } from "../../src/native/bridge";
 import { syncReminders, useNotices } from "./notify";
 import type { HostStatus, ListedSession, ModelChoice, RuntimeInfo, SessionSummary, TabGroupInfo, TabInfo } from "../../src/session/session-host";
 import { EMBED } from "./generated/embed";
@@ -61,8 +61,8 @@ export interface EmbedApi extends EmbedState {
     send(key: string, text: string, images?: string[]): Promise<{ ok: boolean; error?: string }>;
     /** Start a chat, or an agent on `target`; resolves with the new session's key, or the reason it did not start. */
     start(o: { runtime: string; kind: "chat" | "agent"; text: string; model?: string; images?: string[]; target?: AgentTargetPick }): Promise<{ ok: boolean; error?: string; session?: string }>;
-    /** Pick a saved run back up on a page: resolves with whether the runtime took it. */
-    resumeRun(key: string, target: AgentTargetPick): Promise<{ ok: boolean; error?: string }>;
+    /** Pick a saved run back up on a page, or with no tab: resolves with whether the runtime took it. */
+    resumeRun(key: string, target: ResumeTarget): Promise<{ ok: boolean; error?: string }>;
     /** What a runtime keeps, in the page's words; `storage` is null when it would not say (`error` why). */
     storage(runtime: string): Promise<{ storage: RuntimeStorageView | null; error?: string }>;
     /** A runtime's open tabs, for an agent's target; `tabs` is null when it would not say. */

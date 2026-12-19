@@ -326,7 +326,7 @@ test("PagePick: a run with a tab opens the picker only with detachTab, and only 
 // --- the "No tab" tip states the release figure the runtime reports (`capabilities.releaseGraceMin`) ---
 
 test("noTabTipDetach: the figure in minutes, one minute, at once, and the old text when absent", async () => {
-    const { noTabTipDetach } = await import("../src/chat/tab-picker.tsx");
+    const { noTabTipDetach } = await import("../src/chat/page-pick.ts");
     const OPEN = "The run leaves its tab, which stays open as it is. Its next turn runs with no page: Python, fetching URLs, this session's files and tasks still work; it cannot read or act on a page until you bring it to a tab.";
     const OLD = OPEN + " If no one talks to it for a while, its Python names and saved values are let go; its transcript is kept.";
     assert.equal(noTabTipDetach(10), OPEN + " If no one talks to it for 10 minutes, its Python names and saved values are let go; its transcript is kept.");
@@ -336,7 +336,7 @@ test("noTabTipDetach: the figure in minutes, one minute, at once, and the old te
 });
 
 test("the picker's No tab note carries the runtime's release figure", async () => {
-    const { noTabTipDetach } = await import("../src/chat/tab-picker.tsx");
+    const { noTabTipDetach } = await import("../src/chat/page-pick.ts");
     const noteFor = async (caps) => {
         const rt = runtime("local", { capabilities: { chat: true, agent: true, tabs: true, detachTab: true, ...caps } });
         let pick;

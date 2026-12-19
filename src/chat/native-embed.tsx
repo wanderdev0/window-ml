@@ -19,7 +19,7 @@ import { bridgeArchive } from "../native/archive-bridge";
 import type { EventCache } from "./event-cache";
 import { searchBridge } from "../native/search-bridge";
 import { Keyring } from "../hub/keyring";
-import { agentTarget, attentionForApp, runtimeStorage, sessionChrome, startableFor } from "../native/snapshot";
+import { agentTarget, attentionForApp, resumeTarget, runtimeStorage, sessionChrome, startableFor } from "../native/snapshot";
 import type { PairingApi } from "../pairing/api";
 import type { CertState } from "./attention";
 import { certReminders } from "./reminders";
@@ -378,10 +378,10 @@ export function runEmbed(host: SessionHost, opts: { account: BridgeAccount | nul
                     : { type: "tabsResult", id: m.id, tabs: null, groups: [], withheld: 0, error: r.error.message || r.error.code });
                 return;
             }
-            // The same check as a new agent's target: a run is picked up only on a page the app named properly.
+            // The same check as a new agent's target, or no tab: a run is picked up only where the app named properly.
             case "resumeRun": {
                 const id = parseSessionKey(m.key);
-                const target = agentTarget(m.target);
+                const target = resumeTarget(m.target);
                 if (!id || !target) {
                     const error = !id ? "That is not a session." : "A new tab opens a web page: give an address starting https://, or leave it empty.";
                     post({ type: "notice", text: error, tone: "error" });

@@ -6,9 +6,10 @@
 import { forwardRef, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import type { BottomSheetModal } from "@gorhom/bottom-sheet";
-import { Check, Plus } from "lucide-react-native";
+import { Ban, Check, Plus } from "lucide-react-native";
 import type { TabGroupInfo, TabInfo } from "../../src/session/session-host";
 import { faviconSrc, tabHost, tabMatches, tabTree } from "../../src/chat/tab-tree";
+import { NO_TAB_ROW_DETACH } from "../../src/chat/page-pick";
 import { SIZE, usePalette } from "./theme";
 import { Sheet, SheetFilter } from "./ui";
 
@@ -28,8 +29,12 @@ export interface TabList { tabs: TabInfo[] | null; groups: TabGroupInfo[]; withh
 export const TabSheet = forwardRef<BottomSheetModal, { list: TabList; value: TabChoice | null; onPick: (c: TabChoice) => void; title?: string; lede?: string; blankDetail?: string;
     /** why a NEW tab cannot be opened on this runtime (blank-start.ts). The row is then unpressable and says this
      *  instead of its usual detail — a picker that takes a choice it cannot honour is worse than one that says so. */
-    blankBlocked?: string }>(
-    function TabSheet({ list, value, onPick, title = "Where the agent runs", lede, blankDetail = "At a page you name, or the runtime's start page", blankBlocked }, ref) {
+    blankBlocked?: string;
+    /** a "No tab" row first, which calls this: the composer's page chip on a run that has a tab (`SessionChrome.pagePick`) */
+    onNoTab?: () => void;
+    /** that row's detail */
+    noTabDetail?: string }>(
+    function TabSheet({ list, value, onPick, title = "Where the agent runs", lede, blankDetail = "At a page you name, or the runtime's start page", blankBlocked, onNoTab, noTabDetail }, ref) {
         const p = usePalette();
         const [q, setQ] = useState("");
         const tabs = list.tabs ?? [];
@@ -42,6 +47,8 @@ export const TabSheet = forwardRef<BottomSheetModal, { list: TabList; value: Tab
                 note={list.withheld ? `${list.withheld} tab${list.withheld > 1 ? "s are" : " is"} not listed: the browser gives this runtime no access to ${list.withheld > 1 ? "their sites" : "its site"}.` : undefined}
                 header={long ? <SheetFilter value={q} onChangeText={setQ} placeholder="Filter tabs" /> : undefined}>
                 {lede ? <Text style={[s.note, { color: p.fgDim }]}>{lede}</Text> : null}
+                {onNoTab ? <Row chosen={false} onPress={onNoTab} title={NO_TAB_ROW_DETACH} detail={noTabDetail ?? ""}
+                    icon={<View style={[s.icon, s.letter, { backgroundColor: p.panel2 }]}><Ban size={16} color={p.fg} /></View>} /> : null}
                 <Row chosen={value === "blank"} disabled={!!blankBlocked} onPress={() => onPick("blank")} title="A new tab"
                     detail={blankBlocked ?? blankDetail}
                     icon={<View style={[s.icon, s.letter, { backgroundColor: p.panel2 }]}><Plus size={16} color={blankBlocked ? p.fgFaint : p.fg} /></View>} />

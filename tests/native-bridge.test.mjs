@@ -446,3 +446,85 @@ test("what a runtime keeps is worded PAGE-side, in binary units, so the app conv
     assert.deepEqual(empty.parts, []);
     assert.equal(empty.archive, undefined);
 });
+
+// --- the composer's page chip on the phone (`pagePick`) and a resume with no tab ---
+
+const { pagePickState, resumeBarShown, PAGE_LABEL_MAX } = await import("../src/chat/page-pick.ts");
+const { resumeTarget } = await import("../src/native/snapshot.ts");
+
+/** A runtime that runs an agent with no tab, and (`detach`) can take a run off its tab. */
+const tabless = (over = {}, detach = false) => rt({ capabilities: { chat: true, detachedResume: true, ...(detach ? { detachTab: true } : {}) }, ...over });
+const closed = { kind: "agent", status: "done", saved: true, page: { url: "https://example.com/a", title: "Example" } };
+
+test("the phone's composer chip is the page's: an agent run on a runtime that runs one with no tab, and nothing else", () => {
+    const c = sessionChrome("laptop:7b21", summary(closed), tabless(), self);
+    assert.deepEqual(c.pagePick, { onTab: false, label: "none", busy: false, canPick: true, detachTab: false });
+    assert.equal(c.canResume, true, "the old field is still sent, for an older app");
+    assert.equal(resumeBarShown(c), false, "the box stays, with the chip, in the bar's place");
+    assert.equal(sessionChrome("laptop:7b21", summary({ ...closed, status: "running" }), tabless(), self).pagePick.busy, true, "a turn going: the pick waits");
+    assert.equal(sessionChrome("laptop:7b21", summary({ ...closed, status: "waiting" }), tabless(), self).pagePick.busy, true, "an approval waiting is a turn going too");
+    assert.equal(sessionChrome("laptop:7b21", summary(closed), tabless({ grants: [{ scope: "view" }] }), self).pagePick.canPick, false, "a watcher reads the words and gets no picker");
+    // No chip: a chat; a runtime that cannot run one with no tab, where the bar stays as it was.
+    assert.equal("pagePick" in sessionChrome("laptop:7b21", summary({ ...closed, kind: "chat" }), tabless(), self), false);
+    const old = sessionChrome("laptop:7b21", summary(closed), rt(), self);
+    assert.equal("pagePick" in old, false);
+    assert.equal(resumeBarShown(old), true);
+    // On a tab: a chip only where the runtime can detach it, naming the tab by title, else host.
+    const on = { ...closed, page: { ...closed.page, tabId: 3 } };
+    assert.deepEqual(sessionChrome("laptop:7b21", summary(on), tabless(), self).pagePick, { onTab: true, label: "Example", busy: false, canPick: true, detachTab: false }, "on a tab it cannot leave: the tab's name, which the chip draws without a picker");
+    assert.equal("pagePick" in sessionChrome("laptop:7b21", summary(on), rt({ capabilities: { chat: true } }), self), false, "neither capability: no chip");
+    assert.deepEqual(sessionChrome("laptop:7b21", summary(on), tabless({}, true), self).pagePick, { onTab: true, label: "Example", busy: false, canPick: true, detachTab: true });
+    assert.equal(sessionChrome("laptop:7b21", summary({ ...on, page: { url: "https://fares.example/x", tabId: 3 } }), tabless({}, true), self).pagePick.label, "fares.example");
+    // The web composer asks the same function, so the two cannot drift: the same answer for the same session.
+    assert.deepEqual(pagePickState(tabless({}, true), "laptop:7b21", summary(on), self), sessionChrome("laptop:7b21", summary(on), tabless({}, true), self).pagePick);
+});
+
+test("the chip's label is the page's own text: cut to its limit, and otherwise passed on as it came", () => {
+    const on = (title) => ({ ...closed, page: { url: "https://example.com/a", title, tabId: 3 } });
+    const label = (title) => sessionChrome("laptop:7b21", summary(on(title)), tabless({}, true), self).pagePick.label;
+    const long = "x".repeat(300);
+    assert.equal(label(long).length, PAGE_LABEL_MAX);
+    assert.ok(label(long).endsWith("…"));
+    assert.equal(label("x".repeat(PAGE_LABEL_MAX)), "x".repeat(PAGE_LABEL_MAX), "at the limit: not cut");
+    // Markup and markdown arrive as characters for a Text node to draw, never parsed.
+    for (const t of ["<img src=x onerror=alert(1)>", "**bold** [link](https://evil.example)", "a‮b"]) assert.equal(label(t), t);
+    assert.equal(sessionChrome("laptop:7b21", summary({ ...closed, page: { url: "not a url", title: "", tabId: 3 } }), tabless({}, true), self).pagePick.label, "not a url", "a URL that does not parse is shown whole");
+});
+
+test("the UPGRADE: an older page's chrome keeps the phone's resume bar, and an older app reads the new chrome", () => {
+    // What the page sent before `pagePick` existed, for a run whose tab had closed (a fixture of the old snapshot).
+    const before = { key: "laptop:7b21", kind: "agent", title: "Fares", status: "done", runtime: "laptop", runtimeName: "Work laptop", model: "qwen3:32b",
+        pendingApprovals: 0, approvalOffscreen: false, canSend: true, running: false, canSwitchModel: true, pinned: false, canPin: true, canRename: true,
+        canDelete: true, canPeek: false, canResume: true, canBringHere: false };
+    assert.equal(resumeBarShown(before), true, "the bar the phone always drew, and no chip");
+    // The new chrome crosses the bridge whole; an older app's check asks only that `chrome` is an object.
+    const now = sessionChrome("laptop:7b21", summary(closed), tabless(), self);
+    for (const m of [{ type: "chromeOf", id: "c1", chrome: now }, { type: "chromeOf", id: "c2", chrome: before }]) assert.deepEqual(B.parseToNative(B.encode(m)), m);
+});
+
+test("a resume target from the app: an agent's target as before, or no tab, and nothing else", () => {
+    // An older app sends only these, and they are checked exactly as a new agent's.
+    assert.deepEqual(resumeTarget({ kind: "tab", tabId: 41 }), { kind: "tab", tabId: 41 });
+    assert.deepEqual(resumeTarget({ kind: "blank" }), { kind: "blank" });
+    assert.equal(resumeTarget({ kind: "blank", url: "javascript:alert(1)" }), null);
+    assert.deepEqual(resumeTarget({ kind: "detached" }), { kind: "detached" });
+    assert.deepEqual(resumeTarget({ kind: "detached", fromTab: true }), { kind: "detached", fromTab: true });
+    assert.deepEqual(resumeTarget({ kind: "detached", fromTab: "yes", tabId: 9, url: "https://x.example" }), { kind: "detached" }, "only a literal true detaches, and nothing else rides along");
+    for (const t of [null, "detached", {}, { kind: "headless" }, { kind: "tab" }]) assert.equal(resumeTarget(t), null, JSON.stringify(t));
+    // A new agent's target is unchanged: "no tab" is not a start target here.
+    assert.equal(agentTarget({ kind: "detached" }), null);
+    for (const m of [{ type: "resumeRun", id: "n1", key: "laptop:1", target: { kind: "detached" } }, { type: "resumeRun", id: "n2", key: "laptop:1", target: { kind: "detached", fromTab: true } }, { type: "resumeRun", id: "n3", key: "laptop:1", target: { kind: "tab", tabId: 4 } }])
+        assert.deepEqual(B.parseToWeb(B.encode(m)), m);
+});
+
+test("only the person's pick resumes a run: the embed asks `session.resume` in its resumeRun case alone, and the app sends that from the sheet's pick alone", async () => {
+    const { readFileSync } = await import("node:fs");
+    const embed = readFileSync("src/chat/native-embed.tsx", "utf8");
+    assert.equal(embed.match(/"session\.resume"/g)?.length, 1, "one place asks it");
+    const at = embed.indexOf('"session.resume"');
+    assert.ok(embed.lastIndexOf('case "resumeRun"', at) > embed.lastIndexOf("case ", at - 1) - 1 && embed.lastIndexOf('case "resumeRun"', at) === embed.lastIndexOf("case ", at), "and that place is the resumeRun case");
+    // On the phone: the chip and the banner only open the sheet; `resumeRun` is sent from the sheet's pick (a tap).
+    const { execFileSync } = await import("node:child_process");
+    const callers = execFileSync("git", ["grep", "-l", "resumeRun(", "--", "mobile/src"], { encoding: "utf8" }).trim().split("\n").sort();
+    assert.deepEqual(callers, ["mobile/src/embed.tsx", "mobile/src/resume.tsx"], "embed.tsx defines it; resume.tsx's pick is the one caller");
+});

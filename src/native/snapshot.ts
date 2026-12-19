@@ -6,6 +6,7 @@ import type { AgentTarget, Principal, RuntimeInfo, SessionKey, SessionSummary, S
 import { formatBytes } from "../resource/resource-model";
 import { mayCommand, mayStart, resumableHere } from "../chat/grants";
 import { noTabText, mayBringHere } from "../chat/no-tab";
+import { pagePickState } from "../chat/page-pick";
 import type { AttentionRow, RuntimeStorageView, SessionChrome } from "./bridge";
 import { attentionCount, attentionItems, certItems, revokerItems, type CertState, type RevokerState } from "../chat/attention";
 
@@ -20,6 +21,7 @@ export function sessionChrome(key: SessionKey, summary: SessionSummary | undefin
     const online = !!rt?.online;
     const canSend = online && drive;
     const resumable = resumableHere(rt, key, summary, self);
+    const pick = pagePickState(rt, key, summary, self);
     const readOnly = canSend ? undefined
         : !rt ? "This session's runtime is not listed."
         : !online ? `${rt.name} is offline. You can read this session, and send to it once it is back.`
@@ -56,6 +58,7 @@ export function sessionChrome(key: SessionKey, summary: SessionSummary | undefin
         canResume: resumable,
         ...(noTabText(summary.background) ? { noTabText: noTabText(summary.background, { composer: canSend && !resumable })! } : {}),
         canBringHere: mayBringHere(rt, key, summary, self),
+        ...(pick ? { pagePick: pick } : {}),
     };
 }
 
@@ -105,6 +108,13 @@ export function agentTarget(t: unknown): AgentTarget | null {
     } catch {
         return null;
     }
+}
+
+/** A `resumeRun` target as the app sent it, checked: an agent's target (`agentTarget`), or no tab (`detached`), off the
+ *  tab the run is on when `fromTab` is true. The runtime still refuses a detach it cannot make. */
+export function resumeTarget(t: unknown): AgentTarget | null {
+    if (!t || typeof t !== "object" || (t as { kind?: unknown }).kind !== "detached") return agentTarget(t);
+    return (t as { fromTab?: unknown }).fromTab === true ? { kind: "detached", fromTab: true } : { kind: "detached" };
 }
 
 /** The split of a runtime's saved bytes, in the order the browser's own Storage view lists them. */
