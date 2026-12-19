@@ -499,6 +499,15 @@ test("asOurBuiltins: a remote tool named as a builtin whose text of ours exists 
 
 const OLD_TOOLS = () => [siteTool("task"), siteTool("read_pages"), siteTool("site_ping"), siteNavigate()];
 
+test("upgrade: a handed-over run stored before the tool bounds, with a tool over them, resumes unchanged; the bounds apply to a page's START_RUN only", T, async () => {
+    const { RUN_PAYLOAD_LIMITS: L, runControlPayloadError } = await import("../src/sw/run-payload-check.ts");
+    const big = { ...siteTool("site_ping"), description: `${siteDesc("site_ping")} ${"x".repeat(1_000_000)}` };
+    assert.ok(Buffer.byteLength(big.description) > L.toolDescriptionBytes, "positive control: the stored tool is over the bound");
+    assert.match(runControlPayloadError("START_RUN", handedSnapshot([big]).p) ?? "", /^START_RUN refused: tools\[0\]\.description /, "positive control: a page sending it now is refused");
+    const b = await nextTurn(handedSnapshot([big, siteNavigate()]), [null]);
+    assert.equal(b.offered(b.bodies[0]).site_ping?.description, big.description, "the stored tool is offered as stored");
+});
+
 async function nextTurn(snapshot, calls) {
     const b = browser({
         url: UNAPPROVED, runId: "old-run", calls,
