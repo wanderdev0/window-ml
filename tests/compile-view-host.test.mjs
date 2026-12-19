@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 
 // The built worker reads OFFER_COMPILE_VIEW = false; `offer` sets it per test, before the run's worker is loaded.
 const realRead = fs.readFileSync;
@@ -103,6 +104,43 @@ test("OFFERED: the refusals reach the model through the host, and a handle the r
     ]);
     assert.deepEqual(r.results.slice(0, 4), [COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_ONE_HANDLE, COMPILE_VIEW_BARE_HANDLE, COMPILE_VIEW_BARE_HANDLE]);
     assert.match(String(r.results[4]), new RegExp(`^not compiled, \\d+ errors?\\n.*unknown handle ${forged}`, "s"));
+});
+
+test("OFFERED: two compiles in two turns, each its turn's second step, mint two ids: the mint's seq carries the run's seq base", HT, async () => {
+    // Turn 1: the fetch, then the compile. Turn 2 restarts the per-turn count: a refusal, then the same compile. Only the
+    // seq base keeps the second compile from the first one's place, and so from its id.
+    const compile = cv((id) => ({ template: T, tokens: [`@tool:${id}`] }));
+    const r = await run(true, { a: MARK }, [compile, { end: true }, cv(() => ({ template: T, tokens: [] })), compile]);
+    const ids = r.results.filter((t) => /^compiled @view:/.test(String(t))).map((t) => String(t).split(" ")[1]);
+    assert.equal(ids.length, 2, `two compiles answered: ${JSON.stringify(r.results).slice(0, 2000)}`);
+    for (const v of ids) assert.match(v, /^@view:[0-9a-f]{7}$/);
+    assert.notEqual(ids[0], ids[1], "the second turn's compile is at another place");
+});
+
+test("OFFERED: a compile that throws with the server URL, the API key and the model filter in its message answers the model with none of them", HT, async () => {
+    const KEY = `sk-live-${"Rt5".repeat(10)}`, FILTER = "^default-mo.*$";   // a key long enough to be a key (MIN_KEY); a filter the run's model passes
+    // The double of view-from-code.test.mjs's scrub row: the worker realm's Object.keys throws for the one value marked
+    // `__boom`, which only the compile's faking walks. This pins that the host's catch scrubs what reaches the model.
+    // armed when the compile step is scripted, after the fetch: the fetch's own reading of the value must not throw
+    let armed = false;
+    const r = await run(true, { __boom: 1 }, [cv((id) => { armed = true; return { template: "({ data }) => <Text>{data.__boom}</Text>", tokens: [`@tool:${id}`] }; })], {
+        configExtra: { apiKey: KEY, modelFilter: FILTER },
+        // before the run starts: a tool call is no exec script, so `between` does not fire for it
+        onBg: (bg) => {
+            // A registered value, so the compile's faking walks the value (with no forms there is nothing to fake).
+            bg.setLocal({ ml_secret_registry: [{ name: "other", value: `sk_live_${"Qw9".repeat(10)}` }] });
+            const RealmObject = vm.runInContext("Object", bg.context), keys = RealmObject.keys;
+            RealmObject.keys = function (o) { if (armed && o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, "__boom")) throw new Error(`boom at http://host/api/chat/completions with ${KEY} under ${FILTER}`); return keys(o); };
+        },
+    });
+    const text = String(r.results[0]);
+    assert.match(text, /^Error: .*boom/s, text);
+    for (const secret of ["http://host", KEY, FILTER]) assert.ok(!text.includes(secret), `the answer carries ${secret}: ${text}`);
+    // Every result is scrubbed again where it crosses into the model's context (forModel, which logs a `scrubbed` record
+    // when it cuts). The catch's own scrub hands that layer clean text, so no such record names compile_view: a catch that
+    // passed the raw message on would still be cut there, and would log it.
+    const scrubbed = (await r.bg.context.__mlRunLog.all()).filter((x) => x.run === r.hash && x.subsystem === "tool" && x.kind === "scrubbed" && x.detail?.tool === "compile_view");
+    assert.deepEqual(JSON.parse(JSON.stringify(scrubbed)), [], "the catch scrubbed the message before the model layer had to");
 });
 
 // --- the docs: served only to a run that has the tool ---
