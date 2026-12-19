@@ -70,19 +70,45 @@ function principalOf(from: CommandFrom): string | null {
  * Every error code, classed: `true` when a command answered with it MAY have taken effect, so its answer is remembered
  * and a repeat gets it; `false` when it says the command did not run (DRAFTS.md, G6 item 2), so the entry is forgotten
  * and a retry with the same key runs. Total over the code type, so a new code does not compile until it is classed.
+ *
+ * `unavailable` is `false` here only for the answers given BEFORE the command was handed on (no tab, the tab closed,
+ * the secret store unreadable, `TOO_MANY_IN_FLIGHT`). The same code given AFTER the hand-off (the page did not answer,
+ * the hand-off threw) may have arrived: the handler marks that answer (`handedOn`), and a marked answer is remembered
+ * whatever its code. The table branches on where an answer was given, never on the code alone.
  */
 export const MAY_HAVE_RUN: { readonly [C in CommandError["code"]]: boolean } = {
     unsupported: false, forbidden: false, "not-found": false, invalid: false, conflict: false,
-    // The runtime's own "not now" (its worker still starting): nothing ran.
+    // Given before the hand-off (no tab, the tab closed, the secret store unreadable, the table full): nothing ran.
+    // After it, the handler marks the answer `handedOn` and it is remembered (above).
     unavailable: false,
     // Cut off after it started: it may have been delivered.
     aborted: true,
     failed: false,
 };
 
+/** The answers a handler gave after the command was handed on (`handedOn`). A mark on the object itself, never a
+ *  field: it is not on the wire, not in storage, and a copy of the answer does not carry it. */
+const HANDED_ON = new WeakSet<object>(); // state: plumbing
+
+/**
+ * Mark a handler's answer as given AFTER the command was handed on (to a page, or to the run's start), so the dedupe
+ * table remembers it even when its code alone reads "did not run" (`unavailable`): the command may have arrived.
+ * @param r the answer
+ * @returns the same answer
+ */
+export function handedOn<R extends CommandResult<any>>(r: R): R {
+    HANDED_ON.add(r);
+    return r;
+}
+
+/** Was this answer marked by `handedOn`? False for any copy of it. */
+export function wasHandedOn(r: unknown): boolean {
+    return typeof r === "object" && r !== null && HANDED_ON.has(r);
+}
+
 /** Is this the answer of a command that MAY have taken effect? An unknown code is read as "may have": never re-run. */
 function mayHaveRun(r: CommandResult<CommandType>): boolean {
-    return r.ok || (MAY_HAVE_RUN as Record<string, boolean>)[r.error.code] !== false;
+    return r.ok || wasHandedOn(r) || (MAY_HAVE_RUN as Record<string, boolean>)[r.error.code] !== false;
 }
 
 const same = (e: DedupeEntry, key: string, type: CommandType, session: string | undefined): boolean =>
