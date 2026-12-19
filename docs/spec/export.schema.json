@@ -2938,11 +2938,14 @@
           "additionalProperties": true
         },
         "task": {
-          "description": "Only on an ask a DETACHED task raised: which task, the step it was detached from (`step` the cumulative one, the reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms).",
+          "description": "Only on an ask a DETACHED task raised: which task, the step it was detached from (`seq` the offset seq the ask is keyed and answered under, `${runId}:${seq}#${id}`; `step` the cumulative one, the reveal key; `localStep` the per-turn number shown), and when it was detached (epoch ms). `seq` is absent on an ask stored before it.",
           "type": "object",
           "properties": {
             "id": {
               "type": "string"
+            },
+            "seq": {
+              "type": "number"
             },
             "step": {
               "type": "number"

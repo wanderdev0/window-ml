@@ -5,11 +5,15 @@ switch-on wording of the system prompt and of the `exec`, `scroll` and `click` d
 Slice 1b BUILT by its PR: the result hints worded from the run's offer. NOT built: `dereference` leaving the offer
 (its own plan, with the file-read and 12,000-character losses stated; it stays offered); the bench (DECIDED, Shane,
 2026-12-16; its own PR after 1b); the Python route of "Python and the `ml` surface", point 3 (PROPOSED); page and
-server tools as `ml.dynamicTools` (PLANNED, its section below).
+server tools as `ml.dynamicTools` (server tools from code built in step 1, behind `functionSurface`, which is off by
+default; the rest PLANNED, its section below).
 
 **The setting.** `functionSurface` is GUARDED (coordinator, 2026-12-16): the model may propose it through
-`change_setting` and the person is always asked. A change takes effect at the next run the worker builds; it never
-changes the offer of the run that proposed it.
+`change_setting` and the person is always asked. A change never adds to the offer of a run already built: its top-level
+tools, and whether it has `ml.dynamicTools`, are those the worker assembled it with, kept on the run's record through
+every turn, resume and worker restart (a record with no value reads as off). Turning the switch off ends
+`ml.dynamicTools` at once for every run; the top-level offer stays as assembled. The switch is read at call entry
+(coordinator, 2026-12-19): a call whose card is already up when the switch goes off is still sent once allowed.
 
 ## What it is
 
@@ -258,7 +262,7 @@ none is written twice. For now values pass between the languages; one language d
   and it is not part of 1b. A second gap only for survey results past 12,000 characters: `exec` keeps no stored whole of
   its value. This route is the proposed answer to the stated loss "no Python form for the survey tools".
 
-## Page and server tools as `ml.dynamicTools` (PLANNED, ruled 2026-12-18; not built)
+## Page and server tools as `ml.dynamicTools` (ruled 2026-12-18; step 1 built for server tools, the rest PLANNED)
 
 **Direction (Shane, through the coordinator).** "I think that tools a page can register should go onto dynamicTools in
 the new mode", and, widened: "Everything legacy-tool-shaped goes to dynamictools with the same approval mechanism".
@@ -313,14 +317,15 @@ Each limit goes to Shane with the coordinator's recommendation: no change to tod
 | Result with a registered value | crosses the loop's scrub into the model as `[REDACTED:<NAME>]` (`forModel`, `src/sw/sw-scrub.ts`) | the wire's answer carries the session's fake (`src/sw/ml-wire-serve.ts`, `fake`); what the cell prints crosses the output scrub |
 | Covered tab, no tab | runs (a remote tool needs no page) | runs, as the top-level call; a handed-over site tool is refused where `needsPage` refuses it, with the same text |
 
-The two result rows differ in form: a redaction marker against a fake. Neither carries the value. The difference goes to
-the coordinator before step 1 is built.
+The two result rows differ in form: a redaction marker against a fake. Neither carries the value. Ruled 2026-12-18: each
+keeps its form. The top-level result reaches the model as `[REDACTED:<NAME>]`, and a call from code gets the session's
+fake (ruling 133). `tests/dynamic-tools-run.test.mjs` pins both in one run.
 
 ### The plan, in order (one open PR at a time)
 
 1. **This spec.**
 2. **Step 1: the same card from code** (tests first).
-   - **One wire member taking `(bundle, fn, args)` as data.** The JavaScript and Python proxies make the dotted form, so the facade's refusal of a second dot (`src/python/ml-facade.ts`) stays on the wire. An arbitrary server id needs no identifier rule.
+   - **One wire member taking `(bundle, fn, args)` as data.** The JavaScript and Python proxies make the dotted form, so the facade's refusal of a second dot (`src/python/ml-facade.ts`) stays on the wire. An arbitrary server id needs no identifier rule. A missing or `null` `args` means no arguments: carded and sent as `{}`. Anything else that is not one object is refused before any card.
    - **Guarded by the switch.** With `functionSurface` off, the member is refused from Python and from an isolated exec, and a default build behaves byte for byte as today. There is one row for the off case on each route.
    - **The run's own set, enforced in the worker before any card.** A bundle or site tool the run was not given is refused, and the narrowing is never advisory on this path. Rows cover:
      - a bundle the key reaches but the run was not given;

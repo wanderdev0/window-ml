@@ -34,6 +34,16 @@ export function execNames(js: string): ExecNames {
     };
 }
 
+/**
+ * Whether a script names `ml.dynamicTools` (FUNCTION_SURFACE.md, "`ml.dynamicTools`"), read as {@link execNames} reads.
+ * Not one of its names: it decides no route (the member is bound in an isolated world that runs for another reason;
+ * routing on it is step 2's, under the switch), only whether that world binds the member.
+ * @param js the script
+ */
+export function namesDynamicTools(js: string): boolean {
+    return /\bml\s*\.\s*dynamicTools\b/.test(expandPointers(js).code);
+}
+
 /** The mechanisms this browser offers for running a script in a world of its own, in order of preference. */
 export interface Isolation { userScripts: boolean; cdp: boolean }
 
