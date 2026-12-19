@@ -94,6 +94,29 @@ test("a path holding a newline or a bidi control is written as its escape, the w
     assert.ok(!/[\u202E]/.test(md), "the bidi control is in the export raw");
 });
 
+test("a value with no backtick is one plain pair of backticks around it, byte for byte what the export wrote before", () => {
+    const line = fileLine(serializeSession(session(EDITS)).md);
+    assert.equal(line, "**File:** `'/files/agent/a.py' · 9 B → 9 B`");
+});
+
+/** The Markdown export of one python_install step whose card asked for `name`, its line that starts with `label`. The
+ *  File line's value is a quoted path, so it never starts or ends with a backtick: the Install line, the same inline
+ *  code, is where such a value reaches the export. */
+function installLine(name, at) {
+    const verdict = at === undefined ? { ok: true, files: [], totalBytes: 0, loaded: [] } : { ok: false, reason: "not-on-index", at };
+    const st = { step: 1, seq: 1, ts: 1_700_000_001_000, tool: "python_install", arguments: { name }, result: "",
+        renderIn: { type: "packages", ecosystem: "pypi", request: { name }, verdict } };
+    const md = serializeSession({ ...session(), steps: [st] }).md;
+    return md.split("\n").find((l) => /^\*\*Install( refused)?:\*\*/.test(l)) ?? assert.fail(`no Install line:\n${md}`);
+}
+
+test("a value starting or ending with a backtick gets a space inside each end, so its backtick is text and not part of the delimiter", () => {
+    assert.equal(installLine("`a`"), "**Install:** `` `a` ``");
+    assert.equal(installLine("`a", "x"), "**Install refused:** `` `a: not-on-index at x ``");
+    assert.equal(installLine("a", "x`"), "**Install refused:** `` a: not-on-index at x` ``");
+    assert.equal(installLine("a`b"), "**Install:** ``a`b``", "a backtick inside only: no pad");
+});
+
 // --- what the stored rows are ---
 
 test("STATED LIMIT: a step's rows are a snapshot of what was visible at the close: the export carries them as stored, with no re-filter by the hide rule today", () => {
