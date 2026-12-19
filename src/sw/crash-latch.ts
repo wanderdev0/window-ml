@@ -7,9 +7,13 @@ import { defineState } from "../state-registry";
 const crashedRuns = new Map<string, number>();
 defineState({
     id: "run.crashedThisTurn", scope: "run", realm: "worker", audience: "human", lostOn: ["worker-eviction"],
-    describe: "The tab whose renderer crashed under one of this turn's page tool calls, which ends the turn after that step. Cleared at the next turn's start.",
+    describe: "The tab whose renderer crashed under one of this turn's page tool calls, which ends the turn after that step. Recorded only while the turn runs; cleared at its settle.",
     read: ({ runId }) => (runId ? crashedRuns.get(runId) : undefined),
 });
+/** The runs whose turn is running now: a crash is recorded only for one of them, so a send its turn left watched (a page
+ *  read answered slow) that rejects after the turn settled latches nothing into the next turn, which may be on another
+ *  tab. Same lifetime as the turn. */
+const liveTurns = new Set<string>();   // state: plumbing
 
 /**
  * Whether a delegated message is one of a turn's page calls, so a crash under it ends the turn: a tool call (a `name`),
@@ -27,13 +31,13 @@ export function pageCallRun(msg: unknown): string | undefined {
 }
 
 /**
- * Record that a page call of a run met a crashed renderer on its tab.
+ * Record that a page call of a run met a crashed renderer on its tab, while that run's turn is live ({@link beginTurn}).
  * @param msg the delegated message (a page call, by {@link pageCallRun}; anything else is ignored)
  * @param tabId the tab that crashed
  */
 export function noteCrash(msg: unknown, tabId: number): void {
     const runId = pageCallRun(msg);
-    if (runId) crashedRuns.set(runId, tabId);
+    if (runId && liveTurns.has(runId)) crashedRuns.set(runId, tabId);
 }
 
 /**
@@ -44,7 +48,13 @@ export function noteCrash(msg: unknown, tabId: number): void {
 export const crashedThisTurn = (runId: string): number | undefined => crashedRuns.get(runId);
 
 /**
- * Forget a run's crash, at its next turn's start.
+ * Start recording crashes for a run's turn, with none recorded: at the turn's start.
  * @param runId the run
  */
-export const clearCrash = (runId: string): void => { crashedRuns.delete(runId); };
+export const beginTurn = (runId: string): void => { crashedRuns.delete(runId); liveTurns.add(runId); };
+
+/**
+ * Stop recording crashes for a run and forget its crash: at the turn's settle, after its result has gone out.
+ * @param runId the run
+ */
+export const endTurn = (runId: string): void => { crashedRuns.delete(runId); liveTurns.delete(runId); };

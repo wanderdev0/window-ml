@@ -19,7 +19,7 @@ globalThis.chrome = {
 const { delegateSend, refuseIfCrashed } = await import("../src/sw/delegate-send.ts");
 const { PageUnreachable } = await import("../src/sw/page-reachable.ts");
 const { activeRuns } = await import("../src/sw/sw-runs.ts");
-const { pageCallRun, crashedThisTurn, clearCrash } = await import("../src/sw/crash-latch.ts");
+const { pageCallRun, crashedThisTurn, beginTurn, endTurn } = await import("../src/sw/crash-latch.ts");
 const { workerPageTable, PAGE_READ_REFUSED, PAGE_READ_MOVED } = await import("../src/sw/worker-page-read.ts");
 const { runAgentLoop, CRASH_UNSENT_RESULT, CRASH_SUMMARY } = await import("../src/agent/agent-loop.ts");
 
@@ -38,6 +38,7 @@ for (const [i, payload] of [
         const runId = `latch-run-${i}`, tabId = 100 + i;
         crashedTab();
         activeRuns.set(tabId, new Set([runId]));
+        beginTurn(runId);
         const e = await send(tabId, { runId, ...payload });
         assert.ok(e instanceof PageUnreachable && e.state === "crashed", String(e));
         assert.equal(crashedThisTurn(runId), tabId);
@@ -47,6 +48,7 @@ for (const [i, payload] of [
 test("a run's finish on a crashed tab rejects but latches nothing; a message with no runId latches nothing", async () => {
     crashedTab();
     activeRuns.set(110, new Set(["latch-finish"]));
+    beginTurn("latch-finish");
     const e = await send(110, { runId: "latch-finish", finish: true });
     assert.ok(e instanceof PageUnreachable && e.state === "crashed", String(e));
     assert.equal(crashedThisTurn("latch-finish"), undefined);
@@ -60,6 +62,7 @@ test("a run's finish on a crashed tab rejects but latches nothing; a message wit
 test("a non-crash failure (tab complete, channel lost) latches nothing", async () => {
     tab = { status: "complete", discarded: false };
     activeRuns.set(120, new Set(["latch-nav"]));
+    beginTurn("latch-nav");
     const e = await send(120, { runId: "latch-nav", name: "pageInfo" });
     assert.ok(e instanceof Error);
     assert.ok(!(e instanceof PageUnreachable && e.state === "crashed"));
@@ -69,6 +72,7 @@ test("a non-crash failure (tab complete, channel lost) latches nothing", async (
 test("refuseIfCrashed on a crashed tab latches the run's crash", async () => {
     crashedTab();
     activeRuns.set(130, new Set(["latch-early"]));
+    beginTurn("latch-early");
     const e = await refuseIfCrashed(130, { payload: { runId: "latch-early", name: "look" } }).then(() => null, (x) => x);
     assert.ok(e instanceof PageUnreachable && e.state === "crashed", String(e));
     assert.equal(crashedThisTurn("latch-early"), 130);
@@ -77,9 +81,11 @@ test("refuseIfCrashed on a crashed tab latches the run's crash", async () => {
 test("the latch is per turn: a turn's start clears it, and a page call that meets the crash again latches it again (a send to a still-crashed tab starts no turn at all: crash-ends-turn-run.test.mjs)", async () => {
     crashedTab();
     activeRuns.set(140, new Set(["latch-next"]));
+    beginTurn("latch-next");
     await send(140, { runId: "latch-next", name: "pageInfo" });
     assert.equal(crashedThisTurn("latch-next"), 140);
-    clearCrash("latch-next");
+    endTurn("latch-next");
+    beginTurn("latch-next");   // the next turn's start
     assert.equal(crashedThisTurn("latch-next"), undefined);
     await send(140, { runId: "latch-next", name: "pageInfo" });
     assert.equal(crashedThisTurn("latch-next"), 140);
@@ -88,13 +94,34 @@ test("the latch is per turn: a turn's start clears it, and a page call that meet
 test("the worker dying between the crash and the settle loses the latch (worker memory): the turn that never settled leaves nothing latched, so no offer, and a crashed page call after the wake latches again", async () => {
     crashedTab();
     activeRuns.set(150, new Set(["latch-evict"]));
+    beginTurn("latch-evict");
     await send(150, { runId: "latch-evict", name: "pageInfo" });
     assert.equal(crashedThisTurn("latch-evict"), 150);
-    clearCrash("latch-evict");   // stands in for the eviction: a fresh worker holds no latch
+    endTurn("latch-evict");   // stands in for the eviction: a fresh worker holds no latch and no live turn
+    beginTurn("latch-evict");   // a turn after the wake
     assert.equal(crashedThisTurn("latch-evict"), undefined, "nothing is latched after the loss");
     const e = await send(150, { runId: "latch-evict", name: "pageInfo" });
     assert.ok(e instanceof PageUnreachable && e.state === "crashed");
     assert.equal(crashedThisTurn("latch-evict"), 150);
+});
+
+test("a send its turn left watched that rejects crashed after the turn settled latches nothing, so the next turn (on another tab, after a move) is not ended", async () => {
+    tab = { status: "complete", discarded: false };
+    let reject;
+    onSend = () => new Promise((_ok, no) => { reject = no; });
+    activeRuns.set(170, new Set(["latch-late"]));
+    beginTurn("latch-late");
+    const late = send(170, { runId: "latch-late", pageRead: {} });   // a worker page read answered slow: its send is still watched
+    await new Promise((r) => setTimeout(r, 0));
+    endTurn("latch-late");   // the turn settles
+    crashedTab();
+    reject(new Error("A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received"));
+    const e = await late;
+    assert.ok(e instanceof PageUnreachable && e.state === "crashed", String(e));
+    assert.equal(crashedThisTurn("latch-late"), undefined, "a settled turn records no crash");
+    beginTurn("latch-late");   // the next turn, on the tab the run moved to
+    assert.equal(crashedThisTurn("latch-late"), undefined);
+    onSend = async () => { throw new Error("Receiving end does not exist"); };
 });
 
 // --- worker page read: a crash is named as a crash ---
@@ -103,6 +130,7 @@ test("a worker page read whose delegateSend rejects crashed rejects with the Pag
     crashedTab();
     frame = { documentId: "doc-1", url: "https://example.test/" };
     activeRuns.set(160, new Set(["read-crash"]));
+    beginTurn("read-crash");
     const e = await workerPageTable("read-crash", 160, "current", false).then(() => null, (x) => x);
     assert.ok(e instanceof PageUnreachable, String(e));
     assert.equal(e.state, "crashed");

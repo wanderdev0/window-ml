@@ -92,7 +92,7 @@ import { shPut, shRead, shRun, takeInnerCuts, takeShSpans } from "./sw-shell-cal
 import { focusLineFor } from "./sw-focus";
 import { delegateSend, CHANNEL_GONE, refuseIfCrashed } from "./delegate-send";
 import { reachabilityNote } from "./page-reachable";
-import { clearCrash, crashedThisTurn } from "./crash-latch";
+import { beginTurn, crashedThisTurn, endTurn } from "./crash-latch";
 import { NAV_COMMIT_MS } from "./nav-barrier";
 import { GATED_BUILTINS } from "../tools/tool-registry";
 import { runJsCell, endJsRun } from "./sw-js-run";
@@ -624,9 +624,6 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     /** The model for THIS call: a switch made while the loop runs takes effect at its next step. */
     const modelNow = (): string | null => runModelFor(runId) ?? p.model;
     const stepBase = p.stepBase || 0, seqBase = p.seqBase || 0;   // offsets for a handle's continued turns
-    // A crash ends the turn it happened in (crash-latch.ts): this turn starts with none, and a tab still crashed is met
-    // again by its first page call.
-    clearCrash(runId);
     let runMaxStep = 0, runMaxSeq = 0;   // this run's max step/seq (raw) → returned so the page advances its bases
     // The session's DELEGATED vision sub-call spend, summed from each delegated tool's envelope delta (the
     // page meters it in bus.ts; the SW can't read that, so each call reports its own). Feeds chat_metadata
@@ -923,11 +920,14 @@ function hostTurn(message: any, tabId: number, sendResponse: (r: any) => void, t
     let unhostAsks: (() => void) | undefined;   // set once the run's steps may raise nested asks (sw-asks.ts)
     let unwatchArrivals: (() => void) | undefined;   // set once the run judges its tab's arrivals (nav-arrival.ts)
     let rewatchArrivals: (() => void) | undefined;   // the same judge, moved to the turn's tab now
-    const settle = (): void => { endJs(); turnTabCells.delete(runId); unhostAsks?.(); unwatchArrivals?.(); if (unwatchArrivals) watchBetweenTurns(tabId, runId); cancelReasons.delete(runId); noteRunEnd(runId); dropActs(runId); runControllers.delete(runId); runInboxes.delete(runId); closeTurnTasks(runId); void rearmAfterTurn(runId); untrackRun(tabId, runId); deleteRun(runId); endPythonTurn(runId); endTurnTasksThenRelease(runId, tabId); moveAfterTurn(runId); };   // detach the run's CDP debugger (attached once, reused across execs/clicks); the turn's end: the run's Python namespace stays, the shared full worker's dict goes
+    const settle = (): void => { endJs(); turnTabCells.delete(runId); unhostAsks?.(); unwatchArrivals?.(); if (unwatchArrivals) watchBetweenTurns(tabId, runId); cancelReasons.delete(runId); noteRunEnd(runId); endTurn(runId); dropActs(runId); runControllers.delete(runId); runInboxes.delete(runId); closeTurnTasks(runId); void rearmAfterTurn(runId); untrackRun(tabId, runId); deleteRun(runId); endPythonTurn(runId); endTurnTasksThenRelease(runId, tabId); moveAfterTurn(runId); };   // detach the run's CDP debugger (attached once, reused across execs/clicks); the turn's end: the run's Python namespace stays, the shared full worker's dict goes
     /** Ends the run's session on every surface when the setup throws after its start event went out; set once the fan exists. */
     let endSession: ((error: string) => void) | undefined;
     try {
         runControllers.set(runId, abortCtl);
+        // A crash ends the turn it happened in (crash-latch.ts): this turn starts with none and records one only until its
+        // settle, and a tab still crashed is met again by its first page call.
+        beginTurn(runId);
         // A site's start the page announced after the START_RUN was checked: the run's now, so it goes in the run's row.
         if (site) void inTabOrder(tabId, () => refilePageStart(site.origin, runId, tabId));
         // A turn runs on a tab: a release deadline its tab's closing set is void (a turn's end sets a new one if it ends tabless).
