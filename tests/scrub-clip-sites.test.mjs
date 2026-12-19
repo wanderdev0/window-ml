@@ -20,6 +20,9 @@ const { cutSnapshot, forPerson } = await import("../src/sw/sw-scrub.ts");
 const { ExecTail } = await import("../src/sw/sw-exec-task.ts");
 const { pyTailText } = await import("../src/sw/sw-python-task.ts");
 const { peekDetail } = await import("../src/shell/sh-tail.ts");
+const { checkSelection, setAnswerSelector, workerAnswerTool } = await import("../src/sw/worker-answer.ts");
+const { envOf, currentEnv } = await import("../src/sw/sw-current-env.ts");
+const { readPages } = await import("../src/tools/read-pages-tool.ts");
 
 /** The characters every value below is made of, and that no header, filler or marker holds: any of them in an output is a fragment. */
 const ALPHABET = "§¶¤¦©®°±µ";
@@ -110,3 +113,97 @@ for (const [name, tail] of TAILS) {
         }
     });
 }
+
+// --- site 7c: the preview a run's page answers for a selector (worker-answer.ts checkSelection), kept to 1,000 characters ---
+
+test("7c: a registered value straddling a selection preview's 1,000-character cap leaves no fragment once forPerson masks the preview", async () => {
+    const cut = await cutSnapshot();
+    for (let d = 1; d < VALUE.length; d++) {
+        const preview = `${"a".repeat(1000 - d)}${VALUE}${"b".repeat(40)}`;
+        const got = checkSelection({ count: 1, preview }, { cut });
+        assert.ok(got.preview.length <= 1000, `d=${d}: the preview stays within its cap`);
+        assert.ok(!leaks(forPerson(got.preview)), `d=${d}: the kept preview carries no fragment: ${JSON.stringify(got.preview.slice(-30))}`);
+        assert.ok(leaks(forPerson(checkSelection({ count: 1, preview }).preview)), `d=${d}: control: the plain cap splits the value`);
+    }
+});
+
+// --- site 7d: a selector error the page answers, kept to 500 characters (worker-answer.ts workerAnswerTool) ---
+
+const PAGE_ANSWER_TOOL = { name: "answer", description: "", parameters: { type: "object", properties: {} } };
+
+test("7d: a registered value straddling a page's selector error at 500 characters leaves no fragment in the echo the model reads", async () => {
+    for (let d = 1; d < VALUE.length; d++) {
+        const runId = `run-7d-${d}`, error = `${"e".repeat(500 - d)}${VALUE}${"f".repeat(40)}`;
+        setAnswerSelector(runId, async () => ({ count: 0, error }));
+        const content = await workerAnswerTool(runId, PAGE_ANSWER_TOOL).run({ selector: "#x" });
+        assert.match(content, /selector error: e/, `d=${d}: the error is echoed`);
+        assert.ok(!leaks(forPerson(content)), `d=${d}: the echo carries no fragment: ${JSON.stringify(content.slice(0, 40))}`);
+        assert.ok(leaks(forPerson(error.slice(0, 500))), `d=${d}: control: the plain cap splits the value`);
+    }
+});
+
+// --- site 7h: the answer set's echo, each preview clamped to 80 characters (answer-set.ts clampPreview) ---
+
+test("7h: a registered value straddling an answer item's 80-character preview leaves no fragment in the echo the model reads", async () => {
+    for (let d = 1; d < VALUE.length; d++) {
+        const runId = `run-7h-${d}`, text = `${"t".repeat(79 - d)}${VALUE}${"u".repeat(20)}`;
+        const content = await workerAnswerTool(runId, PAGE_ANSWER_TOOL).run({ text });
+        assert.match(content, /\[0\] text: t/, `d=${d}: the item is echoed`);
+        assert.ok(!leaks(forPerson(content)), `d=${d}: the echo carries no fragment: ${JSON.stringify(content.slice(-40))}`);
+        assert.ok(leaks(forPerson(text.slice(0, 79))), `d=${d}: control: the plain clamp splits the value`);
+    }
+});
+
+test("7h: a selection's preview, kept whole by 7c, is clamped in the echo with no fragment", async () => {
+    for (let d = 1; d < VALUE.length; d++) {
+        const runId = `run-7h-sel-${d}`, preview = `${"p".repeat(79 - d)}${VALUE}${"q".repeat(20)}`;
+        setAnswerSelector(runId, async () => ({ count: 1, preview }));
+        const content = await workerAnswerTool(runId, PAGE_ANSWER_TOOL).run({ selector: "#x" });
+        assert.match(content, /\[0\] element: p/, `d=${d}: the element is echoed`);
+        assert.ok(!leaks(forPerson(content)), `d=${d}: the echo carries no fragment: ${JSON.stringify(content.slice(-40))}`);
+    }
+});
+
+// --- site 7f: the page URL in ml.current.env, kept to 2,048 characters (sw-current-env.ts envOf) ---
+// A real tab's URL is percent-encoded, so a value there is one made of URL-safe characters; the cut rule does not care
+// which characters a value holds, so this file's alphabet stands for it.
+
+const ISOLATION = { userScripts: false, cdp: false };
+
+test("7f: a registered value straddling the env URL's 2,048-character cap leaves no fragment once forPerson masks it", async () => {
+    const cut = await cutSnapshot();
+    for (let d = 1; d < VALUE.length; d++) {
+        const url = `https://site.example/?q=${"a".repeat(2048 - 24 - d)}${VALUE}${"b".repeat(40)}`;
+        const got = envOf(url, true, ISOLATION, true, "page", cut).page.url;
+        assert.ok(got.length <= 2049, `d=${d}: the URL stays within its cap and the ellipsis`);
+        assert.ok(!leaks(forPerson(got)), `d=${d}: the kept URL carries no fragment: ${JSON.stringify(got.slice(-30))}`);
+        assert.ok(leaks(forPerson(envOf(url, true, ISOLATION, true, "page").page.url)), `d=${d}: control: the plain cap splits the value`);
+    }
+});
+
+test("7f: the env a run reads (currentEnv) cuts its tab's long URL with the scrub's cut", async () => {
+    const d = 5, url = `https://site.example/?q=${"a".repeat(2048 - 24 - d)}${VALUE}${"b".repeat(40)}`;
+    const before = globalThis.chrome.tabs;
+    globalThis.chrome.tabs = { get: async (id) => ({ id, url }) };
+    try {
+        const env = await currentEnv(7, true, false, "run-7f");
+        assert.ok(env.page && env.page.url.endsWith("…"), `the URL was cut: ${JSON.stringify(env.page?.url.slice(-20))}`);
+        assert.ok(!leaks(forPerson(env.page.url)), `the URL carries no fragment: ${JSON.stringify(env.page.url.slice(-30))}`);
+    } finally { globalThis.chrome.tabs = before; }
+});
+
+// --- site 9: a PDF page cut to what one read_pages call returns (read-pages-tool.ts readPages) ---
+
+const pdfOf = (text) => [{ name: "a.pdf", pages: 1, sent: 0, held: true, doc: async () => ({ pages: [{ n: 1, text, kind: "text" }] }) }];
+
+test("9: a registered value straddling read_pages' budget leaves no fragment, and the note counts what was returned", async () => {
+    const cut = await cutSnapshot(), budget = 600;
+    for (let d = 1; d < VALUE.length; d++) {
+        const text = `${"r".repeat(budget - d)}${VALUE}${"s".repeat(40)}`;
+        const out = await readPages(pdfOf(text), { file: "a.pdf", pages: "1" }, budget, cut);
+        assert.ok(!leaks(forPerson(out)), `d=${d}: the page carries no fragment: ${JSON.stringify(out.slice(-120, -60))}`);
+        const kept = /<page n="1">\n(r*)/.exec(out)[1].length;
+        assert.match(out, new RegExp(`\\(page 1 is cut here: its text runs past what one call returns, ${kept} of ${text.length} characters\\)`), `d=${d}: the note counts the ${kept} characters returned`);
+        assert.ok(leaks(forPerson(await readPages(pdfOf(text), { file: "a.pdf", pages: "1" }, budget))), `d=${d}: control: the plain cut splits the value`);
+    }
+});
