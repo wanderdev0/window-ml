@@ -270,6 +270,60 @@ test("fetch_url: ask over a piped body hands the reader the masked text", T, asy
     assert.ok(!leaks(beyond(r.asked[0], pipe)) && r.asked[0].includes(MARK), JSON.stringify(r.asked[0]));
 });
 
+// --- an attached text file: `dereference` of an `@file:` pipes the masked file ---
+
+const { fileId } = await import("../src/pointers/file-pointer.ts");
+/**
+ * One `dereference` of an attached text file through `pipe`, in a loop given `pipeMask` (absent with `mask: null`).
+ * The file's text is `text`, read from the value store as the worker's run reads it.
+ * @returns what the model was sent and what the worker's hook was handed
+ */
+async function fileRun(text, pipe, { mask = maskSource } = {}) {
+    const tokenStore = new TokenStore();
+    const f = tokenStore.files.note({ id: fileId("abc12345", 1), name: "server.log", type: "text/plain", bytes: text.length, lines: text.split("\n").length, pages: 0, read: 0, turn: 1,
+        doc: "doc-1", data: "doc-1", sha256: "s-1", chars: text.length, figures: [], scans: [] });
+    const sent = [], hook = [];
+    let turn = 0;
+    await runAgentLoop("go", { tools: [{ name: "dereference" }], maxSteps: () => 3, tokenStore, toolTokens: true, runHash: "abc12345", readText: async () => text, ...(mask ? { pipeMask: mask } : {}) }, {
+        callModel: async () => (turn++ === 0 ? { content: "", tool_calls: [{ id: "c1", name: "dereference", arguments: { token: `@file:${f.id}`, pipe } }] } : { content: "done", tool_calls: [] }),
+        approve: async () => true, autoApprove: () => null,
+        buildMessages: (task) => [{ role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        pushToolResult: (m, call, content) => { m.push({ role: "tool", tool_call_id: call.id, content }); sent.push(content); },
+        emit: () => {},
+        forModel: async (_n, r, inner, innerScrub) => { hook.push({ result: r, inner, innerScrub }); const m = await forModel(r); return { text: m.text, redactions: m.cuts.length ? m.cuts : undefined }; },
+        scrubText: (t, live) => (live ? forLive(t) : forPerson(t)),
+        scrubStored: forStored,
+    });
+    return { sent, hook };
+}
+
+test("attached file: grep -o over a slice of a registered value finds nothing, and the mask's take is the call's record", T, async () => {
+    const r = await fileRun(bodyWith(), `grep -o '${SLICE}'`);
+    assert.equal(r.sent.length, 1);
+    assert.ok(!leaks(beyond(r.sent[0], SLICE)) && !r.sent[0].split("\n\n").slice(1).join("\n\n").includes(SLICE), `the model's result: ${JSON.stringify(r.sent[0])}`);
+    assert.deepEqual(r.hook[0].innerScrub?.counts, { [NAME]: 1 }, "the mask took the value once");
+    assert.equal(r.hook[0].innerScrub?.key, forPerson(bodyWith()), "the key is the raw file's, for the person");
+});
+
+test("attached file: grep over the line keeps the marker whole, and hands the worker's count line the one marker shown", T, async () => {
+    const r = await fileRun(bodyWith(), "grep key");
+    assert.ok(!leaks(r.sent[0]) && r.sent[0].includes(MARK), JSON.stringify(r.sent[0]));
+    assert.deepEqual(r.hook[0].innerScrub?.shown, { [NAME]: 1 }, "what the worker's hook counts in the line");
+});
+
+test("attached file: secrets that cannot be read fail the read closed: the failure sentence, no pipe run", T, async () => {
+    const r = await unreadable(() => fileRun(bodyWith(), "grep key"));
+    assert.ok(r.sent[0].startsWith(FAILED), JSON.stringify(r.sent[0]));
+    assert.ok(!leaks(r.sent[0]));
+});
+
+test("attached file: no registered value in it, the piped read is byte for byte what it was before the mask", T, async () => {
+    const text = "first line\nthe key is plain here\nfiller\n";
+    const [a, b] = [await fileRun(text, "grep key"), await fileRun(text, "grep key", { mask: null })];
+    assert.equal(a.sent[0], b.sent[0]);
+});
+
 // --- the worker wires both: the built worker, a run whose model pipes a page holding a registered value ---
 
 const START = "https://site.example/page";
