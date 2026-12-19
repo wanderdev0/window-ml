@@ -916,7 +916,8 @@ export async function narrateDone(/** @type {any} */ page, /** @type {string} */
 
 /**
  * Answer every pending approval gate for `tool` with yes, until stopped. Python no longer auto-approves while no cell is
- * known to be inside the dialect (agent/python-dialect.ts), so a spec that only needs the run to GO asks for this.
+ * known to be inside the dialect (agent/python-dialect.ts), so a spec that only needs the run to GO asks for this. A
+ * detached task's ask for any other tool is answered no, so none waits its five minutes for a click nobody makes.
  * @param {any} ext the launched extension
  * @param {string} [tool] the tool whose gates to approve
  * @returns {() => void} stops the loop
@@ -926,8 +927,8 @@ export function approveGates(ext, tool = "python_exec") {
     (async () => {
         while (on) {
             try {
-                const keys = await ext.sw.evaluate((/** @type {string} */ t) => ((/** @type {any} */ (globalThis)).__mlApprovals?.list?.() || []).filter((/** @type {any} */ g) => String(g.tool) === t).map((/** @type {any} */ g) => g.key), tool);
-                for (const k of keys) await ext.sw.evaluate((/** @type {string} */ key) => (/** @type {any} */ (globalThis)).__mlApprovals.resolve(key, true), k);
+                const gates = await ext.sw.evaluate((/** @type {string} */ t) => ((/** @type {any} */ (globalThis)).__mlApprovals?.list?.() || []).filter((/** @type {any} */ g) => String(g.tool) === t || !!g.task).map((/** @type {any} */ g) => ({ key: g.key, yes: String(g.tool) === t })), tool);
+                for (const g of gates) await ext.sw.evaluate((/** @type {{ key: string, yes: boolean }} */ a) => (/** @type {any} */ (globalThis)).__mlApprovals.resolve(a.key, a.yes), g);
             } catch { /* the worker is restarting or the browser closed */ }
             await new Promise((r) => setTimeout(r, 250));
         }

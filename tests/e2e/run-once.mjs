@@ -422,6 +422,9 @@ export async function openSidebarAndFocus(page, artDir, log = () => {}) {
  */
 export function decideApproval(policy, gate) {
     if (policy === "deny") return false;
+    // A detached task's ask (`gate.task`) is never left waiting for its five minutes: `hold` leaves only a step's own gate
+    // for a manual click, and `readonly` approves no call a cell makes.
+    if (gate?.task && (policy === "hold" || policy === "readonly")) return false;
     if (policy === "readonly") return gate.tool === "exec" || (gate.tool === "python_exec" && gate.arguments?.mode !== "full");
     return true;   // auto
 }
@@ -767,10 +770,10 @@ export async function runOnce(cfg = {}) {
                         catch (e) { log(`  (approval resolve failed: ${String(e).slice(0, 80)})`); }
                         continue;
                     }
-                    if (approve === "hold") { log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}(${argstr})  [APPROVE=hold → left for a manual click]`); approvals.push({ tool: g.tool, arguments: g.arguments, decision: "held", step: g.step }); continue; }
+                    if (approve === "hold" && !g.task) { log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}(${argstr})  [APPROVE=hold → left for a manual click]`); approvals.push({ tool: g.tool, arguments: g.arguments, decision: "held", step: g.step }); continue; }
                     const decision = decide ? !!(await decide(g).catch(() => false)) : decideApproval(approve, g);
-                    log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}(${argstr}) → ${decision ? "APPROVE" : "DENY"}  [${decide ? "decided by the caller" : `APPROVE=${approve}`}]`);
-                    approvals.push({ tool: g.tool, arguments: g.arguments, decision: decision ? "approved" : "denied", step: g.step });
+                    log(`  ⏸ APPROVAL GATE (step ${g.step}) — ${g.tool}(${argstr})${g.task ? ` (task ${g.task.id})` : ""} → ${decision ? "APPROVE" : "DENY"}  [${decide ? "decided by the caller" : `APPROVE=${approve}`}]`);
+                    approvals.push({ tool: g.tool, arguments: g.arguments, decision: decision ? "approved" : "denied", step: g.step, ...(g.task ? { task: g.task.id } : {}) });
                     try { await ext.sw.evaluate(({ key, d }) => globalThis.__mlApprovals.resolve(key, d), { key: g.key, d: decision }); }
                     catch (e) { log(`  (approval resolve failed: ${String(e).slice(0, 80)})`); }
                 }
