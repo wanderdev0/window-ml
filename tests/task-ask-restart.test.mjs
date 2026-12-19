@@ -684,3 +684,44 @@ test("row 27: task rows stored before slice 1 read back as running tasks that as
         assert.equal((await p).state, "allowed");
     } finally { c.unhost(); await endTasks(runId); }
 });
+
+// --- a row stored before the step numbers (stepNo, localStep, the ask's task.seq): the upgrade ---
+
+/** A running Python row as the code before stepNo wrote it: its step seq 6 and nothing else of its step. */
+const oldRow = (id, extra) => ({ v: 1, id, tool: "python_exec", startedMs: Date.now(), leaseMs: 1, expectMs: null, status: "running", result: null, text: null, delivered: false, code: null, ref: { kind: "py", cell: `cell-${id}`, capMs: 3_600_000 }, step: 6, ...extra });
+
+test("a row stored before stepNo is read back and asks: the card names the row's seq 6 for seq, step and local step, as before", async () => {
+    tailAnswer = { running: true, text: "" };
+    const runId = `run-r-${++n}`;
+    session[`ml_tasks:${runId}`] = [oldRow("told001")];
+    const c = run({ runId });
+    try {
+        await hydrateTasks(runId);
+        assert.equal(taskRowsOf(runId).find((r) => r.id === "told001")?.status, "running", "positive control: the old row reads back running");
+        const p = call(c, "told001");
+        await flush();
+        const a = taskEvents(c.events).at(-1).ask;
+        assert.deepEqual([a.task.seq, a.task.step, a.task.localStep], [6, 6, 6], "the card shows \"Detached from step 6\", the number it showed before the fields");
+        assert.deepEqual(keysOf(runId), [`${runId}:6#${a.id}`], "keyed under the row's seq, not the caller's 4");
+        resolveApproval(keysOf(runId)[0], { approved: true, source: "user" });
+        assert.equal((await p).state, "allowed");
+    } finally { c.unhost(); await endTasks(runId); }
+});
+
+test("a stored row's stepNo and localStep read back only as two whole numbers: kept, or both dropped", async () => {
+    tailAnswer = { running: true, text: "" };
+    const runId = `run-r-${++n}`;
+    session[`ml_tasks:${runId}`] = [oldRow("tnew001", { stepNo: 11, localStep: 1 }), oldRow("thalf01", { stepNo: 11 }), oldRow("tbad001", { stepNo: 11, localStep: "1" })];
+    const c = run({ runId });
+    try {
+        await hydrateTasks(runId);
+        const of = (id) => { const r = taskRowsOf(runId).find((x) => x.id === id); return [r.stepNo, r.localStep]; };
+        assert.deepEqual(of("tnew001"), [11, 1], "kept");
+        assert.deepEqual(of("thalf01"), [undefined, undefined], "one without the other: neither");
+        assert.deepEqual(of("tbad001"), [undefined, undefined], "a string: neither");
+        void call(c, "tnew001");
+        await flush();
+        const a = taskEvents(c.events).at(-1).ask;
+        assert.deepEqual([a.task.seq, a.task.step, a.task.localStep], [6, 11, 1], "a read-back row's ask draws its stamp");
+    } finally { c.unhost(); await endTasks(runId); }
+});
