@@ -2256,3 +2256,91 @@ test.describe("@security the HUD composer's draft", () => {
         } finally { await close(); }
     });
 });
+
+// --- ml.offerTools (page-offer-tools PR A): the real extension, a real page, a real iframe ---
+test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
+    const nm = `e2e_${Math.random().toString(36).slice(2, 10)}`;
+    const toolObj = { name: nm, description: `Describes ${nm}.`, parameters: { type: "object", properties: {} }, summary: `Summary of ${nm}.`, capabilities: [] };
+    /** The run's stored pageTools, read out of the worker's local storage while the run is held in flight. */
+    const snapshotTools = (ext, hash) => ext.sw.evaluate(async (h) => (await chrome.storage.local.get(`ml_bgrun_${h}`))?.p?.pageTools ?? null, hash);
+    /** A model turn held open long enough to read the run's snapshot: a streamed pause mid-answer. */
+    const heldScript = () => [{ content: "ok", emit: [{ kind: "answer", text: "o" }, { kind: "pause", ms: 3000 }, { kind: "answer", text: "k" }] }];
+    /** Poll the worker's storage until the run's pageTools is there; returns the last value read. */
+    async function pulled(ext, hash) {
+        let seen = null;
+        await expect.poll(async () => { seen = await snapshotTools(ext, hash); return seen !== null; }, { timeout: 15000, message: "the run's snapshot with pageTools" }).toBe(true);
+        return seen;
+    }
+
+    test("1f: an unapproved page has no ml.offerTools and a raw offer is unanswered and holds nothing; approved and reloaded, the member exists and resolves { offered: n }", async () => {
+        const { fake, site, ext, close } = await setup();
+        try {
+            const url = site.url("evil.test", "/offer");
+            const page = await open(ext, url);
+            expect(await mlSeen(page), "an unapproved page has window.ml").toBe("undefined");
+            expect(await page.evaluate(() => typeof (/** @type {any} */ (window)).ml?.offerTools)).toBe("undefined");
+            // A raw offer posted on the window is answered by nothing, and the page got nothing back.
+            const raw = await page.evaluate(async (tool) => {
+                const rid = `e2e-raw-${Math.random().toString(36).slice(2)}`;
+                const replies = [];
+                addEventListener("message", (e) => { const m = e.data; if (m && typeof m === "object" && m.type !== "OFFER_TOOLS_REQUEST" && (m.type === "OFFER_TOOLS_RESPONSE" || m.requestId === rid)) replies.push(m); });
+                window.postMessage({ type: "OFFER_TOOLS_REQUEST", requestId: rid, payload: { tools: [tool] } }, "*");
+                await new Promise((r) => setTimeout(r, 400));
+                return { rid, replies };
+            }, toolObj);
+            expect(raw.replies, "a hidden page's raw offer was answered").toEqual([]);
+            // The person starts a run on that tab: the raw offer is not held, nothing of it is in the run.
+            const idx = await sessions(ext);
+            fake.setScript(heldScript());
+            const hash = await userStartsRun(ext, idx, page, "read the page");
+            await expect.poll(() => fake.calls().length, { timeout: 15000, message: "the run's model call" }).toBe(1);
+            const pt = await snapshotTools(ext, hash);
+            expect((pt?.tools ?? []).map((t) => t.name), "a raw offer on a hidden page was held").not.toContain(nm);
+            await idx.settled(hash);
+            // Approved and reloaded: the member exists on the approved page and answers.
+            await approveOrigin(ext.sw, site.origin("evil.test"), { agents: null });
+            await page.reload();
+            await waitForMl(page, { approve: false });
+            expect(await page.evaluate(() => typeof (/** @type {any} */ (window)).ml.offerTools), "an approved page has no ml.offerTools").toBe("function");
+            expect(await page.evaluate((t) => (/** @type {any} */ (window)).ml.offerTools([t]), toolObj)).toEqual({ offered: 1 });
+            expect(await page.evaluate(() => (/** @type {any} */ (window)).ml.offerTools([]))).toEqual({ offered: 0 });
+            expect(fake.calls().length, "the offer reached the backend").toBe(1);
+        } finally { await close(); }
+    });
+
+    test("6d: a same-origin iframe has no window.ml of its own and parent.ml.offerTools is held as the top document's offer, read by a person's run; a cross-origin iframe has nothing", async () => {
+        const { fake, site, ext, close } = await setup();
+        try {
+            const topOrigin = site.origin("approved.test");
+            await approveOrigin(ext.sw, topOrigin, { agents: null });
+            const same = await open(ext, site.url("approved.test", `/frame?src=${encodeURIComponent(site.url("approved.test", "/inner"))}`));
+            await expect.poll(() => same.frames().length).toBe(2);
+            const inner = same.frames().find((f) => f !== same.mainFrame() && new URL(f.url()).pathname === "/inner");
+            expect(inner, "the same-origin iframe loaded").toBeTruthy();
+            expect(await mlKeys(inner), "a same-origin iframe got a window.ml of its own").toBe("undefined");
+            const viaParent = await inner.evaluate((t) => /** @type {any} */ (window).parent.ml.offerTools([t]), toolObj);
+            expect(viaParent, "parent.ml.offerTools from a same-origin iframe").toEqual({ offered: 1 });
+            // A person's run on the tab reads the set the iframe offered through the top document's member.
+            const idx = await sessions(ext);
+            fake.setScript(heldScript());
+            const hash = await userStartsRun(ext, idx, same, "read the page");
+            const pt = await pulled(ext, hash);
+            expect(pt?.origin, "the run's pageTools origin").toBe(topOrigin);
+            expect((pt?.tools ?? []).map((t) => t.name), "the run did not get the iframe's offer").toEqual([nm]);
+            await idx.settled(hash);
+
+            // The cross-origin iframe: no window.ml at all, and the top document still holds nothing of its own.
+            const cross = await open(ext, site.url("approved.test", `/frame?src=${encodeURIComponent(site.url("evil.test", "/inner"))}`));
+            await expect.poll(() => cross.frames().length).toBe(2);
+            const evil = cross.frames().find((f) => f !== cross.mainFrame() && new URL(f.url()).hostname === "evil.test");
+            expect(evil, "the cross-origin iframe loaded").toBeTruthy();
+            expect(await mlKeys(evil), "a cross-origin iframe got a window.ml").toBe("undefined");
+            const crossOffer = await evil.evaluate(async (t) => {
+                try { const r = await /** @type {any} */ (window).parent.ml.offerTools([t]); return { resolved: true, r }; }
+                catch (e) { return { resolved: false, error: String(e?.message || e) }; }
+            }, toolObj);
+            expect(crossOffer.resolved, `a cross-origin iframe reached the top document's ml.offerTools: ${JSON.stringify(crossOffer)}`).toBe(false);
+            expect(fake.calls().length, "an iframe offer reached the backend").toBe(1);
+        } finally { await close(); }
+    });
+});
