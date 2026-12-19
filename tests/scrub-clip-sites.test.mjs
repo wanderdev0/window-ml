@@ -23,6 +23,7 @@ const { peekDetail } = await import("../src/shell/sh-tail.ts");
 const { checkSelection, setAnswerSelector, workerAnswerTool } = await import("../src/sw/worker-answer.ts");
 const { envOf, currentEnv } = await import("../src/sw/sw-current-env.ts");
 const { readPages } = await import("../src/tools/read-pages-tool.ts");
+const { readState } = await import("../src/state-registry.ts");
 
 /** The characters every value below is made of, and that no header, filler or marker holds: any of them in an output is a fragment. */
 const ALPHABET = "§¶¤¦©®°±µ";
@@ -162,6 +163,15 @@ test("7h: a selection's preview, kept whole by 7c, is clamped in the echo with n
         assert.match(content, /\[0\] element: p/, `d=${d}: the element is echoed`);
         assert.ok(!leaks(forPerson(content)), `d=${d}: the echo carries no fragment: ${JSON.stringify(content.slice(-40))}`);
     }
+});
+
+test("7h: the answer set the model reads through the state registry (run.answer) is clamped with no fragment", async () => {
+    const runId = "run-7h-state", d = 5, text = `${"t".repeat(79 - d)}${VALUE}${"u".repeat(20)}`;
+    await workerAnswerTool(runId, PAGE_ANSWER_TOOL).run({ text });
+    const entry = (await readState({ runId }, "model")).find((e) => e.id === "run.answer");
+    assert.ok(entry, "control: the set is read");
+    assert.match(entry.value[0].preview, /^t+/, "control: the item's preview is read");
+    assert.ok(!leaks(forPerson(JSON.stringify(entry.value))), `the read carries no fragment: ${JSON.stringify(entry.value)}`);
 });
 
 // --- site 7f: the page URL in ml.current.env, kept to 2,048 characters (sw-current-env.ts envOf) ---
