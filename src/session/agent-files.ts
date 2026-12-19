@@ -61,6 +61,25 @@ export interface LostWrite {
     reason: "channel-ended";
 }
 
+/** The largest file whose bytes from before a cell are kept until the cell ends, so its edits can be shown as a diff
+ *  (FILE_ATTACHMENTS.md, "A cell's edits as diffs"): a larger file gets its sizes and whether it changed, never a copy. */
+export const BEFORE_FILE_MAX = 1024 * 1024;
+
+/** The most bytes of before copies one cell keeps, across its files: past it a file it replaces is dropped as without a
+ *  cell, and shows its sizes only. Also the most a cell's close reads of the files as they are after it. */
+export const BEFORE_CELL_MAX = 8 * 1024 * 1024;
+
+/** How long an open waits for an older connection to let the database upgrade before it fails. */
+export const OPEN_BLOCKED_MS = 5_000;
+
+/** One side of a file a cell touched: as the cell found it, or as it left it. `blob` is there only when the bytes are
+ *  still held: before, a kept copy (or the original still stored under another path); after, the stored file. */
+export interface CellSide { existed: boolean; size: number; version?: string; blob?: Blob }
+
+/** A file a cell touched (relative to `agent/`), with both sides; `shared` when another cell, or a writer with no cell,
+ *  touched it while this cell was open. */
+export interface CellTouched { path: string; before: CellSide; after: CellSide; shared: boolean }
+
 /** The most discard notes one session keeps: the newest win. */
 export const LOST_KEPT = 50;
 
@@ -92,11 +111,14 @@ export class AgentFiles {
     private readonly dbName: string;
     private readonly now: () => number;
 
-    constructor(o: { idb?: IDBFactory; dbName?: string; now?: () => number } = {}) {
+    private readonly blockedMs: number;
+
+    constructor(o: { idb?: IDBFactory; dbName?: string; now?: () => number; blockedMs?: number } = {}) {
         // Resolved at the first open, not here: a realm without IndexedDB may still build the reader that holds this.
         this.idb = o.idb;
         this.dbName = o.dbName ?? AGENT_FILES_DB;
         this.now = o.now ?? Date.now;
+        this.blockedMs = o.blockedMs ?? OPEN_BLOCKED_MS;
     }
 
     private open(): Promise<IDBDatabase> {
@@ -181,7 +203,7 @@ export class AgentFiles {
  *  path holds; EINVAL, naming it, for a `copyOf` that is not a path under `agent/`
      * @throws {TypeError} when `opts.hidden` is not a function
      */
-    async commit(session: string, ops: readonly AgentOp[], opts: { hidden: HidePredicate; maxBytes?: number }): Promise<void> {
+    async commit(session: string, ops: readonly AgentOp[], opts: { hidden: HidePredicate; maxBytes?: number; scopes?: readonly string[] }): Promise<void> {
         const pred = (opts as { hidden?: unknown } | undefined)?.hidden;
         if (typeof pred !== "function") throw new TypeError("AgentFiles.commit: no hide predicate");
         if (!ops.length) return;
@@ -302,6 +324,27 @@ export class AgentFiles {
         for (const k of await done(lost.index("session").getAllKeys(session))) lost.delete(k);
         await committed(tx);
         return { nodes: all.length, bytes };
+    }
+
+    /**
+     * What one cell's scope touched, read in one transaction: every file it changed or removed, as it found it and as it
+     * is now. STUB.
+     * @param session the session
+     * @param scope the scope the cell's commits named
+     */
+    async cellRead(session: string, scope: string): Promise<CellTouched[]> {
+        void session; void scope;
+        return [];
+    }
+
+    /** Drop one scope's rows and the before copies it kept, in one transaction. STUB. */
+    async cellDrop(session: string, scope: string): Promise<void> {
+        void session; void scope;
+    }
+
+    /** Drop every scope's rows and kept copies: the document that held them open is gone. Returns how many rows went. STUB. */
+    async cellDropAll(): Promise<number> {
+        return 0;
     }
 
     /** Note a discarded write, keeping at most {@link LOST_KEPT} per session (the oldest go). */

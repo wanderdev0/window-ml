@@ -3,6 +3,7 @@
 
 import { FILES_CHUNK, type FilesChannel } from "./files-reader";
 import { allocFilesShared, serveFiles } from "./files-wire";
+import type { CellEdits } from "../session/cell-edits";
 
 /** Opens a channel on the reader's "files" volume; set by the reader's owner once it exists, and absent until then. */
 let openChannel: (() => FilesChannel) | null = null;   // state: plumbing — the reader's factory, set once at start
@@ -56,6 +57,27 @@ export function detachFiles(principal: string): void {
     if (!s) return;
     served.delete(principal);
     try { s.channel.dispose(); } catch { /* the reader is gone too */ }
+}
+
+/**
+ * A cell is starting on a served worker: open its edit scope on the worker's channel (FILE_ATTACHMENTS.md, "A cell's
+ * edits as diffs"). Undefined when the principal has no `/files`.
+ * @param principal whose worker the cell runs on
+ */
+export function beginCellEdits(principal: string): string | undefined {
+    return served.get(principal)?.channel.cellOpen?.();
+}
+
+/**
+ * A cell has ended: close its scope and say what it changed. Undefined when the worker's channel is gone (its end
+ * dropped the scope's rows) or the close failed, which drops them too.
+ * @param principal whose worker the cell ran on
+ * @param scope what {@link beginCellEdits} returned
+ */
+export async function endCellEdits(principal: string, scope: string): Promise<CellEdits | undefined> {
+    const ch = served.get(principal)?.channel;
+    if (!ch?.cellClose) return undefined;
+    try { return (await ch.cellClose(scope)) ?? undefined; } catch { return undefined; }
 }
 
 /**

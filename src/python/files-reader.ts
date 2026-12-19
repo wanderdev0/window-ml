@@ -162,6 +162,11 @@ export interface FilesChannel {
     abortTx(txn: Txn): Promise<void>;
     /** The channel's end (a kernel death, the worker gone): every descriptor closes and every open txn aborts. */
     dispose(): void;
+    /** Open a cell's edit scope on this channel: every commit through it while open keeps what it replaces for the
+     *  cell's diff (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). Returns the scope's id. */
+    cellOpen?(): string;
+    /** Close a scope: its edits, read and masked, then its rows dropped; null when the channel has no session. */
+    cellClose?(scope: string): Promise<import("../session/cell-edits").CellEdits | null>;
 }
 
 /** The chunk bound: no single read or write between the reader and a front end moves more than this. */

@@ -680,6 +680,14 @@ export class RangedReader {
                 reader.stored.set(s, now);
             }),
             abortTx: (txn) => call("abort", (s) => { discard(txnOf(s, txn, "abort"), false); }),
+            cellOpen() {
+                // STUB
+                return "c" + [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, "0")).join("");
+            },
+            async cellClose(scope) {
+                void scope;
+                return null;   // STUB
+            },
             dispose() {
                 // A file not committed when its channel goes is discarded, and reported (FILE_ATTACHMENTS.md, "A worker
                 // evicted mid-file"); the previous version stands.
