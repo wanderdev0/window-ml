@@ -46,7 +46,9 @@ export function CrashNote({ hash }: { hash: string }) {
     );
 }
 
-/** The note for a run's session, or nothing: only when the worker's crash report names this surface's own tab. */
+/** The note for a run's session, or nothing: only when the worker's crash report names this surface's own tab.
+ *  @group sidebar/transcript
+ *  @gallery none draws nothing until the worker reports a crash on the surface's own tab; CrashNote is its picture */
 export function CrashedTurnEnd({ s }: { s: Session }) {
     return crashedHere(s, hostTabId.value) ? <CrashNote hash={s.hash} /> : null;
 }

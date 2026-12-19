@@ -204,6 +204,18 @@ test("fakeToken leaves an image's pixels as they are", () => {
     assert.equal(fakeToken({ id: "x", tool: "t", kind: "text", out: VALUE, image, t: 0, step: 0 }, FORMS).image, image);
 });
 
+test("code's read of a stored whole a fetch kept raw is faked by its own path, and counts the fake, never the model's masked text", async () => {
+    // The model's dereference masks the stored whole before it reads it (the size-header PR); code's read does not come
+    // there: it reads the blob, raw as fetch_url kept it, and fakes it (ruling 133), so its lengths are the fake's.
+    const whole = `line 0\n${VALUE} here\n${"filler\n".repeat(20)}last`;
+    const row = await storeHeld(new Blob([whole]), "text", "https://data.example/w", "code-fakes-6");
+    const deref = await resolverOver({ id: "abc6789", tool: "fetch_url", kind: "text", out: "preview", value: row.key, t: 0, step: 1 });
+    const r = await derefWhole("code-fakes-6", deref, "@tool:abc6789", []);
+    assert.match(r.value, new RegExp(`^line 0\\n${FAKE.source} here\\n`));
+    assert.equal((await derefWhole("code-fakes-6", deref, "@tool:abc6789", pipeStages("wc -c"))).value.trim(), String(whole.length), "the fake is the value's length, so code counts the raw length");
+    assert.notEqual(whole.length, whole.replace(VALUE, `[REDACTED:${NAME}]`).length, "which is not the masked length the model reads");
+});
+
 // --- a stored table's columns ---
 
 test("a stored table's columns reach code faked; forms that cannot be read read nothing", async () => {

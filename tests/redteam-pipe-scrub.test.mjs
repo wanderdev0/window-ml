@@ -633,3 +633,39 @@ test("worker, shape 5: wc -c over a masked value gives identical tool results fo
     register(V2);
     try { assertRecords(r2, [forPerson(`A=${V2} B\n`), forPerson(bigOf(V2))], V2, "5 V2"); } finally { register(null); }
 });
+
+// --- the size-header PR: the counts an UNPIPED read shows are over the masked text ---
+// A dereference with no pipe masks the stored text first, and fetch_url's textChars is the masked length: the cut
+// line ("holds N chars of this output"), the dereference header ("N chars / M lines"), the MORE line and every line
+// a range reads count the one masked text. A registered value of length != its marker must not move any count.
+
+test("worker, shape 5 (unpiped): the big fetch's cut line and the dereference header count the masked whole, the same for two value lengths", TW, async () => {
+    const V1 = gen(28), V2 = gen(128);
+    assert.notEqual(V1.length, MARK.length, "control: the value and its marker differ in length");
+    const bigOf = (V) => `${FILLER}Q=${V}\n`;
+    const maskedOf = (V) => bigOf(V).split(V).join(MARK);
+    const run = (V) => hostRun([
+        { name: "fetch_url", args: { url: "https://data.example/big" } },
+        { name: "dereference", args: { token: "@tool:fetch_url" } },
+    ], { "/big": bigOf(V) }, V);
+    const r1 = await run(V1), r2 = await run(V2);
+    assert.equal(r1.results.length, 2, JSON.stringify(r1.results.map((s) => s.slice(0, 120))));
+    const cutOf = (s) => { const m = /holds (\d+) chars of this output/.exec(s); return m ? Number(m[1]) : null; };
+    const c1 = cutOf(r1.results[0]), c2 = cutOf(r2.results[0]);
+    assert.ok(c1 !== null, `control: the unpiped big fetch is cut and names its whole's length: ${JSON.stringify(r1.results[0].slice(-400))}`);
+    assert.notEqual(bigOf(V1).length, maskedOf(V1).length, "control: raw and masked lengths differ, so a raw count is tellable");
+    assert.equal(c1, maskedOf(V1).length, "the cut line's N is the masked whole's length, not the raw body's");
+    assert.equal(c2, maskedOf(V2).length, "the cut line's N is the masked whole's length, not the raw body's");
+    assert.equal(c1, c2, "two raw lengths give one cut-line count");
+    for (const [label, r, V] of [["V1", r1, V1], ["V2", r2, V2]]) {
+        for (const [i, s] of r.results.entries()) assertTextClean(s, V, `${label} unpiped result ${i}`);
+    }
+    const headOf = (s) => { const m = /text, (\d+) chars \/ (\d+) lines/.exec(s.split("\n")[0]); return m ? { chars: Number(m[1]), lines: Number(m[2]) } : null; };
+    const h1 = headOf(r1.results[1]), h2 = headOf(r2.results[1]);
+    assert.ok(h1, `control: the unpiped dereference names the whole's size: ${JSON.stringify(r1.results[1].split("\n")[0])}`);
+    assert.deepEqual(h1, h2, "two value lengths give one dereference header");
+    assert.equal(h1.chars, maskedOf(V1).length, "the dereference header counts the masked whole");
+    assert.equal(h1.lines, maskedOf(V1).split("\n").length, "the header's line count is the masked whole's");
+    assert.equal(h1.chars, c1, "the cut line and the dereference header name the same masked length");
+    assert.ok(r1.results[1].includes(MARK), `the dereference reads the marker: ${JSON.stringify(r1.results[1].slice(0, 300))}`);
+});
