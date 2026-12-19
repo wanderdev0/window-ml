@@ -151,3 +151,9 @@ export const PY_VAR_REPR_FAILED = "<unprintable>";
 export const PY_VAR_REPR_MS = 100;
 /** The time all of one listing's reprs get together in the sandbox; past it every later variable shows the placeholder. */
 export const PY_VAR_REPR_TOTAL_MS = 1000;
+/**
+ * How long a variable's repr runs on, after its deadline first fires, before every further call and loop jump raises: the time
+ * the person's own cleanup (a `finally`, a context manager's exit) gets to put back what it changed. Counted against
+ * `PY_VAR_REPR_TOTAL_MS`. Sized from the measured time of such cleanups in the worker, with headroom.
+ */
+export const PY_VAR_REPR_GRACE_MS = 10;
