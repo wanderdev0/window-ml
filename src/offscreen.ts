@@ -963,7 +963,9 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     return undefined;
 });
 
-chrome.runtime.onMessage.addListener((msg: any, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
+    // The service worker's word only (sw-archive.ts): a message with a tab, or another extension's, starts no worker and gets no answer.
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
     if (msg?.type === "ARCHIVE_OP") {
         const id = ++archiveSeq;
         archivePending.set(id, sendResponse);
