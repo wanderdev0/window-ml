@@ -3,11 +3,11 @@
   "events": [
     {
       "kind": "agent",
-      "id": "f1x7e5a1",
+      "id": "f1e7e5a1",
       "ts": 1766140000000,
       "save": false,
       "session": {
-        "hash": "f1x7e5a1",
+        "hash": "f1e7e5a1",
         "turn": 0
       },
       "task": "hotels",
@@ -17,11 +17,11 @@
     },
     {
       "kind": "agent-step",
-      "id": "f1x7e5a1",
+      "id": "f1e7e5a1",
       "ts": 1766140000001,
       "save": false,
       "session": {
-        "hash": "f1x7e5a1",
+        "hash": "f1e7e5a1",
         "turn": 1
       },
       "step": 1,
@@ -32,11 +32,11 @@
     },
     {
       "kind": "agent-step",
-      "id": "f1x7e5a1",
+      "id": "f1e7e5a1",
       "ts": 1766140000002,
       "save": false,
       "session": {
-        "hash": "f1x7e5a1",
+        "hash": "f1e7e5a1",
         "turn": 2
       },
       "step": 2,
@@ -45,10 +45,10 @@
       "arguments": {
         "js": "return await ml.view.compile(\"({ data }) => <List>{data.hotels.map(h => <Li key={h.name}><Link href={h.url}>{h.name}</Link> from {h.price}</Li>)}</List>\", \"@tool:abcdef5\")"
       },
-      "result": "{\"view\":\"@view:0ca4a6e\"}",
+      "result": "{\"view\":\"@view:1ea548c\"}",
       "views": [
         {
-          "view": "@view:0ca4a6e",
+          "view": "@view:1ea548c",
           "template": "({ data }) => <List>{data.hotels.map(h => <Li key={h.name}><Link href={h.url}>{h.name}</Link> from {h.price}</Li>)}</List>",
           "handle": "@tool:abcdef5",
           "n": 0
@@ -57,14 +57,14 @@
     },
     {
       "kind": "agent-result",
-      "id": "f1x7e5a1",
+      "id": "f1e7e5a1",
       "ts": 1766140000100,
       "save": false,
       "session": {
-        "hash": "f1x7e5a1",
+        "hash": "f1e7e5a1",
         "turn": 2
       },
-      "summary": "The hotels:\n\n![the hotels](@tool:abcdef5 | view:0ca4a6e)\n",
+      "summary": "The hotels:\n\n![the hotels](@tool:abcdef5 | view:1ea548c)\n",
       "steps": 2,
       "hitCap": false
     }

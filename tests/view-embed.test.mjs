@@ -166,6 +166,24 @@ test("the line quotes at most VIEW_WHY_MAX_CHARS of a check error, so a value's 
     assert.ok(quoted.length <= VIEW_WHY_MAX_CHARS + 1, `${quoted.length}`);
 });
 
+test("THE CAP'S EDGE: a check error of exactly VIEW_WHY_MAX_CHARS is quoted whole, one of VIEW_WHY_MAX_CHARS + 1 is cut there", () => {
+    // `data.a` is a number, so the error names the key the template reads, as written: its length sets the error's.
+    const error = (k) => `L1:22 data.a is a number; it has no key "${k}"`;
+    const quotedFor = (len) => {
+        const k = "k".repeat(len - error("").length);
+        assert.equal(error(k).length, len);
+        const template = `({ data }) => <Text>{data.a.${k}}</Text>`;
+        const r = record(COMPILE_STEP, 0, template);
+        const out = drawViewEmbed(r, hex(r), JSON.stringify({ a: 5 }));
+        assert.ok("why" in out);
+        return { full: error(k), quoted: out.why.slice(out.why.indexOf("(") + 1, out.why.lastIndexOf(")")) };
+    };
+    const at = quotedFor(VIEW_WHY_MAX_CHARS);
+    assert.equal(at.quoted, at.full, "at the cap the error is whole");
+    const past = quotedFor(VIEW_WHY_MAX_CHARS + 1);
+    assert.equal(past.quoted, `${past.full.slice(0, VIEW_WHY_MAX_CHARS)}…`, "one past the cap it is cut at the cap");
+});
+
 test("a template this version no longer compiles is drawn as plain output", () => {
     const bad = { ...record(COMPILE_STEP, 0, "({ data }) => <Marquee>{data.name}</Marquee>") };
     const out = drawViewEmbed(bad, hex(bad), JSON.stringify({ name: "x" }));

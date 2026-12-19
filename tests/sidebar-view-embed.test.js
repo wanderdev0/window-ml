@@ -57,6 +57,20 @@ test("a recorded view draws in the answer: copied values marked, the template's 
     assert.ok(!caption.closest(".view-drawn") && !caption.classList.contains("view-v"));
 });
 
+test("A HUB RUNTIME'S SESSION, keyed `runtime:hash`, draws its embed: the view is found under the run's own hash", async () => {
+    // A client reducing several runtimes (the chat page) keys a session `runtime:hash` and the session's `hash` is that
+    // key (debug-reducer.ts, "WHICH SESSION"). The worker minted the view from the bare hash, so the drawn answer must
+    // find it under the part after the LAST ":". The sidebar world takes no runtime argument; a session whose event
+    // hash is the key gives the same `run.hash`, which is all the embed reads.
+    const r = await record(2);
+    const id = r.view.slice(6);
+    const w = await viewRun(`![the hotels](@tool:${OUT} | view:${id})`, { views: [r], hash: `rt-7a3f:${HASH}` });
+    const a = answerEl(w);
+    assert.ok(a.querySelector(".view-drawn"), `the view is drawn: ${a.innerHTML.slice(0, 400)}`);
+    assert.ok(!a.querySelector(".view-fallback"));
+    assert.deepEqual([...a.querySelectorAll(".view-drawn .view-v")].map((e) => e.textContent), ["Ambra", "89", "Borgo", "120"]);
+});
+
 test("an id no step recorded draws the output as it draws without the cast, with the not-in-session line", async () => {
     const r = await record(2);
     const id = r.view.slice(6);
