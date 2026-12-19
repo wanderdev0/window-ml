@@ -7,8 +7,9 @@
 // path as the real panel's) and stamp every message it receives. A worker-hosted run then crashes the tab as its first call is served:
 // the call meets the dead renderer and the model answers, so the worker emits events for the tab AFTER the crash.
 //
-// OBSERVED (headless, 2026-12-19, two runs, timed from Playwright's `crash` event): 6-7 messages before the crash, 3-4 after (all `__mlDebug`,
-// within 12 ms of it: the crashed call's result and the answer); `disconnected` false; panel.html still listed and `1+1` is 2.
+// OBSERVED (headless, 2026-12-19, four runs): from Playwright's `crash` event, 6-7 messages before and 3-4 after (all
+// `__mlDebug`, within 14 ms: the crashed call's result and the answer), logged only; from the second model call, the PINNED
+// anchor (step 4), 1 `__mlDebug` (the answer) in the last two runs. `disconnected` false; panel.html still listed; `1+1` is 2.
 // So the DevTools panel is a surface the crash offer can reach: it outlives the renderer, and the worker's events for the tab
 // still arrive on its port.
 
@@ -122,15 +123,19 @@ test("D1. a renderer crash: the DevTools panel for that tab survives, and its ml
     // 4. measure
     const probe = (await cdpEval(panelWs, "JSON.stringify(globalThis.__crashProbe)")).value;
     const parsed = probe ? JSON.parse(probe) : null;
+    // The PIN is causal: the model is asked again (stamps[1]) only after the call met the dead renderer, so every event at
+    // or after that stamp was sent after the crash. The crash-event split below is the measurement, logged, NOT pinned: it is
+    // stamped in node when Playwright delivers the event, which a slow runner can deliver after the worker's last event.
+    const afterAsk = (parsed?.msgs ?? []).filter((m) => m.at >= stamps[1]);
     const after = (parsed?.msgs ?? []).filter((m) => m.at >= crashedAt);
     const before = (parsed?.msgs ?? []).filter((m) => m.at < crashedAt);
     const alive = await cdpEval(panelWs, "1+1");
     const stillListed = (await panelTargets()).some((t) => t.webSocketDebuggerUrl === panelWs);
-    console.log("CRASH-DEVTOOLS " + JSON.stringify({ before: before.length, after: after.length, afterDebug: after.filter((m) => m.debug).length, disconnected: parsed?.disconnected, stillListed, alive, firstAfterMs: after[0] ? after[0].at - crashedAt : null, lastAfterMs: after.length ? after.at(-1).at - crashedAt : null }));
+    console.log("CRASH-DEVTOOLS " + JSON.stringify({ before: before.length, after: after.length, afterDebug: after.filter((m) => m.debug).length, afterAskDebug: afterAsk.filter((m) => m.debug).length, disconnected: parsed?.disconnected, stillListed, alive, firstAfterMs: after[0] ? after[0].at - crashedAt : null, lastAfterMs: after.length ? after.at(-1).at - crashedAt : null }));
 
     expect(stillListed, "(a) the panel.html target is still listed after the crash").toBe(true);
     expect(alive.value, "(a) the panel still evaluates 1+1").toBe(2);
     expect(parsed?.disconnected, "(b) the panel's ml-devtools port was not disconnected by the crash").toBe(false);
-    expect(after.filter((m) => m.debug).length, "(b) events reach the panel's port after the crash").toBeGreaterThan(0);
+    expect(afterAsk.filter((m) => m.debug).length, "(b) events reach the panel's port after the model is asked again, which follows the crash").toBeGreaterThan(0);
     await page.close({ runBeforeUnload: false }).catch(() => {});
 });
