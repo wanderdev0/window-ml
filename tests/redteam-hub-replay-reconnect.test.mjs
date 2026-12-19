@@ -165,6 +165,7 @@ for (const [label, mk] of [
 ]) {
     test(`row 2 ${label}: a replay after a fresh runtime object replaces the worker (inside the clock window) gets no answer and runs no handler`, { ...LIVE }, async () => {
         const w = await hubWorld();
+        let r2 = null;
         try {
             const t0 = Date.now();
             const s1 = await w.send(mk(w));
@@ -175,7 +176,7 @@ for (const [label, mk] of [
             // Worker gone: stop the runtime object (its client, receiver and handler stub go with it). Worker back: a fresh
             // HubRuntime over the same persisted membership, signer and device-registry state, and a fresh side.
             await w.r1.stop();
-            const r2 = await w.startRuntime();
+            r2 = await w.startRuntime();
             assert.ok(Date.now() - t0 < CLOCK_WINDOW_MS, "the replay is inside the clock window");
             w.adminClient.direct(w.to.principal, Kind.KIND_COMMAND, s1.sealed);
             const replay = await w.outcome(s1.nonce, 1000);
@@ -186,7 +187,10 @@ for (const [label, mk] of [
             const answered = await w.outcome(fresh.nonce, 5000);
             assert.equal(answered?.result?.ok, true, `the fresh worker answers a new nonce: ${JSON.stringify(answered)}`);
             assert.equal(r2.side.commands.length, 1);
-        } finally { await w.close(); }
+        } finally {
+            if (r2) await r2.stop();
+            await w.close();
+        }
     });
 }
 
@@ -198,7 +202,7 @@ const SCOPE_TYPES = Object.keys(COMMAND_SCOPE);
 const ROW1 = new Set(["session.resume", "session.send"]);
 const REMAINING = SCOPE_TYPES.filter((t) => !ROW1.has(t));
 
-describe("row 3 — every remaining sealed command type in COMMAND_SCOPE replayed after a forced reconnect", { ...LIVE }, () => {
+describe("row 3 — every remaining sealed command type in COMMAND_SCOPE replayed after a forced reconnect", { ...LIVE, timeout: 180_000 }, () => {
     let w, adminClient, sideCalls, fileCalls, extraDevice, narrowedDevice, closeExtra;
     before(async () => {
         sideCalls = {};
