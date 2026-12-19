@@ -30,7 +30,7 @@ import { gapNote, panelHead, tailStart } from "./output-clip";
 import { resolveOutputCap } from "../contract/contract-pointers";
 import { recordAppended, snapshotCurrent, type CurrentSnapshot, type RecordedMeta } from "./current-context";
 import type { RunLogEvent } from "../log/run-log";
-import { TokenStore, derefPipe, describeToken, extraBeyondModel, memoryFault, cleanLabel, nameOf, shortType, isAliasRef, parseLabel, DEREF_TOOL, type TokenKind, type TokenValue, type DerefRead } from "../pointers/token-pipe";
+import { TokenStore, derefPipe, pipeEntry, pipeStages, describeToken, extraBeyondModel, memoryFault, cleanLabel, nameOf, shortType, isAliasRef, parseLabel, DEREF_TOOL, type TokenKind, type TokenValue, type DerefRead } from "../pointers/token-pipe";
 import { pageSpans, runPipe, type PipeLimits } from "../pointers/text-pipe";
 import { fileKindSaid, fileRef, fileSections, firstRead, isTextFile, LOOK_DOC_PAGES_MAX, quoteName } from "../pointers/file-pointer";
 import { FILE_PREFIX } from "../pointers/token-prefixes";
@@ -38,7 +38,7 @@ import type { PdfDoc } from "../pdf/pdf-read";
 import { CITABLE_TOOLS } from "../tools/tool-params";
 import { WORKER_BUILTINS } from "../tools/tool-registry";
 import { tableLiterals } from "../python/table-literals";
-import type { RedactionCut } from "../secret-registry";
+import { shownCounts, type RedactionCut } from "../secret-registry";
 
 export type Approval = "readonly" | "sandbox" | "same-origin" | "consented" | "self-source" | "user" | "denied" | "skipped" | "cancelled";
 /** What the loop knows about a tool besides running it: its name, whether it asks first, and where it runs. */
@@ -62,8 +62,9 @@ export interface ToolRunResult { result: string; elements?: unknown[]; renderIn?
     redactions?: RedactionCut[];
     /** What a scrub inside the tool changed, for the host's one `tool/scrubbed` record: the names it cut and how often,
      *  and the record's `key` (the result as the tool wrote it, for the person). The loop hands it to `forModel` beside
-     *  `redactions`; the host sets it only for a tool the worker runs itself (a no-tab `exec`). */
-    scrubbed?: { counts: Record<string, number>; key: string };
+     *  `redactions`; the host sets it only for a tool the worker runs itself (a no-tab `exec`). A pipe over masked text
+     *  (fetch_url's, dereference's) adds `shown`, the markers its output holds, for the count line the model reads. */
+    scrubbed?: { counts: Record<string, number>; key: string; shown?: Record<string, number> };
     /** Mint and name this step's pointer (ToolResult.cite); the host sets it on the same terms as `textValue`, and the loop
      *  honours it only for a builtin the worker runs. */
     cite?: string;
@@ -399,6 +400,10 @@ export interface AgentLoopOptions { tools: ToolMeta[]; maxSteps?: number | (() =
      *  Only the background host passes it, and it reads only a value the run holds; without it a read stays on the
      *  preview, as before. Throws the store's reason for a value that is gone. */
     readText?: (key: string) => Promise<string>;
+    /** Masks the text a `dereference` pipe reads before its stages run (sw-scrub.ts `maskSource`), so a stage that
+     *  slices, edits or measures a registered value meets only its marker. Only the background host passes it; without
+     *  it a pipe reads the value as stored. */
+    pipeMask?: import("../contract").SourceMask;
     /** Draw pages of a stored PDF (`FilePointer.data`) as PNG data URLs, for `look` at a document; one entry per page asked,
      *  the image or why that page would not draw. Only the background host passes it, for a value the run holds. */
     renderPages?: (key: string, pages: number[]) => Promise<({ image: string } | { failed: string })[]>;
@@ -741,7 +746,16 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             const src: TokenValue = whole != null ? { ...v, full: whole } : v;
             const read = (p: string): string => whole != null ? clipOut(derefPipe(src, slot, p), UI_OUT_CAP) : derefPipe(src, slot, p);
             const head = `@tool:${v.id} (${nameOf(v)}${slot === "in" ? ", the call" : ""}) — ${describeToken(src)}${extraBeyondModel(src)}, ${when}.`;
-            const text = read(pipe);
+            // A pipe's line stages read the source MASKED (`pipeMask`): run over the raw text, a stage that slices or
+            // measures a registered value hands back a fragment or its length, which no scrub after the pipe can see.
+            // A source whose secrets cannot be read fails the read closed: no stage runs and no view is minted.
+            const stages = pipeStages(pipe);
+            const entry = stages.length && opts.pipeMask ? pipeEntry(src, slot, stages) : null;
+            const masked = entry?.rest.length ? await opts.pipeMask!(entry.text) : null;
+            if (masked?.failed) return { result: masked.text };
+            const piped = masked ? runPipe(masked.text, entry!.rest) : null;
+            const text = piped == null ? read(pipe) : whole != null ? clipOut(piped, UI_OUT_CAP) : piped;
+            const took = masked && Object.keys(masked.counts).length ? { counts: masked.counts, key: masked.key, shown: shownCounts(text, masked.counts) } : undefined;
             // MINT a pointer for a PIPED view. A no-pipe read really is "no new data" — the header above already
             // names the source's id, so a second handle for identical bytes would just clutter the store (the
             // reason `dereference` is excluded from `citable`). A PIPE is the case that reasoning doesn't cover:
@@ -779,7 +793,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // The RENDER is the value alone. Everything around it (what the pointer is, when it was captured, how to
             // cite the view) is said TO THE MODEL, and drawn as the step's default and as an embed in the answer it
             // was a paragraph of instructions above and below the data a reader wanted. The raw view keeps it all.
-            return { result: `${head}\n\n${text}${derived}${soft}${pin}`, renderOut: derefRender(text) };
+            return { result: `${head}\n\n${text}${derived}${soft}${pin}`, renderOut: derefRender(text), ...(took ? { scrubbed: took } : {}) };
         } catch (e) {
             // Any stage that fails throws with an actionable message — the pipe dialect's existing contract.
             // Surface it verbatim so the model corrects the pipe rather than abandoning the pointer.

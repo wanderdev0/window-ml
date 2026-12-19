@@ -24,6 +24,7 @@ import { buildPythonTool } from "../python/python-tool";
 import { tableShape, asTable, tableFromDelimited, tablePreview, RENDER_TABLE_ROWS } from "../table/table-data";
 import { PIPE_REF, runPipe, pipeHint } from "../pointers/text-pipe";
 import { toolNameError } from "../pointers/token-id";
+import { shownCounts } from "../secret-registry";
 import { CALL_TITLE, type NoReservedParams } from "../tools/tool-params";
 import { currentHasTool } from "../tools/tool-exec";
 import { FETCH_SHORT, FETCH_RENDERED_SHORT } from "../tools/tool-details";
@@ -288,8 +289,16 @@ export const fetchTool = function(this: MlApi): MlTool {
                 ...extra,
             } as RenderDescriptor);
             const nlines = (s: string): number => s === "" ? 0 : s.replace(/\n$/, "").split("\n").length;
-            const doPipe = (src: string): { text: string; footer: string; err?: string } => {
-                if (!pipeStr) return { text: src, footer: "" };
+            // The pipe reads the body MASKED where the worker runs the tool (`ctx.mask`): run over the raw body, a stage
+            // that slices or measures a registered value (grep -o, sed, wc -c) hands back a fragment or its length, which
+            // no scrub after the pipe can see. A body whose secrets cannot be read fails closed: the failure sentence, no
+            // stage run, nothing kept. `took` is what the mask took, for the call's record and the count line.
+            let took: import("../contract").PipeScrub | undefined;
+            const doPipe = async (raw: string): Promise<{ text: string; footer: string; err?: string }> => {
+                if (!pipeStr) return { text: raw, footer: "" };
+                const m = ctx?.mask ? await ctx.mask(raw) : null;
+                if (m?.failed) return { text: "", footer: "", err: m.text };
+                const src = m ? m.text : raw;
                 let out: string;
                 try { out = runPipe(src, pipeStr); }
                 // The exec escape-hatch hint only makes sense when `exec` is actually wired this run — gate it.
@@ -299,6 +308,7 @@ export const fetchTool = function(this: MlApi): MlTool {
                 // drop raw:true (the default HTML→Markdown lines up cleanly) or otherwise reformat first.
                 const srcLines = nlines(src);
                 const minified = srcLines <= 2 && src.length > 800;
+                if (m && Object.keys(m.counts).length) took = { counts: m.counts, key: m.key, shown: shownCounts(out, m.counts) };
                 const warn = minified ? ` — ⚠ the source is ${srcLines} line${srcLines === 1 ? "" : "s"} (minified?), so line tools couldn't split it${r.type === "html" && wantHtml ? "; drop \"format\": \"html\" to pipe the clean Markdown instead" : ""}` : "";
                 return { text: out, footer: `\n\n(piped through \`${pipeStr}\`: ${nlines(out)} lines, ${out.length.toLocaleString()} chars — filtered from ${srcLines} source lines${warn})` };
             };
@@ -308,7 +318,7 @@ export const fetchTool = function(this: MlApi): MlTool {
             if (typeof ask === "string" && ask.trim()) {
                 const question = ask.trim();
                 // pipe FIRST (if set): the reader answers over the FILTERED stream, not the whole page.
-                const pp = doPipe(bodyText());
+                const pp = await doPipe(bodyText());
                 if (pp.err) return pp.err;
                 const body = pp.text;
                 const clipped = clipOut(body, FETCH_ASK_MAX);
@@ -343,7 +353,7 @@ export const fetchTool = function(this: MlApi): MlTool {
                     askBody: clipped, askBodyLang: r.json !== undefined ? "json" : converted ? "markdown" : "text",
                     ...(cut ? { askBodyTruncated: true } : {}),
                 });
-                return { content, renderIn };
+                return { content, renderIn, ...(took ? { scrubbed: took } : {}) };
             }
             // `schema: true` on a TABLE means the same thing it means for JSON — the structure without
             // the payload — so it answers with the frame rather than erroring "isn't JSON". For a CSV
@@ -389,7 +399,7 @@ export const fetchTool = function(this: MlApi): MlTool {
                 // in either. python_exec gets the FULL table from the fetch cache, by URL.
                 return { content, render: { type: "table", columns: t.columns, rows: t.rows.slice(0, RENDER_TABLE_ROWS), rowCount: t.shape[0], dtypes: t.dtypes, ...(t.delimiter ? { delimiter: t.delimiter } : {}), ...(t.headerless ? { headerless: true } : {}), ...(t.rows.length > RENDER_TABLE_ROWS ? { truncated: true } : {}), ...(r.valueKey && t.truncated ? { value: r.valueKey } : {}) }, renderIn: inRender() };
             }
-            const pd = doPipe(bodyText());
+            const pd = await doPipe(bodyText());
             if (pd.err) return pd.err;
             const body = pd.text;
             const shapeLine = (!pipeStr && r.json !== undefined && r.schema && (r.truncated || body.length > 600) && r.schema.length < body.length)
@@ -405,7 +415,7 @@ export const fetchTool = function(this: MlApi): MlTool {
             const keep = (ml as MlApi & { _keepText?: KeepText })._keepText;
             const json = r.json !== undefined && !pipeStr;
             const textValue = keep && !r.truncated && (json || body.length > FETCH_PREVIEW_CHARS) ? await keep(body, r.url, json ? { json } : undefined).catch(() => undefined) : undefined;
-            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: body.length, ...(json ? { textKind: "json" as const } : {}) } : {}) };
+            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: body.length, ...(json ? { textKind: "json" as const } : {}) } : {}), ...(took ? { scrubbed: took } : {}) };
         },
     });
 };

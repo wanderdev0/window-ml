@@ -2079,3 +2079,27 @@ resolves: the resolver's mask is an optional fourth argument.
   - the upgrade.
 - `byteString` (`tests/secret-mask.test.mjs`): one character per byte on both paths, 0x80 to 0x9f, a leading 0xfe 0xff,
   and a megabyte each of ASCII, ASCII with one high byte, and mixed text.
+
+### A pipe the model writes reads the masked source (2026-12-19)
+
+fetch_url's `pipe` and `dereference`'s `pipe` ran their stages over the raw text, and the scrub after the pipe masked
+only whole values in what the stages printed: `grep -o` over part of a value, a `sed` that deleted part of one, or a
+`wc -c` over a line holding one handed the model a fragment or the value's length. Both pipes now read the source
+masked first (`maskSource` in sw-scrub.ts, forModel's one pass over the config's secrets and the registry), so a stage
+meets only the marker, which has one length whatever the value's.
+The rule: mask the source whole before any transform.
+
+- **Where.** The worker's fetch_url gets the mask as `ToolContext.mask` (sw-local-tools.ts); the loop's dereference as
+  the `pipeMask` option (sw-run-host.ts, beside `readText`). Without either (a page-built run) a pipe reads the text as
+  before. A read for code (`derefPipe` on the `ml` wire, the worker's read-only `ml`) is unchanged: it is faked
+  (ruling 133), not masked.
+- **Fails closed.** Secrets that cannot be read give forModel's failure sentence as the result: no stage runs, no view
+  is minted, nothing goes to the value store.
+- **The record.** A piped result has no `redactions` (its markers were there before the pipe). It carries `scrubbed`:
+  the names and counts the mask took from the source and `key`, forPerson of the raw source, for the call's one
+  `tool/scrubbed` record. A forged marker in the source counts nothing.
+- **The count line** is kept, worded as before: the markers of each name in the piped output, each at most what the
+  mask took from the source (`shownCounts`), so a stage that repeats a marker does not raise it and a name with no
+  marker left has no line. Limit: a source holding a real value and a forged marker of the same name, piped down to the
+  forged one, prints a count of 1, since the count does not follow which marker is the mask's through the pipe.
+- **Rows:** `tests/scrub-pipe-mask.test.mjs`.

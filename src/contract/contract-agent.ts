@@ -94,6 +94,10 @@ export interface ToolResult {
      *  outcome): offsets in `content`, which the loop's own scrub carries into the step's `redactions`. Trusted on the same
      *  terms as `textValue` (SECRET_HANDLES.md, "Cuts made inside a tool"). */
     redactions?: import("../secret-registry").RedactionCut[];
+    /** What a mask INSIDE the tool took out of the text it worked on (fetch_url's piped body), for the host's one
+     *  `tool/scrubbed` record, and the markers of each name `content` shows (at most what the mask took), for the count
+     *  line the model reads. Trusted on the same terms as `textValue`. */
+    scrubbed?: PipeScrub;
     /** Mint this step's pointer and name it to the model, as `token: true` would: a `task` tail of a RUNNING task, the
      *  snapshot a person may need shown (a sign-in prompt; docs/dev/async-calls.md, "A running task's tail gets a pointer
      *  (sign-in piece 1)"). The value is the key a later byte-identical result reuses the same pointer under (the task's id). The
@@ -168,7 +172,19 @@ export interface ToolContext {
      *  start of the tail (`"tail"`), at or inside `n` characters of `raw`. Present only for a tool the worker runs, with
      *  the secrets read; absent → cut at `n`. The scrub the result crosses next masks what the clip keeps. */
     cut?: (raw: string, n: number, side: "head" | "tail") => number;
+    /** Masks a text before the tool's own pipe reads it, so a stage that slices, edits or measures a registered value meets
+     *  only its marker. Present only for a tool the worker runs; absent → the pipe reads the text as it is. */
+    mask?: SourceMask;
 }
+
+/** A text masked before a pipe reads it (sw-scrub.ts `maskSource`): the config's secrets and every registered value
+ *  replaced in one pass, the names and counts taken, and the person's key of the raw text (registered values masked, the
+ *  backend's own secrets kept). `failed` when the secrets could not be read: `text` is then the failure sentence. */
+export type SourceMask = (text: string) => Promise<{ text: string; counts: Record<string, number>; key: string; failed?: true }>;
+
+/** What a mask before a pipe changed: the names it took and how often, the person's key of the raw source, and the
+ *  markers of each name the piped text shows, at most what the mask took (`shownCounts`). */
+export interface PipeScrub { counts: Record<string, number>; key: string; shown: Record<string, number> }
 
 /** `agent_api_docs`'s per-run memory: which reference chunks have been shown in the CURRENT burst of docs
  *  calls, plus how many non-docs tool calls have happened since the last one (for the leniency reset). */

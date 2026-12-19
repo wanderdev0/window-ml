@@ -469,6 +469,8 @@ export interface PageToolEnvelope {
     textKind?: "json";
     /** Where a scrub inside the tool cut (ToolResult.redactions). Same trust as `textValue`. */
     redactions?: import("../secret-registry").RedactionCut[];
+    /** What a mask inside the tool took before its pipe (ToolResult.scrubbed). Same trust as `textValue`. */
+    scrubbed?: import("./contract-agent").PipeScrub;
     /** Mint and name this step's pointer (ToolResult.cite). Same trust as `textValue`. */
     cite?: string;
 }

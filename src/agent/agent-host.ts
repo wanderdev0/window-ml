@@ -90,6 +90,8 @@ export interface RunAgentHostDeps {
     claimValue?(key: string): void;
     /** The whole of a stored text this run holds (see AgentLoopOptions.readText). */
     readText?(key: string): Promise<string>;
+    /** Masks the text a dereference pipe reads (see AgentLoopOptions.pipeMask). */
+    pipeMask?: import("../contract").SourceMask;
     /** Draw pages of a stored PDF this run holds (see AgentLoopOptions.renderPages). */
     renderPages?(key: string, pages: number[]): Promise<({ image: string } | { failed: string })[]>;
     // Pre-run In render for a PENDING step (streaming runs) — the page computes the tool's In descriptor
@@ -325,7 +327,7 @@ export function runBackgroundAgent(cfg: RunAgentConfig, deps: RunAgentHostDeps):
         toolThrew: deps.toolThrew,
         subcallTokens: deps.subcallTokens,   // this turn's delegated vision sub-call tally (background-accumulated)
     };
-    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, renderPages: deps.renderPages }, loopDeps)
+    return runAgentLoop(cfg.task, { tools: cfg.tools, maxSteps: cfg.maxSteps, signal: deps.signal, unattended: cfg.unattended, toolTokens: cfg.toolTokens, runHash: cfg.runId, seqBase: cfg.seqBase, after: cfg.after, stream: cfg.stream, ...(cfg.origin ? { origin: cfg.origin } : {}), tokenStore: cfg.tokenStore, labelMatch: cfg.labelMatch, tokenSink: deps.tokenSink, contextSink: deps.contextSink, claimValue: deps.claimValue, readText: deps.readText, pipeMask: deps.pipeMask, renderPages: deps.renderPages }, loopDeps)
         .then(result => ({ result, messages: built }), (err) => { throw withTurnHistory(err, built); });
 }
 
