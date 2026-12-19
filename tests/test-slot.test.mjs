@@ -16,7 +16,7 @@ const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, UNIT_ONE_WORKER_MIN, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -450,6 +450,24 @@ test("booking: a one-file unit job is granted 1 worker alone and beside another 
     const two = submit({ cmd: testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs"), mode: "attached", dir, deps, tree: tree() });
     const twoJob = look(two.ticket, { dir, deps }).job;
     assert.deepEqual([twoJob.state, twoJob.jobs, twoJob.workerCap], ["queued", undefined, 2], "a two-file job waits for its 2-worker floor");
+});
+
+test("booking: a one-worker unit booking is never below what a node:test tree measures (the shape floor)", () => {
+    // The shape's flat history at 7-8 workers: slope clamps to SLOPE_MIN (0.1 GB) and base is 0, which priced a
+    // one-worker booking at 102 MB against a 408 MB tree.
+    const dir = tmpDir(), shape = "node scripts/test.mjs --files tests/test-slot.test.mjs";
+    const line = (jobs) => JSON.stringify({ at: "2026-12-19T10:00:00Z", kind: "unit", jobs, peakRss: 428048384, durationMs: 25_000, exit: 0, shape, class: "suite:tests/test-slot.test.mjs", ticket: "t", runs: 1 });
+    fs.writeFileSync(path.join(dir, "footprints.jsonl"), Array.from({ length: 10 }, (_, i) => line(i % 2 ? 7 : 8)).join("\n") + "\n");
+    const deps = { memory: () => ({ available: 20 * GB, coming: 0, total: 24 * GB, cores: 15 }), maxRuns: MAX_RUNS, resident: () => 0, startTime: () => startTime(process.pid) };
+    const t = submit({ cmd: testMjs("--files", "tests/test-slot.test.mjs"), mode: "attached", dir, deps, tree: { clone: ROOT, head: "h", dirty: null } }).ticket;
+    const job = look(t, { dir, deps }).job;
+    assert.deepEqual([job.sizing.from, job.sizing.slope, job.jobs], ["shape", SLOPE_MIN, 1], "the flat sample's slope is clamped to SLOPE_MIN and the job books 1 worker");
+    assert.equal(job.sizing.base, UNIT_ONE_WORKER_MIN - SLOPE_MIN, "base is raised so base + slope reaches the tree floor");
+    assert.equal(priceAt(priceOfSizing(job.sizing), job.jobs), UNIT_ONE_WORKER_MIN, "the one-worker booking is the floor, not 0.1 GB");
+    assert.ok(priceAt(priceOfSizing(job.sizing), job.jobs) >= 0.5 * GB, "never below 0.5 GB, the measured node:test tree floor");
+    assert.match(grantLine(job), /~512 MB for the run: 410 MB \+ 102 MB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t)?.planned, UNIT_ONE_WORKER_MIN, "the ledger's planned figure is the floored booking");
+    finish(t, 0, { dir, deps });
 });
 
 test("booking: a three-file job is granted 3 workers, not the kind's 8; its grant line and the ledger's planned figure use the 3", () => {

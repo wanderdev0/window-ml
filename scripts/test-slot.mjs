@@ -101,6 +101,8 @@ export const SLOPE_DEFAULT = 0.4 * GB;
 export const SLOPE_MIN = 0.1 * GB;
 /** The slope is never fitted above this: one noisy sample must not price a worker like a whole run. */
 export const SLOPE_MAX = 1.5 * GB;
+/** The least a unit booking is at one worker: a single-file node:test tree measures p25 451 MB (`--files`, 269 footprints) and p25 343 MB (`node --test`, 195), p50 504-633 MB; `tests/test-slot.test.mjs` alone peaked 408 MB while its shape history priced it at 152-178 MB (slope clamped to 0.1 GB, base ~50 MB or 0). The floor raises the base so base + slope is at least this for a unit price from history. */
+export const UNIT_ONE_WORKER_MIN = 0.5 * GB;
 /** A slope is fitted only from at least this many footprints, spanning at least two distinct worker counts. */
 export const SLOPE_MIN_POINTS = 8;
 /** The footprints of one shape (or, failing that, one class) are used for the price from this many on. */
@@ -509,8 +511,10 @@ const workerCapOf = (job, cap) => Math.max(1, Math.min(cap, job.workerCap ?? Inf
 /** The fewest workers a job of `kind` with this effective `cap` needs to start beside another run: its kind's minimum,
  *  clamped to the cap and never below 1, so a one-file run with a floor of 1 starts beside another run. */
 const floorOf = (kind, cap) => Math.max(1, Math.min(minWorkersFor(kind), cap));
+/** A unit price is floored so its one-worker booking is never below what a node:test tree measures (`UNIT_ONE_WORKER_MIN`); base carries whatever the slope leaves. */
+const floorUnit = (price) => ({ ...price, base: Math.max(price.base, Math.max(0, UNIT_ONE_WORKER_MIN - price.slope)) });
 /** A job's price (`{ base, slope, measured, from }`) and worker cap, measured from the footprints. */
-const readKind = (job, m, dir) => ({ ...priceIn(job.kind, job.shape, dir, job.class), cap: capFor(job.kind, m.cores ?? os.cpus().length) });
+const readKind = (job, m, dir) => { const p = priceIn(job.kind, job.shape, dir, job.class); return { ...(job.kind === "unit" ? floorUnit(p) : p), cap: capFor(job.kind, m.cores ?? os.cpus().length) }; };
 /** A test's injected figure as a price: `price`, or `perWorker` (a base of 0 and that a worker). */
 const injected = (k) => ({ ...(k.price ?? { base: 0, slope: k.perWorker }), cap: k.cap });
 /** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured; the
