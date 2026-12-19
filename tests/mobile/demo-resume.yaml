@@ -1,6 +1,7 @@
 # demo-resume.yaml — the React Native app's DEMO build (`install --demo`): a saved agent run whose tab has
-# closed says so above the composer, and "Resume on a page" picks it back up on one of the runtime's open tabs, after
-# saying what a resume does not carry over. Needs the demo world's runs and tabs, so name it when you run `flows`.
+# closed, on a runtime that runs one with no tab, keeps its composer with a "page: none" chip; the chip picks it back
+# up on one of the runtime's open tabs, after saying what a resume does not carry over. Needs the demo world's runs
+# and tabs, so name it when you run `flows`.
 appId: dev.wander.windowml
 ---
 - launchApp:
@@ -10,18 +11,19 @@ appId: dev.wander.windowml
     timeout: 60000
 - tapOn: "Plot the fare prices"
 - extendedWaitUntil:
-    visible: "Resume on a page: the tab this run worked in has closed"
+    visible: "Pick a tab for this session"
     timeout: 30000
-- tapOn: "Resume on a page: the tab this run worked in has closed"
+- assertNotVisible: "Resume on a page: the tab this run worked in has closed"
+- tapOn: "Pick a tab for this session"
 - extendedWaitUntil:
     visible: "Resume this run on…"
     timeout: 10000
 - assertVisible: "It carries on from what it had said.*"
 - tapOn: "The front page"
-# Resumed: the runtime took it, the sheet closes, and the run has a tab again, so there is nothing to resume.
+# Resumed: the runtime took it, the sheet closes, and the run has a tab again: the chip names it and offers no tab.
 - extendedWaitUntil:
     notVisible: "Resume this run on…"
     timeout: 15000
 - extendedWaitUntil:
-    notVisible: "Resume on a page: the tab this run worked in has closed"
+    visible: "Pick a tab for this session, or no tab"
     timeout: 15000
