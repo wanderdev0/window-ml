@@ -384,6 +384,10 @@ there was no set a person-started run could read. The new member `ml.offerTools(
   never stored under an origin other than that of the document that held it, and never from an unapproved or covered
   document. Any failure is an empty set. There is no read on resume, none for a page-started run and none for a
   no-tab, detached or chat run.
+- **A limit: a run's own exec.** A model's exec on an approved page can call `ml.offerTools`. It never changes the
+  current run, whose set was fixed at assembly; a later person-started run on that document lists it only as
+  page-written data under that origin, every call still asks, and the handler is whatever the page holds (each a row
+  in PR D).
 - **What the run log records.** A set that fails the worker's check writes `page-tools`/`offer-dropped`, its reason
   the check text only. A set with at least one tool writes `page-tools`/`offered` with `{ count, origin }`, the origin
   being the worker's. A covered tab writes no record at all.

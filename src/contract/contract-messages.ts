@@ -42,6 +42,7 @@ export type PageRequestType =
     | "RESUME_RUN_REQUEST"   // design A: continue a background-hosted run (append a follow-up turn to its stored history)
     | "INJECT_MESSAGE_REQUEST"   // a.say() mid-run: steer a RUNNING background loop (its inbox drains at the next step)
     | "REQUEST_ACCESS_REQUEST"   // ml.requestAccess(): ask the person to use window.ml (an ask page), for the agent level or self-approval
+    | "OFFER_TOOLS_REQUEST"   // ml.offerTools(): answered by the content script, which holds the offer (special-cased, not HANDLE_MAP)
     | "CANCEL_RUN_REQUEST"   // a handle cancel()ing its OWN background run: relay CANCEL_RUN so the SW aborts the loop (special-cased, not HANDLE_MAP)
     | "ABORT_REQUEST";   // cancel an in-flight background task by requestId (handled specially, not via HANDLE_MAP)
 
@@ -271,6 +272,11 @@ export interface StartRunPayload {
      *  Anything but true, absent included (a run stored before this field existed), reads as off. A page's START_RUN
      *  cannot set it (`PAGE_STRIPPED_KEYS`). */
     functionSurface?: boolean;
+    /** The tools the tab's page offered (`ml.offerTools`) when a person started this run, and that document's origin: read
+     *  once, at assembly, with the function surface on (page-tools-read.ts), the one place it is written; the five fields
+     *  of each, checked by `offerToolsError`. A page's START_RUN cannot set it (`PAGE_STRIPPED_KEYS`). Absent: none offered,
+     *  or a run stored before this field existed. */
+    pageTools?: { origin: string; tools: Record<string, unknown>[] };
 }
 
 /** The serializable state a fresh document needs to rebuild a background-hosted run's BUILTIN toolset after

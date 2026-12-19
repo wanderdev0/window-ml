@@ -32,9 +32,11 @@ function runIdError(v: unknown, at = "runId"): string | null {
  * deep payload cannot exhaust the worker's stack while it is checked.
  * @param root the payload
  * @param at its name in an error
+ * @param keys when given, the only keys an error's path names, and only on the root's entries: deeper keys are never
+ *  named, the path stops at the nearest named one, so a check over keys a page wrote never repeats them
  * @returns the first problem, or null
  */
-function structureError(root: unknown, at: string): string | null {
+function structureError(root: unknown, at: string, keys?: ReadonlySet<string>): string | null {
     const stack: [unknown, number, string][] = [[root, 0, at]];
     while (stack.length) {
         const [v, depth, path] = stack.pop()!;
@@ -43,7 +45,7 @@ function structureError(root: unknown, at: string): string | null {
         if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) stack.push([v[i], depth + 1, `${path}[${i}]`]); continue; }
         for (const k of Object.keys(v)) {
             if (k === "__proto__") return `${path} has a "__proto__" key`;
-            stack.push([(v as Record<string, unknown>)[k], depth + 1, `${path}.${k}`]);
+            stack.push([(v as Record<string, unknown>)[k], depth + 1, !keys || (depth === 1 && keys.has(k)) ? `${path}.${k}` : path]);
         }
     }
     return null;
@@ -89,6 +91,37 @@ const tool = shape({
 }, ["name", "requiresApproval", "capabilities"]);
 /** The tools list: each descriptor bounded, and the list as a whole. */
 const tools = within(RUN_PAYLOAD_LIMITS.toolsTotalBytes, listOf(RUN_PAYLOAD_LIMITS.tools, tool));
+/** One tool a page offers (`ml.offerTools`): the five fields a run is given, `requiresApproval` accepted and never held. */
+const offeredTool = shape({
+    name: toolName, description: optional(within(RUN_PAYLOAD_LIMITS.toolDescriptionBytes, str)), parameters: optional(within(RUN_PAYLOAD_LIMITS.toolSchemaBytes, obj)),
+    summary: optional(within(RUN_PAYLOAD_LIMITS.toolSummaryBytes, str)), capabilities: listOf(RUN_PAYLOAD_LIMITS.capabilities, within(RUN_PAYLOAD_LIMITS.capabilityBytes, str)),
+    requiresApproval: optional(bool),
+}, ["name", "capabilities"]);
+const offeredTools = within(RUN_PAYLOAD_LIMITS.toolsTotalBytes, listOf(RUN_PAYLOAD_LIMITS.tools, offeredTool));
+/** The field names an offer's error may name; every other key is the page's. */
+const OFFER_KEYS: ReadonlySet<string> = new Set(["name", "description", "parameters", "summary", "capabilities", "requiresApproval"]);
+
+/**
+ * What is wrong with the tools a page offers (`ml.offerTools`), checked by the content script that holds them and again
+ * by the worker that reads them: the bounds of `RUN_PAYLOAD_LIMITS`, `name` and `capabilities` required, no name twice.
+ * The text names a field path, an index and a bound only, never a byte the page wrote.
+ * @param tools the offer as the page gave it
+ * @returns the reason it is refused, unprefixed, or null when it may be held
+ */
+export function offerToolsError(tools: unknown): string | null {
+    const deep = structureError(tools, "tools", OFFER_KEYS);
+    if (deep) return deep;
+    const e = offeredTools(tools, "tools");
+    if (e) return e;
+    const seen = new Map<string, number>();
+    for (const [j, t] of (tools as { name: string }[]).entries()) {
+        const i = seen.get(t.name);
+        if (i !== undefined) return `tools[${j}].name repeats tools[${i}].name`;
+        seen.set(t.name, j);
+    }
+    return null;
+}
+
 /** A history message: an object with a role. Its content and tool calls are left as they are: a session saved by an older
  *  build holds tool calls in the wire shape (`function.name`), and the loop and the format adapters read both. */
 const message = shape({ role: oneOf(["system", "user", "assistant", "tool"]) }, ["role"]);

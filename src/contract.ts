@@ -385,6 +385,10 @@ export interface MlApi {
      *  toolbar button, and each site asks once (a later call answers the current state). Resolves, never throws. `reason`
      *  is shown to the person as the site's own words (plain text, cut at 200 characters). */
     requestAccess(opts?: { agents?: boolean; level?: "self-approve"; reason?: string }): Promise<AccessAnswer>;
+    /** Offer tools to a run the person starts on this page: each `{ name, capabilities, description?, parameters?, summary? }`
+     *  (`requiresApproval` is accepted and ignored). Replaces the last offer; `[]` withdraws it, and a refused offer clears
+     *  it. Held for this document only. Rejects with `ml.offerTools refused: <why>.` No run reads the offer in this build. */
+    offerTools(tools: unknown[]): Promise<{ offered: number }>;
     ps(): Promise<LoadedModel[]>;
     /** DEBUG DUMP of everything the resource panel derives its timeline from — the `__mlDebug` stream, the
      *  server's event frames, the current ps/info. Underscored: a debugging aid, not API, and its shape may

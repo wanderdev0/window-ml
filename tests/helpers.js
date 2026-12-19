@@ -861,6 +861,7 @@ function loadPageWorld({ onRuntimeMessage, onStream, config, caps, dialectInside
         structuredClone,
         DOMParser: domParser,   // real HTML parsing for turndown (fetch_url HTML→Markdown); see win.DOMParser above
         AbortController,   // a standard web global injected.js uses (e.g. ml.createAgent's cancel())
+        TextEncoder,   // a standard web global: the content script measures an offer's bytes (`offerToolsError`)
         // Real timers: injected.js uses them for waits and for bounding background lookups. Without
         // these, that code hit a ReferenceError swallowed by its own catch — a silently degraded path
         // that tests then "passed" against.
