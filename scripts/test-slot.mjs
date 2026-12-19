@@ -157,7 +157,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 1;
+export const SCRIPT_VERSION = 2;
 
 /** The queue's folder: `TEST_SLOT_DIR`, else `~/.cache/window-ml/test-queue`. */
 export const slotDir = (env = process.env) => env.TEST_SLOT_DIR || path.join(os.homedir(), ".cache", "window-ml", "test-queue");
@@ -502,26 +502,39 @@ function residentOf() {
 /** The memory reading admission is made from (injected in tests, which may also fix `price` or `perWorker` and `cap` for every
  *  kind): free memory, what the bench admitted and has not started, the machine's total and cores. One reading per pass; each start in the pass is counted against it. */
 const readMemory = () => ({ available: availableMemory(), coming: benchComing(), total: os.totalmem(), cores: os.cpus().length });
+/** A job's worker cap: its kind's cap under the reading, no more than its command allows (`workerCap`, recorded at
+ *  submit from the files and `--jobs`/`--test-concurrency` ceiling runShape read). A record from before that field
+ *  keeps its kind's cap. */
+const workerCapOf = (job, cap) => Math.max(1, Math.min(cap, job.workerCap ?? Infinity));
+/** The fewest workers a job of `kind` with this effective `cap` needs to start beside another run: its kind's minimum,
+ *  clamped to the cap and never below 1, so a one-file run with a floor of 1 starts beside another run. */
+const floorOf = (kind, cap) => Math.max(1, Math.min(minWorkersFor(kind), cap));
 /** A job's price (`{ base, slope, measured, from }`) and worker cap, measured from the footprints. */
 const readKind = (job, m, dir) => ({ ...priceIn(job.kind, job.shape, dir, job.class), cap: capFor(job.kind, m.cores ?? os.cpus().length) });
 /** A test's injected figure as a price: `price`, or `perWorker` (a base of 0 and that a worker). */
 const injected = (k) => ({ ...(k.price ?? { base: 0, slope: k.perWorker }), cap: k.cap });
-/** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured. */
-const sizingFor = (job, m, dir, deps) => { const k = deps.kind ? deps.kind(job.kind) : m.price || m.perWorker ? m : null; return k ? injected(k) : readKind(job, m, dir); };
+/** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured; the
+ *  cap is no more than the job's command allows (`workerCapOf`). */
+const sizingFor = (job, m, dir, deps) => {
+    const k = deps.kind ? deps.kind(job.kind) : m.price || m.perWorker ? m : null;
+    const sizing = k ? injected(k) : readKind(job, m, dir);
+    return { ...sizing, cap: workerCapOf(job, sizing.cap) };
+};
 
 /**
  * Whether a job of `kind` may start now, and with how many workers. `room` is free memory less the reserve, less what
  * the bench admitted and what running runs planned and do not hold yet; `workers` is what the running runs have.
  * With nothing running a job without `want` always starts (at least one worker); else it needs its minimum in memory
- * and in the worker cap. A job that declares `want` workers (batch) needs exactly that many in both, even alone, gets
+ * and in the worker cap (`floor` when given: the job's kind minimum clamped to its command's effective cap, else the
+ * kind's minimum). A job that declares `want` workers (batch) needs exactly that many in both, even alone, gets
  * exactly that many, and waits while `batches` batch jobs run (at most one). `price` is `{ base, slope }`: the most workers is the largest w with base + slope × w within `room`. Returns `{ jobs }` or `{ jobs: 0, why }`.
  */
-export function admit({ kind, running, workers, room, price, cap, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0 }) {
+export function admit({ kind, running, workers, room, price, cap, floor = 0, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0 }) {
     const left = Math.max(0, maxWorkers - workers), fit = fitIn(price, room);
     if (!running && !want) return { jobs: Math.max(1, Math.min(cap, left, fit)) };
     if (kind === "batch" && batches) return { jobs: 0, why: "a batch job runs already (at most one)" };
     if (running >= maxRuns) return { jobs: 0, why: `${running} run${running === 1 ? "" : "s"} at once already (at most ${maxRuns})` };
-    const min = want || minWorkersFor(kind);
+    const min = want || floor || minWorkersFor(kind);
     if (left < min) return { jobs: 0, why: `the running runs have ${workers} of ${maxWorkers} workers` };
     if (fit < min) return { jobs: 0, why: `memory: ${fmtBytes(Math.max(0, room))} above the reserve, ${min} workers take ~${fmtBytes(priceAt(price, min))}` };
     return { jobs: want || Math.min(cap, left, fit) };
@@ -987,9 +1000,9 @@ export function startNext(state, dir, deps = {}) {
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
         const k = sizingFor(job, m, dir, deps);
         const room = above - promised;
-        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
+        const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
+        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
         if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
-        const floor = job.kind === "batch" ? job.want ?? 1 : minWorkersFor(job.kind);
         Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir),
             sizing: { available: m.available, coming: (m.coming ?? 0) + promised, total: m.total, base: k.base, slope: k.slope, from: k.from ?? null, measured: k.measured ?? 0, runs: running.length + 1, workers: workers + a.jobs,
                 ...(running.length === 0 && a.jobs < floor ? { alone: true, floor, room: Math.max(0, room) } : {}) } });
@@ -1057,6 +1070,10 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
     const ticket = `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${randomBytes(3).toString("hex")}`;
     // The class is read from the WHOLE command: the shape is capped, and its tail may hold the test paths.
     const shape = shapeOf(cmd, tree.clone), cls = classOf(shapeOf(cmd, tree.clone, Infinity));
+    // What the command names for a unit run: the files it runs and any explicit worker ceiling, so the grant is no
+    // more workers than it can use. Unknown shapes carry neither field and are booked by the kind's cap and floor.
+    const run = runShape(cmd, { cwd, kind });
+    const workerCap = run.files == null && run.jobs == null ? null : Math.max(1, Math.min(capFor(kind), run.files ?? Infinity, run.jobs ?? Infinity));
     // `started` and `startedKey` are the INHERITED-zone read: a copy from before #2207 compares `started` as text with
     // its own local read, and one from #2207 on compares `startedKey` with its local read, so the writer's zone must be
     // the one written. `startedUtcKey` is the same instant under the pin, for copies that have it; one without falls
@@ -1070,6 +1087,7 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
         const refused = kind === "batch" ? batchRefusal(state, workers, dir, deps, shape, cls) : null;
         if (refused) return { refused };
         const job = { ticket, mode, kind, cmd, shape, ...(cls ? { class: cls } : {}), cwd, key, clone: tree.clone, head: tree.head, dirty: tree.dirty, by, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString(),
+            ...(run.files != null ? { files: run.files } : {}), ...(workerCap != null ? { workerCap } : {}),
             ...(kind === "batch" ? { want: workers } : {}), ...(maxTimeMs ? { maxTimeMs } : {}),
             ...(mode === "detached" ? { env: jobEnv(env), log: path.join(dir, `${ticket}.log`) } : {}) };
         state.jobs.push(job);

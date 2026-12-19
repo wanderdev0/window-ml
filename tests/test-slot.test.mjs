@@ -424,6 +424,132 @@ test("a run the alone rule started below its kind's floor says so on the grant l
     assert.doesNotMatch(grantLine(e2e), /started alone/);
 });
 
+// --- booking: a grant no wider than the files and worker ceiling the command names ---
+
+const bookDeps = (available = 20 * GB) => ({ ...laptop(available), resident: () => 0, joinBench: () => {} });
+
+test("booking: a one-file unit job is granted 1 worker alone and beside another run (floor 1); a two-file job beside it still needs 2", () => {
+    const alone = { ...laptop(20 * GB), resident: () => 0 }, dir0 = tmpDir();
+    const t1 = submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "attached", dir: dir0, deps: alone, tree: tree() });
+    const j1 = look(t1.ticket, { dir: dir0, deps: alone }).job;
+    assert.deepEqual([j1.files, j1.workerCap, j1.jobs], [1, 1, 1], "alone, a one-file job is booked for its one file, not the kind's 8");
+    assert.match(grantLine(j1), /^test-slot: 1 worker \(~1\.0 GB for the run: 1\.0 GB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t1.ticket)?.planned, priceAt(priceOfSizing(j1.sizing), 1), "the ledger's planned figure is the granted 1 worker's");
+    assert.equal(ledger().find((e) => e.ticket === t1.ticket)?.planned, GB);
+    finish(t1.ticket, 0, { dir: dir0, deps: alone });
+
+    // 11 GB free, 6 reserved: 5 GB of room. The holder takes 4, leaving 1 GB: enough for a one-file job's floor of 1,
+    // not for a two-file job's floor of 2.
+    const dir = tmpDir(), deps = bookDeps(11 * GB);
+    const holderJob = submit({ kind: "batch", workers: 4, cmd: ["four"], mode: "attached", dir, deps, tree: tree() });
+    assert.equal(look(holderJob.ticket, { dir, deps }).job.jobs, 4, "the holder runs on 4 workers");
+    const one = submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const oneJob = look(one.ticket, { dir, deps }).job;
+    assert.deepEqual([oneJob.state, oneJob.jobs], ["running", 1], "1 GB of room starts a one-file job beside another run");
+    assert.doesNotMatch(grantLine(oneJob), /started alone/);
+    const two = submit({ cmd: testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const twoJob = look(two.ticket, { dir, deps }).job;
+    assert.deepEqual([twoJob.state, twoJob.jobs, twoJob.workerCap], ["queued", undefined, 2], "a two-file job waits for its 2-worker floor");
+});
+
+test("booking: a three-file job is granted 3 workers, not the kind's 8; its grant line and the ledger's planned figure use the 3", () => {
+    const dir = tmpDir(), deps = { ...laptop(20 * GB), resident: () => 0 };
+    const t = submit({ cmd: testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"), mode: "attached", dir, deps, tree: tree() });
+    const job = look(t.ticket, { dir, deps }).job;
+    assert.deepEqual([job.files, job.workerCap, job.jobs], [3, 3, 3]);
+    assert.match(grantLine(job), /^test-slot: 3 workers \(~3\.0 GB for the run: 1\.0 GB a worker/);
+    assert.equal(ledger().find((e) => e.ticket === t.ticket)?.planned, priceAt(priceOfSizing(job.sizing), 3));
+    assert.equal(ledger().find((e) => e.ticket === t.ticket)?.planned, 3 * GB);
+    finish(t.ticket, 0, { dir, deps });
+});
+
+test("booking: genre runs, no argument, node --test and npm test -- --files are each booked for their file count (or kind cap)", () => {
+    const coverage = ["node", "--import", "tsx", "--import", "./tests/no-cdn-fetch.mjs", "--test", "--enable-source-maps", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=coverage/lcov.info", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-concurrency=1", "tests/a.test.js", "tests/b.test.mjs"];
+    const cases = [
+        [testMjs("runner"), [5, 5, 5]],
+        [testMjs("live"), [1, 1, 1]],
+        [testMjs(), [ALL.length, 8, 8]],
+        [["node", "--import", "tsx", "--test", "tests/a.test.mjs"], [1, 1, 1]],
+        [["node", "--import", "tsx", "--test", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"], [3, 3, 3]],
+        [coverage, [2, 1, 1]],
+        [["npm", "test", "--", "--files", "tests/a.test.mjs", "tests/b.test.mjs"], [2, 2, 2]],
+        [["npm", "test"], [ALL.length, 8, 8]],
+    ];
+    for (const [cmd, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const job = look(submit({ cmd, mode: "attached", dir, deps, tree: tree() }).ticket, { dir, deps }).job;
+        assert.deepEqual([job.files, job.workerCap, job.jobs], want, cmd.join(" "));
+    }
+    // A detached job is booked the same at submit: the record itself carries the files and effective cap.
+    const dir = tmpDir();
+    submit({ cmd: testMjs("--files", "tests/a.test.mjs"), mode: "detached", dir, deps: bookDeps(), tree: tree(), env: {} });
+    const rec = JSON.parse(fs.readFileSync(path.join(dir, "queue.json"), "utf8")).jobs[0];
+    assert.deepEqual([rec.mode, rec.files, rec.workerCap], ["detached", 1, 1]);
+});
+
+test("booking: --jobs and --test-concurrency are ceilings below the file count, above it and above the kind's cap", () => {
+    const cases = [
+        [testMjs("--jobs", "1", "--files", "tests/a.test.mjs", "tests/b.test.mjs"), [2, 1, 1]],
+        [testMjs("--jobs=2", "--files", "tests/a.test.mjs"), [1, 1, 1]],
+        [testMjs("--jobs=4", "--files", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"), [3, 3, 3]],
+        [testMjs("--jobs=1", "core"), [GENRES.core.files.length, 1, 1]],
+        [testMjs("--jobs=12", "core"), [GENRES.core.files.length, 8, 8]],
+        [["node", "--test", "--test-concurrency=2", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.mjs"], [3, 2, 2]],
+        [["node", "--test", "--test-concurrency", "6", "tests/a.test.mjs", "tests/b.test.mjs"], [2, 2, 2]],
+    ];
+    for (const [cmd, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const job = look(submit({ cmd, mode: "attached", dir, deps, tree: tree() }).ticket, { dir, deps }).job;
+        assert.deepEqual([job.files, job.workerCap, job.jobs], want, cmd.join(" "));
+    }
+    // The kind's cap from the READING still holds below the command's own ceiling: --jobs=5 on 4 cores (cap 2).
+    const dir = tmpDir(), four = { memory: () => ({ available: 40 * GB, coming: 0, total: 48 * GB, cores: 4 }), maxRuns: MAX_RUNS, resident: () => 0, joinBench: () => {}, startTime: () => startTime(process.pid) };
+    const job = look(submit({ cmd: testMjs("--jobs=5", "core"), mode: "attached", dir, deps: four, tree: tree() }).ticket, { dir, deps: four }).job;
+    assert.deepEqual([job.workerCap, job.jobs], [5, 2], "booked at most 5 by its --jobs, 2 by the 4-core reading");
+});
+
+test("booking: an unknown shape records neither files nor workerCap and keeps today's cap and floor; admit takes a floor", () => {
+    const cases = [
+        [["node", "--test"], "unit", 8],
+        [["node", "build.mjs"], "unit", 8],
+        [["scripts/test.mjs"], "unit", 8],
+        [["node", "--test", "tests/*.test.mjs"], "unit", 8],
+        [["x"], "batch", 1],
+        [["npx", "playwright", "test"], "e2e", 7],
+    ];
+    for (const [cmd, kind, want] of cases) {
+        const dir = tmpDir(), deps = bookDeps();
+        const t = submit({ cmd, kind, ...(kind === "batch" ? { workers: 1 } : {}), mode: "attached", dir, deps, tree: tree() });
+        const job = look(t.ticket, { dir, deps }).job;
+        assert.equal("files" in job, false, `${kind} ${cmd.join(" ")} has no files`);
+        assert.equal("workerCap" in job, false, `${kind} ${cmd.join(" ")} has no workerCap`);
+        assert.equal(job.jobs, want, `${kind} ${cmd.join(" ")} keeps the kind's cap`);
+    }
+    const args = { kind: "unit", running: 1, workers: 4, room: GB, price: { base: 0, slope: GB }, cap: 1, maxWorkers: 13 };
+    assert.equal(admit({ ...args, floor: 1 }).jobs, 1, "floor 1 starts beside another run on 1 GB");
+    assert.equal(admit(args).jobs, 0, "with no floor the kind's minimum of 2 still applies");
+});
+
+test("upgrade: a version-1 record with no files or workerCap, running or queued, is read by version 2 as it was booked", () => {
+    const deps = bookDeps(13 * GB); // 13 GB free, 6 reserved: 7 GB above the reserve
+    const dir = tmpDir(), started = startTime(process.pid);
+    const by = { pid: process.pid, started, startedKey: startKey(started), startedUtcKey: startKey(started) };
+    const cmd = testMjs("--files", "tests/a.test.mjs");
+    // A running record written by version 1: perWorker only, no files or workerCap, jobs 4.
+    const running = { ...holder(process.pid, started, { ticket: "20261219T000000-v10000", jobs: 4, sizing: { available: 20 * GB, coming: 0, total: 24 * GB, perWorker: GB, runs: 1, workers: 4 } }), sv: 1 };
+    delete running.workerCap; delete running.files;
+    // A queued record written by version 1 whose command version 2 would parse as a ONE-file run.
+    const queued = { ticket: "20261219T000000-v10001", mode: "attached", kind: "unit", cmd, shape: shapeOf(cmd, "/c"), class: "files", cwd: ROOT, key: "k1", clone: "/c", head: "h", dirty: null, by, state: "queued", sv: 1, submittedAt: "2026-12-19T00:00:00.000Z" };
+    assert.equal("workerCap" in queued, false, "the v1 record carries no file count or effective cap");
+    writeQueue(dir, [running, queued]);
+    const q = look(queued.ticket, { dir, deps });
+    assert.equal(q.job.jobs, 3, "7 GB above the reserve, less the running v1 record's 4 GB plan: 3 workers by the kind's cap and floor, not the 1 file its command names (version 2 does not re-read old records)");
+    assert.equal("workerCap" in q.job, false, "reading the v1 record writes no workerCap into it");
+    assert.equal(q.job.sizing.from ?? null, null, "its price came from the kind's default, not a shape");
+    const kept = q.state.jobs.find((j) => j.ticket === running.ticket);
+    assert.deepEqual([kept.state, kept.jobs, "workerCap" in kept], ["running", 4, false], "the running v1 record is untouched and still counted");
+});
+
 // --- admission: a few runs at once under the budget ---
 
 /** This laptop's shape: 24 GB, 15 cores (13 workers between runs), `available` free; a fixed per-worker figure. */
