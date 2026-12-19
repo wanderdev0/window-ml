@@ -11,6 +11,7 @@ import { decidedSteps, stepKey, askKey } from "../ui-kit";
 import type { StepAsk } from "../../contract";
 import { ASK_ID } from "../../approval-key";
 import { ownGateWaiting } from "../step-needs-person";
+import { taskAskWaiting } from "../transcript/task-ask-card";
 import { utilitySummariesOn } from "../transcript/summaries";
 import { genTitle } from "../debug-reducer";
 import type { SendOutcome } from "../drafts";
@@ -186,8 +187,8 @@ export const runIsDone = (s: Session): boolean => s.status !== "pending" && (s.s
 /** Is this run WAITING ON YOU — a gate open with no decision yet? What makes a card demand attention
  *  rather than merely report. */
 export const runIsPending = (s: Session): boolean => hasPendingGate(s) || (!!s.startAsk && !s.startAsk.outcome);
-/** Is a tool gate of this run open? A start card waits behind one (docs/spec/SITE_ACCESS_SLICE3.md 1.1). */
-export const hasPendingGate = (s: Session): boolean => (s.steps || []).some(st => isPendingGate(s.hash, st));
+/** Is a tool gate of this run open, or a detached cell's ask waiting (task-ask-card.tsx)? A start card waits behind one (docs/spec/SITE_ACCESS_SLICE3.md 1.1). */
+export const hasPendingGate = (s: Session): boolean => (s.steps || []).some(st => isPendingGate(s.hash, st)) || taskAskWaiting(s.taskAsks, s.hash);
 // The runs the card cares about: non-silent agent runs the user hasn't dismissed. A silent run
 // (ml.agent({ silent })) shows no card (approvals still surface, handled per-run below). Stable tab
 // order by createdTs so tabs don't reshuffle as runs emit.
