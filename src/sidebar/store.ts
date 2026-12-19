@@ -162,6 +162,9 @@ export interface Session {
     siteWait?: { prompt: string; site: string; ts: number };
     /** The run's background tasks, as the worker last said (`agent-tasks`); absent when it has none. The card marks it. */
     background?: import("../contract").TaskBackground;
+    /** The page in this run's tab crashed and the worker ended the turn (`agent-crashed`, worker-only); cleared by the next
+     *  `agent`, `agent-step` or `session-resumed`, or by the worker's `crashed: false`. `tabId` is the tab that crashed. */
+    crashed?: { tabId: number };
     /** Quiet lines in the step list the worker wrote (Q17). */
     notes?: { text: string; ts: number; atStep: number }[];
     answers?: { text: string; ts: number; atStep: number; status: Status; hitCap?: boolean; cancelled?: boolean; error?: string }[];
@@ -371,6 +374,9 @@ export const atBottom = { v: true };
 // "card" (a transparent, curated HUD). The shell sets it via __mlSidebarSurface; components read it to drop
 // debug chrome in the card. Cross-cutting (read by the agent-detail views + the HUD), so it lives here.
 export const surface = signal<"panel" | "card">("panel");
+/** The tab this surface is on (the DevTools panel's inspected tab, the side panel's tab), told by the host frame as
+ *  `__mlSidebarTab`; null where the host does not say (the overlay, whose page is its tab). The crash note is drawn only for it. */
+export const hostTabId = signal<number | null>(null);   // state: plumbing
 
 /** localStorage, tolerantly: an opaque origin (a sandboxed frame) throws on access rather than returning
  *  null, and a display preference is never worth failing a render over. */

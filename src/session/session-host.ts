@@ -363,6 +363,14 @@ export interface SessionSummary {
      * again when a runtime starts.
      */
     background?: TaskBackground;
+    /**
+     * The session's last turn ended because the page in its run's tab crashed, and nothing has replaced that page since:
+     * `{ tabId }`, the tab a Reload reloads, on this browser's own surfaces; `true` on a row that leaves the browser
+     * (the hub's), which names no tab. Cleared by the next turn, a move, a load commit on the tab and the tab closing.
+     * Never saved: worker memory and the row, so a worker restart drops it. Absent: no crash, or a runtime that does not
+     * report it.
+     */
+    crashed?: { tabId: number } | true;
 }
 
 /** A change to the index. A subscription opens with one `snapshot` per runtime it covers, then streams changes.
@@ -782,6 +790,9 @@ export type CommandType = Command["type"];
  *  checked against. Absent for this browser, which holds every scope, and from a caller that did not say. */
 export interface CommandFrom {
     via: "this browser" | "hub"; scopes?: readonly Scope[];
+    /** Over a hub: the sender's device id as its seal verified (hex). Set by the RUNTIME, never read from a command;
+     *  what the dedupe table keys a sender's `idempotencyKey` by (send-dedupe.ts). */
+    principal?: string;
     /** Over a hub: the most UTF-8 bytes the answer's JSON may take and still fit one hub payload once sealed. Set by
      *  the RUNTIME from the hub's own limit, never read from a command; a handler that can answer in parts (a
      *  `session.backfill` page) cuts its answer to it. */

@@ -16,7 +16,7 @@ import {
     benchOpen, benchDock, viewReturn, markReturn, openBench, BENCH_OPEN_KEY, BENCH_DOCK_KEY, BENCH_H_KEY, BENCH_SPLIT_KEY,
     prefsSnapshot, restorePrefs,
     sessionMap, rev, view, config,
-    vramOpen, sidebarOpen, backendError, backendLoading, surface, atBottom } from "./store";
+    vramOpen, sidebarOpen, backendError, backendLoading, surface, atBottom, hostTabId } from "./store";
 import { installTooltipLayer } from "./tooltip-layer";
 import { trackPointer, pointerGone } from "./pointer-gone";
 import { ContextMenu, CursorTipLayer, highlightPos } from "./ui-kit";
@@ -492,6 +492,7 @@ function onMessage(d: any): void {
     else if (d.__mlSidebarPointerOut === true) { releaseAxisHold(); pointerGone(); }
     // The card in Chrome's side panel (sidepanel.ts): full height already, so the corner card's maximise and collapse go.
     else if (d.__mlSidebarHost === "sidepanel") document.documentElement.dataset.host = "sidepanel";
+    else if (typeof d.__mlSidebarTab === "number") hostTabId.value = d.__mlSidebarTab;
     else if (typeof d.__mlSidebarSurface === "string") {
         // The shell tells us which surface we are. The off-mode card renders a transparent, curated
         // view — flag <html> so the CSS drops the opaque canvas and the acrylic shows through.

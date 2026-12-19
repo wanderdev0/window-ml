@@ -41,6 +41,7 @@ import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
 import { TaskAskStepLines } from "./task-ask-card";
 import { TaskAskDeck } from "./task-ask-deck";
+import { CrashedTurnEnd } from "./crash-note";
 import { ShCalls } from "./sh-calls";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
@@ -1202,6 +1203,7 @@ export function AgentRunView({ s }: { s: Session }) {
             {s.status === "pending" && !runLive
                 ? <div class="arun-cut">This run was interrupted. It never reported how it ended, so what is above is everything it got through.</div>
                 : null}
+            <CrashedTurnEnd s={s} />
             <PendingSlot on={s.status === "pending" && runLive} s={s} />
         </>
     );

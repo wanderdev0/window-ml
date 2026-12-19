@@ -55,6 +55,9 @@ export interface SidebarServices {
      *  ruling 31); resolves once it is written. Only the extension's own frames have it: absent, the card draws the two
      *  answers only (the chat page and the phone). */
     revealsAllow?(program: string): Promise<void>;
+    /** Reload the page of a session's crashed tab (the crash note's button): the worker does it, on the tab it knows the
+     *  run is on. Only the extension's frames have it; an `error` is the worker's text, drawn beside the button. */
+    reloadCrashed?(hash: string): Promise<{ ok: true } | { error: string }>;
     /** A message to a session: steers a running agent, or starts its next turn. Resolves when the host knows whether it
      *  was taken, so the composer can put the text back on a failure (drafts.ts); never rejects. `progress` hears how
      *  far each file's upload has got, on a surface that sends files ahead in chunks (the hub); others never call it. */
