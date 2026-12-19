@@ -203,11 +203,21 @@ loop the page hosts ends with its page, and is unchanged.
   another tab (the move above, from the same picker). Reloading does not start a turn; the run waits for the person's
   next message, on the reloaded tab or wherever they moved it. The crashed tab shows the browser's own crash page, and
   its in-page sidebar goes with it and draws nothing: it is a content-script shell in that tab's document
-  (`sidebar/shell.ts`, lines 1-3). The offer is drawn on the chat page, and on any surface of the session not on the
-  crashed tab.
-- **With no such surface open,** the person finds the offer on the tab: after they reload it, its sidebar shows the
-  ended turn, with the crash said and the move still offered. How the person learns of the offer before a reload (a
-  notification, or nothing) is the build plan's.
+  (`src/sidebar/shell.ts`, lines 1-3). Decided (coordinator, 2026-12-19), where the offer is drawn:
+  - **the chat page**, always;
+  - **the DevTools panel or the side panel**, when one already shows the session. The DevTools panel is an extension
+    page fed by the worker on a port keyed on the inspected tab (`src/sidebar/panel.ts`, lines 1-3); whether it stays
+    attached to a crashed tab is not measured, and the build plan measures it before code. The side panel
+    (`src/sidebar/sidepanel.ts`) is an extension document outside the page, enabled today only for a tab whose page may
+    not show our card (SITE_PRESENCE.md, step 4);
+  - **after a reload, the tab's in-page card**: it shows the ended turn, with the crash said and the move still
+    offered;
+  - **the phone and any other remote device**: the crash is said, with the move action, since the move is a command
+    a remote device already reaches (`session.resume` in scope `drive`, `session-host.ts` line 815; with a tab target
+    it reaches `adoptSession`, `session-commands.ts` lines 667-671, which moves a held run through `moveRun`,
+    `sw-sessions.ts` line 518). The reload action is not drawn there: no command reloads a tab from a remote device,
+    and bringing one there is a separate plan, with a red-team pass;
+  - **no notification.**
 - **A next turn on a tab still crashed.** If the person sends a message without reloading or moving, the turn's first
   page call meets the crash error, and the turn ends again the same way, with the same offer.
 - **A run with no tab** has no page to crash and is unchanged. A detached task of a run whose page crashed is the
