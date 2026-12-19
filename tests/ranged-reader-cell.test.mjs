@@ -455,20 +455,21 @@ function hideRig(hid, { atDrop = true } = {}) {
 }
 
 /**
- * One cell over a hidden file (written FIRST, whatever its name sorts as) and eight visible files just under BEFORE_FILE_MAX,
- * all overwritten with small bytes; the hidden one is hidden at the drop and at the close.
+ * One cell over a hidden file (written before the visible file at `at`, FIRST by default, whatever its name sorts as) and
+ * eight visible files just under BEFORE_FILE_MAX, all overwritten with small bytes; the hidden one is hidden at the drop
+ * and at the close.
  * @returns the rig, the scope, and a `close` that hides the file and closes the scope
  */
-async function bigCell(hid, hiddenSize, { withHidden = true, atDrop = true } = {}) {
+async function bigCell(hid, hiddenSize, { withHidden = true, atDrop = true, at = 0 } = {}) {
     const { r, st } = hideRig(hid, { atDrop });
     const ch = r.chan();
     const vis = Array.from({ length: 8 }, (_, i) => `m${i}`);
-    if (withHidden) await write(ch, [[hid, body(hiddenSize)]]);
-    for (const v of vis) await write(ch, [[v, body(VIS_SIZE)]]);
+    // The hidden file is written (and so first touched) before the visible file at index `at`: 0 is first.
+    const order = withHidden ? [...vis.slice(0, at), hid, ...vis.slice(at)] : vis;
+    for (const p of order) await write(ch, [[p, body(p === hid ? hiddenSize : VIS_SIZE)]]);
     const scope = ch.cellOpen();
     st.armed = true;
-    if (withHidden) await write(ch, [[hid, "n\n"]]);
-    for (const v of vis) await write(ch, [[v, "n\n"]]);
+    for (const p of order) await write(ch, [[p, "n\n"]]);
     st.armed = false;
     return { r, ch, scope, vis, close: async () => { st.closing = true; return ch.cellClose(scope); } };
 }
@@ -536,10 +537,12 @@ test("a file visible at the drop and hidden at the close is no part of the line 
 // The property: a hidden file touched alongside changes nothing the line says.
 let baseline, baseFiles;
 for (const [size, sizeName] of [[BEFORE_FILE_MAX, "1 MiB"], [8, "small"]]) {
-    for (const [hid, where] of [["a-hidden", "before"], ["z-hidden", "after"]]) {
-        test(`the line is byte-identical with and without a ${sizeName} hidden file touched alongside (it sorts ${where} the visible ones)`, { timeout: 30000 }, async () => {
+    // "between": its name sorts among the visible ones (m3 < m3-hidden < m4) and the cell touches it between them, so the
+    // visible entries' relative order must not move.
+    for (const [hid, where, at] of [["a-hidden", "before", 0], ["m3-hidden", "between", 4], ["z-hidden", "after", 8]]) {
+        test(`the line is byte-identical with and without a ${sizeName} hidden file touched alongside (it sorts and is touched ${where} the visible ones)`, { timeout: 30000 }, async () => {
             if (baseline === undefined) { const w = await bigCell("a-hidden", 8, { withHidden: false }); const e = await w.close(); baseFiles = e.files; baseline = cellEditsLine(e); w.ch.dispose(); }
-            const c = await bigCell(hid, size);
+            const c = await bigCell(hid, size, { at });
             const edits = await c.close();
             assert.deepEqual(edits.files, baseFiles, "the same entries, stats and counts for the visible files");
             const line = cellEditsLine(edits);
