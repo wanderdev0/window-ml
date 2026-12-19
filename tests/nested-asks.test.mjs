@@ -4,7 +4,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hostAsks, raiseAsk, canAsk, stepAsks, noteAskOutcome, MAX_ASKS_PER_STEP, ASK_DEADLINE_MARGIN_MS, ASK_WAIT_MS, deadlineNote } from "../src/sw/sw-asks.ts";
+import { hostAsks, raiseAsk, canAsk, stepAsks, noteAskOutcome, ASK_DEADLINE_MARGIN_MS, ASK_WAIT_MS, deadlineNote } from "../src/sw/sw-asks.ts";
+import { MAX_ASKS_PER_STEP } from "../src/task-asks.js";
 import { cellLimitMs, clampDetachedMs, PY_TIMEOUT_MS } from "../src/python/py-lease.ts";
 import { ASK_ID, approvalKey, approvalPayload } from "../src/approval-key.ts";
 import { externalApprovals, pendingApprovals, resolveApproval } from "../src/sw/sw-consent.ts";
