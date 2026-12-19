@@ -915,12 +915,14 @@ jobs:
               exit "$rc"
             fi
             echo "assembleRelease attempt $attempt: failed with status code 429 (exit $rc)"
+            # Two observed 429 windows on main outlasted 60 s + 240 s (both still 429 about 5m44s after the first
+            # failure; its upper bound is unknown), so space the retries wider. One job, so no jitter.
             if [ "$attempt" -eq 1 ]; then
-              echo "waiting 60 s before attempt 2"
-              sleep 60
+              echo "waiting 360 s before attempt 2"
+              sleep 360
             elif [ "$attempt" -eq 2 ]; then
-              echo "waiting 240 s before attempt 3"
-              sleep 240
+              echo "waiting 600 s before attempt 3"
+              sleep 600
             fi
           done
           echo "assembleRelease: all 3 attempts failed with status code 429"

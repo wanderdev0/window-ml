@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import init from "@sqlite.org/sqlite-wasm";
-import { ARCHIVE_SCHEMA, appendEvents, wasmDb, archiveStats, listArchived, migrate, prepareSession, readArchived, removeArchived, writeSession } from "../src/archive/db.ts";
+import { ARCHIVE_SCHEMA, appendEvents, wasmDb, archiveStats, archivedHashes, listArchived, migrate, prepareSession, readArchived, removeArchived, writeSession } from "../src/archive/db.ts";
 
 const sqlite3 = await init();
 // WRAPPED THE WAY THE WORKER WRAPS IT. The shared SQL runs over a neutral surface now (`ArchiveDb`) so the phone's
@@ -318,3 +318,18 @@ test("one folder, one session: a folder is its root AND its name, so one name un
     assert.deepEqual(readArchived(db, "f01d0015").folder, A);
     assert.deepEqual(readArchived(db, "f01d0016").folder, B);
 });
+
+// --- hashes: every id, whole, for the sweep of unheld files ---
+
+test("hashes answers every session the archive holds, past any page size, and none it removed", async () => {
+    const db = fresh();
+    assert.deepEqual(archivedHashes(db), []);
+    const ids = Array.from({ length: 250 }, (_, i) => `h${String(i).padStart(4, "0")}`);
+    for (const [i, h] of ids.entries()) await put(db, h, 10_000 + i);
+    assert.equal(listArchived(db, { limit: 1000 }).length, 200);   // a page stops at 200; the sweep must see all
+    assert.deepEqual(archivedHashes(db).sort(), ids);
+    removeArchived(db, "h0240");
+    assert.equal(archivedHashes(db).includes("h0240"), false);
+    assert.equal(archivedHashes(db).length, 249);
+});
+

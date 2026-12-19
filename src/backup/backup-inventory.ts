@@ -137,6 +137,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
     local("ml_hub_alive", "log", "a heartbeat"),
     local("ml_storage_history", "log", "the storage report's history"),
     local("ml_load_records", "log", "model load records for the predictor"),
+    local("ml_files_sweep_at", "cache", "when the sweep of unheld files last started (FILE_ATTACHMENTS.md, \"The sweep of unheld files\"): another machine sweeps its own files on its own day"),
     local("ml_res_window", "cache", "the resource chart's live window; the preference is ml_res_window_pref"),
     local("ml_res_seen_cards", "cache", "which resource cards were shown"),
     local("ml_bench_env", "cache", "the sandbox's versions, learned on first use"),
