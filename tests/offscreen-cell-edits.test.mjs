@@ -1,0 +1,152 @@
+// offscreen-cell-edits.test.mjs — who gets a cell's edit scope from the offscreen document (src/offscreen.ts): a PY_RUN with
+// `edits: true` from the service worker opens a scope on the run's `/files` channel at the worker's `started` and carries the
+// close's `edits` on the result; the same message from a tab, or with no `edits`, opens none. The document is imported for
+// real under a mocked `chrome` and a fake `Worker` (as redteam-python-keep.test.mjs does); the run's channel is a fake that
+// records cellOpen and cellClose, since what the real channel closes to is tests/ranged-reader-cell.test.mjs's.
+// The offscreen half of the feature is already stubbed in, so these rows are expected to PASS on the stubs: they are
+// controls that pin the gate while the store and the channel are built.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const listeners = [];
+const workers = [];
+class FakeWorker {
+    constructor() { this.posts = []; workers.push(this); }
+    postMessage(m) { this.posts.push(m); }
+    terminate() {}
+    reply(data) { this.onmessage({ data }); }
+}
+globalThis.Worker = FakeWorker;
+const realSetTimeout = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...rest) => { const t = realSetTimeout(fn, ms, ...rest); if (ms >= 60_000) t.unref(); return t; };
+globalThis.chrome = {
+    runtime: {
+        id: "test",
+        getURL: (p) => `chrome-extension://test/${p}`,
+        onMessage: { addListener: (fn) => listeners.push(fn) },
+        sendMessage: () => Promise.resolve(undefined),
+    },
+};
+await import("../src/offscreen.ts");
+const { setFilesReader } = await import("../src/python/files-host.ts");
+
+const SW = { id: "test" };
+const TAB = { id: "test", tab: { id: 9, url: "https://evil.example/" } };
+const OTHER = { id: "another-extension" };
+const EDITS = { files: [{ path: "agent/a.txt", change: "new", after: 3, model: { added: 1, removed: 0 }, rows: [] }] };
+
+/** Every call the run's channel got. */
+const calls = { open: 0, close: [], dispose: 0 };
+const channel = () => ({
+    home: "/files/agent",
+    setSession() {},
+    dispose() { calls.dispose++; },
+    cellOpen() { calls.open++; return `scope${calls.open}`; },
+    async cellClose(scope) { calls.close.push(scope); return EDITS; },
+});
+setFilesReader(() => channel());
+
+const send = (msg, sender) => new Promise((resolve) => {
+    for (const fn of listeners) { if (fn(msg, sender, resolve) === true) return; }
+    resolve(undefined);
+});
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+let n = 0;
+/** One cell of a run on its own worker; `started` plays the worker's "the user's code is starting". */
+async function cell(extra, sender = SW, { started = true } = {}) {
+    const run = `r${++n}`;
+    const before = workers.length;
+    const answer = send({ type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client: `mlw-${run}`, run }, ...extra }, sender);
+    await settle();
+    const w = workers.slice(before).find((x) => x.posts.some((p) => p.code !== undefined)) ?? workers.at(-1);
+    const id = w.posts.findLast((p) => p.id !== undefined).id;
+    if (started) { w.reply({ id, started: true }); await settle(); }
+    w.reply({ id, ok: true, stdout: "" });
+    return await answer;
+}
+const reset = () => { calls.open = 0; calls.close = []; calls.dispose = 0; };
+
+// --- who may arm a scope ---
+
+test("a service-worker PY_RUN with edits:true opens a scope at started and the result carries the close's edits", async () => {
+    reset();
+    const r = await cell({ edits: true });
+    assert.equal(calls.open, 1);
+    assert.deepEqual(calls.close, ["scope1"], "closed once, with the scope it opened");
+    assert.deepEqual(r.edits, EDITS);
+});
+
+test("a service-worker PY_RUN without edits:true opens no scope and carries no edits", async () => {
+    reset();
+    const r = await cell({});
+    assert.equal(calls.open, 0);
+    assert.deepEqual(calls.close, []);
+    assert.equal(r.edits, undefined);
+    assert.equal(r.ok, true);
+});
+
+test("a PY_RUN with edits:'true' (not the boolean) opens no scope", async () => {
+    reset();
+    const r = await cell({ edits: "true" });
+    assert.equal(calls.open, 0);
+    assert.equal(r.edits, undefined);
+});
+
+test("a tab-sent PY_RUN with edits:true opens no scope and its result has no edits", async () => {
+    reset();
+    const r = await cell({ edits: true }, TAB);
+    assert.equal(calls.open, 0);
+    assert.deepEqual(calls.close, []);
+    assert.equal(r.edits, undefined);
+});
+
+test("a PY_RUN with edits:true from another extension opens no scope", async () => {
+    reset();
+    const r = await cell({ edits: true }, OTHER);
+    assert.equal(calls.open, 0);
+    assert.equal(r.edits, undefined);
+});
+
+test("edits:true on a cell that is not its run's own (a principal that is not run:<its run>) opens no scope", async () => {
+    reset();
+    const run = `r${++n}`;
+    const before = workers.length;
+    const answer = send({ type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: "own", wire: { client: `mlw-${run}`, run }, edits: true }, SW);
+    await settle();
+    const w = workers.at(-1);
+    assert.ok(workers.length > before);
+    const id = w.posts.findLast((p) => p.id !== undefined).id;
+    w.reply({ id, started: true }); await settle();
+    w.reply({ id, ok: true, stdout: "" });
+    const r = await answer;
+    assert.equal(calls.open, 0);
+    assert.equal(r.edits, undefined);
+});
+
+// --- when it opens and what the result keeps ---
+
+test("the scope opens at the worker's started, not at the post: a cell that never starts opens none", async () => {
+    reset();
+    const r = await cell({ edits: true }, SW, { started: false });
+    assert.equal(calls.open, 0);
+    assert.equal(r.edits, undefined);
+});
+
+test("a cell that fails still closes its scope and carries the edits it made before failing", async () => {
+    reset();
+    const run = `r${++n}`;
+    const before = workers.length;
+    const answer = send({ type: "PY_RUN", code: "pass", hardened: true, tables: null, principal: `run:${run}`, wire: { client: `mlw-${run}`, run }, edits: true }, SW);
+    await settle();
+    const w = workers.at(-1);
+    assert.ok(workers.length > before);
+    const id = w.posts.findLast((p) => p.id !== undefined).id;
+    w.reply({ id, started: true }); await settle();
+    w.reply({ id, ok: false, stdout: "", error: "boom" });
+    const r = await answer;
+    assert.equal(r.ok, false);
+    assert.equal(r.error, "boom");
+    assert.deepEqual(r.edits, EDITS);
+    assert.equal(calls.close.length, 1);
+});
