@@ -17,7 +17,7 @@ import * as Haptics from "expo-haptics";
 import type { BottomSheetModal } from "@gorhom/bottom-sheet";
 import { ArrowUp, ChevronDown, ChevronLeft, EllipsisVertical, Square } from "lucide-react-native";
 import type { ModelChoice } from "../../src/session/session-host";
-import { draftOf, onDraftRestored, saveDraft, sendHeld } from "./drafts";
+import { draftOf, onDraftRestored, saveDraft, sendHeld, sendInFlightFromBox } from "./drafts";
 import { byPinned } from "./format";
 import { togglePinnedModel, usePinnedModels } from "./pinned-models";
 import { EmbedWebView, useEmbed } from "./embed";
@@ -223,12 +223,14 @@ function Composer({ bottom }: { bottom: number }) {
     const stop = c.running && empty;
     const act = () => {
         if (stop) { void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light); e.cancel(c.key); return; }
-        if (empty || att.picking) return;
+        // A send of this text whose box was not emptied yet is still on its way (drafts.ts): a second press would send
+        // it twice. Kept in drafts.ts, so a remount of this composer mid-send does not forget it.
+        if (empty || att.picking || sendInFlightFromBox(c.key, text)) return;
         const t = text.trim();
         const sent = att.take();
-        setText("");
         setSending((n) => n + 1);
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        // The box empties (through `onDraftRestored`) once the held record is written, not before: see drafts.ts.
         void sendHeld(c.key, t, () => e.send(c.key, t, sent))
             // The text comes back through drafts.ts; the images come back here, in front of any attached since.
             .then((r) => { if (!r.ok) att.restore(sent); })
