@@ -262,7 +262,7 @@ none is written twice. For now values pass between the languages; one language d
   and it is not part of 1b. A second gap only for survey results past 12,000 characters: `exec` keeps no stored whole of
   its value. This route is the proposed answer to the stated loss "no Python form for the survey tools".
 
-## Page and server tools as `ml.dynamicTools` (ruled 2026-12-18; step 1 built for server tools, the rest PLANNED)
+## Page and server tools as `ml.dynamicTools` (ruled 2026-12-18; step 1 built for server tools; page tools decided 2026-12-19; the rest PLANNED)
 
 **Direction (Shane, through the coordinator).** "I think that tools a page can register should go onto dynamicTools in
 the new mode", and, widened: "Everything legacy-tool-shaped goes to dynamictools with the same approval mechanism".
@@ -270,9 +270,10 @@ With `functionSurface` on, a tool that is not a declared builtin leaves the offe
 `ml.dynamicTools.<bundle>.<fn>(args)`. Such a tool is one of two kinds: a server's remote tool (`remote`, named
 `<bundle>__<fn>`) or a tool the page registered. `answer`, `fetch_url` and `agent_api_docs` stay top-level.
 
-**Scope.** These are runs the worker builds. A worker-built run carries no page tools (`src/sw/sw-run-start.ts`, its
-toolset is the DOM tools, the kit and the worker's extras). Page tools reach a worker-driven run only by hand-over
-(`src/sw/nav-handover.ts`), so the page half is the handed-over case only. Page-started runs are out of scope.
+**Scope.** These are runs the worker builds. Until PR A below, a worker-built run carries no page tools
+(`src/sw/sw-run-start.ts`, its toolset is the DOM tools, the kit and the worker's extras), and page tools reach a
+worker-driven run only by hand-over (`src/sw/nav-handover.ts`). A person-started run gains page tools by the offer in
+"Page-offered tools under `"@page"`" below. Page-started runs are out of scope.
 
 *Stated fact, no fix in this plan:* after a navigation the new document rebuilds builtins only, so a handed-over site
 tool called then answers `Error: no tool named "<name>".` (`src/agent/run-delegation.ts`, `runToolInPage`).
@@ -344,8 +345,71 @@ fake (ruling 133). `tests/dynamic-tools-run.test.mjs` pins both in one run.
    - With the switch on, `assembleRun` drops remote tools and handed-over site tools.
    - A listing names only what the run was given, one line per function, with the schema on `.schema`. Each claim has a named row, and the text goes to the coordinator with characters and tokens before the PR.
    - An exec that names `ml.dynamicTools` is routed to an isolated world, and refused with no isolated world, as `ml.sh` is. This applies only with the switch on.
-   - **Reserved page key.** One bundle key is reserved for page tools; `page` is provisional. A server bundle with that id is refused from code with a sentence and stays top-level, so nothing is shadowed. The key's name and the sentence come to the coordinator with the listing.
+   - **Reserved page key.** The bundle key for page tools is `"@page"` (accepted 2026-12-19): not an identifier, so it is reached by subscript only (`ml.dynamicTools["@page"]`), and not a server id. A server bundle listed under that id is dropped and never shadows it; `"@Page"` and `" @page"` do not alias it; `dir`, `help` and `vars` print the key exactly as code writes it. Each has a row.
    - An upgrade row: a session stored with remote tools offered, resumed with the switch on.
+
+### Page-offered tools under `"@page"` (decided by Shane, 2026-12-19; PLANNED, in four PRs)
+
+**The decision (Shane, through the coordinator).** A person-started run picks up an approved page's tools under
+`ml.dynamicTools["@page"]`. Scope exactly:
+
+1. Approved origins only. An unapproved or privacy-covered page contributes nothing.
+2. The set is fixed when the run is assembled. A tool registered, renamed or re-schemaed later is not in it.
+3. The handler runs in the page only, through the existing delegation (`RUN_TOOL_IN_PAGE`), every stage in order.
+4. Page text is capped (#2493's bounds, `RUN_PAYLOAD_LIMITS` in `src/sw/run-payload-check.ts`) and shows only under
+   `"@page"`.
+5. In a person-started run every page-tool call asks, unless the person's own policy allows it. The page's
+   `requiresApproval: false` is ignored there. A page-started run keeps the legacy mechanism.
+6. Arguments carry the fake, never a registered value; the answer passes the top-level cap and scrub before code holds it.
+7. Red-team rows are live before the merge.
+
+Not decided and not built: stamping `functionSurface` on a handed-over run.
+
+**How a page offers (approved by Shane, 2026-12-19).** Before this, page tools existed only inside the page's own
+`START_RUN` (`src/ml/ml-tool-factories.ts`, `ml.defineTool` sends nothing; `src/ml/ml-agent-run.ts` sends them), so
+there was no set a person-started run could read. The new member `ml.offerTools(tools)`:
+
+- **Sends nothing to the worker.** It posts the descriptors (no handlers) on the page channel to our content script,
+  which checks them with #2493's tool checks (required: `name`, `capabilities`) and holds them in the isolated world.
+  It answers `{ offered: n }`, or refuses with `ml.offerTools refused: <check>.`, where the check names a field path,
+  an index and a bound and no byte of the offer. The answer does not depend on whether a run exists.
+- **What is held.** Five fields per tool: `name`, `description`, `parameters`, `summary`, `capabilities`.
+  `requiresApproval` is accepted and never held. A refused offer, a duplicate name included (`tools[j].name repeats
+  tools[i].name`), holds nothing and clears the previous set. A navigation to another document drops it; a
+  same-document `pushState` or hash change keeps it. Only the top frame has the member. A page tool carrying a
+  builtin's or a server tool's name is held and lives only under `"@page"`, shadowing nothing.
+- **The pull.** Once, at person-started assembly: the worker reads the tab's top frame (`webNavigation.getFrame`,
+  frame 0), checks that document's origin is approved and the tab is not privacy-covered, then asks that document
+  only (`documentId`) for the set and checks it again. The pull runs no page code and tells the page nothing. A set is
+  never stored under an origin other than that of the document that held it, and never from an unapproved or covered
+  document. Any failure is an empty set. There is no read on resume, none for a page-started run and none for a
+  no-tab, detached or chat run.
+- **What the run log records.** A set that fails the worker's check writes `page-tools`/`offer-dropped`, its reason
+  the check text only. A set with at least one tool writes `page-tools`/`offered` with `{ count, origin }`, the origin
+  being the worker's. A covered tab writes no record at all.
+- **Where it is stored.** `pageTools: { origin, tools }`, the origin being the worker's own, is an additive optional
+  field on the run and on its snapshot (`ml_bgrun_<runId>`). A run stored without it resumes with an empty `"@page"`
+  set and sends no read (an upgrade row).
+- **PLANNED (PR D), strings to the coordinator first.** A listing read, and each `help("@page.<name>")`, shows at most
+  8,192 bytes of page-written text; an entry past the budget shows as its name and byte count. The listing is labelled
+  page-written data, with its origin. The person sees what was offered: a run line with the count and origin, and the
+  offered set in both exports.
+
+**The ask (the coordinator's reading of scope 5).** Only the person's own policy lets a page-tool call through
+without a card. That is a new policy consumer, `page`, keyed on origin, tool name and a hash of what the model read
+(description and parameters), so a renamed, re-schemaed or re-described tool asks again; a policy for builtin X never
+matches page tool X. It is set by the person only, in Settings or from the card; `propose_policy` refuses it, and an
+origin grant alone allows nothing, and no model-read text names `page` as a consumer. The card is the worker's,
+showing the origin, the tool's name as written by the page and the arguments in their fake form, with a registered
+secret's NAME beside its fake and never its value; never the page's own render. An allow trusts the page's handler as
+it is at call time. The hash covers the description and the parameters, and the name is in the key. A limit: a
+changed `summary` or `capabilities` does not ask again.
+
+**Equality.** These runs have no top-level twin, so the function form is compared against the page-started top-level
+call on the same page, with the ask added.
+
+**Order.** PR A: the member and the pull, unwired. PR B: the `page` consumer and its facts. PR C: the card. PR D: the
+routes, last, with the red-team rows live. Each PR's body says what is not yet wired.
 
 ## Relation to async calls
 
