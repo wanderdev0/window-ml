@@ -260,7 +260,7 @@ test("not SET_APPROVAL's payload: the person's answer is rebuilt as source \"use
     assert.ok(at > 0, "the SET_APPROVAL branch's resolve is where this row reads it");
     const line = src.slice(at, src.indexOf("\n", src.indexOf("\n", at) + 1));
     assert.match(line, /resolveApproval\(key, p\.decision \? \{ approved: true, source: "user"/);
-    assert.match(line, /: \{ approved: false, feedback: p\.feedback, source: "user" \}\)/);
+    assert.match(line, /: \{ approved: false, feedback: p\.feedback, source: "user"(, \.\.\.\(p\.rest === true \? \{ rest: true \} : \{\}\))? \}\)/);
     assert.ok(!/policy|\bby\b|\.\.\.p\b/.test(line), "no payload field naming a policy, and no spread of the payload");
 });
 
