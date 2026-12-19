@@ -1,4 +1,4 @@
-// task-ask-deck.ts — the task-ask deck's pure rules: which task's card is in front and the order behind it, when a press on a card's button may send, and the time left a card shows.
+// task-ask-deck.ts — the task-ask deck's pure rules: which task's card is in front and the order behind it, when a press on a card's button may send, the time left a card shows, and when the deck next redraws on its own.
 
 // The deck (docs/spec/ASYNC_CALLS.md, "The card") holds one card per task with a waiting ask, at the bottom of the run.
 // The front card never changes under the person's pointer: an arrival goes to the back, the front keeps its place while
@@ -63,4 +63,51 @@ export function deckTimeLeft(expiresAt: unknown, now: number): string | null {
     const ms = expiresAt - now;
     if (ms <= 0) return null;
     return ms >= 60_000 ? `${Math.ceil(ms / 60_000)} min left` : `${Math.ceil(ms / 1000)} s left`;
+}
+
+/**
+ * A card's due: its expiresAt when that is a finite number, else none.
+ * @param expiresAt the ask's expiresAt, as received
+ * @returns the due time in ms, or `undefined`
+ */
+export function deckDue(expiresAt: unknown): number | undefined {
+    return typeof expiresAt === "number" && Number.isFinite(expiresAt) ? expiresAt : undefined;
+}
+
+/**
+ * Whether a card's answers are open at `now`: always with no due, else until its due (closed from it on).
+ * @param due the card's due (`deckDue`)
+ * @param now the clock the draw reads
+ * @returns true while the card may be answered
+ */
+export function deckOpen(due: number | undefined, now: number): boolean {
+    return due === undefined || now < due;
+}
+
+/**
+ * When the deck must next redraw on its own, read in a draw's effect. Whether the draw drew the card's answers is decided
+ * at the DRAW's clock (`drawnAt`, by `deckOpen`), never at the effect's: the two read the clock apart, and a card drawn
+ * open whose due passed before its effect ran must still be woken to close. A card drawn closed wakes for nothing, held
+ * or not, so the redraw that closes it is the last. A card drawn open wakes at the soonest of the hold's end, the next
+ * change of its time left and its due, each measured from `drawnAt`; every one is after `drawnAt`, so a redraw always
+ * moves the clock on.
+ * @param w.now the clock when the effect runs
+ * @param w.drawnAt the clock the draw read
+ * @param w.due the shown card's due (`deckDue`)
+ * @param w.held whether the draw held the card's answers
+ * @param w.changedAt when the shown card last changed (the hold counts from it)
+ * @returns the ms to wait from `now` (0 when the instant has passed), or `undefined` for no wake
+ */
+export function deckWake(w: { now: number; drawnAt: number; due: number | undefined; held: boolean; changedAt: number }): number | undefined {
+    const { now, drawnAt, due, held, changedAt } = w;
+    if (!deckOpen(due, drawnAt)) return undefined;
+    const ats: number[] = [];
+    if (held) ats.push(changedAt + DECK_INPUT_HOLD_MS);
+    if (due !== undefined) {
+        const ms = due - drawnAt;
+        ats.push(drawnAt + (ms >= 60_000 ? (ms % 60_000 || 60_000) : (ms % 1000 || 1000)));
+        ats.push(due);
+    }
+    if (!ats.length) return undefined;
+    return Math.min(Math.max(0, Math.min(...ats) - now), 2 ** 31 - 1);
 }
