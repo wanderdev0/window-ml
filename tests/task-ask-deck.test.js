@@ -282,6 +282,32 @@ test("at the shown card's expiresAt its buttons and time left go, the expiry lin
     assert.equal(foot(w), "Step 2's cell stopped waiting: no one answered in time: denied.");
 });
 
+// The draw and its effect read the clock apart. This row moves the world's clock past the card's expiresAt between the
+// two (when the draw commits, before the effect runs), so the deck must judge the card by the clock its draw read: by the effect's
+// later clock the card would look closed already and arm nothing, and its buttons would stay for good. The clock then
+// stands still, so a card that keeps redrawing (a wake read as open forever) shows as a burst of timers.
+test("a card drawn open whose expiresAt passes before the draw's effect runs loses its answers, and the deck then stops redrawing", async () => {
+    const w = await detached("tdkw1");
+    let clock = Date.now();
+    const due = clock + 60_000;
+    w.window.Date.now = () => clock;
+    // The moment the draw commits the card's answers (a mutation, before the effect's frame), the clock passes expiresAt.
+    let moved = false;
+    const mo = new w.window.MutationObserver(() => { if (!moved && w.shadow.querySelector(".task-ask-deck .appr-btn.yes")) { moved = true; clock = due + 5; } });
+    mo.observe(w.shadow.body || w.shadow, { childList: true, subtree: true });
+    await w.dispatch(taskAsk("tdkw1", ask(1, { expiresAt: due })));
+    await until(w, () => moved, "the draw of the card's answers", 2000);
+    mo.disconnect();
+    await until(w, () => shown(w) && shown(w).querySelectorAll(".appr-btn").length === 0, "the expired card's answers to go", 2000);
+    assert.equal(shownId(w), aid(1), "the card stays until the worker settles it");
+    const st = w.window.setTimeout;
+    let timers = 0;
+    w.window.setTimeout = (...a) => { timers++; return st.apply(w.window, a); };
+    await wait(250);
+    w.window.setTimeout = st;
+    assert.ok(timers < 40, `the deck kept redrawing a closed card: ${timers} timers in 250 ms`);
+});
+
 test("time left never reads negative or 0 s while the answer buttons are present, right up to expiresAt", async () => {
     const w = await detached("tdk12", [ask(1, { expiresAt: Date.now() + 350 })]);
     let sawButtons = 0;
