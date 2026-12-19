@@ -543,6 +543,15 @@ test("session.resume hands a saved run to a page and says so in the transcript, 
     assert.equal("kept" in note, false, "a run with no policies carries none across, and the note says nothing of them");
 });
 
+test("session.resume names the page it came from as the row is sent: a row sent with no page puts no fromUrl in the note", async () => {
+    const w = world({ shownRow: (r) => ({ ...r, ...(r.page ? { page: { url: "" } } : {}) }) });
+    endedRun(w, "aaaa0019");
+    const r = await w.run({ type: "session.resume", session: sid("aaaa0019"), target: { kind: "tab", tabId: TAB } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const note = w.named("noteResumed")[0][3];
+    assert.equal("fromUrl" in note, false, JSON.stringify(note));
+});
+
 // --- resume: what a resumed session carries across ---
 
 test("session.resume lists the run policies the session carries across, by label, and only when there are some", async () => {
