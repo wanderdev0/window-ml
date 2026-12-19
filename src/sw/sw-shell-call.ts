@@ -28,7 +28,7 @@ import { noteAskOutcome, raiseAsk } from "./sw-asks";
 import { recordRunLog } from "./sw-run-log";
 import { MAX_DETAIL_STRING } from "../log/housekeeping";
 import { ASKED_TAIL_CHARS, PEEK_DEFAULT_BYTES, peekBytesFor, peekDetail } from "../shell/sh-tail";
-import { configSecrets, forModel, headCut } from "./sw-scrub";
+import { configSecrets, cutSnapshot, forModel, headCut } from "./sw-scrub";
 import { registryReady, registrySubsNow } from "./sw-secret-registry";
 import { cutsInJson, margin, scrubRange, shiftCuts, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { holdOutput, shellHost, ShellUnavailable, withShell, type ShellHost } from "./sw-shell";
@@ -295,8 +295,10 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
 async function peekTail(h: ShellHost, id: string, lines: number, asked: boolean): Promise<string | TailAnswer> {
     try {
         const p = await h.client.peek(id, asked ? peekBytesFor(lines) : PEEK_DEFAULT_BYTES);
-        if (!asked) return peekDetail(p, lines).text;
-        const d = peekDetail(p, lines, ASKED_TAIL_CHARS);
+        // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks the text, and `whole` below.
+        const cut = (await cutSnapshot()) ?? undefined;
+        if (!asked) return peekDetail(p, lines, undefined, cut).text;
+        const d = peekDetail(p, lines, ASKED_TAIL_CHARS, cut);
         if (!d.cut) return { text: d.text };
         // Scrubbed before it is stored: a pointer's value is read back as it was kept.
         const whole = (await forModel(d.whole)).text;

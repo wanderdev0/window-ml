@@ -18,9 +18,11 @@ import { detachTask, firstLine, type TaskExecutor, type TaskOutcome } from "./sw
 import { CDP_EXEC_CAP_MS, ensureDebuggerAttached, holdDebugger, touchDebugger } from "./sw-cdp";
 import { recordRunLog } from "./sw-run-log";
 import { runControllers, runInboxes } from "./sw-runs";
-import { forModel } from "./sw-scrub";
+import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
+import { tailLines } from "../agent/output-clip";
+import type { RawCut } from "../dom/dom";
 
 // The figures, pure, so the prompt's lifetimes list reads them too (agent/exec-lease.ts); exported here as e3's rows name them.
 import { EXEC_ARM_MS, EXEC_DETACHED_MAX_MS, EXEC_LEASE_MAX_MS, EXEC_LEASE_MS, EXEC_PAUSE_WAIT_MS, EXEC_TAIL_BYTES, EXEC_TERMINATE_MS } from "../agent/exec-lease";
@@ -126,15 +128,12 @@ export class ExecTail {
      * The last `lines` lines, cut to `cap` characters from the end, with a header that says so.
      * @param lines how many lines at most
      * @param cap characters at most
+     * @param cut where the scrub after this may cut (sw-scrub.ts `cutSnapshot`)
      */
-    lines(lines: number, cap: number): string {
+    lines(lines: number, cap: number, cut?: RawCut): string {
         if (!this.text) return "console: nothing printed yet";
-        const all = this.text.split(/\r?\n/);
-        if (all[all.length - 1] === "") all.pop();
-        const kept = all.slice(-Math.max(1, Math.floor(lines) || 1));
-        let body = kept.join("\n");
-        if (body.length > cap) { body = body.slice(-cap); if ((body.charCodeAt(0) & 0xFC00) === 0xDC00) body = body.slice(1); body = `…${body}`; }
-        return `console (${all.length > kept.length ? `last ${kept.length} lines` : `${kept.length} lines`} so far):\n${body}`;
+        const t = tailLines(this.text, lines, cap, cut);
+        return `console (${t.total > t.kept ? `last ${t.kept} lines` : `${t.kept} lines`} so far):\n${t.body}`;
     }
     /** Whether anything was printed. */
     get empty(): boolean { return !this.text; }
@@ -416,7 +415,8 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
                 pageBound: true,   // it runs in the page's document
                 turnBound: true,   // it holds the debugger: the turn's end cancels it (rule 4)
                 cancel: async () => { const c = await cancelOnce("asked"); return { confirmed: confirmedVerdict(c.verdict), text: c.text }; },
-                tail: (n) => (o.onStream ? tail.lines(n, OUTPUT_CAP.exec.default) : null),
+                // Each clip cuts where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks the text after.
+                tail: async (n) => (o.onStream ? tail.lines(n, OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined) : null),
                 tailAbsent: EXEC_TAIL_ABSENT,
                 settled,
             };
@@ -425,7 +425,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             capTimer = setTimeout(() => void cancelOnce("cap"), Math.max(0, EXEC_DETACHED_MAX_MS - (Date.now() - t0)));
             const armedNow = arm ? await Promise.race([arm.armed, sleep(EXEC_ARM_MS, false)]) : false;
             recordRunLog(o.runId, { subsystem: "exec", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}), how: o.how, armed: armedNow } });
-            const scrubbed = tail.empty ? null : await forModel(tail.lines(20, OUTPUT_CAP.exec.default));
+            const scrubbed = tail.empty ? null : await forModel(tail.lines(20, OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined));
             const shown = scrubbed?.text ?? "";
             const text = execDetachedText(id, leaseMs, o.expectMs, shown);
             const redactions = shiftCuts(scrubbed?.cuts, text.length - shown.length);

@@ -13,11 +13,13 @@ import { cancelPyCell, heldPyResult, onPyCellStarted, PY_RESULT_LOST, tailPyCell
 import { plainPyOutcome } from "./sw-python-late";
 import { recordRunLog } from "./sw-run-log";
 import { runControllers } from "./sw-runs";
-import { forModel } from "./sw-scrub";
+import { cutSnapshot, forModel } from "./sw-scrub";
 import { shiftCuts, type RedactionCut } from "../secret-registry";
 import { storeText } from "./sw-values";
 import { clampDetachedMs, PY_DETACHED_MAX_MS, PY_INTERRUPT_KILL_MS, PY_LEASE_MAX_MS, PY_LEASE_MS, type CellCancel, type CellCancelAnswer } from "../python/py-lease";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
+import { tailLines } from "../agent/output-clip";
+import type { RawCut } from "../dom/dom";
 import { ASKED_TAIL_CHARS } from "../shell/sh-tail";
 
 /** What the tool call answers once its cell has detached: the spec's tool shape (`{ status: "detached", id, elapsed_ms,
@@ -87,17 +89,13 @@ export function pyDetachedText(id: string, leaseMs: number, expectMs: number | n
  * @param ring what the offscreen document kept
  * @param lines how many lines at most
  * @param cap characters at most
+ * @param cut where the scrub after this may cut (sw-scrub.ts `cutSnapshot`)
  */
-export function pyTailText(ring: string, lines: number, cap: number): { text: string; whole: string; cut: boolean } {
+export function pyTailText(ring: string, lines: number, cap: number, cut?: RawCut): { text: string; whole: string; cut: boolean } {
     if (!ring) return { text: "stdout: nothing printed yet", whole: "stdout: nothing printed yet", cut: false };
-    const all = ring.split(/\r?\n/);
-    if (all[all.length - 1] === "") all.pop();
-    const kept = all.slice(-Math.max(1, Math.floor(lines) || 1));
-    let body = kept.join("\n");
-    const cut = body.length > cap;
-    if (cut) { body = body.slice(-cap); if ((body.charCodeAt(0) & 0xFC00) === 0xDC00) body = body.slice(1); body = `…${body}`; }
-    const head = `stdout (${all.length > kept.length ? `last ${kept.length} lines` : `${kept.length} lines`} so far)`;
-    return { text: `${head}:\n${body}`, whole: `${head}:\n${all.join("\n")}`, cut };
+    const t = tailLines(ring, lines, cap, cut);
+    const head = `stdout (${t.total > t.kept ? `last ${t.kept} lines` : `${t.kept} lines`} so far)`;
+    return { text: `${head}:\n${t.body}`, whole: `${head}:\n${t.whole}`, cut: t.capped };
 }
 
 /**
@@ -123,7 +121,8 @@ function pyTail(cell: string): TaskExecutor["tail"] {
     return async (n, asked): Promise<string | TailAnswer | null> => {
         const ring = await tailPyCell(cell);
         if (ring === null) return "It has just ended; its result arrives on its own.";
-        const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default);
+        // Cut where it splits no secret (`cutSnapshot`; none read, at the cap): the caller masks `text`, and `whole` below.
+        const d = pyTailText(ring, n, asked ? ASKED_TAIL_CHARS : OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined);
         if (!asked || !ring) return d.text;
         if (!d.cut) return { text: d.text };
         const whole = (await forModel(d.whole)).text;
@@ -227,7 +226,7 @@ export function leaseCell<R>(o: LeasedCell<R>): Promise<R | PyDetached> {
             o.onDetach?.();
             recordRunLog(o.runId, { subsystem: "python", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id: task, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}) } });
             const ring = await tailPyCell(o.cell).catch(() => null);
-            const scrubbed = ring ? await forModel(pyTailText(ring, 20, OUTPUT_CAP.exec.default).text) : null;
+            const scrubbed = ring ? await forModel(pyTailText(ring, 20, OUTPUT_CAP.exec.default, (await cutSnapshot()) ?? undefined).text) : null;
             const tail = scrubbed?.text ?? "";
             const text = pyDetachedText(task, leaseMs, o.expectMs, tail, capMs);
             // The tail ends the text, so its cuts move by what comes before it (SECRET_HANDLES.md, "Cuts made inside a tool").

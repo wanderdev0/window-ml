@@ -6,6 +6,8 @@
 
 import { bytesOf, type HostPeek, type HostPeekStream } from "./host-protocol";
 import { OUTPUT_CAP } from "../contract/contract-pointers";
+import { tailLines } from "../agent/output-clip";
+import type { RawCut } from "../dom/dom";
 
 /** The most bytes a `peek` may ask for: the host clamps to this (PROTOCOL.md), so asking for more buys nothing. */
 export const PEEK_MAX_BYTES = 512 * 1024;
@@ -51,8 +53,9 @@ interface StreamParts { text: string; whole: string; cut: boolean }
  * @param s what `peek` answered for it
  * @param lines how many lines at most, from the end
  * @param cap the most characters of text to keep, from the end
+ * @param cut where the scrub after this may cut (sw-scrub.ts `cutSnapshot`)
  */
-function streamText(label: string, s: HostPeekStream, lines: number, cap: number): StreamParts {
+function streamText(label: string, s: HostPeekStream, lines: number, cap: number, cut?: RawCut): StreamParts {
     let b = bytesOf(s.data);
     const fromStart = s.size <= b.length;
     if (b.length === 0) { const t = s.size === 0 ? `${label}: empty` : `${label} (${s.size} B so far): nothing readable`; return { text: t, whole: t, cut: false }; }
@@ -67,20 +70,11 @@ function streamText(label: string, s: HostPeekStream, lines: number, cap: number
         const nl = text.indexOf("\n");
         if (nl >= 0) text = text.slice(nl + 1); else note = " (start of the line cut)";
     }
-    const all = text.split(/\r?\n/);
-    if (all.length && all[all.length - 1] === "") all.pop();
-    const kept = all.slice(-lines);
-    let body = kept.join("\n");
-    const cut = body.length > cap;
-    if (cut) {
-        body = body.slice(-cap);
-        // The cap counts UTF-16 units: a character outside the BMP cut in two leaves its low half, which is dropped.
-        if ((body.charCodeAt(0) & 0xFC00) === 0xDC00) body = body.slice(1);
-        body = `…${body}`;
-    }
-    const head = `${label} (${s.size} B so far${all.length > kept.length ? `, last ${kept.length} lines` : ""}${s.truncated ? "; passed the host's output cap, later output is not kept" : ""})${note}`;
-    if (!kept.length) { const t = `${head}: no complete line yet`; return { text: t, whole: t, cut: false }; }
-    return { text: `${head}:\n${body}`, whole: `${head}:\n${all.join("\n")}`, cut };
+    // The cap counts UTF-16 units: a character outside the BMP cut in two leaves its low half, which tailLines drops.
+    const t = tailLines(text, lines, cap, cut);
+    const head = `${label} (${s.size} B so far${t.total > t.kept ? `, last ${t.kept} lines` : ""}${s.truncated ? "; passed the host's output cap, later output is not kept" : ""})${note}`;
+    if (!text) { const e = `${head}: no complete line yet`; return { text: e, whole: e, cut: false }; }
+    return { text: `${head}:\n${t.body}`, whole: `${head}:\n${t.whole}`, cut: t.capped };
 }
 
 /**
@@ -91,10 +85,11 @@ function streamText(label: string, s: HostPeekStream, lines: number, cap: number
  * @param p the host's answer
  * @param lines how many lines at most, per stream
  * @param cap characters per stream; exec's own output cap by default
+ * @param cut where the scrub after this may cut (sw-scrub.ts `cutSnapshot`)
  */
-export function peekDetail(p: HostPeek, lines: number, cap: number = OUTPUT_CAP.exec.default): { text: string; whole: string; cut: boolean } {
+export function peekDetail(p: HostPeek, lines: number, cap: number = OUTPUT_CAP.exec.default, cut?: RawCut): { text: string; whole: string; cut: boolean } {
     const n = Math.max(1, Math.floor(lines) || 1);
-    const parts = [p.stdout ? streamText("stdout", p.stdout, n, cap) : { text: "stdout: feeds the next pipeline stage, not readable", whole: "stdout: feeds the next pipeline stage, not readable", cut: false }, streamText("stderr", p.stderr, n, cap)];
+    const parts = [p.stdout ? streamText("stdout", p.stdout, n, cap, cut) : { text: "stdout: feeds the next pipeline stage, not readable", whole: "stdout: feeds the next pipeline stage, not readable", cut: false }, streamText("stderr", p.stderr, n, cap, cut)];
     return { text: parts.map((x) => x.text).join("\n"), whole: parts.map((x) => x.whole).join("\n"), cut: parts.some((x) => x.cut) };
 }
 
