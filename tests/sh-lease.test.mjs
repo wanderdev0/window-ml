@@ -316,7 +316,7 @@ test("task await that runs out says so in the model's own case and leaves the ca
     const host = slowHost();
     liveRun("run-await-out");
     const r = await shRun(ctxFor("run-await-out"), [["ls"], { expectMs: 30 }]);
-    assert.match(await taskAction("run-await-out", { op: "await", id: r.task, timeout_ms: 40 }), /still running after \d+ s; you expected it within 0 s more\. Investigate the stall/);
+    assert.match(await taskAction("run-await-out", { op: "await", id: r.task, timeout_ms: 40 }), /^task \S+ is still running, \d+ s after it started; you expected it within 0 s more\. Investigate the stall/);
     assert.ok(!host.names().includes("cancel"), "an await that runs out cancelled the call");
     const [row] = (await withTasks(snap(), "run-await-out")).tasks.rows;
     assert.equal(row[3], "running");

@@ -1,4 +1,4 @@
-// tests/genre-claims.test.mjs — the GENRES table's claims in scripts/test.mjs: a new redteam-* row lands under
+// tests/genre-claims.test.mjs — the GENRES table's claims in scripts/test-genres.mjs: a new redteam-* row lands under
 // `redteam` with no edit, a row the CPython gate names is not claimed twice, and the redteam-*python* nudge fires.
 
 import test from "node:test";
@@ -12,6 +12,7 @@ import { duplicateObjectKeys } from "../scripts/js-scan.mjs";
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TESTS = path.join(ROOT, "tests");
 const TEST_MJS = path.join(ROOT, "scripts", "test.mjs");
+const TEST_GENRES_JS = path.join(ROOT, "scripts", "test-genres.mjs");
 
 /**
  * `node scripts/test.mjs --list` parsed into genre name -> the set of files it claims. The flag exits before the
@@ -105,15 +106,15 @@ test("duplicateObjectKeys names a repeated top-level key, and ignores nested key
     assert.deepEqual(duplicateObjectKeys(src.replace('    fetch: { about: "dup", files: [] },\n', "").replace('    "b": { about: "dup quoted", files: [] },\n', ""), "GENRES"), [], "a unique table is clean");
 });
 
-test("scripts/test.mjs refuses a duplicate genre key in its source before running anything", () => {
-    assert.deepEqual(duplicateObjectKeys(fs.readFileSync(TEST_MJS, "utf8"), "GENRES"), [], "the tree as it stands has no duplicate key");
+test("scripts/test-genres.mjs refuses a duplicate genre key in its source before anything runs", () => {
+    assert.deepEqual(duplicateObjectKeys(fs.readFileSync(TEST_GENRES_JS, "utf8"), "GENRES"), [], "the tree as it stands has no duplicate key");
     const probe = path.join(ROOT, "scripts", `zz-genres-dup-probe-${process.pid}.mjs`);
-    const src = fs.readFileSync(TEST_MJS, "utf8");
+    const src = fs.readFileSync(TEST_GENRES_JS, "utf8");
     const anchor = "    ext: {";
-    assert.ok(src.includes(anchor), "the probe anchor exists in scripts/test.mjs");
+    assert.ok(src.includes(anchor), "the probe anchor exists in scripts/test-genres.mjs");
     fs.writeFileSync(probe, src.replace(anchor, '    fetch: { about: "duplicate probe", files: [] },\n' + anchor));
     try {
-        const r = spawnSync(process.execPath, [probe, "--list"], { cwd: ROOT, encoding: "utf8" });
+        const r = spawnSync(process.execPath, [probe], { cwd: ROOT, encoding: "utf8" });
         assert.notEqual(r.status, 0, "the duplicate-key copy exits nonzero");
         assert.match(`${r.stdout}${r.stderr}`, /GENRES lists 1 genre key\(s\) more than once: fetch/, "the refusal names the duplicate key");
     } finally {
