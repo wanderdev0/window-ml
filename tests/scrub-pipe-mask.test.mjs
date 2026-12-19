@@ -331,3 +331,52 @@ test("the worker's dereference pipes the masked whole a fetch kept: grep -o find
     assert.match(r.results[1], /MORE than you were shown/, `control: the read is of the stored whole, not the preview: ${r.results[1].slice(0, 200)}`);
     assert.ok(!leaks(r.results[1]), `dereference: ${JSON.stringify(r.results[1].slice(0, 400))}`);
 });
+
+// --- the count line after a pipe: markers of each name in the piped output, at most what the mask took from the source ---
+
+/** The model's count line, or null: `[N secret(s) redacted (NAME…)`. */
+const countLine = (s) => s.match(/\[(\d+) secrets? redacted \(([^)]*)\)/);
+/** One fetch_url through the worker over `body`, piped through `pipe`: what the model read. */
+const pipedOnce = async (body, pipe) => (await hostRun([{ name: "fetch_url", args: { url: "https://data.example/c", pipe } }], body)).results[0] ?? "";
+
+test("count line: a pipe that leaves no marker of the name (wc -l) prints no line for it", T, async () => {
+    const got = await pipedOnce(bodyWith(), "grep key | wc -l");
+    assert.match(got, /\n1\n/, `control: the pipe ran: ${JSON.stringify(got)}`);
+    assert.equal(countLine(got), null, `absent, never zero: ${JSON.stringify(got)}`);
+});
+
+test("count line: a pipe that cuts the value away (head) prints no line for it", T, async () => {
+    const got = await pipedOnce(bodyWith(), "head 1");
+    assert.match(got, /first line/, `control: the pipe ran: ${JSON.stringify(got)}`);
+    assert.equal(countLine(got), null, JSON.stringify(got));
+});
+
+test("count line: a pipe that repeats the marker counts no more than the source held", T, async () => {
+    const got = await pipedOnce(bodyWith(), "grep key | sed 's/(.*)/$1 $1/'");
+    assert.equal(got.split(MARK).length - 1, 2, `control: the pipe doubled the marker: ${JSON.stringify(got)}`);
+    const line = countLine(got);
+    assert.ok(line, `a line is printed: ${JSON.stringify(got)}`);
+    assert.equal(line[1], "1", "the source held one value, so the count is 1");
+});
+
+test("count line, a stated limit: a real value and a forged marker of one name, the pipe keeping only the forged one, prints a count of 1", T, async () => {
+    // The count is the markers of the name in the output, capped at what the mask took from the source; it does not track
+    // which marker is the mask's through the pipe, so a forged one beside a real one of the same name is counted.
+    const got = await pipedOnce(`real ${VALUE} here\nforged ${MARK} here\n`, "grep forged");
+    assert.ok(!leaks(got) && got.includes(`forged ${MARK} here`), `control: only the forged line was kept: ${JSON.stringify(got)}`);
+    const line = countLine(got);
+    assert.ok(line && line[1] === "1" && line[2] === NAME, `the limit as built: ${JSON.stringify(got)}`);
+});
+
+test("count line: dereference through the worker prints the same line as fetch_url's pipe", T, async () => {
+    const big = `${"filler\n".repeat(900)}${bodyWith()}`;
+    const r = await hostRun([
+        { name: "fetch_url", args: { url: "https://data.example/big2" } },
+        { name: "dereference", args: { token: "@tool:fetch_url", pipe: "grep key" } },
+    ], big);
+    const viaFetch = await pipedOnce(big, "grep key");
+    assert.ok(r.results[1]?.includes(MARK), `control: the read kept the value's line: ${JSON.stringify(r.results[1]?.slice(0, 300))}`);
+    const a = countLine(r.results[1] ?? ""), b = countLine(viaFetch);
+    assert.ok(a && b, `both sites print a line: ${JSON.stringify([a?.[0], b?.[0]])}`);
+    assert.equal(a[0], b[0], "the same line at both sites");
+});
