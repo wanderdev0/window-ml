@@ -1,0 +1,338 @@
+// task-ask-deck.test.js — the deck a waiting task ask is answered on (src/sidebar/transcript/task-ask-deck.tsx): one
+// card at a time at the bottom of a run, a count, previous/next, a hold on the buttons after the front changes under the
+// person, and a foot line for a card that left without an answer from here (docs/spec/ASYNC_CALLS.md, "The card"; slice
+// 2b-B). The pure rules are tests/task-ask-deck-rules.test.mjs. No product caller raises a task ask until the wiring PR,
+// so these rows feed the events by hand. The sidebar world has no fake clock: the hold and expiry rows wait real time.
+
+const { test, after } = require("node:test");
+const assert = require("node:assert");
+const { closeSidebarWorlds, loadSidebarWorld } = require("./helpers");
+const { agentStart, agentStep, agentResult } = require("./sidebar-helpers");
+
+after(closeSidebarWorlds);
+
+const FACTS = {
+    argv: ["git", "--no-pager", "status"], program: { path: "/usr/bin/git", inRoot: false }, cwd: { path: "/w/proj", inRoot: true },
+    env: { set: [], free: true }, secrets: [], paths: [], repo: { root: "/w/proj", reasons: [] }, repoConfigRunsCode: false,
+    effects: "unknown", described: false, why: ["the program's version was not reported"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
+};
+const HOLD = 450;   // past the deck's 400 ms hold
+const T0 = Date.now();
+/** An ask id: "a" and 24 hex digits. */
+const aid = (n) => `a${String(n).padStart(24, "0")}`;
+// seq 7, step 3 and localStep 2 for every task: the card answers under seq, and shows localStep.
+const task = (n, over = {}) => ({ id: `t${n}`, step: 3, localStep: 2, seq: 7, detachedAt: T0 - 60_000, ...over });
+/** Ask `n`, task `n`, raised in order of `n`, expiring `mins` minutes out (default: later for a larger n). */
+const ask = (n, over = {}) => ({ id: aid(n), kind: "sh", facts: FACTS, state: "pending", raisedAt: T0 + n, task: task(n), expiresAt: Date.now() + (100 + n * 50) * 1000, ...over });
+const taskAsk = (hash, a) => ({ kind: "agent-task-ask", id: hash, ts: Date.now(), save: true, session: { hash, turn: 0 }, ask: a });
+
+/** A run whose step 3 (seq 7, the turn's step 2) detached a Python cell, and whose turn has ended; its row open. */
+async function detached(hash, asks = []) {
+    const w = await loadSidebarWorld();
+    await w.dispatch(agentStart(hash, "count the lines"));
+    await w.dispatch(agentStep(hash, 3, { seq: 7, localStep: 2, tool: "python_exec", arguments: { code: "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
+    await w.dispatch(agentResult(hash, "started it", 3));
+    for (const a of asks) await w.dispatch(taskAsk(hash, a));
+    w.shadow.querySelector(".row").click();
+    await w.tick();
+    return w;
+}
+const settle = async (w) => { await w.tick(); await w.tick(); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const deck = (w) => w.shadow.querySelector(".task-ask-deck");
+const cards = (w) => [...w.shadow.querySelectorAll(".task-ask-deck .task-ask-card")];
+const shown = (w) => w.shadow.querySelector(".task-ask-deck .task-ask-card");
+const shownId = (w) => shown(w)?.getAttribute("data-ask-id");
+const count = (w) => w.shadow.querySelector(".task-ask-deck-count")?.textContent.trim();
+const live = (w) => w.shadow.querySelector(".task-ask-deck-live")?.textContent.trim();
+const foot = (w) => w.shadow.querySelector(".task-ask-deck-foot")?.textContent.trim();
+const btn = (w, which) => shown(w).querySelector(which === "yes" ? ".appr-btn.yes" : which === "no" ? ".appr-btn.no" : ".task-ask-rest");
+const posts = (w) => { const p = []; w.window.postMessage = (d) => p.push(d); return () => p.filter((m) => m.__mlSidebarApp === "approval"); };
+const ev = (w, type, init, Ctor = "MouseEvent") => new w.window[Ctor](type, { bubbles: true, cancelable: true, ...init });
+/** A pointer press on a button: pointerdown, then a click that has a pointer's detail. */
+const press = async (w, el) => { el.dispatchEvent(ev(w, "pointerdown", { detail: 1 })); el.dispatchEvent(ev(w, "click", { detail: 1 })); await settle(w); };
+/** Just the click half, with a pointer's detail, on whatever is under the pointer now. */
+const clickOnly = async (w, el) => { el.dispatchEvent(ev(w, "click", { detail: 1 })); await settle(w); };
+const next = async (w) => { w.shadow.querySelector(".task-ask-deck-next").click(); await settle(w); };
+const key = async (w, k) => { deck(w).dispatchEvent(ev(w, "keydown", { key: k }, "KeyboardEvent")); await settle(w); };
+const wheel = async (w, deltaX, deltaY = 0) => { deck(w).dispatchEvent(ev(w, "wheel", { deltaX, deltaY }, "WheelEvent")); await settle(w); };
+const held = (w) => [".appr-btn.yes", ".appr-btn.no", ".task-ask-rest"].map((s) => shown(w).querySelector(s));
+
+// --- the deck's shape ---
+
+test("a waiting task ask draws one deck after the run's last step: region, 1 of 1, nav disabled, one card with its lines and three buttons", async () => {
+    const w = await detached("tdk1", [ask(1)]);
+    const d = deck(w);
+    assert.ok(d, "no .task-ask-deck");
+    assert.equal(d.getAttribute("role"), "region");
+    assert.equal(d.getAttribute("aria-label"), "Calls from earlier cells waiting for you");
+    assert.equal(count(w), "1 of 1");
+    assert.equal(w.shadow.querySelector(".task-ask-deck-prev").disabled, true);
+    assert.equal(w.shadow.querySelector(".task-ask-deck-next").disabled, true);
+    assert.equal(w.shadow.querySelector(".task-ask-deck-prev").getAttribute("aria-label"), "Previous call waiting");
+    assert.equal(w.shadow.querySelector(".task-ask-deck-next").getAttribute("aria-label"), "Next call waiting");
+    assert.equal(cards(w).length, 1);
+    const steps = [...w.shadow.querySelectorAll(".astep.tool")];
+    assert.ok(steps.length && steps.every((st) => st.compareDocumentPosition(d) & 4), "after every step");
+    const c = shown(w);
+    assert.equal(c.getAttribute("data-ask-id"), aid(1));
+    assert.equal(c.querySelector(".appr-ask").textContent.trim(), "An earlier cell is asking for approval");
+    assert.match(c.querySelector(".task-ask-sub").textContent, /Detached from step 2 at \d\d:\d\d\. It kept running and has reached a call that needs you\./);
+    assert.ok(c.querySelector(".task-ask-sub a.task-ask-step-link"), "the step link");
+    assert.match(c.querySelector(".task-ask-left").textContent, /^\d+ (min|s) left$/);
+    assert.match(c.querySelector(".task-ask-expiry").textContent, /If no one answers by \d\d:\d\d, this call does not run\./);
+    assert.match(c.textContent, /git --no-pager status/, "the call's facts");
+    assert.equal(btn(w, "yes").textContent.trim(), "Approve");
+    assert.equal(btn(w, "no").textContent.trim(), "Deny");
+    assert.equal(btn(w, "rest").textContent.trim(), "Deny the rest of step 2's cell");
+    assert.equal(foot(w) || "", "", "no foot line");
+});
+
+// --- answering ---
+
+test("Approve, Deny and Deny the rest each post one approval under task.seq and the ask id; only rest carries rest: true; the card leaves at once", async () => {
+    for (const [which, decision, rest] of [["yes", true, undefined], ["no", false, undefined], ["rest", false, true]]) {
+        const w = await detached(`tdk2${which}`, [ask(1)]);
+        const sent = posts(w);
+        await press(w, btn(w, which));
+        const all = sent();
+        assert.equal(all.length, 1, `${which}: exactly one post`);
+        const [m] = all;
+        assert.deepEqual([m.hash, m.seq, m.decision, m.ask, m.rest], [`tdk2${which}`, 7, decision, aid(1), rest]);
+        assert.notEqual(m.seq, 3, "never the step");
+        assert.notEqual(m.seq, 2, "never the turn's step");
+        assert.equal(w.shadow.querySelector(`.task-ask-card[data-ask-id="${aid(1)}"]`), null, "the card left at once");
+    }
+});
+
+// --- order and navigation ---
+
+/** Three tasks raised 1, 2, 3 whose expiries are 300 s, 100 s and 200 s out: the least time left is ask 2. */
+const three = () => [ask(1, { expiresAt: Date.now() + 300_000 }), ask(2, { expiresAt: Date.now() + 100_000 }), ask(3, { expiresAt: Date.now() + 200_000 })];
+
+test("three tasks' asks: the card shown has the least time left, 1 of 3, next and prev move and update the count, ends are disabled", async () => {
+    const w = await detached("tdk3", three());
+    assert.equal(cards(w).length, 1, "one card in the DOM");
+    assert.equal(shownId(w), aid(2));
+    assert.equal(count(w), "1 of 3");
+    const prev = () => w.shadow.querySelector(".task-ask-deck-prev");
+    const nxt = () => w.shadow.querySelector(".task-ask-deck-next");
+    assert.equal(prev().disabled, true);
+    assert.equal(nxt().disabled, false);
+    await next(w);
+    assert.equal(count(w), "2 of 3");
+    assert.equal(shownId(w), aid(1), "behind the front: raise order");
+    assert.equal(prev().disabled, false);
+    await next(w);
+    assert.equal(count(w), "3 of 3");
+    assert.equal(shownId(w), aid(3));
+    assert.equal(nxt().disabled, true);
+    prev().click();
+    await settle(w);
+    assert.equal(count(w), "2 of 3");
+    assert.equal(shownId(w), aid(1));
+});
+
+test("an arrival with less time left changes nothing under the person: same card node, m grows, the live region says so, focus stays", async () => {
+    const w = await detached("tdk4", three());
+    const before = shown(w);
+    const d = deck(w);
+    d.focus();
+    assert.equal(w.window.document.activeElement, d, "the deck took focus for the test");
+    await w.dispatch(taskAsk("tdk4", ask(4, { expiresAt: Date.now() + 50_000 })));
+    await settle(w);
+    assert.equal(shown(w), before, "the same element");
+    assert.equal(shownId(w), aid(2));
+    assert.equal(count(w), "1 of 4");
+    assert.equal(live(w), "Another call is waiting for you: 4 in all.");
+    assert.equal(w.window.document.activeElement, d, "focus did not move");
+    const b = btn(w, "yes");
+    b.focus();
+    await w.dispatch(taskAsk("tdk4", ask(5)));
+    await settle(w);
+    assert.equal(w.window.document.activeElement, b);
+    assert.equal(count(w), "1 of 5");
+});
+
+test("ArrowRight and ArrowLeft on the deck move one card; a horizontal wheel moves one per gesture; a mostly vertical wheel does not move", async () => {
+    const w = await detached("tdk5", three());
+    await key(w, "ArrowRight");
+    assert.equal(count(w), "2 of 3");
+    await key(w, "ArrowLeft");
+    assert.equal(count(w), "1 of 3");
+    await wheel(w, 60);
+    assert.equal(count(w), "2 of 3");
+    await wheel(w, 60);
+    assert.equal(count(w), "2 of 3", "a second wheel event within 300 ms does not move again");
+    await wait(350);
+    await wheel(w, 60, 200);
+    assert.equal(count(w), "2 of 3", "|deltaY| > |deltaX| does not move");
+    await wheel(w, -60);
+    assert.equal(count(w), "1 of 3", "negative is previous");
+});
+
+// --- the hold ---
+
+test("after the shown card is answered, the next card's buttons are held for 400 ms: a click inside posts nothing, one after posts once", async () => {
+    const w = await detached("tdk6", [ask(1), ask(2)]);
+    const sent = posts(w);
+    await press(w, btn(w, "yes"));
+    assert.equal(sent().length, 1);
+    assert.equal(shownId(w), aid(2));
+    for (const b of held(w)) {
+        assert.equal(b.getAttribute("aria-disabled"), "true");
+        assert.ok(b.classList.contains("held"));
+    }
+    await press(w, btn(w, "yes"));
+    assert.equal(sent().length, 1, "a click inside the hold posts nothing");
+    await wait(HOLD);
+    await settle(w);
+    for (const b of held(w)) {
+        assert.equal(b.getAttribute("aria-disabled"), null);
+        assert.ok(!b.classList.contains("held"));
+    }
+    await press(w, btn(w, "yes"));
+    assert.equal(sent().length, 2, "exactly once");
+    assert.equal(sent()[1].ask, aid(2));
+});
+
+test("a move the person makes starts no hold: after next, the buttons are live and a press posts at once", async () => {
+    const w = await detached("tdk7", [ask(1), ask(2)]);
+    const sent = posts(w);
+    await next(w);
+    assert.equal(shownId(w), aid(2));
+    for (const b of held(w)) assert.equal(b.getAttribute("aria-disabled"), null);
+    await press(w, btn(w, "yes"));
+    assert.deepEqual(sent().map((m) => m.ask), [aid(2)]);
+});
+
+test("the first card of a new deck is not held", async () => {
+    const w = await detached("tdk8", [ask(1)]);
+    for (const b of held(w)) assert.equal(b.getAttribute("aria-disabled"), null);
+    const sent = posts(w);
+    await press(w, btn(w, "yes"));
+    assert.equal(sent().length, 1);
+});
+
+test("a press begun on card A, with A settled and another task's ask arriving before the click, posts nothing", async () => {
+    const w = await detached("tdk9", [ask(1), ask(2)]);
+    const sent = posts(w);
+    const a = btn(w, "yes");
+    a.dispatchEvent(ev(w, "pointerdown", { detail: 1 }));
+    await w.dispatch(taskAsk("tdk9", ask(1, { state: "timeout", answeredAt: Date.now() })));
+    await w.dispatch(taskAsk("tdk9", ask(3)));
+    await settle(w);
+    assert.notEqual(shownId(w), aid(1));
+    await wait(HOLD);   // past the hold, so only the pointerdown's card can refuse
+    await clickOnly(w, btn(w, "yes"));
+    assert.equal(sent().length, 0, "no other task's card answers under the pressed button");
+});
+
+test("a press begun on card B after the person moved to it, with B settled by a timeout before the click, posts nothing", async () => {
+    const w = await detached("tdk10", [ask(1), ask(2), ask(3)]);
+    const sent = posts(w);
+    await next(w);
+    const idB = shownId(w);
+    btn(w, "yes").dispatchEvent(ev(w, "pointerdown", { detail: 1 }));
+    const bAsk = [ask(1), ask(2), ask(3)].find((a) => a.id === idB);
+    await w.dispatch(taskAsk("tdk10", { ...bAsk, state: "timeout", answeredAt: Date.now() }));
+    await settle(w);
+    assert.notEqual(shownId(w), idB);
+    await wait(HOLD);
+    await clickOnly(w, btn(w, "yes"));
+    assert.equal(sent().length, 0);
+});
+
+// --- expiry ---
+
+test("at the shown card's expiresAt its buttons and time left go, the expiry line stays, and the worker's timeout leaves the foot line", async () => {
+    const w = await detached("tdk11", [ask(1, { expiresAt: Date.now() + 250 }), ask(2)]);
+    assert.ok(btn(w, "yes"));
+    assert.ok(shown(w).querySelector(".task-ask-left"));
+    await wait(450);
+    await settle(w);
+    const c = shown(w);
+    assert.equal(c.getAttribute("data-ask-id"), aid(1), "the card stays until the worker settles it");
+    assert.equal(c.querySelectorAll(".appr-btn").length, 0);
+    assert.equal(c.querySelector(".task-ask-left"), null);
+    assert.ok(c.querySelector(".task-ask-expiry"));
+    assert.equal(foot(w) || "", "", "no foot line yet");
+    await w.dispatch(taskAsk("tdk11", ask(1, { state: "timeout", answeredAt: Date.now() })));
+    await settle(w);
+    assert.equal(w.shadow.querySelector(`.task-ask-card[data-ask-id="${aid(1)}"]`), null);
+    assert.equal(foot(w), "Step 2's cell stopped waiting: no one answered in time: denied.");
+});
+
+test("time left never reads negative or 0 s while the answer buttons are present, right up to expiresAt", async () => {
+    const w = await detached("tdk12", [ask(1, { expiresAt: Date.now() + 350 })]);
+    let sawButtons = 0;
+    const end = Date.now() + 600;
+    while (Date.now() < end) {
+        const c = shown(w);
+        if (c && c.querySelector(".appr-btn.yes")) {
+            sawButtons++;
+            const left = c.querySelector(".task-ask-left")?.textContent.trim();
+            assert.match(left || "", /^[1-9]\d* (s|min) left$/, `buttons present, time left was ${JSON.stringify(left)}`);
+        }
+        await wait(8);
+    }
+    assert.ok(sawButtons > 3, "sampled the live card");
+    assert.equal(btn(w, "yes"), null, "the buttons are gone after expiresAt");
+});
+
+// --- the foot ---
+
+test("a card answered here leaves no foot line; one a policy settled leaves its settled line", async () => {
+    const w = await detached("tdk13", [ask(1), ask(2), ask(3)]);
+    await press(w, btn(w, "yes"));
+    await w.dispatch(taskAsk("tdk13", ask(1, { state: "allowed", answeredAt: Date.now() })));
+    await settle(w);
+    assert.equal(foot(w) || "", "", "answered from this surface: no line");
+    await w.dispatch(taskAsk("tdk13", ask(2, { state: "allowed", by: { policy: "x" }, answeredAt: Date.now() })));
+    await settle(w);
+    assert.equal(foot(w), "Step 2's cell stopped waiting: answered by a policy: the policy \"x\" allows it.");
+});
+
+// --- one card per task ---
+
+test("a task's second ask takes its card when the first settles: a new ask id in the same place, m unchanged, buttons held", async () => {
+    const first = ask(1, { expiresAt: Date.now() + 100_000 });
+    const second = ask(11, { task: task(1), raisedAt: T0 + 20, expiresAt: Date.now() + 200_000 });
+    const w = await detached("tdk14", [first, second, ask(2, { expiresAt: Date.now() + 300_000 })]);
+    assert.equal(cards(w).length, 1, "one card for the task");
+    assert.equal(shownId(w), aid(1));
+    assert.equal(count(w), "1 of 2");
+    await w.dispatch(taskAsk("tdk14", { ...first, state: "timeout", answeredAt: Date.now() }));
+    await settle(w);
+    assert.equal(shownId(w), aid(11), "the task's next ask");
+    assert.equal(count(w), "1 of 2");
+    for (const b of held(w)) assert.equal(b.getAttribute("aria-disabled"), "true");
+});
+
+// --- reload ---
+
+test("a fresh world fed the same events shows the same card and the same i of m", async () => {
+    const asks = three();
+    const a = await detached("tdk15", asks);
+    const b = await detached("tdk15", asks);
+    assert.equal(shownId(a), aid(2));
+    assert.equal(shownId(b), shownId(a));
+    assert.equal(count(b), count(a));
+    assert.equal(count(b), "1 of 3");
+});
+
+// --- no deck ---
+
+test("a settled, a born-refused, a malformed-id and a no-task.seq ask draw no deck", async () => {
+    const { seq: _drop, ...noSeq } = task(1);
+    const cases = {
+        settled: ask(1, { state: "allowed", answeredAt: Date.now() }),
+        refused: ask(1, { state: "denied", refused: "rest", note: "refused", answeredAt: Date.now() }),
+        malformed: ask(1, { id: "not-an-ask-id" }),
+        noseq: ask(1, { task: noSeq }),
+    };
+    for (const [name, a] of Object.entries(cases)) {
+        const w = await detached(`tdk16${name}`, [a]);
+        assert.equal(deck(w), null, `${name}: no .task-ask-deck`);
+    }
+});
