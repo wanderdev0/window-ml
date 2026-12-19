@@ -490,6 +490,8 @@ html, body, #root { height: 100%; }
 /* Whatever follows the text (the model, else send) starts the right-hand group. */
 .chat .composer-row.stacked > .cinput + * { margin-left: auto; }
 .chat.calm .composer-row.stacked { border-radius: 20px; padding: 8px 9px 6px; }
+/* The text keeps room for its placeholder whatever stands beside it (a chip, the model): the neighbours shrink instead. */
+.chat .composer-row .cinput { min-width: 7rem; }
 /* A placeholder too long for the row ends in an ellipsis on ONE line: wrapped, it made the empty box a line and a half
    tall with its second line cut off (an empty box never stacks, so it has nowhere else to go). */
 .chat .composer-row .cinput::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -666,12 +668,11 @@ button.chat-page-go:hover { color: var(--fg); }
 .chat-pagepick { color: var(--fg-faint); max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .85em; align-self: center; }
 button.chat-pagepick-go { font: inherit; font-size: .85em; background: none; border: none; padding: 0 4px; cursor: pointer; }
 button.chat-pagepick-go:hover { color: var(--fg); }
-.chat-pagepick-wait { max-width: none; }
-/* NARROW: the visible text is the short form, and the full sentence stays the accessible name (`aria-label`). */
-@media (max-width: 480px) {
-    .chat-pagepick-wait .chat-pagepick-long { display: none; }
-    .chat-pagepick-wait::before { content: attr(data-short); }
-}
+/* THE BUSY CHIP: `page: <title> · after this turn`, the title ellipsized under the 28ch cap above and the suffix kept whole.
+   It gives way to the composer's text (`.cinput` min-width), never the other way round. */
+.chat-pagepick-wait { display: inline-flex; min-width: 0; }
+.chat-pagepick-wait .chat-pagepick-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chat-pagepick-wait .chat-pagepick-after { flex: none; white-space: pre; }
 /* A touch screen's tap target (44px), the text size unchanged. */
 @media (pointer: coarse) {
     button.chat-pagepick-go { min-height: 44px; }

@@ -5,7 +5,7 @@
 // pane came to depend on each other in a circle.
 
 import type { RuntimeInfo, SessionSummary } from "../session/session-host";
-import { cursorTipOn } from "../sidebar/ui-kit";
+import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { ChatStore } from "./chat-store";
 import { mayCommand } from "./grants";
 import { hostOf } from "./page-pick";
@@ -30,9 +30,15 @@ export function PageChip({ page, onShow }: { page: NonNullable<SessionSummary["p
         : <span class="chat-page" {...cursorTipOn(tip)}>{hostOf(page.url)}</span>;
 }
 
-/** The busy chip: the whole sentence is its text and accessible name; a narrow screen draws only `data-short` in its place (chat.css). */
+/**
+ * The busy chip: `page: <title> · after this turn` at EVERY width, the title ellipsized under the chip's cap while the
+ * suffix stays whole. The full sentence is its accessible name and its tip. The title is outside text (a web page's), so
+ * it is a text child here and the tip goes through `cursorTipPlain`, never markdown.
+ */
 function WaitNote({ what }: { what: string }) {
-    return <span class="chat-pagepick chat-pagepick-wait" role="status" aria-label={`page: ${what} · picking a tab waits for the turn to end`} data-short={`page: ${what} · after this turn`}><span class="chat-pagepick-long">page: {what} · picking a tab waits for the turn to end</span></span>;
+    const full = `page: ${what} · picking a tab waits for the turn to end`;
+    // `data-tip-ok`: the tip says the same as the name, with the words the short form leaves out (`touch-probe.mjs`).
+    return <span class="chat-pagepick chat-pagepick-wait" role="status" aria-label={full} data-tip-ok {...cursorTipPlain(full)}><span class="chat-pagepick-title">page: {what}</span><span class="chat-pagepick-after">{" · after this turn"}</span></span>;
 }
 
 /**
@@ -48,6 +54,7 @@ function WaitNote({ what }: { what: string }) {
  * @gallery {"page":{"url":"https://fares.example/search","title":"Fare search","tabId":7},"busy":false}
  * @gallery {"busy":true,"onPick":"fn"}
  * @gallery {"page":{"url":"https://fares.example/search","title":"Fare search","tabId":7},"busy":false,"detachTab":true}
+ * @gallery {"page":{"url":"https://fares.example/search","title":"Cheap flights from Amsterdam to Lisbon, compare fares across two hundred airlines","tabId":7},"busy":true,"detachTab":true,"onPick":"fn"}
  */
 export function PagePick({ page, busy, onPick, detachTab }: { page?: SessionSummary["page"]; busy: boolean; onPick?: () => void; detachTab?: boolean }) {
     if (page?.tabId != null && detachTab && onPick) {

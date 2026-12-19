@@ -4414,11 +4414,92 @@ test("the first send to a run whose tab closed resumes it with no tab; a refused
 test("the page chip waits for a running turn to end, and reads the tab's title on a run with a tab", async () => {
     const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(CAPPED)}`);
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "running" }), CAPPED);
-    await expect(page.locator(".composer .chat-pagepick-wait")).toHaveText("page: none · picking a tab waits for the turn to end");
+    await expect(page.locator(".composer .chat-pagepick-wait")).toHaveText("page: none · after this turn");
+    await expect(page.locator(".composer .chat-pagepick-wait")).toHaveAttribute("aria-label", "page: none · picking a tab waits for the turn to end");
     await expect(page.locator(".composer .chat-pagepick-go")).toHaveCount(0);
     await page.evaluate((k) => globalThis.__chatFake.updateSummary(k, { status: "capped", page: { url: "https://fares.example/search", title: "Fare search", tabId: 9 } }), CAPPED);
     // The demo runtime says `detachTab`, so a run with a tab opens the picker, whose "No tab" row detaches it.
     await expect(page.locator(".composer .chat-pagepick")).toHaveText("Fare search ▾");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the busy page chip: the short form at every width, the input keeps its placeholder ---
+
+const LONG_TITLE = "Cheap flights from Amsterdam to Lisbon, compare fares across two hundred airlines and booking sites";
+/** A capped run made busy, on a tab whose title is `title`; resolves once the busy chip is drawn. */
+async function busyWithPage(viewport, title) {
+    const { page, errors } = await open(viewport, `#s=${encodeURIComponent(CAPPED)}`);
+    await page.evaluate(([k, t]) => globalThis.__chatFake.updateSummary(k, { status: "running", page: { url: "https://fares.example/search", title: t, tabId: 9 } }), [CAPPED, title]);
+    await expect(page.locator(".composer .chat-pagepick-wait")).toBeVisible();
+    return { page, errors };
+}
+/** What the composer must hold with the busy chip beside the text: the chip short and under its cap, the placeholder's
+ *  first words inside the input (the placeholder is ellipsized by design, so the whole sentence is not the measure; a
+ *  canvas measure of its first 12 characters against the input's content box is), and send inside the composer's box. */
+async function expectChipAndComposerFit(page) {
+    const chip = page.locator(".composer .chat-pagepick-wait");
+    const text = (await chip.textContent()) ?? "";
+    expect(text.startsWith("page: ")).toBe(true);
+    expect(text.endsWith("· after this turn")).toBe(true);
+    expect(text).not.toContain("picking a tab waits");
+    const m = await page.evaluate(() => {
+        const chip = document.querySelector(".composer .chat-pagepick-wait"), box = document.querySelector(".composer .cinput");
+        const send = document.querySelector(".composer .csend, .composer .cstop"), row = document.querySelector(".composer .composer-row");
+        const cs = getComputedStyle(box), ctx = document.createElement("canvas").getContext("2d");
+        ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const ph = box.placeholder.slice(0, 12), pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+        const capPx = parseFloat(getComputedStyle(chip).maxWidth) || Infinity;
+        const c = chip.getBoundingClientRect(), s = send.getBoundingClientRect(), r = row.getBoundingClientRect(), b = box.getBoundingClientRect();
+        const title = chip.querySelector(".chat-pagepick-title"), after = chip.querySelector(".chat-pagepick-after");
+        return { chipW: c.width, capPx, phW: ctx.measureText(ph).width, inputContent: box.clientWidth - pad, sendL: s.left, sendR: s.right, rowL: r.left, rowR: r.right, sendT: s.top, sendB: s.bottom, rowT: r.top, rowB: r.bottom,
+            inputR: b.right, chipL: c.left, afterFits: after.getBoundingClientRect().right <= c.right + 0.5, titleCut: title.scrollWidth > title.clientWidth };
+    });
+    expect(m.chipW, "the chip stays under its cap").toBeLessThanOrEqual(m.capPx + 1);
+    expect(m.titleCut, "a long title is ellipsized").toBe(true);
+    expect(m.afterFits, "the suffix stays whole").toBe(true);
+    expect(m.phW, "the placeholder's first words fit the input").toBeLessThanOrEqual(m.inputContent);
+    expect(m.sendL, "send is inside the composer's box").toBeGreaterThanOrEqual(m.rowL);
+    expect(m.sendR).toBeLessThanOrEqual(m.rowR + 0.5);
+    expect(m.sendT).toBeGreaterThanOrEqual(m.rowT);
+    expect(m.sendB).toBeLessThanOrEqual(m.rowB + 0.5);
+    expect(m.chipL, "the chip does not overlap the text").toBeGreaterThanOrEqual(m.inputR - 0.5);
+}
+
+for (const [name, viewport] of [["desktop", DESKTOP], ["phone", PHONE]]) {
+    test(`the busy page chip reads the short form on ${name} and the input keeps its placeholder`, async () => {
+        const { page, errors } = await busyWithPage(viewport, LONG_TITLE);
+        await expectChipAndComposerFit(page);
+        expect(errors).toEqual([]);
+        await page.close();
+    });
+}
+
+test("the busy page chip and send fit at the narrowest widths the layout draws", async () => {
+    // 481px is just past the old short-form breakpoint; 360px is a small phone.
+    for (const width of [481, 360]) {
+        const { page, errors } = await busyWithPage({ width, height: 800 }, LONG_TITLE);
+        await expectChipAndComposerFit(page);
+        expect(errors).toEqual([]);
+        await page.close();
+    }
+});
+
+test("a page title with markup is drawn and tipped as literal text, and the aria-label is the full sentence", async () => {
+    // The markdown link is what tells a plain tip from one read as markdown: the second would make it a live <a>.
+    const title = "<b>Fares</b> & <img src=x onerror=alert(1)> [pay](https://evil.example) *bold*";
+    const { page, errors } = await busyWithPage(DESKTOP, title);
+    const chip = page.locator(".composer .chat-pagepick-wait");
+    await expect(chip).toContainText("<b>Fares</b>");
+    expect(await chip.evaluate((el) => el.textContent)).toContain("<img src=x onerror=alert(1)>");
+    await expect(chip.locator("b, img")).toHaveCount(0);
+    await expect(chip).toHaveAttribute("aria-label", `page: ${title} · picking a tab waits for the turn to end`);
+    await expect(chip).toHaveAttribute("role", "status");
+    await chip.hover();
+    const tip = page.locator(".cursor-tip");
+    await expect(tip).toContainText("<b>Fares</b> & <img src=x onerror=alert(1)> [pay](https://evil.example) *bold*");
+    await expect(tip).toContainText("picking a tab waits for the turn to end");
+    await expect(tip.locator("b, img, a, em, strong")).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.close();
 });

@@ -314,13 +314,14 @@ test("PagePick: a run with a tab opens the picker only with detachTab, and only 
     assert.equal(root.querySelector("button"), null);
     const wait = root.querySelector(".chat-pagepick-wait");
     assert.match(wait.getAttribute("aria-label"), /picking a tab waits for the turn to end/);
-    assert.equal(wait.getAttribute("data-short"), "page: A page · after this turn");
+    assert.equal(wait.getAttribute("aria-label"), "page: A page · picking a tab waits for the turn to end");
+    assert.equal(wait.textContent, "page: A page · after this turn");
     // A device that may not resume gets no picker even with detachTab.
     root = await draw({ page, busy: false, detachTab: true });
     assert.equal(root.querySelector("button"), null);
-    // No tab at all: unchanged, and the narrow form reads `page: none · after this turn`.
+    // No tab at all: unchanged, and the chip reads `page: none · after this turn`.
     root = await draw({ busy: true, onPick });
-    assert.equal(root.querySelector(".chat-pagepick-wait").getAttribute("data-short"), "page: none · after this turn");
+    assert.equal(root.querySelector(".chat-pagepick-wait").textContent, "page: none · after this turn");
 });
 
 // --- the "No tab" tip states the release figure the runtime reports (`capabilities.releaseGraceMin`) ---
