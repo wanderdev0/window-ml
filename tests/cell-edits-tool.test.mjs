@@ -122,3 +122,51 @@ test("LEASED: a late result with no filesLine is unchanged", T, async () => {
     const ok = await seen.opts.late({ ok: true, stdout: "hi\n", value: 42 });
     assert.ok(!ok.text.includes("[files:"));
 });
+
+// --- the person's rows on the stored step (slice 3) ---
+
+const CANARY = "ROWCANARY-7Qx";
+const ROWS = [{ kind: "del", text: `old ${CANARY}`, a: 1 }, { kind: "add", text: `new ${CANARY}`, b: 1 }];
+const WITH_ROWS = { files: [{ path: "agent/a.py", change: "edited", before: 3, after: 4, model: { added: 3, removed: 1 }, rows: ROWS }, { path: "agent/b.bin", change: "edited", before: 5, after: 6, stat: "binary" }] };
+/** The finished python_exec `agent-step` events of a run. */
+const pySteps = (evs) => evs.filter((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.result !== undefined);
+
+test("the stored step carries the person's `edits`: every entry as the close gave it, rows and sizes, without the model's counts", T, async () => {
+    const evs = [];
+    await wireRun(async () => {}, { calls: PY, onEvent: (e) => evs.push(e), pyAnswer: offscreenAnswer({ ok: true, value: 7, stdout: "" }, WITH_ROWS) });
+    const [st] = pySteps(evs);
+    assert.ok(st, "the fixture: one finished python_exec step");
+    assert.deepEqual(st.edits, { files: [{ path: "agent/a.py", change: "edited", before: 3, after: 4, rows: ROWS }, { path: "agent/b.bin", change: "edited", before: 5, after: 6, stat: "binary" }] });
+});
+
+test("the rows never reach the model: no row text in any message of any model call, while the step stores them", T, async () => {
+    const evs = [];
+    const r = await wireRun(async () => {}, { calls: [...PY, ...PY], onEvent: (e) => evs.push(e), pyAnswer: offscreenAnswer({ ok: true, value: 7, stdout: "" }, WITH_ROWS) });
+    assert.ok(JSON.stringify(pySteps(evs)).includes(CANARY), "the control: the stored step holds the rows");
+    assert.ok(!JSON.stringify(r.asked).includes(CANARY), "a model call carried a row's text");
+    for (const t of r.toolResults) assert.ok(!t.includes(CANARY), t);
+});
+
+test("the error path stores the rows too", T, async () => {
+    const evs = [];
+    await wireRun(async () => {}, { calls: PY, onEvent: (e) => evs.push(e), pyAnswer: offscreenAnswer({ ok: false, error: "boom", stdout: "" }, WITH_ROWS) });
+    assert.equal(pySteps(evs)[0].edits?.files[0].rows.length, ROWS.length);
+});
+
+test("CONTROL: an answer with no edits, or with none, stores no `edits` field on the step", T, async () => {
+    for (const edits of [undefined, { files: [] }]) {
+        const evs = [];
+        await wireRun(async () => {}, { calls: PY, onEvent: (e) => evs.push(e), pyAnswer: edits ? offscreenAnswer({ ok: true, value: 7, stdout: "" }, edits) : () => ({ ok: true, value: 7, stdout: "" }) });
+        assert.ok(!("edits" in pySteps(evs)[0]), JSON.stringify(pySteps(evs)[0]));
+    }
+});
+
+test("STATED LIMIT: a leased cell's late result carries the line in its text and no rows anywhere", T, async () => {
+    const { tool, seen } = pyTool({ detached: { text: "Detached: python_exec detached as task t000001" } });
+    await tool.run({ code: "x" });
+    // The late answer as the worker hands it (pythonShape ran), with the person's rows on it as the step's carrier would be.
+    const out = await seen.opts.late({ ok: true, stdout: "", value: 1, filesLine: LINE, stepEdits: { files: [{ path: "agent/a.py", change: "edited", rows: ROWS }] } });
+    assert.ok(out.text.endsWith(LINE), out.text);
+    assert.ok(!JSON.stringify(out).includes(CANARY), JSON.stringify(out));
+});
+
