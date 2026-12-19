@@ -47,7 +47,7 @@ export interface SidebarServices {
      *  approval, where there is nothing to explain. */
     /** Answer the gate of step `seq`, or the nested ask `ask` inside it. `files`: on approving a python_install card, the
      *  rows it showed, which the worker compares with the rows it froze (a surface that cannot carry them denies). */
-    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[]): void;
+    answerApproval(session: string, seq: number, decision: boolean, persist: boolean, feedback?: string, ask?: string, files?: import("../contract/contract-render").PkgRow[], rest?: boolean): void;
     /** Answer a site's start card (docs/spec/SITE_ACCESS_SLICE3.md 1.1). Only the surfaces that may show the card have
      *  it: the HUD card, the overlay and the DevTools panel (Q7). Absent elsewhere, and the card is then not drawn. */
     answerStart?(requestId: string, decision: "allow" | "always" | "deny"): void;
