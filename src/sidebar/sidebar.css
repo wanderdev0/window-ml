@@ -3521,6 +3521,10 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pause-badge { display: inline-block; min-width: 1.4em; margin-left: .3em; padding: 0 .35em; border-radius: 999px; background: var(--warn); color: var(--bg, #000); font: 600 .72em/1.5 var(--font-ui, system-ui); text-align: center; vertical-align: baseline; user-select: none; }
 .astep-approve.ask { position: relative; }
 .astep-approve.ask > .pause-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
+/* A task ask's settled line, and the counted line of calls refused without a card, on the step that detached the cell. */
+.task-ask-lines { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; }
+/* One task ask's settled line (how it was answered), and one counted line of calls refused without asking. */
+.task-ask-line, .task-ask-refused { color: var(--fg-dim); font-size: 0.84em; }
 /* The SAME flash a cited step gets — it is the same gesture, "show me the thing this is about" — and it follows
    `--cite`, so the confirmation of a click is the colour of the mark that was clicked. */
 @keyframes clinePulse { 0% { background: color-mix(in srgb, var(--cite) 40%, transparent); } 100% { background: transparent; } }
