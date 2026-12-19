@@ -9,13 +9,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ALL, GENRES } from "../scripts/test-genres.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT = path.join(ROOT, "scripts", "test-slot.mjs");
 // The bench's ledger, which a granted job joins: this file's own, set before the import reads it.
 process.env.BENCH_LEDGER_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "test-slot-ledger-")), "ledger.json");
 const { ledger, register, unregister } = await import("../tests/e2e/bench/memory-budget.mjs");
-const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
+const { jobsFor, capFor, skipReason, submit, finish, exitOf, look, cancel, waitFor, acquire, waitingLine, jobEnv, procLive, startTime, startTimeLocal, startKey, sameStart, staleStart, staleWriter, priceFor, classOf, runShape, priceIn, priceAt, priceOfSizing, fitIn, shapeOf, SHAPE_MAX, BASE_DEFAULT, SLOPE_DEFAULT, SLOPE_MIN, SLOPE_MAX, grantLine, admit, minWorkersFor, maxWorkersFor, promisedBy, MAX_RUNS, BATCH_OVERRUN_MS, BATCH_MAX_WORKERS, batchRefusal, usualMsFor, timeCapFor, enforceCap, parseMaxTime, TIME_CAP_MIN_MS, TIME_CAP_FACTOR, KILL_GRACE_MS, MAX_TIME_MAX_MIN, ARCHIVE_KEEP, signalJob, safePgid, ownPgid, groupAlive, SCRIPT_VERSION, readFloor, versionRefusal, copyAtMain, raiseFloor, raiseFloorLine } = await import(SLOT);
 
 process.env.TEST_SLOT_POLL_MS = "50";
 process.env.TEST_SLOT_MAX_RUNS = "1";
@@ -248,6 +249,102 @@ test("a job's class is read from its WHOLE command, so a long file run whose pat
     const job = look(t, { dir, deps: real }).job;
     assert.equal(job.class, "files");
     assert.equal(job.sizing.from, "default", "priced as a file run with no history, not from the suites");
+});
+
+// --- booking: the files and jobs a unit command names ---
+
+const TEST_MJS_PATH = path.join(ROOT, "scripts", "test.mjs");
+const testMjs = (...args) => [process.execPath, TEST_MJS_PATH, ...args];
+const runOf = (cmd, opts = {}) => runShape(cmd, { cwd: ROOT, ...opts });
+
+test("runShape: --files counts the distinct test files named, with or without the tests/ prefix and in any order", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "a.test.mjs", "b.test.mjs")), { files: 2, jobs: null }, "tests/a.test.mjs and a.test.mjs are one file, as the runner's node --test dedupes them");
+    assert.deepEqual(runOf(["node", "scripts/test.mjs", "--files", "tests/a.test.mjs", "tests/b.test.mjs"]), { files: 2, jobs: null }, "the relative runner path from the repo root");
+});
+
+test("runShape: --files counts a path the runner refuses as missing, and a -- before or between files keeps the count", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/zz-no-such.test.mjs")), { files: 1, jobs: null }, "named, so the job is booked for 1 worker; the runner exits before running it");
+    assert.deepEqual(runOf(testMjs("--files", "--", "tests/a.test.mjs", "tests/b.test.mjs")), { files: 2, jobs: null });
+    assert.deepEqual(runOf(testMjs("--", "--files", "tests/a.test.mjs")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--", "tests/b.test.mjs")), { files: 2, jobs: null });
+});
+
+test("runShape: --test-name-pattern beside files leaves the count at the file count", () => {
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "tests/b.test.mjs", "--test-name-pattern=foo")), { files: 2, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--test-name-pattern", "foo")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "--test-name-pattern", "foo", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs", "--test-name-pattern=x"]), { files: null, jobs: null }, "an option after a file is an order the parser does not vouch for");
+});
+
+test("runShape: a genre expands through the GENRES table, no argument is all of tests/, and a bare number or unknown name is unknown", () => {
+    assert.deepEqual(runOf(testMjs("runner")), { files: 5, jobs: null });
+    assert.equal(GENRES.runner.files.length, 5);
+    assert.deepEqual(runOf(testMjs("live")), { files: 1, jobs: null });
+    assert.deepEqual(runOf(testMjs("core", "live", "core")), { files: new Set([...GENRES.core.files, ...GENRES.live.files]).size, jobs: null }, "genres union their files; a repeated genre adds none");
+    assert.deepEqual(runOf(testMjs()), { files: ALL.length, jobs: null });
+    assert.deepEqual(runOf(testMjs("2")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("no-such-genre")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("core", "--test-timeout=5")), { files: null, jobs: null }, "an option the runner does not have is not placed");
+});
+
+test("runShape: --jobs N and --jobs=N is a ceiling, alone or beside --files; a value that is not a positive whole number is unknown", () => {
+    for (const a of [["--jobs", "1"], ["--jobs=1"]]) assert.deepEqual(runOf(testMjs(...a, "core")), { files: GENRES.core.files.length, jobs: 1 }, a.join(" "));
+    assert.deepEqual(runOf(testMjs("--jobs=4", "--files", "tests/a.test.mjs")), { files: 1, jobs: 4 }, "a ceiling above the file count keeps both figures");
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--jobs", "3")), { files: 1, jobs: 3 });
+    assert.deepEqual(runOf(testMjs("--jobs", "2")), { files: ALL.length, jobs: 2 });
+    for (const bad of ["0", "-1", "x", "1.5", ""]) assert.deepEqual(runOf(testMjs(`--jobs=${bad}`, "core")), { files: null, jobs: null }, `--jobs=${bad}`);
+});
+
+test("runShape: node --test counts its explicit test files, the coverage shape included, with --test-concurrency as its ceiling", () => {
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--import", "tsx", "--test", "tests/a.test.mjs", "tests/b.test.mjs", "tests/c.test.js"]), { files: 3, jobs: null });
+    const coverage = ["node", "--import", "tsx", "--import", "./tests/no-cdn-fetch.mjs", "--test", "--enable-source-maps", "--experimental-test-coverage", "--test-reporter=lcov", "--test-reporter-destination=coverage/lcov.info", "--test-reporter=spec", "--test-reporter-destination=stdout", "--test-concurrency=1", "tests/a.test.js", "tests/b.test.mjs"];
+    assert.deepEqual(runOf(coverage), { files: 2, jobs: 1 });
+    assert.deepEqual(runOf(["node", "--test", "--", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["node", "--import", "tsx", "--test", "--test-timeout=20000", "--test-concurrency", "2", "tests/a.test.mjs"]), { files: 1, jobs: 2 });
+});
+
+test("runShape: npm test unwraps to the runner, npm test -- passes its arguments, and other npm forms are unknown", () => {
+    assert.deepEqual(runOf(["npm", "test"]), { files: ALL.length, jobs: null });
+    assert.deepEqual(runOf(["npm", "test", "--", "--files", "tests/a.test.mjs", "tests/b.test.mjs"]), { files: 2, jobs: null });
+    assert.deepEqual(runOf(["npm", "test", "--", "--jobs", "1", "--files", "tests/a.test.mjs"]), { files: 1, jobs: 1 });
+    assert.deepEqual(runOf(["npm", "run", "test", "--", "--files", "tests/a.test.mjs"]), { files: 1, jobs: null });
+    assert.deepEqual(runOf(["npm", "run", "test:core"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["npm", "test"], { cwd: tmpDir() }), { files: null, jobs: null }, "npm test outside this repo's root is not this runner");
+});
+
+test("runShape: an unknown shape answers unknown: no files, a glob, a directory, a script, another kind, a runner in another clone", () => {
+    assert.deepEqual(runOf(["node", "--test"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/*.test.mjs"]), { files: null, jobs: null }, "an unexpanded glob");
+    assert.deepEqual(runOf(["node", "--test", "tests"]), { files: null, jobs: null }, "a directory is expanded by node, not by this parser");
+    assert.deepEqual(runOf(["node", "build.mjs"]), { files: null, jobs: null });
+    assert.deepEqual(runOf([process.execPath, "-e", "0"]), { files: null, jobs: null });
+    assert.deepEqual(runOf(["npx", "playwright", "test"], { kind: "e2e" }), { files: null, jobs: null });
+    assert.deepEqual(runOf(["node", "--test", "tests/a.test.mjs"], { kind: "e2e" }), { files: null, jobs: null }, "another kind is never booked by files");
+    assert.deepEqual(runOf(testMjs("core"), { kind: "batch" }), { files: null, jobs: null });
+    assert.deepEqual(runOf([process.execPath, "/work/other-clone/scripts/test.mjs", "core"]), { files: null, jobs: null }, "a runner path outside this clone");
+    assert.deepEqual(runOf(testMjs("--files")), { files: null, jobs: null }, "--files with nothing after it");
+    assert.deepEqual(runOf(testMjs("--files", "not-a-test.txt")), { files: null, jobs: null });
+    assert.deepEqual(runOf(testMjs("--files", "tests/a.test.mjs", "--test-timeout=5")), { files: null, jobs: null }, "an option the runner itself does not know is not passed on");
+});
+
+test("test.mjs and test-slot.mjs read one GENRES table: every genre the runner lists matches the table and test-slot's count, enumerated", () => {
+    const out = spawnSync(process.execPath, [TEST_MJS_PATH, "--list"], { cwd: ROOT, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    const listed = new Map();
+    let name = null;
+    for (const line of out.stdout.split("\n")) {
+        const header = line.match(/^(\S+) — .* \((\d+) files\)$/);
+        if (header) { name = header[1]; listed.set(name, new Set()); continue; }
+        if (name && line.startsWith("  ")) for (const f of line.trim().split(/\s+/)) if (f) listed.get(name).add(f);
+    }
+    assert.deepEqual([...listed.keys()].sort(), Object.keys(GENRES).sort(), "the runner lists exactly the table's genres");
+    for (const [g, files] of listed) {
+        assert.deepEqual([...files].sort(), [...new Set(GENRES[g].files)].sort(), `${g}: the runner's --list expansion equals the table's`);
+        assert.deepEqual(runOf(testMjs(g)), { files: files.size, jobs: null }, `${g}: test-slot counts that same expansion`);
+    }
+    assert.equal(runOf(testMjs()).files, ALL.length, "no argument is ALL");
 });
 
 test("the worker cap follows the reading's cores, not the machine the queue runs on", () => {

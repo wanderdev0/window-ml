@@ -87,6 +87,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
+import { ALL, GENRES } from "./test-genres.mjs";
 import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -321,6 +322,104 @@ export function classOf(shape) {
     if (t[0] === "npm" && t[1] === "test") return "suite";
     if (t[0] === "npm" && t[1] === "run" && /^test:./.test(t[2] ?? "")) return `suite:${t[2].slice(5)}`;
     return t.includes("--test") && /(^|\s)"?tests\/[^"]*?\.(test|spec)\.[mc]?[jt]sx?(?=["\s]|$)/.test(String(shape)) ? "files" : null;
+}
+
+/** This repo's test runner and the test-file argument shapes a unit job may name. */
+const TEST_MJS = path.join(REPO, "scripts", "test.mjs");
+const TEST_FILE_ARG = /^(?:tests\/)?[^/\s*?[\]{}]+\.test\.(?:js|mjs)$/;
+const NODE_TEST_FILE = /\.test\.(?:[cm]?[jt]s)$/;
+const NODE_TEST_BOOL = new Set(["--test", "--enable-source-maps", "--experimental-test-coverage", "--test-only", "--test-force-exit"]);
+const NODE_TEST_VALUE = new Set(["--import", "--require", "--test-name-pattern", "--test-skip-pattern", "--test-reporter", "--test-reporter-destination", "--test-timeout"]);
+
+/** `scripts/test.mjs` arguments: the distinct files it runs and its `--jobs` ceiling, or null when any argument is not accounted for. */
+function parseTestMjsArgs(args) {
+    let jobs = null, sawFiles = false;
+    const files = new Set(), genres = new Set();
+    const setJobs = (v) => { if (!/^[1-9]\d*$/.test(String(v))) return false; jobs ??= Number(v); return true; };
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === "--files") { sawFiles = true; continue; }
+        if (a === "--") continue;
+        if (a === "--jobs" || a === "--test-name-pattern" || a === "--test-skip-pattern") {
+            const v = args[i + 1];
+            if (a === "--jobs") { if (v === undefined || !setJobs(v)) return null; i++; continue; }
+            if (v !== undefined) i++;   // the option's value, not a file or genre; test.mjs forwards neither
+            continue;
+        }
+        if (a.startsWith("--jobs=")) { if (!setJobs(a.slice(7))) return null; continue; }
+        if (/^--(?:test-name-pattern|test-skip-pattern)=/.test(a)) continue;
+        if (a.startsWith("-")) return null;
+        if (/^\d+$/.test(a)) return null;             // a bare number is --jobs' value; anything else is not a shape this parser vouches for
+        if (sawFiles) {
+            if (!TEST_FILE_ARG.test(a)) return null;
+            files.add(a.replace(/^tests\//, ""));
+        } else {
+            if (!Object.hasOwn(GENRES, a)) return null;
+            for (const f of GENRES[a].files) genres.add(f);
+        }
+    }
+    if (sawFiles) return files.size ? { files: files.size, jobs } : null;
+    return { files: genres.size || ALL.length, jobs };
+}
+
+/** `npm test [-- args…]` / `npm run test [-- args…]` in this repo's root: the runner's arguments, or null. */
+function parseNpmTest(rest, cwd) {
+    if (path.resolve(cwd) !== REPO) return null;
+    const at = rest[0] === "test" ? 1 : rest[0] === "run" && rest[1] === "test" ? 2 : -1;
+    if (at < 0) return null;
+    const after = rest.slice(at);
+    if (!after.length) return parseTestMjsArgs([]);
+    if (after[0] !== "--") return null;
+    return parseTestMjsArgs(after.slice(1));
+}
+
+/** `node … --test <test files…>`: the distinct test files and its `--test-concurrency` ceiling, or null on anything else (no files, a glob, a bare directory, an option it does not know). */
+function parseNodeTestArgs(args) {
+    let sawTest = false, jobs = null, filesOnly = false;
+    const files = new Set();
+    const setJobs = (v) => { if (!/^[1-9]\d*$/.test(String(v))) return false; jobs ??= Number(v); return true; };
+    const addFile = (a) => { if (typeof a !== "string" || /[*?[\]{}]/.test(a) || !NODE_TEST_FILE.test(a)) return false; files.add(a); return true; };
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (filesOnly) { if (!addFile(a)) return null; continue; }
+        if (a === "--") { filesOnly = true; continue; }
+        if (!a.startsWith("-")) { if (!addFile(a)) return null; continue; }
+        if (files.size) return null;                    // an option after a file: not an order this parser vouches for
+        if (NODE_TEST_BOOL.has(a)) { if (a === "--test") sawTest = true; continue; }
+        if (a === "--test-concurrency") { const v = args[++i]; if (v === undefined || !setJobs(v)) return null; continue; }
+        const eq = a.indexOf("=");
+        if (eq >= 0) {
+            const name = a.slice(0, eq), v = a.slice(eq + 1);
+            if (name === "--test-concurrency") { if (!setJobs(v)) return null; continue; }
+            if (NODE_TEST_VALUE.has(name) && v.length) continue;
+            return null;
+        }
+        if (NODE_TEST_VALUE.has(a)) { if (args[++i] === undefined) return null; continue; }
+        return null;
+    }
+    if (!sawTest || !files.size) return null;
+    return { files: files.size, jobs };
+}
+
+/** What a unit job's command names, for booking it for no more workers than it can use: `{ files, jobs }`, each a
+ *  number or null. `files` is the number of distinct test files it runs; `jobs` an explicit worker ceiling (`--jobs N`
+ *  on `scripts/test.mjs`, `--test-concurrency=N` on `node --test`). Recognized: `node scripts/test.mjs --files a.test.mjs
+ *  b.test.mjs`, `node scripts/test.mjs [genre …]` (none = all), `npm test [-- …]`, and `node … --test <test files…>` (the
+ *  coverage shape too). Anything else — a glob, a script test-slot cannot read, `node --test` with no files, another
+ *  kind — or any argument it cannot place answers `{ files: null, jobs: null }` (unknown), and the job is booked as
+ *  before. Never throws. */
+export function runShape(cmd, { cwd = process.cwd(), kind = "unit" } = {}) {
+    const unknown = { files: null, jobs: null };
+    try {
+        if (kind !== "unit" || !Array.isArray(cmd) || !cmd.length || typeof cmd[0] !== "string") return unknown;
+        const bin = cmd[0];
+        if (/(^|[\\/])npm(\.cmd)?$/.test(bin)) return parseNpmTest(cmd.slice(1), cwd) ?? unknown;
+        if (bin !== process.execPath && !/(^|[\\/])node(js)?(\.exe)?$/.test(bin)) return unknown;
+        const args = cmd.slice(1);
+        if (!args.length) return unknown;
+        if (!args[0].startsWith("-")) return path.resolve(cwd, args[0]) === TEST_MJS ? parseTestMjsArgs(args.slice(1)) ?? unknown : unknown;
+        return parseNodeTestArgs(args) ?? unknown;
+    } catch { return unknown; }
 }
 
 /** The least-squares slope of peak on workers over `points` (`{ jobs, peakRss }`), or null with too few points or one worker count. */
