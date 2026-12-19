@@ -31,3 +31,17 @@ export interface ViewNotCompiled {
 
 /** What compiling a view answers. */
 export type ViewCompileResult = ViewCompiled | ViewNotCompiled;
+
+/**
+ * A view a step compiled, as the step's saved record carries it (`AgentStep.views`): the view id, the template and the
+ * handle as compiled, and the call's place within the step (0 for `compile_view`, the call's index in the cell for
+ * `ml.view.compile`). Written by the worker's run host only, and only for a template the secret scrub leaves unchanged;
+ * a page's events never carry it (event-admission.ts). The sidebar draws a `| view:` embed from it only when
+ * `view` is what `viewId` mints from the run's hash, the step's seq, `n`, the template and the handle.
+ */
+export interface ViewRecord {
+    view: string;
+    template: string;
+    handle: string;
+    n: number;
+}

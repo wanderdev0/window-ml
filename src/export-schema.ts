@@ -392,6 +392,12 @@ export interface ExportStep {
      *  `result`, so it can name a secret `result` does not show. Absent when none was, and in exports of steps stored
      *  before it was recorded (2026-11-29). */
     strippedInside?: Record<string, number>;
+    /** The views this step compiled (`compile_view`, or `ml.view.compile` in its cell), as the worker's run host recorded
+     *  them: the view id, the template and the handle as compiled, and the call's place within the step (0 for
+     *  `compile_view`). Only for a template the secret scrub leaves unchanged. A `| view:` embed draws the view only when
+     *  `view` is the id minted from the run's hash, the step's seq, `n`, the template and the handle. Absent when the step
+     *  compiled none, and in exports of steps stored before it was recorded (2026-12-19). */
+    views?: { view: string; template: string; handle: string; n: number }[];
     /** Output the tool streamed as it worked, when it streamed. */
     streamOutput?: string;
     /** `[offsetInStreamOutput, epochMs]` per line, stamped by whatever produced the
