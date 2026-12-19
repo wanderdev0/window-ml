@@ -2,6 +2,7 @@
 // (src/native/snapshot.ts): what crosses, what is refused, and what the header and composer are told.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import "./stub-css.mjs";   // native-embed.tsx pulls in the bundled stylesheets
 
 const B = await import("../src/native/bridge.ts");
 const { sessionChrome, startableFor, agentTarget, runtimeStorage } = await import("../src/native/snapshot.ts");
@@ -480,6 +481,27 @@ test("the phone's composer chip is the page's: an agent run on a runtime that ru
     assert.deepEqual(pagePickState(tabless({}, true), "laptop:7b21", summary(on), self), sessionChrome("laptop:7b21", summary(on), tabless({}, true), self).pagePick);
 });
 
+test("the phone's resume bar is drawn only for a resumable run with no page chip", () => {
+    const chat = sessionChrome("laptop:7b21", summary({ ...closed, kind: "chat" }), tabless(), self);
+    assert.equal(chat.canResume, false, "a chat does not resume");
+    assert.equal(resumeBarShown(chat), false, "a chat chrome: no bar");
+    // A run whose runtime cannot resume it, and so has no chip either.
+    const run = sessionChrome("laptop:7b21", summary({ ...closed, status: "running" }), rt(), self);
+    assert.equal("pagePick" in run, false);
+    assert.equal(run.canResume, false);
+    assert.equal(resumeBarShown(run), false, "a run that cannot resume and has no chip: no bar");
+    assert.equal(resumeBarShown({ canResume: false }), false);
+    assert.equal(resumeBarShown({ canResume: true }), true);
+    assert.equal(resumeBarShown({ canResume: true, pagePick: { onTab: false, label: "none", busy: false, canPick: true, detachTab: false } }), false);
+});
+
+test("a runtime with detachTab only (no detachedResume): a run on a tab gets the chip, with detachTab", () => {
+    const on = { ...closed, page: { url: "https://example.com/a", title: "Example", tabId: 3 } };
+    const only = rt({ capabilities: { chat: true, detachTab: true } });
+    assert.deepEqual(sessionChrome("laptop:7b21", summary(on), only, self).pagePick, { onTab: true, label: "Example", busy: false, canPick: true, detachTab: true });
+    assert.equal("pagePick" in sessionChrome("laptop:7b21", summary(closed), only, self), false, "with no tab it has nothing to resume onto: no chip");
+});
+
 test("the chip's label is the page's own text: cut to its limit, and otherwise passed on as it came", () => {
     const on = (title) => ({ ...closed, page: { url: "https://example.com/a", title, tabId: 3 } });
     const label = (title) => sessionChrome("laptop:7b21", summary(on(title)), tabless({}, true), self).pagePick.label;
@@ -518,7 +540,50 @@ test("a resume target from the app: an agent's target as before, or no tab, and 
         assert.deepEqual(B.parseToWeb(B.encode(m)), m);
 });
 
-test("only the person's pick resumes a run: the embed asks `session.resume` in its resumeRun case alone, and the app sends that from the sheet's pick alone", async () => {
+test("the embed's resumeRun case sends `session.resume` with the app's target as checked: a detach from the tab keeps `fromTab`", async (t) => {
+    const { JSDOM } = await import("jsdom");
+    const dom = new JSDOM("<!doctype html><html><body><div id=root></div></body></html>", { pretendToBeVisual: true, url: "https://extension.test/" });
+    dom.window.matchMedia ??= () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+    const saved = {};
+    for (const k of ["window", "document", "Node", "HTMLElement", "MutationObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame", "addEventListener", "removeEventListener", "dispatchEvent", "matchMedia", "location", "Event", "CustomEvent"]) {
+        saved[k] = Object.getOwnPropertyDescriptor(globalThis, k);
+        const v = k === "window" ? dom.window : dom.window[k];
+        Object.defineProperty(globalThis, k, { value: typeof v === "function" && /^[a-z]/.test(k) ? v.bind(dom.window) : v, configurable: true, writable: true });
+    }
+    // runEmbed arms an hourly certificate read that would hold the test process open.
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    try {
+        const { demoHost } = await import("../src/chat/demo-world.ts");
+        const { runEmbed } = await import("../src/chat/native-embed.tsx");
+        const host = demoHost(Date.now());
+        const sent = [];
+        const send = host.send.bind(host);
+        host.send = (c, o) => { if (c.type === "session.resume") sent.push(c); return send(c, o); };
+        runEmbed(host, { account: null, bundle: "t" });
+        const recv = (m) => globalThis.__wmlReceive(B.encode(m));
+        const settle = () => new Promise((r) => setTimeout(r, 30));
+        await settle();
+        // The key of an agent run the demo's laptop holds.
+        let agent;
+        const off = host.sessions((u) => { for (const r of u.type === "snapshot" ? u.sessions : u.type === "upsert" ? [u.session] : []) if (r.kind === "agent" && r.id.runtime === "laptop") agent ??= r; });
+        await settle();
+        off();
+        assert.ok(agent, "the demo world has an agent run on the laptop");
+        const k = `${agent.id.runtime}:${agent.id.hash}`;
+        recv({ type: "resumeRun", id: "r1", key: k, target: { kind: "detached", fromTab: true } });
+        await settle();
+        assert.equal(sent.length, 1);
+        assert.deepEqual(sent[0].target, { kind: "detached", fromTab: true }, "exactly the app's target, not an agent's start target");
+        assert.deepEqual(sent[0].session, agent.id);
+    } finally {
+        t.mock.timers.reset();
+        for (const [k, d] of Object.entries(saved)) { if (d) Object.defineProperty(globalThis, k, d); else delete globalThis[k]; }
+    }
+});
+
+test("the embed asks session.resume only in its resumeRun case, and on the phone only the resume sheet's pick sends resumeRun", async () => {
+    // A send from the kept composer also resumes a detached run, through `services().sendToSession` (host-services.ts), which sends the existing
+    // `session.resume` `{kind:"detached"}` when `resumesOnSend` holds, as the web does; this test does not cover that path.
     const { readFileSync } = await import("node:fs");
     const embed = readFileSync("src/chat/native-embed.tsx", "utf8");
     assert.equal(embed.match(/"session\.resume"/g)?.length, 1, "one place asks it");
