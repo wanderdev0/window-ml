@@ -361,3 +361,16 @@ test("after a restart the run's next turn hosts it again: the ask the old worker
         await bg2.context.__mlUserRunActionForTest(hash, "send", { text: "still there?", surface: "hud" });
         await until(() => turns() > 0 && !bg2.context.__mlRunStateForTest().controllers.includes(hash));
     }));
+
+test("after a restart, the person's release before any turn settles the ask the old worker left waiting: no host is needed for it", T, () =>
+    restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        const ok = await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
+        assert.equal(ok.result?.ok ?? ok.ok, true, JSON.stringify(ok));
+        // No surface is fed it, and an answer to it finds nothing to run.
+        const ch = sessionChannel(bg2, hash);
+        await sleep(100);
+        assert.deepEqual(ch.pending(), [], "the session channel shows no waiting ask");
+        const answered = await ch.answer(ask, "approve");
+        assert.equal(answered.data?.resolved, false, JSON.stringify(answered));
+    }));
