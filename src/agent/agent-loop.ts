@@ -811,9 +811,13 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (!opts.readText) throw new Error("this run cannot read attached files.");
             const stored = await opts.readText(f.doc);
             const body = isTextFile(f) ? stored : fileSections(JSON.parse(stored) as PdfDoc);
-            const text = clipOut(pipe.trim() ? runPipe(body, pipe) : body, UI_OUT_CAP);
+            // A pipe reads the file MASKED, as a pointer's pipe does (`pipeMask`), and fails closed the same way.
+            const masked = pipe.trim() && opts.pipeMask ? await opts.pipeMask(body) : null;
+            if (masked?.failed) return { result: masked.text };
+            const text = clipOut(pipe.trim() ? runPipe(masked ? masked.text : body, pipe) : body, UI_OUT_CAP);
+            const took = masked && Object.keys(masked.counts).length ? { counts: masked.counts, key: masked.key, shown: shownCounts(text, masked.counts) } : undefined;
             const head = `${fileRef(f)} ${quoteName(f.name)}: attached by the person. ${fileKindSaid(f)}.`;
-            return { result: `${head}\n\n${text}`, renderOut: derefRender(text) };
+            return { result: `${head}\n\n${text}`, renderOut: derefRender(text), ...(took ? { scrubbed: took } : {}) };
         } catch (e) {
             return { result: `Error: ${(e as Error)?.message || e}` };
         }

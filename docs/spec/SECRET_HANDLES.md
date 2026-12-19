@@ -2090,7 +2090,8 @@ meets only the marker, which has one length whatever the value's.
 The rule: mask the source whole before any transform.
 
 - **Where.** The worker's fetch_url gets the mask as `ToolContext.mask` (sw-local-tools.ts); the loop's dereference as
-  the `pipeMask` option (sw-run-host.ts, beside `readText`). Without either (a page-built run) a pipe reads the text as
+  the `pipeMask` option (sw-run-host.ts, beside `readText`), for a pointer's whole and for an attached file (`@file:`,
+  its text or its pages). Without either (a page-built run) a pipe reads the text as
   before. A read for code (`derefPipe` on the `ml` wire, the worker's read-only `ml`) is unchanged: it is faked
   (ruling 133), not masked.
 - **Fails closed.** Secrets that cannot be read give forModel's failure sentence as the result: no stage runs, no view
