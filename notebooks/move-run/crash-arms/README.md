@@ -2,8 +2,8 @@
 
 D5 of the move-run topic (`docs/spec/MOVE_RUN.md`, "Open": whether a crash ends the turn, or offers a move). A
 measurement of how local models answer a crashed page, under two texts of the crash error. Its design, outcomes and
-decision rule were fixed before any run and are kept below verbatim. No run has happened yet, and none happens
-without Shane's yes typed in the session that runs it. Local models only, no cloud spend.
+decision rule were fixed before any run and are kept below verbatim. The pilot ran on 2026-12-19; any further run
+still needs Shane's yes typed in the session that runs it. Local models only, no cloud spend.
 
 The pilot's runs, its rule applied and its hand-check: `crash-arms.ipynb`, built by `make-crash-arms.py`, reading the
 records through `wmlnb.extract` (`data/pilot/`).

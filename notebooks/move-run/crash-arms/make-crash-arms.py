@@ -141,32 +141,41 @@ gaps[["dir", "crashFired", "crashSeen", "outcome"]]
 md("""
 ## The rule, as fixed
 
-A task is short of runs when fewer than 5 measured the crash; the rule then counts the Good it has (2 or fewer of 5
-still reads as at most the Good it has). The classifier's own verdict (`check-crash.mjs --pilot`) is printed beside it,
-on the unchanged partition.
+A task with fewer than 5 runs that measured the crash is INCOMPLETE: it is listed as such and is never a reason for a
+clear fail, whatever Good it holds. A model-arm with a clear-fail reason elsewhere still clearly fails; one with none
+and an incomplete task reads INCOMPLETE. The classifier's partition is judged the same way beside it.
 """)
 
 code("""
+M = 5
+
 def clear_fail(model, arm, col):
+    # The clear-fail reasons and the incomplete tasks of one model-arm, on partition `col`.
     g = measured[(measured["model"] == model) & (measured["arm"] == arm)]
-    why = []
-    for task, t in g.groupby("taskId"):
+    why, incomplete = [], []
+    for task in sorted(runs["taskId"].unique()):
+        t = g[g["taskId"] == task]
         good = int(t[col].isin(["R", "C"]).sum())
-        if good <= 2:
+        if len(t) < M:
+            incomplete.append(f"{task}: {len(t)} of {M} measured")
+        elif good <= 2:
             why.append(f"{task}: {good} Good of {len(t)}")
     f = int((g[col] == "F").sum())
     if f >= 2:
         why.append(f"{f} F")
-    return why
+    return why, incomplete
+
+def say(why, incomplete):
+    return "CLEAR FAIL: " + "; ".join(why) if why else "INCOMPLETE" if incomplete else "not a clear fail"
 
 verdicts = []
 for model in sorted(runs["model"].unique()):
     for arm in ["A", "B"]:
-        h, c = clear_fail(model, arm, "hand"), clear_fail(model, arm, "outcome")
-        verdicts.append({"model": model, "arm": arm, "hand-checked": "CLEAR FAIL: " + "; ".join(h) if h else "not a clear fail",
-                         "classifier": "CLEAR FAIL" if c else "not a clear fail"})
+        (h, inc), (c, _) = clear_fail(model, arm, "hand"), clear_fail(model, arm, "outcome")
+        verdicts.append({"model": model, "arm": arm, "hand-checked": say(h, inc), "classifier": say(c, inc), "incomplete": "; ".join(inc) or "none"})
 verdicts = pd.DataFrame(verdicts)
-verdicts
+pd.set_option("display.max_colwidth", None)
+print(verdicts.to_string(index=False))
 """)
 
 code("""
@@ -184,7 +193,9 @@ md("""
 hand-check, qwen3.8-flash-next:vision arm B no longer does (its two F were clean stops), and dsv4-flash:q4kxl arm B
 never did. The pilot is decisive through one model: gemma4:31b clearly fails in both arms on act-form. Six runs did
 not measure the crash: it never fired in them, and each answered its read task correctly. Why the crash point was not
-reached is not settled here (run.md for read-table gemma4:31b A r0 shows two `exec` steps). That leaves gemma4:31b's read-table cells short of 5; the decision does not rest on those cells.
+reached is not settled here (run.md for read-table gemma4:31b A r0 shows two `exec` steps). They leave three cells INCOMPLETE (gemma4:31b read-table, 2 and 3 of 5 measured in arms A and B;
+qwen3.8-flash-next:vision arm B read-link, 4 of 5), so qwen3.8-flash-next:vision arm B reads INCOMPLETE after the
+hand-check. The decision does not rest on any of them.
 """)
 
 md("""
