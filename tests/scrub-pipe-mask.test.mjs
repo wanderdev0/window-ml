@@ -1,0 +1,333 @@
+// scrub-pipe-mask.test.mjs — a pipe the model writes (fetch_url's `pipe`, `dereference`'s `pipe`) runs over the source
+// with every registered value already masked, never over the raw text: a stage that slices, deletes from or measures a
+// value (grep -o, sed, wc -c) then meets only its marker, so no fragment and no length of the value reaches the model,
+// a minted view or the value store. The worker masks with `forModel` (the config's secrets and the registry, one pass),
+// fails closed when those cannot be read, and keeps one execution-log record for the call: the counts of what the mask
+// took out of the source, and the key the person reads (`forPerson` of the raw source).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { jsonResponse, loadBackground } = require("./helpers");
+const { IDBFactory } = await import("fake-indexeddb");
+
+const T = { timeout: 30000 };
+
+const sync = { chatUrl: "http://host.example/api/chat/completions", apiKey: "sk-config-key-0123456789" };
+globalThis.chrome = {
+    runtime: { id: "ext-id", lastError: undefined, onMessage: { addListener() {} }, getURL: (p) => p },
+    storage: {
+        local: { get: async (d) => ({ ...(d ?? {}) }), set: async () => {}, remove: async () => {} },
+        sync: { get: async (d) => ({ ...(d ?? {}), ...sync }), set: async () => {} },
+        session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        onChanged: { addListener() {} },
+    },
+};
+const { _setRegistryForTest, _coldRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+const { forModel, forPerson, forLive, forStored } = await import("../src/sw/sw-scrub.ts");
+const { TokenStore, derefPipe } = await import("../src/pointers/token-pipe.ts");
+const { runAgentLoop } = await import("../src/agent/agent-loop.ts");
+const { fetchTool } = await import("../src/ml/ml-tool-factories.ts");
+const { sessionToJson } = await import("../src/sidebar/export/export-json.ts");
+await import("./stub-css.mjs");   // export.ts imports the panel's CSS
+const { serializeSession } = await import("../src/sidebar/export/export.ts");
+
+/** A value of characters no marker, filler, note or footer holds, so any of them in a text is a fragment of it. */
+const ALPHABET = "§¶¤¦©®°±µ";
+const VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const SHORT = "§¶¤¦©®°±";
+const NAME = "SEC";
+const SLICE = VALUE.slice(5, 9);   // occurs once in VALUE, so grep -o over the raw text prints it once
+const MARK = `[REDACTED:${NAME}]`;
+const FAILED = "Error: the tool failed (its message could not be checked).";
+const leaks = (s) => [...String(s)].some((c) => ALPHABET.includes(c));
+const register = (value = VALUE) => _setRegistryForTest([{ name: NAME, value }]);
+register();
+
+/** The registry and the config made unreadable for `f`, then restored. */
+async function unreadable(f) {
+    const real = chrome.storage.local.get;
+    chrome.storage.local.get = async () => { throw new Error("gone"); };
+    _coldRegistryForTest();
+    try { return await f(); } finally { chrome.storage.local.get = real; register(); }
+}
+
+/** A body holding the value on one line among filler, `n` filler lines in all. */
+const bodyWith = (value = VALUE, n = 3) => `first line\nthe key is ${value} here\n${"filler\n".repeat(n)}`;
+
+// --- dereference: the loop pipes the masked source (the loop's `pipeMask` option, the worker's forModel) ---
+
+const SRC = "a1b2c3f";
+/**
+ * One `dereference` of a stored fetch_url pointer through `pipe`, in a loop given `pipeMask` (absent with `mask: null`).
+ * The pointer's whole is `whole`, read from the value store as the worker's run reads it.
+ * @returns the DONE event, what the model was sent, the store, and what the worker's hook was handed
+ */
+async function derefRun(whole, pipe, { mask = forModel } = {}) {
+    const tokenStore = new TokenStore();
+    tokenStore.note({ id: SRC, tool: "fetch_url", kind: "text", out: "preview", value: "whole-1", in: "{}", t: 1, step: 1, seq: 1 });
+    const emits = [], sent = [], hook = [];
+    let turn = 0;
+    await runAgentLoop("go", { tools: [{ name: "dereference" }], maxSteps: () => 3, tokenStore, toolTokens: true, runHash: "abc12345", readText: async () => whole, ...(mask ? { pipeMask: mask } : {}) }, {
+        callModel: async () => (turn++ === 0 ? { content: "", tool_calls: [{ id: "c1", name: "dereference", arguments: { token: `@tool:${SRC}`, pipe } }] } : { content: "done", tool_calls: [] }),
+        approve: async () => true, autoApprove: () => null,
+        buildMessages: (task) => [{ role: "user", content: task }],
+        pushAssistant: (m, msg) => m.push({ role: "assistant", ...msg }),
+        pushToolResult: (m, call, content) => { m.push({ role: "tool", tool_call_id: call.id, content }); sent.push(content); },
+        emit: (ev) => emits.push(ev),
+        forModel: async (_n, r, inner, innerScrub) => { hook.push({ result: r, inner, innerScrub }); const m = await forModel(r); return { text: m.text, redactions: m.cuts.length ? m.cuts : undefined }; },
+        scrubText: (t, live) => (live ? forLive(t) : forPerson(t)),
+        scrubStored: forStored,
+    });
+    return { done: emits.find((e) => e.tool === "dereference" && e.result != null), sent, tokenStore, hook };
+}
+/** The views the read minted: every pointer but the source. */
+const views = (store) => store.all().filter((v) => v.id !== SRC);
+
+test("dereference: grep -o over a slice of a registered value finds nothing, and no fragment reaches the model or a view", T, async () => {
+    const r = await derefRun(bodyWith(), `grep -o '${SLICE}'`);
+    assert.equal(r.sent.length, 1);
+    assert.ok(!leaks(r.sent[0]), `the model's result: ${JSON.stringify(r.sent[0])}`);
+    for (const v of views(r.tokenStore)) assert.ok(!leaks(v.out), `a minted view: ${JSON.stringify(v.out)}`);
+});
+
+test("dereference: sed deleting part of a registered value leaves its marker whole, and no fragment", T, async () => {
+    const r = await derefRun(bodyWith(), `grep key | sed 's/${VALUE.slice(4, 8)}//'`);
+    assert.ok(!leaks(r.sent[0]) && r.sent[0].includes(MARK), `the model's result: ${JSON.stringify(r.sent[0])}`);
+    for (const v of views(r.tokenStore)) assert.ok(!leaks(v.out) && v.out.includes(MARK), `the view holds the marker: ${JSON.stringify(v.out)}`);
+});
+
+test("dereference: wc -c over a line holding the value counts its marker, so two lengths of value read the same count", T, async () => {
+    const counts = [];
+    for (const value of [VALUE, SHORT]) {
+        register(value);
+        try { counts.push((await derefRun(bodyWith(value), "grep key | wc -c")).sent[0]); } finally { register(); }
+    }
+    assert.equal(counts[0], counts[1], `the count says nothing of the value's length: ${JSON.stringify(counts)}`);
+    assert.ok(counts[0].includes(String(`the key is ${MARK} here`.length)), `the count is the masked line's: ${JSON.stringify(counts[0])}`);
+});
+
+test("dereference: a piped result carries no redactions; the hook is handed the source's counts and the person's key of the raw source", T, async () => {
+    const whole = bodyWith();
+    const r = await derefRun(whole, "grep key");
+    assert.equal(r.done.redactions, undefined, "a piped step's text has no cuts of its own: its marker came before the pipe");
+    assert.equal(r.hook.length, 1);
+    assert.deepEqual(r.hook[0].innerScrub?.counts, { [NAME]: 1 }, `the mask's counts reach the record: ${JSON.stringify(r.hook[0].innerScrub)}`);
+    assert.equal(r.hook[0].innerScrub?.key, forPerson(whole), "the record's key is the person's view of the raw source");
+});
+
+test("dereference: a source with a forged marker and no value is piped as it is: no redactions and nothing handed to the record", T, async () => {
+    const r = await derefRun(`one\nforged ${MARK} here\n`, "grep forged");
+    assert.match(r.sent[0], /forged \[REDACTED:SEC\] here/, "control: the forged marker is the page's text, piped as is");
+    assert.equal(r.done.redactions, undefined);
+    assert.equal(r.hook[0].innerScrub, undefined, "a marker the mask did not write counts nothing");
+    const both = await derefRun(`one\nforged ${MARK} here\nreal ${VALUE} here\n`, "grep here");
+    assert.deepEqual(both.hook[0].innerScrub?.counts, { [NAME]: 1 }, "only the real value is counted, not the forged marker beside it");
+});
+
+test("dereference: a source with no registered value reads byte for byte as it does with no mask", T, async () => {
+    const plain = `first line\nthe key is plain here\n${"filler\n".repeat(3)}`;
+    for (const pipe of ["grep key", "grep -o 'pla'", "wc -c", "head 2 | sed 's/first/1st/'"]) {
+        const masked = await derefRun(plain, pipe);
+        const bare = await derefRun(plain, pipe, { mask: null });
+        assert.equal(masked.sent[0], bare.sent[0], `${pipe}: the model's text`);
+        assert.deepEqual(views(masked.tokenStore).map((v) => v.out), views(bare.tokenStore).map((v) => v.out), `${pipe}: the minted view`);
+        assert.equal(masked.hook[0].innerScrub, undefined, `${pipe}: no record`);
+    }
+});
+
+test("dereference: secrets that cannot be read fail the read closed: the failure sentence, no pipe run, no view minted", T, async () => {
+    const r = await unreadable(() => derefRun(bodyWith(), `grep -o '${SLICE}'`));
+    assert.equal(r.sent[0], FAILED);
+    assert.deepEqual(views(r.tokenStore), [], "nothing was stored from a read that could not be checked");
+});
+
+test("UPGRADE: a whole a fetch stored raw before this change is masked before a pipe reads it", T, async () => {
+    // The value store held fetch_url's body as fetched (fetch_url kept `body`, unscrubbed); a run that reads it now pipes
+    // the masked text, whatever the store holds.
+    const raw = `${"x\n".repeat(3000)}token ${VALUE}\n`;
+    const r = await derefRun(raw, `tail 1 | sed 's/^token //' | grep -o '^${VALUE.slice(0, 3)}'`);
+    assert.ok(!leaks(r.sent[0]), JSON.stringify(r.sent[0]));
+});
+
+test("dereference: neither export of the piped step holds a fragment of the value", T, async () => {
+    const r = await derefRun(bodyWith(), `grep key | sed 's/${VALUE.slice(4, 8)}//'`);
+    const d = r.done;
+    const session = { hash: "abc12345", kind: "agent", model: "m", tag: "session", createdTs: 1, lastTs: 2, status: "ok", config: {}, turns: [], task: "go", maxSteps: 3,
+        steps: [{ step: 1, seq: 1, ts: 1, tool: "dereference", arguments: d.arguments, result: d.result, renderOut: d.renderOut, ...(d.modelResult ? { modelResult: d.modelResult } : {}) }],
+        answers: [], summary: "" };
+    const json = JSON.stringify(sessionToJson(session));
+    assert.ok(!leaks(json) && json.includes(MARK), "the JSON export shows the masked text");
+    const { md } = serializeSession(session);
+    assert.ok(!leaks(md) && md.includes(MARK), "the Markdown export shows the masked text");
+});
+
+test("a pointer read for code (derefPipe, the `ml` wire and the worker's read-only ml) is unchanged: it pipes the text it is given", () => {
+    // These hand a value to a script, which the scrub of its own output covers; the model's dereference is the loop's.
+    const v = { id: "f00f00f", tool: "fetch_url", kind: "text", out: bodyWith(), t: 1, step: 1 };
+    assert.equal(derefPipe(v, "out", `grep -o '${SLICE}'`), SLICE);
+});
+
+// --- fetch_url: the tool pipes the masked body (`ToolContext.mask`, the worker's forModel) ---
+
+const URL_ = "https://data.example/report.txt";
+/**
+ * fetch_url over a fake `ml` whose fetch answers `body`, called with `args` and a context holding `mask` (none with
+ * `mask: null`). Records what the reader model and the value store were given.
+ */
+async function fetchRun(body, args, { mask = forModel } = {}) {
+    const kept = [], asked = [];
+    const ml = {
+        defineTool: (t) => t,
+        fetch: async () => ({ url: URL_, status: 200, ok: true, type: "text", text: body, contentType: "text/plain" }),
+        chat: async (prompt) => { asked.push(prompt); return "an answer"; },
+        _keepText: async (text) => { kept.push(text); return "vkey-1"; },
+    };
+    const tool = fetchTool.call(ml);
+    const ctx = { hasTool: () => false, ...(mask ? { mask } : {}) };
+    const out = await tool.run({ url: URL_, ...args }, ctx);
+    return { out, text: typeof out === "string" ? out : out.content, kept, asked };
+}
+
+test("fetch_url: grep -o over a slice of a registered value finds nothing, and no fragment reaches the model", T, async () => {
+    const r = await fetchRun(bodyWith(), { pipe: `grep -o '${SLICE}'` });
+    assert.ok(!leaks(r.text), JSON.stringify(r.text));
+});
+
+test("fetch_url: sed deleting part of a registered value leaves its marker whole", T, async () => {
+    const r = await fetchRun(bodyWith(), { pipe: `grep key | sed 's/${VALUE.slice(4, 8)}//'` });
+    assert.ok(!leaks(r.text) && r.text.includes(MARK), JSON.stringify(r.text));
+});
+
+test("fetch_url: wc -c and the pipe's footer count the marker, so two lengths of value read the same", T, async () => {
+    const texts = [];
+    for (const value of [VALUE, SHORT]) {
+        register(value);
+        try { texts.push((await fetchRun(bodyWith(value), { pipe: "grep key | wc -c" })).text); } finally { register(); }
+    }
+    assert.equal(texts[0], texts[1], `nothing says the value's length: ${JSON.stringify(texts)}`);
+    const lines = [];
+    for (const value of [VALUE, SHORT]) {
+        register(value);
+        try { lines.push((await fetchRun(bodyWith(value), { pipe: "grep key" })).text); } finally { register(); }
+    }
+    assert.equal(lines[0], lines[1], `the footer's char count is the masked text's: ${JSON.stringify(lines)}`);
+});
+
+test("fetch_url: a piped result carries the source's counts and the person's key of the raw body, and no redactions", T, async () => {
+    const body = bodyWith();
+    const r = await fetchRun(body, { pipe: "grep key" });
+    assert.equal(typeof r.out, "object");
+    assert.equal(r.out.redactions, undefined, "the marker came before the pipe: no cut of the result's own");
+    assert.deepEqual(r.out.scrubbed?.counts, { [NAME]: 1 }, JSON.stringify(r.out.scrubbed));
+    assert.equal(r.out.scrubbed?.key, forPerson(body), "the record's key is the person's view of the raw body");
+});
+
+test("fetch_url: a body with a forged marker and no value is piped as it is, and carries nothing for the record", T, async () => {
+    const r = await fetchRun(`one\nforged ${MARK} here\n`, { pipe: "grep forged" });
+    assert.match(r.text, /forged \[REDACTED:SEC\] here/);
+    assert.equal(r.out.scrubbed, undefined);
+    assert.equal(r.out.redactions, undefined);
+    const both = await fetchRun(`one\nforged ${MARK} here\nreal ${VALUE} here\n`, { pipe: "grep here" });
+    assert.deepEqual(both.out.scrubbed?.counts, { [NAME]: 1 }, "only the real value is counted");
+});
+
+test("fetch_url: a body with no registered value reads byte for byte as it does with no mask, piped or not", T, async () => {
+    const plain = `first line\nthe key is plain here\n${"filler\n".repeat(3)}`;
+    for (const args of [{}, { pipe: "grep key" }, { pipe: "wc -c" }, { pipe: "grep -o 'pla'" }]) {
+        const masked = await fetchRun(plain, args);
+        const bare = await fetchRun(plain, args, { mask: null });
+        assert.deepEqual(masked.out, bare.out, `${JSON.stringify(args)}: the result`);
+    }
+});
+
+test("fetch_url: secrets that cannot be read fail a piped fetch closed: the failure sentence, no pipe run, nothing kept", T, async () => {
+    const r = await unreadable(() => fetchRun(`${"filler\n".repeat(900)}${bodyWith()}`, { pipe: "grep -v nothing" }));
+    assert.equal(r.text, FAILED);
+    assert.deepEqual(r.kept, [], "the value store was given nothing");
+});
+
+test("fetch_url: a piped body past the preview is kept masked, so the step's pointer reads no fragment", T, async () => {
+    const r = await fetchRun(`${"filler\n".repeat(900)}${bodyWith()}`, { pipe: "grep -v nothing" });
+    assert.equal(r.kept.length, 1, "control: the piped body is past the preview, so it is kept");
+    assert.ok(!leaks(r.kept[0]) && r.kept[0].includes(MARK), "the kept whole is masked");
+});
+
+test("fetch_url: ask over a piped body hands the reader the masked text", T, async () => {
+    const r = await fetchRun(bodyWith(), { pipe: `grep key | sed 's/${VALUE.slice(4, 8)}//'`, ask: "what is the key?" });
+    assert.equal(r.asked.length, 1);
+    assert.ok(!leaks(r.asked[0]) && r.asked[0].includes(MARK), JSON.stringify(r.asked[0]));
+});
+
+// --- the worker wires both: the built worker, a run whose model pipes a page holding a registered value ---
+
+const START = "https://site.example/page";
+const config = { chatUrl: "http://host/api/chat/completions", apiKey: "sk-test", model: "default-model", apiFormat: "openai", ocrModel: "", debugMode: "off", autoApproveReadonly: true };
+const ALLOW = { id: "p-allow", scope: "global", consumer: "fetch", effect: "allow", source: '(c) => c.host === "data.example"', label: "data.example is fine", origin: "person", created: 1760000000000 };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * A run the worker built on tab 7 whose model calls `calls` in turn, then answers "done"; data.example answers `body`.
+ * @returns what each call answered the model, and the run log's scrub records
+ */
+async function hostRun(calls, body) {
+    const tab = { id: 7, windowId: 3, active: true, url: START, title: "Site" };
+    let turns = 0, bg;
+    const seen = [];
+    bg = loadBackground({
+        config, openTabs: [tab], siteGate: true, indexedDB: new IDBFactory(),
+        local: { ml_policies_global: [ALLOW], ml_site_always: ["https://site.example"], ml_secret_registry: [{ name: NAME, value: VALUE }] },
+        onFetch: async (call) => {
+            if (call.url.startsWith("https://data.example/")) return { ok: true, status: 200, url: call.url, headers: { get: (h) => (/content-type/i.test(h) ? "text/plain" : null) }, text: async () => body, arrayBuffer: async () => new TextEncoder().encode(body).buffer, body: null };
+            if (!call.url.includes("/chat/completions")) return jsonResponse({});
+            seen.push(call.body.messages);
+            const next = calls[turns++];
+            return next
+                ? jsonResponse({ choices: [{ message: { content: null, tool_calls: [{ id: `c${turns}`, type: "function", function: { name: next.name, arguments: JSON.stringify(next.args) } }] } }] })
+                : jsonResponse({ choices: [{ message: { content: "done" } }] });
+        },
+        onTabMessage: async (_t, msg) => {
+            if (msg.type === "ADOPT_RUN_NOW") return { pageInfo: `You are on ${tab.url}` };
+            if (msg.type === "ML_DEBUG_TO_PAGE") {
+                if (msg.event?.awaitingApproval) void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+                return undefined;
+            }
+            if (msg.type !== "RUN_TOOL_IN_PAGE") return undefined;
+            if (msg.payload.precheck) return { result: "", precheckFailed: false };
+            return { result: "" };
+        },
+    });
+    await bg.context.__mlStartUserRunForTest(7, { task: "read the report", surface: "hud" });
+    for (let i = 0; i < 1500 && turns <= calls.length; i++) await sleep(1);
+    await sleep(40);
+    const results = (seen.at(-1) ?? []).filter((m) => m.role === "tool").map((m) => String(m.content));
+    const records = (await bg.context.__mlRunLog.all()).filter((e) => e.subsystem === "tool" && e.kind === "scrubbed");
+    return { results, records };
+}
+
+test("the worker's fetch_url pipes the masked body: grep -o finds no fragment, and a kept line carries its marker, its count line and one record", T, async () => {
+    const r = await hostRun([
+        { name: "fetch_url", args: { url: "https://data.example/a", pipe: `grep -o '${SLICE}'` } },
+        { name: "fetch_url", args: { url: "https://data.example/b", pipe: "grep key" } },
+    ], bodyWith());
+    assert.equal(r.results.length, 2, JSON.stringify(r.results));
+    assert.ok(!leaks(r.results[0]), `grep -o: ${JSON.stringify(r.results[0])}`);
+    assert.ok(!leaks(r.results[1]) && r.results[1].includes(MARK), `grep key: ${JSON.stringify(r.results[1])}`);
+    assert.match(r.results[1], /\[1 secret redacted \(SEC\)/, "the count line the model read before this change is still there");
+    const forB = r.records.filter((e) => e.detail?.tool === "fetch_url" && e.detail?.names === NAME);
+    assert.equal(forB.length, 1, `one record for the call that held the value: ${JSON.stringify(r.records.map((e) => e.detail))}`);
+    assert.ok(!leaks(forB[0].key), "the record's key masks the value");
+});
+
+test("the worker's dereference pipes the masked whole a fetch kept: grep -o finds no fragment", T, async () => {
+    const big = `${"filler\n".repeat(900)}${bodyWith()}`;
+    const r = await hostRun([
+        { name: "fetch_url", args: { url: "https://data.example/big" } },
+        { name: "dereference", args: { token: "@tool:fetch_url", pipe: `grep -o '${SLICE}'` } },
+    ], big);
+    assert.equal(r.results.length, 2, JSON.stringify(r.results.map((s) => s.slice(0, 200))));
+    assert.match(r.results[1], /^@tool:\S+ \(fetch_url\) — text, [\d,]+ chars/, `control: the read resolved: ${r.results[1].slice(0, 200)}`);
+    assert.match(r.results[1], /MORE than you were shown/, `control: the read is of the stored whole, not the preview: ${r.results[1].slice(0, 200)}`);
+    assert.ok(!leaks(r.results[1]), `dereference: ${JSON.stringify(r.results[1].slice(0, 400))}`);
+});
