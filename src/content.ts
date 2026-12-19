@@ -46,6 +46,8 @@ const OFFER_HELD = ["name", "description", "parameters", "summary", "capabilitie
 /** The tools this document offers (`ml.offerTools`), as the last offer that passed the check left them; a new document
  *  starts with none, a same-document navigation keeps them. Read by the worker once, at a person-started run's start. */
 let offeredTools: Record<string, unknown>[] = [];   // state: plumbing
+/** Set once the worker hides this page (`PRESENCE_HIDE`): what it held is dropped and a later offer is not answered. */
+let offersShut = false;   // state: plumbing
 
 /**
  * Hold what the page offers, or clear the held set when the check refuses it.
@@ -149,7 +151,7 @@ function onWorkerMessage(message: PageMessage & { event?: unknown }, _sender: ch
     if (message && message.type === "PRESENCE_ASK") { setAsk(true); sendResponse(true); return undefined; }
     // The worker says this page's origin is hidden now (unmarked, the setting turned off, or denied): a stub it loaded with
     // keeps its `window.ml`, but nothing it posts is relayed any more.
-    if (message && message.type === "PRESENCE_HIDE") { setAsk(false); sendResponse(true); return undefined; }
+    if (message && message.type === "PRESENCE_HIDE") { setAsk(false); offersShut = true; offeredTools = []; sendResponse(true); return undefined; }
     // The worker is about to put injected.js in (sw-presence.ts injectPageScripts): a port the page handed over before
     // is dropped, and the next one taken (page-channel.ts).
     if (message && message.type === "PAGE_PORT_ARM") { rearmForPage(); sendResponse(true); return undefined; }
@@ -353,7 +355,7 @@ function onPageMessage(data: PageMessage): void {
     }
     if (data.type === "REQUEST_ACCESS_REQUEST") { requestAccessFromPage(requestId, data.payload); return; }
     // `ml.offerTools`: answered here, never relayed; the worker reads the held set when a person starts a run.
-    if (data.type === "OFFER_TOOLS_REQUEST") { toPage({ type: "OFFER_TOOLS_RESPONSE", requestId, ...holdOffer((data.payload as { tools?: unknown } | undefined)?.tools) }); return; }
+    if (data.type === "OFFER_TOOLS_REQUEST") { if (offersShut) return; toPage({ type: "OFFER_TOOLS_RESPONSE", requestId, ...holdOffer((data.payload as { tools?: unknown } | undefined)?.tools) }); return; }
     // 3. Forward to the background worker (to bypass CORS).
     const entry = HANDLE_MAP[data.type as PageRequestType];
     if (!entry) return;

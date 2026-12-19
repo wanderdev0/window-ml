@@ -5,6 +5,7 @@
 // run here with the function surface on, and checks it again. Nothing is sent to the worker from here.
 
 import { makeBackgroundTaskPromise } from "../bridge";
+import { offerStructureError } from "../sw/run-payload-check";
 
 /**
  * Offer tools to a run a person starts on this page (`ml.offerTools`). Each replaces the last offer; `[]` withdraws it.
@@ -12,6 +13,12 @@ import { makeBackgroundTaskPromise } from "../bridge";
  * @returns how many tools are held
  */
 export async function offerTools(tools: unknown): Promise<{ offered: number }> {
+    // Checked here first: posting a value nested past the bound overflows the stack. The held offer is still cleared.
+    const deep = offerStructureError(tools);
+    if (deep) {
+        await makeBackgroundTaskPromise("OFFER_TOOLS_REQUEST", "OFFER_TOOLS_RESPONSE", { tools: null }).catch(() => undefined);
+        throw new Error(`ml.offerTools refused: ${deep}.`);
+    }
     try {
         return await makeBackgroundTaskPromise<{ offered: number }>("OFFER_TOOLS_REQUEST", "OFFER_TOOLS_RESPONSE", { tools });
     } catch (e) {

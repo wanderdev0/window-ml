@@ -42,7 +42,7 @@ function structureError(root: unknown, at: string, keys?: ReadonlySet<string>): 
         const [v, depth, path] = stack.pop()!;
         if (typeof v !== "object" || v === null) continue;
         if (depth > RUN_PAYLOAD_LIMITS.depth) return `${at} is nested deeper than ${RUN_PAYLOAD_LIMITS.depth} levels`;
-        if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) stack.push([v[i], depth + 1, `${path}[${i}]`]); continue; }
+        if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) stack.push([v[i], depth + 1, !keys || depth === 0 ? `${path}[${i}]` : path]); continue; }
         for (const k of Object.keys(v)) {
             if (k === "__proto__") return `${path} has a "__proto__" key`;
             stack.push([(v as Record<string, unknown>)[k], depth + 1, !keys || (depth === 1 && keys.has(k)) ? `${path}.${k}` : path]);
@@ -101,6 +101,14 @@ const offeredTools = within(RUN_PAYLOAD_LIMITS.toolsTotalBytes, listOf(RUN_PAYLO
 /** The field names an offer's error may name; every other key is the page's. */
 const OFFER_KEYS: ReadonlySet<string> = new Set(["name", "description", "parameters", "summary", "capabilities", "requiresApproval"]);
 
+/** The nesting and `__proto__` part of the offer check alone: the page side runs it before posting, which a value nested
+ *  past the bound would overflow.
+ * @param tools the offer as the page gave it
+ * @returns the reason it is refused, unprefixed, or null */
+export function offerStructureError(tools: unknown): string | null {
+    return structureError(tools, "tools", OFFER_KEYS);
+}
+
 /**
  * What is wrong with the tools a page offers (`ml.offerTools`), checked by the content script that holds them and again
  * by the worker that reads them: the bounds of `RUN_PAYLOAD_LIMITS`, `name` and `capabilities` required, no name twice.
@@ -109,7 +117,7 @@ const OFFER_KEYS: ReadonlySet<string> = new Set(["name", "description", "paramet
  * @returns the reason it is refused, unprefixed, or null when it may be held
  */
 export function offerToolsError(tools: unknown): string | null {
-    const deep = structureError(tools, "tools", OFFER_KEYS);
+    const deep = offerStructureError(tools);
     if (deep) return deep;
     const e = offeredTools(tools, "tools");
     if (e) return e;

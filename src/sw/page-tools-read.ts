@@ -39,7 +39,7 @@ export async function readPageTools(runId: string, tabId: number): Promise<PageT
     if (await covered(tabId, frame.url)) return null;
     const tools = answer?.tools;
     const why = offerToolsError(tools);
-    if (why) { recordRunLog(runId, { subsystem: "page-tools", kind: "offer-dropped", reason: why }); return null; }
+    if (why) { recordRunLog(runId, { subsystem: "page-tools", kind: "offer-dropped", reason: "bad-offer", detail: { check: why } }); return null; }
     const list = tools as Record<string, unknown>[];
     if (!list.length) return null;
     recordRunLog(runId, { subsystem: "page-tools", kind: "offered", detail: { count: list.length, origin } });

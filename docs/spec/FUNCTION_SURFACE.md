@@ -388,9 +388,9 @@ there was no set a person-started run could read. The new member `ml.offerTools(
   current run, whose set was fixed at assembly; a later person-started run on that document lists it only as
   page-written data under that origin, every call still asks, and the handler is whatever the page holds (each a row
   in PR D).
-- **What the run log records.** A set that fails the worker's check writes `page-tools`/`offer-dropped`, its reason
-  the check text only. A set with at least one tool writes `page-tools`/`offered` with `{ count, origin }`, the origin
-  being the worker's. A covered tab writes no record at all.
+- **What the run log records.** A set that fails the worker's check writes `page-tools`/`offer-dropped` with reason
+  `bad-offer` and the check text in `detail.check`, never cut. A set with at least one tool writes `page-tools`/`offered`
+  with `{ count, origin }`, the origin being the worker's. A covered tab writes no record at all.
 - **Where it is stored.** `pageTools: { origin, tools }`, the origin being the worker's own, is an additive optional
   field on the run and on its snapshot (`ml_bgrun_<runId>`). A run stored without it resumes with an empty `"@page"`
   set and sends no read (an upgrade row).
