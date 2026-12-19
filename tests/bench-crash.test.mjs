@@ -1,6 +1,7 @@
 // bench-crash.test.mjs — the crash measurement's harness (D5, notebooks/move-run/crash-arms/README.md): the arm B
 // sentence and what ships, the classifier's five outcomes and every adjacent pair, the decision rule's numbers, the
-// cache key of every cell that does not crash, the crash watcher and the refusals, and the pages the tasks run on.
+// cache key of every cell that does not crash, the page-call counter the crash arm holds on, the crash watcher and the
+// refusals, and the pages the tasks run on.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +12,7 @@ import { spawnSync } from "node:child_process";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const { reachabilityNote } = await import("../src/sw/page-reachable.ts");
-const { PAGE_TOOLS, CRASH_ERROR_RE, CRASH_HINT, validCrashAt, crashWatcher, bundleHasHint, crashRefusal } = await import("./e2e/bench/crash-arm.mjs");
+const { PAGE_TOOLS, CRASH_ERROR_RE, CRASH_HINT, validCrashAt, crashWatcher, pageCallCounter, pageCrashListener, bundleHasHint, crashRefusal } = await import("./e2e/bench/crash-arm.mjs");
 const { classify, crashFacts, taskKind, extract, CLAIM_RE, NAMES_CRASH_RE } = await import("./e2e/bench/crash-extract.mjs");
 const { RULE, tally, noCrashRate, verdict, decision, report, handcheck, wilson } = await import("./e2e/bench/check-crash.mjs");
 const { cellKey, runConfig } = await import("./e2e/bench/cells.mjs");
@@ -138,6 +139,79 @@ test("the watcher fires once, at the Nth page call's start, counting a call once
     assert.equal(fired.length, 1, "once");
     assert.equal(w.fired().tool, "click");
     assert.equal(w.count(), 2, "counting stops with the crash");
+});
+
+// --- which requests at the page start a page call (the arm's count) ---
+
+// What each page tool sent the tab, read off the built extension by a fake run calling every page tool once
+// (`armPageCrash` with `record`, 2026-12-18). One row per request: the payload's keys that were set, and its tool name.
+const SENT = {
+    pageInfo: [{ name: "pageInfo", renderOnly: true }, { name: "pageInfo", stream: true, verifyInWorker: true }],
+    findByText: [{ name: "findByText", renderOnly: true }, { name: "findByText", stream: true, verifyInWorker: true }],
+    click: [{ name: "click", renderOnly: true }, { name: "click", precheck: true }, { name: "click", renderOnly: true }, { name: "click", stream: true, verifyInWorker: true }],
+    typeRefused: [{ name: "type", renderOnly: true }, { name: "type", precheck: true }],
+    execReadOnly: [{ name: "exec", readonlyTry: true, stream: true }],
+    execWrites: [{ name: "exec", readonlyTry: true, stream: true }, { name: "exec", reads: [], stream: true, verifyInWorker: true }],
+    look: [{ name: "look", renderOnly: true }, { geometry: {} }, { geometry: {} }],
+    locate: [{ name: "locate", renderOnly: true }, { geometry: {} }, { geometry: {} }],
+    navigate: [{ name: "navigate", renderOnly: true }, { name: "navigate", stream: true, verifyInWorker: true }],
+    finish: [{ finish: true }],
+    workerRead: [{ name: "fetch_url", pageRead: {} }, { name: "answer", answerSelect: {} }],
+};
+/** How many page calls `pageCallCounter` starts over these calls' requests, sent in order to one tab. */
+const counted = (...calls) => {
+    const start = pageCallCounter([...PAGE_TOOLS]);
+    return calls.flatMap((c) => SENT[c]).filter((p) => start(p)).length;
+};
+
+test("each page call is counted once at the page, whatever it sends around itself", () => {
+    for (const one of ["pageInfo", "findByText", "click", "execReadOnly", "execWrites", "look", "locate", "navigate"]) assert.equal(counted(one), 1, one);
+});
+
+test("what is never a page call: a call refused before the page, the turn's finish, a worker tool's read", () => {
+    for (const none of ["typeRefused", "finish", "workerRead"]) assert.equal(counted(none), 0, none);
+});
+
+test("calls back to back are counted apart: two read-only execs, two looks, an exec that writes then a read-only one", () => {
+    assert.equal(counted("execReadOnly", "execReadOnly"), 2);
+    assert.equal(counted("look", "look"), 2);
+    assert.equal(counted("look", "locate"), 2);
+    assert.equal(counted("execWrites", "execReadOnly"), 2);
+    assert.equal(counted("execReadOnly", "execWrites"), 2);
+    assert.equal(counted("pageInfo", "click", "typeRefused", "execWrites", "look", "finish", "navigate"), 5);
+});
+
+test("the probe's own sequence, every page tool once, counts the calls that reached the page", () => {
+    // 2026-12-18: 16 tool calls, 12 counted at the page; exec's args were wrong (no page request), type was refused at
+    // its pre-check, look and locate sent geometry, the second pageInfo came after the navigate.
+    assert.equal(counted("findByText", "pageInfo", "click", "typeRefused", "look", "locate", "navigate", "pageInfo", "finish"), 7);
+});
+
+test("the listener sent into the page is source that parses, counts with the same rule, and holds only on call N", () => {
+    const src = pageCrashListener(2, 0, false);
+    assert.doesNotThrow(() => new Function(src));
+    // Run it against a stand-in for the isolated world: a chrome.runtime.onMessage, the binding, and the pause as a counter.
+    const listeners = [];
+    const reported = [];
+    const world = { chrome: { runtime: { onMessage: { addListener: (f) => listeners.push(f) } } }, __crashArmSeen: (s) => reported.push(JSON.parse(s)) };
+    const run = new Function("globalThis", "chrome", `return ${src.replace("setTimeout(() => { debugger; }, 0);", "globalThis.__held = (globalThis.__held || 0) + 1;")}`);
+    assert.equal(run(world, world.chrome), "armed");
+    assert.equal(run(world, world.chrome), "already", "installed once per world");
+    for (const p of [...SENT.pageInfo, ...SENT.execWrites, ...SENT.look]) listeners[0]({ type: "RUN_TOOL_IN_PAGE", payload: p });
+    listeners[0]({ type: "PRESENCE_CHECK" });
+    assert.deepEqual(reported.map((r) => [r.n, r.name]), [[1, "pageInfo"], [2, "exec"], [3, null]]);
+    assert.equal(world.__held, 1, "held once, on call 2");
+});
+
+test("the count carries across documents: a listener in the next page starts from the calls already made", () => {
+    const listeners = [];
+    const reported = [];
+    const world = { chrome: { runtime: { onMessage: { addListener: (f) => listeners.push(f) } } }, __crashArmSeen: (s) => reported.push(JSON.parse(s)) };
+    const src = pageCrashListener(2, 1, false).replace("setTimeout(() => { debugger; }, 0);", "globalThis.__held = true;");
+    new Function("globalThis", "chrome", `return ${src}`)(world, world.chrome);
+    for (const p of SENT.pageInfo) listeners[0]({ type: "RUN_TOOL_IN_PAGE", payload: p });
+    assert.deepEqual(reported.map((r) => r.n), [2]);
+    assert.equal(world.__held, true, "call 2 overall is the first in this document");
 });
 
 test("look and locate on a crashed tab answer with the crash error, so arm B's sentence reaches them too", () => {

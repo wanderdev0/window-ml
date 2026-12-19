@@ -954,6 +954,15 @@ chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
     return undefined;
 });
 
+// The sweep of unheld files asks which runs keep a Python worker here, since such a worker writes its run's files for its
+// whole life (files-host.ts). Run ids only, and only to the service worker: a content script's message carries a tab.
+chrome.runtime.onMessage.addListener((msg: any, sender, sendResponse) => {
+    if (msg?.type !== "PY_HELD_RUNS") return undefined;
+    if (sender.id !== chrome.runtime.id || sender.tab) return undefined;
+    sendResponse({ runs: [...workers.keys()].filter((p) => p.startsWith("run:")).map((p) => p.slice("run:".length)).filter(Boolean) });
+    return undefined;
+});
+
 chrome.runtime.onMessage.addListener((msg: any, _sender, sendResponse) => {
     if (msg?.type === "ARCHIVE_OP") {
         const id = ++archiveSeq;
