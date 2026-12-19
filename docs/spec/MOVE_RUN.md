@@ -251,7 +251,7 @@ loop the page hosts ends with its page, and is unchanged.
 ## Open
 
 - ~~Whether a crash ends the turn, or offers a move~~ **Decided** (2026-12-19): both, the turn ends and the move is
-  offered ([A crash ends the turn](#a-crash-ends-the-turn)); built (#2501 the turn's end, #<iii> the offer).
+  offered ([A crash ends the turn](#a-crash-ends-the-turn)); built (#2501 the turn's end, #2534 the offer).
 - A move between runtimes (another browser through the hub), after this exists.
 - ~~A move from NO tab~~ **Built** (2026-11-25; [`TABLESS_RUN.md`](TABLESS_RUN.md), §As built, part 3): from the sentinel
   `NO_TAB` a move, between turns or between steps, skips the source tab's three steps (the leave note to its card and
