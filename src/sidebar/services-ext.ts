@@ -80,6 +80,8 @@ export const extensionServices: SidebarServices = {
     // a page's, which frames no file.
     acceptsFiles: (hash) => sessionMap.get(hash)?.kind === "agent",
     acceptsPdf: (hash) => sessionMap.get(hash)?.kind === "agent",
+    // The panel's approval message forwards `rest` (answerApproval above).
+    answersRest: () => true,
     sendToSession: async (hash, text, images, files, _progress, asIs) => { toHost({ __mlSidebarApp: "sessionSend", hash, text, images, ...(files?.length ? { files } : {}), ...(asIs?.length ? { asIs } : {}) }); return { ok: true }; },
     // This frame is an extension page, so the worker answers it (SCAN_TURN is an extension sender's only).
     scanTurn: (texts) => askScan(texts),
