@@ -301,11 +301,14 @@ test("a card drawn open whose expiresAt passes before the draw's effect runs los
     await until(w, () => shown(w) && shown(w).querySelectorAll(".appr-btn").length === 0, "the expired card's answers to go", 2000);
     assert.equal(shownId(w), aid(1), "the card stays until the worker settles it");
     const st = w.window.setTimeout;
-    let timers = 0;
-    w.window.setTimeout = (...a) => { timers++; return st.apply(w.window, a); };
+    // Count by delay, not by number: a redraw loop arms 0 ms timers as fast as the runner turns, which a loaded runner
+    // makes few, while the correct deck arms at most the one 0 ms wake at the jump past due.
+    const delays = [];
+    w.window.setTimeout = (...a) => { delays.push(Number(a[1]) || 0); return st.apply(w.window, a); };
     await wait(250);
     w.window.setTimeout = st;
-    assert.ok(timers < 40, `the deck kept redrawing a closed card: ${timers} timers in 250 ms`);
+    const zero = delays.filter((d) => d <= 0).length;
+    assert.ok(zero <= 1, `the deck kept redrawing a closed card: ${zero} zero-delay timers in 250 ms (delays ${JSON.stringify(delays.slice(0, 12))})`);
 });
 
 test("time left never reads negative or 0 s while the answer buttons are present, right up to expiresAt", async () => {
