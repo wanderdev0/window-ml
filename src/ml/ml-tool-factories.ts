@@ -414,8 +414,14 @@ export const fetchTool = function(this: MlApi): MlTool {
             // "Fetched" line, would type it as text. One the store refuses stays a text pointer over the model's copy.
             const keep = (ml as MlApi & { _keepText?: KeepText })._keepText;
             const json = r.json !== undefined && !pipeStr;
-            const textValue = keep && !r.truncated && (json || body.length > FETCH_PREVIEW_CHARS) ? await keep(body, r.url, json ? { json } : undefined).catch(() => undefined) : undefined;
-            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: body.length, ...(json ? { textKind: "json" as const } : {}) } : {}), ...(took ? { scrubbed: took } : {}) };
+            const keeps = !!keep && !r.truncated && (json || body.length > FETCH_PREVIEW_CHARS);
+            // The length the loop's cut line reports is the MASKED whole's, the text a dereference of this pointer is shown;
+            // a piped body is masked already. The blob is kept as it came (code's read fakes it, ruling 133). A body whose
+            // secrets cannot be read fails closed: the failure sentence, nothing kept, no length.
+            const counted = keeps && !pipeStr && ctx?.mask ? await ctx.mask(body) : null;
+            if (counted?.failed) return counted.text;
+            const textValue = keeps ? await keep!(body, r.url, json ? { json } : undefined).catch(() => undefined) : undefined;
+            return { content: buildTool(clipOut(body, FETCH_PREVIEW_CHARS)), renderIn: inRender(), ...(textValue ? { textValue, textChars: counted ? counted.text.length : body.length, ...(json ? { textKind: "json" as const } : {}) } : {}), ...(took ? { scrubbed: took } : {}) };
         },
     });
 };
