@@ -3,7 +3,7 @@
 import type { SessionServer } from "../session/session-server";
 import { hydrateTasks, onTaskCounts, taskCounts } from "./sw-tasks";
 import { bgRuns, bufferReplay } from "./sw-runs";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { toPageUi } from "./sw-side-panel";
 import { backgroundOf, type TaskBackground } from "../contract/contract-debug";
 
@@ -29,7 +29,7 @@ function announceTasks(hash: string, bg: TaskBackground | null): void {
     if (typeof tabId !== "number") return;
     const event = { kind: "agent-tasks", id: hash, ts: Date.now(), save: false, session: { hash, turn: 0 }, background: bg ? { running: bg.running, waiting: bg.waiting } : null };
     toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, event);
+    relayDebugEvent(tabId, BY_WORKER, event);
     if (run?.p.crossPage !== false) bufferReplay(tabId, event);
 }
 

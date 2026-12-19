@@ -19,7 +19,7 @@ import { siteInstructions, textDigest } from "../agent/site-instructions";
 import type { StartRunPayload } from "../contract/contract-messages";
 import type { StartAsk } from "../contract/contract-agent";
 import { defineState } from "../state-registry";
-import { relayDebugEvent } from "./sw-debug";
+import { relayDebugEvent, BY_WORKER } from "./sw-debug";
 import { editSiteAccess, siteLevels } from "./sw-site-access";
 import { runInboxes } from "./sw-runs";
 import { toPageUi } from "./sw-side-panel";
@@ -393,7 +393,7 @@ async function refundPersonTurn(runId: string, text: string, turn: PersonTurn, i
  *  the session index or the replay buffer: an ask is live, and a page can read the replay back (`DUMP_EVENTS`). */
 function fan(tabId: number, event: Record<string, unknown>): void {
     toPageUi(tabId, { type: "ML_DEBUG_TO_PAGE", event });
-    relayDebugEvent(tabId, event);
+    relayDebugEvent(tabId, BY_WORKER, event);
 }
 
 /** A run of this tab a site started, as the gate needs to know it. */
