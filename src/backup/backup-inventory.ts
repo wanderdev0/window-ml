@@ -113,6 +113,7 @@ export const INVENTORY: readonly InventoryEntry[] = [
     session("ml_pkginstalls", "run-state", "the Python packages each run installed; dies with the run's namespace, and the wheels themselves are in the mirror"),
     session("ml_setting_declined", "run-state", "the guarded settings each run's person declined, which that run does not ask again; meaningless outside the run"),
     session("ml_card_dismissed", "run-state", "the runs whose page card the person closed, so it stays closed across navigation; run hashes, meaningless in another browser"),
+    session("ml_send_dedupe", "run-state", "each sender's idempotency keys of the last fifteen minutes with their first answers (send-dedupe.ts); a retry window, meaningless in another browser"),
     session("ml_py_bridged", "run-state", "runs whose Python cell reached the browser's JavaScript, for their later cells' cards; dies with the namespace"),
     local("ml_energy_", "run-state", "a session's local-model energy per stretch (sw-energy.ts): measured on this machine's stream, and not carried with a session to another", "never", { prefix: true }),
     session("ml_files_listed", "cache", "a fingerprint of each listed session's hiding rules, for the files-changed hint; rebuilt by the next listing"),
