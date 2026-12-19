@@ -13,6 +13,7 @@ import { rev, sessionMap } from "../store";
 import { ASK_ID } from "../../approval-key";
 import { decidedSteps, sendApproval, askKey, cursorTipPlain, cursorTipOn } from "../ui-kit";
 import { ApprovalRow } from "./approval-row";
+import { services } from "../services";
 import { FactList, askLines } from "./ask-card";
 import { IconWarn, IconChevron } from "../icons";
 import { scrollToStepSeq } from "./step-scroll";
@@ -199,7 +200,9 @@ function DeckCard({ a, hash, now, held }: { a: HeldTaskAsk; hash: string; now: n
             {open
                 ? <ApprovalRow grants={false} tips={TASK_ASK_TIPS} held={held} guard={guard}
                     decide={(ok, _persist, feedback) => answer(ok, feedback)}
-                    rest={{ label: `Deny the rest of step ${a.task.localStep}'s cell`, answer: () => answer(false, undefined, true) }} />
+                    rest={services().answersRest?.(hash) === true
+                        ? { label: `Deny the rest of step ${a.task.localStep}'s cell`, answer: () => answer(false, undefined, true) }
+                        : undefined} />
                 : null}
         </div>
     );
