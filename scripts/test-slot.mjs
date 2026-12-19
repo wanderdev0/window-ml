@@ -85,6 +85,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { CAP_MS as RUNNER_CAP_MS } from "./watch-runner.mjs";
 import { alive, availableMemory, fmtBytes, ledger, notYetResident, p90, processTable, register, RESERVE_FRAC, treePids, treeRss, unregister, withFileLock } from "../tests/e2e/bench/memory-budget.mjs";
@@ -100,6 +101,8 @@ export const SLOPE_DEFAULT = 0.4 * GB;
 export const SLOPE_MIN = 0.1 * GB;
 /** The slope is never fitted above this: one noisy sample must not price a worker like a whole run. */
 export const SLOPE_MAX = 1.5 * GB;
+/** The least a unit booking is at one worker: a single-file node:test tree measures p25 451 MB (`--files`, 269 footprints) and p25 343 MB (`node --test`, 195), p50 504-633 MB; `tests/test-slot.test.mjs` alone peaked 408 MB while its shape history priced it at 152-178 MB (slope clamped to 0.1 GB, base ~50 MB or 0). The floor raises the base so base + slope is at least this for a unit price from history. */
+export const UNIT_ONE_WORKER_MIN = 0.5 * GB;
 /** A slope is fitted only from at least this many footprints, spanning at least two distinct worker counts. */
 export const SLOPE_MIN_POINTS = 8;
 /** The footprints of one shape (or, failing that, one class) are used for the price from this many on. */
@@ -156,7 +159,7 @@ const SECRET = /KEY|TOKEN|SECRET|PASS|CRED|AUTH/i;
 /** This copy's version of the queue script. A copy whose version is below the queue folder's `script-version` floor
  *  refuses to submit a job (exit 2) and names the command that updates it; `raise-floor` raises the floor from a copy
  *  equal to origin/main. Bump it in the same commit as a change every clone's copy must have. */
-export const SCRIPT_VERSION = 1;
+export const SCRIPT_VERSION = 2;
 
 /** The queue's folder: `TEST_SLOT_DIR`, else `~/.cache/window-ml/test-queue`. */
 export const slotDir = (env = process.env) => env.TEST_SLOT_DIR || path.join(os.homedir(), ".cache", "window-ml", "test-queue");
@@ -323,6 +326,115 @@ export function classOf(shape) {
     return t.includes("--test") && /(^|\s)"?tests\/[^"]*?\.(test|spec)\.[mc]?[jt]sx?(?=["\s]|$)/.test(String(shape)) ? "files" : null;
 }
 
+/** This repo's test runner and the test-file argument shapes a unit job may name. A file is an allowlist of
+ *  characters, so a glob or extglob (`@(a|b).test.mjs`) is refused and the shape falls back to unknown. */
+const TEST_MJS = path.join(REPO, "scripts", "test.mjs");
+const TEST_FILE_ARG = /^(?:tests\/)?[\w.-]+\.test\.(?:js|mjs)$/;
+const NODE_TEST_FILE = /\.test\.(?:[cm]?[jt]s)$/;
+const NODE_TEST_BOOL = new Set(["--test", "--enable-source-maps", "--experimental-test-coverage", "--test-only", "--test-force-exit"]);
+const NODE_TEST_VALUE = new Set(["--import", "--require", "--test-name-pattern", "--test-skip-pattern", "--test-reporter", "--test-reporter-destination", "--test-timeout"]);
+
+const requireHere = createRequire(import.meta.url);
+/** The GENRES table and ALL, loaded on first use: `status` and `cancel` never need the runner's table, and a broken
+ *  table must not take them down; a table that fails to load answers null, so the shape is unknown. */
+function genreTable() {
+    try { return requireHere("./test-genres.mjs"); } catch { return null; }
+}
+
+/** `scripts/test.mjs` arguments: the distinct files it runs and its `--jobs` ceiling, or null when any argument is not accounted for. */
+function parseTestMjsArgs(args) {
+    let jobs = null, sawFiles = false;
+    const files = new Set(), genres = new Set();
+    const setJobs = (v) => { if (!/^[1-9]\d*$/.test(String(v))) return false; jobs ??= Number(v); return true; };
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === "--files") { sawFiles = true; continue; }
+        if (a === "--") continue;
+        if (a === "--jobs" || a === "--test-name-pattern" || a === "--test-skip-pattern") {
+            const v = args[i + 1];
+            if (a === "--jobs") { if (v === undefined || !setJobs(v)) return null; i++; continue; }
+            if (v !== undefined) i++;   // the option's value, not a file or genre; test.mjs forwards neither
+            continue;
+        }
+        if (a.startsWith("--jobs=")) { if (!setJobs(a.slice(7))) return null; continue; }
+        if (/^--(?:test-name-pattern|test-skip-pattern)=/.test(a)) continue;
+        if (a.startsWith("-")) return null;
+        if (/^\d+$/.test(a)) return null;             // a bare number is --jobs' value; anything else is not a shape this parser vouches for
+        if (sawFiles) {
+            if (!TEST_FILE_ARG.test(a)) return null;
+            files.add(a.replace(/^tests\//, ""));
+        } else {
+            const table = genreTable();
+            if (!table || !Object.hasOwn(table.GENRES, a)) return null;
+            for (const f of table.GENRES[a].files) genres.add(f);
+        }
+    }
+    if (sawFiles) return files.size ? { files: files.size, jobs } : null;
+    const table = genreTable();
+    if (!table) return null;
+    return { files: genres.size || table.ALL.length, jobs };
+}
+
+/** `npm test [-- args…]` / `npm run test [-- args…]` in this repo's root: the runner's arguments, or null. */
+function parseNpmTest(rest, cwd) {
+    if (path.resolve(cwd) !== REPO) return null;
+    const at = rest[0] === "test" ? 1 : rest[0] === "run" && rest[1] === "test" ? 2 : -1;
+    if (at < 0) return null;
+    const after = rest.slice(at);
+    if (!after.length) return parseTestMjsArgs([]);
+    if (after[0] !== "--") return null;
+    return parseTestMjsArgs(after.slice(1));
+}
+
+/** `node … --test <test files…>`: the distinct test files and its `--test-concurrency` ceiling, or null on anything else (no files, a glob, a bare directory, an option it does not know). */
+function parseNodeTestArgs(args) {
+    let sawTest = false, jobs = null, filesOnly = false;
+    const files = new Set();
+    const setJobs = (v) => { if (!/^[1-9]\d*$/.test(String(v))) return false; jobs ??= Number(v); return true; };
+    const addFile = (a) => { if (typeof a !== "string" || !/^[\w./-]+$/.test(a) || !NODE_TEST_FILE.test(a)) return false; files.add(a); return true; };
+    for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (filesOnly) { if (!addFile(a)) return null; continue; }
+        if (a === "--") { filesOnly = true; continue; }
+        if (!a.startsWith("-")) { if (!addFile(a)) return null; continue; }
+        if (files.size) return null;                    // an option after a file: not an order this parser vouches for
+        if (NODE_TEST_BOOL.has(a)) { if (a === "--test") sawTest = true; continue; }
+        if (a === "--test-concurrency") { const v = args[++i]; if (v === undefined || !setJobs(v)) return null; continue; }
+        const eq = a.indexOf("=");
+        if (eq >= 0) {
+            const name = a.slice(0, eq), v = a.slice(eq + 1);
+            if (name === "--test-concurrency") { if (!setJobs(v)) return null; continue; }
+            if (NODE_TEST_VALUE.has(name) && v.length) continue;
+            return null;
+        }
+        if (NODE_TEST_VALUE.has(a)) { if (args[++i] === undefined) return null; continue; }
+        return null;
+    }
+    if (!sawTest || !files.size) return null;
+    return { files: files.size, jobs };
+}
+
+/** What a unit job's command names, for booking it for no more workers than it can use: `{ files, jobs }`, each a
+ *  number or null. `files` is the number of distinct test files it runs; `jobs` an explicit worker ceiling (`--jobs N`
+ *  on `scripts/test.mjs`, `--test-concurrency=N` on `node --test`). Recognized: `node scripts/test.mjs --files a.test.mjs
+ *  b.test.mjs`, `node scripts/test.mjs [genre …]` (none = all), `npm test [-- …]`, and `node … --test <test files…>` (the
+ *  coverage shape too). Anything else — a glob, a script test-slot cannot read, `node --test` with no files, another
+ *  kind — or any argument it cannot place answers `{ files: null, jobs: null }` (unknown), and the job is booked as
+ *  before. Never throws. */
+export function runShape(cmd, { cwd = process.cwd(), kind = "unit" } = {}) {
+    const unknown = { files: null, jobs: null };
+    try {
+        if (kind !== "unit" || !Array.isArray(cmd) || !cmd.length || typeof cmd[0] !== "string") return unknown;
+        const bin = cmd[0];
+        if (/(^|[\\/])npm(\.cmd)?$/.test(bin)) return parseNpmTest(cmd.slice(1), cwd) ?? unknown;
+        if (bin !== process.execPath && !/(^|[\\/])node(js)?(\.exe)?$/.test(bin)) return unknown;
+        const args = cmd.slice(1);
+        if (!args.length) return unknown;
+        if (!args[0].startsWith("-")) return path.resolve(cwd, args[0]) === TEST_MJS ? parseTestMjsArgs(args.slice(1)) ?? unknown : unknown;
+        return parseNodeTestArgs(args) ?? unknown;
+    } catch { return unknown; }
+}
+
 /** The least-squares slope of peak on workers over `points` (`{ jobs, peakRss }`), or null with too few points or one worker count. */
 function fitSlope(points) {
     if (points.length < SLOPE_MIN_POINTS || new Set(points.map((p) => p.jobs)).size < 2) return null;
@@ -403,26 +515,41 @@ function residentOf() {
 /** The memory reading admission is made from (injected in tests, which may also fix `price` or `perWorker` and `cap` for every
  *  kind): free memory, what the bench admitted and has not started, the machine's total and cores. One reading per pass; each start in the pass is counted against it. */
 const readMemory = () => ({ available: availableMemory(), coming: benchComing(), total: os.totalmem(), cores: os.cpus().length });
+/** A job's worker cap: its kind's cap under the reading, no more than its command allows (`workerCap`, recorded at
+ *  submit from the files and `--jobs`/`--test-concurrency` ceiling runShape read). A record from before that field
+ *  keeps its kind's cap. */
+const workerCapOf = (job, cap) => Math.max(1, Math.min(cap, job.workerCap ?? Infinity));
+/** The fewest workers a job of `kind` with this effective `cap` needs to start beside another run: its kind's minimum,
+ *  clamped to the cap and never below 1, so a one-file run with a floor of 1 starts beside another run. */
+const floorOf = (kind, cap) => Math.max(1, Math.min(minWorkersFor(kind), cap));
+/** A unit price is floored so its one-worker booking is never below what a node:test tree measures (`UNIT_ONE_WORKER_MIN`); base carries whatever the slope leaves. */
+const floorUnit = (price) => ({ ...price, base: Math.max(price.base, Math.max(0, UNIT_ONE_WORKER_MIN - price.slope)) });
 /** A job's price (`{ base, slope, measured, from }`) and worker cap, measured from the footprints. */
-const readKind = (job, m, dir) => ({ ...priceIn(job.kind, job.shape, dir, job.class), cap: capFor(job.kind, m.cores ?? os.cpus().length) });
+const readKind = (job, m, dir) => { const p = priceIn(job.kind, job.shape, dir, job.class); return { ...(job.kind === "unit" ? floorUnit(p) : p), cap: capFor(job.kind, m.cores ?? os.cpus().length) }; };
 /** A test's injected figure as a price: `price`, or `perWorker` (a base of 0 and that a worker). */
 const injected = (k) => ({ ...(k.price ?? { base: 0, slope: k.perWorker }), cap: k.cap });
-/** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured. */
-const sizingFor = (job, m, dir, deps) => { const k = deps.kind ? deps.kind(job.kind) : m.price || m.perWorker ? m : null; return k ? injected(k) : readKind(job, m, dir); };
+/** A job's price and cap under a reading: injected by `deps.kind` or the reading itself in tests, else measured; the
+ *  cap is no more than the job's command allows (`workerCapOf`). */
+const sizingFor = (job, m, dir, deps) => {
+    const k = deps.kind ? deps.kind(job.kind) : m.price || m.perWorker ? m : null;
+    const sizing = k ? injected(k) : readKind(job, m, dir);
+    return { ...sizing, cap: workerCapOf(job, sizing.cap) };
+};
 
 /**
  * Whether a job of `kind` may start now, and with how many workers. `room` is free memory less the reserve, less what
  * the bench admitted and what running runs planned and do not hold yet; `workers` is what the running runs have.
  * With nothing running a job without `want` always starts (at least one worker); else it needs its minimum in memory
- * and in the worker cap. A job that declares `want` workers (batch) needs exactly that many in both, even alone, gets
+ * and in the worker cap (`floor` when given: the job's kind minimum clamped to its command's effective cap, else the
+ * kind's minimum). A job that declares `want` workers (batch) needs exactly that many in both, even alone, gets
  * exactly that many, and waits while `batches` batch jobs run (at most one). `price` is `{ base, slope }`: the most workers is the largest w with base + slope × w within `room`. Returns `{ jobs }` or `{ jobs: 0, why }`.
  */
-export function admit({ kind, running, workers, room, price, cap, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0 }) {
+export function admit({ kind, running, workers, room, price, cap, floor = 0, maxRuns = MAX_RUNS, maxWorkers, want = 0, batches = 0 }) {
     const left = Math.max(0, maxWorkers - workers), fit = fitIn(price, room);
     if (!running && !want) return { jobs: Math.max(1, Math.min(cap, left, fit)) };
     if (kind === "batch" && batches) return { jobs: 0, why: "a batch job runs already (at most one)" };
     if (running >= maxRuns) return { jobs: 0, why: `${running} run${running === 1 ? "" : "s"} at once already (at most ${maxRuns})` };
-    const min = want || minWorkersFor(kind);
+    const min = want || floor || minWorkersFor(kind);
     if (left < min) return { jobs: 0, why: `the running runs have ${workers} of ${maxWorkers} workers` };
     if (fit < min) return { jobs: 0, why: `memory: ${fmtBytes(Math.max(0, room))} above the reserve, ${min} workers take ~${fmtBytes(priceAt(price, min))}` };
     return { jobs: want || Math.min(cap, left, fit) };
@@ -888,9 +1015,9 @@ export function startNext(state, dir, deps = {}) {
         if (cooled && running.length) { state.waiting ??= { ticket: job.ticket, why: `a run ended by a signal ${age(cooled.endedAt)} ago; one run at a time until it settles` }; break; }
         const k = sizingFor(job, m, dir, deps);
         const room = above - promised;
-        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
+        const floor = job.kind === "batch" ? job.want ?? 1 : floorOf(job.kind, k.cap);
+        const a = admit({ kind: job.kind, running: running.length, workers, room, price: k, cap: k.cap, floor, maxRuns, maxWorkers, want: job.kind === "batch" ? job.want ?? 1 : 0, batches });
         if (!a.jobs) { state.waiting ??= { ticket: job.ticket, why: a.why }; if (running.length >= maxRuns) break; continue; }
-        const floor = job.kind === "batch" ? job.want ?? 1 : minWorkersFor(job.kind);
         Object.assign(job, { state: "running", grantedAt: new Date().toISOString(), jobs: a.jobs, capMs: job.maxTimeMs ?? (deps.timeCap ?? timeCapFor)(job.kind, dir),
             sizing: { available: m.available, coming: (m.coming ?? 0) + promised, total: m.total, base: k.base, slope: k.slope, from: k.from ?? null, measured: k.measured ?? 0, runs: running.length + 1, workers: workers + a.jobs,
                 ...(running.length === 0 && a.jobs < floor ? { alone: true, floor, room: Math.max(0, room) } : {}) } });
@@ -958,6 +1085,11 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
     const ticket = `${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}-${randomBytes(3).toString("hex")}`;
     // The class is read from the WHOLE command: the shape is capped, and its tail may hold the test paths.
     const shape = shapeOf(cmd, tree.clone), cls = classOf(shapeOf(cmd, tree.clone, Infinity));
+    // What the command names for a unit run: the files it runs and any explicit worker ceiling, so the grant is no
+    // more workers than it can use. Unknown shapes carry neither field and are booked by the kind's cap and floor.
+    const run = runShape(cmd, { cwd, kind });
+    const workerCap = run.files == null && run.jobs == null ? null
+        : Math.max(1, Math.min(capFor(kind, ((deps.memory ?? readMemory)()).cores ?? os.cpus().length), run.files ?? Infinity, run.jobs ?? Infinity));
     // `started` and `startedKey` are the INHERITED-zone read: a copy from before #2207 compares `started` as text with
     // its own local read, and one from #2207 on compares `startedKey` with its local read, so the writer's zone must be
     // the one written. `startedUtcKey` is the same instant under the pin, for copies that have it; one without falls
@@ -971,6 +1103,7 @@ export function submit({ cmd, cwd = process.cwd(), kind = "unit", workers = 1, m
         const refused = kind === "batch" ? batchRefusal(state, workers, dir, deps, shape, cls) : null;
         if (refused) return { refused };
         const job = { ticket, mode, kind, cmd, shape, ...(cls ? { class: cls } : {}), cwd, key, clone: tree.clone, head: tree.head, dirty: tree.dirty, by, state: "queued", sv: SCRIPT_VERSION, submittedAt: new Date().toISOString(),
+            ...(run.files != null ? { files: run.files } : {}), ...(workerCap != null ? { workerCap } : {}),
             ...(kind === "batch" ? { want: workers } : {}), ...(maxTimeMs ? { maxTimeMs } : {}),
             ...(mode === "detached" ? { env: jobEnv(env), log: path.join(dir, `${ticket}.log`) } : {}) };
         state.jobs.push(job);
@@ -989,7 +1122,7 @@ export function exitOf(code, signal) { return code ?? (signal ? null : 1); }
  *  `lost` inside its first second and `done` after, with no footprint either way: a run killed part-way measured what
  *  it held when it died, not what it costs. `state` names an end state an explicit stop passes (a signal before go
  *  ends `cancelled`), below a recorded `stopState` and above the derived one. */
-export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, state = null } = {}) {
+export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, peakAtMs = null, state = null } = {}) {
     let rec = null;
     withQueue(dir, (q) => {
         const j = q.jobs.find((x) => x.ticket === ticket);
@@ -997,12 +1130,12 @@ export function finish(ticket, exit, { dir = slotDir(), deps = {}, peak = null, 
         const endedAt = new Date(), ranMs = endedAt - new Date(j.grantedAt);
         const signalled = exit == null && ranMs < SHORT_RUN_MS;
         const at = endedAt.toISOString();
-        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}) });
+        Object.assign(j, { state: j.stopState ?? state ?? (j.termAt ? "timedout" : signalled ? "lost" : "done"), exit, endedAt: at, durationMs: ranMs, groupGoneAt: j.groupGoneAt ?? at, ...(peak ? { peakRss: peak } : {}), ...(peak && peakAtMs != null ? { peakAtMs } : {}) });
         rec = j;
     }, deps);
     if (rec) (deps.leaveBench ?? leaveBench)(rec);
     if (rec?.state === "done" && rec.exit != null && rec.peakRss && rec.durationMs >= MEASURE_MIN_MS && rec.jobs) {
-        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
+        try { fs.appendFileSync(path.join(dir, "footprints.jsonl"), `${JSON.stringify({ at: rec.endedAt, kind: rec.kind, jobs: rec.jobs, peakRss: rec.peakRss, ...(rec.peakAtMs != null ? { peakAtMs: rec.peakAtMs } : {}), perWorker: Math.round(rec.peakRss / rec.jobs), ...(rec.shape ? { shape: rec.shape } : {}), ...((rec.class ?? classOf(rec.shape)) ? { class: rec.class ?? classOf(rec.shape) } : {}), runs: rec.peakRuns ?? 1, durationMs: rec.durationMs, exit: rec.exit, ...(rec.kind === "batch" && rec.durationMs > BATCH_OVERRUN_MS ? { overran: true } : {}), ticket })}\n`); } catch { /* unmeasured */ }
     }
     return rec;
 }
@@ -1046,14 +1179,16 @@ const maxTimeFromEnv = (env = process.env) => (env.TEST_SLOT_MAX_TIME ? parseMax
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Sample this process tree's resident memory every 2 s; returns a function giving the peak so far. */
-function samplePeak(pid = process.pid) {
-    let peak = 0;
-    const read = () => { try { peak = Math.max(peak, treeRss(processTable(), pid)); } catch { /* unread */ } };
+/** Sample this process tree's resident memory every 2 s; returns a function giving `{ peakRss, peakAtMs }`, the
+ *  peak so far and the offset from `since` of the sample that set it (null until a sample is read). Logging only:
+ *  the price reads `peakRss`. */
+function samplePeak(pid = process.pid, since = Date.now()) {
+    let peak = 0, peakAt = null;
+    const read = () => { try { const v = treeRss(processTable(), pid); if (v > peak) { peak = v; peakAt = Math.max(0, Date.now() - since); } } catch { /* unread */ } };
     read();
     const t = setInterval(read, 2000);
     t.unref();
-    return () => { read(); clearInterval(t); return peak; };
+    return () => { read(); clearInterval(t); return { peakRss: peak, peakAtMs: peakAt }; };
 }
 
 /** Spawn the attached supervisor: a child of this process in a process group of its own, with this process's stdio
@@ -1112,7 +1247,7 @@ export async function acquire({ cmd, cwd = process.cwd(), kind = "unit", workers
             if (q.job?.state === "running") {
                 if (!handlersOn) { for (const s of Object.keys(handlers)) process.on(s, handlers[s]); handlersOn = true; }
                 // What this run starts (a test that spawns test.mjs, test-isolated-bundle) is inside the slot, not behind it.
-                try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs }); } catch { /* supervisor gone */ }
+                try { if (sup.child.connected) sup.child.send({ type: "go", ticket, dir, cmd, cwd, jobs: q.job.jobs, grantedAt: q.job.grantedAt }); } catch { /* supervisor gone */ }
                 log(grantLine(q.job));
                 const end = await sup.exited;
                 const code = forwardedSig ? { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }[forwardedSig] : end.code != null ? end.code : 128 + (os.constants?.signals?.[end.signal] ?? 0);
@@ -1144,8 +1279,10 @@ async function runSupervise() {
         if (ended) return;
         ended = true;
         await stopped();
-        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: peak ? peak() : null, state }) : null;
-        if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
+        const p = peak ? peak() : null;
+        const rec = go ? finish(go.ticket, code, { dir: go.dir, peak: p?.peakRss ?? null, peakAtMs: p?.peakAtMs ?? null, state }) : null;
+        if (rec?.state === "cancelled") console.error(`test-slot: cancelled: this run was cancelled`);
+        else if (rec?.termAt) console.error(`test-slot: stopped: this run passed its cap of ${mins(rec.capMs)}; TEST_SLOT_MAX_TIME=<minutes> gives it longer`);
         let out = code;
         if (rec?.termAt || rec?.state === "cancelled") out = seenSignal === "SIGINT" ? 130 : seenSignal === "SIGHUP" ? 129 : 143;
         else if (out == null && signal) out = 128;
@@ -1166,7 +1303,7 @@ async function runSupervise() {
         if (m.type === "go" && !started) {
             started = true;
             go = { ticket: m.ticket, dir: m.dir };
-            peak = samplePeak();
+            peak = samplePeak(process.pid, m.grantedAt ? Date.parse(m.grantedAt) : Date.now());
             // A signal that arrived before go is remembered: never start a command already cancelled.
             if (goSignal) { finishAndExit(null, seenSignal, "cancelled"); return; }
             let child;
@@ -1238,14 +1375,15 @@ async function runJob(ticket) {
     if (!job || job.state !== "running") return;
     const fd = fs.openSync(job.log, "a");
     fs.writeSync(fd, `test-slot: ${ticket} in ${job.cwd} at ${job.head ?? "?"}${job.dirty ? ` (dirty ${job.dirty})` : ""}: ${cmdText(job.cmd)}\n${grantLine(job)}\n\n`);
-    const peak = samplePeak();
+    const peak = samplePeak(process.pid, job.grantedAt ? Date.parse(job.grantedAt) : Date.now());
     const child = spawn(job.cmd[0], job.cmd.slice(1), { cwd: job.cwd, env: { ...process.env, TEST_SLOT_TICKET: ticket, TEST_SLOT_JOBS: String(job.jobs) }, stdio: ["ignore", fd, fd] });
     const end = await new Promise((r) => { child.on("error", (e) => { fs.writeSync(fd, `test-slot: could not start: ${e.message}\n`); r({ code: 127 }); }); child.on("exit", (c, s) => r({ code: exitOf(c, s), signal: s })); });
     // The direct child is gone; stop whatever it left in this job's group before the ticket ends and its slot is freed.
     await stopOwnGroup({ pgid: process.pid });
     fs.writeSync(fd, `\ntest-slot: ${end.code == null ? `killed by ${end.signal}: not a result` : `exit ${end.code}`}\n`);
     fs.closeSync(fd);
-    finish(ticket, end.code, { dir, peak: peak() });
+    const p = peak();
+    finish(ticket, end.code, { dir, peak: p.peakRss, peakAtMs: p.peakAtMs });
 }
 
 function printStatus(dir = slotDir()) {

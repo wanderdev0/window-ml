@@ -61,7 +61,7 @@ export function fsError(code: FsErrorCode, syscall: string, path?: string, messa
 }
 
 /** What the reader needs of the store of run-made files (agent-files.ts). */
-export type AgentStore = Pick<AgentFiles, "node" | "children" | "blob" | "usage" | "commit">;
+export type AgentStore = Pick<AgentFiles, "node" | "children" | "blob" | "usage" | "commit" | "cellRead" | "cellDrop">;
 
 /** The last segment of a path. */
 const baseName = (p: string): string => p.slice(p.lastIndexOf("/") + 1);

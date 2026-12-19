@@ -97,7 +97,7 @@ const {
     EXEC_ARM_MS, EXEC_CANCEL_BOUND_MS, EXEC_DETACHED_MAX_MS, EXEC_LEASE_MAX_MS, EXEC_LEASE_MS, EXEC_PAUSE_WAIT_MS, EXEC_TERMINATE_MS,
     dropExecTaskMemory,
 } = X;
-const { taskAction, turnTasksRunning, cancelPageTasks, dropAllTaskMemory } = await import("../src/sw/sw-tasks.ts");
+const { taskAction, turnTasksRunning, cancelPageTasks, dropAllTaskMemory, TASK_AWAIT_MAX_MS } = await import("../src/sw/sw-tasks.ts");
 const { runInboxes } = await import("../src/sw/sw-runs.ts");
 const { releaseDebugger } = await import("../src/sw/sw-cdp.ts");
 const { taskTool } = await import("../src/tools/task-tool.ts");
@@ -428,22 +428,25 @@ test("RED TEAM: every figure in the texts comes from the lease's constants or th
     const id = "tabc123";
     const tail = "console (1 lines so far):\nhi";
     const d = execDetachedText(id, 7000, null, "", 90_000);
-    assert.match(d, new RegExp(`^Detached: exec detached as task ${id} after 7 s;`), "the lease's own figure is not in the text");
-    assert.ok(d.endsWith("and at 90 s at the latest."), `the cap argument is not the text's last figure: ${d}`);
+    assert.ok(d.startsWith(`Detached: exec detached as task ${id} after 7 s`), "the lease's own figure is not in the text");
+    assert.equal(TASK_AWAIT_MAX_MS, 150_000, "the await cap is 150 s");
+    assert.ok(d.includes(`an await waits at most ${TASK_AWAIT_MAX_MS / 1000} s`), "the await's cap figure is not read from its constant");
+    const cap45 = execDetachedText(id, 7000, null, "", 45_000);
+    assert.ok(d.includes("90 s") && cap45.includes("45 s") && !cap45.includes("90 s"), `the cap argument is not the text's figure: ${d}`);
     assert.ok(!d.includes("console"), "a tail the call did not give is in the text");
     const withTail = execDetachedText(id, EXEC_LEASE_MS, 9000, tail);
     assert.ok(withTail.includes(`after ${EXEC_LEASE_MS / 1000} s`), "the lease constant is not the figure");
-    assert.ok(withTail.includes("you expected ~9 s and it is still running"), "the model's own estimate is not quoted");
+    assert.match(withTail, /you expected ~9 s\b/i, "the model's own estimate is not quoted");
     assert.ok(withTail.endsWith(tail), "the console so far is not the text's end");
     const overCap = execDetachedText(id, EXEC_LEASE_MS, 400_000, "");
     assert.ok(overCap.includes(`at most ${EXEC_LEASE_MAX_MS / 1000} s`), "the attached cap's figure is not read from its constant");
-    assert.ok(overCap.includes("you expected ~400 s"), "the model's estimate past the cap was dropped");
+    assert.match(overCap, /you expected ~400 s\b/i, "the model's estimate past the cap was dropped");
 
     assert.equal(execCapText(id, "terminated", 90_000), `exec task ${id} was cancelled at the 90 s cap: ${execCancelText("terminated")}`);
     assert.match(execCapText(id, "idle", 30_000), /at the 30 s cap/, "a sub-minute cap was rounded to minutes");
     assert.match(execCapText(id, "idle", EXEC_DETACHED_MAX_MS), /at the 5 min cap/, "the cap constant is not the figure");
 
-    for (const t of [d, withTail, overCap, execCapText(id, "idle", 30_000), ...["terminated", "idle", "not-confirmed", "orphaned"].map(execCancelText)]) {
+    for (const t of [d, cap45, withTail, overCap, execCapText(id, "idle", 30_000), ...["terminated", "idle", "not-confirmed", "orphaned"].map(execCancelText)]) {
         assert.doesNotMatch(t, /undefined|NaN|Infinity|\bnull\b/, `a text carries a missing value: ${t}`);
         assert.doesNotMatch(t, / {2}/, `a text is padded: ${t}`);
         assert.ok(t.trim().length > 20, `a text is empty: ${t}`);

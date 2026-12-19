@@ -5098,3 +5098,170 @@ test("pause marks, upgrade: an ask stored with no site, or with a field this bui
         expect(errors).toEqual([]);
     }
 });
+
+// --- the draft mark: a session holding unsent text says so on its list row (docs/spec/DRAFTS.md, G1) ---
+
+test("phone: a session holding unsent text is marked on its list row, and the mark goes when the box is cleared @mobile", async () => {
+    const { page, errors } = await open(PHONE, `#/s/${encodeURIComponent(CHAT)}`);
+    const box = page.locator(".composer .cinput");
+    const mark = row(page, CHAT).getByRole("img", { name: "Unsent draft" });
+    await box.fill("not sent yet");
+    await page.locator(".chat-sheet-back").click();
+    await expect(mark).toBeVisible();
+    // Only that row: no other session holds a draft.
+    await expect(page.locator(".chat-row-draft")).toHaveCount(1);
+    await page.reload();
+    await expect(mark).toBeVisible();
+    await row(page, CHAT).click();
+    await box.fill("");
+    await page.locator(".chat-sheet-back").click();
+    await expect(page.locator(".chat-row-draft")).toHaveCount(0);
+    // The start page's box is the New button's draft.
+    const start = page.getByRole("button", { name: /^New session/ });
+    await expect(start).toHaveAccessibleName("New session");
+    await page.evaluate(() => localStorage.setItem("wml-draft:start", JSON.stringify("a task for later")));
+    await page.reload();
+    await expect(start).toHaveAccessibleName("New session, unsent draft");
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("UPGRADE: a draft and a held send a delete left behind before this change mark nothing: no row, no group count, no New dot @mobile", async () => {
+    // As the old code left it: the session was deleted, its `wml-draft:` key stayed, and a folded group still lists it.
+    const page = await browser.newPage({ viewport: PHONE });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript((chat) => {
+        localStorage.setItem("wml-draft:laptop:00000000", JSON.stringify("typed into a session deleted before the marker existed"));
+        localStorage.setItem("wml-sending:laptop:00000000", JSON.stringify([{ id: "deadpage:1", text: "a send whose page died, in a session deleted since" }]));
+        localStorage.setItem("wml-chat:view.sessionGroups", JSON.stringify({ v: 1, groups: [{ id: "g1", name: "Fares", color: "green", folded: true, keys: [chat, "laptop:00000000"] }] }));
+    }, CHAT);
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await expect(page.locator("[aria-label^='Fares']").first()).toHaveAttribute("aria-label", "Fares, 1 session");
+    await expect(page.locator(".chat-row-draft")).toHaveCount(0);
+    await expect(page.locator(".sg-attn")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^New session/ })).toHaveAccessibleName("New session");
+    // Left in storage, not swept: the list cannot tell a deleted session from one on a runtime not listed yet.
+    expect(await page.evaluate(() => [localStorage.getItem("wml-draft:laptop:00000000"), localStorage.getItem("wml-sending:laptop:00000000")].every((v) => v != null))).toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+test("a folded group holding a session with a draft says so in its name and draws no mark on its header", async () => {
+    // Shane, 2026-12-19: the header's own badge row is busy enough; the count lives in the name a screen reader reads.
+    const page = await browser.newPage({ viewport: DESKTOP });
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+        localStorage.setItem("wml-draft:laptop:beef1234", JSON.stringify("also check the return leg"));
+        localStorage.setItem("wml-chat:view.sessionGroups", JSON.stringify({ v: 1, groups: [{ id: "g1", name: "Fares", color: "green", folded: true, keys: ["laptop:beef1234"] }] }));
+    });
+    await page.goto(server.url);
+    await page.locator(".chat").waitFor();
+    await expect(page.locator("[aria-label^='Fares']").first()).toHaveAttribute("aria-label", /, 1 draft$/);
+    await expect(page.locator(".sg-attn")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- the row menu's placement: it opens on the side it fits, and inside the window when it fits on neither ---
+
+test("desktop: a row's menu opens down with room below, up near the window's foot, and on the roomier side, inside the window, where it fits on neither", async () => {
+    const { page, errors } = await open(DESKTOP);
+    const wraps = page.locator(".chat-row-wrap:has(.chat-row-more)");
+    const menu = page.locator(".chat-row-menu");
+    /** Open `wrap`'s menu, measure it at rest against its button, close it. */
+    const place = async (wrap) => {
+        const more = wrap.locator(".chat-row-more");
+        await wrap.hover();
+        await more.click();
+        await expect(menu).toBeVisible();
+        const cut = await popupCutoffs(page);   // also waits for the pop animation to land
+        const m = await menu.boundingBox(), b = await more.boundingBox();
+        const up = await menu.evaluate((e) => e.classList.contains("up"));
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+        return { up, m, b, cut };
+    };
+    /** The visible row whose ⋮ is nearest `y`, with its button's box. */
+    const nearest = async (y, pred = () => true) => {
+        let best = null;
+        for (let i = 0; i < await wraps.count(); i++) {
+            const b = await wraps.nth(i).locator(".chat-row-more").boundingBox();
+            if (!b || b.y < 0 || b.y + b.height > page.viewportSize().height || !pred(b)) continue;
+            const d = Math.abs(b.y + b.height / 2 - y);
+            if (!best || d < best.d) best = { wrap: wraps.nth(i), b, d };
+        }
+        return best;
+    };
+
+    // Room below: the first row's menu drops from its button.
+    const first = await place(wraps.first());
+    expect(first.up, "the first row opens down").toBe(false);
+    expect(first.m.y).toBeGreaterThanOrEqual(first.b.y + first.b.height - 1);
+    expect(first.cut).toEqual([]);
+    const h = first.m.height;
+
+    // Near the window's foot: the measured menu does not fit below but fits above, so it opens up (`.chat-row-menu.up`).
+    const low = await nearest(Infinity, (b) => b.y > h + 24);
+    expect(low, `a row with ${Math.round(h)}px of room above it`).not.toBeNull();
+    await page.setViewportSize({ width: DESKTOP.width, height: Math.round(low.b.y + low.b.height + h / 2) });
+    const near = await place(low.wrap);
+    expect(near.b.y + near.b.height + 8 + h, "the case is driven: no room below").toBeGreaterThan(page.viewportSize().height);
+    expect(near.up, "near the foot it opens up").toBe(true);
+    expect(near.m.y + near.m.height).toBeLessThanOrEqual(near.b.y + 1);
+    expect(near.cut).toEqual([]);
+
+    // A window too short for it on either side: it opens on the side with more room, and stays inside the window.
+    await page.setViewportSize({ width: DESKTOP.width, height: 300 });
+    const mid = await nearest(150);
+    expect(mid, "a row in the middle of a 300px window").not.toBeNull();
+    const above = mid.b.y - 8, below = 300 - (mid.b.y + mid.b.height) - 8;
+    const tall = Math.min(h, 0.7 * 300);
+    expect(tall > above && tall > below, `the case is driven: ${Math.round(tall)}px fits neither ${Math.round(above)}px above nor ${Math.round(below)}px below`).toBe(true);
+    const tight = await place(mid.wrap);
+    expect(tight.up, "the side with more room").toBe(above > below);
+    expect(tight.cut, "inside the window").toEqual([]);
+    expect(errors).toEqual([]);
+    await page.close();
+});
+
+// --- a detached task's ask on the chat page: Approve and Deny, no "Deny the rest" ---
+
+// The deck draws "Deny the rest" only where the host carries `rest` to the worker (`services().answersRest`). The chat page's
+// host does not (`approval.answer` has no `rest` field yet), so a rest button there would send a plain deny under that label.
+test("a detached task's ask on the chat page draws Approve and Deny and no Deny-the-rest, and Deny sends no rest", async () => {
+    const { page, errors } = await open(DESKTOP, `#s=${encodeURIComponent(WAITING)}`, ORDINARY_FOLD);
+    await page.evaluate((k) => {
+        const hash = k.split(":").pop();
+        const base = (n, extra) => ({ id: `${hash}-d${n}`, ts: Date.now() + n, save: true, session: { hash, turn: 1 }, ...extra });
+        const now = Date.now();
+        globalThis.__chatFake.emit(k, base(1, { kind: "agent-step", step: 3, seq: 7, localStep: 2, tool: "python_exec", arguments: { code: "await ml.sh.run(['git', 'status'])" }, result: "detached: running as task t1", approval: "sandbox" }));
+        globalThis.__chatFake.emit(k, base(2, { kind: "agent-result", summary: "started it", steps: 3, hitCap: false }));
+        globalThis.__chatFake.emit(k, base(3, { kind: "agent-task-ask", ask: {
+            id: "a000000000000000000000001", kind: "sh", facts: {
+                argv: ["git", "--no-pager", "status"], program: { path: "/usr/bin/git", inRoot: false }, cwd: { path: "/w/proj", inRoot: true },
+                env: { set: [], free: true }, secrets: [], paths: [], repo: { root: "/w/proj", reasons: [] }, repoConfigRunsCode: false,
+                effects: "unknown", described: false, why: ["the program's version was not reported"], runner: false, mode: "host", sandboxed: true, placement: "host-sandbox",
+            }, state: "pending", raisedAt: now,
+            task: { id: "t1", step: 3, localStep: 2, seq: 7, detachedAt: now - 60_000 }, expiresAt: now + 300_000,
+        } }));
+    }, WAITING);
+    const card = page.locator(".task-ask-deck .task-ask-card");
+    await expect(card).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Approve", exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).toBeVisible();
+    await expect(page.locator(".task-ask-rest"), "the chat page's host does not carry rest").toHaveCount(0);
+
+    // The deck holds its answers briefly after a card arrives, against a thumb already on the way.
+    await expect(card.getByRole("button", { name: "Deny", exact: true })).not.toHaveAttribute("aria-disabled", "true");
+    await card.getByRole("button", { name: "Deny", exact: true }).click();
+    await expect.poll(async () => (await commands(page)).filter((c) => c.type === "approval.answer").length).toBe(1);
+    const sent = (await commands(page)).find((c) => c.type === "approval.answer");
+    expect(sent.decision).toBe("deny");
+    expect(sent.seq).toBe(7);
+    expect("rest" in sent, "no rest key on the wire").toBe(false);
+    expect(errors, "no page errors").toEqual([]);
+    await page.close();
+});

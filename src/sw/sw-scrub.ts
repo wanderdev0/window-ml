@@ -3,8 +3,9 @@
 import { getConfig } from "./sw-llm";
 import { API_KEY_SLUG, mapErrorStrings, mergeSecrets, secretFieldsOf, secretsOf, type SecretField, type SecretSub } from "../secret-scrub";
 import type { MlConfig } from "../contract/contract-config";
+import type { SourceMask } from "../contract/contract-agent";
 import type { NeutralMessage, ToolCall } from "../contract/contract-chat";
-import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
+import { findSpans, heldCut, heldTail, redactedLine, scrubAll, scrubBoth, scrubClip, scrubRegistry, TurnUnreadable, type RedactionCut, type RegistrySub } from "../secret-registry";
 import { registryIsReady, registryReady, registrySubsNow } from "./sw-secret-registry";
 import type { SecretForm } from "../secret-mask";
 import { rowForEgress, textForEgress } from "../session/session-row-scrub";
@@ -180,12 +181,31 @@ function mapStrings<T>(value: T, f: (s: string) => string, key: (k: string) => s
  * @returns the text the model may read, whether it differs from `text`, how many registered values each name had, and
  *  where each cut landed in the returned text
  */
-export async function forModel(text: string): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[] }> {
+export async function forModel(text: string): Promise<{ text: string; changed: boolean; counts: Record<string, number>; cuts: RedactionCut[]; failed?: true }> {
     let secrets: SecretSub[];
-    try { secrets = await configSecrets(); await registryReady(); } catch { return { text: "Error: the tool failed (its message could not be checked).", changed: true, counts: {}, cuts: [] }; }
+    try { secrets = await configSecrets(); await registryReady(); } catch { return { text: UNCHECKED, changed: true, counts: {}, cuts: [], failed: true }; }
     const reg = scrubAll(text, secrets, registrySubsNow());
     return { text: reg.text, changed: reg.text !== text, counts: reg.counts, cuts: reg.cuts };
 }
+
+/**
+ * A text masked before a pipe the model wrote reads it (fetch_url's `pipe`, dereference's): {@link forModel}'s text,
+ * so a stage that slices, edits or measures a registered value meets only its marker, and the person's key of the raw
+ * text ({@link forPerson}) for the call's record.
+ * @param text the source, raw
+ * @returns the masked text, the names and counts taken, the key; `failed` with forModel's failure sentence as `text`
+ *  when the secrets cannot be read
+ */
+export const maskSource: SourceMask = async (text) => {
+    let secrets: SecretSub[];
+    try { secrets = await configSecrets(); await registryReady(); } catch { return { text: UNCHECKED, counts: {}, key: "", failed: true }; }
+    // One scan of the source and one registry snapshot for both: the model's text and the person's key.
+    const { model, person } = scrubBoth(text, secrets, registrySubsNow());
+    return { text: model.text, counts: model.counts, key: person.text };
+};
+
+/** forModel's and maskSource's text when the secrets cannot be read: nothing of the raw text. */
+const UNCHECKED = "Error: the tool failed (its message could not be checked).";
 
 /**
  * A tool's text clipped to `n` characters for the model (`scrubClip`): the config and the registry are read ONCE, and
