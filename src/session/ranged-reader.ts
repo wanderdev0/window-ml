@@ -5,7 +5,8 @@ import { maskName, maskOverlap, type SecretForm } from "../secret-mask";
 import { applySplice, fakeOverlap, fakeSecretBytes, findSlots, resolveSlots, type FakedForm } from "../secret-fake";
 import { holdsShownMarker } from "../secret-scrub";
 import { FILES_CHUNK, type DirPage, type FileStat, type FilesChannel, type FsError, type FsSpace, type Txn, type WriteFlags, quotedPath } from "../python/files-reader";
-import { AgentFilesError, type AgentOp, type LostWrite } from "./agent-files";
+import { AgentFilesError, BEFORE_CELL_MAX, BEFORE_FILE_MAX, type AgentOp, type CellSide, type CellTouched, type LostWrite } from "./agent-files";
+import { cellEdits, type EditInput, type EditSide } from "./cell-edits";
 import { fsError, VNode, AgentStore, FilesSource, Volume, filesVolume } from "./files-volume";
 import { Writer, absolute, TxnState, pendingDir, noSpace, overwrite, zeros, isBrowserFull, browserFull } from "./files-txn";
 
@@ -193,6 +194,12 @@ export class RangedReader {
         let formsKept: { s: string; forms: readonly FakedForm[] } | undefined; // state: cache — formsOnce's answer, for the channel's one request
         const fds = new Map<number, ReadFd>(); // state: plumbing — the channel's open descriptors, closed at its end
         const txns = new Map<Txn, string>(); // state: plumbing — the channel's open transactions, by session
+        const cells = new Map<string, string>(); // state: plumbing — the channel's open edit scopes, by the session each opened under; their rows dropped at its end
+        /** Drop every open scope's rows: the channel ended, or its session changed. */
+        const dropCells = (): void => {
+            for (const [scope, s] of cells) void agent?.cellDrop(s, scope).catch(() => { /* the next document's start drops them */ });
+            cells.clear();
+        };
 
         /** The session, or EBADF when there is none or the channel has ended. */
         const live = (syscall: string): string => {
@@ -444,7 +451,7 @@ export class RangedReader {
                 const next = typeof hash === "string" && hash ? hash : null;
                 // A session change closes what the channel had open, so a descriptor never comes back to life; a file
                 // not committed is discarded and reported, as at the channel's end.
-                if (next !== session) { for (const id of [...txs.keys()]) discard(id, true); fds.clear(); txns.clear(); }
+                if (next !== session) { for (const id of [...txs.keys()]) discard(id, true); fds.clear(); txns.clear(); dropCells(); }
                 session = next;
             },
             stat: (path, opts) => call("stat", async (s) => {
@@ -652,7 +659,9 @@ export class RangedReader {
                 const commitOnce = async (): Promise<void> => {
                     const planned = await spliced(s, st.items, shownPath);
                     records = planned.records;
-                    await agent!.commit(s, planned.ops, { hidden: storeHidden, ...(quota !== undefined && Number.isFinite(quota) ? { maxBytes: quota } : {}) });
+                    // Every scope open on this channel for this session keeps what the commit replaces (a cell's edits).
+                    const scopes = [...cells].filter(([, cs]) => cs === s).map(([sc]) => sc);
+                    await agent!.commit(s, planned.ops, { hidden: storeHidden, ...(quota !== undefined && Number.isFinite(quota) ? { maxBytes: quota } : {}), ...(scopes.length ? { scopes } : {}) });
                 };
                 const changed = (e: unknown) => e instanceof AgentFilesError && e.code === "EAGAIN";
                 try { await commitOnce().catch((e) => { if (changed(e)) return commitOnce(); throw e; }); }
@@ -681,17 +690,31 @@ export class RangedReader {
             }),
             abortTx: (txn) => call("abort", (s) => { discard(txnOf(s, txn, "abort"), false); }),
             cellOpen() {
-                // STUB
-                return "c" + [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, "0")).join("");
+                const scope = "c" + [...crypto.getRandomValues(new Uint8Array(8))].map((x) => x.toString(16).padStart(2, "0")).join("");
+                if (agent && !disposed && session !== null) cells.set(scope, session);
+                return scope;
             },
             async cellClose(scope) {
-                void scope;
-                return null;   // STUB
+                const s = cells.get(scope);
+                if (s === undefined || !agent) return null;
+                cells.delete(scope);
+                // The rows go however the close ends: a read, a mask or a rule that fails drops them all the same.
+                try {
+                    const inputs = await cellSides(await agent.cellRead(s, scope));
+                    const forms = await formsNow(s);
+                    // The hide rule now, not as it stood at the writes: a path hidden since is left out whole.
+                    const hidden = new Set<string>();
+                    for (const i of inputs) if (await isHidden(s, i.path)) hidden.add(i.path);
+                    return cellEdits(inputs, { forms, hidden: (p) => hidden.has(p) });
+                } finally {
+                    await agent.cellDrop(s, scope).catch(() => { /* the next document's start drops them */ });
+                }
             },
             dispose() {
                 // A file not committed when its channel goes is discarded, and reported (FILE_ATTACHMENTS.md, "A worker
                 // evicted mid-file"); the previous version stands.
                 for (const id of [...txs.keys()]) discard(id, true);
+                dropCells();
                 disposed = true;
                 session = null;
                 fds.clear();
@@ -699,4 +722,33 @@ export class RangedReader {
             },
         };
     }
+}
+
+/**
+ * A scope's touched files as the cell's edits read them, within {@link BEFORE_CELL_MAX} across both sides: in path order,
+ * a file whose sides fit what is left is read whole; past it both its sides are `budget`, and a side over
+ * {@link BEFORE_FILE_MAX}, or a before side whose copy was not kept, is not read. Paths become relative to `/files/`.
+ * @param rows what the store's `cellRead` returned
+ */
+async function cellSides(rows: readonly CellTouched[]): Promise<EditInput[]> {
+    let left = BEFORE_CELL_MAX;
+    const out: EditInput[] = [];
+    /** Why a side cannot be read, if it cannot: too large, or a before copy dropped past the cell's total. */
+    const why = (x: CellSide): EditSide["why"] => !x.existed ? undefined : x.size > BEFORE_FILE_MAX ? "large" : !x.blob ? "budget" : undefined;
+    for (const r of [...rows].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
+        const wb = why(r.before), wa = why(r.after);
+        const need = (r.before.blob && !wb ? r.before.blob.size : 0) + (r.after.blob && !wa ? r.after.blob.size : 0);
+        const fits = !wb && !wa && need <= left;
+        const side = async (x: CellSide, w: EditSide["why"]): Promise<EditSide> => {
+            const e: EditSide = { existed: x.existed, size: x.size };
+            if (!x.existed) return e;
+            if (w) e.why = w;
+            else if (!fits) e.why = wb ?? wa ?? "budget";
+            else if (x.blob) e.bytes = new Uint8Array(await x.blob.arrayBuffer());
+            return e;
+        };
+        if (fits) left -= need;
+        out.push({ path: `agent/${r.path}`, before: await side(r.before, wb), after: await side(r.after, wa), shared: r.shared });
+    }
+    return out;
 }

@@ -165,7 +165,8 @@ export interface FilesChannel {
     /** Open a cell's edit scope on this channel: every commit through it while open keeps what it replaces for the
      *  cell's diff (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). Returns the scope's id. */
     cellOpen?(): string;
-    /** Close a scope: its edits, read and masked, then its rows dropped; null when the channel has no session. */
+    /** Close a scope: its edits, read and masked, then its rows dropped, however the close ends; null when this channel
+     *  did not open the scope under a session (it has no store, no session, or another channel opened it). */
     cellClose?(scope: string): Promise<import("../session/cell-edits").CellEdits | null>;
 }
 

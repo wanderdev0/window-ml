@@ -10,10 +10,31 @@
 /** The database's name: its own, beside the value store's, so its lifetime (the session's) is not the value store's budget. */
 export const AGENT_FILES_DB = "ml-agent-files";
 
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const NODES = "nodes";
 const BLOBS = "blobs";
 const LOST = "lost";
+/** One record per open cell's scope: the bytes of before copies it keeps. */
+const CELLS = "cells";
+/** One row per file a scope touched: the file as the cell first found it. */
+const BEFORE = "before";
+
+/** A file as a cell first found it (FILE_ATTACHMENTS.md, "A cell's edits as diffs"). `orig` is the blob key it held
+ *  then, while the bytes are still stored: live under some path (`kept` false) or kept for the cell alone (`kept` true). */
+interface BeforeRow {
+    session: string;
+    scope: string;
+    path: string;
+    existed: boolean;
+    size: number;
+    version?: string;
+    orig?: string;
+    kept: boolean;
+    shared: boolean;
+}
+
+/** One scope's running total of kept bytes. */
+interface CellRec { session: string; scope: string; bytes: number }
 
 /** One file or folder a session's runs made, at `path` relative to `agent/` (`notes/w.npy`; never empty). */
 export interface AgentNode {
@@ -124,18 +145,45 @@ export class AgentFiles {
     private open(): Promise<IDBDatabase> {
         if (!this.db) this.db = new Promise((res, rej) => {
             const req = (this.idb ?? indexedDB).open(this.dbName, DB_VERSION);
-            req.onupgradeneeded = () => {
+            let gaveUp = false, timer: ReturnType<typeof setTimeout> | undefined;
+            req.onupgradeneeded = (ev) => {
                 const db = req.result;
-                const nodes = db.createObjectStore(NODES, { keyPath: ["session", "path"] });
-                nodes.createIndex("session", "session");
-                nodes.createIndex("parent", ["session", "parent"]);
-                db.createObjectStore(BLOBS);
-                db.createObjectStore(LOST, { autoIncrement: true }).createIndex("session", "session");
+                if (ev.oldVersion < 1) {
+                    const nodes = db.createObjectStore(NODES, { keyPath: ["session", "path"] });
+                    nodes.createIndex("session", "session");
+                    nodes.createIndex("parent", ["session", "parent"]);
+                    db.createObjectStore(BLOBS);
+                    db.createObjectStore(LOST, { autoIncrement: true }).createIndex("session", "session");
+                }
+                if (ev.oldVersion < 2) {
+                    db.createObjectStore(CELLS, { keyPath: ["session", "scope"] }).createIndex("session", "session");
+                    const before = db.createObjectStore(BEFORE, { keyPath: ["session", "scope", "path"] });
+                    before.createIndex("session", "session");
+                    before.createIndex("scope", ["session", "scope"]);
+                    before.createIndex("path", ["session", "path"]);
+                    before.createIndex("orig", ["session", "orig"]);
+                }
             };
-            req.onsuccess = () => res(req.result);
-            req.onerror = () => { this.db = null; rej(req.error); };
+            // An older connection that will not close (one with no versionchange handler) would leave this open waiting
+            // for ever: give up after blockedMs, and close the connection if it arrives after all.
+            req.onblocked = () => {
+                if (timer === undefined) timer = setTimeout(() => {
+                    gaveUp = true; this.db = null;
+                    rej(new Error("the files store is held open by an older connection"));
+                }, this.blockedMs);
+            };
+            req.onsuccess = () => {
+                clearTimeout(timer);
+                const db = req.result;
+                if (gaveUp) { db.close(); return; }
+                // A newer version wants the database: let it, and open afresh at the next call.
+                db.onversionchange = () => { db.close(); if (this.db === p) this.db = null; };
+                res(db);
+            };
+            req.onerror = () => { clearTimeout(timer); if (!gaveUp) { this.db = null; rej(req.error); } };
         });
-        return this.db;
+        const p = this.db;
+        return p;
     }
 
     /** The node at `path` (relative to `agent/`), or null. */
@@ -198,6 +246,9 @@ export class AgentFiles {
      * the changes before it left the tree, is asked of it inside the transaction (a put's path and a copy's source, a
      * made or removed file or folder, a rename's source and destination and every node under either), and a hidden one
      * refuses the commit; a commit with none is refused before anything is read.
+     * `scopes` names the open cells the commit belongs to: each records, at its first touch of a file, the file as it found
+     * it, in the same transaction (FILE_ATTACHMENTS.md, "A cell's edits as diffs"); with none, every scope's row of a path
+     * the commit touches is marked shared.
      * @throws {AgentFilesError} the first change what is stored refuses; EACCES, naming the path, for a hidden node;
  *  ENOSPC, naming the last file put, past `maxBytes`; EAGAIN, naming the path, when a put's `ifVersion` is not what the
  *  path holds; EINVAL, naming it, for a `copyOf` that is not a path under `agent/`
@@ -212,9 +263,11 @@ export class AgentFiles {
             try { hidden = (pred as HidePredicate)(p); } catch { hidden = true; }
             if (hidden !== false) throw new AgentFilesError("EACCES", p);
         };
+        const scopes = [...new Set(opts.scopes ?? [])];
         const db = await this.open();
-        const tx = db.transaction([NODES, BLOBS], "readwrite");
+        const tx = db.transaction([NODES, BLOBS, CELLS, BEFORE], "readwrite");
         const nodes = tx.objectStore(NODES), blobs = tx.objectStore(BLOBS);
+        const cells = tx.objectStore(CELLS), before = tx.objectStore(BEFORE);
         const at = this.now();
         const get = async (p: string) => (await done(nodes.get([session, p])) as AgentNode | undefined) ?? null;
         const dirOk = async (p: string) => {
@@ -224,7 +277,44 @@ export class AgentFiles {
             if (d.kind !== "dir") throw new AgentFilesError("ENOTDIR", p);
         };
         const hasKids = async (p: string) => (await done(nodes.index("parent").count([session, p]))) > 0;
-        const dropFile = (n: AgentNode) => { if (n.blob) blobs.delete(n.blob); };
+        // A file this commit changes, moves or removes, as it is before the change (null: nothing there). Each scope that
+        // has no row for the path yet records the file as it finds it; a path another scope, or a commit with no scope,
+        // also touches is shared in every scope that has it, and so is every path of a commit naming more than one scope.
+        const touch = async (p: string, n: AgentNode | null): Promise<void> => {
+            if (n?.kind === "dir") return;
+            const rows = await done(before.index("path").getAll([session, p])) as BeforeRow[];
+            const mine = new Set(rows.filter((r) => scopes.includes(r.scope)).map((r) => r.scope));
+            const shared = scopes.length !== 1 || rows.some((r) => r.scope !== scopes[0]);
+            if (shared) for (const r of rows) if (!r.shared) before.put({ ...r, shared: true } satisfies BeforeRow);
+            for (const scope of scopes) {
+                if (mine.has(scope)) continue;
+                const row: BeforeRow = { session, scope, path: p, existed: !!n, size: n?.size ?? 0, kept: false, shared };
+                if (n?.version) row.version = n.version;
+                if (n?.blob) row.orig = n.blob;
+                before.put(row);
+            }
+        };
+        // A file's bytes leave its path. They are kept when a scope's row holds them as its before side, the file is at
+        // most BEFORE_FILE_MAX and the scope's copies stay within BEFORE_CELL_MAX; otherwise each row holding them becomes
+        // stat-only, and once no row keeps them they are deleted as without a cell.
+        const dropFile = async (n: AgentNode): Promise<void> => {
+            if (!n.blob) return;
+            const rows = await done(before.index("orig").getAll([session, n.blob])) as BeforeRow[];
+            let keep = false;
+            for (const r of rows) {
+                if (r.kept) { keep = true; continue; }
+                const rec = (await done(cells.get([session, r.scope])) as CellRec | undefined) ?? { session, scope: r.scope, bytes: 0 };
+                if (n.size <= BEFORE_FILE_MAX && rec.bytes + n.size <= BEFORE_CELL_MAX) {
+                    cells.put({ ...rec, bytes: rec.bytes + n.size } satisfies CellRec);
+                    before.put({ ...r, kept: true } satisfies BeforeRow);
+                    keep = true;
+                } else {
+                    const { orig: _gone, ...stat } = r;
+                    before.put(stat satisfies BeforeRow);
+                }
+            }
+            if (!keep) blobs.delete(n.blob);
+        };
         const work = (async () => {
             for (const o of ops) {
                 if (o.op === "put") {
@@ -241,7 +331,8 @@ export class AgentFiles {
                     const old = await get(o.path);
                     if (old?.kind === "dir") throw new AgentFilesError("EISDIR", o.path);
                     if (o.ifVersion !== undefined && (old?.version ?? null) !== o.ifVersion) throw new AgentFilesError("EAGAIN", o.path);
-                    if (old) dropFile(old);
+                    await touch(o.path, old);
+                    if (old) await dropFile(old);
                     const key = mint("b");
                     blobs.put(o.data, key);
                     nodes.put({ session, path: o.path, parent: parentOf(o.path), kind: "file", size: o.data.size, mtimeMs: at, birthtimeMs: old?.birthtimeMs ?? at, version: mint("w"), blob: key } satisfies AgentNode);
@@ -263,7 +354,8 @@ export class AgentFiles {
                     const f = await get(o.path);
                     if (!f) throw new AgentFilesError("ENOENT", o.path);
                     if (f.kind === "dir") throw new AgentFilesError("EISDIR", o.path);
-                    dropFile(f);
+                    await touch(o.path, f);
+                    await dropFile(f);
                     nodes.delete([session, o.path]);
                 } else {
                     const { from, to } = o;
@@ -279,13 +371,17 @@ export class AgentFiles {
                         if (src.kind === "file" && dst.kind === "dir") throw new AgentFilesError("EISDIR", to);
                         if (src.kind === "dir" && dst.kind === "file") throw new AgentFilesError("ENOTDIR", to);
                         if (dst.kind === "dir" && await hasKids(to)) throw new AgentFilesError("ENOTEMPTY", to);
-                        dropFile(dst);
+                    }
+                    if (src.kind === "file") { await touch(from, src); await touch(to, dst); }
+                    if (dst) {
+                        await dropFile(dst);
                         nodes.delete([session, to]);
                     }
                     // A folder moves with everything under it.
                     const moved = src.kind === "dir" ? (await done(nodes.index("session").getAll(session)) as AgentNode[]).filter((n) => n.path.startsWith(from + "/")) : [];
                     // The rule is by path: a node under the folder is asked where it leaves and where it lands.
                     for (const n of moved) { guard(n.path); guard(to + n.path.slice(from.length)); }
+                    for (const n of moved) if (n.kind === "file") { await touch(n.path, n); await touch(to + n.path.slice(from.length), null); }
                     for (const n of [src, ...moved]) {
                         nodes.delete([session, n.path]);
                         const path = to + n.path.slice(from.length);
@@ -309,17 +405,25 @@ export class AgentFiles {
     }
 
     /**
-     * Delete every file, folder and discard note of a session, as ONE transaction, and say what went: how many nodes, and
+     * Delete every file, folder, discard note and open cell's row of a session, as ONE transaction, and say what went: how many nodes, and
      * the bytes of its files as stored, read in the same transaction as the delete.
      * @param session the session
      */
     async forgetSessionSized(session: string): Promise<{ nodes: number; bytes: number }> {
         const db = await this.open();
-        const tx = db.transaction([NODES, BLOBS, LOST], "readwrite");
+        const tx = db.transaction([NODES, BLOBS, LOST, CELLS, BEFORE], "readwrite");
         const nodes = tx.objectStore(NODES);
         const all = await done(nodes.index("session").getAll(session)) as AgentNode[];
         let bytes = 0;
         for (const n of all) { if (n.kind === "file") bytes += n.size; if (n.blob) tx.objectStore(BLOBS).delete(n.blob); nodes.delete([session, n.path]); }
+        // The session's open cells go with it: their rows, and the copies they kept.
+        const before = tx.objectStore(BEFORE);
+        for (const r of await done(before.index("session").getAll(session)) as BeforeRow[]) {
+            if (r.kept && r.orig) tx.objectStore(BLOBS).delete(r.orig);
+            before.delete([session, r.scope, r.path]);
+        }
+        const cells = tx.objectStore(CELLS);
+        for (const k of await done(cells.index("session").getAllKeys(session))) cells.delete(k);
         const lost = tx.objectStore(LOST);
         for (const k of await done(lost.index("session").getAllKeys(session))) lost.delete(k);
         await committed(tx);
@@ -327,24 +431,64 @@ export class AgentFiles {
     }
 
     /**
-     * What one cell's scope touched, read in one transaction: every file it changed or removed, as it found it and as it
-     * is now. STUB.
+     * What one cell's scope touched, read in one transaction: every file it changed, made or removed, in path order, as it
+     * first found it and as it is now. A before side has its bytes only while they are still stored (a kept copy, or the
+     * original still stored under some path); a file past the bounds has its size and version only.
      * @param session the session
      * @param scope the scope the cell's commits named
      */
     async cellRead(session: string, scope: string): Promise<CellTouched[]> {
-        void session; void scope;
-        return [];
+        const db = await this.open();
+        const tx = db.transaction([BEFORE, NODES, BLOBS]);
+        const rows = await done(tx.objectStore(BEFORE).index("scope").getAll([session, scope])) as BeforeRow[];
+        const out: CellTouched[] = [];
+        for (const r of rows) {
+            const b: CellSide = { existed: r.existed, size: r.size };
+            if (r.version) b.version = r.version;
+            if (r.orig) { const blob = await done(tx.objectStore(BLOBS).get(r.orig)) as Blob | undefined; if (blob) b.blob = blob; }
+            const n = (await done(tx.objectStore(NODES).get([session, r.path])) as AgentNode | undefined) ?? null;
+            const after: CellSide = { existed: n?.kind === "file", size: n?.kind === "file" ? n.size : 0 };
+            if (n?.kind === "file") {
+                if (n.version) after.version = n.version;
+                if (n.blob) { const blob = await done(tx.objectStore(BLOBS).get(n.blob)) as Blob | undefined; if (blob) after.blob = blob; }
+            }
+            out.push({ path: r.path, before: b, after, shared: r.shared });
+        }
+        return out.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
     }
 
-    /** Drop one scope's rows and the before copies it kept, in one transaction. STUB. */
+    /**
+     * Drop one scope's rows and the before copies only it kept, in one transaction: the cell ended. A copy another scope's
+     * row still holds stays.
+     * @param session the session
+     * @param scope the scope
+     */
     async cellDrop(session: string, scope: string): Promise<void> {
-        void session; void scope;
+        const db = await this.open();
+        const tx = db.transaction([BEFORE, CELLS, BLOBS], "readwrite");
+        const before = tx.objectStore(BEFORE);
+        const rows = await done(before.index("scope").getAll([session, scope])) as BeforeRow[];
+        for (const r of rows) before.delete([session, scope, r.path]);
+        tx.objectStore(CELLS).delete([session, scope]);
+        for (const r of rows) {
+            if (!r.kept || !r.orig) continue;
+            const left = await done(before.index("orig").count([session, r.orig]));
+            if (!left) tx.objectStore(BLOBS).delete(r.orig);
+        }
+        await committed(tx);
     }
 
-    /** Drop every scope's rows and kept copies: the document that held them open is gone. Returns how many rows went. STUB. */
+    /** Drop every scope's rows and kept copies, across sessions, in one transaction: the document that held the cells open
+     *  is gone. Returns how many rows went. */
     async cellDropAll(): Promise<number> {
-        return 0;
+        const db = await this.open();
+        const tx = db.transaction([BEFORE, CELLS, BLOBS], "readwrite");
+        const rows = await done(tx.objectStore(BEFORE).getAll()) as BeforeRow[];
+        for (const r of rows) if (r.kept && r.orig) tx.objectStore(BLOBS).delete(r.orig);
+        tx.objectStore(BEFORE).clear();
+        tx.objectStore(CELLS).clear();
+        await committed(tx);
+        return rows.length;
     }
 
     /** Note a discarded write, keeping at most {@link LOST_KEPT} per session (the oldest go). */

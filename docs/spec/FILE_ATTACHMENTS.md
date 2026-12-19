@@ -1450,8 +1450,9 @@ unmeasured).
   temp file beside it and renames it into place (H5; the host's PROTOCOL.md). So it costs the file's size on disk
   and in the worker, and it is bounded by H1's 64 MiB whole-file ceiling: a larger file answers `EFBIG` before a byte
   moves. The shelf (`/files/`) takes a write in chunks of at most 512 KiB and composes the new version from ranges
-  over stored chunks without copying bytes ("Writes"); it keeps a before copy only of a file under the diff's cap
-  (1 MiB), and a larger file gets its size and hash before and after, no copy. A program run through `ml.sh` writes
+  over stored chunks without copying bytes ("Writes"); it keeps a before copy only of a file of at most 1 MiB
+  (`BEFORE_FILE_MAX`), and of at most 8 MiB in all per cell (`BEFORE_CELL_MAX`); any other file gets its size before
+  and after and whether it changed (from its version), no copy and no hash. A program run through `ml.sh` writes
   the file itself: nothing of ours copies it and nothing undoes it (its snapshot is the host's question, "A cell's
   edits as diffs" below). So nothing built today makes a second copy of a file over 64 MiB.
 - What the rule constrains when the ceiling is raised or an undo is built. Each is to be measured by the host lane
@@ -1487,7 +1488,8 @@ at cell start against the file at cell end.
 - The model gets one line in the cell's result, never the diff:
   `edited a.py (+3 −1); wrote out.csv (new, 2.1 KB); deleted old.log`.
 - The person gets a collapsed `edited 2 files` row on the step that opens to the diff, in the sidebar and both
-  exports. A binary file, or one over a size cap, shows its size and hash before and after, no diff.
+  exports. A binary file, one past a cap below, or one another open cell also wrote ("also changed by another cell")
+  shows its size before and after and that it changed, no diff and no hash.
 
 **To measure first** (the Pyodide lane, through the coordinator): route A's Stop latency during a blocked read, the
 cost of one round trip, an `os.walk` and an `import` over a mounted real workspace, opening a file of several GB
@@ -1566,9 +1568,14 @@ the coordinator's value, Shane may override).
   action, and the run's banner a chip per mount. The model is told the mounts and their modes in one line. A cell's
   mount list names each mount by its real path, unscrubbed: a cell cannot expand `~`, and a path the model cannot open
   is worse than the username; everywhere else a path under the home is written as `~`.
-- The diff's cap. A text file of up to 1 MiB on both sides gets a diff, shown to 400 changed lines with "show all"
-  beyond; a larger or binary file gets its size and hash before and after. The shelf keeps a before copy only of files
-  under the cap, which also bounds what it holds during a cell. The row is collapsed and has no setting to turn it off.
+- The diff's cap. A text file of at most 1 MiB on both sides, whose differing region (after the lines common to both
+  ends are set aside) is at most `DIFF_MAX_LINES` (400) lines on each side, gets a diff, collapsed to its changes with
+  context; any other file gets its size before and after and whether it changed. There is no second cap: one file's
+  diff is at most 2·`DIFF_MAX_LINES` rows plus context. The shelf keeps a before copy only of a file of at most 1 MiB,
+  and at most 8 MiB per cell in all, which also bounds what the cell's close reads; past either, the file is
+  stat-only. A hidden path gets no row, no name and no size. Each side is masked whole before the two are compared,
+  never after, and line numbers are those of the file as the model reads it (after masking). The row is collapsed and
+  has no setting to turn it off.
 - Paths in an export. A real host path carries the person's username (`/Users/sb/...`), and the exports are shared.
   Both exports write the home directory as `~` (`~/git/window-ml/README.md`) by default, and say so in their header
   (`the home directory is written as ~`), since an export carries what the model saw (`docs/dev/export.md`) and a

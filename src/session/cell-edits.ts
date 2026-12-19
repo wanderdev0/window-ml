@@ -1,13 +1,15 @@
 // cell-edits.ts — what one Python cell changed under `/files/agent/`, as the model and the person are shown it
 // (FILE_ATTACHMENTS.md, "A cell's edits as diffs"): built from the store's before and after sides, each masked WHOLE first.
 
-import type { DiffRow } from "../diff";
-import type { FakedForm } from "../secret-fake";
+import { DIFF_MAX_LINES, collapse, diffLines, diffStat, type DiffRow } from "../diff";
+import { fakeSecretBytes, type FakedForm } from "../secret-fake";
+import { maskName, maskSecretBytes } from "../secret-mask";
+import { BEFORE_FILE_MAX } from "./agent-files";
 
 /** One side's bytes as the close read them, or why they were not read. */
 export interface EditSide { existed: boolean; size: number; bytes?: Uint8Array; why?: "large" | "budget" }
 
-/** One touched file, as the close hands it over: its path relative to `agent/`, both sides, and whether another writer touched it. */
+/** One touched file, as the close hands it over: its path relative to `/files/` (`agent/a.py`), both sides, and whether another writer touched it. */
 export interface EditInput { path: string; before: EditSide; after: EditSide; shared: boolean }
 
 /** Why a file shows its sizes only. */
@@ -31,13 +33,90 @@ export interface CellEdit {
 /** What a cell changed, in path order. */
 export interface CellEdits { files: CellEdit[] }
 
+/** True when two sides hold the same bytes (both read, same length, same content). */
+function sameBytes(a: EditSide, b: EditSide): boolean {
+    if (!a.bytes || !b.bytes || a.bytes.length !== b.bytes.length) return false;
+    for (let i = 0; i < a.bytes.length; i++) if (a.bytes[i] !== b.bytes[i]) return false;
+    return true;
+}
+
+/** True when `bytes` holds a NUL or is not valid UTF-8. Reads the real bytes, only to classify; nothing of them is returned. */
+function isBinary(bytes: Uint8Array): boolean {
+    if (bytes.includes(0)) return true;
+    try { new TextDecoder("utf-8", { fatal: true }).decode(bytes); return false; } catch { return true; }
+}
+
+/** A side's text as one form masks it: its bytes are COPIED, masked whole, then decoded. An absent side is "". */
+function maskedText(side: EditSide, mask: (b: Uint8Array) => unknown): string {
+    if (!side.existed || !side.bytes) return "";
+    const copy = side.bytes.slice();
+    mask(copy);
+    return new TextDecoder().decode(copy);
+}
+
+/** The full-file diff rows of two masked texts, or null when the differing middle is over `DIFF_MAX_LINES` on either side.
+ *  The common prefix and suffix lines are stripped linearly, the middle is diffed, its line numbers are offset by the
+ *  prefix, and the stripped lines come back as `same` rows, so the result is that of diffing the whole texts. */
+function diffRows(before: string, after: string): DiffRow[] | null {
+    const a = before.split("\n"), b = after.split("\n");
+    const max = Math.min(a.length, b.length);
+    let p = 0;
+    while (p < max && a[p] === b[p]) p++;
+    let s = 0;
+    while (s < max - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    const ma = a.slice(p, a.length - s), mb = b.slice(p, b.length - s);
+    if (ma.length > DIFF_MAX_LINES || mb.length > DIFF_MAX_LINES) return null;
+    const rows: DiffRow[] = [];
+    for (let i = 0; i < p; i++) rows.push({ kind: "same", text: a[i], a: i + 1, b: i + 1 });
+    // An empty middle side is no lines at all (joining [] would read as one empty line).
+    if (ma.length === 0) mb.forEach((t, i) => rows.push({ kind: "add", text: t, b: p + i + 1 }));
+    else if (mb.length === 0) ma.forEach((t, i) => rows.push({ kind: "del", text: t, a: p + i + 1 }));
+    else for (const r of diffLines(ma.join("\n"), mb.join("\n"))) {
+        if (r.kind === "same") rows.push({ ...r, a: r.a + p, b: r.b + p });
+        else if (r.kind === "del") rows.push({ ...r, a: r.a + p });
+        else if (r.kind === "add") rows.push({ ...r, b: r.b + p });
+    }
+    const ta = a.length - s, tb = b.length - s;
+    for (let i = 0; i < s; i++) rows.push({ kind: "same", text: a[ta + i], a: ta + i + 1, b: tb + i + 1 });
+    return rows;
+}
+
+/** Whether the hide rule hides `path`: anything but exactly `false`, a throw included. */
+function isHidden(hidden: (path: string) => boolean, path: string): boolean {
+    try { return hidden(path) !== false; } catch { return true; }
+}
+
 /**
- * A cell's edits from what its close read. A hidden path is left out whole: no name, size or diff. Before and after are
- * each masked whole, then diffed; a binary side, or one over `DIFF_MAX_LINES` lines, gives sizes only. STUB.
+ * A cell's edits from what its close read. A hidden path (the rule answers anything but `false`) is left out whole: no
+ * name, size or diff, and so is a file unchanged or absent on both sides. Each side is masked WHOLE on a copy of its
+ * bytes, once per form (the fakes for the model's counts, `*` for the person's rows), then diffed on the lines that
+ * differ; a shared, large, over-budget or binary file, or a differing middle over `DIFF_MAX_LINES` lines, gives sizes only.
  * @param inputs the touched files
  * @param o the session's forms with their fakes, and the hide rule over paths relative to `/files/`
+ * @returns the edits in path order
  */
 export function cellEdits(inputs: readonly EditInput[], o: { forms: readonly FakedForm[]; hidden: (path: string) => boolean }): CellEdits {
-    void inputs; void o;
-    return { files: [] };
+    const files: CellEdit[] = [];
+    for (const inp of [...inputs].sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0))) {
+        if (isHidden(o.hidden, inp.path)) continue;
+        const { before, after } = inp;
+        if (!before.existed && !after.existed) continue;
+        if (before.existed && after.existed && sameBytes(before, after)) continue;
+        const edit: CellEdit = { path: maskName(inp.path, o.forms), change: !before.existed ? "new" : !after.existed ? "deleted" : "edited" };
+        if (before.existed) edit.before = before.size;
+        if (after.existed) edit.after = after.size;
+        const sides = [before, after].filter((x) => x.existed);
+        const stat = inp.shared ? "shared"
+            : sides.some((x) => x.why === "large" || x.size > BEFORE_FILE_MAX) ? "large"
+            : sides.some((x) => x.why === "budget" || !x.bytes) ? "budget"
+            : sides.some((x) => x.bytes && isBinary(x.bytes)) ? "binary" : undefined;
+        if (stat) { edit.stat = stat; files.push(edit); continue; }
+        const fake = diffRows(maskedText(before, (b) => fakeSecretBytes(b, o.forms)), maskedText(after, (b) => fakeSecretBytes(b, o.forms)));
+        const star = diffRows(maskedText(before, (b) => maskSecretBytes(b, o.forms)), maskedText(after, (b) => maskSecretBytes(b, o.forms)));
+        if (!fake || !star) { edit.stat = "lines"; files.push(edit); continue; }
+        edit.model = diffStat(fake);
+        edit.rows = collapse(star);
+        files.push(edit);
+    }
+    return { files };
 }

@@ -354,7 +354,7 @@ test("UPGRADE: a database the version-1 code wrote opens under the new store at 
         assert.ok(db.objectStoreNames.contains("before"), "before store");
         for (const s of ["nodes", "blobs", "lost"]) assert.ok(db.objectStoreNames.contains(s), s);
     } finally { db.close(); }
-    await store.commit("s", [put("a.txt", "changed")], { scopes: ["A"] });
+    await store.commit("s", [put("a.txt", "changed")], { hidden: () => false, scopes: ["A"] });
     assert.equal(await (await store.cellRead("s", "A"))[0].before.blob.text(), "alpha");
 });
 

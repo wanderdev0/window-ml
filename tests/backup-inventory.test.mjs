@@ -203,7 +203,7 @@ test("a storage key nobody classified is caught, and so is a stale entry", () =>
 
 // --- the run-made files' store (the cell's before rows live in it) ---
 
-test("ml-agent-files is an other store a backup never carries: a cell's before copies are scratch and the files go by the archive", () => {
+test("ml-agent-files is an other store a backup never carries: a cell's before copies are scratch", () => {
     const s = OTHER_STORES.find((x) => x.name === "ml-agent-files");
     assert.ok(s, "ml-agent-files is listed in OTHER_STORES");
     assert.equal(s.backup, "never");

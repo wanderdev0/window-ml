@@ -371,7 +371,7 @@ test("a masked value spanning lines: each row's number is the line in the file a
     for (const piece of [...BIG.split("\n"), "abc123secret"]) assert.ok(!out.includes(piece), `no ${piece}`);
     const real = f.rows.filter((x) => x.kind !== "gap");
     assert.ok(real.some((x) => x.kind === "del") && real.some((x) => x.kind === "add"));
-    assert.ok(real.some((x) => x.text.startsWith("cert=") || x.text.startsWith("small=")) || true);
+    assert.ok(real.some((x) => x.text.startsWith("cert=")), "a line holding a masked value is among the rows, so its number is checked below");
     for (const x of real) {
         if (x.kind === "add" || x.kind === "same") assert.equal(x.b, lineOf(seenAfter, x.text), `b of ${x.kind} ${JSON.stringify(x.text)}`);
         if (x.kind === "del" || x.kind === "same") assert.equal(x.a, lineOf(seenBefore, x.text), `a of ${x.kind} ${JSON.stringify(x.text)}`);
