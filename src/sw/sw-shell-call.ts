@@ -259,9 +259,6 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
         const started = (h: ShellHost, id: string, keepOnStop: () => void): void => {
             if (ctx.lease === false) return;
             const leaseMs = r.expectMs ?? SH_LEASE_MS, startedMs = Date.now();
-            // Read now, so the detached answer goes out on the timer's own tick: an await there let the call's own answer win the race.
-            let wake = false;
-            void wakesOnFinish(ctx.runId).then((w) => { wake = w; }, () => { /* unknown: no wake promised */ });
             timer = setTimeout(() => {
                 const settled = new Promise<TaskOutcome>((done) => { settleTask = (a) => done(taskOutcomeOf(a)); });
                 const task = detachTask(ctx.runId, { tool: "ml.sh", startedMs, leaseMs, expectMs: r.expectMs ?? null, ref: { kind: "sh" }, what: r.argv.join(" "), step: ctx.seq, exec: {
@@ -275,7 +272,7 @@ export async function shRun(ctx: ShCallContext, args: readonly unknown[]): Promi
                 } });
                 keepOnStop();   // a Stop of the turn stops the turn, not a detached task: the model cancels it with `task cancel`
                 recordRunLog(ctx.runId, { subsystem: "shell", kind: "detached", reason: r.expectMs !== undefined ? "expected" : "default", ms: leaseMs, detail: { seq: ctx.seq, id: task, program: r.argv[0] ?? "" } });
-                resolve({ error: detachedText(task, leaseMs, r, wake), code: "Detached", task });
+                void wakesOnFinish(ctx.runId).then((wake) => resolve({ error: detachedText(task, leaseMs, r, wake), code: "Detached", task }));
             }, leaseMs);
         };
         void runCall(ctx, r, started).then((a) => {
