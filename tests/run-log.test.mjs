@@ -373,7 +373,7 @@ test("the model's view of a consent task-ask ended record has no end, the person
     assert.equal(mine[0].detail.end, "ask-lost", "positive control: the record keeps end");
     const seen = currentLogRecords(mine);
     assert.deepEqual(seen.map((r) => r.detail), [{ kind: "fetch" }, { kind: "fetch", seq: 6 }, { id: "t0a1b2c", end: "kept" }], "only the task-ask record's end is left out");
-    assert.equal((await log.forRun("abc123"))[0].detail.end, "ask-lost", "the stored record is not changed by the model's view");
+    assert.equal(mine[0].detail.end, "ask-lost", "the records passed in are not changed by the model's view: it deletes from its own copy");
     const snap = snapshotCurrent({ run: { id: "abc123" }, messages: [], recorded: [], log: mine, now: 20 });
     assert.ok(!snap.log.text.includes("ask-lost"), "nor on the greppable text");
 });
