@@ -100,7 +100,8 @@ test("HALTING: dyn requests spend the pointer reads' budget; past it each is ref
 
 const HT = { timeout: 60000 };
 const TOOLS_URL = "http://host/api/v1/tools/";
-const EXEC_URL = "http://host/api/v1/tools/id/srv1/execute";
+/** A bundle's execute endpoint. */
+const execUrl = (id) => `http://host/api/v1/tools/id/${id}/execute`;
 const SPECS = [{ id: "srv1", name: "Search", meta: { description: "" }, specs: [{ name: "search", description: "Search.", parameters: { type: "object", properties: { q: { type: "string" }, n: { type: "number" } } } }] }];
 /** The exec's answer: its returned value, the isolated-world note after it dropped. */
 const answerOf = (text) => parsed(String(text).split("\n\n(Ran in an isolated world")[0]);
@@ -112,27 +113,28 @@ const answerOf = (text) => parsed(String(text).split("\n\n(Ran in an isolated wo
  * ends the turn there, `onEnd(bg, hash)` runs, and the person's follow-up turn takes the rest.
  * @returns the exec's result text (a list for a list), the asks seen, and every execute request's body
  */
-async function isoRun(js, { functionSurface = true, decide = () => true, result = "R", onBg, flips = [], onEnd, tap } = {}) {
+async function isoRun(js, { functionSurface = true, decide = () => true, result = "R", onBg, flips = [], onEnd, tap, specs = SPECS } = {}) {
     const asked = [];
     const scripts = Array.isArray(js) ? js.map((x) => (x === END ? { end: true } : { name: "exec", script: () => x, world: "isolated" })) : [{ name: "exec", args: { js, world: "isolated" } }];
     const r = await runOn("userScripts", scripts, {
         ...(onEnd ? { onEnd } : {}),
         between: (i, { bg }) => { tap?.(i, bg); if (typeof flips[i] === "boolean") bg.setSync({ functionSurface: flips[i] }); },
         fetches: [],
-        bodies: { [TOOLS_URL]: JSON.stringify(SPECS), [EXEC_URL]: JSON.stringify({ tool_id: "srv1", name: "search", result }) },
-        types: { [TOOLS_URL]: "application/json", [EXEC_URL]: "application/json" },
-        configExtra: { commanderServerTools: ["srv1"], functionSurface },
+        bodies: { [TOOLS_URL]: JSON.stringify(specs), ...Object.fromEntries(specs.map((b) => [execUrl(b.id), JSON.stringify({ tool_id: b.id, name: "search", result })])) },
+        types: { [TOOLS_URL]: "application/json", ...Object.fromEntries(specs.map((b) => [execUrl(b.id), "application/json"])) },
+        configExtra: { commanderServerTools: specs.map((b) => b.id), functionSurface },
         ...(onBg ? { onBg } : {}),
         onStep: async (bg, ev) => {
             for (const a of ev.asks ?? []) {
                 if (a.state !== "pending" || asked.some((x) => x.id === a.id)) continue;
                 asked.push(a);
-                const d = await decide(a);
+                const d = await decide(a, bg);
                 if (d !== null) void bg.send({ type: "SET_APPROVAL", payload: { runId: ev.id, seq: ev.seq, ask: a.id, decision: d } });
             }
         },
     });
-    const sent = r.bg.calls.filter((c) => c.url === EXEC_URL).map((c) => c.body);
+    const urls = new Set(specs.map((b) => execUrl(b.id)));
+    const sent = r.bg.calls.filter((c) => urls.has(c.url)).map((c) => c.body);
     return { text: Array.isArray(js) ? r.results : r.results[0], asked, sent };
 }
 
@@ -231,6 +233,30 @@ test("HOST: the top-level offer is the one the run was assembled with: a flip of
         for (const o of offers) assert.deepEqual(o, offers[0], `built ${built}: every request offers what the first did`);
         for (const n of SURVEY) assert.equal(offers[0].includes(n), !built, `built ${built}: ${n} ${built ? "left" : "stays in"} the offer`);
     }
+});
+
+test("HOST: the switch turned off while an exec's first call is asked: its second call gets the off sentence, with no card and nothing sent", HT, async () => {
+    const js = `const out = []; for (const q of ["a", "b"]) { try { out.push(await ml.dynamicTools.srv1.search({ q })); } catch (e) { out.push(e.message); } } return out;`;
+    // The person turns the setting off while the first call's card is up, then allows that card.
+    const { text, asked, sent } = await isoRun(js, { decide: (_a, bg) => { bg.setSync({ functionSurface: false }); return true; } });
+    assert.deepEqual(answerOf(text), ["R", ISO_OFF()], text);
+    assert.equal(asked.length, 1, "no card for the call made after the switch went off");
+    assert.equal(JSON.stringify(sent), JSON.stringify([{ name: "search", arguments: { q: "a" }, stream: true }]), "only the first call was sent");
+});
+
+test("HOST: a 10,000-character bundle id asks by subscript; an id sharing its first 64 characters is Denied, with no card and nothing sent", HT, async () => {
+    const LONG = `b${"x".repeat(9_999)}`;
+    const NEAR = `${LONG.slice(0, 64)}y`;
+    const specs = [{ ...SPECS[0], id: LONG }];
+    const js = `const out = []; for (const id of [${JSON.stringify(NEAR)}, ${JSON.stringify(LONG)}]) { try { out.push(await ml.dynamicTools[id].search({ q: id.length })); } catch (e) { out.push([e.code, e.message]); } } return out;`;
+    const { text, asked, sent } = await isoRun(js, { specs });
+    const v = answerOf(text);
+    assert.equal(LONG.length, 10_000);
+    assert.deepEqual(v[0], ["Denied", `ml.dynamicTools: ${JSON.stringify(`${LONG.slice(0, 64)}.search`)} is not one of this run's tools`], text);
+    assert.equal(v[1], "R", text);
+    assert.equal(asked.length, 1, "one card, for the exact id");
+    assert.equal(asked[0].facts.bundle, LONG, "the card names the whole id");
+    assert.equal(JSON.stringify(sent), JSON.stringify([{ name: "search", arguments: { q: 10_000 }, stream: true }]), "only the exact id's call was sent");
 });
 
 test("HOST: a registered value in the tool's answer reaches the script as the session's fake", HT, async () => {
