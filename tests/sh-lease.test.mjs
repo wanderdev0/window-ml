@@ -532,6 +532,32 @@ test("task is a builtin the worker runs, offered nothing outside the run: not ga
     assert.deepEqual({ gated: t.gated, citable: t.citable, realm: t.realm, cardLine: t.cardLine }, { gated: false, citable: false, realm: "worker", cardLine: null });
 });
 
+/** A registered value whose characters no header or filler holds: any of them in a masked tail is a fragment. */
+const CUT_ALPHABET = "§¶¤¦©®°±µ";
+const CUT_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const cutLeaks = (t) => [...t].some((c) => CUT_ALPHABET.includes(c));
+
+test("task tail on a shell call cuts where it splits no registered value, at the asked tail's 8 KiB", T, async () => {
+    const { IDBFactory } = (await import("node:module")).createRequire(import.meta.url)("fake-indexeddb");
+    globalThis.indexedDB = new IDBFactory();
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { forPerson } = await import("../src/sw/sw-scrub.ts");
+    _setRegistryForTest([{ name: "CUT_SEC", value: CUT_VALUE }]);
+    try {
+        for (const d of [1, 8, CUT_VALUE.length - 1]) {
+            const runId = `run-peek-cutat-${d}`;
+            // One line: the 8192-character cap's window starts `d` characters into the value.
+            const out = `${"a".repeat(9000)}${CUT_VALUE}${"b".repeat(8192 - CUT_VALUE.length + d)}\n`;
+            const { host, task } = await detachedPeeking(runId, () => peekOf(out));
+            try {
+                const t = forPerson(textOf(await taskAction(runId, { op: "tail", id: task, lines: 1 })));
+                assert.ok(!cutLeaks(t), `d=${d}: the tail carries no fragment: ${JSON.stringify(t.slice(0, 120))}`);
+                assert.match(t, /b{20}/, "the tail is there");
+            } finally { host.finish(); await endTasks(runId); }
+        }
+    } finally { _setRegistryForTest([]); delete globalThis.indexedDB; }
+});
+
 // --- the turn's end leaves a task running; session release and archive end it (rule 4b) ---
 
 /** Settle a turn as the run host does: close the inbox, then `closeTurnTasks`. */

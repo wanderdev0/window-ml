@@ -490,6 +490,35 @@ test("ExecTail keeps the last EXEC_TAIL_BYTES characters and shows the last line
     assert.equal(new ExecTail().lines(3, 100), "console: nothing printed yet");
 });
 
+/** A registered value whose characters no header or filler holds: any of them in a masked tail is a fragment. */
+const CUT_ALPHABET = "§¶¤¦©®°±µ";
+const CUT_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const cutLeaks = (t) => [...t].some((c) => CUT_ALPHABET.includes(c));
+
+test("a detached exec's tails cut where they split no registered value: the detached answer's and `task tail`'s, at exec's 500 characters", T, async () => {
+    const { _setRegistryForTest: setReg } = await import("../src/sw/sw-secret-registry.ts");
+    const { forPerson } = await import("../src/sw/sw-scrub.ts");
+    setReg([{ name: "CUT_SEC", value: CUT_VALUE }]);
+    try {
+        for (const d of [1, 8, CUT_VALUE.length - 1]) {
+            const { runId, tabId } = fresh();
+            const x = leased({ runId, tabId, expectMs: 40, onStream: () => {} });
+            await wait(5);
+            // One line: the 500-character cap's window starts `d` characters into the value.
+            x.ctl().stream(`${"a".repeat(600)}${CUT_VALUE}${"b".repeat(500 - CUT_VALUE.length + d)}`);
+            try {
+                const r = await x.p;
+                assert.ok(r.detached, "detached");
+                const told = forPerson(r.detached.text);
+                assert.ok(!cutLeaks(told), `d=${d}: the detached answer's tail carries no fragment: ${JSON.stringify(told.slice(-120))}`);
+                const tailed = forPerson(String(await taskAction(runId, { op: "tail", id: r.detached.id })));
+                assert.ok(!cutLeaks(tailed), `d=${d}: task tail carries no fragment: ${JSON.stringify(tailed.slice(-120))}`);
+                assert.match(tailed, /b{20}/, "the tail is there");
+            } finally { x.settle({ result: "done" }); await wait(30); }
+        }
+    } finally { setReg([]); }
+});
+
 // --- what the person's task list says it runs (the summary) ---
 
 const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");

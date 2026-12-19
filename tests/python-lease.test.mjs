@@ -486,6 +486,34 @@ test("task tail on a cell the offscreen document no longer runs answers 'It has 
     await done(c);
 });
 
+/** A registered value whose characters no header or filler holds: any of them in a masked tail is a fragment. */
+const CUT_ALPHABET = "§¶¤¦©®°±µ";
+const CUT_VALUE = "§¶¤¦©®°±µ§¶¤¦©®°";
+const cutLeaks = (t) => [...t].some((c) => CUT_ALPHABET.includes(c));
+
+test("a detached cell's tails cut where they split no registered value: the detached answer's at 500 characters and `task tail`'s at 8 KiB", T, async () => {
+    const { _setRegistryForTest } = await import("../src/sw/sw-secret-registry.ts");
+    const { forPerson } = await import("../src/sw/sw-scrub.ts");
+    _setRegistryForTest([{ name: "CUT_SEC", value: CUT_VALUE }]);
+    try {
+        for (const d of [1, 8, CUT_VALUE.length - 1]) {
+            // One line each: the cap's window starts `d` characters into the value.
+            tailAnswer = { running: true, text: `${"a".repeat(600)}${CUT_VALUE}${"b".repeat(500 - CUT_VALUE.length + d)}\n` };
+            const c = await detached();
+            try {
+                const told = forPerson(c.r.text);
+                assert.ok(!cutLeaks(told), `d=${d}: the detached answer's tail carries no fragment: ${JSON.stringify(told.slice(-120))}`);
+                assert.match(told, /b{20}/, "the detached answer has a tail");
+                tailAnswer = { running: true, text: `${"a".repeat(9000)}${CUT_VALUE}${"b".repeat(8192 - CUT_VALUE.length + d)}\n` };
+                const a = await taskAction(c.runId, { op: "tail", id: c.r.id, lines: 1 });
+                const tailed = forPerson(a.content);
+                assert.ok(!cutLeaks(tailed), `d=${d}: task tail carries no fragment: ${JSON.stringify(tailed.slice(0, 120))}`);
+                assert.match(tailed, /b{20}/, "the tail is there");
+            } finally { tailAnswer = { running: true, text: "" }; await done(c); }
+        }
+    } finally { _setRegistryForTest([]); tailAnswer = { running: true, text: "" }; }
+});
+
 // --- Stop and the turn's end ---
 
 test("a Stop while the cell is attached sends PY_CANCEL for it", T, async () => {
