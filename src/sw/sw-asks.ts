@@ -26,6 +26,7 @@ import { recordRunLog } from "./sw-run-log";
 import { forStored } from "./sw-scrub";
 import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn } from "../ask-site";
+import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
 
 /** What the consumer gets back. `waitedMs` is the wall-clock time the call waited, which its result says: a reading
@@ -55,10 +56,6 @@ export function deadlineNote(limitMs: number, raised: boolean): string {
         ? `not answered before this cell's time limit (${limit}) was near; nobody declined it`
         : `not asked: this cell's time limit (${limit}) was too near to wait for an answer; nobody declined it`;
 }
-
-/** The most asks one step may raise. Each waits for the person in turn, so a script looping over a call would otherwise
- *  stack cards without end; past it the call is refused without one. */
-export const MAX_ASKS_PER_STEP = 64;
 
 /** The reason a step's call is refused past {@link MAX_ASKS_PER_STEP}. */
 export const LIMIT_REFUSED = `this step already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one step`;
@@ -324,9 +321,6 @@ export interface TaskAskRun {
  *  settles the showing one when it does. `closed`: its run's task asks ended (the run is not hosted here any more), so a
  *  queued ask settles as the showing one did, `ended` with no `taskEnd`, and none shows. */
 interface TaskAskState { showing: boolean; queue: (() => void)[]; rest: boolean; count: number; closing?: StepAsk; ended?: TaskEndKind; closed?: true; ender?: (end: TaskEndKind) => void }
-
-/** The most task asks one run may have waiting for the person at once, across its tasks: a refused one is not waiting. */
-export const MAX_WAITING_TASK_ASKS = 8;
 
 /** The reason a detached task's call is refused past its own {@link MAX_ASKS_PER_STEP}. */
 export const TASK_LIMIT_REFUSED = `this task already asked ${MAX_ASKS_PER_STEP} times; make fewer calls that need approval in one task`;

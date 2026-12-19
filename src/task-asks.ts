@@ -127,3 +127,150 @@ function isTaskAsk(a: unknown): a is HeldTaskAsk {
     const t = r.task as Record<string, unknown> | null | undefined;
     return !!t && typeof t === "object" && typeof t.id === "string" && !!t.id && Number.isSafeInteger(t.step) && (t.step as number) >= 0;
 }
+
+/** The most asks one step may raise. Each waits for the person in turn, so a script looping over a call would otherwise
+ *  stack cards without end; past it the call is refused without one. */
+export const MAX_ASKS_PER_STEP = 64;
+
+/** The most task asks one run may have waiting for the person at once, across its tasks: a refused one is not waiting. */
+export const MAX_WAITING_TASK_ASKS = 8;
+
+// --- the card (slice 2b): what it reads before it draws ---
+
+/**
+ * The seq a task ask's card answers under: `task.seq`, the key the worker holds the ask by (`${runId}:${seq}#${id}`,
+ * sw-asks.ts). The ONE place the card reads it. Never derived from `task.step`: the step a cell detached from need not
+ * be the seq its later call arrived under, and an answer under a wrong seq names another gate. Absent or malformed, the
+ * card draws with no buttons.
+ * @param ask the held ask
+ * @returns a whole non-negative seq, or undefined
+ */
+export function taskSeqOf(ask: HeldTaskAsk): number | undefined {
+    const seq = (ask.task as { seq?: unknown }).seq;
+    return typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined;
+}
+
+/** What the card draws: `waiting` offers the buttons; `expired` keeps the card and its expiry line with none (the card's
+ *  own timer passed `expiresAt`, and the worker's timeout has not landed yet); the rest as {@link TaskAskLook}. */
+export type TaskCardLook = "waiting" | "expired" | TaskAskLook;
+
+/**
+ * What the card draws for a task ask on a surface that can answer it. Lost only when the run is not live, never on a
+ * timer: past `expiresAt` a live run's card keeps its place with no buttons, and its outcome comes from the worker's event
+ * alone, so the card never states an outcome the worker has not written.
+ * @param ask the held ask
+ * @param at whether its run is live here, the time, and whether the card's own expiry timer has fired (a latch: a clock
+ *  set backwards afterwards does not bring the buttons back)
+ * @returns what to draw
+ */
+export function taskCardLook(ask: HeldTaskAsk, at: { live: boolean; now: number; expired: boolean }): TaskCardLook {
+    if (ask.state !== "pending") return taskAskLook(ask, at);
+    if (!at.live) return "lost";
+    const due = typeof ask.expiresAt === "number" && Number.isFinite(ask.expiresAt) ? ask.expiresAt : undefined;
+    return at.expired || (due !== undefined && at.now >= due) ? "expired" : "waiting";
+}
+
+const p2 = (n: number): string => String(n).padStart(2, "0");
+const dayOf = (ts: number): string => { const d = new Date(ts); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+
+/**
+ * A time on the card: `HH:MM` on the day it is read, with its date (`YYYY-MM-DD HH:MM`) on another day.
+ * @param ts the time (epoch ms)
+ * @param now when it is read
+ */
+export function taskClock(ts: number, now: number): string {
+    const d = new Date(ts);
+    const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    return dayOf(ts) === dayOf(now) ? hm : `${dayOf(ts)} ${hm}`;
+}
+
+/** The card's header (docs/spec/ASYNC_CALLS.md, "The card"). */
+export const TASK_ASK_HEADER = "An earlier cell is asking for approval";
+
+/** The card's three buttons' tips, through `cursorTipOn` (docs/spec/ASYNC_CALLS.md, "The card"). */
+export const TASK_ASK_TIPS = {
+    approve: "Run this call. The cell carries on.",
+    deny: "Refuse this call. The cell gets an error it can handle, and carries on.",
+    rest: "Refuse this call and any later call from this cell that would ask you. Calls your policies allow still run, and other tasks are not affected.",
+} as const;
+
+/**
+ * The card's subline: the per-turn step the cell detached from, and when.
+ * @param ask the held ask
+ * @param now when it is read
+ */
+export function taskAskSubline(ask: HeldTaskAsk, now: number): string {
+    return `Detached from step ${ask.task.localStep} at ${taskClock(ask.task.detachedAt, now)}. It kept running and has reached a call that needs you.`;
+}
+
+/**
+ * The card's expiry line, from the ask's own `expiresAt` (its call's arrival plus `ASK_WAIT_MS`, set once by the worker):
+ * a queued ask shown late names its own time, never now plus five minutes. None without a well-formed `expiresAt`.
+ * @param ask the held ask
+ * @param now when it is read
+ */
+export function taskAskExpiryLine(ask: HeldTaskAsk, now: number): string | null {
+    const at = ask.expiresAt;
+    if (typeof at !== "number" || !Number.isFinite(at)) return null;
+    return `If no one answers by ${taskClock(at, now)}, this call does not run.`;
+}
+
+/** The longest delay `setTimeout` holds; a longer one fires at once. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * Arm a card's expiry timer: one timer, `fire` called once at `at`. A delay past what `setTimeout` holds is clamped and
+ * re-checked when it fires, so a far `expiresAt` never fires early. Already past, `fire` is called at once.
+ * @param at the expiry (epoch ms)
+ * @param now the clock
+ * @param fire called once, at expiry
+ * @param timers the timer functions (tests pass their own)
+ * @returns a clear, for the card's cleanup (unmount, settle)
+ */
+export function armTaskExpiry(at: number, now: () => number, fire: () => void,
+    timers: { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (h: never) => void } = globalThis as never): () => void {
+    let handle: unknown;
+    let done = false;
+    const check = (): void => {
+        if (done) return;
+        const left = at - now();
+        if (left <= 0) { done = true; fire(); return; }
+        handle = timers.setTimeout(check, Math.min(left, MAX_TIMER_MS));
+    };
+    check();
+    return () => { if (!done && handle !== undefined) timers.clearTimeout(handle as never); done = true; };
+}
+
+/** The tail of each counted line, by cause: what refused the calls without asking the person. */
+const REFUSED_WHY = {
+    rest: { one: "A later call from this cell was", many: "later calls from this cell were", why: ", because you denied its remaining asks." },
+    option: { one: "A call from this cell was", many: "calls from this cell were", why: ": it was detached to refuse anything that needs approval." },
+    waiting: { one: "A call from this cell was", many: "calls from this cell were", why: `: the run already had ${MAX_WAITING_TASK_ASKS} calls waiting for your answer.` },
+    task: { one: "A call from this cell was", many: "calls from this cell were", why: `: this cell had already asked ${MAX_ASKS_PER_STEP} times.` },
+} as const;
+
+/**
+ * The counted lines of a task's calls refused without a card (`refused`), one per task per cause, in the order each
+ * first appeared; a later refusal updates its line's count. A `limit` carrying `refusedCount` is the task's closing record
+ * past its {@link MAX_ASKS_PER_STEP} and counts that many; a `limit` without it is the run's
+ * {@link MAX_WAITING_TASK_ASKS} waiting bound and counts one. `refusedCount` on another cause is ignored. An ask the person
+ * was shown, and an unknown cause, draw no counted line.
+ * @param asks the held asks of one step
+ * @returns the lines
+ */
+export function taskRefusedLines(asks: readonly HeldTaskAsk[]): string[] {
+    const counts = new Map<string, { cause: keyof typeof REFUSED_WHY; n: number }>();
+    for (const a of asks) {
+        if (a.state !== "denied") continue;
+        const count = a.refusedCount;
+        const cause = a.refused === "rest" || a.refused === "option" ? a.refused
+            : a.refused === "limit" ? (typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? "task" : "waiting")
+            : undefined;
+        if (!cause) continue;
+        const key = `${a.task.id}\u0000${cause}`;
+        const c = counts.get(key) ?? { cause, n: 0 };
+        c.n += cause === "task" ? count! : 1;
+        counts.set(key, c);
+    }
+    return [...counts.values()].map(({ cause, n }) => { const w = REFUSED_WHY[cause]; return n === 1 ? `${w.one} refused without asking you${w.why}` : `${n} ${w.many} refused without asking you${w.why}`; });
+}

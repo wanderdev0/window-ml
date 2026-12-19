@@ -1587,7 +1587,7 @@ html[data-calm] .appr-note svg { color: inherit; }
 .astep-ask-done.no { color: var(--err); }
 .appr-btn { font-size: 0.82em; font-weight: 700; padding: 3px 12px; border-radius: 6px; border: 1px solid; cursor: pointer; background: none; }
 .appr-btn.yes { color: var(--accent-fg); background: var(--ok); border-color: var(--ok); }
-.appr-btn.no { color: var(--err); border-color: var(--err); }
+.appr-btn.no, .appr-btn.task-ask-rest { color: var(--err); border-color: var(--err); }
 /* DELIBERATE, not alarming — in the reading view. A solid green against an outlined red reads as a traffic light:
    the loudest thing on a page of prose, carrying a claim the card cannot make, since most approvals are routine.
    What the control must keep either way is that the two answers are TOLD APART instantly and that neither is the one
@@ -1605,8 +1605,8 @@ html[data-calm] .appr-btn.yes { color: var(--bg); background: var(--fg); border-
    against this card — technically drawn, effectively invisible, which on one of two answers to a consent question
    is the wrong thing to be. WCAG's non-text minimum is 3:1; this lands near 5.8:1 and is still plainly the quieter
    of the pair, because Approve is FILLED. `tests/e2e/chat-web.spec.mjs` measures it rather than trusting the eye. */
-html[data-calm] .appr-btn.no { color: var(--fg-dim); border-color: var(--fg-dim); }
-html[data-calm] .appr-btn.no:hover { color: var(--fg); border-color: var(--fg-dim); background: var(--panel-2); }
+html[data-calm] .appr-btn.no, html[data-calm] .appr-btn.task-ask-rest { color: var(--fg-dim); border-color: var(--fg-dim); }
+html[data-calm] .appr-btn.no:hover, html[data-calm] .appr-btn.task-ask-rest:hover { color: var(--fg); border-color: var(--fg-dim); background: var(--panel-2); }
 .appr-btn:hover { filter: brightness(1.08); }
 /* "Keep" (approve + remember): a hollow variant of the yes button so the plain Approve stays primary. */
 .appr-btn.yes.remember { background: none; color: var(--ok); }
@@ -3521,6 +3521,20 @@ html[data-focus] .action-verb { font-weight: 500; }
 .pause-badge { display: inline-block; min-width: 1.4em; margin-left: .3em; padding: 0 .35em; border-radius: 999px; background: var(--warn); color: var(--bg, #000); font: 600 .72em/1.5 var(--font-ui, system-ui); text-align: center; vertical-align: baseline; user-select: none; }
 .astep-approve.ask { position: relative; }
 .astep-approve.ask > .pause-badge { position: absolute; top: 8px; right: 10px; margin: 0; }
+/* A detached cell's ask (task-ask-card.tsx): a card at the bottom of the run. It slides in with transform and opacity
+   only, so nothing around it is laid out again, and it never takes focus. */
+.task-ask-card { animation: task-ask-in 220ms ease-out both; }
+@keyframes task-ask-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) { .task-ask-card { animation: none; } }
+/* A task card's subline (which step detached the cell, and when) and its expiry line (by when an answer must come). */
+.task-ask-sub, .task-ask-expiry { color: var(--fg-dim); font-size: 0.84em; }
+/* A task ask's settled line, and the counted line of calls refused without a card, on the step that detached the cell. */
+.task-ask-lines { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; }
+/* One task ask's settled line (how it was answered), and one counted line of calls refused without asking. */
+.task-ask-line, .task-ask-refused { color: var(--fg-dim); font-size: 0.84em; }
 /* The SAME flash a cited step gets — it is the same gesture, "show me the thing this is about" — and it follows
    `--cite`, so the confirmation of a click is the colour of the mark that was clicked. */
 @keyframes clinePulse { 0% { background: color-mix(in srgb, var(--cite) 40%, transparent); } 100% { background: transparent; } }

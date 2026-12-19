@@ -327,7 +327,7 @@ the coordinator before step 1 is built.
      - an unlisted id;
      - `load`.
    - **The ask.**
-     - It is judged and carded under the step that started the code, and counts toward `MAX_ASKS_PER_STEP` (`src/sw/sw-asks.ts`).
+     - It is judged and carded under the step that started the code, and counts toward `MAX_ASKS_PER_STEP` (`src/task-asks.ts`, enforced in `src/sw/sw-asks.ts`).
      - A grant from it covers only that exact `serverToolKey`. It mints no tab grant, so nothing a page could later present comes out of it.
      - The card shows the args the worker received, and the call performs exactly those.
    - **Detached code.** A call from a detached cell or a background task is refused until the detached-asks wiring is merged. The refusal is the ask path's, "no step of this run is running under that seq" (`sw-asks.ts`). A new sentence would go to the coordinator with its row. This lane builds no async mechanism.

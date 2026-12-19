@@ -39,6 +39,7 @@ import { isSettling, isYoung, noteSteps, noteStreamed } from "./step-settle";
 import { FoldRail } from "./fold-rail";
 import type { PauseSite } from "../code-block";
 import { AskList, pausedSites } from "./ask-card";
+import { TaskAskCards, TaskAskStepLines } from "./task-ask-card";
 import { ShCalls } from "./sh-calls";
 import { CALL_TITLE } from "../../tools/tool-params";
 import { justArrived, liveHandoff } from "./just-arrived";
@@ -710,6 +711,8 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
             {/* NESTED ASKS: calls made while this step ran that need the person (an ml.sh from an approved exec). Below
                 the step, open or not, like the step's own gate: a card for each waiting; the answered ones are the footer below them. */}
             <AskList st={st} hash={hash ?? undefined} live={live} />
+            {/* A DETACHED CELL'S ASKS once they no longer wait: their lines on the step that started the cell (task-ask-card.tsx). */}
+            {hash ? <TaskAskStepLines asks={(sessionMap.get(hash)?.taskAsks ?? []).filter((a) => a.task.step === st.step)} live={services().stillLive(hash)} /> : null}
         </div>
     );
 }
@@ -1188,6 +1191,8 @@ export function AgentRunView({ s }: { s: Session }) {
             {drawn.map(it => it.el)}
             {runLive ? <HeldLive ls={s.liveStream} final={s.liveLast} landed={(step) => callsLanded(s, step)} render={(ls, rest, leaving) => <LiveStream ls={ls} s={s} rest={rest} leaving={leaving} />} /> : null}
             <StartAskCard s={s} />
+            {/* A DETACHED CELL'S WAITING ASKS, below everything the run has done: it is asking now, whatever step it came from. */}
+            {s.taskAsks?.length ? <TaskAskCards asks={s.taskAsks} hash={s.hash} live={runLive} /> : null}
             <SiteWaitPrompt s={s} />
             {/* THE RUN SAYS HOW IT ENDED, or the transcript simply stops. A run that died without a terminal event
                 leaves nothing after its last step, so the page went on claiming it was running — and when the
