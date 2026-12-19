@@ -32,7 +32,7 @@ test("the pure line for the fixture is the one the rows below expect (guards the
     assert.equal(cellEditsLine(EDITS), LINE);
 });
 
-test("a worker python_exec whose offscreen answer carries edits: the content is the value, a blank line and the line, and no `edits` key is in the model's text, the step's stored result or the args", T, async () => {
+test("a worker python_exec whose offscreen answer carries edits: the content is the value, a blank line and the line, and no `edits` key is in the model's text, the step's stored result text or the args", T, async () => {
     const evs = [];
     const r = await wireRun(async () => {}, { calls: PY, onEvent: (e) => evs.push(e), pyAnswer: offscreenAnswer({ ok: true, value: 7, stdout: "" }) });
     const t = toolText(r);
@@ -45,7 +45,8 @@ test("a worker python_exec whose offscreen answer carries edits: the content is 
     assert.equal(done.length, 1, "the fixture: one finished python_exec step");
     assert.equal(typeof done[0].result, "string");
     assert.ok(done[0].result.includes(LINE), "the fixture: the stored result is the one with the line");
-    assert.ok(!("edits" in done[0]) && !JSON.stringify(done[0]).includes('"edits"'), JSON.stringify(done[0]));
+    // The step's own `edits` field is the person's (slice 3); the result text beside it holds only the line.
+    assert.ok(!done[0].result.includes('"edits"'), done[0].result);
 });
 
 test("a worker python_exec asks for its cell's edits: the PY_RUN carries `edits: true` (the answer reads edits only when asked, as offscreen does)", T, async () => {
