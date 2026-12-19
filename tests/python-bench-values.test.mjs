@@ -283,7 +283,11 @@ test("a DataFrame whose own repr is cut at its deadline leaves pandas' display o
         assert.equal(byName(listed).frame.repr, PY_VAR_REPR_FAILED, "positive control: its repr was cut");
         const r = await bench("print('OPTS', pd.get_option('display.max_colwidth'), pd.get_option('display.max_rows'))");
         assert.match(r.stdout, /OPTS 10 50000\b/, JSON.stringify(r));
-    } finally { await reset(); }
+    } finally {
+        // pandas' options outlive a reset: left at 50000 rows, a later row's 1000-row frame is drawn whole, not summarised.
+        await bench("import pandas as pd\npd.reset_option('display.max_rows')\npd.reset_option('display.max_colwidth')");
+        await reset();
+    }
 });
 
 test("a threading.Lock held by `with` inside a cut repr is released: the next cell acquires it", { skip, timeout: 180000, todo: GH_152375 }, async () => {
@@ -361,9 +365,11 @@ test("a container of ten million items is drawn within the bound, element by ele
 test("numpy and pandas are drawn by their own summarising repr, within the cap", { skip, timeout: 180000 }, async () => {
     const tStart = Date.now();
     const tBench = Date.now();
-    const r = await bench("import numpy as np, pandas as pd\ngrid = np.arange(24).reshape(4, 6)\nbig = np.zeros(10**7)\nframe = pd.DataFrame({'a': range(1000), 'b': range(1000)})");
+    const r = await bench("import numpy as np, pandas as pd\ngrid = np.arange(24).reshape(4, 6)\nbig = np.zeros(10**7)\nframe = pd.DataFrame({'a': range(1000), 'b': range(1000)})\nprint('ROWS', pd.get_option('display.max_rows'))");
     const benchMs = Date.now() - tBench;
     assert.equal(r.ok, true, JSON.stringify(r));
+    // An earlier row that raised max_rows and left it would have this frame drawn whole, past its deadline on a slow machine.
+    assert.match(r.stdout, /ROWS 60\b/, "pandas' display.max_rows is its default here");
     const v = byName(r);
     assert.match(v.grid.repr, /^array\(\[\[ ?0, +1, /);
     assert.match(v.big.repr, /^array\(\[0\., +0\./);
