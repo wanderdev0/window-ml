@@ -20,11 +20,13 @@ import { REVEALS_CAUSE, shCardLines, type ShCardLine, type ShFacts } from "../..
 import { isCallAsk } from "../../shell/sh-entries";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
+import { serverCardLines } from "../../tools/server-ask";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
     sh: "While it runs, this step wants to start a program:",
     put: "While it runs, this step wants to write a file you attached to this machine:",
+    server: "While it runs, this step wants to send data off this machine:",
 };
 
 /** How an answered ask reads on its line, by state. */
@@ -95,6 +97,10 @@ export function askLines(a: StepAsk): ShCardLine[] {
     }
     if (a.kind === "put") {
         try { return putCardLines(a.facts as unknown as PutFacts); } catch { /* facts of another shape: drawn as they are */ }
+    }
+    if (a.kind === "server") {
+        const lines = serverCardLines(a.facts);
+        if (lines) return lines;
     }
     return Object.entries(a.facts ?? {}).map(([label, v]) => ({ label, value: typeof v === "string" ? v : JSON.stringify(v) }));
 }
