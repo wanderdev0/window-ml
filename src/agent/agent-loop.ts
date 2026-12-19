@@ -178,6 +178,11 @@ export interface AgentLoopDeps {
      *  final and carried on its DONE event. Recorded beside the step, never read by a decision and never shown to the
      *  model. Omitted (a loop with no recorder outside the cell's realm, the page's) → the step has none: unknown. */
     cellFacts?(name: string, seq: number, approval: Approval | undefined): Promise<import("./cell-facts").CellFacts | undefined>;
+    /** Whether a page call of this turn met a crashed renderer (crash-latch.ts), asked after each call: the sentence the
+     *  model reads for the crash, or null. Once it answers, the step's calls not yet sent are answered
+     *  {@link CRASH_UNSENT_RESULT} and the turn ends after the step, however the tool surfaced the error (a verify that
+     *  failed silently included). Omitted (the page's loop) → no call ends a turn this way. */
+    pageCrashed?(): string | null;
 }
 
 /** Where in a tool call's dispatch a throw happened: the read-only try, the auto-approve decision, the doomed-action
@@ -542,6 +547,11 @@ function makeStreamFan(on: boolean | undefined, emit: (out: string, marks: [numb
 
 // Normalize an approval gate's return (boolean OR the rich contract) into a decision. Inlined (not
 // imported from approval.ts) so this module stays DOM/chrome-free for the standalone build.
+/** What the model reads for a call of the step that met a page crash, when the call was not sent: the turn ends after
+ *  that step (MOVE_RUN.md, "A crash ends the turn"). Model-read: no run of two spaces. */
+export const CRASH_UNSENT_RESULT = "Not run: this turn ended because the page in this run's tab crashed.";
+/** The summary of a turn a page crash ended, what the person reads where the answer would be. */
+export const CRASH_SUMMARY = "The page in this run's tab crashed, so the turn ended.";
 /** What the model reads for a call the run was stopped before or at the gate of: it never ran. */
 const CANCELLED_RESULT = "The user cancelled the run. Stop here and wait for their next instructions — do not retry this call.";
 /** A call Stop landed on while it RAN, which the loop no longer waits for. Its host may not be able to stop it (an
@@ -745,7 +755,13 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // clipped like the panel's copy, so an unpiped read still fits the context and a pipe is how to go further.
             // A whole that is gone fails the read with the store's reason, never the preview (POINTER_VALUES.md).
             const whole = slot === "out" && v.value && v.kind !== "table" && opts.readText ? await opts.readText(v.value) : undefined;
-            const src: TokenValue = whole != null ? { ...v, full: whole } : v;
+            // The model reads a stored whole MASKED, piped or not, so the header's size, the MORE count, the clip and its
+            // note, and every line a stage addresses are counted over the one text it is shown; a value across the raw
+            // clip point leaves no fragment. The blob stays as stored (code's read fakes it, ruling 133); a whole whose
+            // secrets cannot be read fails the read closed, as a pipe does.
+            const wm = whole != null && opts.pipeMask ? await opts.pipeMask(whole) : null;
+            if (wm?.failed) return { result: wm.text };
+            const src: TokenValue = whole != null ? { ...v, full: wm ? wm.text : whole } : v;
             const read = (p: string): string => whole != null ? clipOut(derefPipe(src, slot, p), UI_OUT_CAP) : derefPipe(src, slot, p);
             const head = `@tool:${v.id} (${nameOf(v)}${slot === "in" ? ", the call" : ""}) — ${describeToken(src)}${extraBeyondModel(src)}, ${when}.`;
             // A pipe's line stages read the source MASKED (`pipeMask`): run over the raw text, a stage that slices or
@@ -753,11 +769,14 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             // A source whose secrets cannot be read fails the read closed: no stage runs and no view is minted.
             const stages = pipeStages(pipe);
             const entry = stages.length && opts.pipeMask ? pipeEntry(src, slot, stages) : null;
-            const masked = entry?.rest.length ? await opts.pipeMask!(entry.text) : null;
+            // A pipe over the whole already masked reads that text; a cast's own text is masked here.
+            const fromWhole = wm != null && entry != null && entry.text === src.full;
+            const masked = entry?.rest.length ? (fromWhole ? wm : await opts.pipeMask!(entry.text)) : null;
             if (masked?.failed) return { result: masked.text };
             const piped = masked ? runPipe(masked.text, entry!.rest) : null;
             const text = piped == null ? read(pipe) : whole != null ? clipOut(piped, UI_OUT_CAP) : piped;
-            const took = masked && Object.keys(masked.counts).length ? { counts: masked.counts, key: masked.key, shown: shownCounts(text, masked.counts) } : undefined;
+            const take = masked ?? (wm && (!stages.length || fromWhole) ? wm : null);
+            const took = take && Object.keys(take.counts).length ? { counts: take.counts, key: take.key, shown: shownCounts(text, take.counts) } : undefined;
             // MINT a pointer for a PIPED view. A no-pipe read really is "no new data" — the header above already
             // names the source's id, so a second handle for identical bytes would just clutter the store (the
             // reason `dereference` is excluded from `citable`). A PIPE is the case that reasoning doesn't cover:
@@ -813,10 +832,12 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             if (!opts.readText) throw new Error("this run cannot read attached files.");
             const stored = await opts.readText(f.doc);
             const body = isTextFile(f) ? stored : fileSections(JSON.parse(stored) as PdfDoc);
-            // A pipe reads the file MASKED, as a pointer's pipe does (`pipeMask`), and fails closed the same way.
-            const masked = pipe.trim() && opts.pipeMask ? await opts.pipeMask(body) : null;
+            // The file is read MASKED, piped or not, as a stored whole is (`pipeMask`): masked before the clip, so a value
+            // across the clip point leaves no fragment, and a file whose secrets cannot be read fails closed.
+            const masked = opts.pipeMask ? await opts.pipeMask(body) : null;
             if (masked?.failed) return { result: masked.text };
-            const text = clipOut(pipe.trim() ? runPipe(masked ? masked.text : body, pipe) : body, UI_OUT_CAP);
+            const read = masked ? masked.text : body;
+            const text = clipOut(pipe.trim() ? runPipe(read, pipe) : read, UI_OUT_CAP);
             const took = masked && Object.keys(masked.counts).length ? { counts: masked.counts, key: masked.key, shown: shownCounts(text, masked.counts) } : undefined;
             const head = `${fileRef(f)} ${quoteName(f.name)}: attached by the person. ${fileKindSaid(f)}.`;
             return { result: `${head}\n\n${text}`, renderOut: derefRender(text), ...(took ? { scrubbed: took } : {}) };
@@ -1116,6 +1137,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
 
         const pendingImages: { image: string; label: string }[] = [];   // inline vision — injected after the step
         let stopRun = false;   // a gate resolved as CANCELLED (Stop) → exit after this step, even if the signal never aborted
+        let crashNote: string | null = null;   // a page call of this step met a crashed renderer → the rest are not sent, and the turn ends
         for (const call of msg.tool_calls) {
             const meta = byName.get(call.name);
             let args = (call.arguments || {}) as Record<string, unknown>;
@@ -1148,6 +1170,10 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 // result, and none of them runs.
                 approval = "cancelled";
                 result = CANCELLED_RESULT;
+            } else if (crashNote) {
+                // A page crash under an earlier call of this message: every call needs a result, and none of the rest is sent.
+                approval = "skipped";
+                result = CRASH_UNSENT_RESULT;
             } else if (!meta) {
                 result = `Error: no tool named "${call.name}".`;
             } else if (typeof call.arguments === "string" && call.arguments) {
@@ -1445,7 +1471,11 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
                 ? `\n[${left} step${left === 1 ? "" : "s"} left this turn: answer before it runs out, or say what is left undone.]`
                 : "";
             const appended = `${cutLine}${embedLine}${budgetLine}`;
-            const forModel = `${result}${appended && deps.scrubText ? deps.scrubText(appended, false) : appended}`;
+            // A crash this call met that its result does not say (a verify after the action, which fails silently) is said on
+            // it, so the history the next turn reads holds the crash.
+            const crashedNow: string | null = crashNote ? null : deps.pageCrashed?.() ?? null;
+            const crashLine = crashedNow && !result.includes(crashedNow) ? `\n\n[${crashedNow}]` : "";
+            const forModel = `${result}${appended && deps.scrubText ? deps.scrubText(appended, false) : appended}${crashLine}`;
             // The DONE event carries the clean `result` for the pretty Out AND — when a token line was appended —
             // `modelResult` (what the model ACTUALLY saw), so the log's raw view stays complete (the AGENTS rule).
             // Folded onto the In render — the slot that already shows the code, since a diff of it belongs
@@ -1459,6 +1489,7 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
             }
             deps.emit?.({ step, seq: s, tool: call.name, arguments: args, result, ...(tokenId ? { token: tokenId } : {}), ...(forModel !== result ? { modelResult: forModel } : {}), approval, renderIn: renderInWithDiff, renderOut: tr?.renderOut, feedback: tr?.feedback, elements: tr?.elements, reused: tr?.reused, ...(lastToolMs != null ? { toolMs: lastToolMs } : {}), ...(lastApproveMs != null ? { approveMs: lastApproveMs } : {}), ...(lastDispatchMs ? { dispatchMs: lastDispatchMs } : {}), ...(tr?.remoteMs ? { remoteMs: tr.remoteMs } : {}), ...(tr?.shCalls?.length ? { shCalls: tr.shCalls } : {}), ...(redactions ? { redactions } : {}), ...(tr?.strippedInside ? { strippedInside: tr.strippedInside } : {}), ...(cell ? { cell } : {}), ...(tr?.views?.length ? { views: tr.views } : {}) });   // DONE (patches the START)
             pushed(() => deps.pushToolResult(messages, call, forModel), { seq: s, tool: call.name, truncated: cutBeforeModel(tr?.renderOut) });
+            if (crashedNow) crashNote = crashedNow;
             if (tr?.image) pendingImages.push({ image: tr.image, label: tr.imageLabel || "screenshot" });
             // Multiple images from one call (look's overlay + no-overlay) → each becomes its own inline image.
             if (tr?.images) for (const im of tr.images) pendingImages.push({ image: im.image, label: im.label || "screenshot" });
@@ -1466,6 +1497,9 @@ export async function runAgentLoop(task: string, opts: AgentLoopOptions, deps: A
         // A gate was CANCELLED this step (Stop) — exit now as cancelled, even if the AbortSignal never fired
         // (the no-controller case the top-of-step check can't catch). The cancelled step's DONE already emitted.
         if (signal?.aborted || stopRun) return cancelled(step);
+        // A page crash ends the turn after its step: the model is asked for no further step, and the turn settles as one
+        // that ended (the run stays resumable and movable, MOVE_RUN.md). Its images are dropped: no step reads them.
+        if (crashNote) return { summary: CRASH_SUMMARY, steps: step, transcript, elements: [], pageCrashed: true, tokenRenders };
         // Inline vision: hand any screenshots this step captured to the model as a user turn, so the
         // next step reasons over the real pixels (the native `look` path; a text-only driver omits the dep).
         if (pendingImages.length) pushed(() => deps.pushToolImages?.(messages, pendingImages), {});
