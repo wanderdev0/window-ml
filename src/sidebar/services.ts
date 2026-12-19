@@ -78,6 +78,9 @@ export interface SidebarServices {
     acceptsFiles(session: string): boolean;
     /** Does that runtime read a PDF sent with a message (`capabilities.attachPdf`)? Read during render. */
     acceptsPdf(session: string): boolean;
+    /** Does this host carry a "Deny the rest" answer (`rest: true`) to the worker? Absent means no: the deck then draws
+     *  no rest answer, since a host that drops the field would send a plain deny under that label. Read during render. */
+    answersRest?(session: string): boolean;
     cancelSession(session: string): void;
     /** continue a run stopped at its step cap, or retry a failed one. `maxSteps` is a budget chosen for this
      *  continuation; omitted keeps the run's own. A retry never carries one — it is the same turn again. */

@@ -133,6 +133,30 @@ test("dereference: a source with a forged marker and no value is piped as it is:
     assert.deepEqual(both.hook[0].innerScrub?.counts, { [NAME]: 1 }, "only the real value is counted, not the forged marker beside it");
 });
 
+/** A GitHub token by shape, registered nowhere: only the model's text masks it. */
+const GH_TOKEN = `ghp_${"A1b2C3d4E5".repeat(3)}x9Y8z7`;
+const IN_KEY = "config-key-01";   // a registered value lying inside the config apiKey
+
+test("dereference: a source holding the apiKey, a token and a registered value inside the apiKey pipes the model's text; the key is the person's, the counts the model's", T, async () => {
+    const raw = `first line\nthe api key is ${sync.apiKey} here\nthe token is ${GH_TOKEN} here\nthe note is ${IN_KEY} here\n`;
+    await under(IN_KEY, async () => {
+        // The config hit covers the registered form inside the apiKey, so the model's counts and the person's differ.
+        const model = await forModel(raw), person = forPerson(raw);
+        assert.deepEqual(model.counts, { [NAME]: 1 }, "control: only the note's value is counted for the model; the person's view counts two");
+        assert.notEqual(model.text, person, "control: the two views differ");
+        const r = await derefRun(raw, "grep here");
+        for (const piece of [sync.apiKey.slice(-10), GH_TOKEN.slice(4, 14), GH_TOKEN, IN_KEY])
+            assert.ok(!r.sent[0].includes(piece), `the pipe met ${JSON.stringify(piece)}: ${JSON.stringify(r.sent[0])}`);
+        assert.ok(r.sent[0].includes(MARK), `the registered value's marker: ${JSON.stringify(r.sent[0])}`);
+        for (const [pipe, piece] of [[`grep -o '${sync.apiKey.slice(-8, -3)}'`, sync.apiKey.slice(-8, -3)], [`grep -o '${GH_TOKEN.slice(6, 12)}'`, GH_TOKEN.slice(6, 12)]]) {
+            const sliced = await derefRun(raw, pipe);
+            assert.ok(!sliced.sent[0].split("\n\n").slice(1).join("\n\n").includes(piece), `${pipe} found a slice: ${JSON.stringify(sliced.sent[0])}`);
+        }
+        assert.equal(r.hook[0].innerScrub?.key, person, "the record's key is the person's view of the raw source");
+        assert.deepEqual(r.hook[0].innerScrub?.counts, model.counts, "the counts are the model's text's");
+    });
+});
+
 test("dereference: a source with no registered value reads byte for byte as it does with no mask", T, async () => {
     const plain = `first line\nthe key is plain here\n${"filler\n".repeat(3)}`;
     for (const pipe of ["grep key", "grep -o 'pla'", "wc -c", "head 2 | sed 's/first/1st/'"]) {

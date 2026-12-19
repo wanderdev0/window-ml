@@ -1235,7 +1235,7 @@ export async function taskAction(runId: string, args: Record<string, unknown>): 
             t.waiter = (x) => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); resolve(x); };
         });
         if (o) return answered(t, `task ${t.id} ${o.status} after ${secs(Date.now() - t.startedMs)}: `, "", o.text, o.cuts);
-        const still = `task ${t.id} is still running after ${secs(Date.now() - t.startedMs)}; `;
+        const still = `task ${t.id} is still running, ${secs(Date.now() - t.startedMs)} after it started; `;
         if (ranOut && given > TASK_AWAIT_MAX_MS) {
             const next = t.exec.turnBound === true ? "It ends when you answer: await again if you need its result."
                 : await wakesOnFinish(runId) ? "If you need nothing else from this turn, end it: while this tab stays open its finish starts your next turn."

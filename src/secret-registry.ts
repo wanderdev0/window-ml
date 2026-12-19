@@ -186,9 +186,10 @@ const WRITTEN = new RegExp([/\[REDACTED(?::[A-Z0-9_]{1,40})?\]/.source, ...SHOWN
  * @param secrets the config fields' forms (`secretsOf`), or none
  * @param subs the registered forms (`registrySubs`)
  * @param tokens whether to match the GitHub token's shape
- * @returns the hits, unordered
+ * @returns the hits, unordered: the token's and the config's (`other`), and the registered forms' (`registered`), apart
+ *  so one scan serves both the model's text and the person's key ({@link scrubBoth})
  */
-function shapeHits(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean): ShapeHit[] {
+function hitsApart(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean): { other: ShapeHit[]; registered: ShapeHit[] } {
     const written: [number, number][] = [...text.matchAll(WRITTEN)].map((m) => [m.index, m.index + m[0].length]);
     // The markers are found left to right and never overlap: the last one starting before `i` is the only one that can hold it.
     const inMarker = (i: number): boolean => {
@@ -207,8 +208,22 @@ function shapeHits(text: string, secrets: readonly SecretSub[], subs: readonly R
         for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) if (!inMarker(i)) push(i);
     };
     for (const c of secrets) every(c.find, c.ci, (i) => hits.push({ start: i, end: i + c.find.length, put: c.put, name: "", rank: 1 }));
-    for (const r of subs) every(r.find, false, (i) => hits.push({ start: i, end: i + r.find.length, put: r.put, name: r.name, rank: 2 }));
-    return hits;
+    const registered: ShapeHit[] = [];
+    for (const r of subs) every(r.find, false, (i) => registered.push({ start: i, end: i + r.find.length, put: r.put, name: r.name, rank: 2 }));
+    return { other: hits, registered };
+}
+
+/**
+ * Every hit of every shape in a text, as {@link hitsApart} finds them, in one list.
+ * @param text the raw text
+ * @param secrets the config fields' forms, or none
+ * @param subs the registered forms
+ * @param tokens whether to match the GitHub token's shape
+ * @returns the hits, unordered
+ */
+function shapeHits(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens: boolean): ShapeHit[] {
+    const { other, registered } = hitsApart(text, secrets, subs, tokens);
+    return other.concat(registered);
 }
 
 /** A run of overlapping hits, merged: its span, and the markers it writes in span order. */
@@ -254,10 +269,22 @@ function mergeHits(hits: ShapeHit[]): Merged[] {
  * @returns the text, how many merged spans named each registered name, how many wrote the token's marker, and where
  *  each named marker landed in the returned text
  */
-export function scrubAll(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens = true): { text: string; counts: Record<string, number>; tokens: number; cuts: RedactionCut[] } {
+export function scrubAll(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[], tokens = true): Scrubbed {
+    return writeMerged(text, mergeHits(shapeHits(text, secrets, subs, tokens)));
+}
+
+/** What {@link scrubAll} returns: the text, the merged spans each registered name wrote, the token markers, the cuts. */
+export interface Scrubbed { text: string; counts: Record<string, number>; tokens: number; cuts: RedactionCut[] }
+
+/**
+ * A text with its merged spans replaced: each span's markers in order, the counts and the cuts.
+ * @param text the raw text
+ * @param merged from {@link mergeHits}
+ * @returns as {@link scrubAll}
+ */
+function writeMerged(text: string, merged: readonly Merged[]): Scrubbed {
     const counts: Record<string, number> = {};
     const cuts: RedactionCut[] = [];
-    const merged = mergeHits(shapeHits(text, secrets, subs, tokens));
     if (!merged.length) return { text, counts, tokens: 0, cuts };
     let out = "", pos = 0, tokenCount = 0;
     for (const g of merged) {
@@ -283,6 +310,21 @@ export function scrubAll(text: string, secrets: readonly SecretSub[], subs: read
 export function scrubRegistry(text: string, subs: readonly RegistrySub[]): { text: string; counts: Record<string, number>; cuts: RedactionCut[] } {
     const r = scrubAll(text, [], subs, false);
     return { text: r.text, counts: r.counts, cuts: r.cuts };
+}
+
+/**
+ * The model's text and the person's key of one raw text from ONE scan of it: {@link scrubAll} with the config, the
+ * registry and the token's shape, and {@link scrubRegistry} with the registry alone, each exactly as those return. The
+ * registered forms are found once and serve both.
+ * @param text the raw text
+ * @param secrets the config fields' forms (`secretsOf`)
+ * @param subs from `registrySubs`
+ * @returns `model` as scrubAll(text, secrets, subs), `person` as scrubRegistry(text, subs)
+ */
+export function scrubBoth(text: string, secrets: readonly SecretSub[], subs: readonly RegistrySub[]): { model: Scrubbed; person: { text: string; counts: Record<string, number>; cuts: RedactionCut[] } } {
+    const { other, registered } = hitsApart(text, secrets, subs, true);
+    const p = writeMerged(text, mergeHits(registered));
+    return { model: writeMerged(text, mergeHits(other.concat(registered))), person: { text: p.text, counts: p.counts, cuts: p.cuts } };
 }
 
 /**
