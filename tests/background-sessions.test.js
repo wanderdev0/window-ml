@@ -979,6 +979,17 @@ test("an extension frame's utility FETCH_LLM (the HUD summary) sends no register
     assert.deepEqual(messages, sent, "the asker's messages are as they were");
 });
 
+test("a page-composed request's registered value split by whitespace is sent as one [REDACTED], the whitespace around it kept", T, async () => {
+    const { bg, bodies } = utilityWorld();
+    await flush();
+    const split = `${SECRET.value.slice(0, 6)}\n  ${SECRET.value.slice(6)}`;
+    const r = await bg.send({ type: "FETCH_LLM", payload: { messages: [{ role: "user", content: `summarise: password ${split} \n done` }], extend: "utility", maxTokens: 48, think: false } }, { url: "chrome-extension://test/sidebar/sidebar.html" });
+    await flush();
+    assert.equal(r.data, "Lamp hunt", "the call was made");
+    const body = bodies.find((b) => b.includes("summarise"));
+    assert.equal(JSON.parse(body).messages.at(-1).content, "summarise: password [REDACTED] \n done");
+});
+
 test("a utility FETCH_LLM's tool call with OBJECT arguments sends no registered value, in a value or a key, and stays an object", T, async () => {
     const { bg, bodies } = utilityWorld();
     await flush();
