@@ -1781,8 +1781,11 @@ chrome.runtime.onConnect.addListener((port) => {
 // The chat page's local host: the cross-tab session index and each session's events (sw-sessions.ts).
 chrome.runtime.onConnect.addListener(serveSessionsPort);
 
-/** Abort a background-hosted run and close its open gates. Returns whether there was anything live to stop. */
-function cancelBackgroundRun(runId: string): boolean {
+/**
+ * Abort a background-hosted run and close its open gates. Returns whether there was anything live to stop.
+ * @param o `tasks`: also settle the waiting asks of the run's detached tasks, which a Stop leaves in place
+ */
+function cancelBackgroundRun(runId: string, o?: { tasks?: boolean }): boolean {
     // A start still waiting on the restore, the config or the start card has no controller yet: abort that
     // registration too, or this Stop is dropped and the run starts anyway.
     const starting = abortStart(runId);
@@ -1799,15 +1802,16 @@ function cancelBackgroundRun(runId: string): boolean {
     // undefined so the signal never aborts). A bare `false` there read as a DENY → the loop stepped on
     // forever ("auto-denied + can't Stop", the reported bug). A later SET_APPROVAL click finds no entry — a
     // harmless no-op. A detached TASK's ask (its descriptor carries `task`) is not the turn's: a Stop ends the turn only,
-    // never background work, so that ask stays and the task's own end settles it (docs/spec/ASYNC_CALLS.md).
+    // never background work, so that ask stays and the task's own end settles it (docs/spec/ASYNC_CALLS.md). `o.tasks` (a site that
+    // loses the agent level during a turn, which is not a Stop) settles those asks too.
     for (const [key, entry] of [...pendingApprovals]) {
-        if (key.startsWith(`${runId}:`) && !entry.descriptor.task) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); gates++; }
+        if (key.startsWith(`${runId}:`) && (o?.tasks || !entry.descriptor.task)) { pendingApprovals.delete(key); entry.resolve({ approved: false, cancelled: true }); gates++; }
     }
     return starting || !!ctl || gates > 0;
 }
 
 // A site's agent cancelled because the site lost the agent level while it ran (Q9) is stopped like the Stop button.
-configureStartApproval({ cancelRun: (runId) => { cancelBackgroundRun(runId); } });
+configureStartApproval({ cancelRun: (runId, o) => { cancelBackgroundRun(runId, o); } });
 
 // The chat page's commands reach the runs through these; everything else they need is the browser's (sw-sessions.ts).
 configureSessionCommands({

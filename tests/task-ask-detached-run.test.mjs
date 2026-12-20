@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { wireRun, wireCall, plain, OFFSCREEN, SITE } from "./ml-wire-harness.mjs";
+import { wireRun, wireCall, plain, OFFSCREEN, SITE, APPROVED_RUN_ID } from "./ml-wire-harness.mjs";
 import { fakeNativeHost } from "./fake-native-host.mjs";
 import { ML_READONLY_METHODS } from "../src/readonly-exec/policy.ts";
 import { MAX_ASKS_PER_STEP } from "../src/task-asks.ts";
@@ -30,7 +30,7 @@ const OTHER = "https://other.example/data.json";
  * A worker-built run whose first python_exec cell detaches and stays open. `later` is the model's script after the
  * detach (default: none, so the turn ends with "done"); `beforeModel(n, bg, first)` runs before the model's `n`th answer
  * with the detached cell's wire, while the turn is live.
- * @param o `beforeStart(wire, bg)` (runs in the cell before it starts, so before the lease detaches it), `holdGates` (a predicate on a step event: leave that step's approval gate waiting, which the harness answers by default), `idb` (an IndexedDB the run's worker stores in, its session kept, so a second worker can read it back), `tabs` beside the run's, `host` (fakeNativeHost), `first` (the model's calls before the cell), `beforeModel`, `later`, `onEvent`, `config` over the run's settings, `respond` for
+ * @param o `beforeStart(wire, bg)` (runs in the cell before it starts, so before the lease detaches it), `local` (storage.local, e.g. the site lists), `approveRun` (a start approval for the run, as a site-started run has: tests/ml-wire-harness.mjs), `holdGates` (a predicate on a step event: leave that step's approval gate waiting, which the harness answers by default), `idb` (an IndexedDB the run's worker stores in, its session kept, so a second worker can read it back), `tabs` beside the run's, `host` (fakeNativeHost), `first` (the model's calls before the cell), `beforeModel`, `later`, `onEvent`, `config` over the run's settings, `respond` for
  *   the server's own endpoints
  * @returns the run, the first cell's wire and a release for it, and every event its tab was sent
  */
@@ -50,7 +50,7 @@ async function detachedRun(o = {}) {
             await held;
             return;
         }
-    }, { calls, openTabs, ...(o.holdGates ? { holdGates: o.holdGates } : {}), ...(o.idb ? { idb: o.idb, keep: true } : {}), bodies: { [OTHER]: '{"n":42}', [SITE.url]: "the report", [`${SITE.url}?page=2`]: "page two" }, configExtra: { ...ON, ...(o.config ?? {}) }, ...(o.respond ? { respond: o.respond } : {}), onNative: (o.host ?? fakeNativeHost()).onNative, ...(o.beforeModel ? { beforeModel: (n, bg) => o.beforeModel(n, bg, first) } : {}), onEvent: (e) => { events.push(e); o.onEvent?.(e, bgOf); } });
+    }, { calls, openTabs, ...(o.holdGates ? { holdGates: o.holdGates } : {}), ...(o.approveRun ? { approveRun: o.approveRun } : {}), ...(o.local ? { local: o.local } : {}), ...(o.idb ? { idb: o.idb, keep: true } : {}), bodies: { [OTHER]: '{"n":42}', [SITE.url]: "the report", [`${SITE.url}?page=2`]: "page two" }, configExtra: { ...ON, ...(o.config ?? {}) }, ...(o.respond ? { respond: o.respond } : {}), onNative: (o.host ?? fakeNativeHost()).onNative, ...(o.beforeModel ? { beforeModel: (n, bg) => o.beforeModel(n, bg, first) } : {}), onEvent: (e) => { events.push(e); o.onEvent?.(e, bgOf); } });
     return { ...r, calls, first, release, events, closeTab: () => { openTabs.length = 0; r.bg.closeTab(SITE.id); }, taskAsks: () => events.filter((e) => e.kind === "agent-task-ask"), stepAsks: () => events.filter((e) => e.kind === "agent-step" && (e.asks ?? []).length) };
 }
 
@@ -232,7 +232,7 @@ test("TODAY: the person's Stop between turns (session.release) ends the run's de
 });
 
 // --- a Stop ends the turn, never a detached task: its waiting ask stays ---
-// The ruling (Shane, upheld by the coordinator): a Stop (CANCEL_RUN) ends the TURN only. A task ask is its task's, not the
+// The ruling: a Stop (CANCEL_RUN) ends the TURN only. A task ask is its task's, not the
 // turn's, so cancelBackgroundRun (background.ts) and the deny card's endRun (sw-run-host.ts) skip every pendingApprovals
 // entry whose descriptor carries `task`; an attached step's ask in the same run is still cancelled. What ends the task
 // itself settles its asks, as before: the task list's Stop and the run's release are rows here. The model's own `task`
@@ -358,6 +358,61 @@ test("after a Stop the run's release (session.release) still ends the task and s
     assert.notEqual(askStates(run).get(a), "pending", "the ask ended with the release");
     assert.ok(run.bg.runtimeSent.some((m) => m.type === "PY_CANCEL"), "the task was cancelled");
     assert.equal(run.bg.pyDeletes.at(-1)?.reason, "person");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("a site that loses the agent level during a turn is not a Stop: the run's waiting task ask settles, and no allow runs the call", T, async () => {
+    const approveRun = { runId: APPROVED_RUN_ID, tabId: SITE.id, origin: new URL(SITE.url).origin, scope: "agent", budget: 8, pageTurns: { allowed: 4, used: 0 }, bound: { budget: 8, gated: [], tools: {} }, ts: Date.now() };
+    let wired;
+    const run = await detachedRun({ approveRun, local: { ml_site_schema: 2, ml_site_always: [approveRun.origin], ml_site_agents: { [approveRun.origin]: "always" } }, holdGates: (e) => e.tool === "exec", config: { autoApproveReadonly: false }, later: [{ name: "exec", args: { js: "document.title = \"x\"" } }],
+        beforeModel: (n, bg, first) => { if (n === 1) wired = wireCall(bg, first, "fetch", [OTHER]); } });
+    assert.equal(run.hash, APPROVED_RUN_ID, "the run is the one the approval names");
+    await until(() => pendingTaskAsks(run).length === 1);
+    const [a] = run.taskAsks().filter((e) => e.ask.state === "pending");
+    const gates = () => run.bg.context.__mlRunStateForTest().pendingApprovals;
+    await until(() => gates() === 2);   // the task's ask, and the exec step's gate: the turn is live
+    const r = await run.bg.send({ type: "SITE_ACCESS", payload: { edit: { op: "agents", origin: new URL(SITE.url).origin, level: "off" } } }, { ...EXT });
+    assert.ok(r.data, JSON.stringify(r));
+    await until(() => pendingTaskAsks(run).length === 0);
+    assert.notEqual(askStates(run).get(a.ask.id), "pending", "the ask settled with the revoke");
+    assert.equal(gates(), 0, "both of the run's gates closed");
+    void run.bg.send({ type: "SET_APPROVAL", payload: { runId: run.hash, seq: a.ask.task.seq, ask: a.ask.id, decision: true } });
+    await sleep(100);
+    assert.ok((await wired).error, "the cell's call is refused");
+    assert.equal(run.bg.calls.filter((c) => c.url === OTHER).length, 0, "the allow ran nothing");
+    run.release();
+    await run.bg.context.__mlCancelAllRunsForTest();
+});
+
+test("End run on the arrival deny card closes the turn's attached gate and leaves a detached task's ask pending and answerable", T, async () => {
+    const ADMIN = "https://b.example/admin/users";
+    const deny = { id: "p-deny", scope: "global", consumer: "fetch", effect: "deny", source: "(c) => c.kind === \"fetch\" && c.url.startsWith(\"https://b.example/admin/\")", label: "No admin pages", origin: "person", created: 1760000000000 };
+    let wired;
+    const run = await detachedRun({ holdGates: (e) => e.tool === "exec", config: { autoApproveReadonly: false }, later: [{ name: "exec", args: { js: "document.title = \"x\"" } }],
+        local: { ml_policies_global: [deny], ml_site_always: [new URL(SITE.url).origin, "https://b.example"] },
+        beforeModel: (n, bg, first) => { if (n === 1) wired = wireCall(bg, first, "fetch", [OTHER]); } });
+    const gates = () => run.bg.context.__mlRunStateForTest().pendingApprovals;
+    await until(() => pendingTaskAsks(run).length === 1);
+    await until(() => gates() === 2);   // the task's ask, and the exec step's gate: the turn is live
+    const [t] = pendingTaskAsks(run);
+    // The tab lands on a page the policy denies while the turn waits at its gate: the arrival deny card goes up.
+    const sender = { tab: { id: SITE.id, url: ADMIN }, url: ADMIN, origin: "https://b.example", frameId: 0, documentId: "doc-b" };
+    run.bg.commit(SITE.id, { documentId: "doc-b", url: ADMIN });
+    void run.bg.send({ type: "CONTENT_READY" }, sender);
+    const card = () => run.events.filter((e) => e.kind === "agent-step").flatMap((e) => (e.asks ?? []).filter((a) => a.kind === "arrival-denied" && a.state === "pending").map((a) => ({ seq: e.seq, id: a.id })))[0];
+    await until(() => card());
+    const c = card();
+    void run.bg.send({ type: "SET_APPROVAL", payload: { runId: run.hash, seq: c.seq, ask: c.id, decision: false } });   // End run
+    await sleep(300);
+    assert.equal(run.bg.context.__mlRunStateForTest().controllers.includes(run.hash), false, "End run ended the turn");
+    assert.equal(gates(), 1, "of the run's gates End run closed the attached step's, and only it");
+    assert.deepEqual(pendingTaskAsks(run), [t], "the task's ask stays pending");
+    const ch = sessionChannel(run.bg, run.hash);
+    const res = await ch.answer(ch.pending().find((a) => a.id === t), "approve");
+    assert.equal(res.data?.resolved, true, JSON.stringify(res));
+    assert.equal((await wired).error, undefined, "the person's allow still runs the call");
+    assert.equal(run.bg.calls.filter((x) => x.url === OTHER).length, 1);
     run.release();
     await run.bg.context.__mlCancelAllRunsForTest();
 });

@@ -12,6 +12,9 @@ const { IDBFactory } = require("fake-indexeddb");
 
 export const plain = (x) => JSON.parse(JSON.stringify(x ?? null));
 const tick = () => new Promise((r) => setTimeout(r, 0));
+/** The id a run gets when `approveRun` is given. */
+export const APPROVED_RUN_ID = "5a".repeat(16);
+
 export const SITE = { id: 3, windowId: 1, active: true, url: "https://site.example/report", title: "Report" };
 /** The browser's facts for a message from the extension's offscreen document. */
 export const OFFSCREEN = Object.freeze({ id: "test", url: "chrome-extension://test/offscreen.html", origin: "chrome-extension://test" });
@@ -32,11 +35,13 @@ export const DATA_URL = "https://data.example/report.csv";
  *   `onStep(bg, event)` sees each step event on the run's tab (a nested ask arrives this way); `beforeModel(n, bg)` is
  *   awaited before the model's `n`th answer (from 0), so the turn stays live while it runs; `respond(fetchCall)` answers
  *   a fetch first when it returns a response (a server's tool endpoints); `openTabs` is the browser's tab list, which a
- *   row may empty to close the run's tab; `keep` saves the session, so a second worker over the same `idb` lists it
+ *   row may empty to close the run's tab; `keep` saves the session, so a second worker over the same `idb` lists it;
+ *   `approveRun` a start approval record (sw-start-approval.ts `StartApproval`) for the run, whose id the worker then mints
+ *   as `"5a" x 16` (`APPROVED_RUN_ID`), so the run is one a site started and `dropRevoked` can reach it
  * @returns the worker, the PY_RUN messages, the tool results the model was last handed, every model call's messages in
  *   order (`asked`), and the run's hash
  */
-export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, openTabs = [SITE], keep = false, pyAnswer, holdGates } = {}) {
+export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n", bodies = {}, mode = "readonly", url = DATA_URL, siteGate = true, calls: script, local, store = false, budgetMB, idb, pageAnswer, configExtra = {}, onNative, onStep, dialectInside, onPyDelete, files, onEvent, beforeModel, respond, openTabs = [SITE], keep = false, pyAnswer, holdGates, approveRun } = {}) {
     let turns = 0;
     const pyRuns = [];
     const calls = script ?? [
@@ -46,6 +51,7 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
     const toolResults = [];
     const asked = [];
     const bg = loadBackground({
+        ...(approveRun ? { session: { ml_start_approved: { [approveRun.runId]: approveRun } } } : {}),
         config: { ...config, ...(budgetMB == null ? {} : { valueStoreBudgetMB: budgetMB }), ...configExtra }, siteGate, openTabs, local,
         ...(onNative ? { onNative } : {}),
         ...(dialectInside ? { dialectInside } : {}),
@@ -81,6 +87,12 @@ export async function wireRun(cell, { body = "region,total\nnorth,12\nsouth,30\n
             return pageAnswer ? await pageAnswer(msg, bg) : { result: "" };
         },
     });
+    // `approveRun`: the start approval a page-started run carries (sw-start-approval.ts, seeded at load), which a run the worker built for the person has none of; the
+    // minted id is fixed to the record's so a site that loses the agent level during the turn reaches `dropRevoked`.
+    if (approveRun) {
+        const real = bg.context.crypto;
+        bg.context.crypto = { getRandomValues: (b) => { if (b.length === 16) { b.fill(0x5a); return b; } return real.getRandomValues(b); }, randomUUID: () => real.randomUUID(), subtle: real.subtle };
+    }
     const { hash } = await bg.context.__mlStartUserRunForTest(SITE.id, { task: "read the report", surface: "hud", ...(files ? { files } : {}) }, keep ? { keep: true } : undefined);
     for (let i = 0; i < 3000 && turns <= calls.length; i++) await tick();
     await new Promise((r) => setTimeout(r, 20));
