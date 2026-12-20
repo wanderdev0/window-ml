@@ -518,15 +518,16 @@ test("A7: a detach whose move fails leaves the ask in exactly one live place (ne
     const good = movingRun();
     try {
         await flushHost();
-        assert.ok(good.id, `the step ask has a gate (${good.myKey()})`);
+        const goodId = good.id;   // captured: the getter reads the pending gate's key, gone once answered
+        assert.ok(goodId, `the step ask has a gate (${good.myKey()})`);
         const pDetach = good.answer;
         good.start();
         const det = await Promise.race([pDetach, sleep(3000).then(() => ({ error: "the cell did not detach" }))]);
         assert.ok(det.detached, JSON.stringify(det));
         await flushHost();
         const after = asks.stepAsks(good.runId, good.seq) ?? [];
-        assert.equal(after.find((a) => a.id === good.id)?.state, "moved", `the step's copy settled moved (${JSON.stringify(after)})`);
-        assert.ok(good.taskEvents.some((e) => e.ask.id === good.id && e.ask.state === "pending"), `the task ask is pending (${JSON.stringify(good.taskEvents.map((e) => e.ask.state))})`);
+        assert.equal(after.find((a) => a.id === goodId)?.state, "moved", `the step's copy settled moved (${JSON.stringify(after)})`);
+        assert.ok(good.taskEvents.some((e) => e.ask.id === goodId && e.ask.state === "pending"), `the task ask is pending (${JSON.stringify(good.taskEvents.map((e) => e.ask.state))})`);
         assert.ok(pendingApprovals.has(good.myKey()), "the moved ask has one pending gate");
         resolveApproval(good.myKey(), { approved: true, source: "user" });
         const o = await good.onStep;
@@ -534,16 +535,17 @@ test("A7: a detach whose move fails leaves the ask in exactly one live place (ne
         await flushHost();
         assert.equal(pendingApprovals.has(good.myKey()), false, "the gate is gone after the answer");
         // A second answer (the same key again) does nothing.
-        resolveApproval(`${good.runId}:${good.seq}#${good.id}`, { approved: false, source: "user" });
+        resolveApproval(`${good.runId}:${good.seq}#${goodId}`, { approved: false, source: "user" });
         await flushHost();
-        assert.equal(good.taskEvents.filter((e) => e.ask.id === good.id && e.ask.state === "allowed").length, 1, "settled once");
+        assert.equal(good.taskEvents.filter((e) => e.ask.id === goodId && e.ask.state === "allowed").length, 1, "settled once");
     } finally { await good.cleanup(); }
 
     // The move's phase-2 surface throws: the ask must end up in ONE place and still be answerable there, once.
     const bad = movingRun();
     try {
         await flushHost();
-        assert.ok(bad.id, `the step ask has a gate (${bad.myKey()})`);
+        const badId = bad.id;   // captured: the getter reads the pending gate's key, gone once answered
+        assert.ok(badId, `the step ask has a gate (${bad.myKey()})`);
         failTaskEmit = true;
         const pDetach = bad.answer;
         bad.start();
@@ -551,19 +553,19 @@ test("A7: a detach whose move fails leaves the ask in exactly one live place (ne
         try { det = await Promise.race([pDetach, sleep(3000).then(() => ({ error: "the detach neither settled nor failed" }))]); } catch (e) { det = { error: String(e) }; }
         failTaskEmit = false;
         await flushHost();
-        const stepAfter = (asks.stepAsks(bad.runId, bad.seq) ?? []).find((a) => a.id === bad.id);
-        const taskPending = bad.taskEvents.some((e) => e.ask.id === bad.id && e.ask.state === "pending");
+        const stepAfter = (asks.stepAsks(bad.runId, bad.seq) ?? []).find((a) => a.id === badId);
+        const taskPending = bad.taskEvents.some((e) => e.ask.id === badId && e.ask.state === "pending");
         const withStep = stepAfter?.state === "pending" && !taskPending;
         const withTask = stepAfter?.state === "moved" && taskPending;
         const gateKey = bad.myKey();
         assert.ok(withStep || withTask, `after the failed move the ask is in exactly one place, never both and never neither: step copy ${JSON.stringify(stepAfter)}, task ask pending ${taskPending}, detach ${JSON.stringify(det)}`);
-        assert.equal(gateKey, `${bad.runId}:${bad.seq}#${bad.id}`, `one gate, under the ask's key (${gateKey})`);
+        assert.equal(gateKey, `${bad.runId}:${bad.seq}#${badId}`, `one gate, under the ask's key (${gateKey})`);
         // The single gate answers the call once, whichever place holds it.
         resolveApproval(gateKey, { approved: true, source: "user" });
         const o = await bad.onStep;
         assert.equal(o.state, "allowed", JSON.stringify(o));
         await flushHost();
         assert.equal(pendingApprovals.has(gateKey), false, "the gate is gone after the answer");
-        assert.equal(bad.taskEvents.filter((e) => e.ask.id === bad.id && e.ask.state === "allowed").length <= 1, true, "at most one settle");
+        assert.equal(bad.taskEvents.filter((e) => e.ask.id === badId && e.ask.state === "allowed").length <= 1, true, "at most one settle");
     } finally { failTaskEmit = false; await bad.cleanup(); }
 });
