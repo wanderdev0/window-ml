@@ -480,6 +480,11 @@ a model happens to write.
    run's transcript, rather than a quiet reset. A turn's end drops only the shared `full` worker's dict for the run.
 5. **Approval.** Dissolved with 1: state is data, and capability exists only at the call, judged per call.
 
+**The decimal context a restricted cell changes never reaches the next cell, whatever interrupts the cell.** The
+put-back of its flags and traps is recorded in a private slot no cell inside can reach and is finished by the next
+cell's wrapper before any of that cell's code runs. A Python snapshot or image of the interpreter, when one is built,
+is taken only while that slot is empty.
+
 **JS values reach Python the same way.** No `vars` parameter: `ml.state` read from Python through the callback, by
 copy, is the bridge, and a value too large to copy crosses as a pointer. One rule for every crossing: JSON or Arrow by
 copy, or a pointer, never a proxy. The run's namespace, seen from the worker, is a map from name to HANDLE, each pointing
