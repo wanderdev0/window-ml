@@ -791,3 +791,54 @@ test("in the tree, expanding and collapsing a folder is no step: Back stays disa
     await click(rowOf("attached"));
     assert.equal(navBtn("Back").disabled, true, "an expand or a collapse adds nothing to go back to");
 });
+
+test("a folder that vanished falls back to the root without a step: Back goes to the folder before it, not to the vanished one", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    filesMode.value = "list";
+    await mountPanel();
+    await click(listRow("attached"));
+    await click(listRow("sub"));
+    assert.ok(listRow("deep.txt"), "in attached/sub/");
+    await click(modeBtn("Tree"));
+    host.setFiles(KEY, [dir("attached", [file("a.txt"), file("b.txt"), file("c.txt")]), dir("agent", [])]);
+    store.filesChanged(KEY);
+    await flush(10);
+    await click(modeBtn("List"));
+    await flush(10);
+    assert.ok(listRow("attached") && !listRow("deep.txt"), "the list fell back to the root");
+    await click(navBtn("Back"));
+    await flush(10);
+    assert.ok(listRow("a.txt"), "Back goes to attached/, the folder before the vanished one");
+});
+
+test("a go from the path bar is a step: Back returns to the folder before it", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    filesMode.value = "list";
+    await mountPanel();
+    await editPath();
+    await typeInto("attached/sub");
+    await press("Enter");
+    await flush(10);
+    assert.ok(listRow("deep.txt"), "the path bar went to attached/sub/");
+    assert.equal(navBtn("Back").disabled, false, "the go is a step");
+    await click(navBtn("Back"));
+    await flush(10);
+    assert.ok(listRow("attached") && listRow("agent"), "Back returns to the root");
+});
+
+test("in the tree, Back opens the way to its folder again after a collapse", async () => {
+    await setup(TREE);
+    loadFilesOpen(prefs());
+    await mountPanel();
+    const goTo = async (path) => { await editPath(); await typeInto(path); await press("Enter"); await flush(10); };
+    await goTo("attached/sub");
+    assert.ok(rowOf("deep.txt"), "the path bar opened the way to attached/sub/");
+    await goTo("agent");
+    await click(rowOf("attached"));
+    assert.equal(rowOf("deep.txt"), undefined, "attached/ collapsed");
+    await click(navBtn("Back"));
+    await flush(10);
+    assert.ok(rowOf("deep.txt"), "Back opened the way to attached/sub/ again");
+});
