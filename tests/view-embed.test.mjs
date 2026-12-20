@@ -332,4 +332,8 @@ test("the Markdown export draws a bare `@view:` embed as the output its record n
     assert.match(md, /Ambra/, "the record's output is exported");
     assert.ok(md.includes(`⟨${viewNotInSession(forged)}⟩`), "the forged id is named as not in this session");
     assert.ok(!md.includes("⟨unresolved @tool:⟩"), "no empty unresolved citation");
+    // A session keyed `runtime:hash`: the record is found under the run's own hash, the part after the last colon.
+    const prefixed = serializeSession({ ...base, hash: `local:${RUN}`, steps, summary: `Here:\n\n![h](@view:${hex(r)})` }).md;
+    assert.match(prefixed, /Ambra/, "the record's output is exported under a prefixed session key");
+    assert.ok(!prefixed.includes("is not in this session"));
 });
