@@ -9,7 +9,7 @@
 
 import { CONSUMER_FIELDS, type FieldType, type PolicyTree, type TreeField } from "../readonly-exec/policy-lift";
 import { typeAt } from "../readonly-exec/policy-tree";
-import { tokenFlags, type CommandSpec, type FlagSpec, type PrimarySpec, type ProgramManifest } from "./program-manifest";
+import { flavoured, tokenFlags, type CommandSpec, type FlagSpec, type PrimarySpec, type ProgramManifest } from "./program-manifest";
 import { candidateManifests } from "./sh-call";
 
 /** Past this many atoms a tree's breadth is not derived and its proposal is refused (the plan's cap). */
@@ -193,11 +193,13 @@ export function programPin(tree: PolicyTree): boolean {
 // --- the breadth ---
 
 /** One warning: a flag or primary the tree may admit that runs a program, writes, reaches the network or names a
- *  path; or a path argument (or the cwd) outside the folders given, or a secret one. */
+ *  path; a path argument (or the cwd) outside the folders given, or a secret one; or a program the tree pins that no
+ *  manifest describes, whose effects are unannotated. */
 export type BreadthWarning =
     | { kind: "runner" | "writes" | "network" | "path-flag"; program: string; under: string[]; flag: string }
     | { kind: "outside-root"; where: "paths" | "cwd" }
-    | { kind: "secret-path" };
+    | { kind: "secret-path" }
+    | { kind: "unannotated"; program: string };
 
 /** What an sh tree admits, by dimension (the plan's derived block), or that it is past the atom cap. */
 export type ShBreadth =
@@ -270,24 +272,35 @@ function spellings(tree: PolicyTree, cmd: CommandSpec, flag: string): string[] |
     return [...tries].filter((t) => t.startsWith("-") && tokenFlags(cmd, t).flags.some((x) => x.name === flag));
 }
 
-/** The warnings for one admitted program's flags, walking the subcommands the tree may admit. */
-function flagWarnings(tree: PolicyTree, program: string, cmd: CommandSpec, under: string[], base: Env, reach: number, out: BreadthWarning[]): void {
-    const tokens: [string, FlagSpec | PrimarySpec][] = [...Object.entries(cmd.flags ?? {}), ...Object.entries(cmd.primaries ?? {})];
-    const depth = under.length + 1;
-    for (const [flag, spec] of tokens) {
-        const kinds = flagKinds(spec);
-        if (!kinds.length) continue;
-        const forms = spellings(tree, cmd, flag);
-        const admitted = forms === "undecided" || forms.some((form) => {
-            const witness: Witness = { list: keyOf(["argv"]), elem: form };
-            for (let k = depth; k <= reach + 1; k++) if (may(tree, fix(base, [[["argv", k], form]], { witness }))) return true;
-            return false;
-        });
-        if (admitted) for (const kind of kinds) out.push({ kind, program, under, flag });
+/**
+ * The warnings for one admitted program's flags, walking the subcommands the tree may admit. Each level is read as
+ * describeCall reads it: through `flavoured`, once for each flavour the manifest may run as (an overlay's flags are
+ * flags too), with its options from `start` on (argv[2] under an interpreted script's manifest) and its subcommand at
+ * any position from there, since options before a subcommand belong to the level above (`git -C /w diff`).
+ */
+function flagWarnings(tree: PolicyTree, m: ProgramManifest, cmd: CommandSpec, under: string[], base: Env, start: number, reach: number, out: BreadthWarning[]): void {
+    // Past the highest position the tree fixes every position is alike, so one past it, or `start`, stands for them all.
+    const last = Math.max(reach + 1, start);
+    const levels = m.flavours ? ([undefined, "gnu", "bsd"] as const).map((f) => flavoured(cmd, m, f)) : [cmd];
+    for (const level of levels) {
+        const tokens: [string, FlagSpec | PrimarySpec][] = [...Object.entries(level.flags ?? {}), ...Object.entries(level.primaries ?? {})];
+        for (const [flag, spec] of tokens) {
+            const kinds = flagKinds(spec);
+            if (!kinds.length) continue;
+            const forms = spellings(tree, level, flag);
+            const admitted = forms === "undecided" || forms.some((form) => {
+                const witness: Witness = { list: keyOf(["argv"]), elem: form };
+                for (let k = start; k <= last; k++) if (may(tree, fix(base, [[["argv", k], form]], { witness }))) return true;
+                return false;
+            });
+            if (admitted) for (const kind of kinds) out.push({ kind, program: m.program, under, flag });
+        }
     }
     for (const [name, sub] of Object.entries(cmd.subcommands ?? {})) {
-        const env = fix(base, [[["argv", depth], name]]);
-        if (may(tree, env)) flagWarnings(tree, program, sub, [...under, name], env, Math.max(reach, depth + 1), out);
+        for (let k = start; k <= last; k++) {
+            const env = fix(base, [[["argv", k], name]]);
+            if (may(tree, env)) flagWarnings(tree, m, sub, [...under, name], env, k + 1, Math.max(reach, k + 1), out);
+        }
     }
 }
 
@@ -316,7 +329,10 @@ export function deriveBreadth(tree: PolicyTree, manifests: Readonly<Record<strin
     const list = Object.values(manifests);
     const pins: [TreeField, string][] = [...program.values.map((v): [TreeField, string] => [["argv", 0], v]), ...admittedOn(tree, ["program", "path"]).values.map((v): [TreeField, string] => [["program", "path"], v])];
     for (const [field, value] of pins) {
-        for (const m of candidateManifests(value, list)) flagWarnings(tree, m.program, m.command, [], fix(EMPTY, [[field, value]]), reach, warnings);
+        const ms = candidateManifests(value, list);
+        // A program no manifest describes has effects nobody annotated: the card says so, as empty warnings read as narrow.
+        if (!ms.length) warnings.push({ kind: "unannotated", program: value });
+        for (const m of ms) flagWarnings(tree, m, m.command, [], fix(EMPTY, [[field, value]]), m.entrypoint ? 2 : 1, reach, warnings);
     }
     const seen = new Set<string>();
     for (let i = warnings.length - 1; i >= 0; i--) { const k = JSON.stringify(warnings[i]); if (seen.has(k)) warnings.splice(i, 1); else seen.add(k); }

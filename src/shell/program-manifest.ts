@@ -326,8 +326,9 @@ export function flavourOf(m: Pick<ProgramManifest, "program" | "flavours">, prog
 
 /** A command as one flavour reads it: the core's flags and that flavour's, its argument order, and both hardenings. A
  *  manifest without `flavours` is read as written; an undetected flavour reads the core with `optionsFirst`, and
- *  `other` the core (the call is then unknown). `stop` is internal: arguments after an operand are operands. */
-function flavoured(cmd: CommandSpec, m: ProgramManifest, f: Flavour | undefined): CommandSpec & { stop?: boolean } {
+ *  `other` the core (the call is then unknown). `stop` is internal: arguments after an operand are operands. describeCall
+ *  reads every level through it, and sh-breadth.ts reads each flavour's flags through it. */
+export function flavoured(cmd: CommandSpec, m: ProgramManifest, f: Flavour | undefined): CommandSpec & { stop?: boolean } {
     if (!m.flavours) return cmd;
     if (f !== "gnu" && f !== "bsd") return { ...cmd, optionsFirst: true };
     const o = cmd.flavour?.[f];
