@@ -32,7 +32,7 @@ const V = await import("../src/sw/policy-valid.ts");
 const PP = await import("../src/sw/policy-proposal.ts");
 const { settingFacts } = await import("../src/sw/sw-change-setting.ts");
 const RC = await import("../src/sw/run-payload-check.ts");
-const R = await import("../src/policy-refusal.ts").catch(() => ({}));
+const R = await import("../src/policy-refusal.ts");
 const D = await import("../src/sw/page-descriptor.ts");
 
 const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");

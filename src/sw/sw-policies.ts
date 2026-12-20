@@ -19,6 +19,7 @@ import { DEFAULT_RULE_WORDS, type HideEffect, type HideEntry } from "../files-hi
 import { validList, CONSUMERS, GLOBAL_POLICIES_KEY, POLICY_LABEL_MAX } from "./policy-valid";
 import { REVEALS_CAUSE, revealsText } from "../shell/sh-call";
 import { fetchKey, hostHasTrailingDot, policyHost } from "../fetch-canon";
+import { policyRefusal } from "../policy-refusal";
 
 /** Which kind of call a policy is about; a policy is only ever evaluated over calls of its own consumer. `sh` is
  *  `ml.sh` (docs/spec/SHELL.md), whose facts its own consumer builds. `setting` is `change_setting`
@@ -381,6 +382,17 @@ export function policyView(): { global: StoredPolicy[]; runs: { hash: string; po
     };
 }
 
+/** A consumer whose default row is drawn from its facts, not assumed: a probe call of its kind, whose effects say whether the free tier ever frees it. */
+const DEFAULT_PROBES: Partial<Record<PolicyConsumer, () => { effects: EffectsData }>> = {
+    page: () => pageToolFacts("https://probe.invalid", "probe", "0".repeat(64), null)!,
+};
+
+/** What the default row of a consumer says: `ask` when its probe call is never freed (what {@link judgeCall} answers a call no policy matches), `allow` otherwise and for a consumer with no probe. */
+function defaultEffectOf(consumer: string): PolicyEffect {
+    const probe = DEFAULT_PROBES[consumer as PolicyConsumer]?.();
+    return probe && !builtinFrees(probe.effects) ? "ask" : "allow";
+}
+
 /**
  * One session's effective policies as rows (sw-policy-view.ts), computed here beside {@link judgeCall} from the same lists.
  * @param hash the session's hash
@@ -394,7 +406,7 @@ export function sessionPolicies(hash: string, platform?: string): { rows: Policy
     // Unlike every other consumer, the four `files` defaults are shown in every session with no rule stored: they hold
     // files whether or not anyone wrote a rule, and a person reads here what is hidden (POLICIES.md, "Hiding files").
     const g = viewed(globals, "global"), s = viewed(session, "session");
-    return { rows: [...effectiveRows(input(scripts(globals)), input(scripts(session)), BUILTIN_POLICY), ...filesViewRows(g, s, platform)], builtin: BUILTIN_POLICY };
+    return { rows: [...effectiveRows(input(scripts(globals)), input(scripts(session)), BUILTIN_POLICY, defaultEffectOf), ...filesViewRows(g, s, platform)], builtin: BUILTIN_POLICY };
 }
 
 /** A list's `files` rules as the hide rule reads them, tagged with their layer. */
@@ -496,9 +508,14 @@ export function judgeCall(runId: string | undefined, consumer: PolicyConsumer, f
     // covers it (fetch-canon.ts).
     if ((consumer === "fetch" || consumer === "act") && typeof facts.url === "string" && hostHasTrailingDot(facts.url)) return { decision: undefined, broken };
     if (allow) return { decision: "allow", by: { ...allow }, broken };
-    if (free(facts.effects, boundFor(placement))) return { decision: "allow", by: "builtin", broken };
+    if (builtinFrees(facts.effects, placement)) return { decision: "allow", by: "builtin", broken };
     const gone = lapsedCover(runId, consumer, facts);
     return { decision: undefined, broken, ...(gone ? { lapsed: gone } : {}) };
+}
+
+/** Whether the built-in default frees a call of these effects at a placement: the last step of {@link judgeCall}, and what the session view's default rows read. */
+function builtinFrees(effects: EffectsData, placement: Parameters<typeof boundFor>[0] = "worker-survey"): boolean {
+    return free(effects, boundFor(placement));
 }
 
 /** What a `deny` or an `ask` policy decides over a call's former facts (`fetchFacts`, `actFacts`), when it did not match the current ones. */
@@ -776,7 +793,7 @@ export interface PageToolFacts extends Record<string, unknown> {
 /**
  * The facts of a call to a tool a page offered (docs/spec/FUNCTION_SURFACE.md, "The ask"). Its effects are `unknown`: no free tier frees it.
  * @param origin the origin that offered the tool: the worker's own reading of the sender, never a field the page said
- * @param tool the tool's name
+ * @param tool the tool's name, as the run holds it after the tool-name bound: the one the model was shown
  * @param descriptor its {@link pageToolDescriptor}: the hash over the description and parameters the person was shown and the model was sent
  * @param args the arguments, held as a JSON copy
  * @returns the facts, or null when there is no descriptor or the arguments are not JSON data (the call then asks)
@@ -801,8 +818,7 @@ export function pageToolPolicy(runId: string | undefined, facts: PageToolFacts |
     if (!facts) return { decision: "ask" };
     const j = judgeCall(runId, "page", facts);
     const by = j.by && j.by !== "builtin" ? j.by : undefined;
-    // Same wording shape as the `act` refusal in agent-host.ts, which is written inline there.
-    if (j.decision === "deny" && by) return { decision: "deny", label: by.label, text: `Refused by the policy "${by.label}", without asking: the call to the page tool ${JSON.stringify(facts.tool)} was not made. Do not retry it; the person set this rule.` };
+    if (j.decision === "deny" && by) return { decision: "deny", label: by.label, text: policyRefusal(by.label, `the call to the page tool ${JSON.stringify(facts.tool)}`) };
     if (j.decision === "allow" && by) return { decision: "allow", label: by.label };
     return by ? { decision: "ask", label: by.label } : { decision: "ask" };
 }
