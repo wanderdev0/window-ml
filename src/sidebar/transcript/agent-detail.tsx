@@ -664,7 +664,7 @@ export function ToolStep({ st, hash, slot }: { st: AgentStep; hash?: string; slo
                     {st.resumeResult ? <ResumeResultMark /> : null}
                     {st.neverStarted?.length ? <NeverStartedLine names={st.neverStarted} /> : null}
                     {inFlight ? null : <StrippedInside counts={st.strippedInside} />}
-                    {inFlight ? null : <StepEditsRow edits={st.edits} />}
+                    {inFlight ? null : <StepEditsRow edits={st.edits} viewKey={hash && st.seq != null ? stepKey(hash, st.seq) : undefined} />}
                     {st.feedback ? <FeedbackBlock fb={st.feedback} /> : null}
                     {/* The step's POINTER, when the run minted one — a first-class handle the model reads its
                         own outputs back through and can cite in an answer, which until now existed only in

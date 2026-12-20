@@ -193,7 +193,10 @@ test("a live holder's own write is not lost under a waiter that finds the lock o
 test("a lock with no record yet is waited for while it is young, and taken once its holder lets go", async () => {
     const f = tmpLedger(), lock = `${f}.lock`, gone = `${f}.released`;
     mkdirSync(lock);
-    const kid = spawn(process.execPath, ["--input-type=module", "-e", `const fs = await import("node:fs"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); fs.rmSync(${JSON.stringify(lock)}, { recursive: true, force: true }); fs.writeFileSync(${JSON.stringify(gone)}, String(Date.now())); setTimeout(() => {}, 2000);`], { stdio: ["ignore", "pipe", "inherit"] });
+    // The stamp is written BEFORE the lock goes: the waiter can acquire the moment rmSync lifts it, and a stamp written
+    // after the removal leaves a window where the waiter has entered and the file it reads does not exist yet (main
+    // run 50628040571, unit 1/3, ENOENT on ledger.json.released).
+    const kid = spawn(process.execPath, ["--input-type=module", "-e", `const fs = await import("node:fs"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); fs.writeFileSync(${JSON.stringify(gone)}, String(Date.now())); fs.rmSync(${JSON.stringify(lock)}, { recursive: true, force: true }); setTimeout(() => {}, 2000);`], { stdio: ["ignore", "pipe", "inherit"] });
     let entered = 0;
     withFileLock(lock, () => { entered = Date.now(); });
     assert.ok(entered >= Number(readFileSync(gone, "utf8")), `entered at ${entered}, before the young lock was let go`);
