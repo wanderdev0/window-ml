@@ -105,7 +105,7 @@ import { checkVerifyRequest, verifyAsked, verifyVerb, withoutPageVision, workerV
 import { topDocument } from "./worker-vision";
 import { capPageAnswer, capPageContext } from "./page-answer-caps";
 import { firstUserTurn } from "../agent/run-assembly";
-import { hostAsks, hostTaskAsks, raiseAsk, stepAsks, type StepAsk } from "./sw-asks";
+import { hostAsks, hostTaskAsks, raiseAsk, sendUnhostedTaskAsksTo, stepAsks, type StepAsk } from "./sw-asks";
 import { ARRIVAL_ASK, ARRIVAL_DENIED } from "../contract";
 import { arrivalAnsweredText, arrivalNoBackText, arrivalDeniedText, clickDeniedText, arrivalWaitingText, arrivalHold, arrivalLine, arrivalSettled, arrivalVerdict, clearArrival, holdArrival, judgeTurnStart, unfragmented, watchArrivals, watchBetweenTurns } from "./nav-arrival";
 import { adoptOnTab } from "./adopt-run";
@@ -181,6 +181,14 @@ onSessionRelease((runId) => {
     if (!end) return;
     taskAskHosts.delete(runId);
     end();
+});
+
+// A settle with no host (a new worker's, before any turn: a release, a row ended on its read-back) ends the old worker's
+// card in the session index only: no tab, no panel, no replay. A session the index no longer lists (deleted) is not made
+// again, and the event names no tab and no hosting, so the row keeps its page and who hosts it.
+sendUnhostedTaskAsksTo((runId, ev) => {
+    if (!sessionServer.index.get(runId)) return;
+    ingestSessionEvent({ ...ev, id: runId, ts: Date.now(), save: false, session: { hash: runId, turn: 0 } }, { trusted: true, hosts: false });
 });
 
 /**

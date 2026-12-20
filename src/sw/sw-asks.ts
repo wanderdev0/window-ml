@@ -350,6 +350,16 @@ const taskEnders = new Map<string, (state: "ended", note: string) => void>();   
 
 const sweeping = new Map<string, Promise<number>>();   // state: plumbing — a run's sweep in flight, so a second caller and a task's call wait for the same one
 
+/** Where a settle with no host sends a task ask's event: the session index only, registered by sw-run-host.ts at load. */
+let unhostedSink: ((runId: string, event: { kind: "agent-task-ask"; ask: StepAsk }) => void) | undefined;   // state: plumbing — one slot, filled once at load; a settle before it is filled sends nothing (the record and the cleared row still stand)
+
+/**
+ * Register where a settle with no host sends a task ask's event, so a card the old worker left is ended where the
+ * session's surfaces read it. One slot: the worker's run host fills it at load.
+ * @param sink takes the run and the event
+ */
+export function sendUnhostedTaskAsksTo(sink: (runId: string, event: { kind: "agent-task-ask"; ask: StepAsk }) => void): void { unhostedSink = sink; }
+
 let hearingEnds = false;   // state: plumbing — whether this module listens for task ends yet (from the first hosted run)
 
 /**
@@ -560,7 +570,8 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
         const copy: StepAsk = { ...ask, state: "ended", taskEnd: end, answeredAt };
         try {
             recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end, ask: ask.id } });
-            run?.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
+            if (run) run.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
+            else unhostedSink?.(runId, { kind: "agent-task-ask", ask: copy });
         } catch { /* the surface's failure loses its own event, never the caller's turn: the record is written first */ }
     }
     return taken.length;

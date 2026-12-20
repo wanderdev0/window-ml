@@ -377,10 +377,16 @@ async function restartedWithWaitingAsk(then) {
 
 test("after a restart the run's next turn hosts it again: the ask the old worker left waiting on the task row is settled by that turn's host", T, () =>
     restartedWithWaitingAsk(async (bg2, turns, hash) => {
+        const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
+        const ch = sessionChannel(bg2, hash);
         const resumed = await command(bg2, { type: "session.resume", session: { runtime: "local", hash }, target: { kind: "tab", tabId: SITE.id } });
         assert.equal(resumed.result?.ok, true, JSON.stringify(resumed));
         await bg2.context.__mlUserRunActionForTest(hash, "send", { text: "still there?", surface: "hud" });
         await until(() => turns() > 0 && !bg2.context.__mlRunStateForTest().controllers.includes(hash));
+        // The host's settle sends the ended event through the run, not also through the session index.
+        await until(() => copiesOf(ch, ask.id).some((a) => a.state !== "pending"), 3000);
+        await sleep(300);
+        assert.equal(copiesOf(ch, ask.id).filter((a) => a.state !== "pending").length, 1, `one settled copy (${JSON.stringify(copiesOf(ch, ask.id).map((a) => a.state))})`);
     }));
 
 test("after a restart, the person's release before any turn clears the ask the old worker left waiting from its row, with its record: no host is needed for it", T, () =>
@@ -464,17 +470,30 @@ test("after a release before any turn, the run's tab is sent nothing of the ende
         assert.deepEqual(toTab().filter((m) => m.includes(ask.id)), [], "no message to the tab names the ask");
     }));
 
-test("a release before any turn leaves the released session's saved flag, title, status and order stamp as the release left them", T, () =>
+test("a release before any turn leaves the released session's saved flag, title and status as they were; its order stamp moves, as every event the index takes moves it (the host's own ended copy too)", T, () =>
     restartedWithWaitingAsk(async (bg2, _turns, hash) => {
         const ask = (bg2.sessionStore[`ml_tasks:${hash}`] ?? []).find((t) => t.askWaiting).askWaiting;
         const ch = sessionChannel(bg2, hash);
-        const pick = (r) => r && { saved: r.saved, title: r.title, task: r.task, status: r.status, lastTs: r.lastTs };
-        const before = pick(await indexRow(bg2, hash));
-        assert.ok(before, "positive control: the index lists the session");
+        const pick = (r) => r && { saved: r.saved, title: r.title, task: r.task, status: r.status };
+        const row0 = await indexRow(bg2, hash);
+        assert.ok(row0, "positive control: the index lists the session");
         await command(bg2, { type: "session.release", session: { runtime: "local", hash } });
         await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting));
         await until(() => copiesOf(ch, ask.id).some((a) => a.state === "ended"), 1500).catch(() => {});
-        assert.deepEqual(pick(await indexRow(bg2, hash)), before, "the row reads as it did before the release");
+        const row1 = await indexRow(bg2, hash);
+        assert.deepEqual(pick(row1), pick(row0), "the row's saved flag, title, task and status are as they were");
+        assert.ok(row1.lastTs >= row0.lastTs, "the order stamp never moves back");
+    }));
+
+test("a session the store evicts before any turn is not listed again by the settle of the ask its old worker left waiting: the eviction drops the row before it ends the tasks", T, () =>
+    restartedWithWaitingAsk(async (bg2, _turns, hash) => {
+        assert.ok(await indexRow(bg2, hash), "positive control: the index lists the session");
+        // The store's budget lowered to almost nothing: the sweep evicts the saved session, removing its index row first
+        // (sw-sessions.ts `onEvict`), then ends its tasks (`onEvicted`), which settles the stored ask with no row to name.
+        bg2.setSync({ sessionStoreBudgetMB: 0.0001 });
+        await until(() => !(bg2.sessionStore[`ml_tasks:${hash}`] ?? []).some((t) => t.askWaiting), 3000);
+        await sleep(300);
+        assert.equal(await indexRow(bg2, hash), undefined, "no row for the evicted session");
     }));
 
 test("a session deleted before any turn is not listed again by the settle of the ask its old worker left waiting", T, () =>
