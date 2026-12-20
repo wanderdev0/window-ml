@@ -81,6 +81,9 @@ function writeCanon(v: unknown, out: string[], budget: { left: number }, seen: S
  * object whose extra fields are outside the hash); a Proxy with traps has had them run by the reads above, which no order avoids.
  */
 function notProxy(tool: object): boolean {
+    // A backstop, not the boundary: this relies on the caller passing structured-cloned values. A page's offer is copied to plain
+    // data by `ml.offerTools`, its nested values refuse a Proxy at the page's own clone, and the worker reads the held set back
+    // across a message (docs/spec/FUNCTION_SURFACE.md; tests/page-offer-proxy.test.mjs).
     if (typeof structuredClone !== "function") return true;
     for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(tool))) {
         if (!("value" in d)) return true;
