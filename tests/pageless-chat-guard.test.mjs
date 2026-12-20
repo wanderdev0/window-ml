@@ -108,6 +108,18 @@ test("session.model on a page's chat filed with no page answers that the model i
     assert.equal(w.rows().get(KEY).model === "m2", false, "and so is the row's");
 });
 
+test("session.resume and session.cancel on a page's chat filed with no page are refused as a page's session, and reach no model", T, async () => {
+    const w = world();
+    await pageChat(w);
+    const resumed = await w.cmd({ type: "session.resume", session: id(KEY), target: { kind: "detached" } });
+    const cancelled = await w.cmd({ type: "session.cancel", session: id(KEY) });
+    await flush(20);
+    // The row is still open (a chat event with no end), so both take the run paths' answers for a session in flight.
+    assert.deepEqual(resumed, { ok: false, error: { code: "conflict", message: "that session is still going; it does not need resuming" } });
+    assert.deepEqual(cancelled, { ok: false, error: { code: "unavailable", message: "the page this session runs on did not answer; it may still be loading" } });
+    assert.equal(w.turns.length, 0, "no model call");
+});
+
 test("CONTROL: a chat the worker hosts sends and takes a model for its next turn", T, async () => {
     const w = world();
     const started = await w.cmd({ type: "chat.start", runtime: "local", text: "hello", model: "m" });
