@@ -473,6 +473,25 @@ test("a later persist that succeeds writes the cell again for a running row", as
     } finally { quota = false; failAll = false; c.unhost(); await endTasks(c.runId); }
 });
 
+test("a refused write's retry stands down when a later write for the run has begun: the newer table stays, cells and all", async () => {
+    const c = run();
+    try {
+        const a = task(c.runId, CODE);
+        await flush();
+        // Two writes in one tick: the first is refused (its retry is still to come), the second is begun and holds.
+        quota = true;
+        const b = task(c.runId, CODE);
+        quota = false;
+        const d = task(c.runId, CODE);
+        await flush();
+        const stored = session[`ml_tasks:${c.runId}`];
+        assert.deepEqual(stored.map((r) => r.id).sort(), [a.id, b.id, d.id].sort(), "the newer table, with the task the refused write did not know");
+        for (const r of stored) assert.equal(r.cell, CODE, `row ${r.id} keeps its cell: no stripped retry wrote over it`);
+        const log = await logOf(c.runId);
+        assert.equal(log.some((r) => r.reason === "quota-cells-dropped"), false, "the stale retry did not run");
+    } finally { quota = false; failAll = false; c.unhost(); await endTasks(c.runId); }
+});
+
 test("an ask raised after a hydrate from the stripped table has no site and no error", async () => {
     const c = run();
     const t = task(c.runId, CODE);
