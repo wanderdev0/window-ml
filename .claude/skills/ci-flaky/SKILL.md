@@ -22,8 +22,9 @@ node scripts/ci-flaky.mjs --cache <scratchpad>/ci-flaky '<regex>'   # keep the l
 Per test it prints in how many runs the log listed it, in how many it failed on every attempt, and in how many it was flaky
 (failed, then passed on retry), each with the run's link. The verdicts of `--pr`:
 
-- `known flake on main (k of N runs)`: it was flaky on main. Rerun the shard.
-- `failed on main too (k of N)`: red on main as well, so not this branch's.
+- `known flake on main (k of N runs)`: it was flaky on main. Rerun the failed job once. A second red goes to the session
+  window-ml-flaky-ci with run id, job and failing row.
+- `failed on main too (k of N)`: red on main as well. Do not rerun; report it to window-ml-flaky-ci.
 - `no failure or flake recorded on main (listed in s of N runs; passes there)`: main runs it and it passes: likely this branch.
 - `no record on main`: no log lists it (a test new on the branch). Unknown, not "not flaky".
 
