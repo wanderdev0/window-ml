@@ -222,9 +222,9 @@ test("a tool named with quotes, a backslash, '*/', '${' or '</script>' gives a v
     }
 });
 
-test("a tool name, origin or descriptor holding U+2028, U+2029 or any control character (C0, DEL, C1) gets no source, and the plain form opens", async () => {
+test("a tool name, origin or descriptor holding a control, format or line-separator character (tab, newline, U+2028, U+2029, DEL, C1, U+202E, U+200B) gets no source, and the plain form opens", async () => {
     const { R } = await load();
-    const breakers = ["\u2028", "\u2029", "\u0000", "\u0007", "\n", "\r", "\t", "\u001b", "\u007f", "\u0080", "\u0085", "\u009f"];
+    const breakers = ["\t", "\n", "\r", "\u2028", "\u2029", "\u0000", "\u0007", "\u001b", "\u007f", "\u0080", "\u0085", "\u009f", "\u202e", "\u200b", "\u200f", "\ufeff"];
     for (const ch of breakers) {
         const where = JSON.stringify(ch);
         assert.equal(R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: `a${ch}b`, descriptor: DESC }), null, `tool ${where}`);
@@ -233,7 +233,18 @@ test("a tool name, origin or descriptor holding U+2028, U+2029 or any control ch
         assert.equal(R.draftOf({ consumer: "page", origin: ORIGIN, tool: `a${ch}b`, descriptor: DESC }), undefined, `draft ${where}`);
     }
     // Positive control: the neighbours of those ranges still give a source.
-    for (const ok of ["\u00a0", "\u00a1", " ", "~", "\u2027", "\u202a"]) assert.equal(typeof R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: `a${ok}b`, descriptor: DESC }), "string", JSON.stringify(ok));
+    for (const ok of ["\u00a0", "\u00a1", " ", "~", "\u2027"]) assert.equal(typeof R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: `a${ok}b`, descriptor: DESC }), "string", JSON.stringify(ok));
+});
+
+test("a name the link refuses still gets its card: every row draws, and only the link is absent", async () => {
+    const { S } = await load();
+    for (const name of ["a\nb", "a\u202eb", "a\u200bb", "a\u2028b"]) {
+        const f = await built({}, { tools: pageTools({ tools: [{ ...TOOL, name }] }), tool: name });
+        const keys = S.pageCardLines(f).map((l) => l.key);
+        assert.ok(["origin", "tool", "args", "why"].every((k) => keys.includes(k)), JSON.stringify(name));
+        assert.ok(!keys.includes("link") || S.pageCardLines(f).find((l) => l.key === "link").route, "a link, if drawn, has its route");
+        assert.equal((await import("../src/page-rule-source.ts")).draftOf(f.rule), undefined, JSON.stringify(name));
+    }
 });
 
 test("an origin or descriptor written to break out of its literal is refused or matches only itself", async () => {
