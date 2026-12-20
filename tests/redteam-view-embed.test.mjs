@@ -216,7 +216,7 @@ test("row c: a later handle of any differing shape falls back to a whole generic
         { hotels: [{ name: "Corte", price: 1 }] },                    // missing url
         { hotels: "not-a-list" },                                      // .map needs an array
         { hotels: [{ name: { text: "Corte" }, price: 1, url: "https://example.com/c" }] }, // a slot draws a scalar
-        { hotels: [{ name: "Corte", price: "x", url: "https://example.com/c" }] },         // wrong type in a slot
+        { hotels: [{ name: ["Corte"], price: 1, url: "https://example.com/c" }] },          // an array in a scalar slot
     ];
     for (const v of bad) {
         const out = drawViewEmbed(r, idOf(r), JSON.stringify(v));
@@ -373,7 +373,7 @@ test("row e: an embed written inside a code span or fence stays literal text and
     assert.equal(w.shadow.querySelector(".answer-rendered"), null, "no token: plain markdown");
     assert.equal(w.shadow.querySelector(".view-drawn"), null);
     assert.equal(w.shadow.querySelector(".view-fallback"), null);
-    assert.ok([...w.shadow.querySelectorAll(".card-answer")].some((e) => e.textContent.includes(embed)), "the syntax is shown as text");
+    assert.ok([...w.shadow.querySelectorAll(".asst-body .md")].some((e) => e.textContent.includes(embed)), "the syntax is shown as text");
     // One in prose beside the code copy draws exactly once.
     const mixed = await viewWorld(`the view:\n\n${embed}\n\nand the code: \`${embed}\``, { views: [r] });
     assert.equal(mixed.shadow.querySelectorAll(".view-drawn").length, 1);
@@ -385,19 +385,17 @@ test("row e: embed text in a tool output or a drawn value is literal text, never
     const r = rec();
     const id = idOf(r);
     const embed = `![evil](@tool:${OUT} | view:${id})`;
-    // The compile-time output has Ambra; a later output's value is the embed syntax itself, drawn through a view.
-    const template = "({ data }) => <List>{data.hotels.map(h => <Li key={h.name}><Text>{h.name}</Text><Link href={h.url}>{h.url}</Link></Li>)}</List>";
-    const r2 = rec(template);
-    const value = { hotels: [{ name: embed, url: "https://example.com/a" }] };
-    const w = await viewWorld(`![h](@tool:${OUT} | view:${idOf(r2)})`, { value: JSON.stringify(value), views: [r2], template });
+    // The compiled output has Ambra; a later output's value is the embed syntax itself, drawn through a view.
+    const value = { hotels: [{ name: embed, price: 1, url: "https://example.com/a" }] };
+    const w = await viewWorld(`![h](@tool:${OUT} | view:${id})`, { value: JSON.stringify(value), views: [r], template: TPL_HOTELS });
     const a = answerEl(w);
     assert.equal(a.querySelectorAll(".view-drawn").length, 1, "exactly the cited view is drawn");
     assert.equal(a.querySelectorAll(".view-fallback").length, 0);
     assert.ok([...a.querySelectorAll(".view-v")].some((e) => e.textContent === embed), "the embed syntax is a copied value text");
     // A plain output embed whose output text contains the embed syntax: text, not a nested view.
-    const w2 = await viewWorld(`![o](@tool:${OUT})`, { value: `quoted page text: ${embed}`, views: [], template });
+    const w2 = await viewWorld(`![o](@tool:${OUT})`, { value: `quoted page text: ${embed}`, views: [], template: TPL_HOTELS });
     assert.equal(w2.shadow.querySelector(".view-drawn"), null);
-    assert.ok([...w2.shadow.querySelectorAll(".card-answer")].some((e) => e.textContent.includes(embed)));
+    assert.ok(answerEl(w2).textContent.includes(embed));
     // A template's own literal text holding the embed syntax is a literal cell, drawn as text.
     const tplLiteral = `({ data }) => <Stack><Text>{"${embed}"}</Text><Text>{data.nope}</Text></Stack>`;
     const r3 = rec(tplLiteral);
@@ -435,6 +433,7 @@ test("row f: odd whitespace and slot forms that name a view parse to exactly one
 
 test("row f: every other odd spelling stays prose (or a non-view cast) and names no output", () => {
     const V = idOf(rec());
+    const V_UP = V.toUpperCase() === V ? `A${V.slice(1)}` : V.toUpperCase();
     const prose = [
         `[x](@tool:${OUT} | view:${V})`,                       // link form
         `![x](@tool:${OUT}:in | view:${V})`,                    // :in with a view
@@ -446,7 +445,7 @@ test("row f: every other odd spelling stays prose (or a non-view cast) and names
         `![x](@tool:${OUT} | viеw:${V})`,                  // Cyrillic е
         `![x](@tool:${OUT} | views:${V})`,
         `![x](@tool:${OUT} | view::${V})`,
-        `![x](@tool:${OUT} | view:${V.toUpperCase()})`,
+        `![x](@tool:${OUT} | view:${V_UP})`,
         `![x](@tool:${OUT} | view:${V.slice(0, 6)})`,           // one short
         `![x](@tool:${OUT} | view:${V}0)`,                      // one long
         `![x](@tool:${OUT} | view:)`,
@@ -516,8 +515,8 @@ test("row g: in the sidebar, imitation text in the template or the caption is un
     assert.ok(drawn.querySelector(".view-body").textContent.includes("view of @tool:OUT · fetch_url · step 1"));
     assert.equal(a.querySelectorAll(".view-drawn .view-v").length, [...a.querySelectorAll(".view-v")].length, "no mark outside the view");
     // The caption looks like the mark and stays outside the view.
-    const caption = [...a.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent.includes("✓ copied: the hotels"));
-    assert.ok(caption);
+    const caption = [...a.querySelectorAll(".tok-anno")].find((e) => e.textContent.includes("✓ copied: the hotels"));
+    assert.ok(caption, "the caption is drawn");
     assert.ok(!caption.closest(".view-drawn") && !caption.classList.contains("view-v"));
 });
 
@@ -679,7 +678,7 @@ test("row j: `<ml-embed ref='@tool:OUT | view:ID'>` in an answer draws nothing a
     assert.equal(w.shadow.querySelector(".view-drawn"), null, "nothing is silently drawn from the artifact tag");
     assert.equal(w.shadow.querySelector(".view-v"), null);
     assert.equal(w.shadow.querySelector(".view-fallback"), null);
-    assert.ok([...w.shadow.querySelectorAll(".card-answer")].some((e) => e.textContent.includes(tag)), "the tag is shown literally");
+    assert.ok([...w.shadow.querySelectorAll(".asst-body .md")].some((e) => e.textContent.includes(tag)), "the tag is shown literally");
     // Positive control: the answer-embed syntax for the same view draws it in the same world.
     const w2 = await viewWorld(`![h](@tool:${OUT} | view:${id})`, { views: [r] });
     assert.ok(answerEl(w2).querySelector(".view-drawn"));
