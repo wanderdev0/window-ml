@@ -224,6 +224,41 @@ test("a long flag reached only with its value after = gets its warning", () => {
     assert.ok(warns(b, "runner", "rg", "--pre"), "--pre through --pre=sh");
 });
 
+test("a cluster on a command whose short flags do not combine is read as unknown, so the breadth need not spell one", () => {
+    const { describeCall } = SHIPPED_DESCRIBE;
+    const why = (argv) => describeCall(argv, SHIPPED_MANIFESTS.git).why.join("\n");
+    assert.match(why(["git", "push", "-nf"]), /-nf: this command's short flags do not combine/);
+    assert.doesNotMatch(why(["git", "push", "-n"]), /do not combine/);
+});
+
+test("a flag reached only by a value past a constant the tree names gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && c.argv.length === 2 && c.argv[1].startsWith("--pre=/opt") && c.argv[1] !== "--pre=/opt"'), SHIPPED_MANIFESTS);
+    assert.ok(warns(b, "runner", "rg", "--pre"), "--pre through --pre=/opt<more>");
+});
+
+test("a flag inside a cluster longer than the tree's single-dash constant gets its warning", () => {
+    const tree = lift('(c) => c.argv[0] === "rg" && c.argv.length === 2 && c.argv[1].startsWith("-in") && !c.argv[1].startsWith("-inz") && c.argv[1] !== "-in"');
+    assert.ok(treeVerdict(tree, callView(["rg", "-inwz"]), ROOT, "allow"), "the tree admits -inwz");
+    assert.ok(warns(deriveBreadth(tree, SHIPPED_MANIFESTS), "runner", "rg", "-z"), "-z through -inwz");
+});
+
+test("a flag the tree admits only past its first option position gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && c.argv.length === 3 && c.argv[1] === "-i" && c.argv[2] === "-z"'), SHIPPED_MANIFESTS);
+    assert.ok(warns(b, "runner", "rg", "-z"), "-z at argv[2]");
+});
+
+test("a flag the tree admits one past the highest position it fixes gets its warning", () => {
+    const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && c.argv[1] === "pat"'), SHIPPED_MANIFESTS);
+    assert.ok(warns(b, "runner", "rg", "-z"), "-z at argv[2]");
+});
+
+test("a flag value below a path an under atom names gets its warning", () => {
+    const at = (k) => ["argv", k];
+    const tree = { op: "all", of: [{ op: "is", field: at(0), value: "rg" }, { op: "argCount", values: [3] }, { op: "is", field: at(1), value: "pat" }, { op: "under", field: at(2), value: "--pre=/opt" }] };
+    assert.ok(treeVerdict(tree, callView(["rg", "pat", "--pre=/opt/x"]), ROOT, "allow"), "the tree admits --pre=/opt/x");
+    assert.ok(warns(deriveBreadth(tree, SHIPPED_MANIFESTS), "runner", "rg", "--pre"), "--pre through --pre=/opt/x");
+});
+
 test("a negated every over the paths leaves a secret path open", () => {
     const b = deriveBreadth(lift('(c) => c.argv[0] === "rg" && !c.paths.every((p) => p.secret)'), SHIPPED_MANIFESTS);
     assert.equal(b.paths.secret, true);
