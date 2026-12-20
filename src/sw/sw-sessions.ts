@@ -21,7 +21,7 @@ import { tabReadyFailure } from "./tab-ready";
 import { browserInfo, withinMs } from "../util";
 import { SessionIndex, type IngestSource } from "../session/session-index";
 import { SESSIONS_PORT, SessionServer } from "../session/session-server";
-import { RowsLatch, archivedSummary } from "../session/rows-latch";
+import { RowsLatch, RowsMask, archivedSummary } from "../session/rows-latch";
 import { archivedPage } from "../session/archived-rows";
 import { NS_DROPPED_NAMES_MAX, STORE_MAX_SESSIONS, SessionStore, indexedDbBackend, type SessionHistory, type WriteFailure } from "../session/session-store";
 import { AGENT_START_PAGE, DEFAULT_CONFIG, modelFilterAllows } from "../contract/contract-config";
@@ -864,20 +864,23 @@ async function readKept(hash: string): Promise<MlDebugEvent[]> {
  * start and at each change of the switch, open once the pass begun last has withheld every covered row.
  */
 const rowsLatch = new RowsLatch();   // state: plumbing — this worker's start closes it; a pass it reads the switch for opens it
+/** The rows privacy mode hides while the switch covers their page, as the pass begun last judged them (rows-latch.ts). */
+const rowsMask = new RowsMask();
 /** The pass withholding covered rows that is running now, if one is: a retry waits for it rather than starting another. */
 let rowsPassInFlight: Promise<boolean> | null = null;   // state: plumbing — the pass running now
 /** Whether this worker's start pass has ended (well or not): a retry before then would judge a half-restored index. */
 let rowsStartEnded = false;   // state: plumbing — this worker's start, once
 
 /**
- * A row as every page and sink is sent it: closed while the latch is (a retry of the pass is started then, when none is
- * running), and through the by-value scrub (SECRET_HANDLES.md, "A session row leaves the worker scrubbed").
+ * A row as every page and sink is sent it: with no page while the mask holds it or the latch is closed (a retry of the
+ * pass is started then, when none is running), and through the by-value scrub (SECRET_HANDLES.md, "A session row leaves
+ * the worker scrubbed").
  * @param row the row as the index holds it
  * @returns the row to send
  */
 function shownRow<T extends SessionSummary>(row: T): T {
     if (rowsLatch.closed()) void Promise.resolve().then(retryRowsPass);
-    return forRow(rowsLatch.shown(row));
+    return forRow(rowsLatch.shown(rowsMask.shown(row)));
 }
 
 /** The index and its server, for this worker's life. */
@@ -945,14 +948,13 @@ if (sessionStore) {
             // A row keeps a tab id only when this browser session gave that row that tab (row-tabs.ts), and that tab is open.
             const own = keepOwnTabs(rows, await rowTabsNow());
             const restored = sessionServer.index.restore(own.map((r) => ({ summary: r.summary, count: r.count })), openTabs);
-            // A row naming a page privacy mode covers (one an older worker stored, a covered tab's current page) is
-            // cleared before the list is sent. A switch that cannot be read clears every row on a tab.
-            // Rows leave closed until this pass ends well against a switch it read: one that fails, or a switch that
-            // cannot be read (every row on a tab is then cleared anyway), leaves them closed for the next trigger.
+            // A row naming a page privacy mode covers is hidden as it leaves (the mask), never rewritten: rows leave
+            // closed until this pass has judged the switch over the restored rows. A pass that fails leaves them closed
+            // for the next trigger; a switch that cannot be read reads as "all tabs", which hides every row's page.
             const pass = rowsLatch.begin();
-            const judged = await privacyState().then((s) => withholdCoveredRows(s, false)).then(() => true, () => false);
-            if (!judged) await withholdCoveredRows({ all: true, tabs: [], urls: {}, pending: [] }, false).catch(() => undefined);
-            const resend = judged && rowsLatch.complete(pass);
+            const covered = await privacyState().then((s) => coveredRowHashes(s)).catch(() => null);
+            if (covered && pass === rowsLatch.epoch()) rowsMask.set(covered);
+            const resend = covered != null && rowsLatch.complete(pass);
             sessionServer.restored(restored.map((r) => sessionServer.index.get(r.id.hash) ?? r));
             if (resend) sessionServer.reshow();
             // A page's own run (never saved, so no row lists it) live when the browser restarted: nobody can reach it, and its
@@ -1384,9 +1386,8 @@ export function sessionPageMoved(tabId: number, url: string): void {
 
 /**
  * The sessions whose rows name a page privacy mode covers under `s` (PRIVACY_MODE.md, "Session rows"): a session on a
- * covered tab (its row's `page.tabId`, or the tab the index binds it to), and with "this tab" a row whose page or
- * current page is a URL the switch holds (`urlCovered`, by hash, bound or pending), whatever tab it names. With "all
- * tabs" only rows on a tab: a row with no tab names where it was, not a page it is on.
+ * covered tab (its row's `page.tabId`, or the tab the index binds it to), and a row covered by its URL alone
+ * ({@link noTabRowCovered}): with "this tab" a URL the switch holds, with "all tabs" any page it names.
  * @param s the switch
  * @returns the session hashes
  */
@@ -1401,38 +1402,27 @@ async function coveredRowHashes(s: PrivacyState): Promise<string[]> {
 
 /**
  * Whether a row names a page the switch `s` covers by its URL alone, as a row with no live tab is judged (an archived
- * one included): with "this tab", its page or current page is a URL the switch holds (`urlCovered`, by hash, bound or
- * pending). With "all tabs", none: a row with no tab names where it was, not a page it is on.
+ * one included): with "all tabs", any page or current page it names; with "this tab", a page or current page that is a
+ * URL the switch holds (`urlCovered`, by hash, bound or pending).
  * @param row the row
  * @param s the switch
  * @returns whether to withhold its page
  */
 async function noTabRowCovered(row: SessionSummary, s: PrivacyState): Promise<boolean> {
-    if (s.all || (Object.keys(s.urls).length === 0 && s.pending.length === 0)) return false;
+    if (s.all) return !!(row.page?.url || row.currentPage?.url);
+    if (Object.keys(s.urls).length === 0 && s.pending.length === 0) return false;
     for (const url of [row.page?.url, row.currentPage?.url]) if (url && await urlCovered(url)) return true;
     return false;
 }
 
-/**
- * Take a covered page out of every row that names one (`withholdPages`), sending each changed row (`send`) and writing a
- * saved one, so a hub client's copy and the store's are replaced. Run at each change of the switch and on the list a
- * restarted worker restores (what the code before this stored included).
- * @param s the switch
- * @param send whether to send the changed rows now (false while restoring: the restored list is sent after)
- */
-async function withholdCoveredRows(s: PrivacyState, send: boolean): Promise<void> {
-    for (const hash of await coveredRowHashes(s)) {
-        const row = send ? sessionServer.withholdPages(hash) : sessionServer.index.withholdPages(hash);
-        if (row?.saved) sessionStore?.putSummary(row);
-    }
-}
 /** How long an archive move waits for the pass in flight before it stores the row closed. */
 const ARCHIVE_PASS_WAIT_MS = 5_000;
 
 /**
  * Run a pass over every row for the switch `s` (read afresh when absent): the latch closes at once, synchronously, and
  * when it was open every row is sent again closed, so no copy a page or a hub's publisher holds names a page the pass
- * has yet to judge. Ending well as the pass begun last, the latch opens and the rows sent closed are sent again.
+ * has yet to judge. Ending well as the pass begun last, it installs the rows it judged covered as the mask, the latch
+ * opens, and every row is sent again as it may now be: a row whose cover ended names its page. Nothing stored changes.
  * A pass that fails leaves the latch closed; the next trigger tries again.
  * @param s the switch, as a change reported it
  * @returns whether the rows are open after it
@@ -1441,9 +1431,13 @@ function rowsPass(s?: PrivacyState): Promise<boolean> {
     const wasOpen = !rowsLatch.closed();
     const pass = rowsLatch.begin();
     if (wasOpen) sessionServer.reshow();
-    const run = (async () => { await withholdCoveredRows(s ?? await privacyState(), true); return true; })()
-        .catch(() => false)
-        .then((ok) => { if (ok && rowsLatch.complete(pass)) sessionServer.reshow(); return !rowsLatch.closed(); });
+    const run = (async () => coveredRowHashes(s ?? await privacyState()))()
+        .then((covered) => {
+            // Installed, completed and sent in one step: a pass that is not the one begun last installs nothing.
+            const changed = pass === rowsLatch.epoch() && rowsMask.set(covered);
+            if (rowsLatch.complete(pass) || (changed && !rowsLatch.closed())) sessionServer.reshow();
+            return !rowsLatch.closed();
+        }, () => !rowsLatch.closed());
     rowsPassInFlight = run;
     void run.finally(() => { if (rowsPassInFlight === run) rowsPassInFlight = null; });
     return run;

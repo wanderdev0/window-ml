@@ -27,7 +27,7 @@ import { fetchMemberFor } from "./sw-ml-fetch";
 import { dynamicMemberFor, DYNAMIC_MEMBER } from "./sw-ml-dynamic";
 import { getConfig } from "./sw-llm";
 import { isOffscreenSender } from "./sw-offscreen";
-import { serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter } from "./ml-wire-serve";
+import { serveWireCall, wirePointer, WireError, wireClient, deliverIfOpen, fakeKeyOf, type WireMember, type WireClient, type WireFrom, type WireArgsMeter, type CallTask } from "./ml-wire-serve";
 
 /** The largest value a call answers in full, as JSON characters; past it, a pointer read answers its pointer instead.
  *  One megabyte: chrome serialises each message as JSON, and a cell awaiting more than this wants a pipe, not the bytes. */
@@ -51,9 +51,10 @@ function senderIs(from: WireFrom, sender: chrome.runtime.MessageSender): boolean
  * @param functionSurface the `functionSurface` setting as this call read it, and as the client's run was assembled with it
  *   (`runBuiltWithFunctionSurface`): off either way, `dynamicTools` is not a member at all,
  *   so every answer (an Absent's list of members included) is as it was before the member existed
+ * @param task the detached task this call is from, when the client is marked: each member's ask is that task's
  * @returns its members, by name
  */
-function membersFor(client: WireClient, forms: readonly FakedForm[] | null, functionSurface = false): Record<string, WireMember> {
+function membersFor(client: WireClient, forms: readonly FakedForm[] | null, functionSurface = false, task?: CallTask): Record<string, WireMember> {
     const deref = client.run ? derefByRun.get(client.run) : undefined;
     // `ml.settings`: only for a client bound to a run the worker built. The run is the handle's, which the worker opened.
     const host = workerReadonlyMl(client.tabUrl(), deref, client.run ?? "", forms, !!client.run && isWorkerRun(client.run));
@@ -68,15 +69,15 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
     // and step the HANDLE records, never to anything in the request; each call is judged or asked inside that step
     // (sw-shell-call.ts). A read-only client never has it.
     // ml.table: a run the worker built reads at call time; a page's cell reads what its page hoisted (sw-ml-table.ts).
-    const table = tableMemberFor(client);
+    const table = tableMemberFor(client, task);
     if (table) out.table = table;
     // ml.fetch: a run the worker built; judged and performed here, its answer charged to the code's one budget (sw-ml-fetch.ts).
-    const fetch = fetchMemberFor(client, meterOf(client).charge!);
+    const fetch = fetchMemberFor(client, meterOf(client).charge!, task);
     if (fetch) out.fetch = fetch;
     // ml.dynamicTools: with the function surface on, a full client of a run the worker built (sw-ml-dynamic.ts).
-    const dynamic = functionSurface ? dynamicMemberFor(client, meterOf(client).charge!) : undefined;
+    const dynamic = functionSurface ? dynamicMemberFor(client, meterOf(client).charge!, task) : undefined;
     if (dynamic) out[DYNAMIC_MEMBER] = dynamic;
-    const sh = shContextFor(client);
+    const sh = shContextFor(client, task);
     if (sh) {
         out["sh.run"] = { run: (...a: unknown[]) => shMember(shRun, sh, a), at: (site, ...a) => shMember(shRun, { ...sh, site: { ...site, call: "ml.sh.run" } }, a) };
         out["sh.read"] = { run: (...a: unknown[]) => shMember(shRead, sh, a), at: (site, ...a) => shMember(shRead, { ...sh, site: { ...site, call: "ml.sh.read" } }, a) };
@@ -86,15 +87,27 @@ function membersFor(client: WireClient, forms: readonly FakedForm[] | null, func
 }
 
 /**
+ * The task a call from this client is from: the one the worker marked the client with at the detach, read when the
+ * call arrives, with the worker's clock then. Nothing in the request is read.
+ * @param client the client
+ * @param now the worker's clock at the call's arrival
+ * @returns the task, or undefined for a client no detach marked
+ */
+function taskOfCall(client: Pick<WireClient, "task">, now: number): CallTask | undefined {
+    return client.task !== undefined ? { id: client.task, arrivedAt: now } : undefined;
+}
+
+/**
  * The context an `ml.sh` call from this client runs in, or undefined when the client may not have `ml.sh`.
  * @param client the client
+ * @param task the detached task the call is from, when the client is marked ({@link taskOfCall})
  */
-export function shContextFor(client: WireClient): ShCallContext | undefined {
+export function shContextFor(client: WireClient, task?: CallTask): ShCallContext | undefined {
     if (client.realm !== "full" || !client.run || !client.step) return undefined;
     const ctl = runControllers.get(client.run);
     if (!ctl) return undefined;
     const run = client.run;
-    return { runId: run, seq: client.step.seq, local: { ...client.step.local }, signal: ctl.signal, tokens: sessionTokens(run), origin: () => turnByRun.get(run)?.()?.origin, ...(client.deadline ? { deadline: client.deadline } : {}) };
+    return { runId: run, seq: client.step.seq, local: { ...client.step.local }, signal: ctl.signal, tokens: sessionTokens(run), origin: () => turnByRun.get(run)?.()?.origin, ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}) };
 }
 
 /**
@@ -187,6 +200,8 @@ export function onMlCall(message: Partial<MlWireRequest>, sender: chrome.runtime
     const seq = typeof message?.seq === "number" ? message.seq : 0;
     const handle = typeof message?.client === "string" ? message.client : "";
     const client = wireClient(handle);
+    // When the call reached the worker, from which a detached task's ask counts its wait (ASYNC_CALLS.md).
+    const task = client ? taskOfCall(client, Date.now()) : undefined;
     // An unknown handle and a wrong sender read the same, so neither tells a caller which handles exist.
     if (!client || !senderIs(client.from, sender)) {
         sendResponse({ seq, error: { code: "Refused", message: "this sender cannot call ml over the wire" } });
@@ -198,7 +213,7 @@ export function onMlCall(message: Partial<MlWireRequest>, sender: chrome.runtime
     // The function surface as the settings say now AND as the run was assembled: turning it on never adds the member to a
     // run already built; turning it off ends it at once. A setting that cannot be read is off.
     Promise.all([sessionFakeForms(fakeKeyOf(client, handle)).catch(() => null), getConfig().then((c) => c.functionSurface === true && !!client.run && runBuiltWithFunctionSurface(client.run), () => false)])
-        .then(([forms, fnSurface]) => serveWireCall(message, { run: client.run, members: membersFor(client, forms, fnSurface), argsMeter: argsMeterOf(client), later: (a) => deliverLater(handle, a), isOpen: () => wireClient(handle) !== undefined, scrub, fake: wireFake(forms), onCall: (n) => client.calls.set(n, (client.calls.get(n) ?? 0) + 1) }))
+        .then(([forms, fnSurface]) => serveWireCall(message, { run: client.run, members: membersFor(client, forms, fnSurface, task), argsMeter: argsMeterOf(client), later: (a) => deliverLater(handle, a), isOpen: () => wireClient(handle) !== undefined, scrub, fake: wireFake(forms), onCall: (n) => client.calls.set(n, (client.calls.get(n) ?? 0) + 1) }))
         .then(sendResponse, async (e) => sendResponse({ seq, error: { code: "Failed", message: await scrub(String((e as Error)?.message || e)) } }));
     return true;
 }

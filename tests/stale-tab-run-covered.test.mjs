@@ -94,15 +94,14 @@ const SOURCES = [
     ["the row's page.url", (rows) => { rows[RUN] = { page: { url: X } }; }],
     ["the row's currentPage.url", (rows) => { rows[RUN] = { currentPage: { url: X } }; }],
     ["tabPageUrl of the tab", () => tabPageUrl.set(7, X)],
-    ["what privacy mode took out of the row (withheld)", (rows) => { rows[RUN] = { page: { url: "" }, withheld: [X] }; }],
 ];
 function plant(set) {
     const rows = {};
     bgRuns.delete(RUN); tabPageUrl.delete(7);
     set?.(rows);
-    // The fake answers as `SessionIndex.recordedUrls` does (the row's page, its current page, what was withheld); the
+    // The fake answers as `SessionIndex.recordedUrls` does (the row's page and its current page); the
     // real one is held to it below.
-    bindRunRows({ index: { recordedUrls: (h) => { const r = rows[h]; return r ? [r.page?.url, r.currentPage?.url, ...(r.withheld ?? [])].filter(Boolean) : []; } } });
+    bindRunRows({ index: { recordedUrls: (h) => { const r = rows[h]; return r ? [r.page?.url, r.currentPage?.url].filter(Boolean) : []; } } });
 }
 
 for (const [name, set] of SOURCES) {
@@ -133,15 +132,18 @@ test("runCovered fails closed when anything it reads throws (the session index h
     assert.equal(await runCovered(RUN, 7), false, "control: with a reader that answers, nothing is covered");
 });
 
-test("with the real index: a run whose row privacy mode cleared is still covered by the page it was on", async () => {
+test("with the real index: a run whose row privacy mode HIDES is still covered by the page it was on (the index keeps it)", async () => {
     const { SessionIndex } = await import("../src/session/session-index.ts");
+    const { RowsMask } = await import("../src/session/rows-latch.ts");
     holdX();
     bgRuns.delete(RUN); tabPageUrl.delete(7);
     const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1 });
     ix.ingest({ kind: "agent", id: RUN, ts: 1, save: false, session: { hash: RUN, turn: 0 }, task: "t", model: "m", maxSteps: 4, config: null }, { tabId: 7, trusted: true, page: { url: X } });
     bindRunRows({ index: ix });
     assert.equal(await runCovered(RUN, 9), true, "the row names X");
-    ix.withholdPages(RUN);
-    assert.equal(ix.get(RUN).page.url, "", "the row names no page now");
+    const mask = new RowsMask();
+    mask.set([RUN]);
+    assert.equal(mask.shown(ix.get(RUN)).page.url, "", "the row leaves naming no page");
+    assert.equal(ix.get(RUN).page.url, X, "the index keeps it");
     assert.equal(await runCovered(RUN, 9), true, "and the run is still judged by X");
 });
