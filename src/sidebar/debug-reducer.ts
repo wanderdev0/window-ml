@@ -334,9 +334,10 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
         // The other copy of a turn's end already drawn: a page-started turn a crash ended is told by its caller AND by the
         // worker, which cannot tell whether the caller died (#2527). The first one admitted is the one shown; the index
         // admits by the same key. A later turn's result re-opens nothing first on every path (a Retry with no say), so
-        // it is told apart by the key, not by `ended` alone.
+        // it is told apart by the key, not by `ended`; and the key alone decides, as the index's does, so a live stream
+        // that re-opens the session between the two copies does not let the second one in here only.
         const rkey = resultKey(ev);
-        if (s.ended && s.lastResultKey === rkey) return;
+        if (s.lastResultKey === rkey) return;
         s.lastResultKey = rkey;
         const status: Status = (ev.error || ev.hitCap || ev.cancelled) ? "err" : "ok";
         // Seal against the run's OWN final step count (ev.steps), not just the steps that have ARRIVED. On a
@@ -427,6 +428,9 @@ export function onDebug(input: MlDebugEvent | SiteRunEvent, runtime?: string): v
     if (ev.kind === "agent-stream") {
         const s = sessionMap.get(key);
         if (!s) return;
+        // A straggler from the turn that already ended (its step at or before the end) re-opens nothing, as a step does
+        // not (run-seal.ts): it would strand the session on running, and the index does not re-open on it either.
+        if (!stepReopens({ ended: !!s.ended, endedStep: s.endedStep ?? -1, endedTs: s.endedTs }, { step: ev.step, ts: ev.ts })) return;
         s.liveLast = undefined;
         s.liveStream = { step: ev.step, localStep: ev.localStep, reasoning: ev.reasoning, content: ev.content, ...(ev.tokens != null ? { tokens: ev.tokens } : {}), ...(ev.reasoningTokens != null ? { reasoningTokens: ev.reasoningTokens } : {}), ...(ev.elided ? { elided: ev.elided } : {}), ...(ev.calls?.length ? { calls: ev.calls } : {}) };
         s.status = "pending"; s.ended = false; s.lastTs = ev.ts; rev.value++;

@@ -11,13 +11,14 @@ export function resultKey(ev: Extract<MlDebugEvent, { kind: "agent-result" }>): 
 
 /**
  * Whether an event starts what a later result belongs to, so the last admitted result's key no longer stands: a start
- * (a run resurrected after an eviction fans one), a step that is not a live output delta, the person's message, or a
- * finished task's result read into a turn. The session index and the panel's reducer both reset on exactly these, so
- * a later turn's identical answer is admitted by both or neither. Neither copy of one turn's end is separated by one.
+ * (a run resurrected after an eviction fans one), a step that is not a live output delta, the person's message, a
+ * site's message, or a finished task's result read into a turn. The session index and the panel's reducer both reset on
+ * exactly these and drop a result by its key alone, so a later turn's identical answer is admitted by both or neither.
+ * Neither copy of one turn's end is separated by one: a live stream or a delta between them is not.
  * @param ev the event folded in
  * @returns true when the last result key is cleared
  */
 export function resetsResultKey(ev: { kind: string; streamOutput?: unknown; tool?: unknown }): boolean {
     if (ev.kind === "agent-step") return !(ev.streamOutput != null && ev.tool == null);
-    return ev.kind === "agent" || ev.kind === "agent-say" || ev.kind === "agent-task-say";
+    return ev.kind === "agent" || ev.kind === "agent-say" || ev.kind === "agent-site-say" || ev.kind === "agent-task-say";
 }

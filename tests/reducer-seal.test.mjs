@@ -74,3 +74,45 @@ test("a Retry on an ended session (an agent start with resumed) answering an ide
     finish(h, 1_020, { summary: "", steps: 0, error: "The request failed." });
     assert.equal(answersOf(h).length, 2);
 });
+
+test("two turns, each opened by a site's message, that end with the same key are both shown", () => {
+    sessionMap.clear();
+    const h = hashOf(6);
+    begin(h, 1_000);
+    onDebug({ kind: "agent-site-say", id: h, ts: 1_005, save: false, session: { hash: h, turn: 1 }, text: "check again", site: "https://site.example" });
+    finish(h, 1_010);
+    onDebug({ kind: "agent-site-say", id: h, ts: 1_015, save: false, session: { hash: h, turn: 1 }, text: "and again", site: "https://site.example" });
+    finish(h, 1_020);
+    assert.equal(answersOf(h).length, 2);
+    assert.equal(sessionMap.get(h)?.ended, true);
+});
+
+test("a turn a finished task opened, ending with the previous result's key, is shown", () => {
+    sessionMap.clear();
+    const h = hashOf(7);
+    begin(h, 1_000);
+    finish(h, 1_010);
+    onDebug({ kind: "agent-task-say", id: h, ts: 1_015, save: false, session: { hash: h, turn: 1 }, text: "task t1 finished", task: "t1", status: "done", ms: 5, code: 0 });
+    finish(h, 1_020);
+    assert.equal(answersOf(h).length, 2);
+});
+
+test("a straggler stream between the two copies of one turn's end lets neither copy in twice, and leaves the session ended", () => {
+    sessionMap.clear();
+    const h = hashOf(8);
+    begin(h, 1_000);
+    finish(h, 1_010);
+    // The ended step's own live output, landing late: it is not a new turn.
+    onDebug({ kind: "agent-stream", id: h, ts: 1_005, save: false, session: { hash: h, turn: 1 }, step: 1, content: "partial" });
+    assert.equal(sessionMap.get(h)?.ended, true, "the straggler re-opened nothing");
+    finish(h, 1_020);
+    assert.equal(answersOf(h).length, 1);
+    assert.equal(sessionMap.get(h)?.ended, true);
+    // A later step's stream is a turn going on: it re-opens the session.
+    onDebug({ kind: "agent-stream", id: h, ts: 1_030, save: false, session: { hash: h, turn: 2 }, step: 2, content: "next" });
+    assert.equal(sessionMap.get(h)?.ended, false);
+    // Re-opened, but by nothing that starts a new result: the same key again is the same result, by the key alone, as
+    // in the index (session-index.test.mjs), not admitted because the session reads open.
+    finish(h, 1_040);
+    assert.equal(answersOf(h).length, 1);
+});
