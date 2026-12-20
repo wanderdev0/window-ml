@@ -29,7 +29,8 @@ const ON = { shellEnabled: true, shellRoots: ["/w/proj"] };
 /** A stored global policy that makes an `ls` call ask (the built-in default answers it free), as task-ask-detached-exec.test.mjs uses. */
 const ASK_LS = { id: "ask-ls", scope: "global", consumer: "sh", effect: "ask", source: '(c) => c.argv[0] === "ls"', label: "ask-ls", origin: "person", created: 1760000000000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(10); } };
+/** Wait until `f()` is true, and return true; throw at the cap, so a wait that ran out fails the row whether its value is used or not. */
+const until = async (f, ms = 5000) => { const t0 = Date.now(); while (!(await f())) { if (Date.now() - t0 > ms) throw new Error("timed out waiting"); await sleep(10); } return true; };
 const OTHER = "https://other.example/data.json";
 const OTHER2 = "https://other.example/two.json";
 /** The overlay's content script on the run's tab, as Chrome names it. */
@@ -270,6 +271,7 @@ test("A3: an answer pairing the moved id with another task's seq (or that task's
         assert.equal(taskAsk(run, id).state, "pending", "the moved ask was not settled by the other task's key");
         assert.equal(taskAsk(run, a2.id).state, "pending", "the other task's ask was not settled by the moved id");
         assert.equal(fetchCount(run.bg), 0, "nothing was fetched");
+        // `start`, not `spawn`: a sh call sends a `spawn` fact probe and `discard`s it before the decision, even when denied.
         assert.equal(run.host.names().includes("start"), false, "no shell program was started");
 
         // Positive control: the moved id under its own key.
