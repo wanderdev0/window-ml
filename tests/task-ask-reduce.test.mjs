@@ -145,6 +145,25 @@ test("a task ask re-emitted in the same state with a changed fact is kept: the c
     assert.equal(s().taskAsks[0].refusedCount, 2, "the fold shows the latest count");
 });
 
+// --- a second ended copy of one ask (a settle that could not read what was recorded) ---
+// A settle that cannot read the run log, or one after a browser restart emptied it, may end an ask already ended:
+// the same id and state, a later answeredAt. The index keeps the record; the person's card stays one, ended.
+
+test("a second ended copy of a task ask, with a later answeredAt, leaves one ended entry for the card", () => {
+    const ix = new SessionIndex({ runtime: "local", spawn: "w1", now: () => 1000 });
+    const h = "tarA0014", bg = { tabId: 1, trusted: true };
+    ix.ingest(agentStart(h), bg);
+    const ended = (answeredAt) => ask({ state: "ended", taskEnd: "cancelled", answeredAt });
+    assert.equal(ix.ingest(taskAsk(h, ask()), bg).accepted, true);
+    assert.equal(ix.ingest(taskAsk(h, ended(3000), 3000), bg).accepted, true);
+    assert.equal(ix.ingest(taskAsk(h, ended(4000), 4000), bg).accepted, true, "the second copy is kept as its own record");
+    const s = started(h);
+    for (const [a, ts] of [[ask(), 2100], [ended(3000), 3000], [ended(4000), 4000]]) onDebug(taskAsk(h, a, ts));
+    assert.equal(s().taskAsks.length, 1, "one entry for the ask");
+    assert.equal(s().taskAsks[0].state, "ended");
+    assert.equal(s().taskAsks.filter((a) => a.state === "pending").length, 0, "nothing waiting for the card to draw");
+});
+
 // --- a state this reader does not know: every reader keeps it and draws it ended ---
 
 // AskState is @unstable (contract-debug.ts): a newer runtime may add a state. Each reader keeps the record and shows

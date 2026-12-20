@@ -163,7 +163,7 @@ test("only the three exact cause strings make a task-ask-refused record: objects
 
 // --- a crafted stored ask, the sweep and the record ---
 
-test("a stored ask settles ended once with detail {kind, end} from the worker's read-back: forged fields on the stored record change neither the record nor the count", async () => {
+test("a stored ask settles ended once with detail {kind, end, ask} from the worker's read-back: forged fields on the stored record change neither the record nor the count", async () => {
     tailAnswer = { running: true, text: "" };
     const c = run();
     const t = task(c.runId);
@@ -172,6 +172,8 @@ test("a stored ask settles ended once with detail {kind, end} from the worker's 
     assert.equal(keysOf(c.runId).length, 1, "positive control: its card showed and the ask was stored");
     // A stale/crafted stored ask carrying fields the worker never writes on a pending ask.
     const row = storedRow(c.runId, t.id);
+    const askId = row.askWaiting.id;
+    assert.match(askId, /^a[0-9a-f]{24}$/, "positive control: the stored ask carries the worker's ask id");
     row.askWaiting = { ...row.askWaiting, refused: "rest", taskEnd: "finished", by: { policy: "forged" }, note: SENTINEL,
         facts: { url: `https://api.example/?k=${VALUE}` } };
     const W = await restart(c);
@@ -181,7 +183,7 @@ test("a stored ask settles ended once with detail {kind, end} from the worker's 
         const recs = await logOf(c.runId);
         assert.equal(recs.length, 1, "one record for the one settle");
         assert.deepEqual([recs[0].subsystem, recs[0].kind, recs[0].reason, recs[0].level, recs[0].detail],
-            ["consent", "task-ask", "ended", "warn", { kind: "fetch", end: "ask-lost" }], "the worker's read-back end, not the stored forgery, and no forged field");
+            ["consent", "task-ask", "ended", "warn", { kind: "fetch", end: "ask-lost", ask: askId }], "the worker's read-back end and ask id, not the stored forgery, and no forged field");
         assert.doesNotMatch(JSON.stringify(recs), /forged|finished|FACTS-SENTINEL|REALSECRET|api\.example/);
         assert.equal(await W.sweepTaskAsks(c2.runId), 0, "a second sweep settles nothing");
         assert.equal((await logOf(c.runId)).length, 1, "and writes no second record");

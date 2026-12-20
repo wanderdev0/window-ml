@@ -164,7 +164,7 @@ const EVICTION_TOKEN = "ab".repeat(16);
 // lets a test declare contextMenus, which GET_INVOCATION reads as "the right-click entry exists".
 // `holdPolicies` is a promise the policy store's first storage read waits on.
 // `holdRestore` is a promise the worker's read of ALL of local storage (its run restore) waits on.
-function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {}, onGetFrame }) {
+function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetch, onCaptureTab, onPyRun, onTabMessage, onDebuggerCommand, onArchiveOp, onPdfRead, commandShortcut = "Alt+Space", manifestPermissions = ["scripting", "activeTab", "storage", "offscreen"], debuggerPermission = true, manifestVersion = "9.9.9", indexedDB, focusedWindow, openTabs = [], allSites = true, siteGate = false, siteAgents = "always", userScripts, onTabsGet, holdRestore, onNative, dialectInside, pyInside, holdPolicies, onPyDelete, extensionTabs = [], onPyInstallTest, onFsCall, playTables = false, openCreated = false, deniedOrigins = [], alarms = false, pyHeld, sessionFails = {}, onGetFrame, onPyTail }) {
     // chrome.storage.session as the worker finds it. A test that seeds a run's snapshot and no session plays an EVICTION, as
     // such rows always have: the mark that this browser session has run a worker is there, and its token, which every
     // snapshot this browser session wrote is stamped with (browser-session.ts): every seeded snapshot is given it, one copied
@@ -463,6 +463,8 @@ function loadBackground({ config = {}, local = {}, session: sessionGiven, onFetc
                         if (playTables && msg.wire) msg.read = await playTableReads(msg);
                         return onPyRun ? onPyRun(msg) : { ok: true, value: null, stdout: "" };
                     }
+                    // A detached cell's live tail (offscreen.ts `PY_TAIL`): `onPyTail(msg)` answers (`{ running: true, text }` for a cell still running); none by default, so a cell reads as ended.
+                    if (msg?.type === "PY_TAIL") return onPyTail ? onPyTail(msg) : undefined;
                     if (msg?.type === "PY_DELETE_RUN") { pyDeletes.push(msg); return onPyDelete ? onPyDelete(msg) : { ok: true }; }
                     // python_install's candidate: `onPyInstallTest(msg)` answers for it; by default the import passes.
                     if (msg?.type === "PY_INSTALL_TEST") { pyInstallTests.push(msg); return onPyInstallTest ? onPyInstallTest(msg) : { ok: true }; }

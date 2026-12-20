@@ -14,7 +14,7 @@
 // - Detached code has no running step: the ask path refuses it (sw-asks.ts), and that refusal is the call's.
 // - Arguments go as the code holds them (fakes included, ruling 133); the answer is the tool's text, which the wire fakes.
 
-import { WireError, type WireClient, type WireMember } from "./ml-wire-serve";
+import { WireError, type CallTask, type WireClient, type WireMember } from "./ml-wire-serve";
 import { isWorkerRun } from "./sw-runs";
 import { raiseAsk, noteAskOutcome } from "./sw-asks";
 import type { ServerOutcome } from "../tools/server-ask";
@@ -38,6 +38,8 @@ export interface DynamicCallCtx {
     deadline?: { at: number; limitMs: number };
     /** Where in the cell's code the call was made, for the ask (`AskSite`): display only. */
     site?: import("../ask-site").SiteOfCall;
+    /** The detached task the call is from, when its code is marked as one: its ask is that task's. */
+    task?: CallTask;
     /** Charge the answer's size to the code's one budget. */
     charge(chars: number): void;
 }
@@ -56,11 +58,12 @@ export interface ServerAskFacts {
  * The switch is the caller's to check (sw-ml-wire.ts), so that with it off the member list is exactly as before.
  * @param client the wire client
  * @param charge its budget's meter
+ * @param task the detached task the call is from, when the client is marked
  */
-export function dynamicMemberFor(client: WireClient, charge: (chars: number) => void): WireMember | undefined {
+export function dynamicMemberFor(client: WireClient, charge: (chars: number) => void, task?: CallTask): WireMember | undefined {
     const run = client.run;
     if (!run || !isWorkerRun(run) || client.realm !== "full") return undefined;
-    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), charge });
+    const ctx = (): DynamicCallCtx => ({ runId: run, ...(client.step ? { step: { seq: client.step.seq } } : {}), ...(client.deadline ? { deadline: client.deadline } : {}), ...(task ? { task } : {}), charge });
     return {
         run: (...a: unknown[]) => dynamicToolCall(ctx(), a),
         at: (site, ...a) => dynamicToolCall({ ...ctx(), site: { ...site, call: `ml.${DYNAMIC_MEMBER}` } }, a),
@@ -100,7 +103,7 @@ export async function dynamicToolCall(ctx: DynamicCallCtx, a: readonly unknown[]
     if (!card) throw new WireError("Failed", `ml.dynamicTools: ${label} has no card to ask with`);
     if (!ctx.step) throw new WireError("Denied", `ml.dynamicTools: ${label} needs the person's approval, and this code has no step to ask on`);
     const facts: ServerAskFacts = { bundle, fn, args, card };
-    const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: SERVER_ASK_KIND, facts: facts as unknown as Record<string, unknown>, ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}) });
+    const o = await raiseAsk(ctx.runId, ctx.step.seq, { kind: SERVER_ASK_KIND, facts: facts as unknown as Record<string, unknown>, ...(ctx.deadline ? { deadline: ctx.deadline } : {}), ...(ctx.site ? { site: ctx.site } : {}), ...(ctx.task ? { task: ctx.task } : {}) });
     if (!o.allowed) throw new WireError("Denied", `ml.dynamicTools: ${label} was ${o.state === "denied" ? "declined" : `not approved (${o.note ?? o.state})`}`);
     const t0 = Date.now();
     let r: Awaited<ReturnType<typeof tool.run>>;

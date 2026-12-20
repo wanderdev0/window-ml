@@ -22,9 +22,10 @@ import type { ApprovalDecision, AskState, StepAsk } from "../contract";
 export type { AskState, StepAsk };
 import { pendingApprovals, type PendingApprovalDescriptor } from "./sw-consent";
 import type { PolicyConsumer } from "./sw-policies";
-import { recordRunLog } from "./sw-run-log";
+import { recordRunLog, runLog } from "./sw-run-log";
+import { flatDetail } from "../log/run-log";
 import { forStored } from "./sw-scrub";
-import { noteTaskAsk, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
+import { endedAsksSettled, noteTaskAsk, settleEndedAsksWith, onTaskEnd, storedTaskAsksLeft, takeReadTaskAsks, taskEndDecided, hydrateTasks, taskRowsOf, type StoredTaskAsk, type TaskEndKind } from "./sw-tasks";
 import { askSiteIn } from "../ask-site";
 import { MAX_ASKS_PER_STEP, MAX_WAITING_TASK_ASKS } from "../task-asks";
 export { ASK_ID, approvalKey } from "../approval-key";
@@ -349,6 +350,16 @@ const taskEnders = new Map<string, (state: "ended", note: string) => void>();   
 
 const sweeping = new Map<string, Promise<number>>();   // state: plumbing — a run's sweep in flight, so a second caller and a task's call wait for the same one
 
+/** Where a settle with no host sends a task ask's event: the session index only, registered by sw-run-host.ts at load. */
+let unhostedSink: ((runId: string, event: { kind: "agent-task-ask"; ask: StepAsk }) => void) | undefined;   // state: plumbing — one slot, filled once at load; a settle before it is filled sends nothing (the record and the cleared row still stand)
+
+/**
+ * Register where a settle with no host sends a task ask's event, so a card the old worker left is ended where the
+ * session's surfaces read it. One slot: the worker's run host fills it at load.
+ * @param sink takes the run and the event
+ */
+export function sendUnhostedTaskAsksTo(sink: (runId: string, event: { kind: "agent-task-ask"; ask: StepAsk }) => void): void { unhostedSink = sink; }
+
 let hearingEnds = false;   // state: plumbing — whether this module listens for task ends yet (from the first hosted run)
 
 /**
@@ -523,7 +534,7 @@ function raiseTaskKept(runId: string, seq: number, ask: AskRequest, task: { id: 
                 : setTimeout(() => finish("timeout", NOBODY_ANSWERED), left);
             taskEnders.set(key, finish);
             // What a reader of the pending gates gets is the kept copy, with no `expiresAt`: `run.approvals` reaches the model.
-            const base = { key, runId, seq, step, tool: entry.kind, arguments: entry.facts, ts: raisedAt, routing: run.routing, askId: id, ...(ask.placement ? { placement: ask.placement } : {}) };
+            const base = { key, runId, seq, step, tool: entry.kind, arguments: entry.facts, ts: raisedAt, routing: run.routing, askId: id, ...(ask.placement ? { placement: ask.placement } : {}), task: { id: task.id, seq, step, localStep: row.localStep ?? seq } };
             const descriptor: PendingApprovalDescriptor = ask.consumer && facts.effects !== undefined
                 ? { ...base, consumer: ask.consumer, facts: facts as Record<string, unknown> & { effects: EffectsData } }
                 : { ...base, facts };
@@ -558,12 +569,37 @@ function settleStored(runId: string, taken: StoredTaskAsk[]): number {
         const answeredAt = Date.now();
         const copy: StepAsk = { ...ask, state: "ended", taskEnd: end, answeredAt };
         try {
-            recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end } });
-            run?.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
+            recordRunLog(runId, { level: "warn", subsystem: "consent", kind: "task-ask", reason: "ended", ms: answeredAt - ask.raisedAt, detail: { kind: ask.kind, end, ask: ask.id } });
+            if (run) run.emit({ kind: "agent-task-ask", ask: copy }, { ...copy });
+            else unhostedSink?.(runId, { kind: "agent-task-ask", ask: copy });
         } catch { /* the surface's failure loses its own event, never the caller's turn: the record is written first */ }
     }
     return taken.length;
 }
+
+/**
+ * Settle stored asks on rows that have ended, hosted or not, each once: an ask a record already names (an earlier
+ * worker's settle that died before its clear) is skipped. The records are flushed before this answers, so the caller
+ * clears the asks only once their records are kept. It never rejects: a run-log read that fails counts as no record yet,
+ * and a write that fails loses only the records (the ring's flush never rejects).
+ * @param runId the run
+ * @param taken what was taken
+ * @returns how many were settled now
+ */
+async function settleEndedStored(runId: string, taken: StoredTaskAsk[]): Promise<number> {
+    // A failed read counts as none recorded yet: the asks are off their rows already, so each still ends, its event sent
+    // (a second ended copy of one ask is possible after it, and the card keeps one).
+    const done = new Set((await runLog.forRun(runId).catch(() => [])).filter((e) => e.subsystem === "consent" && e.kind === "task-ask" && e.reason === "ended").map((e) => flatDetail(e)?.ask).filter((a): a is string => typeof a === "string"));
+    const fresh = taken.filter((x) => !done.has(x.ask.id));
+    settleStored(runId, fresh);
+    await runLog.flush();
+    return fresh.length;
+}
+
+// An ended row's read-back asks are settled where the row is written, in sw-tasks, which cannot import this module. Registered
+// once the import cycle between the two has finished loading (sw-tasks may be mid-load as this runs, its slot not yet made):
+// no message is handled before then, and an empty slot settles and clears nothing.
+void Promise.resolve().then(() => settleEndedAsksWith(settleEndedStored));
 
 /**
  * Settle each task ask an earlier worker left waiting (ASYNC_CALLS.md, "After a worker eviction"): `ended`, with `taskEnd`
@@ -581,7 +617,7 @@ export function sweepTaskAsks(runId: string): Promise<number> {
     if (inFlight) return inFlight;
     // Hosted or not is decided when the read-back is done, not only now: the read can wait on the sandbox, and an unhost
     // meanwhile leaves the stored asks on their rows for the next host instead of closing them with no event.
-    const p = hydrateTasks(runId).then(() => (taskRuns.has(runId) ? settleStored(runId, takeReadTaskAsks(runId)) : 0), () => 0).finally(() => { sweeping.delete(runId); });
+    const p = hydrateTasks(runId).then(() => endedAsksSettled(runId)).then((ended) => ended + (taskRuns.has(runId) ? settleStored(runId, takeReadTaskAsks(runId)) : 0), () => 0).finally(() => { sweeping.delete(runId); });
     sweeping.set(runId, p);
     return p;
 }

@@ -347,6 +347,8 @@ export interface LeasedExec<R> {
     run: (ctl: ExecLeaseCtl) => Promise<R>;
     /** The finished call as the task's outcome, through exec's own formatter. */
     late: (r: R) => TaskOutcome;
+    /** Told the task's id once it has detached: the exec's served calls from then on ask as that task's. */
+    onDetach?: (task: string) => void;
 }
 
 /**
@@ -422,6 +424,7 @@ export function leaseExec<R>(o: LeasedExec<R>): Promise<R | ExecDetached> {
             };
             // Through the debugger the cancel ends the script; in the userScripts world it only stops the run waiting (rule 3).
             const id = detachTask(o.runId, { tool: "exec", startedMs: t0, leaseMs, expectMs: o.expectMs, ...(o.code !== undefined ? { what: firstLine(o.code) || "exec" } : {}), ...(o.seq !== undefined ? { step: o.seq } : {}), stopCost: o.how === "cdp" ? "kills-process" : "stops-waiting", exec });
+            o.onDetach?.(id);
             capTimer = setTimeout(() => void cancelOnce("cap"), Math.max(0, EXEC_DETACHED_MAX_MS - (Date.now() - t0)));
             const armedNow = arm ? await Promise.race([arm.armed, sleep(EXEC_ARM_MS, false)]) : false;
             recordRunLog(o.runId, { subsystem: "exec", kind: "detached", reason: o.expectMs !== null ? "expected" : "default", ms: leaseMs, detail: { ...(o.seq !== undefined ? { seq: o.seq } : {}), id, leaseMs, ...(o.expectMs !== null ? { expectMs: o.expectMs } : {}), how: o.how, armed: armedNow } });

@@ -162,6 +162,8 @@ export interface PythonCaller {
     wireRun?: string;
     /** The running step of `wireRun` that started the cell, recorded on its wire client: where an ask it raises is shown. */
     wireStep?: { seq: number; local: { step: number; seq: number } };
+    /** Told the cell's wire client handle once it is open: a leased cell's caller marks it at the detach (`markWireTask`). */
+    onWire?: (handle: string) => void;
     /** The cell's tab URL now, for its `ml.config()`. */
     tabUrl?: () => string;
     /** A LEASED cell's id (py-lease.ts): a worker-hosted run's python_exec, whose start the offscreen document reports
@@ -348,6 +350,7 @@ export async function runPython(payload: any, requestId: string | undefined, cal
     const limitMs = cellLimitMs(!!cell, caller.detachedMaxMs, noTimeout);
     const deadline = limitMs === undefined ? undefined : { at: Date.now() + limitMs, limitMs };
     const wire = complete ? null : openWireClient({ from: { kind: "offscreen" }, run: caller.wireRun ?? null, realm: outside ? "full" : "readonly", tabUrl: caller.tabUrl, ...(caller.wireStep ? { step: caller.wireStep } : {}), ...(hoisted ? { tables: hoisted } : {}), ...(deadline ? { deadline } : {}) });
+    if (wire) caller.onWire?.(wire.handle);
     // A KEEP holds a worker-hosted run's sandbox through long idle gaps until the turn ends (py-reap.ts); it is told in
     // the run log once per turn, so the person sees the model asked for it.
     const keep = payload?.keep === true && !!caller.wireRun;
