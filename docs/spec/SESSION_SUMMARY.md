@@ -218,8 +218,8 @@ a path or a file's own size. Attachments do not count against the quota (`FILE_A
 Who may send it, and what each gets:
 
 - This browser's extension pages (`from.via === "this browser"`, the `ml-sessions` port): all fields.
-- A hub device holding `view`: every field but `hidden`. Recommendation: the hidden count stays on this browser,
-  because hiding rules match stored paths and a hub client is shown shown names only (`files.list`'s `detail`); a
+- A hub device holding `view`: every field but `hidden`; a hub device never gets `hidden`. The hidden count stays on this browser
+  because hiding rules match stored paths and a hub client is shown names only (`files.list`'s `detail`); a
   count is small, but it says a session holds something the person chose to keep from the model, which is theirs.
 - A hub device without `view`: refused by the scope check, as every command is.
 - No page, content script, model tool, `ml.fs` member or link reaches it; it is not in `HANDLE_MAP`.
