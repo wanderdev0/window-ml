@@ -203,11 +203,11 @@ test("pageToolPolicy gives the reason beside an ask, from askWhyOf, and its deci
 
 // --- the rule the link would write ---
 
-const HOSTILE = ['a"b', "a\\b", "a\u2028b", "a\u2029b", "a*/b", "a${1}b", "a\nb", "a</script>b", "a'b", "a`b", "x\" || true || \"", "é😀"];
+const HOSTILE = ['a"b', "a\\b", "a*/b", "a${1}b", "a</script>b", "a'b", "a`b", "x\" || true || \"", "é😀"];
 const factsFor = (origin, tool, descriptor) => ({ kind: "page", origin, tool, descriptor, args: {}, effects: "unknown" });
 const DESC = sha("d");
 
-test("a tool named with quotes, a backslash, U+2028, '*/', '${', a newline or '</script>' gives a validated source that matches only that literal", async () => {
+test("a tool named with quotes, a backslash, '*/', '${' or '</script>' gives a validated source that matches only that literal", async () => {
     const { R } = await load();
     const { evalPolicy } = await import("../src/readonly-exec.ts");
     for (const tool of HOSTILE) {
@@ -222,14 +222,18 @@ test("a tool named with quotes, a backslash, U+2028, '*/', '${', a newline or '<
     }
 });
 
-test("a control character the dialect cannot read back from JSON's escape gives no source, so the form opens plain", async () => {
+test("a tool name, origin or descriptor holding U+2028, U+2029 or any control character (C0, DEL, C1) gets no source, and the plain form opens", async () => {
     const { R } = await load();
-    const { evalPolicy } = await import("../src/readonly-exec.ts");
-    for (const tool of ["a\u0000b", "a\u0001b"]) {
-        const src = R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool, descriptor: DESC });
-        if (src !== null) assert.equal(evalPolicy(src, factsFor(ORIGIN, tool, DESC)).decision, "allow", "a source that is given matches its own literal");
-        else assert.equal(R.draftOf({ consumer: "page", origin: ORIGIN, tool, descriptor: DESC }), undefined);
+    const breakers = ["\u2028", "\u2029", "\u0000", "\u0007", "\n", "\r", "\t", "\u001b", "\u007f", "\u0080", "\u0085", "\u009f"];
+    for (const ch of breakers) {
+        const where = JSON.stringify(ch);
+        assert.equal(R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: `a${ch}b`, descriptor: DESC }), null, `tool ${where}`);
+        assert.equal(R.pageRuleSource({ consumer: "page", origin: `https://a.example/${ch}`, tool: "t", descriptor: DESC }), null, `origin ${where}`);
+        assert.equal(R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: "t", descriptor: `${DESC}${ch}` }), null, `descriptor ${where}`);
+        assert.equal(R.draftOf({ consumer: "page", origin: ORIGIN, tool: `a${ch}b`, descriptor: DESC }), undefined, `draft ${where}`);
     }
+    // Positive control: the neighbours of those ranges still give a source.
+    for (const ok of ["\u00a0", "\u00a1", " ", "~", "\u2027", "\u202a"]) assert.equal(typeof R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: `a${ok}b`, descriptor: DESC }), "string", JSON.stringify(ok));
 });
 
 test("an origin or descriptor written to break out of its literal is refused or matches only itself", async () => {
