@@ -221,7 +221,8 @@ def _ml_inside_run(_src, _g):
  * wrapper's source, never called through the slot, so nothing a cell leaves there runs. The slot is cleared only after
  * both are put back. A slot of the wrong type or a record of the wrong shape (a full cell can write anything there) puts
  * the stock context back (no flag set; InvalidOperation, DivisionByZero and Overflow trapped) and an empty slot in its
- * place. With no slot (the stock core, or a worker that never ran a cell inside) it does nothing. An interrupt during it
+ * place, as does a record whose put-back raises. Keys are matched to the signals by identity, never by == or hash. With no
+ * slot (the stock core, or a worker that never ran a cell inside) it does nothing. An interrupt during it
  * is the cell's error (the cell never runs), and the slot, still holding the record, is finished by the next cell's.
  */
 export const CTX_HEAL = /* python */ `
@@ -235,19 +236,26 @@ def _ml_ctx_heal():
         return
     import decimal as _dc
     _ctx = _dc.getcontext()
+    _stock = (_dc.InvalidOperation, _dc.DivisionByZero, _dc.Overflow)
+    _sigs = list(_ctx.flags)
     try:
-        _sigs = set(_ctx.flags)
+        # Keys by identity, never by == or hash: a full cell's key can compare equal to any signal.
         _ok = (type(_saved) is tuple and len(_saved) == 2
-               and all(type(_d) is dict and set(_d) == _sigs and all(type(_v) is bool for _v in _d.values()) for _d in _saved))
+               and all(type(_d) is dict and len(_d) == len(_sigs) and {id(_k) for _k in _d} == {id(_s) for _s in _sigs}
+                       and all(type(_v) is bool for _v in _d.values()) for _d in _saved))
     except Exception:
         _ok = False
-    if not _ok:
-        _stock = (_dc.InvalidOperation, _dc.DivisionByZero, _dc.Overflow)
-        _saved = ({_s: False for _s in _ctx.flags}, {_s: _s in _stock for _s in _ctx.traps})
-    for _s, _on in _saved[0].items():
-        _ctx.flags[_s] = _on
-    for _s, _on in _saved[1].items():
-        _ctx.traps[_s] = _on
+    try:
+        if not _ok:
+            raise ValueError
+        for _s, _on in _saved[0].items():
+            _ctx.flags[_s] = _on
+        for _s, _on in _saved[1].items():
+            _ctx.traps[_s] = _on
+    except Exception:
+        for _s in _sigs:
+            _ctx.flags[_s] = False
+            _ctx.traps[_s] = _s in _stock
     if type(_slot) is _ty.ModuleType:
         _slot.saved = None
     else:
