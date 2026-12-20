@@ -108,6 +108,10 @@ export const hostMissing = (): boolean => !(hostAnswers ?? hostSeen);
 /** Whether the host's last reported version is older than the one this build pins (unknown is not outdated). */
 export const hostIsOutdated = (): boolean => hostOutdated(hostVersion);
 
+/** Whether the connected host said it is not keeping its record of hidden files: exactly when Settings shows
+ *  `heldNotice`, so the attention list and Settings never disagree. Only this yes/no leaves for the list, never the why. */
+export const hostRecordNotKept = (): boolean => !!status.heldNotice;
+
 /**
  * A hello got an answer (or did not): remember it, and tell the status's listeners when the offer changes. An answer
  * carries the host's version; only its strict parse is kept (stored beside the flag), and a version that does not parse
