@@ -21,6 +21,8 @@ import { isCallAsk } from "../../shell/sh-entries";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { putCardLines, putSubject, type PutFacts } from "../../shell/sh-put";
 import { serverCardLines } from "../../tools/server-ask";
+import { PAGE_ASK_KIND, pageCardLines } from "../../page-ask";
+import { PageAskFacts } from "./page-ask-card";
 
 /** What each kind of ask is, said as the card's question. A kind this build does not know is asked about plainly. */
 const ASK_TITLE: Readonly<Record<string, string>> = {
@@ -102,6 +104,8 @@ export function askLines(a: StepAsk): ShCardLine[] {
         const lines = serverCardLines(a.facts);
         if (lines) return lines;
     }
+    // A page tool's rows as text, for a place that draws no card of its own (the card itself is `PageAskFacts`).
+    if (a.kind === PAGE_ASK_KIND) return pageCardLines(a.facts, a.why).filter((l) => l.key !== "link").map((l) => ({ label: "", value: l.key === "args" ? l.shown! : l.parts.map((p) => p.text).join("") }));
     return Object.entries(a.facts ?? {}).map(([label, v]) => ({ label, value: typeof v === "string" ? v : JSON.stringify(v) }));
 }
 
@@ -208,8 +212,13 @@ export function AskList({ st, hash, live }: { st: AgentStep; hash?: string; live
                             ? <span class="appr-ask">{a.why?.line ?? String(a.facts?.url ?? "")}</span>
                             : <>
                                 <span class="appr-ask">{Object.hasOwn(ASK_TITLE, a.kind) ? ASK_TITLE[a.kind] : <>While it runs, this step asks for <b>{String(a.kind)}</b>:</>}</span>
-                                {a.why ? <div class="appr-note" {...cursorTipPlain(a.why.detail)}><IconWarn /><span>{a.why.line}</span></div> : null}
-                                <FactList lines={askLines(a)} />
+                                {a.kind === PAGE_ASK_KIND
+                                    // The reason is one of its rows, so it is drawn once.
+                                    ? <PageAskFacts a={a} />
+                                    : <>
+                                        {a.why ? <div class="appr-note" {...cursorTipPlain(a.why.detail)}><IconWarn /><span>{a.why.line}</span></div> : null}
+                                        <FactList lines={askLines(a)} />
+                                    </>}
                             </>}
                         {!live
                             ? <span class="appr-dead">This run ended before anyone answered, so there is nothing left to approve.</span>

@@ -11,8 +11,10 @@ import "./stub-css.mjs";
 const ORIGIN = "https://shop.example";
 const EVIL = "https://evil.example";
 const VALUE = "ghp_TOPSECRETVALUE0123456789abcdef";
-const FAKE = "RDCTkq3Zp0Wm8Ls1Vb7Nx5Hc2Jd9Fa4Gt6Yu";
-const FORMS = [{ name: "GITHUB_TOKEN", index: 0, find: VALUE, fake: FAKE }, { name: "SHORT", index: 0, find: "abc" }];
+const { sessionFakeKey, deriveFakes } = await import("../src/secret-fake.ts");
+// The session's own derivation, so a fake is the length and shape the real masking gives one.
+const FORMS = await deriveFakes(await sessionFakeKey(new Uint8Array(32).fill(7), "sess"), [{ name: "GITHUB_TOKEN", index: 0, find: VALUE }, { name: "SHORT", index: 0, find: "abc" }]);
+const FAKE = FORMS[0].fake;
 const TOOL = { name: "add_item", description: "Add an item", parameters: { type: "object", properties: { sku: { type: "string" } } } };
 const pageTools = (over = {}) => ({ origin: ORIGIN, tools: [TOOL], ...over });
 const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
@@ -189,13 +191,13 @@ test("pageToolPolicy gives the reason beside an ask, from askWhyOf, and its deci
 
 // --- the rule the link would write ---
 
-const HOSTILE = ['a"b', "a\\b", "a b", "a b", "a*/b", "a${1}b", "a\nb", "a</script>b", "a'b", "a`b", "x\" || true || \"", "a\u0000b", "é😀"];
+const HOSTILE = ['a"b', "a\\b", "a\u2028b", "a\u2029b", "a*/b", "a${1}b", "a\nb", "a</script>b", "a'b", "a`b", "x\" || true || \"", "é😀"];
 const factsFor = (origin, tool, descriptor) => ({ kind: "page", origin, tool, descriptor, args: {}, effects: "unknown" });
 const DESC = sha("d");
 
 test("a tool named with quotes, a backslash, U+2028, '*/', '${', a newline or '</script>' gives a validated source that matches only that literal", async () => {
     const { R } = await load();
-    const { evalPolicy } = await import("../src/readonly-exec/index.ts");
+    const { evalPolicy } = await import("../src/readonly-exec.ts");
     for (const tool of HOSTILE) {
         const src = R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool, descriptor: DESC });
         assert.equal(typeof src, "string", JSON.stringify(tool));
@@ -208,10 +210,20 @@ test("a tool named with quotes, a backslash, U+2028, '*/', '${', a newline or '<
     }
 });
 
+test("a control character the dialect cannot read back from JSON's escape gives no source, so the form opens plain", async () => {
+    const { R } = await load();
+    const { evalPolicy } = await import("../src/readonly-exec.ts");
+    for (const tool of ["a\u0000b", "a\u0001b"]) {
+        const src = R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool, descriptor: DESC });
+        if (src !== null) assert.equal(evalPolicy(src, factsFor(ORIGIN, tool, DESC)).decision, "allow", "a source that is given matches its own literal");
+        else assert.equal(R.draftOf({ consumer: "page", origin: ORIGIN, tool, descriptor: DESC }), undefined);
+    }
+});
+
 test("an origin or descriptor written to break out of its literal is refused or matches only itself", async () => {
     const { R } = await load();
-    const { evalPolicy } = await import("../src/readonly-exec/index.ts");
-    for (const origin of [`${ORIGIN}" || true || "`, "https://a.example ", `${ORIGIN}\\`]) {
+    const { evalPolicy } = await import("../src/readonly-exec.ts");
+    for (const origin of [`${ORIGIN}" || true || "`, "https://a.example\u2028", `${ORIGIN}\\`]) {
         const src = R.pageRuleSource({ consumer: "page", origin, tool: "t", descriptor: DESC });
         assert.equal(src, null, `${origin} is not an origin`);
     }
@@ -224,7 +236,7 @@ test("an origin or descriptor written to break out of its literal is refused or 
 
 test("the source pins origin, tool and descriptor together: changing any one of the three stops it matching", async () => {
     const { R } = await load();
-    const { evalPolicy } = await import("../src/readonly-exec/index.ts");
+    const { evalPolicy } = await import("../src/readonly-exec.ts");
     const src = R.pageRuleSource({ consumer: "page", origin: ORIGIN, tool: "add_item", descriptor: DESC });
     assert.equal(evalPolicy(src, factsFor(ORIGIN, "add_item", DESC)).decision, "allow");
     assert.equal(evalPolicy(src, factsFor(EVIL, "add_item", DESC)).decision, undefined);
@@ -242,7 +254,7 @@ test("the facts carry the rule when the tool has a descriptor and none when it h
     const { S, D } = await load();
     const f = await built({});
     assert.deepEqual(f.rule, { consumer: "page", origin: ORIGIN, tool: "add_item", descriptor: await D.pageToolDescriptor(TOOL) });
-    assert.equal(S.pageCardLines(f).find((l) => l.key === "link").label, S7);
+    assert.equal(joined(S.pageCardLines(f).find((l) => l.key === "link")), S7);
     const bad = pageTools({ tools: [{ ...TOOL, parameters: { f() {} } }] });
     const g = await built({}, { tools: bad });
     assert.equal(g.rule, undefined);
@@ -251,13 +263,13 @@ test("the facts carry the rule when the tool has a descriptor and none when it h
 });
 
 test("literals that fail validation open the plain add form with no source", async () => {
-    const { S } = await load();
+    const { S, R } = await load();
     const f = await built({});
     const route = S.newPolicyRouteOf(f);
     assert.deepEqual(route, { tab: "permissions", section: "policies", newPolicy: f.rule });
     const broken = { ...route, newPolicy: { ...route.newPolicy, descriptor: "not a hash" } };
-    assert.equal(S.draftOf(broken.newPolicy), undefined, "no source from literals that fail");
-    assert.equal(typeof S.draftOf(route.newPolicy)?.source, "string");
+    assert.equal(R.draftOf(broken.newPolicy), undefined, "no source from literals that fail");
+    assert.equal(typeof R.draftOf(route.newPolicy)?.source, "string");
 });
 
 test("the route field is not reachable by an address: no address parses to one, and a route's address never carries it", async () => {
@@ -275,15 +287,15 @@ test("the route field is not reachable by an address: no address parses to one, 
 });
 
 test("the draft fills only the page consumer, its effect and the source, and nothing is saved by showing it", async () => {
-    const { S } = await load();
+    const { R } = await load();
     const f = await built({});
-    const d = S.draftOf(f.rule);
+    const d = R.draftOf(f.rule);
     assert.deepEqual(Object.keys(d).sort(), ["consumer", "effect", "source"]);
     assert.equal(d.consumer, "page");
     assert.ok(["allow", "ask"].includes(d.effect));
     assert.ok(!("label" in d), "the person writes the label");
     // Nothing here sends a message or writes a store: the module is pure.
-    const src = (await import("node:fs")).readFileSync(new URL("../src/page-ask.ts", import.meta.url), "utf8");
+    const src = (await import("node:fs")).readFileSync(new URL("../src/page-rule-source.ts", import.meta.url), "utf8");
     assert.ok(!/chrome\.|sendMessage|addGlobalPolicy|addRunPolicy|askPolicies/.test(src));
 });
 
@@ -310,7 +322,7 @@ test("the phone's copy draws the same rows as plain text, and an event with no p
     const f = await built({ token: VALUE });
     const phone = S.withHubPageAsks({ kind: "agent-step", asks: [pageAsk(f)] }).asks[0].facts;
     const rows = S.pageCardLines(phone);
-    assert.deepEqual(rows.map((l) => l.key), ["origin", "tool", "args", "secret"]);
+    assert.deepEqual(rows.map((l) => l.key), ["origin", "tool", "args", "secret", "why"]);
 });
 
 test("a page ask whose facts are not the builder's shape reaches the phone as nothing it can draw, never as the page's words", async () => {

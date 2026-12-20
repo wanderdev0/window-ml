@@ -40,6 +40,7 @@ import { RequestRows, answerRequest, useWaitingRequests } from "./requests-secti
 import { SettingLbl } from "./settings-label";
 import { SETTING_TEXT } from "../../setting-text";
 import type { PanelRoute } from "../../link-address";
+import { draftOf, type PolicyDraft } from "../../page-rule-source";
 
 /** The chart-window lengths the picker offers by name. The scrub strip can set others by drag, which is
  *  why the select needs to know which values it already has an option for. */
@@ -663,6 +664,9 @@ export function showSettingsSection(tab: SettingsTab, section?: string, target?:
 /** The policy a broken-policy card asked to edit: its row opens its editor when drawn, then clears this. */
 const policyToEdit = signal<string | undefined>(undefined);   // state: ui
 
+/** What a page-tool card's "Make a policy from this" asked the add form to start with: the consumer, effect and a source made from the card's three literals. Taken by the form when it is drawn, then cleared; nothing is saved by it. */
+const policyDraft = signal<PolicyDraft | undefined>(undefined);   // state: ui
+
 /** The Settings body on screen, for a link's target: the sidebar draws it in a shadow root `document` cannot see. */
 let panelBody: HTMLElement | null = null;   // state: ui
 /** The row a link last marked, unmarked when the next one is or when its time is up. */
@@ -680,6 +684,8 @@ function markRow(el: Element): void {
  */
 export function openPanelRoute(r: PanelRoute): void {
     if (r.policy) policyToEdit.value = r.policy;
+    // A route with literals fills the add form with a source that held up (`draftOf`); literals that did not leave it plain.
+    if (r.newPolicy) policyDraft.value = draftOf(r.newPolicy);
     showSettingsSection(r.tab, r.section, r.policy ? { policy: r.policy } : r.setting ? { setting: r.setting } : r.target);
     markReturn();
     view.value = { name: "settings" };
@@ -1286,6 +1292,13 @@ function Policies() {
     const [source, setSource] = useState(POLICY_STARTER);
     const [hideEffect, setHideEffect] = useState<HideRuleEffect>("hide");
     const [pattern, setPattern] = useState("");
+    // A page-tool card's draft, taken once: the form shows the whole source, and the person's own Add saves it.
+    const draft = policyDraft.value;
+    useEffect(() => {
+        if (!draft) return;
+        policyDraft.value = undefined;
+        setConsumer(draft.consumer); setEffect(draft.effect); setLabel(""); setSource(draft.source);
+    }, [draft]);
     // The hiding rule whose removal is waiting to be confirmed, and what it would let decide.
     const [confirming, setConfirming] = useState<{ id: string; exposes: string[] } | null>(null);
     if (!view) return null;
