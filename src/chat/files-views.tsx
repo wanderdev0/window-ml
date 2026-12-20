@@ -1,10 +1,11 @@
 // files-views.tsx — the files panel's LIST and GRID views of one folder, and the control that picks between them and the
 // tree (docs/spec/FILE_ATTACHMENTS.md, "The files panel").
 //
-// Both read only what the listing carries (a name, a size, a time, a kind of entry), so a tile is an icon chosen by the
-// extension: a thumbnail would need the file's bytes, which the panel has no command for. A row or a tile is the same
-// entry the tree draws (`rowOf`), with the same marks and the same menu.
-import { useState } from "preact/hooks";
+// Both read what the listing carries (a name, a size, a time, a kind of entry), so a row or a tile is an icon chosen by
+// the extension. The grid alone may draw a PICTURE over the icon of an image file, one the runtime drew and the panel
+// asked for lazily (`files-thumbs.ts`, docs/spec/FILE_THUMBNAILS.md). A row or a tile is the same entry the tree draws
+// (`rowOf`), with the same marks and the same menu.
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import type { FileListEntry } from "../session/session-host";
 import { formatBytes } from "../resource/resource-model";
@@ -13,6 +14,7 @@ import { cursorTipOn, cursorTipPlain } from "../sidebar/ui-kit";
 import type { DirState } from "./files-panel";
 import { KindIcon, KIND_LABEL, fileKindOf } from "./files-kinds";
 import { RowNotes, join, rowLabel, rowOf, truncated } from "./files-rows";
+import { fixedThumbs, type Thumb, type ThumbSource } from "./files-thumbs";
 
 /** How the panel draws the folder it is in. */
 export type FilesMode = "tree" | "list" | "grid";
@@ -29,6 +31,10 @@ interface ViewProps {
     onOpen: (path: string, stored: string | null) => void;
     onMore: (path: string) => void;
     menuFor?: (entry: FileListEntry, stored: string | null, detail: boolean) => ComponentChildren;
+    /** where a grid tile gets its picture; absent, every tile is its icon */
+    thumbs?: ThumbSource;
+    /** fixed pictures by shown path (`"refused"`: asked for, nothing drawn), used when there is no `thumbs`: the gallery's */
+    pictures?: Record<string, Thumb | "refused">;
 }
 
 /** One entry of a folder as a view draws it: what it stands for (`rowOf`), where it opens, and whether it can. */
@@ -133,39 +139,97 @@ export function ListView({ d, path, readonly = false, onOpen, onMore, menuFor }:
 }
 
 /**
- * The folder as tiles: a large icon for the kind of each entry (chosen by its extension, never by its bytes), the name
- * under it, cut short with the panel's tip carrying the whole of it. A folder opens on a click.
+ * The folder as tiles: a large icon for the kind of each entry (chosen by its extension) and, over it, the runtime's
+ * thumbnail of an image file once one has been drawn and decoded; the name under it, cut short with the panel's tip
+ * carrying the whole of it. A folder opens on a click.
  *
  * @group chat
  * @gallery grid {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 70000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100090000, "hidden": true, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}, {"name": "run.py", "kind": "file", "size": 900, "mtimeMs": 1795100060000, "hidden": false, "readonly": true}, {"name": "notes.txt", "kind": "file", "size": 90, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}, {"name": "a-very-long-file-name-that-does-not-fit-in-a-tile.bin", "kind": "file", "size": 90, "mtimeMs": 1795100060000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent"}
+ * @gallery thumbnails {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 70000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "scan.png", "kind": "file", "size": 90000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "old.jpg", "kind": "file", "size": 50000, "mtimeMs": 1795100000000, "hidden": true, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent", "pictures": {"agent/photo.png": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAABHUlEQVR4nO3OWUpDURCE4V6d8zxbzhpnbeet1CJEREREREREJIiIiLvoTdgEkWvEmNx7Es/Dgf+xi/5Ejy2qRE8sqkRPLapEzyyqRM8tqkQvLKpELy2qRK8sqkSvLapEbyyqRG/tt/qJAWKQGCKGiRqXARO9s6p6iF6ij6gCjRCjxJjLfkwCJnpv2bqJP0Hjbvq+Cpjog33VRdQJmnBTZhiqI0L00bwOopNoCDRJwFmVeZAOiQqobO1EbtCUm8pWvAPiE9RGFARNu+nJirRPBAbNuOnZ8rVHNAU066YXa6gdYpdoImiOmHfWq9UV0SLQgpverHbbftNK0CKxRJT867tl2yA2iS3i30DLxAqxSqwR60QCJVACJVAC5QB9ADmtF2/6Wzm7AAAAAElFTkSuQmCC", "width": 48, "height": 32, "source": {"width": 4032, "height": 3024}}, "agent/scan.png": "refused", "agent/old.jpg": {"image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAABHUlEQVR4nO3OWUpDURCE4V6d8zxbzhpnbeet1CJEREREREREJIiIiLvoTdgEkWvEmNx7Es/Dgf+xi/5Ejy2qRE8sqkRPLapEzyyqRM8tqkQvLKpELy2qRK8sqkSvLapEbyyqRG/tt/qJAWKQGCKGiRqXARO9s6p6iF6ij6gCjRCjxJjLfkwCJnpv2bqJP0Hjbvq+Cpjog33VRdQJmnBTZhiqI0L00bwOopNoCDRJwFmVeZAOiQqobO1EbtCUm8pWvAPiE9RGFARNu+nJirRPBAbNuOnZ8rVHNAU066YXa6gdYpdoImiOmHfWq9UV0SLQgpverHbbftNK0CKxRJT867tl2yA2iS3i30DLxAqxSqwR60QCJVACJVAC5QB9ADmtF2/6Wzm7AAAAAElFTkSuQmCC", "width": 48, "height": 32, "source": {"width": 800, "height": 600}}}}
+ * @gallery thumbnail refused {"d": {"entries": [{"name": "plots", "kind": "dir", "size": 0, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "photo.png", "kind": "file", "size": 70000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "scan.png", "kind": "file", "size": 90000, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "report.pdf", "kind": "file", "size": 482113, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}, {"name": "data.csv", "kind": "file", "size": 2048, "mtimeMs": 1795100000000, "hidden": false, "readonly": false}], "loading": false}, "path": "agent", "pictures": {"agent/photo.png": "refused", "agent/scan.png": "refused"}}
  */
-export function GridView({ d, path, readonly = false, onOpen, onMore, menuFor }: ViewProps) {
+export function GridView({ d, path, readonly = false, onOpen, onMore, menuFor, thumbs, pictures }: ViewProps) {
+    const source = useMemo(() => thumbs ?? (pictures ? fixedThumbs(pictures) : undefined), [thumbs, pictures]);
     if (!d) return null;
     const items = itemsOf(d, path, readonly);
     return (
         <div class="fp-grid-wrap">
             <ul class="fp-grid" role="list">
-                {items.map((it) => {
-                    const label = rowLabel(it.entry);
-                    const tipText = it.handle != null ? `${label} (in attached/${it.handle}/)` : label;
-                    const body = <>
-                        <span class="fp-tile-icon" aria-hidden="true"><KindIcon kind={fileKindOf(it.entry)} size={40} /></span>
-                        <span class="fp-name" {...cursorTipPlain(tipText, { delayMs: 500, onlyIf: truncated })}>{label}</span>
-                        <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
-                    </>;
-                    const menu = menuFor?.(it.entry, it.stored, d.detail === true);
-                    return (
-                        <li key={it.i} class="fp-tilewrap">
-                            {it.dir && it.shared ? <div class="fp-tile fp-dir fp-shared" aria-disabled="true" {...cursorTipOn("Two entries share this name")}>{body}</div>
-                                : it.dir ? <button class="fp-tile fp-dir" onClick={() => onOpen(it.to, it.stored)}>{body}</button>
-                                : <div class="fp-tile fp-file">{body}</div>}
-                            {menu}
-                        </li>
-                    );
-                })}
+                {items.map((it) => (
+                    <GridTile key={it.i} it={it} source={it.dir ? undefined : source} path={it.handle != null ? join(it.to, it.entry.name) : it.to}
+                        detail={d.detail === true} onOpen={onOpen} menuFor={menuFor} />
+                ))}
             </ul>
             <Status d={d} path={path} onMore={onMore} />
         </div>
+    );
+}
+
+/** The scroll box a tile is watched in: the nearest ancestor that scrolls, or the page. */
+function scrollBoxOf(el: Element): Element | null {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+        const o = getComputedStyle(p).overflowY;
+        if (o === "auto" || o === "scroll") return p;
+    }
+    return null;
+}
+
+/** Resolves once the browser has decoded the picture at `src`, in an image that is not in the page; rejects when it cannot. */
+function decodeImage(src: string): Promise<void> {
+    const im = document.createElement("img");
+    im.src = src;
+    if (typeof im.decode === "function") return im.decode();
+    return new Promise((res, rej) => { im.onload = () => res(); im.onerror = () => rej(new Error("undecodable")); });
+}
+
+/**
+ * One tile of the grid: the kind icon, and in its place, once the browser has decoded it off the page, the runtime's thumbnail
+ * of an image file (`data-thumb` says which is drawn: `icon` or `drawn`). The icon draws first and stays on any refusal,
+ * failure or timeout, with no word about why. A tile that may carry a picture reserves its box from the first paint, so a
+ * picture arriving moves nothing; one the source may not ask for (not an image, hidden, masked, an older runtime) is the
+ * icon alone. It asks when it comes within one row of the grid's scroll box, and withdraws a request not yet sent when it leaves.
+ */
+function GridTile({ it, source, path, detail, onOpen, menuFor }: { it: Item; source?: ThumbSource; path: string; detail: boolean; onOpen: ViewProps["onOpen"]; menuFor?: ViewProps["menuFor"] }) {
+    const wrap = useRef<HTMLLIElement>(null);
+    const [decoded, setDecoded] = useState<string | null>(null);   // state: ui (the picture the page has decoded)
+    const may = !!source?.may(it.entry);
+    const held = may ? source!.view(path, it.entry) : undefined;
+    const pic = held && held !== "refused" ? held : undefined;
+    const drawn = !!pic && decoded === pic.image;
+    const waiting = may && held === undefined;
+    useEffect(() => {
+        const el = wrap.current;
+        if (!source || !waiting || !el || typeof IntersectionObserver === "undefined") return;
+        const io = new IntersectionObserver((hits) => {
+            for (const h of hits) { if (h.isIntersecting) source.want(path); else source.unwant(path); }
+        }, { root: scrollBoxOf(el), rootMargin: "100px 0px" });
+        io.observe(el);
+        return () => { io.disconnect(); source.unwant(path); };
+    }, [source, path, waiting, it.entry.size, it.entry.mtimeMs]);
+    useEffect(() => {
+        if (!pic || decoded === pic.image) return;
+        let live = true;
+        decodeImage(pic.image).then(() => { if (live) setDecoded(pic.image); }, () => { if (live) source!.refuse(path, it.entry); });
+        return () => { live = false; };
+    }, [pic?.image]);
+    const label = rowLabel(it.entry);
+    const tipText = it.handle != null ? `${label} (in attached/${it.handle}/)` : label;
+    const body = <>
+        <span class={`fp-tile-icon${may ? " fp-thumbable" : ""}`} aria-hidden="true" {...(drawn ? cursorTipPlain(`${pic!.source.width} x ${pic!.source.height}`) : {})}>
+            {drawn ? <img class="fp-thumb" src={pic!.image} alt="" decoding="async" draggable={false} /> : <KindIcon kind={fileKindOf(it.entry)} size={40} />}
+        </span>
+        <span class="fp-name" {...cursorTipPlain(tipText, { delayMs: 500, onlyIf: truncated })}>{label}</span>
+        <RowNotes entry={it.entry} parentReadonly={it.parentReadonly} />
+    </>;
+    const menu = menuFor?.(it.entry, it.stored, detail);
+    const mark = { "data-thumb": drawn ? "drawn" : "icon" };
+    return (
+        <li ref={wrap} class="fp-tilewrap">
+            {it.dir && it.shared ? <div class="fp-tile fp-dir fp-shared" {...mark} aria-disabled="true" {...cursorTipOn("Two entries share this name")}>{body}</div>
+                : it.dir ? <button class="fp-tile fp-dir" {...mark} onClick={() => onOpen(it.to, it.stored)}>{body}</button>
+                : <div class="fp-tile fp-file" {...mark}>{body}</div>}
+            {menu}
+        </li>
     );
 }
 
