@@ -265,7 +265,7 @@ client, and the saved row is stored. Judged by the worker's own switch at the mo
 - **While a pass is running, no row names a page** (`rows-latch.ts`): from each change of the switch, and from a worker's
   start, until the pass begun last has judged the covered rows, every row that leaves the worker (a panel's snapshot,
   a push, the hub's list and its publisher, `sessions.list`, bring-here, a resume note, an archive move) has the shape a
-  withheld row has, and setting the latch sends every row again so. A pass that fails leaves it so until a later trigger's
+  hidden row has, and setting the latch sends every row again so. A pass that fails leaves it so until a later trigger's
   pass ends well. A person sees every row as "address not known" for that time, about one frame at the index's 300 rows.
 - **An archived row** (the session archive, `archived-rows.ts`) is judged by the switch as it stands each time it is
   read, as a row with no tab is: with "this tab", a row whose page or current page is a URL the switch holds (by hash)
