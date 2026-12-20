@@ -75,13 +75,64 @@ test("CONTROL: an extension page's reader of the buffer (the DevTools panel's re
     assert.ok(JSON.stringify(st.edits ?? null).includes(CANARY), "the panel's replay lost the step's `edits`");
 });
 
-test("DUMP_EVENTS: the answer to a page maps every event it keeps through withoutStepEdits (the strip at the answer, beside the one at admission)", () => {
-    // No committed fixture puts a worker-written step with `edits` into a page's dump (the row above's run is the worker's
-    // own, which the dump leaves out), so the answer's strip is pinned here at its source and by the pure row below.
-    const src = read("src/background.ts");
-    const block = src.slice(src.indexOf('message.type === "DUMP_EVENTS"'), src.indexOf('message.type === "HOUSEKEEPING_REPORT"'));
-    assert.ok(block.length > 0, "the fixture: the DUMP_EVENTS block was found");
-    assert.match(block, /debug: tabId != null \? \(debugBuffer\.get\(tabId\) \|\| \[\]\)\.filter\([^\n]*\)\.map\(withoutStepEdits\)/, "the page's dump no longer strips `edits`");
+/** A run a page built and the worker hosts (START_RUN with `rebuild`), on tab 7, whose model calls python_exec once; the
+ *  page answers the delegated call with `edits` carrying the canary. Tab 9 is a page of another origin. */
+async function pageBuiltPyRun() {
+    const B = tab(7), OTHER = tab(9);
+    let turn = 0, bg;
+    const delegated = [];
+    bg = loadBackground({
+        config, siteGate: true, local: { ml_site_always: [B.origin, OTHER.origin] },
+        openTabs: [{ id: 7, url: B.url, title: "Builder" }, { id: 9, url: OTHER.url, title: "Other" }],
+        onFetch: (call) => call.url.includes("/chat/completions")
+            ? jsonResponse(++turn === 1
+                ? { choices: [{ finish_reason: "tool_calls", message: { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "python_exec", arguments: JSON.stringify({ code: "print(1)" }) } }] } }] }
+                : { choices: [{ message: { content: "done" } }] })
+            : jsonResponse({}),
+        onPyRun: (msg) => (msg?.type === "PY_RUN" ? { ok: true, value: 1, stdout: "", ...(msg.edits === true ? { edits: EDITS } : {}) } : { ok: true, prewarm: "started" }),
+        onTabMessage: async (_t, msg) => {
+            if (msg?.type === "ML_DEBUG_TO_PAGE" && msg.event?.awaitingApproval) {
+                void bg.send({ type: "SET_APPROVAL", payload: { runId: msg.event.id, seq: msg.event.seq, decision: true } });
+                return undefined;
+            }
+            if (msg?.type === "ADOPT_RUN_NOW") return { pageInfo: "" };
+            if (msg?.type === "RUN_TOOL_IN_PAGE") {
+                if (!msg.payload?.finish) delegated.push(msg.payload?.name);
+                return msg.payload?.finish ? { result: "" } : { result: "RESULT-KEPT", edits: EDITS };
+            }
+            return undefined;
+        },
+    });
+    const rebuild = { toolNames: ["python_exec"], model: "m", driverSees: false, visionModel: null, groundingModel: null, groundingRange: 1000, pierceClosed: false, cdp: false, crossOrigin: true };
+    void bg.send({ type: "START_RUN", payload: { runId: "pagebuilt7", task: "t", systemPrompt: "S",
+        tools: [{ name: "python_exec", description: "run python", parameters: { type: "object", properties: {} }, requiresApproval: true, capabilities: [], precheck: false }],
+        model: "m", think: null, maxSteps: 3, autoApprovePython: true, autoApproveReadonly: false, surface: "off", rebuild } }, B);
+    await flush(300);
+    const dumpOf = async (s) => JSON.parse(JSON.stringify((await bg.send({ type: "DUMP_EVENTS" }, s))?.data?.debug ?? []));
+    return { bg, B, OTHER, delegated, dumpOf };
+}
+
+test("a run a page built that the worker hosts runs python_exec in the page: the worker asks the offscreen document for no cell, so none with edits", T, async () => {
+    // Why no event a page may read carries `edits` (with the run host keeping `edits` only from the worker's own envelopes,
+    // and a worker-built run's events reaching no page): the worker never runs this run's cell, so it never asks for rows.
+    const { bg, delegated } = await pageBuiltPyRun();
+    assert.ok(delegated.includes("python_exec"), `control: the call was delegated to the page (${JSON.stringify(delegated)})`);
+    assert.deepEqual(bg.pyRuns.filter((m) => m?.type === "PY_RUN"), [], "the worker ran the page-built run's cell itself");
+});
+
+test("DUMP_EVENTS: the page that built a session reads its steps with no `edits` and no row text; a page of another origin reads none of them", T, async () => {
+    // The page's answer to the delegated python_exec tries to carry `edits` with the canary in a row. The builder's dump
+    // holds the run's steps (the control) with no `edits` field and no row text; a page of another origin gets no event of
+    // the session (pageDebugDump's reader rule).
+    const { B, OTHER, dumpOf } = await pageBuiltPyRun();
+    const mine = await dumpOf(B);
+    const steps = mine.filter((e) => e?.kind === "agent-step" && e.tool === "python_exec" && e.session?.hash === "pagebuilt7" && e.result !== undefined);
+    assert.ok(steps.length > 0, `control: the builder's dump holds the run's python_exec steps (${JSON.stringify(mine.map((e) => e?.kind))})`);
+    assert.ok(steps.some((e) => String(e.result).includes("RESULT-KEPT")), "control: a step's result is kept");
+    for (const e of mine) assert.equal("edits" in e, false, `an event of the builder's dump carries \`edits\` (${e?.kind})`);
+    assert.ok(!JSON.stringify(mine).includes(CANARY), "a row's text is in the builder's dump");
+    const other = await dumpOf(OTHER);
+    assert.deepEqual(other.filter((e) => (e?.session?.hash ?? e?.id) === "pagebuilt7"), [], "a page of another origin read an event of the session");
 });
 
 test("withoutStepEdits removes a top-level `edits` and keeps the rest; it never edits the event it was given, and leaves a nested `edits`", () => {
