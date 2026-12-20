@@ -2261,10 +2261,10 @@ test.describe("@security the HUD composer's draft", () => {
 test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
     const nm = `e2e_${Math.random().toString(36).slice(2, 10)}`;
     const toolObj = { name: nm, description: `Describes ${nm}.`, parameters: { type: "object", properties: {} }, summary: `Summary of ${nm}.`, capabilities: [] };
+    /** The run's whole stored snapshot, read out of the worker's local storage while the run is in flight. */
+    const storedRun = (ext, hash) => ext.sw.evaluate(async (h) => { const k = `ml_bgrun_${h}`; return (await chrome.storage.local.get(k))?.[k] ?? null; }, hash);
     /** The run's stored pageTools, read out of the worker's local storage while the run is held in flight. */
-    const snapshotTools = (ext, hash) => ext.sw.evaluate(async (h) => { const k = `ml_bgrun_${h}`; return (await chrome.storage.local.get(k))?.[k]?.p?.pageTools ?? null; }, hash);
-    /** A model turn held open long enough to read the run's snapshot: a streamed pause mid-answer. */
-    const heldScript = () => [{ content: "ok", emit: [{ kind: "answer", text: "o" }, { kind: "pause", ms: 3000 }, { kind: "answer", text: "k" }] }];
+    const snapshotTools = async (ext, hash) => (await storedRun(ext, hash))?.p?.pageTools ?? null;
     /** Poll the worker's storage until the run's pageTools is there; returns the last value read. */
     async function pulled(ext, hash) {
         let seen = null;
@@ -2289,14 +2289,18 @@ test.describe("@security ml.offerTools (page-offer-tools PR A)", () => {
                 return { rid, replies };
             }, toolObj);
             expect(raw.replies, "a hidden page's raw offer was answered").toEqual([]);
-            // The person starts a run on that tab: the raw offer is not held, nothing of it is in the run.
+            // The person starts a run on that tab: the raw offer is not held, nothing of it is in the run. The run is
+            // held at its click approval gate (the heldRun pattern) for the rest of the test: a model turn returns at
+            // once in this harness, so a pause inside it never holds the run open, and the run's stored snapshot is
+            // only readable while the run is in flight.
             const idx = await sessions(ext);
-            fake.setScript(heldScript());
+            fake.setScript([{ tool: "click", args: { selector: "#next" } }, { content: "ok" }]);
             const hash = await userStartsRun(ext, idx, page, "read the page");
-            await expect.poll(() => fake.calls().length, { timeout: 15000, message: "the run's model call" }).toBe(1);
-            const pt = await snapshotTools(ext, hash);
+            await expect.poll(() => idx.status(hash), { timeout: 15000, message: "the run's gate" }).toBe("waiting");
+            const snap = await storedRun(ext, hash);
+            expect(snap, "the held run's stored snapshot").not.toBeNull();
+            const pt = snap.p?.pageTools ?? null;
             expect((pt?.tools ?? []).map((t) => t.name), "a raw offer on a hidden page was held").not.toContain(nm);
-            await idx.settled(hash);
             // Approved and reloaded: the member exists on the approved page and answers.
             await approveOrigin(ext.sw, site.origin("evil.test"), { agents: null });
             await page.reload();
