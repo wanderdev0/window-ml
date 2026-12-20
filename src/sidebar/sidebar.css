@@ -3570,11 +3570,11 @@ html[data-focus] .action-verb { font-weight: 500; }
 /* A card deck's "i of m". */
 .card-deck-count { font-variant-numeric: tabular-nums; }
 /* The task-ask deck's head (CardDeck's, drawn only at two or more cards) sits over the shown card's top-right corner, out
-   of flow: the second card's arrival moves neither the card's top edge nor its buttons, and the header keeps the head's
-   room only while the head is there. */
+   of flow: the second card's arrival moves neither the card's top edge nor its buttons. The header always keeps the head's
+   room, so it wraps the same at one card as at two (reserving it only under `.has-head` moved the card's top at phone width). */
 .task-ask-deck { position: relative; }
 .task-ask-deck-head { position: absolute; top: 2px; right: 4px; z-index: 1; gap: 4px; }
-.task-ask-deck.has-head .task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
+.task-ask-card > .appr-ask { padding-inline-end: 8.5em; }
 html[data-calm] .task-ask-deck-head { top: .55em; right: .7em; }
 /* The deck's shown card (one waiting task ask): it slides in when it becomes the shown card. */
 .task-ask-card { animation: task-ask-in 220ms ease-out both; }

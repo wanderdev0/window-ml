@@ -5297,8 +5297,8 @@ test("a detached task's ask on the chat page draws Approve and Deny and no Deny-
     await page.close();
 });
 
-// The deck's count and arrows exist only at two or more cards, drawn in the shown card's top-right corner out of its flow
-// (task-ask-deck.tsx `DeckNav`, sidebar.css `.task-ask-deck-nav`): the second card's arrival moves nothing under the pointer.
+// The deck's count and arrows exist only at two or more cards, drawn over the shown card's top-right corner out of its flow
+// (CardDeck's head, ui-kit.tsx; sidebar.css `.task-ask-deck-head`): the second card's arrival moves nothing under the pointer.
 
 /** Raise detached task ask number `n` (1-based) on the session: the first also emits the step and result it hangs from. */
 async function raiseDeckAsk(page, n, taskId = `t${n}`) {
@@ -5364,7 +5364,7 @@ test("at 320px the header text and the subline do not overlap the count and its 
         const sub = document.querySelector(".task-ask-card .task-ask-sub");
         const srg = document.createRange(); srg.selectNodeContents(sub);
         const subLines = [...srg.getClientRects()].map((b) => ({ l: b.left, t: b.top, r: b.right, b: b.bottom }));
-        return { subText: sub.textContent, lines: lines.concat(subLines), nav: r(document.querySelector(".task-ask-deck-nav")), count: r(document.querySelector(".task-ask-deck-count")) };
+        return { subText: sub.textContent, lines: lines.concat(subLines), nav: r(document.querySelector(".task-ask-deck-head")), count: r(document.querySelector(".task-ask-deck-count")) };
     });
     // The subline names the step and the time, not the task id (the id never reaches the card), so the subline is the longest text beside the nav.
     expect(boxes.subText, "the subline was drawn").toContain("Detached from step 2 at");
@@ -5392,7 +5392,7 @@ test("a detached task's deck at two cards has Tab-reachable arrows and a named c
     await expect(prev).toBeDisabled();
     await expect(next).toBeEnabled();
     for (const b of [prev, next]) expect(await b.getAttribute("tabindex"), "a real tab stop").not.toBe("-1");
-    // The nav sits in the card's header, before its buttons in the DOM: from the deck region, one Tab skips the disabled previous arrow and lands on next; no fallback.
+    // The head is the deck's first child, before the card's buttons in the DOM: from the deck region, one Tab skips the disabled previous arrow and lands on next; no fallback.
     await page.locator(".task-ask-deck").focus();
     await page.keyboard.press("Tab");
     const reached = await next.evaluate((el) => el === document.activeElement);

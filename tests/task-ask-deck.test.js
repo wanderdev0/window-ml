@@ -385,15 +385,16 @@ test("a settled, a born-refused, a malformed-id and a no-task.seq ask draw no de
 
 // --- the count, only at two or more cards ---
 
-test("two cards: 1 of 2 with prev and next inside the shown card's nav, prev disabled, real buttons, count not hidden", async () => {
+test("two cards: 1 of 2 with prev and next in the deck's head, prev disabled, real buttons, count not hidden, has-head set", async () => {
     const w = await detached("tdk20", [ask(1), ask(2)]);
-    const nav = shown(w).querySelector(".task-ask-deck-nav");
-    assert.ok(nav, "no .task-ask-deck-nav inside the shown card");
+    const nav = deck(w).querySelector(".task-ask-deck-head");
+    assert.ok(nav, "no .task-ask-deck-head inside the deck");
+    assert.ok(deck(w).classList.contains("has-head"), "the deck carries has-head");
     assert.equal(count(w), "1 of 2");
     const c = w.shadow.querySelector(".task-ask-deck-count");
     const prev = w.shadow.querySelector(".task-ask-deck-prev");
     const nxt = w.shadow.querySelector(".task-ask-deck-next");
-    for (const el of [c, prev, nxt]) assert.ok(el && nav.contains(el), "inside the nav");
+    for (const el of [c, prev, nxt]) assert.ok(el && nav.contains(el), "inside the head");
     assert.equal(prev.disabled, true);
     assert.equal(nxt.disabled, false);
     assert.equal(prev.getAttribute("aria-label"), "Previous call waiting");
@@ -405,17 +406,18 @@ test("two cards: 1 of 2 with prev and next inside the shown card's nav, prev dis
     assert.equal(c.getAttribute("aria-hidden"), null);
 });
 
-test("a second task's ask at one card keeps the same card node and draws the count inside it", async () => {
+test("a second task's ask at one card keeps the same card node and draws the count in the deck's head", async () => {
     const w = await detached("tdk21", [ask(1)]);
     const before = shown(w);
     const id = shownId(w);
     assert.equal(count(w), undefined, "no count at one card");
+    assert.ok(!deck(w).classList.contains("has-head"), "no has-head at one card");
     await w.dispatch(taskAsk("tdk21", ask(2)));
     await settle(w);
     assert.equal(shown(w), before, "the same element");
     assert.equal(shownId(w), id);
     assert.equal(count(w), "1 of 2");
-    assert.equal(shown(w).querySelector(".task-ask-deck-nav .task-ask-deck-count")?.textContent.trim(), "1 of 2");
+    assert.equal(deck(w).querySelector(".task-ask-deck-head .task-ask-deck-count")?.textContent.trim(), "1 of 2");
 });
 
 test("answering one of two cards leaves one card with no count and no arrows", async () => {
@@ -434,13 +436,13 @@ test("answering one of two cards leaves one card with no count and no arrows", a
     assert.equal(w.shadow.querySelector(".task-ask-deck-next"), null);
 });
 
-test("there is no .task-ask-deck-head at one card or at three", async () => {
+test("the deck's head is drawn from two cards on: none at one card, one at three", async () => {
     const one = await detached("tdk23", [ask(1)]);
     assert.ok(deck(one), "the deck is drawn");
     assert.equal(one.shadow.querySelector(".task-ask-deck-head"), null, "m = 1");
     const three_ = await detached("tdk24", three());
     assert.equal(count(three_), "1 of 3");
-    assert.equal(three_.shadow.querySelector(".task-ask-deck-head"), null, "m = 3");
+    assert.ok(three_.shadow.querySelector(".task-ask-deck-head"), "m = 3");
 });
 
 test("at one card ArrowRight, ArrowLeft and a horizontal wheel throw nothing and the card stays", async () => {
