@@ -67,6 +67,10 @@ test("a keyword and a reference on consecutive lines are a hit: unverified as Gi
     assert.deepEqual(near, []);
 });
 
+test("a line with two closing hits is listed once", () => {
+    assert.deepEqual(m.closingKeywordHits([{ where: "body", text: "Fixes #1, fixes #2" }]).map((h) => h.line), ["Fixes #1, fixes #2"]);
+});
+
 // --- the verdict ---
 
 const post = (id, created_at, body) => ({ id, created_at, body });
